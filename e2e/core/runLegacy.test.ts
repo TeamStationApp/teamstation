@@ -89,7 +89,7 @@ describe('runLegacy rigs', function () {
 })
 
 describe('runLegacy on Mason', function () {
-  it('takes the client and binary from MASON_CLI_ROOT and MASON_CLI_BIN, else only the client from local settings', function () {
+  it('takes the client and binary from MASON_CLI_ROOT and MASON_CLI_BIN only, never a local.json', function () {
     expect(
       readSettings({
         MASON_CLI_ROOT: '/runner/client',
@@ -100,14 +100,13 @@ describe('runLegacy on Mason', function () {
       maestroBin: '/runner/mason'
     })
     expect(readSettings({ MASON_CLI_BIN: '/runner/mason' })).deep.equals({
-      maestroClientRoot: undefined,
       maestroBin: '/runner/mason'
     })
+    expect(readSettings({ MASON_CLI_ROOT: '' })).deep.equals({})
     const home = mkdtempSync(join(tmpdir(), 'run-legacy-home-'))
     const saved = process.env.HOME
     try {
       process.env.HOME = home
-      expect(readSettings({})).deep.equals({})
       mkdirSync(join(home, '.config/teamstation-e2e'), { recursive: true })
       writeFileSync(
         join(home, '.config/teamstation-e2e/local.json'),
@@ -116,11 +115,10 @@ describe('runLegacy on Mason', function () {
           maestroBin: '/local/bin'
         })
       )
-      expect(readSettings({})).deep.equals({
-        maestroClientRoot: '/local/client'
-      })
+      expect(readSettings({})).deep.equals({})
     } finally {
       process.env.HOME = saved
+      rmSync(home, { recursive: true, force: true })
     }
   })
 

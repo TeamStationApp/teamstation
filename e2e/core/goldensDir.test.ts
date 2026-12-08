@@ -114,6 +114,19 @@ describe('goldens from a folder', function () {
     })
   })
 
+  it('reports a key with no golden unbaselined whatever the device answers', async function () {
+    const key = 'a/b/c#d/e/ios-app@ios-device-1x1-2'
+    for (const reply of ['match', 'mismatch'] as const) {
+      const { verdict, runDir } = await compare(reply, key)
+      expect(verdict.verdict, reply).equals('unbaselined')
+      expect(verdict.detail).equals(`no golden for ${key}`)
+      expect(verdict.goldenPath).equals(undefined)
+      expect(readFileSync(goldensOutPath(runDir, key), 'utf8')).equals(
+        `capture of ${reply}`
+      )
+    }
+  })
+
   it('is a harness error when the compare itself breaks', async function () {
     let message = ''
     try {

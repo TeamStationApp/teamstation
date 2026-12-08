@@ -2,13 +2,16 @@ import { execFileSync } from 'node:child_process'
 
 import type { ServerError } from './invariants'
 import { BlockedError, HarnessError } from './result'
-import type { LocalSettings } from './settings'
+import type { HandedSettings } from './settings'
+import { noteShortfall, SHORTFALL } from './shortfalls'
 
 /**
  * Runs the local seat command and gives its output. A command this machine
  * lacks blocks the run; one that fails is the harness's error, never the app's.
  */
 export function runSeatCommand(command: string, args: string[]): string {
+  // Seats are outside Mason: the run reports the seat command among its shortfalls.
+  noteShortfall(SHORTFALL.seatCommand)
   try {
     return execFileSync(command, args, {
       encoding: 'utf8',
@@ -46,7 +49,7 @@ export function seatJsonLines<T>(output: string, what: string): T[] {
  * JSON object per request. Undefined when this machine has no seat command.
  */
 export function seatServerErrors(
-  settings: LocalSettings,
+  settings: HandedSettings,
   since: number
 ): ServerError[] | undefined {
   if (settings.seatCommand == null) return undefined

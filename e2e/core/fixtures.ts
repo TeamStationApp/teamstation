@@ -8,7 +8,7 @@ import type {
 } from '../../src/server/dev/fixtures/accounts'
 import { BlockedError, HarnessError } from './result'
 import { runSeatCommand } from './seatLog'
-import type { LocalSettings } from './settings'
+import type { HandedSettings } from './settings'
 import { forgetSignIn } from './signedInHere'
 import { typeInto } from './typeInto'
 
@@ -19,9 +19,11 @@ import { typeInto } from './typeInto'
  */
 export type { FixtureAccount, FixtureManifest }
 
-export function requireMailbox(settings: LocalSettings): string {
+export function requireMailbox(settings: HandedSettings): string {
   if (settings.mailbox == null) {
-    throw new BlockedError('no test mailbox: set mailbox in the local settings')
+    throw new BlockedError(
+      'no test mailbox: the handed settings have no mailbox'
+    )
   }
   return settings.mailbox
 }
@@ -54,13 +56,13 @@ export function runLocalFixture(
 
 /** Asks the seat's command to seed a world, and reads the manifest it prints. */
 export function runSeatFixture(
-  settings: LocalSettings,
+  settings: HandedSettings,
   seat: string,
   world: string
 ): FixtureManifest {
   if (settings.seatCommand == null) {
     throw new BlockedError(
-      'no seat command: set seatCommand in the local settings'
+      'no seat command: the handed settings have no seatCommand'
     )
   }
   const output = runSeatCommand(settings.seatCommand, [
@@ -88,7 +90,7 @@ export function writeManifestFile(
  * stack have one: a branch seat holds a production copy, which `baseline` refuses.
  */
 export function baselineManifestPath(
-  settings: LocalSettings,
+  settings: HandedSettings,
   target: { kind: string; seat?: string; dir?: string }
 ): string | undefined {
   if (target.kind === 'isolated') {

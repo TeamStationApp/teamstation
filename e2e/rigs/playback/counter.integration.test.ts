@@ -6,6 +6,7 @@ import { join } from 'node:path'
 
 import { after, before, describe, it } from 'mocha'
 
+import { toolPath } from '../../core/tools'
 import {
   type CounterReading,
   judgeCounter,
@@ -28,18 +29,22 @@ describe('playback probe: frame counter', function () {
   let dir: string
 
   /**
-   * This machine's FFmpeg can draw text and it has tesseract to read it back,
-   * which the two real reads need.
+   * The FFmpeg in use (the runner's, TS_E2E_FFMPEG, else this machine's) can
+   * draw text and the tesseract in use can read it back, which the two real
+   * reads need.
    */
   let drawsAndReads = false
 
   before(function () {
     dir = mkdtempSync(join(tmpdir(), 'pbr-counter-'))
     drawsAndReads =
-      execFileSync('ffmpeg', ['-hide_banner', '-filters'], {
+      execFileSync(toolPath('ffmpeg'), ['-hide_banner', '-filters'], {
         encoding: 'utf8'
       }).includes(' drawtext ') &&
-      spawnSync('tesseract', ['--version']).status === 0
+      // The runner's tesseract is a shim that answers only the reads; this
+      // machine's answers --version.
+      (toolPath('tesseract') !== 'tesseract' ||
+        spawnSync('tesseract', ['--version']).status === 0)
   })
 
   after(function () {
@@ -52,7 +57,7 @@ describe('playback probe: frame counter', function () {
     // to a portrait phone's 1179-wide tile and letterboxed 300 px down it.
     const box = LAYOUT.counter
     const picture = join(dir, 'picture.png')
-    execFileSync('ffmpeg', [
+    execFileSync(toolPath('ffmpeg'), [
       '-nostdin',
       '-loglevel',
       'error',
@@ -87,7 +92,7 @@ describe('playback probe: frame counter', function () {
     if (!drawsAndReads) this.skip()
     const { label } = LAYOUT
     const picture = join(dir, 'named.png')
-    execFileSync('ffmpeg', [
+    execFileSync(toolPath('ffmpeg'), [
       '-nostdin',
       '-loglevel',
       'error',
@@ -119,7 +124,7 @@ describe('playback probe: frame counter', function () {
       asked.push([file, ...args])
       return {
         status: 0,
-        stdout: file === 'tesseract' ? '0001234\n' : '',
+        stdout: file === toolPath('tesseract') ? '0001234\n' : '',
         stderr: ''
       }
     }

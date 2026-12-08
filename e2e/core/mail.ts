@@ -6,7 +6,8 @@ import {
   testAddress
 } from '../../src/server/dev/fixtures/address'
 import { BlockedError, HarnessError } from './result'
-import type { LocalSettings } from './settings'
+import type { HandedSettings } from './settings'
+import { noteShortfall, SHORTFALL } from './shortfalls'
 
 /**
  * Reading what a test really sent. Every search is targeted and bounded in time, and it
@@ -50,21 +51,24 @@ export function freshAddresses(
   }
 }
 
-export function gogRunner(settings: LocalSettings): GogRunner {
+export function gogRunner(settings: HandedSettings): GogRunner {
   const { gogEnvFile } = settings
   if (gogEnvFile == null) {
     throw new BlockedError(
-      'no mail access: set gogEnvFile in the local settings'
+      'no mail access: the handed settings have no gogEnvFile (the gogKeyring testing secret)'
     )
   }
   // gog prints its dates in the local zone with no offset, and `parseSearch`
   // reads them as UTC: run it in UTC, after the env file, so they are.
-  return args =>
-    execFileSync(
+  // gog is not Mason's: the run reports it among its shortfalls.
+  return args => {
+    noteShortfall(SHORTFALL.gog)
+    return execFileSync(
       '/bin/zsh',
       ['-c', 'source "$0"; TZ=UTC exec gog "$@"', gogEnvFile, ...args],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     )
+  }
 }
 
 /** The `-p` table: id, date (UTC, as `gogRunner` runs it), from and subject, in fixed columns. */

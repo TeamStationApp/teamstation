@@ -1,11 +1,19 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { goldenKey } from './goldens'
 import { Budget, type Judge } from './judge'
+import { handOver } from './maestro'
 import { runScenario } from './run'
 import type { StackHandle } from './spec'
 
@@ -74,6 +82,19 @@ export default {
   return root
 }
 
+/** A goldens directory holding the scenario's golden, `<goldensDir>/<goldenKey>.png`. */
+function seededGoldens(root: string): string {
+  const goldensDir = join(root, 'goldens-in')
+  const file = join(
+    goldensDir,
+    `${goldenKey('area/feature/thing#main', 'screen', 'web-chromium', 'class-1')}.png`
+  )
+  // The key holds slashes: its parent directories are made.
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, 'golden')
+  return goldensDir
+}
+
 describe('run, with a golden checkpoint', function () {
   it('retries an attempt whose golden differed, and passes on a match', async function () {
     const root = goldenRoot([1])
@@ -83,6 +104,7 @@ describe('run, with a golden checkpoint', function () {
       settings: {},
       root,
       runDir: join(root, 'run'),
+      goldensDir: seededGoldens(root),
       retries: 1
     })
     expect(result.status).equals('passed')
@@ -97,12 +119,28 @@ describe('run, with a golden checkpoint', function () {
       settings: {},
       root,
       runDir: join(root, 'run'),
+      goldensDir: seededGoldens(root),
       retries: 1
     })
     expect(result.status).equals('failed')
     expect(result.reason).includes('screens differ')
     expect(result.failureKind).equals('assertion')
     expect(result.attempts).equals(2)
+  })
+
+  it('without a goldens directory, answers unbaselined against the run’s own empty one, never blocked', async function () {
+    const root = goldenRoot([])
+    const runDir = join(root, 'run')
+    const outcome = await runScenario({
+      id: 'area/feature/thing#main',
+      surface: 'web-chromium',
+      settings: {},
+      root,
+      runDir
+    })
+    expect(outcome.result.status).equals('unbaselined')
+    expect(outcome.exitCode).equals(4)
+    expect(existsSync(join(runDir, 'goldens'))).equals(true)
   })
 
   it('reports what the judge cost on every attempt, not only the last', async function () {
@@ -215,5 +253,124 @@ describe('run, with a golden checkpoint', function () {
     })
     expect(bare.result.status).equals('blocked')
     expect(bare.result.reason).includes('needs a stack with a fault server')
+  })
+})
+
+describe('run, through what the runner hands over', function () {
+  /** A repository whose scenario opens a browser and attaches a phone, and writes what happened. */
+  function handedRoot(): string {
+    const root = mkdtempSync(join(tmpdir(), 'e2e-run-handed-'))
+    const dir = join(root, 'e2e', 'tests', 'area', 'feature')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(dir, 'thing.e2e.ts'),
+      `const fs = require('fs')
+const path = require('path')
+export default {
+  id: 'area/feature/thing',
+  title: 'A thing',
+  kind: 'e2e',
+  covers: ['src/**'],
+  stack: 'none',
+  fixtures: [],
+  exclusive: false,
+  surfaces: { 'web-chromium': { devices: [] } },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 1,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    main: async ctx => {
+      const seen = []
+      try {
+        await ctx.browser({ width: 10, height: 10 })
+      } catch (error) {
+        seen.push('browser: ' + error.message.split(':')[0])
+      }
+      const phone = await ctx.attach('phone', { platform: 'android', appId: 'app.x' })
+      seen.push('attached ' + (await phone.platformInfo()).platform)
+      fs.writeFileSync(path.join(__dirname, 'seen.json'), JSON.stringify(seen))
+    }
+  }
+}
+`
+    )
+    return root
+  }
+
+  it('opens the browser on the local daemon and a qualified id through the runner’s client, reading no settings', async function () {
+    const root = handedRoot()
+    const calls: unknown[][] = []
+    const device = {
+      platformInfo: async () => ({ platform: 'android' }),
+      detach: async () => {
+        calls.push(['detach'])
+      }
+    }
+    const before = process.env.MASON_CLI_BIN
+    process.env.MASON_CLI_BIN = '/runner/mason'
+    const takeBack = handOver({
+      Mason: {
+        connect: async options => {
+          calls.push(['local', options.daemon, options.hub])
+          return {
+            attach: async () => device as any,
+            shutdown: async () => {
+              calls.push(['local shutdown'])
+            }
+          }
+        }
+      },
+      maestro: {
+        attach: async options => {
+          calls.push(['target', options.device, options.appId])
+          return device as any
+        }
+      }
+    })
+    try {
+      const { result } = await runScenario({
+        id: 'area/feature/thing#main',
+        surface: 'web-chromium',
+        devices: { phone: 'PIXEL@node-a' },
+        settings: {},
+        root,
+        runDir: join(root, 'run')
+      })
+      expect(result.status, result.reason).equals('passed')
+    } finally {
+      takeBack()
+      if (before == null) delete process.env.MASON_CLI_BIN
+      else process.env.MASON_CLI_BIN = before
+    }
+    expect(
+      JSON.parse(
+        readFileSync(
+          join(root, 'e2e', 'tests', 'area', 'feature', 'seen.json'),
+          'utf8'
+        )
+      )
+    ).deep.equals(['browser: ENOENT', 'attached android'])
+    expect(calls[0][0]).equals('local')
+    expect(calls[0][2]).equals(false)
+    expect(calls).to.deep.include(['target', 'PIXEL@node-a', 'app.x'])
+  })
+
+  it('blocks a seat the handed settings do not name', async function () {
+    const root = goldenRoot([], '{ expect: [] }', 'seat')
+    const { result } = await runScenario({
+      id: 'area/feature/thing#main',
+      surface: 'web-chromium',
+      seat: 'nowhere',
+      settings: { seats: {} },
+      root,
+      runDir: join(root, 'run')
+    })
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals('no seat "nowhere" in the handed settings')
   })
 })

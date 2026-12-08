@@ -14,6 +14,7 @@ import { PassThrough } from 'node:stream'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { toolPath } from './tools'
 import {
   decodeFirstFrame,
   eachGrayFrame,
@@ -203,13 +204,13 @@ describe('the video layer', function () {
     const dir = scratch()
     try {
       const { run, calls } = fakeRun((file, args) => {
-        if (file === 'ffmpeg' && args.includes('-ss')) {
+        if (file === toolPath('ffmpeg') && args.includes('-ss')) {
           const out = args.at(-1)!.replace('f%04d.png', '')
           writeFileSync(join(out, 'f0001.png'), '')
           writeFileSync(join(out, 'f0002.png'), '')
           return {}
         }
-        if (file === 'ffmpeg') return { stderr: DESCRIBED }
+        if (file === toolPath('ffmpeg')) return { stderr: DESCRIBED }
         return {
           stdout: [
             'warming up',
@@ -237,7 +238,9 @@ describe('the video layer', function () {
       expect(readdirSync(dir)).deep.equals([])
       // The last seconds: from the length less those, to the end.
       const last = fakeRun((file, args) =>
-        file === 'ffmpeg' && !args.includes('-ss') ? { stderr: DESCRIBED } : {}
+        file === toolPath('ffmpeg') && !args.includes('-ss')
+          ? { stderr: DESCRIBED }
+          : {}
       )
       expect(lastFramesText('/run/a.mp4', dir, 10, 4, last.run)).deep.equals([])
       expect(last.calls[1].args).includes('2.5')
@@ -254,7 +257,7 @@ describe('the video layer', function () {
         'could not cut'
       )
       const unread = fakeRun((file, args) => {
-        if (file === 'ffmpeg') {
+        if (file === toolPath('ffmpeg')) {
           writeFileSync(
             join(args.at(-1)!.replace('f%04d.png', ''), 'f0001.png'),
             ''
@@ -313,7 +316,7 @@ describe('the video layer: whole frames and their times', function () {
     const { frameTimes } = await import('./video')
     const ok = fakeRun(() => ({ stdout: '0.066\n0\n\n0.033\n' }))
     expect(frameTimes('a.mp4', ok.run)).deep.equals([0, 0.033, 0.066])
-    expect(ok.calls[0].file).equals('ffprobe')
+    expect(ok.calls[0].file).equals(toolPath('ffprobe'))
     expect(ok.calls[0].args).includes('packet=pts_time')
     const bad = fakeRun(() => ({ status: 1, stderr: 'no such file' }))
     expect(() => frameTimes('b.mp4', bad.run)).throws('no such file')
@@ -482,7 +485,7 @@ describe('the video layer: pictures compared and read', function () {
     const { ocrBox } = await import('./video')
     const box = { x: 10, y: 20, w: 30, h: 40 }
     const ok = fakeRun(file => ({
-      stdout: file === 'tesseract' ? ' 0012345\n' : ''
+      stdout: file === toolPath('tesseract') ? ' 0012345\n' : ''
     }))
     expect(ocrBox('a.png', box, 's.png', 'digits', ok.run)).equals('0012345')
     expect(ok.calls[0].args.join(' ')).contains('crop=30:40:10:20')
@@ -496,7 +499,7 @@ describe('the video layer: pictures compared and read', function () {
       'bad crop'
     )
     const unread = fakeRun(file =>
-      file === 'tesseract' ? { status: 1, stderr: 'no tessdata' } : {}
+      file === toolPath('tesseract') ? { status: 1, stderr: 'no tessdata' } : {}
     )
     expect(() => ocrBox('a.png', box, 's.png', 'white', unread.run)).throws(
       'no tessdata'

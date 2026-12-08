@@ -5,67 +5,56 @@ import { join } from 'node:path'
 import { BlockedError } from './result'
 
 /**
- * What a public repository must not hold, in one file every worktree shares:
- * `~/.config/teamstation-e2e/local.json`. `e2e/local.example.json` shows it.
+ * What the devops runner hands over beside the handoff, in the file
+ * `TS_E2E_HANDOVER` names (`<runDir>/handover.json`, mode 0600): the Mason
+ * target's origin, the tools' paths, the settings a public repository must
+ * not hold, and the testing secrets TeamStation reads itself. Nothing here
+ * reads a file of its own: without the runner (`npm run e2e -- run | exec`)
+ * nothing is handed over.
  */
 export interface SeatSettings {
   origin: string
 }
 
-export interface LocalSettings {
-  seats?: Record<string, SeatSettings>
-  seatCommand?: string
-  goldenStore?: string
-  mailbox?: string
-  /** Where the tester seat's `baseline` manifest is, mode 0600, on this machine. */
-  seatManifest?: string
-  gogEnvFile?: string
-  maestroClientRoot?: string
-  maestroBin?: string
-  /** Where a binary built elsewhere finds its drivers. */
-  maestroHome?: string
-  secretsFile?: string
-  judgeBudgetUsd?: number
-  sweepRef?: string
-  /** Where runs and fault proofs are recorded, on the machine that ran them. */
-  ledger?: string
-  /**
-   * The command that brings droplet stacks up and down: the devops repo's
-   * e2e-stack, e.g. ["npm", "--prefix", "~/git/teamstation-devops", "run", "-s", "e2e-stack", "--"].
-   * `stack up` adds `up --ref <ref>`, `stack down` adds `down <id>`, and
-   * `stack prune` adds `reap`.
-   */
-  stackProvider?: { command: string[] }
-  /**
-   * A maestro-d hub to drive devices through instead of a daemon on this
-   * machine: its address, and a file (mode 0600) holding its client token.
-   * Device ids are then the hub's, `<udid>@<hub>`.
-   */
-  maestroHub?: {
-    address: string
-    tokenFile: string
-    /** Signs WebDriverAgent on a hub's real iPhones and iPads. */
-    teamId?: string
-  }
-  /**
-   * The bench camera's stream, and where each device's screen sits in its
-   * frame and its field's place at rest there (`w:h:x:y:fieldY`, then `:cw` or
-   * `:ccw` for a phone held sideways), worked out afresh before each run that
-   * reads motion (`e2e/rigs/app/keyboardMotion.ts`).
-   */
-  webcam?: { url: string; crops?: Record<string, string> }
-  /**
-   * A real TS Director take of several gigabytes on this machine, which
-   * `playback/recordings/director-take-finish` uploads to time the finish.
-   */
-  directorTake?: string
+/** The runner's tools, by path: never looked up on PATH. */
+export interface HandedTools {
+  ffmpeg: string
+  ffprobe: string
+  tesseract: string
 }
 
-export function settingsPath(env = process.env): string {
-  return (
-    env.E2E_LOCAL_SETTINGS ??
-    join(homedir(), '.config', 'teamstation-e2e', 'local.json')
-  )
+export interface HandedSettings {
+  mailbox?: string
+  seats?: Record<string, SeatSettings>
+  seatCommand?: string
+  /** Where the tester seat's `baseline` manifest is, mode 0600, on this machine. */
+  seatManifest?: string
+  judgeBudgetUsd?: number
+  /** The gog keyring the runner wrote into the run directory (0600). */
+  gogEnvFile?: string
+  /** The bench camera's stream: the `webcam` testing secret. */
+  webcam?: { url: string }
+  /** The bench's soak block: the `soak` testing secret, parsed. */
+  soak?: unknown
+  /** The runner's tools. */
+  tools?: HandedTools
+  /** The Mason target's origin, `''` when the run resolved none. */
+  target?: string
+  /** The testing secrets TeamStation reads itself, by name. */
+  secrets?: Record<string, string>
+}
+
+/** The handover file's environment variable. */
+export const HANDOVER_ENV = 'TS_E2E_HANDOVER'
+
+/** What a caller outside the devops runner is told. */
+export const UNDER_RUNNER =
+  'run under the devops runner (npm run e2e -- run | exec)'
+
+/** The handover file the runner named, or undefined outside it. */
+export function handoverPath(env = process.env): string | undefined {
+  const file = env[HANDOVER_ENV]
+  return file == null || file === '' ? undefined : file
 }
 
 /** `~/x` as a path under `home`; any other value as it is. */
@@ -75,41 +64,46 @@ export function expandHome(value: unknown, home = homedir()): unknown {
     : value
 }
 
-/** `~/` expanded in a value, and in the strings of an object one level down. */
-function expandSetting(value: unknown): unknown {
-  if (value == null || typeof value !== 'object' || Array.isArray(value))
-    return expandHome(value)
-  return Object.fromEntries(
-    Object.entries(value).map(([key, inner]) => [key, expandHome(inner)])
-  )
+interface HandoverFile {
+  target?: string
+  tools?: HandedTools
+  settings?: Record<string, unknown>
+  secrets?: Record<string, string>
 }
 
-export function loadSettings(path = settingsPath()): LocalSettings {
-  if (!existsSync(path)) return {}
-  const raw = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
-  return Object.fromEntries(
-    Object.entries(raw).map(([key, value]) => [key, expandSetting(value)])
-  )
-}
-
-/** A secret by name, from the file the settings point at. */
-export function readSecret(settings: LocalSettings, name: string): string {
-  const file = settings.secretsFile
-  if (file == null || !existsSync(file)) {
-    throw new BlockedError(`secret "${name}": no secrets file is configured`)
+/**
+ * The handed settings: the file `TS_E2E_HANDOVER` names, `{}` without one.
+ * Nothing else is read; `~/` in a setting's path is expanded.
+ */
+export function loadSettings(path = handoverPath()): HandedSettings {
+  if (path == null || !existsSync(path)) return {}
+  const raw = JSON.parse(readFileSync(path, 'utf8')) as HandoverFile
+  const settings = Object.fromEntries(
+    Object.entries(raw.settings ?? {}).map(([key, value]) => [
+      key,
+      expandHome(value)
+    ])
+  ) as HandedSettings
+  return {
+    ...settings,
+    ...(raw.tools == null ? {} : { tools: raw.tools }),
+    ...(raw.target == null ? {} : { target: raw.target }),
+    ...(raw.secrets == null ? {} : { secrets: raw.secrets })
   }
-  const secrets = JSON.parse(readFileSync(file, 'utf8')) as Record<
-    string,
-    unknown
-  >
-  const value = secrets[name]
+}
+
+/** A handed testing secret by name; Blocked when the runner handed none. */
+export function readSecret(settings: HandedSettings, name: string): string {
+  const value = settings.secrets?.[name]
   if (typeof value !== 'string' || value === '') {
-    throw new BlockedError(`secret "${name}" is not in the secrets file`)
+    throw new BlockedError(
+      `secret "${name}" was not handed over: ${UNDER_RUNNER}`
+    )
   }
   return value
 }
 
-export function hasSecret(settings: LocalSettings, name: string): boolean {
+export function hasSecret(settings: HandedSettings, name: string): boolean {
   try {
     readSecret(settings, name)
     return true

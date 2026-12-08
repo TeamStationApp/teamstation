@@ -41,7 +41,7 @@ import {
   writeResult
 } from './result'
 import { seatServerErrors } from './seatLog'
-import { hasSecret, type LocalSettings, readSecret } from './settings'
+import { type HandedSettings, hasSecret, readSecret } from './settings'
 import {
   type E2eContext,
   SEAT_ONLY_SERVICES,
@@ -70,7 +70,14 @@ export interface RunOptions {
   browserCoverage?: string
   /** Stands in for the configured judge, in tests. */
   judges?: JudgeRuntime
-  settings: LocalSettings
+  /** What the devops runner handed over (`loadSettings()`), `{}` outside it. */
+  settings: HandedSettings
+  /**
+   * The goldens to compare against, `<goldensDir>/<goldenKey>.png`; without
+   * one, the run's own empty `<runDir>/goldens`, so every golden checkpoint
+   * is unbaselined.
+   */
+  goldensDir?: string
   root?: string
 }
 
@@ -281,7 +288,7 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       const seat = options.settings.seats?.[options.seat]
       if (seat == null) {
         throw new BlockedError(
-          `no seat "${options.seat}" in the local settings`
+          `no seat "${options.seat}" in the handed settings`
         )
       }
       handle = {
@@ -349,7 +356,8 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       serverErrors: async () => await handle.serverErrors(attemptStarted),
       alone: options.concurrent !== true,
       worldIds: () => worldIdsOf(worlds),
-      judges: options.judges ?? configuredJudges(options, root)
+      judges: options.judges ?? configuredJudges(options, root),
+      ...(options.goldensDir == null ? {} : { goldensDir: options.goldensDir })
     })
     const running = checkpoints
 
@@ -378,12 +386,7 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       },
       fault: options.fault,
       browser: async (size, emulation) => {
-        const session = await openWebSession(
-          options.settings,
-          runDir,
-          size,
-          emulation
-        )
+        const session = await openWebSession(runDir, size, emulation)
         sessions.push(session)
         if (options.browserCoverage != null) await startCoverage(session.page)
         watch(session.m, { deviceClass: session.deviceClass })
@@ -443,10 +446,7 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       },
       attach: async (role, attachOptions) => {
         const id = ctx.device(role)
-        const daemon = await connectDaemon(
-          options.settings,
-          `e2e-${role}-${process.pid}`
-        )
+        const daemon = await connectDaemon(`e2e-${role}-${process.pid}`)
         // Registered the moment the daemon connects, so a failed attach
         // still shuts it down.
         const held: { device?: MaestroDevice } = {}

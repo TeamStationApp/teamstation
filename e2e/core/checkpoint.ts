@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { platformOf } from './capabilities'
-import { goldenKey, readGoldenManifest } from './goldens'
+import { goldenKey } from './goldens'
 import {
   checkInvariants,
   failedInvariants,
@@ -11,10 +11,9 @@ import {
 } from './invariants'
 import type { Budget, Judge, MismatchNote } from './judge'
 import { HarnessError } from './result'
-import type { LocalSettings } from './settings'
+import type { HandedSettings } from './settings'
 import type { Surface } from './spec'
 import {
-  compareGolden,
   compareGoldenInDir,
   type GoldenOptions,
   type VisualVerdict
@@ -165,7 +164,7 @@ export interface CheckpointEnvironment {
   surface: Surface
   runDir: string
   root: string
-  settings: LocalSettings
+  settings: HandedSettings
   serverErrors: () => Promise<ServerError[] | undefined>
   alone: boolean
   worldIds: () => string[]
@@ -173,10 +172,26 @@ export interface CheckpointEnvironment {
   /** Under `runScenario`: what `compare: 'ai'` checkpoints may spend. */
   ai?: AiRuntime
   /**
-   * Under `runScenario`: the goldens the runner fetched, as
-   * `<goldensDir>/<goldenKey>.png`, in place of the golden store.
+   * The goldens to compare against, as `<goldensDir>/<goldenKey>.png`: the
+   * ones the runner fetched, or `run --goldens-dir`. Without one, the run's
+   * own empty `<runDir>/goldens`, so every golden checkpoint is unbaselined.
    */
   goldensDir?: string
+}
+
+/**
+ * The directory a run's golden checkpoints compare against: the handed one,
+ * else `<runDir>/goldens`, made empty when absent. The one default; no
+ * caller computes its own.
+ */
+export function goldensDirOf(env: {
+  goldensDir?: string
+  runDir: string
+}): string {
+  if (env.goldensDir != null) return env.goldensDir
+  const dir = join(env.runDir, 'goldens')
+  mkdirSync(dir, { recursive: true })
+  return dir
 }
 
 export class Checkpoints {
@@ -263,32 +278,13 @@ export class Checkpoints {
 
     const comparesGolden =
       spec.compare === 'golden' || (spec.compare == null && spec.golden != null)
-    if (comparesGolden && env.goldensDir != null) {
+    if (comparesGolden) {
       record.visual = await compareGoldenInDir({
         device: target.device,
         runDir: env.runDir,
         key: goldenKey(env.scenarioId, id, env.surface, target.deviceClass),
         golden: goldenOn(env.surface, spec.golden ?? {}),
-        goldensDir: env.goldensDir,
-        ...(typeof target.device.evalBrowserScript === 'function'
-          ? {
-              drawn: async (css: string) =>
-                await drawnMatches(target.device, css)
-            }
-          : {})
-      })
-      if (record.visual.verdict === 'fail') {
-        record.failure = record.visual.detail ?? 'the screen moved'
-      }
-    } else if (comparesGolden) {
-      record.visual = await compareGolden({
-        device: target.device,
-        runDir: env.runDir,
-        checkpoint: id,
-        key: goldenKey(env.scenarioId, id, env.surface, target.deviceClass),
-        golden: goldenOn(env.surface, spec.golden ?? {}),
-        manifest: readGoldenManifest(env.root),
-        store: env.settings.goldenStore,
+        goldensDir: goldensDirOf(env),
         ...(typeof target.device.evalBrowserScript === 'function'
           ? {
               drawn: async (css: string) =>

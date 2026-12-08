@@ -7,6 +7,7 @@ import {
   type DaemonDeps,
   daemonEnv,
   daemonPid,
+  handedMailbox,
   masonBin,
   restartDaemon
 } from './legacySweep'
@@ -150,5 +151,16 @@ describe('the legacy sweep on Mason', function () {
     process.env.MASON_DAEMON_HOME = '/scratch/home'
     expect(daemonEnv().MASON_DAEMON_HOME).equals('/scratch/home')
     expect(daemonEnv()).not.equals(process.env)
+  })
+
+  it('reads the mailbox from the handover, never a local.json', function () {
+    expect(handedMailbox({ mailbox: 'e2e@example.test' })).equals(
+      'e2e@example.test'
+    )
+    process.env.E2E_LOCAL_SETTINGS = '/stray/local.json'
+    delete process.env.TS_E2E_HANDOVER
+    expect(() => handedMailbox()).throws(
+      'the handed settings name no mailbox: run under the devops runner (npm run e2e -- exec)'
+    )
   })
 })

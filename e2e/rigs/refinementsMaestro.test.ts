@@ -1,5 +1,4 @@
-import childProcess from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mock } from 'node:test'
@@ -7,25 +6,50 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
+import { handOver, HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
 import { maestro, navigationDaemonName } from './refinementsMaestro'
+
+const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+
+/** A stand-in `@edge.app/mason-cli` package whose client is `globalThis.__tabRigClient`. */
+function standInClient(dir: string): string {
+  const root = join(dir, 'mason-cli')
+  mkdirSync(join(root, 'dist', 'cjs'), { recursive: true })
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: '@edge.app/mason-cli',
+      main: 'dist/cjs/index.js',
+      exports: './dist/cjs/index.js'
+    })
+  )
+  writeFileSync(
+    join(root, 'dist', 'cjs', 'index.js'),
+    'module.exports = globalThis.__tabRigClient'
+  )
+  return root
+}
 
 describe('legacy navigation device routing', () => {
   let dir: string
   let original: NodeJS.ProcessEnv
   let calls: unknown[][]
-  let settings: string
   beforeEach(() => {
     original = process.env
     process.env = { ...original }
     dir = mkdtempSync(join(tmpdir(), 'nav-rig-'))
-    settings = join(dir, 'settings.json')
-    const client = join(dir, 'client.cjs')
-    writeFileSync(client, 'module.exports = globalThis.__tabRigClient')
-    process.env.E2E_LOCAL_SETTINGS = settings
-    process.env.MASON_CLI_BIN = join(dir, 'maestro')
-    mock.method(childProcess, 'execFileSync', () => undefined)
-    process.env.MASON_CLI_ROOT = client
+    // A stray settings file is never read.
+    const stray = join(dir, 'local.json')
+    writeFileSync(
+      stray,
+      JSON.stringify({
+        maestroClientRoot: '/stray',
+        maestroHub: { address: 'stray.example.test', tokenFile: stray }
+      })
+    )
+    process.env.E2E_LOCAL_SETTINGS = stray
+    process.env.MASON_CLI_BIN = join(dir, 'mason')
+    process.env.MASON_CLI_ROOT = standInClient(dir)
     for (const name of ['MASON_URL', 'MASON_API_KEY'])
       Reflect.deleteProperty(process.env, name)
     calls = []
@@ -33,7 +57,7 @@ describe('legacy navigation device routing', () => {
       __tabRigClient: {
         Mason: {
           connect: async (options: Record<string, unknown>) => {
-            calls.push(['connect', options, process.env.MASON_URL])
+            calls.push(['connect', options])
             return {
               info: { runDir: dir },
               attach: async (o: object) => calls.push(['local', o]),
@@ -56,58 +80,45 @@ describe('legacy navigation device routing', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('reads the client from settings, the binary only from MASON_CLI_BIN, and diagnoses a missing one before connecting', async () => {
-    const client = process.env.MASON_CLI_ROOT
+  const refused = async (name: string, device = 'browser'): Promise<string> => {
+    const daemon = await maestro(name)
+    return await daemon.attach({ device, platform: 'web' }).then(
+      () => '',
+      (caught: unknown) => String(caught)
+    )
+  }
+
+  it('takes the client from MASON_CLI_ROOT and the binary from MASON_CLI_BIN only, never a settings file', async () => {
     const bin = process.env.MASON_CLI_BIN
     delete process.env.MASON_CLI_ROOT
-    delete process.env.MASON_CLI_BIN
-    const refused = async (name: string): Promise<string> =>
-      await maestro(name).then(
-        () => '',
-        (caught: unknown) => String(caught)
-      )
     expect(await refused('missing-client')).includes(
-      'MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)'
+      `no Mason client was handed over: ${UNDER_RUNNER}`
     )
-    writeFileSync(
-      settings,
-      JSON.stringify({ maestroClientRoot: client, maestroBin: '/elsewhere' })
-    )
+    process.env.MASON_CLI_ROOT = standInClient(dir)
+    delete process.env.MASON_CLI_BIN
     expect(await refused('missing-binary')).includes(
-      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+      `MASON_CLI_BIN is not set: ${UNDER_RUNNER}`
     )
     expect(calls).deep.equals([])
     process.env.MASON_CLI_BIN = bin
-    const daemon = await maestro('from-settings')
+    const daemon = await maestro('handed')
     await daemon.attach({ device: 'browser', platform: 'web' })
+    expect(daemon.info?.runDir).equals(dir)
     expect(calls[0]).deep.equals([
       'connect',
-      { name: 'from-settings', bin, idleTimeout: 0, hub: false },
-      undefined
+      { idleTimeout: 0, daemon: 'handed', hub: false, bin }
     ])
     await daemon.shutdown()
   })
 
-  it('routes local and hub targets independently and ends its leases', async () => {
+  it('routes local and target devices independently and ends its leases', async () => {
     mock.timers.enable({ apis: ['setInterval'] })
-    const tokenFile = join(dir, 'token')
-    writeFileSync(tokenFile, 'test-only\n')
-    writeFileSync(
-      settings,
-      JSON.stringify({
-        maestroHub: {
-          address: 'example.test',
-          teamId: 'TEAM',
-          tokenFile
-        }
-      })
-    )
-    process.env.MASON_URL = 'example.test'
+    process.env.MASON_URL = 'https://mason.example.test'
+    process.env.MASON_API_KEY = 'test-only'
     const d = await maestro('nav-test')
     await d.attach({ device: 'browser', platform: 'web' })
     expect(d.info?.runDir).equals(dir)
-    expect(process.env.MASON_URL).equals('example.test')
-    await d.attach({ device: 'phone@hub', platform: 'ios', flowDir: dir })
+    await d.attach({ device: 'phone@node-a', platform: 'ios', flowDir: dir })
     mock.timers.tick(HUB_RENEW_MS)
     await d.shutdown()
     const count = calls.length
@@ -117,35 +128,53 @@ describe('legacy navigation device routing', () => {
       [
         'connect',
         {
-          name: 'nav-test',
+          daemon: 'nav-test',
           bin: process.env.MASON_CLI_BIN,
           idleTimeout: 0,
           hub: false
-        },
-        'example.test'
+        }
       ],
       ['local', { device: 'browser', platform: 'web' }],
       [
         'connect',
         {
-          hub: 'example.test',
-          token: 'test-only',
-          bin: process.env.MASON_CLI_BIN
-        },
-        'example.test'
+          url: 'https://mason.example.test/api/v2/test-devices',
+          token: 'test-only'
+        }
       ],
       [
         'lease',
         {
-          device: 'phone@hub',
+          device: 'phone@node-a',
           holder: 'nav-test',
           ttlSec: HUB_LEASE_SEC,
-          attach: { teamId: 'TEAM', platform: 'ios' }
+          attach: { platform: 'ios' }
         }
       ],
       ['renew', { ttlSec: HUB_LEASE_SEC }],
       ['close'],
       ['shutdown']
+    ])
+  })
+
+  it('attaches a qualified id through the runner’s client while the harness has handed it over', async () => {
+    const takeBack = handOver({
+      maestro: {
+        attach: async options => {
+          calls.push(['runner', options])
+          return {} as any
+        }
+      }
+    })
+    try {
+      const d = await maestro('nav-handed')
+      await d.attach({ device: 'phone@node-a', platform: 'ios', flowDir: dir })
+      await d.shutdown()
+    } finally {
+      takeBack()
+    }
+    expect(calls).deep.equals([
+      ['runner', { device: 'phone@node-a', platform: 'ios' }]
     ])
   })
 
@@ -156,15 +185,12 @@ describe('legacy navigation device routing', () => {
     expect(navigationDaemonName('phone')).equals('run-one-phone')
   })
 
-  it('refuses an unconfigured hub or missing token before device access', async () => {
-    for (const address of [undefined, 'example.test']) {
-      if (address != null) process.env.MASON_URL = address
-      const d = await maestro('nav-test')
-      const error = await d.attach({ device: 'phone@hub' }).then(
-        () => '',
-        (e: unknown) => String(e)
+  it('refuses a qualified id without a handed target before device access', async () => {
+    for (const url of [undefined, 'https://mason.example.test']) {
+      if (url != null) process.env.MASON_URL = url
+      expect(await refused('nav-test', 'phone@node-a')).includes(
+        'MASON_URL and MASON_API_KEY are not set'
       )
-      expect(error).includes(address == null ? 'hub address' : 'client token')
     }
     expect(calls).deep.equals([])
   })

@@ -202,10 +202,13 @@ describe('prepare', function () {
     expect(iosIsPhysical('phone-1', simulator)).equals(true)
   })
 
-  it('installs through the hub only a hub’s own device, even with a hub configured', function () {
-    const hub = { maestroHub: { address: '192.0.2.1:7433', tokenFile: '/t' } }
-    expect(preparesOnHub(hub, 'ANDROID-SERIAL@hub')).equals(true)
-    expect(preparesOnHub(hub, 'SIM-UDID')).equals(false)
-    expect(preparesOnHub({}, 'ANDROID-SERIAL@hub')).equals(false)
+  it('installs through the Mason target only a qualified id, and only with MASON_URL handed over', function () {
+    const target = { MASON_URL: 'https://mason.example.test' }
+    expect(preparesOnHub('ANDROID-SERIAL@node-a', target)).equals(true)
+    expect(preparesOnHub('SIM-UDID', target)).equals(false)
+    expect(preparesOnHub('ANDROID-SERIAL@node-a', {})).equals(false)
+    expect(preparesOnHub('ANDROID-SERIAL@node-a', { MASON_URL: '' })).equals(
+      false
+    )
   })
 })

@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { DetectRow } from './ledger'
+import type { Shortfall } from './shortfalls'
 
 /** A scenario's outcome. Inconclusive is never read as a pass. */
 export type Status =
@@ -59,6 +60,11 @@ export interface RunResult {
   goldens?: { differs: string[]; missing: string[] }
   /** Under `runScenario` with a fault: the fault-detection row for the ledger. */
   detect?: DetectRow
+  /**
+   * Under `runScenario`: the tools the scenario ran that Mason does not give
+   * it, which the runner reports as its Mason shortfalls.
+   */
+  shortfalls?: Shortfall[]
 }
 
 export function writeResult(runDir: string, result: RunResult): string {

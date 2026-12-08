@@ -222,6 +222,15 @@ export function daemonEnv(): NodeJS.ProcessEnv {
   return { ...process.env }
 }
 
+/** The mailbox the devops runner handed over, which an attached stack's fixture seeds with. */
+export function handedMailbox(settings = loadSettings()): string {
+  if (settings.mailbox == null)
+    throw new Error(
+      'the handed settings name no mailbox: run under the devops runner (npm run e2e -- exec)'
+    )
+  return settings.mailbox
+}
+
 /** Stops `name` however it is stuck, then starts it fresh. */
 export function restartDaemon(
   bin: string,
@@ -337,8 +346,7 @@ async function main(): Promise<void> {
       )
     }
     const handle = requireStreamingHandle(entry.handle)
-    const mailbox = loadSettings().mailbox
-    if (mailbox == null) throw new Error('local settings name no mailbox')
+    const mailbox = handedMailbox()
     const artifacts = join(stackArtifacts(), 'attached', stackId)
     fixture = await seedStreamingFixture(
       cwd,

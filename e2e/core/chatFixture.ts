@@ -3,8 +3,6 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { loadSettings } from './settings'
-
 /**
  * A chat history recovery fixture a run starts from: the producer
  * (`scripts/chat-history-recovery-fixtures.ts`) with this runner, scenario
@@ -78,13 +76,9 @@ export async function chatFixtureEnv(
     root,
     `${fixture.runner}-${fixture.scenario}-${surface}-${Date.now()}`
   )
-  // The browser helpers it runs find the Mason client where the e2e settings
-  // say; the binary is MASON_CLI_BIN, which the child inherits.
-  const settings = loadSettings()
-  const maestro: Record<string, string> =
-    settings.maestroClientRoot == null
-      ? {}
-      : { MASON_CLI_ROOT: settings.maestroClientRoot }
+  // The browser helpers it runs find the Mason client and binary the runner
+  // handed over (MASON_CLI_ROOT, MASON_CLI_BIN) and its handover
+  // (TS_E2E_HANDOVER): the child inherits them.
   const { code, stdout } = await new Promise<{
     code: number | null
     stdout: string
@@ -110,7 +104,6 @@ export async function chatFixtureEnv(
         env: {
           ...process.env,
           ...stack.env,
-          ...maestro,
           CHAT_RECOVERY_OWNER_FILE: ownerFile
         },
         stdio: ['ignore', 'pipe', 'ignore']
