@@ -1,8 +1,6 @@
-import { EventEmitter } from 'node:events'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PassThrough } from 'node:stream'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'

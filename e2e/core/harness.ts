@@ -46,8 +46,8 @@ import {
   type Status,
   writeResult
 } from './result'
-import { scenarioSurfaces } from './scenarioNeeds'
 import { inRun } from './runScope'
+import { scenarioSurfaces } from './scenarioNeeds'
 import type { HandedSettings, HandedTools } from './settings'
 import { takeShortfalls } from './shortfalls'
 import { signInOnAnySurface } from './signIn'

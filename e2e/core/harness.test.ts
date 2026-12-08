@@ -432,8 +432,8 @@ describe('the harness entry', function () {
     expect(result.status).equals('passed')
     expect(ran).deep.equals(['go'])
     expect(calls.filter(call => call.startsWith('attach'))).deep.equals([
-      'attach PHONE-A@hub-a:7001 app.example.ios',
-      'attach PHONE-B@hub-b app.example.ios'
+      'attach PHONE-A@node-a app.example.ios',
+      'attach PHONE-B@node-b app.example.ios'
     ])
     const blocked = await runScenario(
       specWith(async () => undefined, {
