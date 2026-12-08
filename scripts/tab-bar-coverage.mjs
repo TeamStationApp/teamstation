@@ -64,7 +64,7 @@ const specs = [
   'src/app/screens/GamesFeedScreen.test.tsx',
   'src/app/screens/HomeScreen.test.tsx',
   'src/app/screens/SchedulePreviewScreen.test.tsx',
-  'src/app/screens/SeasonPresentation.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
   'src/app/screens/EventInfoTab.test.tsx',
   'src/app/screens/BoxScore.test.tsx',
   'src/app/screens/FieldManagerScreen.test.tsx',

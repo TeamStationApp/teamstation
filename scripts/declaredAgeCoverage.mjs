@@ -35,7 +35,7 @@ const specs = [
   'src/app/chat/entityChats.test.tsx',
   'src/app/chat/chatUi.test.tsx',
   'src/app/screens/TeamScreen.test.tsx',
-  'src/app/screens/SeasonPresentation.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
   'src/app/screens/PlayerScreen.test.tsx',
   'src/app/screens/AccountScreen.test.tsx',

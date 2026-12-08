@@ -26,7 +26,7 @@ import { RestError, type RestReader } from './restReader'
 import { type StatsContext, statsField } from './statsField'
 
 /**
- * The read-only GraphQL API over teams, games, players, seasons and stat
+ * The read-only GraphQL API over teams, games, players, divisions and stat
  * lines. There is a query type and nothing else: no mutation and no
  * subscription, so a write cannot be expressed.
  *
@@ -51,7 +51,7 @@ export interface GraphqlContext extends StatsContext {
  * Fields one query may resolve. Depth and reads do not bound the answer: a
  * read is read once and then free, and `Team.games` and `Game.homeTeam` lead
  * back to each other, so an aliased cycle could build millions of objects
- * from a few dozen reads. A team's season of games with their box scores is
+ * from a few dozen reads. A team's division of games with their box scores is
  * some thousands.
  */
 export const MAX_FIELDS = 50000
@@ -184,7 +184,7 @@ async function gameValue(
     return game.listed[name]
   return (await gameDetail(game, context))[name]
 }
-interface SeasonSource {
+interface DivisionSource {
   id: string
   listed?: Json
 }
@@ -202,10 +202,10 @@ const gameDetail = async (
   source: GameSource,
   context: GraphqlContext
 ): Promise<Json> => await read(context, `/games/${id(source.id)}`)
-const seasonDetail = async (
-  source: SeasonSource,
+const divisionDetail = async (
+  source: DivisionSource,
   context: GraphqlContext
-): Promise<Json> => await read(context, `/seasons/${id(source.id)}`)
+): Promise<Json> => await read(context, `/divisions/${id(source.id)}`)
 const playerDetail = async (
   source: PlayerSource,
   context: GraphqlContext
@@ -217,12 +217,12 @@ const group = (detail: Json): Json => (detail.group ?? {}) as Json
 
 const RecordType = new GraphQLObjectType({
   name: 'Record',
-  description: 'Wins, losses and ties in a season.',
+  description: 'Wins, losses and ties in a division.',
   fields: {
     wins: { type: GraphQLInt, resolve: (r: Json) => r.w },
     losses: { type: GraphQLInt, resolve: (r: Json) => r.l },
     ties: { type: GraphQLInt, resolve: (r: Json) => r.t },
-    seasonName: from(GraphQLString)
+    divisionName: from(GraphQLString)
   }
 })
 
@@ -283,7 +283,7 @@ const BattingLineType: GraphQLObjectType = new GraphQLObjectType({
     obp: rate('obp'),
     slg: rate('slg'),
     ops: rate('ops'),
-    seasonAvg: from(
+    divisionAvg: from(
       GraphQLFloat,
       'In a box score: the batting average up to and including this game.'
     )
@@ -377,7 +377,7 @@ const PlayerStatsType = new GraphQLObjectType({
 
 const PlayerTeamType: GraphQLObjectType = new GraphQLObjectType({
   name: 'PlayerTeam',
-  description: 'A team and season a player played in.',
+  description: 'A team and division a player played in.',
   fields: () => ({
     team: {
       type: required(TeamType),
@@ -389,9 +389,9 @@ const PlayerTeamType: GraphQLObjectType = new GraphQLObjectType({
         }
       })
     },
-    seasonId: from(GraphQLID),
-    seasonName: from(GraphQLString),
-    seasonYear: count,
+    divisionId: from(GraphQLID),
+    divisionName: from(GraphQLString),
+    divisionYear: count,
     jersey: from(GraphQLString),
     positions: from(new GraphQLList(GraphQLString)),
     current: from(GraphQLBoolean)
@@ -449,17 +449,17 @@ const PlayerType: GraphQLObjectType = new GraphQLObjectType({
     stats: {
       type: PlayerStatsType,
       args: {
-        seasonId: { type: GraphQLID },
+        divisionId: { type: GraphQLID },
         teamId: { type: GraphQLID },
         year: { type: GraphQLInt }
       },
       resolve: async (
         player: PlayerSource,
-        args: { seasonId?: string; teamId?: string; year?: number },
+        args: { divisionId?: string; teamId?: string; year?: number },
         context: GraphqlContext
       ) =>
         await read(context, `/players/${id(player.userId)}/stats`, {
-          seasonId: args.seasonId,
+          divisionId: args.divisionId,
           teamId: args.teamId,
           year: args.year == null ? undefined : String(args.year)
         })
@@ -500,7 +500,7 @@ const gameField = (
 const GameType: GraphQLObjectType = new GraphQLObjectType({
   name: 'Game',
   description:
-    'A game as the game route gives it: in full to a member of either side or its season, and the non-member view to anyone else.',
+    'A game as the game route gives it: in full to a member of either side or its division, and the non-member view to anyone else.',
   fields: () => ({
     id: { type: required(GraphQLID) },
     homeTeam: {
@@ -519,11 +519,11 @@ const GameType: GraphQLObjectType = new GraphQLObjectType({
         context: GraphqlContext
       ): Promise<TeamSource> => await sideOf(game, 'away', context)
     },
-    season: {
-      type: SeasonType,
+    division: {
+      type: DivisionType,
       resolve: async (game: GameSource, _args, context: GraphqlContext) => {
-        const seasonId = (await gameDetail(game, context)).seasonId
-        return typeof seasonId === 'string' ? { id: seasonId } : null
+        const divisionId = (await gameDetail(game, context)).divisionId
+        return typeof divisionId === 'string' ? { id: divisionId } : null
       }
     },
     startAt: gameField('startAt', GraphQLString),
@@ -614,7 +614,7 @@ const TeamType: GraphQLObjectType = new GraphQLObjectType({
     shortName: {
       type: GraphQLString,
       description:
-        'Where a team listing gave it (Query.teams, Season.teams); null elsewhere, since the team route does not carry it.',
+        'Where a team listing gave it (Query.teams, Division.teams); null elsewhere, since the team route does not carry it.',
       resolve: (team: TeamSource) => team.listed?.shortName ?? null
     },
     logoUrl: {
@@ -631,7 +631,7 @@ const TeamType: GraphQLObjectType = new GraphQLObjectType({
     },
     record: {
       type: RecordType,
-      description: 'In its newest season, where a team listing gave it.',
+      description: 'In its newest division, where a team listing gave it.',
       resolve: (team: TeamSource) => team.listed?.record ?? null
     },
     canViewPrivate: {
@@ -665,27 +665,27 @@ const TeamType: GraphQLObjectType = new GraphQLObjectType({
     },
     batting: {
       type: list(BattingLineType),
-      args: { seasonId: { type: GraphQLID } },
+      args: { divisionId: { type: GraphQLID } },
       resolve: async (
         team: TeamSource,
-        args: { seasonId?: string },
+        args: { divisionId?: string },
         context: GraphqlContext
       ) =>
         await read<Json[]>(context, `/teams/${id(team.id)}/stats`, {
-          seasonId: args.seasonId
+          divisionId: args.divisionId
         })
     },
     pitching: {
       type: list(PitchingLineType),
-      args: { seasonId: { type: GraphQLID } },
+      args: { divisionId: { type: GraphQLID } },
       resolve: async (
         team: TeamSource,
-        args: { seasonId?: string },
+        args: { divisionId?: string },
         context: GraphqlContext
       ) =>
         await read<Json[]>(context, `/teams/${id(team.id)}/stats`, {
           kind: 'pitching',
-          seasonId: args.seasonId
+          divisionId: args.divisionId
         })
     }
   })
@@ -701,7 +701,7 @@ const teamOfListing = (row: Json): TeamSource => ({
   }
 })
 
-// --- Seasons ------------------------------------------------------------
+// --- Divisions ------------------------------------------------------------
 
 const StandingType: GraphQLObjectType = new GraphQLObjectType({
   name: 'Standing',
@@ -729,53 +729,69 @@ const StandingType: GraphQLObjectType = new GraphQLObjectType({
   })
 })
 
-const seasonField = (
+const divisionField = (
   name: string,
   type: GraphQLOutputType
-): GraphQLFieldConfig<SeasonSource, GraphqlContext> => ({
+): GraphQLFieldConfig<DivisionSource, GraphqlContext> => ({
   type,
   resolve: async (
-    season: SeasonSource,
+    division: DivisionSource,
     _args: unknown,
     context: GraphqlContext
-  ) => season.listed?.[name] ?? group(await seasonDetail(season, context))[name]
+  ) =>
+    division.listed?.[name] ??
+    group(await divisionDetail(division, context))[name]
 })
 
-const SeasonType: GraphQLObjectType = new GraphQLObjectType({
-  name: 'Season',
+const DivisionType: GraphQLObjectType = new GraphQLObjectType({
+  name: 'Division',
   fields: () => ({
     id: { type: required(GraphQLID) },
-    name: seasonField('name', GraphQLString),
-    startsOn: seasonField('startsOn', GraphQLString),
-    endsOn: seasonField('endsOn', GraphQLString),
-    leagueId: seasonField('leagueId', GraphQLID),
+    name: divisionField('name', GraphQLString),
+    startsOn: divisionField('startsOn', GraphQLString),
+    endsOn: divisionField('endsOn', GraphQLString),
+    leagueId: divisionField('leagueId', GraphQLID),
     year: {
       type: GraphQLInt,
       description:
-        'Where the season listing gave it (Query.seasons); null elsewhere, since the season route does not carry it.',
-      resolve: (season: SeasonSource) => season.listed?.year ?? null
+        'Where the division listing gave it (Query.divisions); null elsewhere, since the division route does not carry it.',
+      resolve: (division: DivisionSource) => division.listed?.year ?? null
     },
     teams: {
       type: list(TeamType),
-      resolve: async (season: SeasonSource, _args, context: GraphqlContext) =>
-        (await read<Json[]>(context, `/seasons/${id(season.id)}/teams`)).map(
-          teamOfListing
-        )
+      resolve: async (
+        division: DivisionSource,
+        _args,
+        context: GraphqlContext
+      ) =>
+        (
+          await read<Json[]>(context, `/divisions/${id(division.id)}/teams`)
+        ).map(teamOfListing)
     },
     standings: {
       type: list(StandingType),
-      resolve: async (season: SeasonSource, _args, context: GraphqlContext) =>
-        await read<Json[]>(context, `/seasons/${id(season.id)}/standings`)
+      resolve: async (
+        division: DivisionSource,
+        _args,
+        context: GraphqlContext
+      ) =>
+        await read<Json[]>(context, `/divisions/${id(division.id)}/standings`)
     },
     batting: {
       type: list(BattingLineType),
-      resolve: async (season: SeasonSource, _args, context: GraphqlContext) =>
-        (await read(context, `/seasons/${id(season.id)}/stats`)).batting
+      resolve: async (
+        division: DivisionSource,
+        _args,
+        context: GraphqlContext
+      ) => (await read(context, `/divisions/${id(division.id)}/stats`)).batting
     },
     pitching: {
       type: list(PitchingLineType),
-      resolve: async (season: SeasonSource, _args, context: GraphqlContext) =>
-        (await read(context, `/seasons/${id(season.id)}/stats`)).pitching
+      resolve: async (
+        division: DivisionSource,
+        _args,
+        context: GraphqlContext
+      ) => (await read(context, `/divisions/${id(division.id)}/stats`)).pitching
     }
   })
 })
@@ -857,23 +873,23 @@ const QueryType = new GraphQLObjectType({
     stats: statsField({
       player: PlayerType,
       team: TeamType,
-      season: SeasonType,
+      division: DivisionType,
       game: GameType
     }),
     // Root lists may be null, so a refused one leaves its siblings whole.
     teams: {
       type: list(TeamType),
       description:
-        'The caller’s teams, as GET /teams lists them; with seasonId, that season’s teams.',
-      args: { seasonId: { type: GraphQLID }, kind: { type: GraphQLString } },
+        'The caller’s teams, as GET /teams lists them; with divisionId, that division’s teams.',
+      args: { divisionId: { type: GraphQLID }, kind: { type: GraphQLString } },
       resolve: async (
         _root,
-        args: { seasonId?: string; kind?: string },
+        args: { divisionId?: string; kind?: string },
         context: GraphqlContext
       ) =>
         (
           await read<Json[]>(context, '/teams', {
-            season: args.seasonId,
+            division: args.divisionId,
             kind: args.kind
           })
         ).map(teamOfListing)
@@ -895,20 +911,22 @@ const QueryType = new GraphQLObjectType({
         return { id: args.id }
       }
     },
-    seasons: {
-      type: list(SeasonType),
-      description: 'The caller’s seasons, as GET /seasons lists them.',
+    divisions: {
+      type: list(DivisionType),
+      description: 'The caller’s divisions, as GET /divisions lists them.',
       resolve: async (_root, _args, context: GraphqlContext) =>
-        (await read<Json[]>(context, '/seasons')).map((row): SeasonSource => ({
-          id: String(row.id),
-          listed: row
-        }))
+        (await read<Json[]>(context, '/divisions')).map(
+          (row): DivisionSource => ({
+            id: String(row.id),
+            listed: row
+          })
+        )
     },
-    season: {
-      type: SeasonType,
+    division: {
+      type: DivisionType,
       args: { id: { type: required(GraphQLID) } },
       resolve: async (_root, args: { id: string }, context: GraphqlContext) => {
-        await seasonDetail({ id: args.id }, context)
+        await divisionDetail({ id: args.id }, context)
         return { id: args.id }
       }
     },

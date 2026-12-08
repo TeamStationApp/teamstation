@@ -11,9 +11,9 @@ import {
 } from '../../../migrate/testDatabase'
 import { type Database, makeDatabase } from '../../db/database'
 import { type FixtureManifest, makeNonce, type WorldContext } from './accounts'
-import { runAutoSchedulerSeason } from './autoSchedulerSeason'
+import { runAutoSchedulerDivision } from './autoSchedulerDivision'
 import { WORLDS } from './cli'
-import { runSeasonRefinements } from './seasonRefinements'
+import { runDivisionRefinements } from './divisionRefinements'
 import { runSettingsLeague } from './settingsLeague'
 import { runUmpireLeaderboard } from './umpireLeaderboard'
 import { runUmpireLeague } from './umpireLeague'
@@ -37,8 +37,8 @@ const NEW_WORLDS: Record<
 > = {
   'umpire-league': runUmpireLeague,
   'umpire-leaderboard': runUmpireLeaderboard,
-  'auto-scheduler-season': runAutoSchedulerSeason,
-  'season-refinements': runSeasonRefinements,
+  'auto-scheduler-division': runAutoSchedulerDivision,
+  'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'user-ids': runUserIds
 }

@@ -33,7 +33,7 @@ const NO_MEDIA = {
   space: {}
 } as unknown as MediaContext
 
-/** The day of the season's events and of its scheduled and final games. */
+/** The day of the division's events and of its scheduled and final games. */
 const GAME_DAY = '2027-04-10T19:00:00Z'
 const GAME_END = '2027-04-10T21:00:00Z'
 
@@ -44,7 +44,7 @@ export const READER_ROLES: Role[] = ['scorekeeper', 'coach']
  * What the public pages, the settings cards and a game's playback read.
  *
  * Babe Ruth (`admin`, a site administrator) runs the Willow Woods league,
- * whose Winter Weekends (2027) and Spring Playoffs (2028) seasons both hold
+ * whose Winter Weekends (2027) and Spring Playoffs (2028) divisions both hold
  * his Winter Wolves; he is also their scorekeeper and coach. Lou Gehrig
  * runs another league whose tournament holds the Orchard Owls, and Mike
  * Trout (`nonmember`) belongs to no team here and owns a standalone one.
@@ -76,10 +76,10 @@ export async function runUiTweaks(
   let key = 0
   const group = async (
     by: FixtureAccount,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
     dates: { startsOn: string; endsOn: string },
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     const id = (
       await createGroup(
@@ -116,13 +116,13 @@ export async function runUiTweaks(
   }
   const regular = { startsOn: '2027-03-01', endsOn: '2027-05-31' }
   const league = await group(admin, 'league', `Willow Woods ${nonce}`, regular)
-  const season = await group(admin, 'season', 'Winter Weekends', regular, {
+  const division = await group(admin, 'division', 'Winter Weekends', regular, {
     kind: 'league',
     id: league
   })
   const playoffs = await group(
     admin,
-    'season',
+    'division',
     'Spring Playoffs',
     { startsOn: '2028-03-01', endsOn: '2028-05-31' },
     { kind: 'league', id: league }
@@ -133,17 +133,23 @@ export async function runUiTweaks(
     `Demo League B ${nonce}`,
     regular
   )
-  const rivalSeason = await group(rival, 'season', 'Demo Tournament', regular, {
-    kind: 'league',
-    id: rivalLeague
-  })
+  const rivalDivision = await group(
+    rival,
+    'division',
+    'Demo Tournament',
+    regular,
+    {
+      kind: 'league',
+      id: rivalLeague
+    }
+  )
   const wolves = await group(admin, 'team', `Winter Wolves ${nonce}`, regular, {
-    kind: 'season',
-    id: season
+    kind: 'division',
+    id: division
   })
   const owls = await group(rival, 'team', `Orchard Owls ${nonce}`, regular, {
-    kind: 'season',
-    id: rivalSeason
+    kind: 'division',
+    id: rivalDivision
   })
   const standalone = await group(
     nonmember,
@@ -151,17 +157,17 @@ export async function runUiTweaks(
     `Demo Visitors ${nonce}`,
     regular
   )
-  for (const seasonId of [season, playoffs])
+  for (const divisionId of [division, playoffs])
     await db
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values({
-        season_id: seasonId,
+        division_id: divisionId,
         team_id: wolves,
         joined_at: new Date('2027-01-01T00:00:00Z'),
         active: true
       })
       .onConflict(oc =>
-        oc.columns(['season_id', 'team_id']).doUpdateSet({ active: true })
+        oc.columns(['division_id', 'team_id']).doUpdateSet({ active: true })
       )
       .execute()
   for (const role of READER_ROLES)
@@ -212,7 +218,7 @@ export async function runUiTweaks(
         id: games.scheduledGame,
         home_team_id: wolves,
         away_team_id: owls,
-        season_id: season,
+        division_id: division,
         start_at: new Date(GAME_DAY),
         end_at: new Date(GAME_END),
         timezone: 'UTC',
@@ -223,7 +229,7 @@ export async function runUiTweaks(
         id: games.liveGame,
         home_team_id: wolves,
         away_team_id: owls,
-        season_id: season,
+        division_id: division,
         start_at: new Date(now - 3600_000),
         end_at: new Date(now + 3600_000),
         timezone: 'UTC',
@@ -234,7 +240,7 @@ export async function runUiTweaks(
         id: games.finalGame,
         home_team_id: wolves,
         away_team_id: owls,
-        season_id: season,
+        division_id: division,
         start_at: new Date(GAME_DAY),
         end_at: new Date(GAME_END),
         timezone: 'UTC',
@@ -272,10 +278,10 @@ export async function runUiTweaks(
     accounts: { admin, rival, nonmember, player },
     ids: {
       league,
-      season,
+      division,
       playoffs,
       rivalLeague,
-      rivalSeason,
+      rivalDivision,
       wolves,
       owls,
       standalone,

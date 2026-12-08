@@ -434,7 +434,7 @@ describe('signing in from an app', function () {
       device_name: 'iPhone',
       days: 30
     })
-    // A named device keeps its name and its season, whatever model it is.
+    // A named device keeps its name and its division, whatever model it is.
     await post('/auth/email-code', {
       email: 'named@example.com',
       appOrigin: APP1

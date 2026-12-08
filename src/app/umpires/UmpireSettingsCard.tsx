@@ -32,7 +32,7 @@ export function UmpireSettingsCard({
   const [settings, setSettings] = useState<UmpireSettings>()
   const { error, busy, run, live } = useUmpireWork(league)
   // Levels and types, added on the screens pushed over this one, enable the
-  // season requirements below.
+  // division requirements below.
   const reveals = useSceneReveals()
   useEffect(() => {
     run(async () => {
@@ -91,7 +91,7 @@ export function UmpireSettingsCard({
           }}
         />
         <ListRow
-          title="Set Season Requirements"
+          title="Set Division Requirements"
           muted={disabled || !hasLevels}
           disabled={disabled || !hasLevels}
           onPress={() => {

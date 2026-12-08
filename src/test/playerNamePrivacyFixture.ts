@@ -19,10 +19,10 @@ export const MOOKIE = 7003
 export const TEAMMATE = 4001
 /**
  * Mike Trout, the group fixture's account 103: a member of Spring
- * (`season_members`) who plays on no team of it.
+ * (`division_members`) who plays on no team of it.
  */
 export const TROUT = 103
-/** Spring's coach (a season role), who manages Spring's people. */
+/** Spring's coach (a division role), who manages Spring's people. */
 export const SPRING_COACH = 307
 
 const fillers = (start: number): number[] =>
@@ -31,7 +31,7 @@ const fillers = (start: number): number[] =>
 /**
  * The people, teams and game every player name privacy pass reads, invented
  * throughout: Alex Lee of Demo Hawks, whom Spring and Fall of the league
- * Lakeshore manage and who also compete in a third season, batting against
+ * Lakeshore manage and who also compete in a third division, batting against
  * Riley Chen after one pitch. Alex's parent is linked to Alex alone, and
  * Mookie Betts is on Demo Hawks' roster beside him. Mike Trout is a member
  * of Spring who plays on none of its teams, and Ryne Sandberg coaches Spring.
@@ -46,23 +46,23 @@ export async function seedPrivacyGame(
     .where('id', '=', f.leagueA)
     .execute()
   await db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ name: 'Spring' })
-    .where('id', '=', f.seasonA)
+    .where('id', '=', f.divisionA)
     .execute()
   await db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ name: 'Fall' })
     .where('id', '=', f.playoffs)
     .execute()
   await db
-    .insertInto('season_team_parents')
-    .values({ season_id: f.playoffs, team_id: f.teamA })
+    .insertInto('division_team_parents')
+    .values({ division_id: f.playoffs, team_id: f.teamA })
     .execute()
-  // A season Demo Hawks only competes in, which must contribute nothing.
+  // A division Demo Hawks only competes in, which must contribute nothing.
   await db
-    .insertInto('season_teams')
-    .values({ season_id: f.seasonB, team_id: f.teamA })
+    .insertInto('division_teams')
+    .values({ division_id: f.divisionB, team_id: f.teamA })
     .execute()
   const hawks = fillers(4000)
   const eagles = fillers(4100)
@@ -147,19 +147,19 @@ export async function seedPrivacyGame(
     .values({
       id: makeId('scopeRole'),
       user_id: userIdOfGumbo(SPRING_COACH),
-      scope_type: 'season',
-      scope_id: f.seasonA,
+      scope_type: 'division',
+      scope_id: f.divisionA,
       role: 'coach',
       granted_by: userIdOfGumbo(101),
       granted_at: new Date()
     })
     .execute()
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: userIdOfGumbo(TROUT),
-      season_id: f.seasonA,
+      division_id: f.divisionA,
       joined_at: new Date()
     })
     .execute()

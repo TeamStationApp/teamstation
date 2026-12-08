@@ -1,10 +1,10 @@
 import { asArray, asObject, asString, type Cleaner } from 'cleaners'
 
 import {
+  asDivisionGame,
   asGameDetail,
   asPage,
   asRosterEntry,
-  asSeasonGame,
   asStoredGameAnswer,
   type ClientOptions,
   type GameDetail,
@@ -135,7 +135,7 @@ export const REFRESH_RETRY_MS = 5000
 export const REFRESH_TRIES = 4
 
 /**
- * What a new team, season or game says while the last request could not
+ * What a new team, division or game says while the last request could not
  * leave the device: they are made on the server, and never queued.
  */
 export const OFFLINE_CREATE_MESSAGE = "Available when you're back online."
@@ -769,7 +769,7 @@ export class CachingClient extends TeamStationClient {
   }
 
   /**
-   * A team, a season, an event and a game are made on the server, and only
+   * A team, a division, an event and a game are made on the server, and only
    * there: with no signal they are refused before anything is sent or kept.
    */
   private refuseOffline(): void {
@@ -985,7 +985,7 @@ export class CachingClient extends TeamStationClient {
             try {
               startOf.set(
                 row.id,
-                Date.parse(asSeasonGame(JSON.parse(row.body)).startAt ?? '')
+                Date.parse(asDivisionGame(JSON.parse(row.body)).startAt ?? '')
               )
             } catch {
               // A row that does not read keeps its place.

@@ -5,11 +5,11 @@ import type { Database } from '../db/database'
 
 /**
  * The fence a `games` row is played to, in feet, as SQL on that row: its own,
- * else its season's, else that season's league's, else
+ * else its division's, else that division's league's, else
  * `DEFAULT_FENCE_DISTANCE_FT`. It reads the row as `games`, so it serves a
  * select from `games` and an update of it alike.
  */
-export const resolvedFenceDistance = sql<number>`coalesce(games.fence_distance_ft, (select coalesce(seasons.fence_distance_ft, leagues.fence_distance_ft) from seasons left join leagues on leagues.id = seasons.league_id where seasons.id = games.season_id), ${DEFAULT_FENCE_DISTANCE_FT}::integer)`
+export const resolvedFenceDistance = sql<number>`coalesce(games.fence_distance_ft, (select coalesce(divisions.fence_distance_ft, leagues.fence_distance_ft) from divisions left join leagues on leagues.id = divisions.league_id where divisions.id = games.division_id), ${DEFAULT_FENCE_DISTANCE_FT}::integer)`
 
 /**
  * Whether a game has plays stored. A game's fence is fixed from its first

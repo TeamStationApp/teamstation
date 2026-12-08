@@ -75,7 +75,7 @@ export function offlineSpec(
 /** The `offline-cache` world as the phone shows it. */
 export const NAMES = {
   league: 'Offline Demo League',
-  season: 'Offline Fall Demo',
+  division: 'Offline Fall Demo',
   opened: 'Offline Falcons',
   unopened: 'Offline Herons',
   opponent: 'Offline Owls',
@@ -97,7 +97,7 @@ export interface OfflineWorld {
   manifest: FixtureManifest
   openedTeam: string
   unopenedTeam: string
-  season: string
+  division: string
   league: string
   upcomingGame: string
   pastGame: string
@@ -113,7 +113,7 @@ export async function offlineWorld(ctx: HarnessContext): Promise<OfflineWorld> {
     manifest,
     openedTeam: ids.openedTeam,
     unopenedTeam: ids.unopenedTeam,
-    season: ids.season,
+    division: ids.division,
     league: ids.league,
     upcomingGame: ids.upcomingGame,
     pastGame: ids.pastGame,

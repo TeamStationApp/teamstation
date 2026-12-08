@@ -24,7 +24,7 @@ describe('player name privacy from the database', function () {
   let f: GroupFixture
 
   const set = async (
-    table: 'leagues' | 'seasons' | 'teams',
+    table: 'leagues' | 'divisions' | 'teams',
     id: string,
     value: string | null
   ): Promise<void> => {
@@ -40,15 +40,15 @@ describe('player name privacy from the database', function () {
   before(async function () {
     f = await groupFixture()
     await f.h.db
-      .insertInto('season_team_parents')
-      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .insertInto('division_team_parents')
+      .values({ division_id: f.playoffs, team_id: f.teamA })
       .execute()
   })
   after(async function () {
     await f.h.close()
   })
   beforeEach(async function () {
-    for (const table of ['leagues', 'seasons', 'teams'] as const)
+    for (const table of ['leagues', 'divisions', 'teams'] as const)
       await f.h.db
         .updateTable(table)
         .set({ player_name_privacy: null })
@@ -70,17 +70,17 @@ describe('player name privacy from the database', function () {
     })
   })
 
-  it('takes the stricter of two managing seasons and names it', async function () {
-    await set('seasons', f.seasonA, 'full')
-    await set('seasons', f.playoffs, 'firstLastInitial')
+  it('takes the stricter of two managing divisions and names it', async function () {
+    await set('divisions', f.divisionA, 'full')
+    await set('divisions', f.playoffs, 'firstLastInitial')
     const resolved = await team()
     expect(resolved.format).equals('firstLastInitial')
     expect(resolved.inheritedFrom).deep.equals([
-      { kind: 'season', id: f.playoffs, name: 'Demo Playoffs' }
+      { kind: 'division', id: f.playoffs, name: 'Demo Playoffs' }
     ])
   })
 
-  it('reaches a league through a season on Default', async function () {
+  it('reaches a league through a division on Default', async function () {
     await set('leagues', f.leagueA, 'full')
     const resolved = await team()
     expect(resolved.format).equals('full')
@@ -88,17 +88,21 @@ describe('player name privacy from the database', function () {
       'league'
     ])
     expect(
-      (await loadPlayerNamePrivacy(f.h.db, { kind: 'season', id: f.seasonA }))
-        .format
+      (
+        await loadPlayerNamePrivacy(f.h.db, {
+          kind: 'division',
+          id: f.divisionA
+        })
+      ).format
     ).equals('full')
   })
 
-  it('ignores a season the team only competes in', async function () {
+  it('ignores a division the team only competes in', async function () {
     await f.h.db
-      .insertInto('season_teams')
-      .values({ season_id: f.seasonB, team_id: f.teamA })
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionB, team_id: f.teamA })
       .execute()
-    await set('seasons', f.seasonB, 'full')
+    await set('divisions', f.divisionB, 'full')
     await set('leagues', f.leagueB, 'full')
     expect((await team()).format).equals('firstLastInitial')
   })
@@ -183,15 +187,15 @@ describe('player name privacy from the database', function () {
   })
 
   it('answers the value, the format and its source on group detail', async function () {
-    await set('seasons', f.seasonA, 'full')
-    await set('seasons', f.playoffs, 'firstLastInitial')
+    await set('divisions', f.divisionA, 'full')
+    await set('divisions', f.playoffs, 'firstLastInitial')
     const detail = asGroupDetail(
       await (await f.h.request('GET', `/teams/${f.teamA}`)).json()
     )
     expect(detail.playerNamePrivacy).equals(null)
     expect(detail.playerNamePrivacyFormat).equals('firstLastInitial')
     expect(detail.playerNamePrivacyInheritedFrom).deep.equals([
-      { kind: 'season', id: f.playoffs, name: 'Demo Playoffs' }
+      { kind: 'division', id: f.playoffs, name: 'Demo Playoffs' }
     ])
   })
 

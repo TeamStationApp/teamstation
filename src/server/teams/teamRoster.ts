@@ -58,15 +58,15 @@ async function heldAgainst(
  * the people `reader` may read in full. A route that has authorized roster
  * management may explicitly request private name details.
  *
- * The people are every member of the team, everybody a season or league
+ * The people are every member of the team, everybody a division or league
  * above it makes a member of it, everybody given a role on the team, on the
- * seasons it belongs to or on its league, every guardian of one of its
+ * divisions it belongs to or on its league, every guardian of one of its
  * players, and everybody who follows it.
  *
  * Each person is listed once, in the first section that fits: `admin`
  * (owner, manager or an admin role), `staff` (any role flag), `player`,
  * `family` (a guardian of a player here), `spectator` (a member with none of
- * those, of the team or through its season or league), then `follower`.
+ * those, of the team or through its division or league), then `follower`.
  * Somebody who coaches and is also a parent is staff, which is what they are
  * here for; a member who follows the team too is a spectator.
  *
@@ -93,11 +93,11 @@ export async function teamRoster(
   const core = await teamRosterCore(db, teamId, cache)
   const members = core.members
 
-  // The seasons and leagues above the team, read once for its roles and its
+  // The divisions and leagues above the team, read once for its roles and its
   // members both.
   const levels = await levelsAboveTeam(db, teamId)
   const given = await givenRoleLevelsAt(db, { teamId, ...levels })
-  // A member of the team itself, unless a season or league above makes them
+  // A member of the team itself, unless a division or league above makes them
   // one too: the highest level is the one their pill names.
   const memberLevels = new Map<string, RoleLevel>(
     members.map(row => [row.userId, 'team'])
@@ -148,42 +148,42 @@ export async function teamRoster(
 }
 
 /**
- * The people of a season or a league, in the roster's six sections, read the
+ * The people of a division or a league, in the roster's six sections, read the
  * way a team's are one level up.
  *
- * - **Admins** and **Staff**: roles given on the season or its league (on
+ * - **Admins** and **Staff**: roles given on the division or its league (on
  *   the league alone for a league), the league's carrying its pill.
  * - **Family members**: the guardians of everybody who plays now on a team
  *   the level reaches, as membership and roles reach it (`teamsUnder`).
- * - **Spectators**: members of the season or its league, the league's with
- *   a "League spectator" pill on a season's list.
- * - **Followers**: people who follow this season or league itself.
+ * - **Spectators**: members of the division or its league, the league's with
+ *   a "League spectator" pill on a division's list.
+ * - **Followers**: people who follow this division or league itself.
  *
  * Nobody is listed for playing: a player with another tie here is in that
  * tie's section, still marked a player, and one who only plays is left out.
  *
- * Undefined for a season or league that is not there.
+ * Undefined for a division or league that is not there.
  */
 export async function levelPeople(
   db: Kysely<Database>,
   space: MediaContext['space'] | undefined,
-  ref: { kind: 'season' | 'league'; id: string },
+  ref: { kind: 'division' | 'league'; id: string },
   viewer?: { userId: string; isAdmin: boolean },
   reader?: Reader,
   /** What the reader may see, for the affiliation lines; none leaves them empty. */
   scopes?: VisibleScopes
 ): Promise<RosterEntry[] | undefined> {
-  let levels: { seasonIds: string[]; leagueIds: string[] }
-  if (ref.kind === 'season') {
-    const season = await db
-      .selectFrom('seasons')
+  let levels: { divisionIds: string[]; leagueIds: string[] }
+  if (ref.kind === 'division') {
+    const division = await db
+      .selectFrom('divisions')
       .select('league_id')
       .where('id', '=', ref.id)
       .executeTakeFirst()
-    if (season == null) return undefined
+    if (division == null) return undefined
     levels = {
-      seasonIds: [ref.id],
-      leagueIds: season.league_id == null ? [] : [season.league_id]
+      divisionIds: [ref.id],
+      leagueIds: division.league_id == null ? [] : [division.league_id]
     }
   } else {
     const league = await db
@@ -192,7 +192,7 @@ export async function levelPeople(
       .where('id', '=', ref.id)
       .executeTakeFirst()
     if (league == null) return undefined
-    levels = { seasonIds: [], leagueIds: [ref.id] }
+    levels = { divisionIds: [], leagueIds: [ref.id] }
   }
   const given = await givenRoleLevelsAt(db, levels)
   const memberLevels: Map<string, RoleLevel> = await membersOfLevels(db, levels)
@@ -314,11 +314,11 @@ async function viewerIds(
   return new Set((await onePerson(db, viewer.userId)).userIds)
 }
 
-/** A team's roster, or a season's or league's people list. */
+/** A team's roster, or a division's or league's people list. */
 export async function peopleAt(
   db: Kysely<Database>,
   space: MediaContext['space'] | undefined,
-  ref: { kind: 'league' | 'season' | 'team'; id: string },
+  ref: { kind: 'league' | 'division' | 'team'; id: string },
   viewer?: { userId: string; isAdmin: boolean },
   cache?: ValkeyCache,
   reader?: Reader,
@@ -346,12 +346,12 @@ export async function peopleAt(
 
 /**
  * Whether somebody may be opened as a person from a level: they are on its
- * people list, in any section, or they play on a team it reaches. A season's
+ * people list, in any section, or they play on a team it reaches. A division's
  * or league's list leaves out who only plays, and their profile still opens.
  */
 export async function onPeopleList(
   db: Kysely<Database>,
-  ref: { kind: 'league' | 'season' | 'team'; id: string },
+  ref: { kind: 'league' | 'division' | 'team'; id: string },
   userId: string,
   viewer?: { userId: string; isAdmin: boolean }
 ): Promise<boolean> {
@@ -375,18 +375,18 @@ export async function onPeopleList(
     if (team == null) return false
     const above = await levelsAboveTeam(db, ref.id)
     levels.push(
-      ...above.seasonIds.map(id => ({ kind: 'season' as const, id })),
+      ...above.divisionIds.map(id => ({ kind: 'division' as const, id })),
       ...above.leagueIds.map(id => ({ kind: 'league' as const, id }))
     )
-  } else if (ref.kind === 'season') {
-    const season = await db
-      .selectFrom('seasons')
+  } else if (ref.kind === 'division') {
+    const division = await db
+      .selectFrom('divisions')
       .select('league_id')
       .where('id', '=', ref.id)
       .executeTakeFirst()
-    if (season == null) return false
-    if (season.league_id != null)
-      levels.push({ kind: 'league', id: season.league_id })
+    if (division == null) return false
+    if (division.league_id != null)
+      levels.push({ kind: 'league', id: division.league_id })
   } else if (
     (await db
       .selectFrom('leagues')
@@ -405,9 +405,9 @@ export async function onPeopleList(
   const reaches = async (teamId: string): Promise<boolean> => {
     if (ref.kind === 'team') return teamId === ref.id
     const above = await levelsAboveTeam(db, teamId)
-    return (ref.kind === 'season' ? above.seasonIds : above.leagueIds).includes(
-      ref.id
-    )
+    return (
+      ref.kind === 'division' ? above.divisionIds : above.leagueIds
+    ).includes(ref.id)
   }
   if (ref.kind !== 'team') {
     for (const team of await teamsPlayedOnNow(db, [userId]))
@@ -428,7 +428,7 @@ export async function onPeopleList(
     return true
 
   // The team roster can show a held child's family to a viewer who may see their full name.
-  // Season and league lists only include family through a settled player.
+  // Division and league lists only include family through a settled player.
   for (const child of await guardedPlayers(db, userId)) {
     const held = await openAddTeams(db, [child])
     for (const team of await teamsPlayedOnNow(db, [child])) {
@@ -510,13 +510,13 @@ async function sectionPeople(
   facts: {
     ownLevel: RoleLevel
     /**
-     * Whether the list has a Players section: a team's roster does; a season's
+     * Whether the list has a Players section: a team's roster does; a division's
      * or league's places each player by their other tie there.
      */
     listsPlayers?: boolean
     /**
      * People named with the list, so its names are worked out across both,
-     * but not on it: the players a season's or league's family lines name.
+     * but not on it: the players a division's or league's family lines name.
      */
     namedOnly?: PeopleRow[]
     /** The roles given here and above, each at the highest level giving it. */
@@ -581,7 +581,9 @@ async function sectionPeople(
       readsFull: naming.readsFull
     }
   )
-  const above = (level: RoleLevel | undefined): level is 'season' | 'league' =>
+  const above = (
+    level: RoleLevel | undefined
+  ): level is 'division' | 'league' =>
     level != null && level !== ownLevel && level !== 'team'
 
   const placed = (

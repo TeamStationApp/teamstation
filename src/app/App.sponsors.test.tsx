@@ -42,7 +42,7 @@ function signedIn(): void {
   proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
   proto.hasNotifications = async () => false
   proto.teams = async () => []
-  proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+  proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
   proto.ownGroups = async () => []
   proto.group = async ref =>
     asGroupDetail({
@@ -57,7 +57,7 @@ function signedIn(): void {
       parents: [],
       children: [],
       competingTeams: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       staff: [],
       games: [],
       canManage: true

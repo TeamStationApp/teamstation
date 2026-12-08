@@ -67,7 +67,7 @@ export async function runObservabilityFunnel(
     .insertInto('games')
     .values({
       id: game,
-      season_id: null,
+      division_id: null,
       home_team_id: creatorTeam.id,
       away_team_id: joinTeam.id,
       start_at: new Date(Date.now() - 2 * 3_600_000),

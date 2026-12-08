@@ -89,18 +89,18 @@ describe('the guardians pages’ logic', function () {
     expect(
       teamRowText({
         team: 'Demo Hawks',
-        season: 'Demo Regular',
+        division: 'Demo Regular',
         positions: ['SS', '2B'],
         jersey: '7'
       })
     ).equals('Demo HawksDemo Regular · SS · 2B#7chevron_right')
     expect(
-      teamRowText({ team: 'Demo Comets', season: 'Demo Playoffs' })
+      teamRowText({ team: 'Demo Comets', division: 'Demo Playoffs' })
     ).equals('Demo CometsDemo Playoffschevron_right')
     expect(
       teamRowText({
         team: 'Demo Comets',
-        season: 'Demo Playoffs',
+        division: 'Demo Playoffs',
         positions: []
       })
     ).equals('Demo CometsDemo Playoffschevron_right')

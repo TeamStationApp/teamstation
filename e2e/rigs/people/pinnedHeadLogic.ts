@@ -16,9 +16,9 @@ export const PLAYER_NAME = 'Mookie B'
 /** The row the schedule opens on, and the one just above it. */
 export const NEXT_ROW = 'vs Falcons'
 export const PREVIOUS_ROW = '@ Owls'
-/** The first game of the season, the top of the list. */
+/** The first game of the division, the top of the list. */
 export const FIRST_ROW = 'vs Cranes'
-/** The row a finished season opens on: its last game. */
+/** The row a finished division opens on: its last game. */
 export const LAST_ROW = '@ Marlins'
 
 /**
@@ -94,7 +94,7 @@ export function gapAbove(
 }
 
 /**
- * Whether a finished season's last game stands where the page's end puts
+ * Whether a finished division's last game stands where the page's end puts
  * it, or still lower on its way there: its card's room over the bar `nav`
  * is at most the end's `gap` (points) and `slack`. A last game stopped
  * higher, with room left under it, is a page its anchor never moved.
@@ -371,9 +371,9 @@ export function feedPairs(
 
 /**
  * A team's page in the `team-schedule` world, by its app link's path: the
- * `normal` season's team, or the `over` (finished) one's.
+ * `normal` division's team, or the `over` (finished) one's.
  */
 export const teamPath = (
   world: { ids: Record<string, string> },
-  season = 'normal'
-): string => `teams/${world.ids[`${season}Team`]}`
+  division = 'normal'
+): string => `teams/${world.ids[`${division}Team`]}`

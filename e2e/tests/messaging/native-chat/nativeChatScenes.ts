@@ -648,7 +648,7 @@ export async function prepareNativeScene(
     fixture.oversizePhotoPath = oversizePng(join(out, 'oversize-photo.png'))
   if (branch === 'picker-document-large') {
     // A document just over the limit, which the picker must refuse by size.
-    const name = 'season-archive-notes.txt'
+    const name = 'division-archive-notes.txt'
     const path = join(out, name)
     writeFileSync(path, Buffer.alloc(ATTACHMENT_LIMIT + 1024 * 1024, 'a'))
     fixture.oversizeDocumentName = name
@@ -734,10 +734,10 @@ export async function prepareNativeScene(
     scene.expectedComposer = 'closed'
   }
   if (branch === 'restricted-readOnly') {
-    // A season admin's announcement the coach may read and react to.
+    // A division admin's announcement the coach may read and react to.
     const admin = await world.provider('S')
-    const announcements = world.ids.seasonAnnouncements
-    const note = await send(admin, announcements, 'Season notice for readers')
+    const announcements = world.ids.divisionAnnouncements
+    const note = await send(admin, announcements, 'Division notice for readers')
     const listed = (
       await (await world.provider('Hc')).client.chatConversations()
     ).find(row => row.id === announcements)
@@ -961,7 +961,7 @@ export async function prepareNativeScene(
       actorUserId: people.Hc.userId,
       conversationId: room.id,
       current: { id: current.id, body: current.body },
-      readOnlyId: world.ids.seasonAnnouncements,
+      readOnlyId: world.ids.divisionAnnouncements,
       departing: (['Ha'] as const).map(key => ({
         userId: people[key].userId,
         email: people[key].email,

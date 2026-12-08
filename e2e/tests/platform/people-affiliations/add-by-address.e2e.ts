@@ -18,7 +18,7 @@ import {
 } from '../../../rigs/platform/peopleSections'
 
 /**
- * A season with no staff offers Add Staff beside its count of none, and Add
+ * A division with no staff offers Add Staff beside its count of none, and Add
  * People adds a person nobody can find by name through their address, as a
  * spectator. Apart from `sections-and-affiliations` because the address it
  * adds is a test mailbox's, which mail capture keeps.
@@ -38,7 +38,7 @@ async function seed(ctx: HarnessContext): Promise<{
 export default defineHarness({
   id: 'platform/people-affiliations/add-by-address',
   title:
-    "A season's empty Staff offers its add, and Add People adds a person by address",
+    "A division's empty Staff offers its add, and Add People adds a person by address",
   kind: 'e2e',
   covers: [
     'src/app/components/PeopleList.tsx',
@@ -65,12 +65,12 @@ export default defineHarness({
       const web = await signedInAt(
         ctx,
         'leagueAdmin',
-        peoplePath('season', world.ids.playoffs),
+        peoplePath('division', world.ids.playoffs),
         'STAFF'
       )
       const pill = '[data-testid="people-add-staff"]'
       await waitForCss(web, pill)
-      await ctx.checkpoint('season-empty-staff', {
+      await ctx.checkpoint('division-empty-staff', {
         expect: [{ text: 'STAFF' }],
         readBack: async () => {
           expect(await sectionCount(web, pill), 'Staff counts none').equals('0')
@@ -111,7 +111,7 @@ export default defineHarness({
         readBack: async () => {
           const rows = await stackSql(
             ctx,
-            'select user_id from season_members where season_id = $1 and user_id = $2',
+            'select user_id from division_members where division_id = $1 and user_id = $2',
             [world.ids.playoffs, newcomer.userId]
           )
           expect(rows).to.have.length(1)

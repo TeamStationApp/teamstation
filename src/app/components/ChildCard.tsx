@@ -16,17 +16,17 @@ export interface ChildCardAction {
   onPress: () => void
 }
 export interface ChildCardProps {
-  kind?: 'team' | 'season'
+  kind?: 'team' | 'division'
   /** The child's id, which picks its tile's colour. */
   id: string
-  /** A season's league, whose colour and picture its tile falls back on. */
+  /** A division's league, whose colour and picture its tile falls back on. */
   leagueId?: string | null
   leagueImageUrl?: string | null
   title: string
   imageUrl: string | null
-  /** The line under the name: a season's time frame, a team's record. */
+  /** The line under the name: a division's time frame, a team's record. */
   subtitle?: string
-  /** Tappable pills under the name, e.g. the seasons a team plays in. */
+  /** Tappable pills under the name, e.g. the divisions a team plays in. */
   pills?: ChildCardPill[]
   /** The last line, e.g. where a team is from. */
   footer?: string
@@ -36,12 +36,12 @@ export interface ChildCardProps {
 }
 
 /**
- * One child of a league or a season — a season or a team — as a floating
+ * One child of a league or a division — a division or a team — as a floating
  * card of its own.
  *
  * The whole card opens the child, so the right edge carries no chevron: it
  * carries the ⋮ menu instead, and pressing the ⋮ opens only the menu. League
- * and season pages share this card, so a team looks the same in both.
+ * and division pages share this card, so a team looks the same in both.
  */
 export function ChildCard(props: ChildCardProps): React.ReactElement {
   const { title, imageUrl, subtitle, pills, footer, onPress, actions } = props
@@ -70,7 +70,7 @@ export function ChildCard(props: ChildCardProps): React.ReactElement {
     <Card flush style={styles.card}>
       {/*
         The card's own tap target lies under its content rather than around
-        it, so the season pills are its siblings and never buttons inside a
+        it, so the division pills are its siblings and never buttons inside a
         button. Everything that is not a pill lets the tap through to it.
       */}
       <Pressable
@@ -82,7 +82,7 @@ export function ChildCard(props: ChildCardProps): React.ReactElement {
       <View style={styles.body}>
         <View style={styles.through}>
           <GroupEmblem
-            kind={props.kind ?? 'season'}
+            kind={props.kind ?? 'division'}
             id={props.id}
             leagueId={props.leagueId}
             name={title}

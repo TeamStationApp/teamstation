@@ -104,7 +104,7 @@ export function NotificationsScreen({
   onOpen: (id: string) => void
   /**
    * A scheduling notice opens what it names: a venue, a game, a league's
-   * Auto-Scheduler or a season. An umpire notice opens its league's umpire
+   * Auto-Scheduler or a division. An umpire notice opens its league's umpire
    * schedule on its game. It is marked read first.
    */
   onOpenTarget?: (notice: Notification) => void
@@ -330,7 +330,7 @@ export function NotificationsScreen({
         </View>
         <Text style={styles.hint}>
           Oldest first. Any eligible administrator can answer on behalf of their
-          team, season or league.
+          team, division or league.
         </Text>
         {list.loading && <Text style={styles.hint}>Loading…</Text>}
         {shownError !== '' && (
@@ -769,7 +769,7 @@ function NotificationDetail({
       if (mounted.current) setBusy(false)
     }
   }
-  /** Leaves the team, season or league somebody was added to. */
+  /** Leaves the team, division or league somebody was added to. */
   const leave = async (): Promise<void> => {
     const group = item?.leave
     if (busy || group == null) return

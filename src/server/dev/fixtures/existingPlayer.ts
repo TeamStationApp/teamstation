@@ -101,9 +101,9 @@ function day(offset: number): string {
  * port of `scripts/e2e/existingPlayer/fixture.ts`, so a stack holds as many
  * copies as scenarios seeded, each disjoint from the others.
  *
- * - A league with a current season. Ridgeview Falcons (home) and Lakeside
+ * - A league with a current division. Ridgeview Falcons (home) and Lakeside
  *   Herons (away) play in it today; Valley Bears are in it too.
- * - Hillcrest Hawks are in the same league's other season, and Coastal
+ * - Hillcrest Hawks are in the same league's other division, and Coastal
  *   Gulls in another league altogether.
  * - The coach administers, coaches and scores the Falcons and is a member
  *   of Ridgeview Owls, who have 42 players. The guardian guards Mookie
@@ -134,9 +134,9 @@ export async function runExistingPlayer(
   const ids: Record<string, string> = {
     league: makeId('league'),
     otherLeague: makeId('league'),
-    season: makeId('season'),
-    pastSeason: makeId('season'),
-    otherSeason: makeId('season'),
+    division: makeId('division'),
+    pastDivision: makeId('division'),
+    otherDivision: makeId('division'),
     game: makeId('game')
   }
   await db
@@ -148,10 +148,10 @@ export async function runExistingPlayer(
     .execute()
   const year = Number(day(0).slice(0, 4))
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values([
       {
-        id: ids.season,
+        id: ids.division,
         league_id: ids.league,
         name: named('Fall Ball'),
         year,
@@ -159,7 +159,7 @@ export async function runExistingPlayer(
         ends_on: day(120)
       },
       {
-        id: ids.pastSeason,
+        id: ids.pastDivision,
         league_id: ids.league,
         name: named('Winter Clinic'),
         year,
@@ -167,7 +167,7 @@ export async function runExistingPlayer(
         ends_on: day(90)
       },
       {
-        id: ids.otherSeason,
+        id: ids.otherDivision,
         league_id: ids.otherLeague,
         name: named('Coastal Fall'),
         year,
@@ -189,18 +189,18 @@ export async function runExistingPlayer(
       }))
     )
     .execute()
-  const seasonOf: Record<TeamKey, string> = {
-    falcons: ids.season,
-    herons: ids.season,
-    owls: ids.season,
-    bears: ids.season,
-    hawks: ids.pastSeason,
-    gulls: ids.otherSeason
+  const divisionOf: Record<TeamKey, string> = {
+    falcons: ids.division,
+    herons: ids.division,
+    owls: ids.division,
+    bears: ids.division,
+    hawks: ids.pastDivision,
+    gulls: ids.otherDivision
   }
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
-      teamKeys.map(key => ({ season_id: seasonOf[key], team_id: ids[key] }))
+      teamKeys.map(key => ({ division_id: divisionOf[key], team_id: ids[key] }))
     )
     .execute()
 
@@ -294,7 +294,7 @@ export async function runExistingPlayer(
       id: ids.game,
       home_team_id: ids.falcons,
       away_team_id: ids.herons,
-      season_id: ids.season,
+      division_id: ids.division,
       start_at: new Date(Date.now() + 2 * 3_600_000),
       venue: 'Ridgeview Park',
       status: 'scheduled'

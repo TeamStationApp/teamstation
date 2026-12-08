@@ -12,7 +12,7 @@ export interface PendingSchedule {
   existingGameId: string | null
   id: string
   affectedTeamIds: string[]
-  hostSeasonIds: string[]
+  hostDivisionIds: string[]
   pendingRequestId: string | null
   homeTeamId: string
   awayTeamId: string
@@ -22,7 +22,7 @@ export interface PendingSchedule {
   awayTeamExternal: boolean
   homeLogoPath: string | null
   awayLogoPath: string | null
-  seasonId: string | null
+  divisionId: string | null
   startAt: string
   venue: string | null
   endAt?: string | null
@@ -39,7 +39,7 @@ export interface PendingLookup {
   /** Published rows already selected by the caller, including retained revisions. */
   publishedGameIds?: string[]
   teamId?: string
-  seasonIds?: string[]
+  divisionIds?: string[]
   visible?: VisibleScopes
   includeNew?: boolean
 }
@@ -56,7 +56,7 @@ export async function pendingSchedule(
     (actor != null &&
     lookup.publishedGameIds == null &&
     lookup.teamId == null &&
-    lookup.seasonIds == null
+    lookup.divisionIds == null
       ? await visibleScopes(db, actor.userId, actor.isAdmin)
       : undefined)
   const proposed: Array<RawBuilder<boolean>> = []
@@ -66,7 +66,7 @@ export async function pendingSchedule(
   >`coalesce(group_requests.terms->>'gameId', group_requests.game_id)`
   const home = sql<string>`group_requests.terms->'game'->>'homeTeamId'`
   const away = sql<string>`group_requests.terms->'game'->>'awayTeamId'`
-  const hosts = sql`coalesce(group_requests.terms->'hostSeasonIds', jsonb_build_array(group_requests.terms->'game'->>'seasonId'))`
+  const hosts = sql`coalesce(group_requests.terms->'hostDivisionIds', jsonb_build_array(group_requests.terms->'game'->>'divisionId'))`
   if (lookup.teamId != null) {
     proposed.push(
       sql<boolean>`(${home} = ${lookup.teamId} or ${away} = ${lookup.teamId})`
@@ -75,21 +75,21 @@ export async function pendingSchedule(
       sql<boolean>`(games.home_team_id = ${lookup.teamId} or games.away_team_id = ${lookup.teamId})`
     )
   }
-  if (lookup.seasonIds != null) {
-    if (lookup.seasonIds.length === 0) return []
-    proposed.push(sql<boolean>`${hosts} ?| ${lookup.seasonIds}::text[]`)
+  if (lookup.divisionIds != null) {
+    if (lookup.divisionIds.length === 0) return []
+    proposed.push(sql<boolean>`${hosts} ?| ${lookup.divisionIds}::text[]`)
     existing.push(
-      sql<boolean>`games.season_id = any(${lookup.seasonIds}::text[])`
+      sql<boolean>`games.division_id = any(${lookup.divisionIds}::text[])`
     )
   }
   if (visible != null && !visible.isAdmin) {
     const teams = [...visible.teamIds]
-    const seasons = [...visible.seasonIds]
+    const divisions = [...visible.divisionIds]
     proposed.push(
-      sql<boolean>`(${home} = any(${teams}::text[]) or ${away} = any(${teams}::text[]) or ${hosts} ?| ${seasons}::text[])`
+      sql<boolean>`(${home} = any(${teams}::text[]) or ${away} = any(${teams}::text[]) or ${hosts} ?| ${divisions}::text[])`
     )
     existing.push(
-      sql<boolean>`(games.home_team_id = any(${teams}::text[]) or games.away_team_id = any(${teams}::text[]) or games.season_id = any(${seasons}::text[]))`
+      sql<boolean>`(games.home_team_id = any(${teams}::text[]) or games.away_team_id = any(${teams}::text[]) or games.division_id = any(${divisions}::text[]))`
     )
   }
   const alternatives: Array<RawBuilder<boolean>> = []
@@ -197,8 +197,8 @@ export async function pendingSchedule(
             scopes.isAdmin ||
             (team.custodian_type === 'team'
               ? scopes.admin.teamIds
-              : team.custodian_type === 'season'
-                ? scopes.admin.seasonIds
+              : team.custodian_type === 'division'
+                ? scopes.admin.divisionIds
                 : scopes.admin.leagueIds
             ).has(team.custodian_id)
       } else
@@ -206,8 +206,8 @@ export async function pendingSchedule(
           scopes.isAdmin ||
           (ref.kind === 'league'
             ? scopes.admin.leagueIds
-            : ref.kind === 'season'
-              ? scopes.admin.seasonIds
+            : ref.kind === 'division'
+              ? scopes.admin.divisionIds
               : scopes.admin.teamIds
           ).has(ref.id) ||
           (ref.kind === 'team' &&
@@ -232,9 +232,9 @@ export async function pendingSchedule(
       existingGameId: terms.gameId ?? request.game_id,
       id: terms.proposedGameId ?? `pending:${request.id}`,
       affectedTeamIds: terms.affectedTeamIds ?? [home.id, away.id],
-      hostSeasonIds:
-        terms.hostSeasonIds ??
-        (terms.game.seasonId == null ? [] : [terms.game.seasonId]),
+      hostDivisionIds:
+        terms.hostDivisionIds ??
+        (terms.game.divisionId == null ? [] : [terms.game.divisionId]),
       pendingRequestId: authorized ? request.id : null,
       homeTeamId: home.id,
       awayTeamId: away.id,
@@ -244,7 +244,7 @@ export async function pendingSchedule(
       awayTeamExternal: away.kind === 'external',
       homeLogoPath: home.logo_path,
       awayLogoPath: away.logo_path,
-      seasonId: terms.game.seasonId,
+      divisionId: terms.game.divisionId,
       startAt: terms.game.startAt,
       venue: terms.game.venue,
       endAt: terms.game.endAt,

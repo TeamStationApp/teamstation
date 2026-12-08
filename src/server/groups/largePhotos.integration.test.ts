@@ -64,9 +64,13 @@ describe('large real photos through the production JSON boundary', function () {
       .executeTakeFirstOrThrow()
     expect(user.onboarding_step).equals('complete')
     expect(user.avatar_path).not.equals(null)
-    for (const kind of ['league', 'season', 'team'] as const) {
+    for (const kind of ['league', 'division', 'team'] as const) {
       const route =
-        kind === 'league' ? 'leagues' : kind === 'season' ? 'seasons' : 'teams'
+        kind === 'league'
+          ? 'leagues'
+          : kind === 'division'
+            ? 'divisions'
+            : 'teams'
       const created = await f.h.request(
         'POST',
         '/' + route.toUpperCase() + '/',

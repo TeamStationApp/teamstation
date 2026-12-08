@@ -41,7 +41,7 @@ export default defineHarness({
     'src/app/screens/BoxScore.tsx',
     'src/app/screens/CoachGameScreen.tsx',
     'src/app/screens/TeamScreen.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/PlayerStatsTable.tsx',
     'src/app/screens/PlayerScreen.tsx',
     'src/server/routes/stats.ts'
@@ -95,11 +95,14 @@ export default defineHarness({
       await opensPlayer(ctx, 'team-name-opens-player', name.text!, phone)
     },
 
-    season: async ctx => {
+    division: async ctx => {
       const { world, phone } = await statsReader(ctx)
-      await phone.open(`/seasons/${world.ids.season}?tab=stats`, '.*BATTING.*')
+      await phone.open(
+        `/divisions/${world.ids.division}?tab=stats`,
+        '.*BATTING.*'
+      )
       const batting = await phone.sideways('Open Juan Soto', 'PIK')
-      await ctx.checkpoint('season-batting-scrolled', {
+      await ctx.checkpoint('division-batting-scrolled', {
         expect: [{ text: 'PIK' }],
         readBack: async () => {
           expect(batting.reached, 'PIK scrolled into view').equals(true)

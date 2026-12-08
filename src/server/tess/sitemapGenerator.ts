@@ -82,7 +82,7 @@ const SETTINGS_ROUTES = new Set([
   'leagueUmpires',
   'nodeAdministration',
   'playingTimeRules',
-  'seasonTimeFrame',
+  'divisionTimeFrame',
   'teamAddPlayer',
   'teamCreatePlayer',
   'umpireLevels',

@@ -39,7 +39,7 @@ const FALCONS: Player[] = [
   }
 ]
 
-/** In the Falcons' season, so inside the coach's reach. */
+/** In the Falcons' division, so inside the coach's reach. */
 const BEARS: Player[] = [
   {
     key: 'burnes',
@@ -95,8 +95,8 @@ function day(offset: number): string {
  * A team's players, for Player Settings, Team management and Create Player
  * (`people/players/team-players`).
  *
- * - A league with a season this year, holding the Falcons and the Bears,
- *   and the Owls; another league's season holds the Gulls. Every group's
+ * - A league with a division this year, holding the Falcons and the Bears,
+ *   and the Owls; another league's division holds the Gulls. Every group's
  *   name ends in the nonce.
  * - The coach made the Falcons (so administers them, and is their owner),
  *   and coaches and scores them too; they are a member of the Owls.
@@ -104,7 +104,7 @@ function day(offset: number): string {
  * - The guardian guards Mookie Betts, an Owl.
  * - Clayton Kershaw pitches for the Falcons, #22, throwing and batting
  *   left: the player whose throws the form edits.
- * - Corbin Burnes (Bears, same season) is inside the coach's reach, and
+ * - Corbin Burnes (Bears, same division) is inside the coach's reach, and
  *   Jose Ramirez (Gulls, other league) is outside it.
  */
 export async function runTeamPlayers(
@@ -124,8 +124,8 @@ export async function runTeamPlayers(
   const ids: Record<string, string> = {
     league: makeId('league'),
     otherLeague: makeId('league'),
-    season: makeId('season'),
-    otherSeason: makeId('season')
+    division: makeId('division'),
+    otherDivision: makeId('division')
   }
   await db
     .insertInto('leagues')
@@ -136,10 +136,10 @@ export async function runTeamPlayers(
     .execute()
   const year = Number(day(0).slice(0, 4))
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values([
       {
-        id: ids.season,
+        id: ids.division,
         league_id: ids.league,
         name: named('Fall Ball'),
         year,
@@ -147,7 +147,7 @@ export async function runTeamPlayers(
         ends_on: day(120)
       },
       {
-        id: ids.otherSeason,
+        id: ids.otherDivision,
         league_id: ids.otherLeague,
         name: named('Coastal Fall'),
         year,
@@ -185,17 +185,17 @@ export async function runTeamPlayers(
     .where('id', '=', ids.team)
     .execute()
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values(
       [ids.team, ids.bears, ids.owls].map(teamId => ({
-        season_id: ids.season,
+        division_id: ids.division,
         team_id: teamId
       }))
     )
     .execute()
   await db
-    .insertInto('season_teams')
-    .values({ season_id: ids.otherSeason, team_id: ids.gulls })
+    .insertInto('division_teams')
+    .values({ division_id: ids.otherDivision, team_id: ids.gulls })
     .execute()
 
   const member = async (userId: string, teamId: string): Promise<void> => {

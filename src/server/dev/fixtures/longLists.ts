@@ -70,11 +70,11 @@ async function insertAll<T>(
     await insert(rows.slice(start, start + INSERT_BATCH))
 }
 
-/** An administrator of a league or season, as creating one makes its creator. */
+/** An administrator of a league or division, as creating one makes its creator. */
 async function makeAdmin(
   db: Kysely<Database>,
   userId: string,
-  kind: 'league' | 'season',
+  kind: 'league' | 'division',
   id: string
 ): Promise<void> {
   await db
@@ -107,15 +107,15 @@ async function makeAdmin(
  *   longer than a request scans, and hidden plays among them, so a page of
  *   his highlights can come up short, or empty, with more to read.
  * - One game has 300 highlights.
- * - Demo League A manages umpires: a Field 2 optional in the regular season
- *   and required in the playoffs, two kinds of note, and assignments of the
+ * - Demo League A manages umpires: a Field 2 optional in the regular division
+ *   and required in the playoffs division, two kinds of note, and assignments of the
  *   `umpire`. The person may sign up through a child who plays for the Hawks.
  * - The `viewer` is a member of Demo Playoffs who manages nothing, so the
- *   season reads to them as it does to anyone it doesn't answer to.
+ *   division reads to them as it does to anyone it doesn't answer to.
  *
  * Dates count from the seed's day at 18:00 UTC, so a world seeded on another
  * day has the same rows in the same order. Every id is under the nonce, and
- * the league's name carries it; the teams and seasons keep the names the
+ * the league's name carries it; the teams and divisions keep the names the
  * scenarios read, which only this world's person sees.
  */
 export async function runLongLists(
@@ -138,7 +138,7 @@ export async function runLongLists(
   const dayText = (offset: number): string =>
     on(offset).toISOString().slice(0, 10)
 
-  // Two leagues, each its creator's, with seasons as long as the games.
+  // Two leagues, each its creator's, with divisions as long as the games.
   const leagueA = ours('lea_a')
   const leagueB = ours('lea_b')
   await db
@@ -148,18 +148,18 @@ export async function runLongLists(
       { id: leagueB, name: `Demo League B ${nonce}` }
     ])
     .execute()
-  const seasonA = ours('sea_regular')
+  const divisionA = ours('sea_regular')
   const playoffs = ours('sea_playoffs')
-  const seasonB = ours('sea_tournament')
+  const divisionB = ours('sea_tournament')
   const startsOn = dayText(-430)
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values(
       (
         [
-          [seasonA, 'Demo Regular', leagueA],
+          [divisionA, 'Demo Regular', leagueA],
           [playoffs, 'Demo Playoffs', leagueA],
-          [seasonB, 'Demo Tournament', leagueB]
+          [divisionB, 'Demo Tournament', leagueB]
         ] as const
       ).map(([id, name, league]) => ({
         id,
@@ -173,25 +173,25 @@ export async function runLongLists(
     )
     .execute()
   await makeAdmin(db, user, 'league', leagueA)
-  await makeAdmin(db, user, 'season', seasonA)
-  await makeAdmin(db, user, 'season', playoffs)
+  await makeAdmin(db, user, 'division', divisionA)
+  await makeAdmin(db, user, 'division', playoffs)
   await makeAdmin(db, opponentUser, 'league', leagueB)
-  await makeAdmin(db, opponentUser, 'season', seasonB)
+  await makeAdmin(db, opponentUser, 'division', divisionB)
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
       id: ours('smb_viewer'),
-      season_id: playoffs,
+      division_id: playoffs,
       user_id: accounts.viewer.userId as never
     })
     .execute()
 
-  // Teams made the way the app makes them, then put in their league's seasons.
+  // Teams made the way the app makes them, then put in their league's divisions.
   const team = async (
     name: string,
     owner: string,
     league: string,
-    seasons: string[]
+    divisions: string[]
   ): Promise<string> => {
     const { id } = await createTeam(
       db,
@@ -204,20 +204,22 @@ export async function runLongLists(
       .where('id', '=', id)
       .execute()
     await db
-      .insertInto('season_teams')
-      .values(seasons.map(season => ({ season_id: season, team_id: id })))
+      .insertInto('division_teams')
+      .values(
+        divisions.map(division => ({ division_id: division, team_id: id }))
+      )
       .onConflict(oc => oc.doNothing())
       .execute()
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: seasons[0], team_id: id })
+      .insertInto('division_team_parents')
+      .values({ division_id: divisions[0], team_id: id })
       .execute()
     return id
   }
-  const hawks = await team('Demo Hawks', user, leagueA, [seasonA, playoffs])
-  const owls = await team('Demo Owls', user, leagueA, [seasonA, playoffs])
-  const foxes = await team('Demo Foxes', user, leagueA, [seasonA, playoffs])
-  const eagles = await team('Demo Eagles', opponentUser, leagueB, [seasonB])
+  const hawks = await team('Demo Hawks', user, leagueA, [divisionA, playoffs])
+  const owls = await team('Demo Owls', user, leagueA, [divisionA, playoffs])
+  const foxes = await team('Demo Foxes', user, leagueA, [divisionA, playoffs])
+  const eagles = await team('Demo Eagles', opponentUser, leagueB, [divisionB])
   const owlsOrFoxes = (index: number): string => (index % 4 < 2 ? owls : foxes)
 
   // The Hawks' games, some cancelled or unscored, a third of the final ones
@@ -239,7 +241,7 @@ export async function runLongLists(
       id,
       home_team_id: index % 2 === 0 ? hawks : owlsOrFoxes(index),
       away_team_id: index % 2 === 0 ? owlsOrFoxes(index) : hawks,
-      season_id: offset > 110 ? playoffs : seasonA,
+      division_id: offset > 110 ? playoffs : divisionA,
       start_at: at,
       venue: `Demo Field ${(index % 3) + 1}`,
       timezone: 'UTC',
@@ -276,7 +278,7 @@ export async function runLongLists(
       id,
       home_team_id: hawks,
       away_team_id: index % 2 === 0 ? owls : foxes,
-      season_id: seasonA,
+      division_id: divisionA,
       start_at: tiedAt,
       venue: 'Demo Field 4',
       timezone: 'UTC',
@@ -294,7 +296,7 @@ export async function runLongLists(
     id: highlightsGameId,
     home_team_id: hawks,
     away_team_id: owls,
-    season_id: seasonA,
+    division_id: divisionA,
     start_at: highlightsAt,
     venue: 'Demo Field 1',
     timezone: 'UTC',
@@ -483,7 +485,7 @@ export async function runLongLists(
         game: {
           homeTeamId: mine ? hawks : eagles,
           awayTeamId: mine ? eagles : hawks,
-          seasonId: null,
+          divisionId: null,
           startAt: on(5 + index * 2 + (mine ? 1 : 0), 15).toISOString(),
           venue: 'Demo Field 2',
           status: 'scheduled'
@@ -607,39 +609,39 @@ export async function runLongLists(
     .values({ id: level, league_id: leagueA, name: 'majors', position: 0 })
     .execute()
   await db
-    .insertInto('season_umpire_requirements')
+    .insertInto('division_umpire_requirements')
     .values(
-      [seasonA, playoffs].map(season => ({
-        season_id: season,
+      [divisionA, playoffs].map(division => ({
+        division_id: division,
         level_id: level
       }))
     )
     .execute()
-  // The regular season: a plate and a field umpire, and a second field
+  // The regular division: a plate and a field umpire, and a second field
   // umpire optional; the playoffs: two field umpires, both required.
   await db
-    .insertInto('season_umpire_type_requirements')
+    .insertInto('division_umpire_type_requirements')
     .values([
       {
-        season_id: seasonA,
+        division_id: divisionA,
         type_id: plateType,
         required_count: 1,
         optional_count: 0
       },
       {
-        season_id: seasonA,
+        division_id: divisionA,
         type_id: fieldType,
         required_count: 1,
         optional_count: 1
       },
       {
-        season_id: playoffs,
+        division_id: playoffs,
         type_id: plateType,
         required_count: 1,
         optional_count: 0
       },
       {
-        season_id: playoffs,
+        division_id: playoffs,
         type_id: fieldType,
         required_count: 2,
         optional_count: 0
@@ -703,7 +705,7 @@ export async function runLongLists(
     accounts,
     ids: {
       league: leagueA,
-      season: seasonA,
+      division: divisionA,
       playoffs,
       team: hawks,
       opponentTeam: eagles,

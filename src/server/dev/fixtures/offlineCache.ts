@@ -13,7 +13,7 @@ import {
  */
 export const OFFLINE_NAMES = {
   league: 'Offline Demo League',
-  season: 'Offline Fall Demo',
+  division: 'Offline Fall Demo',
   opened: 'Offline Falcons',
   unopened: 'Offline Herons',
   opponent: 'Offline Owls',
@@ -63,7 +63,7 @@ export const OFFLINE_VIDEO_SECONDS = 30
  * - the scorer, a member of the opened team and of a team the scenarios
  *   never open, and admin, coach and scorekeeper of the opened team, so
  *   Score Game and Set Team Rosters open;
- * - a league and its season, both on the scorer's Home, with four teams:
+ * - a league and its division, both on the scorer's Home, with four teams:
  *   the opened team, the unopened team, the opponent, and a fourth team
  *   whose player is the Add Existing candidate;
  * - nine players a side for the opened team and the opponent;
@@ -82,7 +82,7 @@ export async function runOfflineCache(
   const scorer = await createAccount(context, world, 'scorer', SCORER)
   const ids: Record<string, string> = {
     league: makeId('league'),
-    season: makeId('season'),
+    division: makeId('division'),
     openedTeam: makeId('team'),
     unopenedTeam: makeId('team'),
     opponentTeam: makeId('team'),
@@ -108,11 +108,11 @@ export async function runOfflineCache(
       .values({ id: ids.league, name: OFFLINE_NAMES.league })
       .execute()
     await trx
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: ids.season,
+        id: ids.division,
         league_id: ids.league,
-        name: OFFLINE_NAMES.season,
+        name: OFFLINE_NAMES.division,
         year: Number(date(0).slice(0, 4)),
         starts_on: date(-30),
         ends_on: date(90),
@@ -130,8 +130,8 @@ export async function runOfflineCache(
       .values(teams.map(([id, name]) => ({ id, name, league_id: ids.league })))
       .execute()
     await trx
-      .insertInto('season_teams')
-      .values(teams.map(([id]) => ({ season_id: ids.season, team_id: id })))
+      .insertInto('division_teams')
+      .values(teams.map(([id]) => ({ division_id: ids.division, team_id: id })))
       .execute()
 
     const user = scorer.userId
@@ -167,11 +167,11 @@ export async function runOfflineCache(
       })
       .execute()
     await trx
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
-        id: makeId('seasonMember'),
+        id: makeId('divisionMember'),
         user_id: user,
-        season_id: ids.season
+        division_id: ids.division
       })
       .execute()
 
@@ -222,7 +222,7 @@ export async function runOfflineCache(
       id,
       home_team_id: ids.openedTeam,
       away_team_id: ids.opponentTeam,
-      season_id: ids.season,
+      division_id: ids.division,
       start_at: start,
       end_at: new Date(start.getTime() + 2 * 3_600_000),
       venue: OFFLINE_NAMES.venue,

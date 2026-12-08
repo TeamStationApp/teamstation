@@ -19,7 +19,7 @@ import { webSettings } from './web-build-settings.mjs'
 const base = process.env.TS_COVERAGE_BASE ?? 'origin/develop'
 const screensOnly = process.argv.includes('--screens')
 const specs = [
-  // M1: a season's and a league's people leave out players.
+  // M1: a division's and a league's people leave out players.
   'src/server/routes/people.integration.test.ts',
   'src/server/teams/teamRoster.integration.test.ts',
   'src/server/groups/noticePolicy.integration.test.ts',
@@ -42,8 +42,8 @@ const screens = [
   'src/app/screens/TeamScreen.test.tsx',
   'src/app/screens/TeamPage.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
-  'src/app/screens/SeasonPage.test.tsx',
-  'src/app/screens/SeasonPresentation.test.tsx',
+  'src/app/screens/DivisionPage.test.tsx',
+  'src/app/screens/DivisionPresentation.test.tsx',
   'src/app/App.teamRoutes.test.tsx',
   // M4: Affiliations on the account screen.
   'src/app/components/AffiliationList.test.tsx',
@@ -78,7 +78,7 @@ const edited = [
   'src/app/screens/AccountScreen.tsx',
   'src/app/screens/GroupScreen.tsx',
   'src/app/screens/LeaguePage.tsx',
-  'src/app/screens/SeasonPresentation.tsx',
+  'src/app/screens/DivisionPresentation.tsx',
   'src/app/App.tsx',
   'src/app/navigation/routes.ts',
   'src/app/screens/AddPeopleScreen.tsx',

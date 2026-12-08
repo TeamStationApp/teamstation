@@ -44,7 +44,7 @@ const group = (
 const league = group('league', 'league_demo', 'Demo League', {
   associations: 'Demo City, Demo Region'
 })
-const season = group('season', 'season_demo', 'Demo Spring', {
+const division = group('division', 'division_demo', 'Demo Spring', {
   associations: 'Demo League'
 })
 const hawks = group('team', 'tem_hawks', 'Demo Hawks', {
@@ -90,8 +90,8 @@ function stubClient(): void {
   }
   proto.hasNotifications = async () => false
   proto.teams = async () => []
-  proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
-  proto.seasons = async () => []
+  proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
+  proto.divisions = async () => []
   proto.ownGroups = async () => []
   proto.follows = async () => []
   proto.recentGame = async () => null
@@ -121,7 +121,7 @@ function stubClient(): void {
       }),
       parents: [],
       children: [],
-      participatingSeasons: [],
+      participatingDivisions: [],
       competingTeams: [],
       games: [],
       staff: [],
@@ -218,7 +218,7 @@ describe('the Search tab', () => {
     expect(text()).includes('Discover')
     // One field, and no kind buttons.
     expect(field()).not.equals(null)
-    for (const kind of ['Leagues', 'Seasons', 'Teams'])
+    for (const kind of ['Leagues', 'Divisions', 'Teams'])
       expect(control(kind), kind).equals(undefined)
     // An empty field asks nothing and shows nothing.
     expect(server.frames).deep.equals([])
@@ -271,7 +271,10 @@ describe('the Search tab', () => {
     expect(rows()).deep.equals([])
 
     await act(async () => {
-      server.reply({ results: [hawks, season, league, person] }, { frame: san })
+      server.reply(
+        { results: [hawks, division, league, person] },
+        { frame: san }
+      )
     })
     expect(rows()).deep.equals([
       'Open Demo Hawks',
@@ -280,13 +283,13 @@ describe('the Search tab', () => {
       'Open Mike Trout'
     ])
     const page = text()
-    for (const kind of ['League', 'Season', 'Team', 'Person'])
+    for (const kind of ['League', 'Division', 'Team', 'Person'])
       expect(page).includes(kind)
 
     // Jev's order replaces it.
     await act(async () => {
       server.reply(
-        { results: [person, league, hawks, season] },
+        { results: [person, league, hawks, division] },
         { frame: san, stage: 'jev' }
       )
     })
@@ -368,7 +371,7 @@ describe('the Search tab', () => {
       expect(searches()).deep.equals([])
       await act(async () => {
         server.reply(
-          { results: [hawks, season, league, person] },
+          { results: [hawks, division, league, person] },
           { frame: san }
         )
       })
@@ -377,7 +380,7 @@ describe('the Search tab', () => {
       // Jev's order for the same search counts nothing more.
       await act(async () => {
         server.reply(
-          { results: [person, league, hawks, season] },
+          { results: [person, league, hawks, division] },
           { frame: san, stage: 'jev' }
         )
       })
@@ -859,13 +862,13 @@ describe('the Search tab', () => {
 
   it('opens each kind on its own page', async () => {
     const server = new FakeSearchServer(() => ({
-      results: [league, season, hawks, person]
+      results: [league, division, hawks, person]
     }))
     await openSearch(server)
     await type('demo')
     for (const [label, path] of [
       ['Open Demo League', '/groups/league/league_demo'],
-      ['Open Demo Spring', '/groups/season/season_demo'],
+      ['Open Demo Spring', '/groups/division/division_demo'],
       ['Open Demo Hawks', '/groups/team/tem_hawks'],
       ['Open Mike Trout', `/players/${person.userId}`]
     ] as const) {
@@ -892,7 +895,7 @@ describe('the Search tab', () => {
         group: team,
         parents: [],
         children: [],
-        participatingSeasons: [],
+        participatingDivisions: [],
         competingTeams: [],
         games: [],
         staff: [],
@@ -1022,8 +1025,8 @@ describe('the Search tab', () => {
 
   it('offers following on a follow address only to a signed-in reader', async () => {
     const FOLLOW_HINT =
-      'Follow leagues, seasons and teams to keep them on your Home.'
-    const FIND_HINT = 'Find leagues, seasons, teams and people.'
+      'Follow leagues, divisions and teams to keep them on your Home.'
+    const FIND_HINT = 'Find leagues, divisions, teams and people.'
     for (const reader of [false, true]) {
       signedIn = reader
       const server = new FakeSearchServer()

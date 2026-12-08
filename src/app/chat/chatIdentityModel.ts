@@ -67,7 +67,7 @@ export function conversationIdentity(chat: ConversationListItem): ChatIdentity {
   if (chat.kind !== 'dm' && chat.scope != null) {
     const { scope } = chat
     const name = chat.avatarName ?? chat.scopeName ?? chat.title
-    // The tile a team, league or season has everywhere else (`GroupEmblem`).
+    // The tile a team, league or division has everywhere else (`GroupEmblem`).
     const group = {
       kind: scope.type,
       id: scope.id,

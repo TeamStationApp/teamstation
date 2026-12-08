@@ -994,7 +994,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         linescore: lineScore(documents, halves, posted.away, posted.home),
         status:
           game.cancellation_reason === 'withdrawal' ? 'cancelled' : status,
-        // A game's first plays fix its fence, so a later season or league
+        // A game's first plays fix its fence, so a later division or league
         // change leaves their distances be: the fence the scorer's
         // documents were sized by, when the post says, else the one the
         // game resolves to now.

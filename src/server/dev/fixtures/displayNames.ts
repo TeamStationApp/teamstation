@@ -28,7 +28,7 @@ const ACCOUNTS = {
   secondAdmin: { first: 'Cal', last: 'Ripken' },
   member: { first: 'Barry', last: 'Larkin' },
   heldGuardian: { first: 'Dave', last: 'Winfield' },
-  seasonCoach: { first: 'Kirby', last: 'Puckett' }
+  divisionCoach: { first: 'Kirby', last: 'Puckett' }
 }
 
 /** People who never sign in: players, their guardians and a team's coach. */
@@ -48,7 +48,7 @@ const PEOPLE = {
  * - Demo League A is `Lakes <nonce>`, a name short enough that its page's
  *   title takes one line whatever the nonce, with no picture yet: a picture
  *   is an object in the stack's media store, which the seed cannot write,
- *   so a scenario that needs one uploads it through the API. Its season Demo
+ *   so a scenario that needs one uploads it through the API. Its division Demo
  *   Regular has none of its own either. Its administrators
  *   are `leagueAdmin` (Babe Ruth, the tree's) and `secondAdmin` (Cal
  *   Ripken); `member` (Barry Larkin) is a member of it with no role.
@@ -61,9 +61,9 @@ const PEOPLE = {
  * - Rickey Henderson (`ids.rickeyHenderson`) is on Demo Owls only by an
  *   open roster add, which his guardian `heldGuardian` (Dave Winfield, on no
  *   level) may reject for a week.
- * - `seasonCoach` (Kirby Puckett) coaches Demo Regular and no team of it.
+ * - `divisionCoach` (Kirby Puckett) coaches Demo Regular and no team of it.
  *
- * The league's, season's and teams' chats are made, as the server's
+ * The league's, division's and teams' chats are made, as the server's
  * reconciler makes them. The tree's other accounts and ids are kept.
  */
 export async function runDisplayNames(
@@ -97,7 +97,7 @@ export async function runDisplayNames(
         [
           [accounts.secondAdmin.userId, 'league', ids.leagueA, 'admin'],
           [ids.louPiniella, 'team', ids.teamA, 'coach'],
-          [accounts.seasonCoach.userId, 'season', ids.seasonA, 'coach']
+          [accounts.divisionCoach.userId, 'division', ids.divisionA, 'coach']
         ] as const
       ).map(([userId, scopeType, scopeId, role]) => ({
         id: makeId('scopeRole'),
@@ -129,7 +129,7 @@ export async function runDisplayNames(
         name: `Demo Owls ${nonce}`,
         idempotencyKey: `${world}-${nonce}-owls`,
         locality: GROUP_HIERARCHY_LOCALITY,
-        parent: { kind: 'season', id: ids.seasonA }
+        parent: { kind: 'division', id: ids.divisionA }
       },
       NO_MEDIA
     )

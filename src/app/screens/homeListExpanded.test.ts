@@ -11,7 +11,7 @@ import {
 
 const collapsed = {
   teams: false,
-  seasons: false,
+  divisions: false,
   leagues: false
 }
 
@@ -23,18 +23,38 @@ describe('home list expanded', function () {
   it('keeps a write for the next read, and clear removes it', async () => {
     expect(await readHomeListExpanded()).deep.equals({
       teams: false,
-      seasons: false,
+      divisions: false,
       leagues: false
     })
-    await writeHomeListExpanded({ teams: true, seasons: false, leagues: true })
+    await writeHomeListExpanded({
+      teams: true,
+      divisions: false,
+      leagues: true
+    })
     expect(await readHomeListExpanded()).deep.equals({
       teams: true,
-      seasons: false,
+      divisions: false,
       leagues: true
     })
     await clearHomeListExpanded()
     expect(window.localStorage.getItem(HOME_LIST_EXPANDED_KEY)).equals(null)
     expect(await readHomeListExpanded()).deep.equals(collapsed)
+  })
+
+  it('reads the Divisions flag a 1.x app stored under its old name', async () => {
+    window.localStorage.setItem(
+      HOME_LIST_EXPANDED_KEY,
+      '{"teams":false,"seasons":true,"leagues":true}'
+    )
+    expect(await readHomeListExpanded()).deep.equals({
+      teams: false,
+      divisions: true,
+      leagues: true
+    })
+    await writeHomeListExpanded(await readHomeListExpanded())
+    expect(
+      JSON.parse(window.localStorage.getItem(HOME_LIST_EXPANDED_KEY) ?? '{}')
+    ).deep.equals({ teams: false, divisions: true, leagues: true })
   })
 
   it('reads missing and unreadable storage as collapsed', async () => {
@@ -45,11 +65,11 @@ describe('home list expanded', function () {
     }
     window.localStorage.setItem(
       HOME_LIST_EXPANDED_KEY,
-      '{"teams":"yes","seasons":true}'
+      '{"teams":"yes","divisions":true}'
     )
     expect(await readHomeListExpanded()).deep.equals({
       teams: false,
-      seasons: true,
+      divisions: true,
       leagues: false
     })
   })
@@ -71,7 +91,7 @@ describe('home list expanded', function () {
       expect(await readHomeListExpanded()).deep.equals(collapsed)
       await writeHomeListExpanded({
         teams: true,
-        seasons: true,
+        divisions: true,
         leagues: true
       })
       await clearHomeListExpanded()

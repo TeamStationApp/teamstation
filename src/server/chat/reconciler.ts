@@ -9,13 +9,13 @@ import { type Database, isConnectionUnavailable } from '../db/database'
 import { survivors } from '../teams/teamStaff'
 import {
   audienceOf,
+  DIVISION_KINDS,
   isEligible,
   kindsOf,
   LEAGUE_KINDS,
   type ScopeKind,
   type ScopeType,
   scopeTypeOf,
-  SEASON_KINDS,
   TEAM_KINDS
 } from './audiences'
 import { recheckDm } from './dms'
@@ -32,15 +32,15 @@ import {
  * within its rules.
  *
  * Triggers on the roster tables (migration 051) append `chat_dirty` rows —
- * a team, season, league or user whose chats may have changed — and notify
+ * a team, division, league or user whose chats may have changed — and notify
  * `chat_dirty`. The reconciler, in the primary only, takes them with
  * `delete … returning` and expands them into conversations:
  *
- * - a team: its three chats, and the three of every season it plays in;
- * - a season: its three, and its league's Umpires chat;
+ * - a team: its three chats, and the three of every division it plays in;
+ * - a division: its three, and its league's Umpires chat;
  * - a league: its Org and Umpires chats, and the three of each of its
- *   seasons;
- * - every team, season or league mark also re-checks every DM holding a
+ *   divisions;
+ * - every team, division or league mark also re-checks every DM holding a
  *   player of a team in that scope;
  * - a user: every scope chat they are in, those the audiences might now put
  *   them in, and every DM they are in.
@@ -179,7 +179,7 @@ export async function targetsOf(
     )
   ]
   const userTeams = new Set<string>()
-  const userSeasons = new Set<string>()
+  const userDivisions = new Set<string>()
   const userLeagues = new Set<string>()
   for (const userText of marked('user')) {
     let userId: string
@@ -209,7 +209,7 @@ export async function targetsOf(
       .execute()
     for (const row of roles) {
       if (row.scope_type === 'team') userTeams.add(row.scope_id)
-      if (row.scope_type === 'season') userSeasons.add(row.scope_id)
+      if (row.scope_type === 'division') userDivisions.add(row.scope_id)
       if (row.scope_type === 'league') userLeagues.add(row.scope_id)
     }
     // Each child as the row they now are: a link names the row they had.
@@ -232,12 +232,12 @@ export async function targetsOf(
         .execute()
       for (const row of played) userTeams.add(row.team_id)
     }
-    const seasonMembers = await db
-      .selectFrom('season_members')
-      .select(['season_id'])
+    const divisionMembers = await db
+      .selectFrom('division_members')
+      .select(['division_id'])
       .where('user_id', 'in', rows)
       .execute()
-    for (const row of seasonMembers) userSeasons.add(row.season_id)
+    for (const row of divisionMembers) userDivisions.add(row.division_id)
     const leagueMembers = await db
       .selectFrom('league_members')
       .select(['league_id'])
@@ -274,38 +274,38 @@ export async function targetsOf(
   }
 
   const teams = new Set([...marked('team'), ...userTeams])
-  const seasons = new Set([...marked('season'), ...userSeasons])
+  const divisions = new Set([...marked('division'), ...userDivisions])
   const leagues = new Set([...marked('league'), ...userLeagues])
 
-  // A league's seasons, and a team's.
-  const leagueSeasons = await seasonsOfLeagues(db, [...leagues])
-  const teamSeasons = await seasonsOfTeams(db, [...teams])
+  // A league's divisions, and a team's.
+  const leagueDivisions = await divisionsOfLeagues(db, [...leagues])
+  const teamDivisions = await divisionsOfTeams(db, [...teams])
   for (const team of teams) for (const kind of TEAM_KINDS) addScope(kind, team)
-  for (const season of [...seasons, ...leagueSeasons, ...teamSeasons]) {
-    for (const kind of SEASON_KINDS) addScope(kind, season)
+  for (const division of [...divisions, ...leagueDivisions, ...teamDivisions]) {
+    for (const kind of DIVISION_KINDS) addScope(kind, division)
   }
   for (const league of leagues) {
     for (const kind of LEAGUE_KINDS) addScope(kind, league)
   }
   // Acceptance into a league, which its umpire chat reads, also comes
-  // through its seasons' members and teams, whose changes mark the season
-  // alone. A season's `season_teams.active` turning, which marks nothing,
+  // through its divisions' members and teams, whose changes mark the division
+  // alone. A division's `division_teams.active` turning, which marks nothing,
   // and a guardian's child changing teams wait for the sweep.
-  for (const league of await leaguesOfSeasons(db, marked('season')))
+  for (const league of await leaguesOfDivisions(db, marked('division')))
     addScope('leagueUmpires', league)
 
   // DMs holding a player of a team in a marked scope (not a user's scopes:
   // a user's own DMs are re-checked above).
-  const scopeSeasons = [
-    ...marked('season'),
-    ...(await seasonsOfLeagues(db, marked('league')))
+  const scopeDivisions = [
+    ...marked('division'),
+    ...(await divisionsOfLeagues(db, marked('league')))
   ]
   const scopeTeams = new Set(marked('team'))
-  if (scopeSeasons.length > 0) {
+  if (scopeDivisions.length > 0) {
     const rows = await db
-      .selectFrom('season_teams')
+      .selectFrom('division_teams')
       .select(['team_id'])
-      .where('season_id', 'in', scopeSeasons)
+      .where('division_id', 'in', scopeDivisions)
       .execute()
     for (const row of rows) scopeTeams.add(row.team_id)
   }
@@ -314,44 +314,44 @@ export async function targetsOf(
   return { scopes: [...scopes.values()], dms: [...dms].sort() }
 }
 
-async function seasonsOfLeagues(
+async function divisionsOfLeagues(
   db: Kysely<Database>,
   leagueIds: string[]
 ): Promise<string[]> {
   if (leagueIds.length === 0) return []
   const rows = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select(['id'])
     .where('league_id', 'in', leagueIds)
     .execute()
   return rows.map(row => row.id)
 }
 
-async function leaguesOfSeasons(
+async function leaguesOfDivisions(
   db: Kysely<Database>,
-  seasonIds: string[]
+  divisionIds: string[]
 ): Promise<string[]> {
-  if (seasonIds.length === 0) return []
+  if (divisionIds.length === 0) return []
   const rows = await db
-    .selectFrom('seasons')
+    .selectFrom('divisions')
     .select(['league_id'])
-    .where('id', 'in', seasonIds)
+    .where('id', 'in', divisionIds)
     .where('league_id', 'is not', null)
     .execute()
   return [...new Set(rows.flatMap(row => row.league_id ?? []))]
 }
 
-async function seasonsOfTeams(
+async function divisionsOfTeams(
   db: Kysely<Database>,
   teamIds: string[]
 ): Promise<string[]> {
   if (teamIds.length === 0) return []
   const rows = await db
-    .selectFrom('season_teams')
-    .select(['season_id'])
+    .selectFrom('division_teams')
+    .select(['division_id'])
     .where('team_id', 'in', teamIds)
     .execute()
-  return [...new Set(rows.map(row => row.season_id))]
+  return [...new Set(rows.map(row => row.division_id))]
 }
 
 /** DMs with a current member who plays on one of these teams. */
@@ -504,7 +504,7 @@ export function distinctMarks<
 /**
  * The hourly pass: drains the marks, re-checks every DM, reconciles every
  * conversation, and creates any missing scope chat for every unmerged full
- * team, every season and every league. It is also what lets a player who
+ * team, every division and every league. It is also what lets a player who
  * turns 13 in, on the first of the month after their birth month. A
  * conversation that fails is logged and the pass carries on, since membership
  * decides who sees private messages. With no connection to be had it stops at
@@ -556,9 +556,9 @@ export async function sweep(
     .execute()
   for (const team of teams)
     for (const kind of kindsOf('team')) add(kind, team.id)
-  const seasons = await db.selectFrom('seasons').select(['id']).execute()
-  for (const season of seasons) {
-    for (const kind of kindsOf('season')) add(kind, season.id)
+  const divisions = await db.selectFrom('divisions').select(['id']).execute()
+  for (const division of divisions) {
+    for (const kind of kindsOf('division')) add(kind, division.id)
   }
   const leagues = await db.selectFrom('leagues').select(['id']).execute()
   for (const league of leagues) {
@@ -589,42 +589,42 @@ async function marksFor(
   if (scopeId != null) {
     if (conversation.scope_type === 'team') {
       keys.push({ scope_type: 'team', scope_id: scopeId })
-      const seasons = await db
-        .selectFrom('season_teams')
-        .innerJoin('seasons', 'seasons.id', 'season_teams.season_id')
-        .select(['seasons.id', 'seasons.league_id'])
-        .where('season_teams.team_id', '=', scopeId)
+      const divisions = await db
+        .selectFrom('division_teams')
+        .innerJoin('divisions', 'divisions.id', 'division_teams.division_id')
+        .select(['divisions.id', 'divisions.league_id'])
+        .where('division_teams.team_id', '=', scopeId)
         .execute()
-      for (const season of seasons) {
-        keys.push({ scope_type: 'season', scope_id: season.id })
-        if (season.league_id != null) {
-          keys.push({ scope_type: 'league', scope_id: season.league_id })
+      for (const division of divisions) {
+        keys.push({ scope_type: 'division', scope_id: division.id })
+        if (division.league_id != null) {
+          keys.push({ scope_type: 'league', scope_id: division.league_id })
         }
       }
-    } else if (conversation.scope_type === 'season') {
-      keys.push({ scope_type: 'season', scope_id: scopeId })
-      const season = await db
-        .selectFrom('seasons')
+    } else if (conversation.scope_type === 'division') {
+      keys.push({ scope_type: 'division', scope_id: scopeId })
+      const division = await db
+        .selectFrom('divisions')
         .select(['league_id'])
         .where('id', '=', scopeId)
         .executeTakeFirst()
-      if (season?.league_id != null) {
-        keys.push({ scope_type: 'league', scope_id: season.league_id })
+      if (division?.league_id != null) {
+        keys.push({ scope_type: 'league', scope_id: division.league_id })
       }
       const teams = await db
-        .selectFrom('season_teams')
+        .selectFrom('division_teams')
         .select(['team_id'])
-        .where('season_id', '=', scopeId)
+        .where('division_id', '=', scopeId)
         .execute()
       for (const team of teams) {
         keys.push({ scope_type: 'team', scope_id: team.team_id })
       }
     } else {
       keys.push({ scope_type: 'league', scope_id: scopeId })
-      // The umpire chat also reads its seasons' members and teams.
+      // The umpire chat also reads its divisions' members and teams.
       if (conversation.kind === 'leagueUmpires')
-        for (const season of await seasonsOfLeagues(db, [scopeId]))
-          keys.push({ scope_type: 'season', scope_id: season })
+        for (const division of await divisionsOfLeagues(db, [scopeId]))
+          keys.push({ scope_type: 'division', scope_id: division })
     }
   }
   const held = await db

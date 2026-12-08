@@ -114,7 +114,7 @@ const Group = new GraphQLEnumType({
     PLAYER: { value: 'player' },
     TEAM: { value: 'team' },
     OPPONENT: { value: 'opponent' },
-    SEASON: { value: 'season' },
+    DIVISION: { value: 'division' },
     GAME: { value: 'game' },
     SIDE: { value: 'side', description: 'Home or away' },
     OUTS: {
@@ -171,7 +171,7 @@ const Filter = new GraphQLInputObjectType({
         'The batting side when batting, the pitching side when pitching'
     },
     opponentId: { type: GraphQLID },
-    seasonId: { type: GraphQLID },
+    divisionId: { type: GraphQLID },
     from: {
       type: GraphQLString,
       description:
@@ -244,7 +244,7 @@ const rate = { type: GraphQLFloat }
 interface Types {
   player: GraphQLOutputType
   team: GraphQLOutputType
-  season: GraphQLOutputType
+  division: GraphQLOutputType
   game: GraphQLOutputType
 }
 
@@ -278,12 +278,12 @@ function splitType(types: Types): GraphQLObjectType {
                 listed: { name: row.opponentName ?? undefined }
               }
       },
-      season: {
-        type: types.season,
+      division: {
+        type: types.division,
         resolve: (row: SplitRow) =>
-          row.seasonId == null
+          row.divisionId == null
             ? null
-            : { id: row.seasonId, listed: { name: row.seasonName } }
+            : { id: row.divisionId, listed: { name: row.divisionName } }
       },
       game: {
         type: types.game,
@@ -363,7 +363,7 @@ interface Args {
     playerId?: string | null
     teamId?: string | null
     opponentId?: string | null
-    seasonId?: string | null
+    divisionId?: string | null
     from?: string | null
     to?: string | null
     side?: 'home' | 'away' | null
@@ -398,7 +398,7 @@ export function statsField(
   return {
     type: new GraphQLList(new GraphQLNonNull(splitType(types))),
     description:
-      'Batting or pitching, split by player, team, opponent, season, game, home or away, the outs and runners each plate appearance began with, and its first pitch; filtered by any of them and by dates. Only games you may open count.',
+      'Batting or pitching, split by player, team, opponent, division, game, home or away, the outs and runners each plate appearance began with, and its first pitch; filtered by any of them and by dates. Only games you may open count.',
     args: {
       perspective: {
         type: new GraphQLNonNull(Perspective),
@@ -448,7 +448,7 @@ export function statsField(
       }
       if (raw.teamId != null) filter.teamId = raw.teamId
       if (raw.opponentId != null) filter.opponentId = raw.opponentId
-      if (raw.seasonId != null) filter.seasonId = raw.seasonId
+      if (raw.divisionId != null) filter.divisionId = raw.divisionId
       if (raw.from != null) filter.from = asDate(raw.from, 'from')
       if (raw.to != null) filter.to = asDate(raw.to, 'to')
       if (raw.side != null) filter.side = raw.side

@@ -124,7 +124,7 @@ interface ChatLeague {
 }
 
 /**
- * A league, its season and Hawks, Eagles and Owls in it, with one person in
+ * A league, its division and Hawks, Eagles and Owls in it, with one person in
  * every role the entity-chat, Message pill and umpire chat scenarios name,
  * under this run's nonce (the league's name carries it; the teams are named
  * plainly); the legacy chat seed (`src/server/dev/chatSeed.ts`)
@@ -143,11 +143,11 @@ async function buildChatLeague(
     .insertInto('leagues')
     .values({ id: league, name: `QPLL ${nonce}` })
     .execute()
-  const season = makeId('season')
+  const division = makeId('division')
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: season,
+      id: division,
       league_id: league,
       name: 'Spring 2027',
       year: 2027,
@@ -156,19 +156,19 @@ async function buildChatLeague(
       term: 'Spring'
     })
     .execute()
-  const seasonTeam = async (name: string): Promise<string> => {
+  const divisionTeam = async (name: string): Promise<string> => {
     const id = makeId('team')
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: id })
       .execute()
     return id
   }
   const teams: Record<TeamKey, string> = {
-    hawks: await seasonTeam('Hawks'),
-    eagles: await seasonTeam('Eagles'),
-    owls: await seasonTeam('Owls')
+    hawks: await divisionTeam('Hawks'),
+    eagles: await divisionTeam('Eagles'),
+    owls: await divisionTeam('Owls')
   }
   const day = (days: number): Date => {
     const date = new Date(now.getTime() + days * DAY_MS)
@@ -181,7 +181,7 @@ async function buildChatLeague(
     .insertInto('games')
     .values({
       id: hawksNext,
-      season_id: season,
+      division_id: division,
       home_team_id: teams.owls,
       away_team_id: teams.hawks,
       start_at: day(7),
@@ -259,7 +259,7 @@ async function buildChatLeague(
     ...kindsOf('team').flatMap(kind =>
       [teams.hawks, teams.eagles].map(id => [kind, id] as [ScopeKind, string])
     ),
-    ...kindsOf('season').map(kind => [kind, season] as [ScopeKind, string]),
+    ...kindsOf('division').map(kind => [kind, division] as [ScopeKind, string]),
     ...kindsOf('league').map(kind => [kind, league] as [ScopeKind, string])
   ]
   let hawksMembers = ''
@@ -275,7 +275,7 @@ async function buildChatLeague(
     ids: {
       league,
       leagueName: `QPLL ${nonce}`,
-      season,
+      division,
       hawks: teams.hawks,
       eagles: teams.eagles,
       owls: teams.owls,

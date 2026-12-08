@@ -4,8 +4,8 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   approvalWorld,
   approvedChat,
+  DIVISION_TITLE,
   readPage,
-  SEASON_TITLE,
   withProviders
 } from './approvalChat'
 
@@ -14,7 +14,7 @@ const visible = { timeout: 15000 }
 /**
  * E2: on a newly approved browser, every chat row's ellipsis sits with
  * equal clearance either side of its icon and a touch target of at least
- * 48 px, and the season chat opens under its season and league title.
+ * 48 px, and the division chat opens under its division and league title.
  */
 async function balancedRowActions(ctx: HarnessContext): Promise<void> {
   const w = await approvalWorld(ctx)
@@ -23,7 +23,7 @@ async function balancedRowActions(ctx: HarnessContext): Promise<void> {
     const { m } = await approvedChat(ctx, w, approver)
     await m.openLink({ link: w.f.origin + '/chat' })
     await m.assertVisible({ text: 'New message', ...visible })
-    await m.assertVisible({ text: SEASON_TITLE, ...visible })
+    await m.assertVisible({ text: DIVISION_TITLE, ...visible })
     const geometry = await readPage<
       Array<{ title: string; left: number; right: number; target: number }>
     >(
@@ -45,16 +45,16 @@ async function balancedRowActions(ctx: HarnessContext): Promise<void> {
     const size = await readPage<number>(m, 'return innerWidth;')
     await ctx.checkpoint(
       `layout-${size}`,
-      { expect: [{ text: SEASON_TITLE }] },
+      { expect: [{ text: DIVISION_TITLE }] },
       m
     )
     await m.openLink({
-      link: w.f.origin + '/chat/' + w.seasonConversationId
+      link: w.f.origin + '/chat/' + w.divisionConversationId
     })
-    await m.assertVisible({ text: SEASON_TITLE, ...visible })
+    await m.assertVisible({ text: DIVISION_TITLE, ...visible })
     await ctx.checkpoint(
       `header-${size}`,
-      { expect: [{ text: SEASON_TITLE }] },
+      { expect: [{ text: DIVISION_TITLE }] },
       m
     )
   })

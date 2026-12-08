@@ -5,7 +5,7 @@ import { makeNonce } from './accounts'
 import { runAddPeople } from './addPeople'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
 import { runAgeGate } from './ageGate'
-import { runAutoSchedulerSeason } from './autoSchedulerSeason'
+import { runAutoSchedulerDivision } from './autoSchedulerDivision'
 import { refuseRealAddresses, runBaseline } from './baseline'
 import { runBrowserChat, runBrowserChatFamily } from './browserChat'
 import { runChatBlocks } from './chatBlocks'
@@ -18,6 +18,7 @@ import { runConversation } from './conversation'
 import { runDefensiveSetup } from './defensiveSetup'
 import { runDeviceApproval } from './deviceApproval'
 import { runDisplayNames } from './displayNames'
+import { runDivisionRefinements } from './divisionRefinements'
 import {
   runEventGroups,
   runEventInfo,
@@ -37,7 +38,7 @@ import {
 import { runGameHero } from './gameHero'
 import { runGroupHierarchy } from './groupHierarchy'
 import { runGuardians } from './guardians'
-import { runHeadCoachSeason } from './headCoachSeason'
+import { runHeadCoachDivision } from './headCoachDivision'
 import { runHomeCards } from './homeCards'
 import { runHomeLiveGame } from './homeLiveGame'
 import {
@@ -71,7 +72,6 @@ import { runScoringGame } from './scoringGame'
 import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
-import { runSeasonRefinements } from './seasonRefinements'
 import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
 import { runStackTransitions } from './stackTransitions'
@@ -157,8 +157,8 @@ export const WORLDS: Record<
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
   'roster-edit': runRosterEdit,
-  'auto-scheduler-season': runAutoSchedulerSeason,
-  'season-refinements': runSeasonRefinements,
+  'auto-scheduler-division': runAutoSchedulerDivision,
+  'division-refinements': runDivisionRefinements,
   'settings-league': runSettingsLeague,
   'umpire-leaderboard': runUmpireLeaderboard,
   'umpire-league': runUmpireLeague,
@@ -179,7 +179,7 @@ export const WORLDS: Record<
   guardians: runGuardians,
   'name-privacy': runNamePrivacy,
   'add-people': runAddPeople,
-  'head-coach-season': runHeadCoachSeason,
+  'head-coach-division': runHeadCoachDivision,
   'team-restoration': runTeamRestoration,
   'stats-tables': runStatsTables,
   'team-schedule': runTeamSchedule,

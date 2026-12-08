@@ -74,7 +74,7 @@ async function columnsTo(
 
 /** The team's Pitching table, at the reliever who got nobody out. */
 async function teamPitching(phone: StatsPhone, teamId: string): Promise<void> {
-  await phone.open(`/teams/${teamId}?tab=stats`, 'SEASON PERFORMANCE')
+  await phone.open(`/teams/${teamId}?tab=stats`, 'DIVISION PERFORMANCE')
   await phone.reach('PITCHING')
   await phone.reach(NAMES.reliever)
 }
@@ -129,10 +129,10 @@ export default defineHarness({
       const { world, phone } = await viewer(ctx)
       await phone.open(
         `/teams/${world.ids.expandedTeam}?tab=stats`,
-        'SEASON PERFORMANCE'
+        'DIVISION PERFORMANCE'
       )
       await ctx.checkpoint('team-stats', {
-        expect: [{ text: 'SEASON PERFORMANCE' }]
+        expect: [{ text: 'DIVISION PERFORMANCE' }]
       })
       await phone.reach('BATTING')
       const batting = await columnsTo(phone, 'Player', 'PIK', {

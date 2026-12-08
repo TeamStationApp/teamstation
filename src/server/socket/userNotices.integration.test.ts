@@ -73,7 +73,7 @@ describe('refresh notices on the game socket', function () {
   const away = makeId('team')
   const elsewhere = makeId('team')
   const league = makeId('league')
-  const season = makeId('season')
+  const division = makeId('division')
   const game = makeId('game')
   const idOf = (user: { userId: number }): string => userIdOfGumbo(user.userId)
 
@@ -181,10 +181,10 @@ describe('refresh notices on the game socket', function () {
       .values({ id: league, name: 'League' })
       .execute()
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: season,
-        name: 'Season',
+        id: division,
+        name: 'Division',
         league_id: league,
         year: 2026,
         starts_on: '2026-01-01',
@@ -207,7 +207,7 @@ describe('refresh notices on the game socket', function () {
         id: game,
         home_team_id: home,
         away_team_id: away,
-        season_id: season,
+        division_id: division,
         start_at: new Date(at.getTime() + 3_600_000)
       })
       .execute()
@@ -528,8 +528,8 @@ describe('refresh notices on the game socket', function () {
       .values({
         id: randomUUID(),
         user_id: idOf(member),
-        scope_type: 'season',
-        scope_id: season,
+        scope_type: 'division',
+        scope_id: division,
         role: 'scorekeeper',
         granted_by: idOf(scorer)
       })
@@ -537,8 +537,8 @@ describe('refresh notices on the game socket', function () {
     await watcher.next(frame => frame.type === 'userChanged', watcherFrom)
   })
 
-  it('tells a scorekeeper whose season role reached a team when that team leaves the season', async () => {
-    // The member keeps score for the season (an earlier case's role), so
+  it('tells a scorekeeper whose division role reached a team when that team leaves the division', async () => {
+    // The member keeps score for the division (an earlier case's role), so
     // for every team in it.
     const linked = makeId('team')
     await db
@@ -546,8 +546,8 @@ describe('refresh notices on the game socket', function () {
       .values({ id: linked, name: 'Linked', kind: 'full' })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: season, team_id: linked, joined_at: new Date() })
+      .insertInto('division_teams')
+      .values({ division_id: division, team_id: linked, joined_at: new Date() })
       .execute()
     await settled()
     const phone = await listen(MEMBER, 0)
@@ -555,8 +555,8 @@ describe('refresh notices on the game socket', function () {
     await settled()
     const from = phone.frames.length
     await db
-      .deleteFrom('season_teams')
-      .where('season_id', '=', season)
+      .deleteFrom('division_teams')
+      .where('division_id', '=', division)
       .where('team_id', '=', linked)
       .execute()
     await phone.next(frame => frame.type === 'userChanged', from)
@@ -653,7 +653,7 @@ describe('refresh notices on the game socket', function () {
     ).equals(false)
   })
 
-  it('holds a team screen, a non-member’s included, and a season or league screen, and tells them their team’s, game’s and season’s notices', async () => {
+  it('holds a team screen, a non-member’s included, and a division or league screen, and tells them their team’s, game’s and division’s notices', async () => {
     const teamScreen = await listen(MEMBER, 0)
     expect(
       await ask(teamScreen, { type: 'subscribe', scope: 'team', teamId: home })
@@ -691,7 +691,7 @@ describe('refresh notices on the game socket', function () {
     expect(
       await teamScreen.next(frame => frame.type === 'changed', from)
     ).deep.include({ scope: 'team', teamId: home, gameId: game })
-    // The member sees the season through the role an earlier case gave.
+    // The member sees the division through the role an earlier case gave.
     const leagueScreen = await listen(MEMBER, 1)
     expect(
       await ask(leagueScreen, {
@@ -703,7 +703,7 @@ describe('refresh notices on the game socket', function () {
     ).deep.include({ type: 'subscribed', scope: 'group' })
     from = leagueScreen.frames.length
     await db.transaction().execute(async trx => {
-      await announceNotedScopes(trx, { seasonId: season })
+      await announceNotedScopes(trx, { divisionId: division })
     })
     expect(
       await leagueScreen.next(frame => frame.type === 'changed', from)
@@ -752,22 +752,22 @@ describe('refresh notices on the game socket', function () {
       await ask(outside, {
         type: 'subscribe',
         scope: 'group',
-        kind: 'season',
-        groupId: season
+        kind: 'division',
+        groupId: division
       }),
-      'a season page is public too'
+      'a division page is public too'
     ).deep.include({ type: 'subscribed', scope: 'group' })
     expect(
       await ask(outside, {
         type: 'subscribe',
         scope: 'group',
-        kind: 'season',
-        groupId: makeId('season')
+        kind: 'division',
+        groupId: makeId('division')
       }),
-      'no such season'
+      'no such division'
     ).deep.include({ type: 'error', code: 'notFound' })
     await ask(outside, { type: 'subscribe', topic: 'badge' })
-    // The member sees the league's season through an earlier case's role,
+    // The member sees the league's division through an earlier case's role,
     // and may answer nothing for the league.
     const seeing = await listen(MEMBER, 1)
     await ask(seeing, { type: 'subscribe', topic: 'badge' })

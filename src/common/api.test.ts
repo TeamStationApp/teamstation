@@ -9,6 +9,7 @@ import {
   asAccountAffiliations,
   asChatBlock,
   asChatKind,
+  asDivisionSummary,
   asGameDetail,
   asHighlight,
   asLiveNow,
@@ -23,7 +24,6 @@ import {
   asRosterEntry,
   asSaveLineupsBody,
   asScopeGrant,
-  asSeasonSummary,
   asSession,
   asStandingsRow,
   planRefusal,
@@ -74,16 +74,16 @@ function stubFetch(
 describe('a player’s stats answer', function () {
   const answer = {
     userId: userIdOfGumbo(7),
-    filter: { seasonId: null, teamId: null, year: null },
+    filter: { divisionId: null, teamId: null, year: null },
     games: 1,
     batting: null,
     pitching: null,
-    options: { seasons: [], teams: [], years: [] }
+    options: { divisions: [], teams: [], years: [] }
   }
   const split = {
     teamId: 'tea_1',
     teamName: 'Hawks',
-    seasonName: 'Spring 2026',
+    divisionName: 'Spring 2026',
     gameId: null,
     startAt: '2026-05-16T18:00:00.000Z',
     opponentName: null,
@@ -132,7 +132,7 @@ describe('a player’s stats answer', function () {
     expect(() =>
       asPlayerStats({
         ...answer,
-        splits: { by: 'season', batting: [], pitching: [] }
+        splits: { by: 'division', batting: [], pitching: [] }
       })
     ).throws()
   })
@@ -482,13 +482,13 @@ describe('api client', function () {
     await client.playerHighlights(userIdOfGumbo(7), {
       before: '2026-05-02T18:00:00.000Z',
       limit: 5,
-      seasonId: 'season/one',
+      divisionId: 'division/one',
       teamId: 'team/one',
       year: 2026
     })
     expect(calls.map(call => call.url)).deep.equals([
       `http://example.com/api/v1/players/${userIdOfGumbo(7)}/highlights`,
-      `http://example.com/api/v1/players/${userIdOfGumbo(7)}/highlights?before=2026-05-02T18%3A00%3A00.000Z&limit=5&seasonId=season%2Fone&teamId=team%2Fone&year=2026`
+      `http://example.com/api/v1/players/${userIdOfGumbo(7)}/highlights?before=2026-05-02T18%3A00%3A00.000Z&limit=5&divisionId=division%2Fone&teamId=team%2Fone&year=2026`
     ])
   })
 
@@ -744,7 +744,7 @@ describe('api client', function () {
     expect(calls).deep.equals([])
   })
 
-  it('requests team pitching with optional season filtering', async function () {
+  it('requests team pitching with optional division filtering', async function () {
     const { fetch, calls } = stubFetch(200, [])
     const client = new TeamStationClient({
       baseUrl: 'http://example.com/api/v1',
@@ -752,11 +752,11 @@ describe('api client', function () {
     })
     expect(await client.teamPitchingStats('team/one')).deep.equals([])
     expect(
-      await client.teamPitchingStats('team/one', 'season/one')
+      await client.teamPitchingStats('team/one', 'division/one')
     ).deep.equals([])
     expect(calls.map(call => call.url)).deep.equals([
       'http://example.com/api/v1/teams/team%2Fone/stats?kind=pitching',
-      'http://example.com/api/v1/teams/team%2Fone/stats?kind=pitching&seasonId=season%2Fone'
+      'http://example.com/api/v1/teams/team%2Fone/stats?kind=pitching&divisionId=division%2Fone'
     ])
   })
 
@@ -769,14 +769,19 @@ describe('api client', function () {
       baseUrl: 'http://x/api/v1',
       fetch: set.fetch
     })
-    const roles = await client.setRoles('season', 'sea 1', userIdOfGumbo(42), {
-      admin: true,
-      flags: ['coach']
-    })
+    const roles = await client.setRoles(
+      'division',
+      'sea 1',
+      userIdOfGumbo(42),
+      {
+        admin: true,
+        flags: ['coach']
+      }
+    )
     expect(roles).deep.equals(['admin', 'coach'])
     expect(set.calls[0].method).equals('PUT')
     expect(set.calls[0].url).equals(
-      `http://x/api/v1/manage/season/sea%201/people/${userIdOfGumbo(42)}/roles`
+      `http://x/api/v1/manage/division/sea%201/people/${userIdOfGumbo(42)}/roles`
     )
     expect(JSON.parse(set.calls[0].body ?? '')).deep.equals({
       admin: true,
@@ -1105,7 +1110,7 @@ describe('api client', function () {
         laterPitched: { 'g:7': true }
       }
     }
-    // An older server also answers the season's history and who caught a
+    // An older server also answers the division's history and who caught a
     // fourth inning, which are not read.
     const older = {
       ...side,
@@ -1633,7 +1638,7 @@ describe('api client', function () {
       id: 'tem_1',
       name: 'Hawks',
       logoUrl: null,
-      seasons: [{ id: 'sea_1', title: 'QPLL Spring 2027' }],
+      divisions: [{ id: 'sea_1', title: 'QPLL Spring 2027' }],
       following: false
     }
 
@@ -1928,7 +1933,7 @@ describe('api client', function () {
     // It names the newer chat kinds it reads, and a kind it does not know,
     // from a newer server still, is left out rather than failing the list.
     expect(list.calls[0].headers['x-teamstation-chat-kinds']).equals(
-      'leagueUmpires'
+      'leagueUmpires,divisionStaff,divisionAllStaff,divisionAnnouncements'
     )
     const newer = client([
       { ...chat, id: 'cnv_new', kind: 'leagueReferees' },
@@ -2721,7 +2726,7 @@ describe('api client', function () {
     expect(await unfinished.client.chatAttachment('cat_1')).deep.equals(upload)
   })
 
-  it('reads isPlayer on team grants, and season and league grants without it', function () {
+  it('reads isPlayer on team grants, and division and league grants without it', function () {
     expect(
       asScopeGrant({
         id: 'tem_1',
@@ -2738,7 +2743,7 @@ describe('api client', function () {
     ).to.throw()
     const page = asManagePage({
       scope: { kind: 'league', id: 'lea_1', name: 'QPLL', safesportLao: true },
-      tree: { leagues: [], seasons: [], teams: [] },
+      tree: { leagues: [], divisions: [], teams: [] },
       people: [],
       pending: [],
       invites: []
@@ -2969,8 +2974,8 @@ describe('api client', function () {
       cursor: 'a+b'
     })
     await client.gamesPage({ when: 'all' })
-    await client.seasonGamesPage('s/1', { when: 'upcoming' })
-    await client.seasonGamesPage('s/1')
+    await client.divisionGamesPage('s/1', { when: 'upcoming' })
+    await client.divisionGamesPage('s/1')
     await client.teamGamesPage('t/1', { around: 'next', order: 'asc' })
     await client.teamGamesPage('t/1')
     expect(
@@ -2979,19 +2984,19 @@ describe('api client', function () {
       '/events?paged=1',
       '/events?paged=1&when=past&order=desc&hasVideo=1&cursor=a%2Bb&limit=25',
       '/events?paged=1',
-      '/events?season=s%2F1&paged=1&when=upcoming',
-      '/events?season=s%2F1&paged=1',
+      '/events?division=s%2F1&paged=1&when=upcoming',
+      '/events?division=s%2F1&paged=1',
       '/teams/t%2F1/games?paged=1&order=asc&around=next',
       '/teams/t%2F1/games?paged=1'
     ])
   })
 
-  it('reads public pages of a team or a season, with their own rows', async function () {
+  it('reads public pages of a team or a division, with their own rows', async function () {
     const game = {
       id: 'gam_1',
       homeTeam: { id: 'tem_1', name: 'Demo Hawks' },
       awayTeam: { id: 'tem_2', name: 'Demo Eagles' },
-      seasonId: null,
+      divisionId: null,
       startAt: '2027-04-01T19:00:00.000Z',
       venue: null,
       status: 'scheduled',
@@ -3017,12 +3022,12 @@ describe('api client', function () {
     })
     expect(page.items[0].homeTeam.name).equals('Demo Hawks')
     expect(page.items[0].videoCount).equals(0)
-    await client.publicGamesPage('season', 's/1')
+    await client.publicGamesPage('division', 's/1')
     expect(
       calls.map(call => call.url.replace('http://x/api/v1', ''))
     ).deep.equals([
       '/teams/t%2F1/games?public=1&paged=1&when=past&order=asc&hasVideo=1&cursor=a%2Bb&limit=5',
-      '/seasons/s%2F1/games?public=1&paged=1'
+      '/divisions/s%2F1/games?public=1&paged=1'
     ])
   })
 
@@ -3118,7 +3123,7 @@ describe('api client', function () {
     expect(refused).not.equals(undefined)
   })
 
-  it('saves the schedule’s default sort and the league’s season order', async function () {
+  it('saves the schedule’s default sort and the league’s division order', async function () {
     const calls: Call[] = []
     const settings = new TeamStationClient({
       baseUrl: 'http://x/api/v1',
@@ -3136,7 +3141,7 @@ describe('api client', function () {
       sort: ['-certification']
     })
     await settings.setUmpireSettings('l/1', { sort: null })
-    const season = {
+    const division = {
       id: 'sea_1',
       name: 'Demo Spring',
       logoUrl: null,
@@ -3149,15 +3154,15 @@ describe('api client', function () {
       fetch: stubFetch(
         200,
         {
-          seasons: [
-            { ...season, priority: 1 },
-            { ...season, id: 'sea_2', priority: null }
+          divisions: [
+            { ...division, priority: 1 },
+            { ...division, id: 'sea_2', priority: null }
           ]
         },
         calls
       ).fetch
     })
-    const ordered = await priority.setUmpireSeasonPriority('l/1', [
+    const ordered = await priority.setUmpireDivisionPriority('l/1', [
       'sea_1',
       'sea_2'
     ])
@@ -3180,17 +3185,18 @@ describe('api client', function () {
       ['PUT', '/leagues/l%2F1/umpire-settings', JSON.stringify({ sort: null })],
       [
         'PUT',
-        '/leagues/l%2F1/umpire-season-priority',
-        JSON.stringify({ seasonIds: ['sea_1', 'sea_2'] })
+        '/leagues/l%2F1/umpire-division-priority',
+        JSON.stringify({ divisionIds: ['sea_1', 'sea_2'] })
       ]
     ])
     const refused = new TeamStationClient({
       baseUrl: 'http://x/api/v1',
-      fetch: stubFetch(200, { seasons: [{ ...season, priority: 'one' }] }).fetch
+      fetch: stubFetch(200, { divisions: [{ ...division, priority: 'one' }] })
+        .fetch
     })
     let failure: unknown
     await refused
-      .setUmpireSeasonPriority('l/1', ['sea_1'])
+      .setUmpireDivisionPriority('l/1', ['sea_1'])
       .catch((error: unknown) => {
         failure = error
       })
@@ -3366,7 +3372,7 @@ describe('api client', function () {
       upcoming: 1,
       withVideo: 2,
       videos: 4,
-      newestSeasonId: null
+      newestDivisionId: null
     }
     const clean = asPage(asString)
     expect(
@@ -3819,7 +3825,7 @@ describe('api client', function () {
     await team.teamStats('tem_1', 'sea 1')
     expect(older.calls.map(call => call.url)).deep.equals([
       'http://x/api/v1/teams/tem%201/stats',
-      'http://x/api/v1/teams/tem_1/stats?seasonId=sea%201'
+      'http://x/api/v1/teams/tem_1/stats?divisionId=sea%201'
     ])
   })
 
@@ -3838,7 +3844,7 @@ describe('api client', function () {
       awayTeamId: 'tem_a',
       homeTeamName: 'Hosts',
       awayTeamName: 'Visitors',
-      seasonId: null,
+      divisionId: null,
       startAt: null,
       venue: null,
       status: 'final',
@@ -3859,7 +3865,7 @@ describe('api client', function () {
     })
   })
 
-  it("asks for a season's standings by its escaped id", async function () {
+  it("asks for a division's standings by its escaped id", async function () {
     const row = {
       teamId: 'tem_1',
       teamName: 'Hosts',
@@ -3875,7 +3881,7 @@ describe('api client', function () {
     const { fetch, calls } = stubFetch(200, [row])
     const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
     expect(await client.standings('sea 1')).deep.equals([asStandingsRow(row)])
-    expect(calls[0].url).equals('http://x/api/v1/seasons/sea%201/standings')
+    expect(calls[0].url).equals('http://x/api/v1/divisions/sea%201/standings')
   })
 
   it('retains reserved and replacement identities across game proposal responses', async function () {
@@ -3896,7 +3902,7 @@ describe('api client', function () {
       game: {
         homeTeamId: 'tem_demo',
         awayTeamId: 'tem_other',
-        seasonId: null,
+        divisionId: null,
         startAt: '2027-04-01T19:00:00Z',
         venue: null,
         outsideTournament: null,
@@ -3927,20 +3933,20 @@ describe('api client', function () {
     ).deep.include({ proposedGameId: null, replacesGameId: null })
   })
 
-  it('asks the standings collection for explicit exhibition inclusion and cleans authorized season stats', async function () {
+  it('asks the standings collection for explicit exhibition inclusion and cleans authorized division stats', async function () {
     const listed = stubFetch(200, [])
     const client = new TeamStationClient({
       baseUrl: 'http://example.com/api/v1',
       fetch: listed.fetch
     })
-    await client.standings('season/one', { includeExhibitions: false })
-    await client.standings('season/one', { includeExhibitions: true })
+    await client.standings('division/one', { includeExhibitions: false })
+    await client.standings('division/one', { includeExhibitions: true })
     expect(listed.calls.map(call => call.url)).deep.equals([
-      'http://example.com/api/v1/seasons/season%2Fone/standings?includeExhibitions=false',
-      'http://example.com/api/v1/seasons/season%2Fone/standings?includeExhibitions=true'
+      'http://example.com/api/v1/divisions/division%2Fone/standings?includeExhibitions=false',
+      'http://example.com/api/v1/divisions/division%2Fone/standings?includeExhibitions=true'
     ])
     const stats = stubFetch(200, {
-      seasonId: 'season/one',
+      divisionId: 'division/one',
       batting: [],
       pitching: []
     })
@@ -3948,13 +3954,13 @@ describe('api client', function () {
       baseUrl: 'http://example.com/api/v1',
       fetch: stats.fetch
     })
-    expect(await statsClient.seasonStats('season/one')).deep.equals({
-      seasonId: 'season/one',
+    expect(await statsClient.divisionStats('division/one')).deep.equals({
+      divisionId: 'division/one',
       batting: [],
       pitching: []
     })
     expect(stats.calls[0].url).equals(
-      'http://example.com/api/v1/seasons/season%2Fone/stats'
+      'http://example.com/api/v1/divisions/division%2Fone/stats'
     )
   })
 
@@ -4127,7 +4133,7 @@ describe('api client', function () {
       awayTeamId: 'a',
       homeTeamName: 'Hawks',
       awayTeamName: 'Gulls',
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-09-28T18:00:00.000Z',
       venue: null,
       status: 'scheduled',
@@ -4176,7 +4182,7 @@ describe('api client', function () {
       awayTeamName: 'Badgers (Ripken)',
       homeTeamExternal: false,
       awayTeamExternal: false,
-      seasonId: null,
+      divisionId: null,
       startAt: '2026-10-04T19:30:00Z',
       venue: null,
       status: 'inProgress',
@@ -4205,14 +4211,14 @@ describe('api client', function () {
     expect(older?.homeLogoUrl).equals(null)
   })
 
-  it('asks for seasons, their games and teams, the newest game and who is signed in', async function () {
+  it('asks for divisions, their games and teams, the newest game and who is signed in', async function () {
     const { fetch, calls } = stubFetch(200, [])
     const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
-    expect(await client.seasons()).deep.equals([])
+    expect(await client.divisions()).deep.equals([])
     expect(await client.games()).deep.equals([])
     expect(await client.games({ externalIds: ['ext 1'] })).deep.equals([])
-    expect(await client.seasonGames('s/1')).deep.equals([])
-    expect(await client.seasonTeams('s/1')).deep.equals([])
+    expect(await client.divisionGames('s/1')).deep.equals([])
+    expect(await client.divisionTeams('s/1')).deep.equals([])
     expect(await client.liveNow()).deep.equals([])
     // An answer that is not a person is not "nobody": it throws.
     let unread: unknown
@@ -4229,11 +4235,11 @@ describe('api client', function () {
     expect(
       calls.map(call => call.url.slice('http://x/api/v1'.length))
     ).deep.equals([
-      '/seasons',
+      '/divisions',
       '/events',
       '/events?externalId=ext%201',
-      '/events?season=s%2F1',
-      '/seasons/s%2F1/teams',
+      '/events?division=s%2F1',
+      '/divisions/s%2F1/teams',
       '/live',
       '/auth/me'
     ])
@@ -4440,14 +4446,14 @@ describe('api client', function () {
       expect((thrown as HttpError).code, String(status)).equals(code)
     }
   })
-  it('asks for team suggestions around a team, a season or both, and keeps search rows', async () => {
+  it('asks for team suggestions around a team, a division or both, and keeps search rows', async () => {
     const row = {
       id: 'tem_owls',
       kind: 'team',
       name: 'Demo Owls',
       imageUrl: null,
       locality: null,
-      seasonNames: ['Demo Regular'],
+      divisionNames: ['Demo Regular'],
       staffNames: ['Ichiro']
     }
     const stub = stubFetch(200, [row])
@@ -4456,27 +4462,27 @@ describe('api client', function () {
       fetch: stub.fetch
     })
     const [found] = await client.relatedTeams({ teamId: 'tem a' })
-    expect(found.seasonNames).deep.equals(['Demo Regular'])
+    expect(found.divisionNames).deep.equals(['Demo Regular'])
     expect(found.staffNames).deep.equals(['Ichiro'])
-    await client.relatedTeams({ seasonId: 'sea_b' })
-    await client.relatedTeams({ teamId: 'tem_a', seasonId: 'sea_b' })
+    await client.relatedTeams({ divisionId: 'sea_b' })
+    await client.relatedTeams({ teamId: 'tem_a', divisionId: 'sea_b' })
     await client.relatedTeams({})
     expect(stub.calls.map(call => call.url)).deep.equals([
       'https://example.test/api/v1/teams?view=public&relatedTeam=tem+a',
-      'https://example.test/api/v1/teams?view=public&relatedSeason=sea_b',
-      'https://example.test/api/v1/teams?view=public&relatedTeam=tem_a&relatedSeason=sea_b',
+      'https://example.test/api/v1/teams?view=public&relatedDivision=sea_b',
+      'https://example.test/api/v1/teams?view=public&relatedTeam=tem_a&relatedDivision=sea_b',
       'https://example.test/api/v1/teams?view=public'
     ])
     const [searched] = await client.discoverGroups('team', 'Owls')
     expect(searched.staffNames).deep.equals(['Ichiro'])
     const bare = stubFetch(200, [
-      { ...row, seasonNames: undefined, staffNames: undefined }
+      { ...row, divisionNames: undefined, staffNames: undefined }
     ])
     const [plain] = await new TeamStationClient({
       baseUrl: 'https://example.test/api/v1',
       fetch: bare.fetch
     }).discoverGroups('team')
-    expect(plain.seasonNames).equals(undefined)
+    expect(plain.divisionNames).equals(undefined)
     expect(plain.staffNames).equals(undefined)
   })
 })
@@ -4499,8 +4505,8 @@ describe('the ids and pictures a group’s tile is drawn from', function () {
     expect(asLiveNow(live)).includes({ homeTeamId: '', awayTeamId: '' })
   })
 
-  it('keeps a season’s league picture, and reads an older answer as none', function () {
-    const season = {
+  it('keeps a division’s league picture, and reads an older answer as none', function () {
+    const division = {
       id: 'sea_demo',
       leagueId: 'lea_demo',
       name: 'Demo Spring',
@@ -4512,12 +4518,13 @@ describe('the ids and pictures a group’s tile is drawn from', function () {
       videos: 0
     }
     expect(
-      asSeasonSummary({ ...season, leaguePictureUrl: league }).leaguePictureUrl
+      asDivisionSummary({ ...division, leaguePictureUrl: league })
+        .leaguePictureUrl
     ).equals(league)
-    expect(asSeasonSummary(season).leaguePictureUrl).equals(null)
+    expect(asDivisionSummary(division).leaguePictureUrl).equals(null)
     const group = {
       id: 'sea_demo',
-      kind: 'season',
+      kind: 'division',
       name: 'Demo Spring',
       imageUrl: null,
       locality: null,
@@ -5367,7 +5374,7 @@ describe('a person’s tile, coloured by their id alone', function () {
     homeTeamId: 'tem_hawks',
     awayTeamName: 'Demo Owls',
     homeTeamName: 'Demo Hawks',
-    seasonId: null,
+    divisionId: null,
     startAt: '2026-05-10T18:00:00Z',
     endAt: null,
     venue: null,
@@ -5392,7 +5399,7 @@ describe('a person’s tile, coloured by their id alone', function () {
     parents: [],
     children: [],
     competingTeams: [],
-    participatingSeasons: [],
+    participatingDivisions: [],
     games: [],
     canManage: false
   }

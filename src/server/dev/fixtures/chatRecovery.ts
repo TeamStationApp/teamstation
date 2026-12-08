@@ -30,8 +30,8 @@ const PEOPLE: Record<string, Person & { team?: TeamPlace }> = {
 export const PLAYER_AGE_YEARS = 15
 
 /**
- * A league with one season and one team in it, and the people above on
- * that team, under this run's nonce; the team's Members chat, the season's
+ * A league with one division and one team in it, and the people above on
+ * that team, under this run's nonce; the team's Members chat, the division's
  * announcements (which a parent may read and not answer) and the league's
  * organisers' chat are brought to their rosters, as the reconciler would.
  * Everybody but P is an adult by their own word, so chat's age gate lets
@@ -49,11 +49,11 @@ export async function runChatRecovery(
     .insertInto('leagues')
     .values({ id: leagueId, name: `Fairhaven League ${nonce}` })
     .execute()
-  const seasonId = makeId('season')
+  const divisionId = makeId('division')
   await db
-    .insertInto('seasons')
+    .insertInto('divisions')
     .values({
-      id: seasonId,
+      id: divisionId,
       league_id: leagueId,
       name: 'Spring 2027',
       year: 2027,
@@ -68,8 +68,8 @@ export async function runChatRecovery(
     .values({ id: teamId, name: `Herons ${nonce}` })
     .execute()
   await db
-    .insertInto('season_teams')
-    .values({ season_id: seasonId, team_id: teamId })
+    .insertInto('division_teams')
+    .values({ division_id: divisionId, team_id: teamId })
     .execute()
 
   const now = new Date()
@@ -143,8 +143,8 @@ export async function runChatRecovery(
   const members = await reconcileScope(db, 'teamMembers', teamId)
   const announcements = await reconcileScope(
     db,
-    'seasonAnnouncements',
-    seasonId
+    'divisionAnnouncements',
+    divisionId
   )
   const organisers = await reconcileScope(db, 'leagueOrg', leagueId)
   return {
@@ -153,7 +153,7 @@ export async function runChatRecovery(
     accounts,
     ids: {
       league: leagueId,
-      season: seasonId,
+      division: divisionId,
       team: teamId,
       members: members.conversationId ?? '',
       announcements: announcements.conversationId ?? '',

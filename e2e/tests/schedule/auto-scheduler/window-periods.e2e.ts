@@ -6,6 +6,7 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
+  DIVISION_TIMEZONE,
   labelCss,
   labelled,
   literal,
@@ -15,25 +16,24 @@ import {
   openStageWeb,
   pageHolds,
   pageText,
-  SEASON_TIMEZONE,
   stagePaths,
   storedSettings,
   tapLabel,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
- * A season's game windows come in periods (legacy F3 and I4,
+ * A division's game windows come in periods (legacy F3 and I4,
  * `src/app/autoSchedulerFixes{,IOS}.e2e.ts`). On the web a period ends on a
  * chosen date, the Auto-Scheduler warns of the days after it that no period
- * covers, a build places no game on them, and another season copies the
+ * covers, a build places no game on them, and another division copies the
  * periods, asking before a second copy replaces them. On the iPhone the
  * question comes up in the sheet the source was picked in, iOS presenting
  * one modal at a time.
  */
 
 const NO_WINDOWS = 'No time windows. No games can be scheduled.'
-const REPLACE = 'Replace this season’s game windows?'
+const REPLACE = 'Replace this division’s game windows?'
 
 /** The playoffs' stored periods, as their settings answer them. */
 async function playoffsWindows(
@@ -43,7 +43,11 @@ async function playoffsWindows(
   return (
     await api<{
       settings: { windows: Array<{ from: string; until?: string }> }
-    }>(web, 'GET', `/seasons/${encodeURIComponent(playoffs)}/schedule-settings`)
+    }>(
+      web,
+      'GET',
+      `/divisions/${encodeURIComponent(playoffs)}/schedule-settings`
+    )
   ).settings.windows.map(({ from, until }) => ({ from, until }))
 }
 
@@ -51,10 +55,10 @@ async function playoffsWindows(
 async function webPeriods(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
   const paths = stagePaths(ids)
-  // The Regular season's first period, from Mar 1, ends on May 20. A
-  // season's periods each end on a date (a86703d7e): Mar 1 runs to the day
-  // before Jun 1, and Jun 1 to the season's last day.
-  await visit(paths.season(ids.season))
+  // The Regular division's first period, from Mar 1, ends on May 20. A
+  // division's periods each end on a date (a86703d7e): Mar 1 runs to the day
+  // before Jun 1, and Jun 1 to the division's last day.
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'Mar 1 – May 31')
   await pageHolds(web, 'Jun 1 – Jul 31')
   await tapLabel(web, 'Change the end of Windows from Monday, March 1, 2027')
@@ -62,7 +66,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await web.m.tapOn({ css: labelCss('Choose 2027-05-20'), timeout: 15000 })
   await tapText(web, 'Use date')
   await pageHolds(web, 'Time windows saved.')
-  await visit(paths.season(ids.season))
+  await visit(paths.division(ids.division))
   await pageHolds(web, 'Mar 1 – May 20')
   await pageHolds(web, 'Jun 1 – Jul 31')
   await ctx.checkpoint('period-ends-may-20', {
@@ -108,7 +112,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('window-gap-warning.png'))
   // A build places no game on those days.
   await tapText(web, 'Build schedule')
-  await pageHolds(web, 'These seasons already have 2 upcoming games')
+  await pageHolds(web, 'These divisions already have 2 upcoming games')
   await tapLabel(web, 'Work around them')
   const previewId = await openedPreview(web)
   await pageHolds(web, 'Publish this option')
@@ -121,7 +125,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
         `/schedule-previews/${encodeURIComponent(previewId)}`
       )
       const days = preview.options[0].games.map(
-        game => eventLocalFields(game.startAt, SEASON_TIMEZONE).date
+        game => eventLocalFields(game.startAt, DIVISION_TIMEZONE).date
       )
       expect(days.length).greaterThan(0)
       expect(
@@ -129,11 +133,11 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
       ).deep.equals([])
     }
   })
-  // The playoffs, with no windows, copy the Regular season's: the seasons
+  // The playoffs, with no windows, copy the Regular division's: the divisions
   // start together, and the June period starts after the playoffs end.
-  await visit(paths.season(ids.playoffs))
+  await visit(paths.division(ids.playoffs))
   await pageHolds(web, NO_WINDOWS)
-  await tapText(web, 'Copy from another season')
+  await tapText(web, 'Copy from another division')
   await pageHolds(web, 'Copy game windows from')
   await labelled(web, names.regular)
   await pageHolds(web, '2027 · 2 periods')
@@ -148,7 +152,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
     }
   })
   // A second copy asks before it replaces them.
-  await tapText(web, 'Copy from another season')
+  await tapText(web, 'Copy from another division')
   await tapLabel(web, names.regular)
   await pageHolds(web, REPLACE)
   await tapLabel(web, 'Replace game windows')
@@ -172,23 +176,23 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
     (await storedSettings(ctx, ids.playoffs))?.windows ?? []
   const copiedText = literal(`Game windows copied from ${names.regular}.`)
   expect(await stored()).deep.equals([])
-  await visit(stagePaths(ids).season(ids.playoffs))
+  await visit(stagePaths(ids).division(ids.playoffs))
   await m.assertVisible({ text: literal(NO_WINDOWS), timeout: 20000 })
   const copy = async (): Promise<void> => {
     await m.scrollUntilVisible({
-      element: { text: 'Copy from another season' },
+      element: { text: 'Copy from another division' },
       centerElement: true,
       timeout: 20000
     })
     await m.waitForAnimationToEnd()
-    await m.tapOn({ text: 'Copy from another season', timeout: 15000 })
+    await m.tapOn({ text: 'Copy from another division', timeout: 15000 })
     await m.waitForAnimationToEnd()
     await m.assertVisible({ text: 'Copy game windows from', timeout: 20000 })
     await m.tapOn({ text: literal(names.regular), timeout: 15000 })
     await m.waitForAnimationToEnd()
   }
   await copy()
-  // The seasons start together, and the Regular season's June period starts
+  // The divisions start together, and the Regular division's June period starts
   // after the playoffs end, so only its first, open-ended period comes
   // across.
   const copied = [{ from: '2027-03-01', until: undefined }]
@@ -248,17 +252,17 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/window-periods',
   title:
-    "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
+    "A division's game-window periods end on a chosen date, leave no game in the gap, and copy to another division, which asks before replacing its own",
   kind: 'e2e',
   covers: [
     'src/app/components/TimeWindowsEditor.tsx',
-    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/ScheduleDivisionScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/common/windowPeriods.ts',
     'src/server/routes/schedulingSetup.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

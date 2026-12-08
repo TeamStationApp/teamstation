@@ -23,12 +23,12 @@ export function schedulePreviewPaths(
   })
   const preview = {
     description:
-      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, seasons (each with startsOn, its first day) and fields, each field with its timezone, the zone its games are placed and read in'
+      'The preview: id, leagueId, mode, existing, status (building, open, published, discarded), options (games, fairness, reasons, unmet), blocking, edits, replacing, publishedOption, publishedAt, published (each published game’s state), teams, divisions (each with startsOn, its first day) and fields, each field with its timezone, the zone its games are placed and read in'
   }
   const addedGame = {
     type: 'object',
     required: [
-      'seasonId',
+      'divisionId',
       'homeTeamId',
       'awayTeamId',
       'fieldId',
@@ -37,7 +37,7 @@ export function schedulePreviewPaths(
       'endAt'
     ],
     properties: {
-      seasonId: { type: 'string' },
+      divisionId: { type: 'string' },
       homeTeamId: { type: 'string' },
       awayTeamId: { type: 'string' },
       exhibition: { type: 'boolean' },
@@ -64,7 +64,7 @@ export function schedulePreviewPaths(
       post: {
         summary: 'Prepare an authorized schedule input for the device',
         security: [{ bearer: [] }],
-        description: `For a league admin, from the league’s chosen seasons and fields. A full build of seasons that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search.`,
+        description: `For a league admin, from the league’s chosen divisions and fields. A full build of divisions that already have upcoming games answers 409 with details.existingGames until existing says whether to replace or work around them. A partial build places only teamIds’ games again, replacing theirs. fromPreviewId and option recalculate an open preview: its option’s games but the rejected ones, and the added games, stay, and the old preview is discarded only when the device submits a valid result. Returns id and input (EngineInput), with the server-held preview in building state. The device runs the shared scheduler and PUTs its result; the server never runs the scheduling search.`,
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
@@ -96,7 +96,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              '{ items }: previewId, gameKey, gameId, seasonId, the teams, startAt, timezone and reason'
+              '{ items }: previewId, gameKey, gameId, divisionId, the teams, startAt, timezone and reason'
           },
           ...errors
         }
@@ -169,7 +169,7 @@ export function schedulePreviewPaths(
         responses: {
           200: {
             description:
-              '{ id, status (open or published), createdAt, seasonIds, publishedAt } or null'
+              '{ id, status (open or published), createdAt, divisionIds, publishedAt } or null'
           },
           ...errors
         }
@@ -206,7 +206,7 @@ export function schedulePreviewPaths(
         summary: 'Publish one option of a preview',
         security: [{ bearer: [] }],
         description:
-          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its season through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval.',
+          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its division through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',

@@ -132,8 +132,8 @@ describe('active administrator replacement', function () {
     await fails(
       setScopeRoles(
         f.h.db,
-        'season',
-        f.seasonA,
+        'division',
+        f.divisionA,
         userIdOfGumbo(105),
         { admin: false, flags: [] },
         userIdOfGumbo(101)
@@ -143,8 +143,8 @@ describe('active administrator replacement', function () {
     await fails(
       setScopeRoles(
         f.h.db,
-        'season',
-        f.seasonA,
+        'division',
+        f.divisionA,
         userIdOfGumbo(103),
         { admin: true, flags: [] },
         userIdOfGumbo(106)
@@ -154,8 +154,8 @@ describe('active administrator replacement', function () {
     await fails(
       setScopeRoles(
         f.h.db,
-        'season',
-        f.seasonA,
+        'division',
+        f.divisionA,
         userIdOfGumbo(9999),
         { admin: true, flags: [] },
         userIdOfGumbo(101)

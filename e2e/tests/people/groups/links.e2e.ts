@@ -11,8 +11,8 @@ import {
 import { containing } from '../../../rigs/people/creationWebLogic'
 
 /**
- * Linking the `league-pair` world's groups: a season adopting a team it
- * manages, a season inviting a team to compete, a placeholder team handed
+ * Linking the `league-pair` world's groups: a division adopting a team it
+ * manages, a division inviting a team to compete, a placeholder team handed
  * to an outside administrator, and an invitation withdrawn, sent again and
  * left to expire. `leagueAdmin` runs Demo League A and Demo Hawks,
  * `hostAdmin` Demo Tournament, `standaloneAdmin` Demo Visitors.
@@ -38,9 +38,9 @@ async function parentLink(ctx: HarnessContext): Promise<void> {
   const { ids } = world
   const page = await openPage(ctx, 'leagueAdmin', PINNED)
   try {
-    await page.go(`/groups/season/${ids.playoffs}?tab=teams`)
+    await page.go(`/groups/division/${ids.playoffs}?tab=teams`)
     await page.press('Add team')
-    await page.press('Team this season manages')
+    await page.press('Team this division manages')
     await page.fill('Search by name or city', ids.teamAName)
     await page.press(chooseRow(ids.teamAName))
     await page.text('You can approve every affected group')
@@ -50,20 +50,20 @@ async function parentLink(ctx: HarnessContext): Promise<void> {
     await page.text(ids.playoffsName)
     await page.text('PARENT ORGANIZATIONS')
     await ctx.checkpoint(
-      'parent-seasons',
+      'parent-divisions',
       {
         expect: [
-          { text: containing(ids.seasonAName) },
+          { text: containing(ids.divisionAName) },
           { text: containing(ids.playoffsName) }
         ],
         readBack: async () => {
           const parents = await rows(
             ctx,
-            'SELECT season_id FROM season_team_parents WHERE team_id = $1',
+            'SELECT division_id FROM division_team_parents WHERE team_id = $1',
             [ids.teamA]
           )
-          expect(parents.map(row => row.season_id)).to.have.members([
-            ids.seasonA,
+          expect(parents.map(row => row.division_id)).to.have.members([
+            ids.divisionA,
             ids.playoffs
           ])
         }
@@ -71,10 +71,10 @@ async function parentLink(ctx: HarnessContext): Promise<void> {
       page.m
     )
     await page.go(
-      `/groups/team/${ids.teamA}/link?target=season&relationship=parent&direction=parents`
+      `/groups/team/${ids.teamA}/link?target=division&relationship=parent&direction=parents`
     )
-    await page.fill('Search by name or city', ids.seasonBName)
-    await page.press(`Choose ${ids.seasonBName}`)
+    await page.fill('Search by name or city', ids.divisionBName)
+    await page.press(`Choose ${ids.divisionBName}`)
     await page.text('same league')
     await ctx.checkpoint(
       'parent-conflict',
@@ -87,15 +87,15 @@ async function parentLink(ctx: HarnessContext): Promise<void> {
   }
 }
 
-/** A season's invitation to compete: the bell, the card's decision, competition without a parent. */
+/** A division's invitation to compete: the bell, the card's decision, competition without a parent. */
 async function participationInvite(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const { ids, accounts } = world
   const host = await openPage(ctx, 'hostAdmin', PINNED)
   const team = await openPage(ctx, 'leagueAdmin', PINNED)
-  const invited = `${ids.teamAName} invited to ${ids.seasonBName}`
+  const invited = `${ids.teamAName} invited to ${ids.divisionBName}`
   try {
-    await host.go(`/groups/season/${ids.seasonB}`)
+    await host.go(`/groups/division/${ids.divisionB}`)
     await host.press('Teams', 'tab')
     await host.press('Add team')
     await host.press('Team that competes')
@@ -107,7 +107,7 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
       await rows(
         ctx,
         "SELECT id FROM group_requests WHERE kind = 'participation' AND sender_id = $1 AND sender_scope_id = $2 ORDER BY sent_at DESC LIMIT 1",
-        [accounts.hostAdmin.userId, ids.seasonB]
+        [accounts.hostAdmin.userId, ids.divisionB]
       )
     )[0]?.id as string
     expect(invitation, 'the invitation sent').to.be.a('string')
@@ -164,15 +164,15 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
           expect(
             await rows(
               ctx,
-              'SELECT active FROM season_teams WHERE team_id = $1 AND season_id = $2',
-              [ids.teamA, ids.seasonB]
+              'SELECT active FROM division_teams WHERE team_id = $1 AND division_id = $2',
+              [ids.teamA, ids.divisionB]
             )
           ).deep.equals([{ active: true }])
           expect(
             await rows(
               ctx,
-              'SELECT 1 FROM season_team_parents WHERE team_id = $1 AND season_id = $2',
-              [ids.teamA, ids.seasonB]
+              'SELECT 1 FROM division_team_parents WHERE team_id = $1 AND division_id = $2',
+              [ids.teamA, ids.divisionB]
             )
           ).length(0)
           // The sender reads the same outcome.
@@ -188,7 +188,7 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
     )
 
     // Leaving a parent keeps the competition.
-    const leave = `Leave ${ids.seasonAName}`
+    const leave = `Leave ${ids.divisionAName}`
     await team.go(`/groups/team/${ids.teamA}/settings`)
     await team.press(leave)
     await team.text(`${leave}?`)
@@ -223,8 +223,8 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
           expect(
             await rows(
               ctx,
-              'SELECT active FROM season_teams WHERE team_id = $1 AND season_id = $2',
-              [ids.teamA, ids.seasonB]
+              'SELECT active FROM division_teams WHERE team_id = $1 AND division_id = $2',
+              [ids.teamA, ids.divisionB]
             )
           ).deep.equals([{ active: true }])
         }
@@ -244,7 +244,7 @@ async function externalCustody(ctx: HarnessContext): Promise<void> {
   const name = `Demo Outside Opponent ${world.nonce}`
   const host = await openPage(ctx, 'hostAdmin', PINNED)
   try {
-    await host.go(`/groups/season/${ids.seasonB}`)
+    await host.go(`/groups/division/${ids.divisionB}`)
     await host.press('Teams', 'tab')
     await host.press('Create team')
     await host.press('Placeholder team')
@@ -306,7 +306,7 @@ async function resendExpiry(ctx: HarnessContext): Promise<void> {
   const { ids } = world
   const host = await openPage(ctx, 'hostAdmin', PINNED)
   try {
-    await host.go(`/groups/season/${ids.seasonB}`)
+    await host.go(`/groups/division/${ids.divisionB}`)
     await host.press('Teams', 'tab')
     await host.press('Add team')
     await host.press('Team that competes')
@@ -363,12 +363,12 @@ async function resendExpiry(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'people/groups/links',
   title:
-    'Seasons adopt and invite teams, a placeholder team is handed over, and invitations resend and expire',
+    'Divisions adopt and invite teams, a placeholder team is handed over, and invitations resend and expire',
   kind: 'e2e',
   covers: [
     'src/app/screens/GroupLinkScreen.tsx',
     'src/app/screens/GroupRelationshipRow.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/PromoteExternalScreen.tsx',
     'src/app/screens/ManagementCard.tsx',
     'src/app/screens/NotificationsScreen.tsx',

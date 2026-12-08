@@ -43,7 +43,7 @@ struct Heard {
       if (fixtures::text(event.find("kind")) == kind) out.push_back(fixtures::text(event.find(field)));
     return out;
   }
-  // Each phase's start (`+`) and end (`-`), with a cause's season: `+cause S5`.
+  // Each phase's start (`+`) and end (`-`), with a cause's division: `+cause S5`.
   std::vector<std::string> steps() const {
     std::vector<std::string> out;
     for (const json::Value& event : events) {
@@ -51,8 +51,8 @@ struct Heard {
       if (kind != "phase-start" && kind != "phase") continue;
       std::string step = (kind == "phase" ? "-" : "+") + fixtures::text(event.find("phase"));
       const json::Value* detail = event.find("detail");
-      if (detail != nullptr && detail->find("seasonName") != nullptr)
-        step += " " + fixtures::text(detail->find("seasonName"));
+      if (detail != nullptr && detail->find("divisionName") != nullptr)
+        step += " " + fixtures::text(detail->find("divisionName"));
       out.push_back(step);
     }
     return out;
@@ -78,8 +78,8 @@ std::string packedRequest(double limitMs) {
 
 std::vector<int> targetsOf(const json::Value& result) {
   std::vector<int> out;
-  for (const json::Value& season : result.find("targets")->array)
-    out.push_back(static_cast<int>(fixtures::number(season.find("regular"))));
+  for (const json::Value& division : result.find("targets")->array)
+    out.push_back(static_cast<int>(fixtures::number(division.find("regular"))));
   return out;
 }
 
@@ -150,7 +150,7 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   model.rows = 10685;
   session.phase("model", 9.4, model);
   PhaseDetail cause;
-  cause.seasonName = "S5";
+  cause.divisionName = "S5";
   session.phase("cause", 3999.6, cause);
   session.phase("polish", -1);
   session.progress(330, 338);
@@ -162,12 +162,12 @@ TEST_CASE("a session: one deadline, paused time left out, a fresh deadline after
   CHECK(fixtures::text(heard.events[6].find("kind")) == "phase-start");
   CHECK(fixtures::text(heard.events[6].find("phase")) == "cause");
   CHECK(heard.events[6].find("ms") == nullptr);
-  CHECK(fixtures::text(heard.events[6].find("detail")->find("seasonName")) == "S5");
+  CHECK(fixtures::text(heard.events[6].find("detail")->find("divisionName")) == "S5");
   CHECK(heard.events[7].find("detail") == nullptr);
   CHECK(fixtures::number(heard.events[0].find("ms")) == 9);
   CHECK(fixtures::number(heard.events[0].find("detail")->find("columns")) == 23776);
   CHECK(fixtures::number(heard.events[0].find("detail")->find("rows")) == 10685);
-  CHECK(fixtures::text(heard.events[1].find("detail")->find("seasonName")) == "S5");
+  CHECK(fixtures::text(heard.events[1].find("detail")->find("divisionName")) == "S5");
   CHECK(fixtures::number(heard.events[1].find("ms")) == 4000);
   CHECK(heard.events[2].find("detail") == nullptr);
   CHECK(fixtures::number(heard.events[2].find("ms")) == 0);
@@ -203,7 +203,7 @@ TEST_CASE("a schedule not proven the best: every short count says the time limit
   ExactOptions options;
   options.session = &session;
   Run run;
-  run.seasons[0].regularGames = 60;
+  run.divisions[0].regularGames = 60;
   const auto built = fixtures::build(run, &used, &options);
   CHECK(!built.find("provenOptimal")->boolean);
   CHECK(causeRules(built) == std::vector<std::string>{"timeLimit"});
@@ -213,9 +213,9 @@ TEST_CASE("a schedule not proven the best: every short count says the time limit
   Run required;
   required.required = true;
   required.fields[0].hours = {{{6}, "08:00", "09:40"}};
-  required.seasons[0].windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", "09:40"}}}};
-  required.seasons[0].startsOn = "2027-03-06";
-  required.seasons[0].endsOn = "2027-03-06";
+  required.divisions[0].windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", "09:40"}}}};
+  required.divisions[0].startsOn = "2027-03-06";
+  required.divisions[0].endsOn = "2027-03-06";
   required.matchups = {{"m1", "sea_demo", "tem_hawks", "tem_owls", false},
                        {"m2", "sea_demo", "tem_foxes", "tem_bears", false}};
   solves = 0;
@@ -246,7 +246,7 @@ TEST_CASE("the packed league at a 1 s limit: continuing until proven reaches the
         std::vector<std::string>{"context", "model", "targets", "placement", "cause", "cause",
                                  "polish", "options"});
   // Each step is heard starting, then ending, one at a time; a cause names
-  // its season both times.
+  // its division both times.
   CHECK(heard.steps() ==
         std::vector<std::string>{"+context", "-context", "+model", "-model", "+targets",
                                  "-targets", "+placement", "-placement", "+cause S5",

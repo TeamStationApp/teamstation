@@ -1,8 +1,8 @@
 /**
  * The `guardians` world: guardians, roles, the non-member view, membership
  * and Home cards, as `src/test/guardianFixture.ts` builds them on
- * `groupFixture`'s leagues, seasons and teams, under ids of its own so two
- * seeds on one stack never meet. Every league, season and team name ends in
+ * `groupFixture`'s leagues, divisions and teams, under ids of its own so two
+ * seeds on one stack never meet. Every league, division and team name ends in
  * the nonce; people keep the legacy fixture's invented names.
  *
  * Demo Hawks (`teamA`, in Demo Regular of Demo League A) has six players:
@@ -51,14 +51,14 @@
  *
  * Ids (`manifest.ids`, all strings):
  *
- *   leagueA, leagueB, seasonA (Demo Regular), playoffs (Demo Playoffs),
- *   seasonB (Demo Tournament), standaloneSeason, teamA (Demo Hawks), teamB
+ *   leagueA, leagueB, divisionA (Demo Regular), playoffs (Demo Playoffs),
+ *   divisionB (Demo Tournament), standaloneDivision, teamA (Demo Hawks), teamB
  *   (Demo Eagles), standaloneTeam (Demo Visitors), secondTeam (Demo
  *   Comets), rookies (Demo Rookies): the groups. Their names, ending in
- *   the nonce: leagueAName, seasonAName, playoffsName, teamAName,
+ *   the nonce: leagueAName, divisionAName, playoffsName, teamAName,
  *   teamBName, standaloneTeamName, secondTeamName, rookiesName.
  *   alfonso, cody, drew, elijah, frank (players who cannot sign in), sandy,
- *   leo, felipe, seasonCoach, leagueBAdmin: user ids of people with no
+ *   leo, felipe, divisionCoach, leagueBAdmin: user ids of people with no
  *   account (an account's id is `accounts.<role>.userId`). alfonsoGumbo:
  *   Alfonso's scoring id, as credits and stat lines name him.
  *   game1, game2, video1, video2: the Hawks' two final games and their
@@ -227,7 +227,7 @@ export async function runGuardians(
       onboarding_completed_at: new Date()
     })
   ids.leagueBAdmin = await plain('Lou', 'Gehrig', true)
-  ids.seasonCoach = await plain('Mike', 'Trout', true)
+  ids.divisionCoach = await plain('Mike', 'Trout', true)
 
   let key = 0
   /**
@@ -237,9 +237,9 @@ export async function runGuardians(
    */
   const group = async (
     by: string,
-    kind: 'league' | 'season' | 'team',
+    kind: 'league' | 'division' | 'team',
     name: string,
-    parent?: { kind: 'league' | 'season'; id: string }
+    parent?: { kind: 'league' | 'division'; id: string }
   ): Promise<string> => {
     const { id } = await createGroup(
       db,
@@ -261,7 +261,7 @@ export async function runGuardians(
   }
   const role = async (
     userId: string,
-    scopeType: 'league' | 'season' | 'team',
+    scopeType: 'league' | 'division' | 'team',
     scopeId: string,
     name: Role,
     grantedBy = accounts.admin.userId
@@ -286,40 +286,40 @@ export async function runGuardians(
   const babe = accounts.admin.userId
   ids.leagueA = await group(babe, 'league', named('Demo League A'))
   ids.leagueB = await group(ids.leagueBAdmin, 'league', named('Demo League B'))
-  ids.seasonA = await group(babe, 'season', named('Demo Regular'), {
+  ids.divisionA = await group(babe, 'division', named('Demo Regular'), {
     kind: 'league',
     id: ids.leagueA
   })
-  ids.playoffs = await group(babe, 'season', named('Demo Playoffs'), {
+  ids.playoffs = await group(babe, 'division', named('Demo Playoffs'), {
     kind: 'league',
     id: ids.leagueA
   })
-  ids.seasonB = await group(
+  ids.divisionB = await group(
     ids.leagueBAdmin,
-    'season',
+    'division',
     named('Demo Tournament'),
     { kind: 'league', id: ids.leagueB }
   )
   ids.teamA = await group(babe, 'team', named('Demo Hawks'), {
-    kind: 'season',
-    id: ids.seasonA
+    kind: 'division',
+    id: ids.divisionA
   })
   ids.teamB = await group(ids.leagueBAdmin, 'team', named('Demo Eagles'), {
-    kind: 'season',
-    id: ids.seasonB
+    kind: 'division',
+    id: ids.divisionB
   })
-  ids.standaloneSeason = await group(
-    ids.seasonCoach,
-    'season',
+  ids.standaloneDivision = await group(
+    ids.divisionCoach,
+    'division',
     named('Demo Standalone')
   )
   ids.standaloneTeam = await group(
-    ids.seasonCoach,
+    ids.divisionCoach,
     'team',
     named('Demo Visitors')
   )
   ids.secondTeam = await group(babe, 'team', named('Demo Comets'), {
-    kind: 'season',
+    kind: 'division',
     id: ids.playoffs
   })
   ids.rookies = await group(
@@ -328,7 +328,7 @@ export async function runGuardians(
     named('Demo Rookies')
   )
   for (const [field, name] of [
-    ['seasonAName', 'Demo Regular'],
+    ['divisionAName', 'Demo Regular'],
     ['playoffsName', 'Demo Playoffs'],
     ['leagueAName', 'Demo League A'],
     ['teamAName', 'Demo Hawks'],
@@ -341,17 +341,17 @@ export async function runGuardians(
   // Demo Regular is this year's and Demo Playoffs next year's, so a player's
   // Teams tab has an order to show.
   await db
-    .updateTable('seasons')
+    .updateTable('divisions')
     .set({ year: 2026 })
-    .where('id', '=', ids.seasonA)
+    .where('id', '=', ids.divisionA)
     .execute()
   // The Hawks compete in Demo Regular, so it has a table; the Comets in
   // Demo Playoffs.
   await db
-    .insertInto('season_teams')
+    .insertInto('division_teams')
     .values([
-      { season_id: ids.seasonA, team_id: ids.teamA },
-      { season_id: ids.playoffs, team_id: ids.secondTeam }
+      { division_id: ids.divisionA, team_id: ids.teamA },
+      { division_id: ids.playoffs, team_id: ids.secondTeam }
     ])
     .onConflict(oc => oc.doNothing())
     .execute()
@@ -420,7 +420,7 @@ export async function runGuardians(
     })
     .execute()
 
-  await role(ids.seasonCoach, 'season', ids.seasonA, 'coach')
+  await role(ids.divisionCoach, 'division', ids.divisionA, 'coach')
   await role(accounts.teamCoach.userId, 'team', ids.teamA, 'coach')
   await role(accounts.assistant.userId, 'team', ids.teamA, 'assistant')
   await role(accounts.scorekeeper.userId, 'team', ids.teamA, 'scorekeeper')
@@ -448,11 +448,11 @@ export async function runGuardians(
   ids.leo = await plain('Leo', 'Gomez')
   ids.felipe = await plain('Felipe', 'Alou')
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: ids.sandy as never,
-      season_id: ids.seasonA
+      division_id: ids.divisionA
     })
     .execute()
   await db
@@ -509,7 +509,7 @@ export async function runGuardians(
         id: gameId,
         home_team_id: g.home,
         away_team_id: g.away,
-        season_id: ids.seasonA,
+        division_id: ids.divisionA,
         start_at: g.startAt,
         venue: 'Demo Field',
         status: 'final',
@@ -627,7 +627,7 @@ export async function runGuardians(
       id: ids.cometsGame,
       home_team_id: ids.secondTeam,
       away_team_id: ids.standaloneTeam,
-      season_id: ids.playoffs,
+      division_id: ids.playoffs,
       start_at: new Date('2026-09-27T18:00:00Z'),
       venue: 'Demo Field',
       status: 'final',

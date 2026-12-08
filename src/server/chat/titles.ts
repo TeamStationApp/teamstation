@@ -7,9 +7,9 @@ import type { ChatKind, Database } from '../db/database'
  * about a name is stored in the chat, so renaming a team renames its chats.
  *
  * - team chats: `<team> Staff`, `<team> Members`, `<team> Fans`;
- * - season chats: `<season title> Staff`, `… All Staff`, `… Announcements`,
- *   where the season title is `<season name> - <league name>` when the season
- *   has a league, and `<season name>` otherwise;
+ * - division chats: `<division title> Staff`, `… All Staff`, `… Announcements`,
+ *   where the division title is `<division name> - <league name>` when the division
+ *   has a league, and `<division name>` otherwise;
  * - `leagueOrg`: `<league> Org`; `leagueUmpires`: `<league> Umpires`.
  *
  * A DM has no title (null): the app names it from its members.
@@ -19,9 +19,9 @@ const SUFFIX: Record<ChatKind, string> = {
   teamStaff: 'Staff',
   teamMembers: 'Members',
   teamFans: 'Fans',
-  seasonStaff: 'Staff',
-  seasonAllStaff: 'All Staff',
-  seasonAnnouncements: 'Announcements',
+  divisionStaff: 'Staff',
+  divisionAllStaff: 'All Staff',
+  divisionAnnouncements: 'Announcements',
   leagueOrg: 'Org',
   leagueUmpires: 'Umpires',
   dm: ''
@@ -30,12 +30,12 @@ const SUFFIX: Record<ChatKind, string> = {
 export interface Titled {
   id: string
   kind: ChatKind
-  scopeType: 'team' | 'season' | 'league' | null
+  scopeType: 'team' | 'division' | 'league' | null
   scopeId: string | null
 }
 
 export interface Scope {
-  type: 'team' | 'season' | 'league'
+  type: 'team' | 'division' | 'league'
   id: string
 }
 
@@ -43,28 +43,28 @@ export interface Scope {
 export interface ScopeIdentity {
   /** The scope's own name, for its initials. */
   name: string
-  /** The name its chats are titled by: a season's with its league's. */
+  /** The name its chats are titled by: a division's with its league's. */
   scopeName: string
   /** The stored logo, for the caller to sign; never sent as it is. */
   logoPath: string | null
   /**
-   * A season's league, for who moderates its chats and whose colour its
+   * A division's league, for who moderates its chats and whose colour its
    * tile takes; null for the rest.
    */
   leagueId: string | null
   /**
-   * A season's league's stored logo, drawn when the season has none, for the
+   * A division's league's stored logo, drawn when the division has none, for the
    * caller to sign; null for the rest.
    */
   leagueLogoPath: string | null
 }
 
-/** `<season name> - <league name>`, or the season's own name without one. */
-export function seasonTitle(
-  seasonName: string,
+/** `<division name> - <league name>`, or the division's own name without one. */
+export function divisionTitle(
+  divisionName: string,
   leagueName: string | null
 ): string {
-  return leagueName == null ? seasonName : `${seasonName} - ${leagueName}`
+  return leagueName == null ? divisionName : `${divisionName} - ${leagueName}`
 }
 
 /** The key a scope has in a `scopeIdentities` map. */
@@ -82,7 +82,7 @@ export function scopesOf(conversations: Titled[]): Scope[] {
 }
 
 /**
- * Each scope's name, title name, logo and (for a season) league and its
+ * Each scope's name, title name, logo and (for a division) league and its
  * logo, by
  * `scopeKey`: one read of each scope table, and none of a table no scope
  * names. A scope whose row is gone has no entry. Everything a chat shows of
@@ -114,25 +114,25 @@ export async function scopeIdentities(
       })
     }
   }
-  const seasonIds = ids('season')
-  if (seasonIds.length > 0) {
+  const divisionIds = ids('division')
+  if (divisionIds.length > 0) {
     const rows = await db
-      .selectFrom('seasons')
-      .leftJoin('leagues', 'leagues.id', 'seasons.league_id')
+      .selectFrom('divisions')
+      .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
       .select([
-        'seasons.id',
-        'seasons.name',
-        'seasons.logo_path',
-        'seasons.league_id',
+        'divisions.id',
+        'divisions.name',
+        'divisions.logo_path',
+        'divisions.league_id',
         'leagues.name as leagueName',
         'leagues.logo_path as leagueLogoPath'
       ])
-      .where('seasons.id', 'in', seasonIds)
+      .where('divisions.id', 'in', divisionIds)
       .execute()
     for (const row of rows) {
-      identities.set(scopeKey('season', row.id), {
+      identities.set(scopeKey('division', row.id), {
         name: row.name,
-        scopeName: seasonTitle(row.name, row.leagueName),
+        scopeName: divisionTitle(row.name, row.leagueName),
         logoPath: row.logo_path,
         leagueId: row.league_id,
         leagueLogoPath: row.leagueLogoPath

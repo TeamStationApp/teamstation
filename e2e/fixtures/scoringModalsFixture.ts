@@ -286,7 +286,7 @@ export async function modalFixture(
           homeTeamId: homeTeam(requestedId),
           awayTeamName: 'Owls',
           homeTeamName: 'Hawks',
-          seasonId: null,
+          divisionId: null,
           startAt: null,
           venue: null,
           status: 'scheduled',
@@ -329,7 +329,7 @@ export async function modalFixture(
       else if (u.pathname.endsWith('/live-streams'))
         body = { gameId: id, mine: [], others: [], canAdd: 0, maxCameras: 3 }
       else if (
-        ['/api/v1/teams', '/api/v1/live', '/api/v1/seasons'].includes(
+        ['/api/v1/teams', '/api/v1/live', '/api/v1/divisions'].includes(
           u.pathname
         )
       )

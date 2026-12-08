@@ -177,12 +177,12 @@ async function stranger(ctx: HarnessContext): Promise<void> {
  * it, and still may not change his name. No player page: he plays on no team
  * the coach can see.
  */
-async function seasonMember(ctx: HarnessContext): Promise<void> {
+async function divisionMember(ctx: HarnessContext): Promise<void> {
   await withPrivacyWeb(ctx, async web => {
     const { ids, api } = web
-    const coach = await web.as('seasonCoach')
+    const coach = await web.as('divisionCoach')
     const { m, page } = coach.session
-    await coach.open(`/groups/season/${ids.spring}?tab=people`, 'Mike Trout')
+    await coach.open(`/groups/division/${ids.spring}?tab=people`, 'Mike Trout')
     await coach.shot('spring-people', [{ text: 'Mike Trout' }])
     // The last row of the list, which the tab bar floats over until it is
     // scrolled up: once it is on screen, the page scrolls on until nothing
@@ -204,9 +204,9 @@ async function seasonMember(ctx: HarnessContext): Promise<void> {
       (
         await api.logged(
           view,
-          `curl -s ${asSpringCoach} "$BASE/seasons/$SPRING/people"`,
-          `/seasons/${ids.spring}/people`,
-          'seasonCoach'
+          `curl -s ${asSpringCoach} "$BASE/divisions/$SPRING/people"`,
+          `/divisions/${ids.spring}/people`,
+          'divisionCoach'
         )
       ).body
     ).include('"shortName":"Mike Trout"')
@@ -214,9 +214,9 @@ async function seasonMember(ctx: HarnessContext): Promise<void> {
       (
         await api.logged(
           view,
-          `curl -s ${asSpringCoach} "$BASE/seasons/$SPRING/people/$TROUT"`,
-          `/seasons/${ids.spring}/people/${ids.trout}`,
-          'seasonCoach'
+          `curl -s ${asSpringCoach} "$BASE/divisions/$SPRING/people/$TROUT"`,
+          `/divisions/${ids.spring}/people/${ids.trout}`,
+          'divisionCoach'
         )
       ).body
     ).include('"fullName":"Mike Trout"')
@@ -224,7 +224,7 @@ async function seasonMember(ctx: HarnessContext): Promise<void> {
       view,
       `curl -s ${asSpringCoach} "$BASE/players/$TROUT/name"`,
       `/players/${ids.trout}/name`,
-      'seasonCoach'
+      'divisionCoach'
     )
     expect(halves.status, 'the name halves are for editing').equals(404)
   })
@@ -314,7 +314,7 @@ export default defineHarness({
   scenarios: {
     'full-readers': fullReaders,
     stranger,
-    'season-member': seasonMember,
+    'division-member': divisionMember,
     'outbound-short': outboundShort
   }
 })

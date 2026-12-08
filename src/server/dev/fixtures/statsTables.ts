@@ -25,14 +25,14 @@ import {
 import { runReplayGames } from './replayGames'
 
 /**
- * The stats tables' world: `replay-games`' two teams, season and games,
+ * The stats tables' world: `replay-games`' two teams, division and games,
  * seeded under this world's nonce, with what `statsTablesSeed.ts` adds to the
  * replay seed, under ids of its own:
  *
  * - Mookie Betts, of the Valley Pines, also has stored lines for two teams
  *   both called Hawks (one in Spring 2026, one in Fall 2025) and for the
  *   Ravens (Fall 2025), two of the Spring games sharing a start, and a Summer
- *   2024 game with a stored row and no line, so that season is offered in
+ *   2024 game with a stored row and no line, so that division is offered in
  *   his filter and answers with nothing.
  * - A game nine innings long between the replay's two teams, scored play by
  *   play (`nineInningActions`) and still in progress, for a line score wider
@@ -46,7 +46,7 @@ import { runReplayGames } from './replayGames'
  * appearances, so each box score orders its batters by them, not by plate
  * appearances; a hitter who never pitched, a starter with a full pitching
  * line, and a reliever who faced two batters and got nobody out (`0.0`); and
- * a 2025 season in which the hitter has a stored row and no line, so 2025 is
+ * a 2025 division in which the hitter has a stored row and no line, so 2025 is
  * offered in his filter and answers with nothing. `viewer` is a plain member
  * of the Guardians, who reads names short (`Steven K`).
  */
@@ -54,7 +54,7 @@ import { runReplayGames } from './replayGames'
 /** One of Mookie's stored games: who it was for, against whom, and his line. */
 interface Line {
   key: string
-  season: 'spring' | 'fall' | 'summer'
+  division: 'spring' | 'fall' | 'summer'
   team: 'hawksSpring' | 'hawksFall' | 'ravens'
   opponent: 'owls' | 'ravens' | 'hawksFall'
   home: boolean
@@ -68,7 +68,7 @@ interface Line {
 const LINES: Line[] = [
   {
     key: 'spring1',
-    season: 'spring',
+    division: 'spring',
     team: 'hawksSpring',
     opponent: 'owls',
     home: true,
@@ -78,7 +78,7 @@ const LINES: Line[] = [
   },
   {
     key: 'spring2',
-    season: 'spring',
+    division: 'spring',
     team: 'hawksSpring',
     opponent: 'owls',
     home: false,
@@ -87,7 +87,7 @@ const LINES: Line[] = [
   },
   {
     key: 'spring3',
-    season: 'spring',
+    division: 'spring',
     team: 'hawksSpring',
     opponent: 'ravens',
     home: true,
@@ -97,7 +97,7 @@ const LINES: Line[] = [
   },
   {
     key: 'fall1',
-    season: 'fall',
+    division: 'fall',
     team: 'hawksFall',
     opponent: 'owls',
     home: true,
@@ -107,7 +107,7 @@ const LINES: Line[] = [
   },
   {
     key: 'fall2',
-    season: 'fall',
+    division: 'fall',
     team: 'ravens',
     opponent: 'owls',
     home: false,
@@ -116,7 +116,7 @@ const LINES: Line[] = [
   },
   {
     key: 'fall3',
-    season: 'fall',
+    division: 'fall',
     team: 'ravens',
     opponent: 'hawksFall',
     home: true,
@@ -127,7 +127,7 @@ const LINES: Line[] = [
   {
     // Rostered, in the book, and never batted or pitched.
     key: 'summer1',
-    season: 'summer',
+    division: 'summer',
     team: 'ravens',
     opponent: 'owls',
     home: true,
@@ -135,7 +135,7 @@ const LINES: Line[] = [
   }
 ]
 
-const SEASONS = {
+const DIVISIONS = {
   spring: ['Spring 2026', 2026, '2026-03-01', '2026-06-30'],
   fall: ['Fall 2025', 2025, '2025-09-01', '2025-11-30'],
   summer: ['Summer 2024', 2024, '2024-06-01', '2024-08-31']
@@ -230,7 +230,7 @@ export async function runStatsTables(
   const world = 'stats-tables'
   const { db, nonce } = context
   const replay = await runReplayGames(context)
-  const { homeTeam, awayTeam, season, finalGame } = replay.ids
+  const { homeTeam, awayTeam, division, finalGame } = replay.ids
 
   // The replay's players, by the ids `replay-games` gave them.
   const userOf = async (
@@ -269,7 +269,7 @@ export async function runStatsTables(
       id: nineInnings,
       home_team_id: homeTeam,
       away_team_id: awayTeam,
-      season_id: season,
+      division_id: division,
       start_at: new Date(),
       venue: 'Replay Field',
       status: 'scheduled'
@@ -301,25 +301,25 @@ export async function runStatsTables(
   )
   await drain(db, () => new Date())
 
-  // Mookie's other seasons and teams, and their games, written straight in
+  // Mookie's other divisions and teams, and their games, written straight in
   // as the builder writes them.
-  const seasonIds: Record<string, string> = {}
-  for (const [key, [name, year, starts, ends]] of Object.entries(SEASONS)) {
-    const id = makeId('season')
-    seasonIds[key] = id
+  const divisionIds: Record<string, string> = {}
+  for (const [key, [name, year, starts, ends]] of Object.entries(DIVISIONS)) {
+    const id = makeId('division')
+    divisionIds[key] = id
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({ id, name, year, starts_on: starts, ends_on: ends })
       .execute()
   }
   const teamIds: Record<string, string> = {}
-  for (const [key, [name, seasonKey]] of Object.entries(TEAMS)) {
+  for (const [key, [name, divisionKey]] of Object.entries(TEAMS)) {
     const id = makeId('team')
     teamIds[key] = id
     await db.insertInto('teams').values({ id, name }).execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: seasonIds[seasonKey], team_id: id })
+      .insertInto('division_teams')
+      .values({ division_id: divisionIds[divisionKey], team_id: id })
       .execute()
   }
   const lineGames: Record<string, string> = {}
@@ -334,7 +334,7 @@ export async function runStatsTables(
         id,
         home_team_id: line.home ? team : opponent,
         away_team_id: line.home ? opponent : team,
-        season_id: seasonIds[line.season],
+        division_id: divisionIds[line.division],
         start_at: new Date(line.start),
         status: 'final'
       })
@@ -386,9 +386,9 @@ export async function runStatsTables(
       boxScoreGame: finalGame,
       coachTeam: homeTeam,
       nineInnings,
-      springSeason: seasonIds.spring,
-      fallSeason: seasonIds.fall,
-      summerSeason: seasonIds.summer,
+      springDivision: divisionIds.spring,
+      fallDivision: divisionIds.fall,
+      summerDivision: divisionIds.summer,
       hawksSpring: teamIds.hawksSpring,
       hawksFall: teamIds.hawksFall,
       ravens: teamIds.ravens,
@@ -411,15 +411,15 @@ async function seedExpanded(
   ids: Record<string, string>
 }> {
   const { db } = context
-  const seasons = {
-    expandedSeason: ['Summer 2026', 2026, '2026-04-01', '2026-08-31'],
-    expandedPastSeason: ['Summer 2025', 2025, '2025-04-01', '2025-08-31']
+  const divisions = {
+    expandedDivision: ['Summer 2026', 2026, '2026-04-01', '2026-08-31'],
+    expandedPastDivision: ['Summer 2025', 2025, '2025-04-01', '2025-08-31']
   } as const
   const ids: Record<string, string> = {}
-  for (const [key, [name, year, starts, ends]] of Object.entries(seasons)) {
-    ids[key] = makeId('season')
+  for (const [key, [name, year, starts, ends]] of Object.entries(divisions)) {
+    ids[key] = makeId('division')
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({ id: ids[key], name, year, starts_on: starts, ends_on: ends })
       .execute()
   }
@@ -430,18 +430,18 @@ async function seedExpanded(
     [ids.expandedOpponent, `Royals ${nonce}`]
   ]) {
     await db.insertInto('teams').values({ id, name }).execute()
-    for (const seasonId of [ids.expandedSeason, ids.expandedPastSeason])
+    for (const divisionId of [ids.expandedDivision, ids.expandedPastDivision])
       await db
-        .insertInto('season_teams')
-        .values({ season_id: seasonId, team_id: id })
+        .insertInto('division_teams')
+        .values({ division_id: divisionId, team_id: id })
         .execute()
   }
   const teamOf = (side: 'home' | 'away'): string =>
     side === 'home' ? ids.expandedTeam : ids.expandedOpponent
 
-  for (const [key, start, seasonId] of [
-    ['expandedGame', '2026-06-13T17:00:00Z', ids.expandedSeason],
-    ['expandedPastGame', '2025-06-14T17:00:00Z', ids.expandedPastSeason]
+  for (const [key, start, divisionId] of [
+    ['expandedGame', '2026-06-13T17:00:00Z', ids.expandedDivision],
+    ['expandedPastGame', '2025-06-14T17:00:00Z', ids.expandedPastDivision]
   ] as const) {
     ids[key] = makeId('game')
     await db
@@ -450,7 +450,7 @@ async function seedExpanded(
         id: ids[key],
         home_team_id: ids.expandedTeam,
         away_team_id: ids.expandedOpponent,
-        season_id: seasonId,
+        division_id: divisionId,
         start_at: new Date(start),
         venue: 'Progressive Field',
         status: 'final',

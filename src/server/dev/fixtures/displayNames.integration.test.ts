@@ -75,7 +75,7 @@ describe('the display-names world', function () {
       secondAdmin: 'Cal Ripken',
       member: 'Barry Larkin',
       heldGuardian: 'Dave Winfield',
-      seasonCoach: 'Kirby Puckett'
+      divisionCoach: 'Kirby Puckett'
     })
     for (const [role, account] of Object.entries(world.accounts)) {
       expect(account.email).equals(
@@ -131,21 +131,21 @@ describe('the display-names world', function () {
     expect(league.name).equals(`Lakes ${world.nonce}`)
     expect(league.picture_catalog_id).equals(null)
     expect(league.logo_path).equals(null)
-    const season = await the()
-      .selectFrom('seasons')
+    const division = await the()
+      .selectFrom('divisions')
       .select(['picture_catalog_id', 'logo_path'])
-      .where('id', '=', ids.seasonA)
+      .where('id', '=', ids.divisionA)
       .executeTakeFirstOrThrow()
-    expect(season).deep.equals({ picture_catalog_id: null, logo_path: null })
+    expect(division).deep.equals({ picture_catalog_id: null, logo_path: null })
     const owls = await the()
       .selectFrom('teams')
-      .innerJoin('season_team_parents', 'team_id', 'teams.id')
-      .select(['name', 'season_id'])
+      .innerJoin('division_team_parents', 'team_id', 'teams.id')
+      .select(['name', 'division_id'])
       .where('teams.id', '=', ids.owls)
       .executeTakeFirstOrThrow()
     expect(owls).deep.equals({
       name: `Demo Owls ${world.nonce}`,
-      season_id: ids.seasonA
+      division_id: ids.divisionA
     })
     const roles = await the()
       .selectFrom('scope_roles')
@@ -153,7 +153,7 @@ describe('the display-names world', function () {
       .where('user_id', 'in', [
         accounts.secondAdmin.userId,
         ids.louPiniella,
-        accounts.seasonCoach.userId,
+        accounts.divisionCoach.userId,
         accounts.member.userId
       ] as never[])
       .execute()
@@ -162,7 +162,7 @@ describe('the display-names world', function () {
     ).to.have.members([
       `${accounts.secondAdmin.userId} league ${ids.leagueA} admin`,
       `${ids.louPiniella} team ${ids.teamA} coach`,
-      `${accounts.seasonCoach.userId} season ${ids.seasonA} coach`
+      `${accounts.divisionCoach.userId} division ${ids.divisionA} coach`
     ])
     const members = await the()
       .selectFrom('league_members')
@@ -233,16 +233,21 @@ describe('the display-names world', function () {
     ])
   })
 
-  it('makes the league’s, season’s and teams’ chats', async function () {
+  it('makes the league’s, division’s and teams’ chats', async function () {
     const { ids } = await seed()
     const chats = await the()
       .selectFrom('chat_conversations')
       .select('scope_id')
-      .where('scope_id', 'in', [ids.leagueA, ids.seasonA, ids.teamA, ids.owls])
+      .where('scope_id', 'in', [
+        ids.leagueA,
+        ids.divisionA,
+        ids.teamA,
+        ids.owls
+      ])
       .execute()
     expect(new Set(chats.map(c => c.scope_id))).to.have.keys(
       ids.leagueA,
-      ids.seasonA,
+      ids.divisionA,
       ids.teamA,
       ids.owls
     )

@@ -93,7 +93,7 @@ import { guardianInviteAs } from './requests'
  * Mookie Betts plays for the Owls and has a guardian. Freddie Freeman plays
  * for the Owls with no guardian and signs in himself. Tony Kemp plays for the
  * Bears with neither, and the Bears' coach stands in. The coach coaches the
- * Falcons, who play the Herons in this season.
+ * Falcons, who play the Herons in this division.
  */
 const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_notices_${process.pid}_${Date.now()}`
@@ -118,7 +118,7 @@ const TEAM = {
   bears: 'tem_noticeBears',
   cubs: 'tem_noticeCubs'
 }
-const SEASON = 'sea_noticeFall'
+const DIVISION = 'sea_noticeFall'
 
 describe('adds made with a notice', function () {
   this.timeout(60000)
@@ -198,7 +198,7 @@ describe('adds made with a notice', function () {
         id,
         home_team_id: TEAM.falcons,
         away_team_id: TEAM.herons,
-        season_id: SEASON,
+        division_id: DIVISION,
         start_at: options.startedAt ?? now,
         status: 'scheduled',
         ...(options.current === true
@@ -385,9 +385,9 @@ describe('adds made with a notice', function () {
       .values({ id: 'lea_notice', name: 'Ridgeview' })
       .execute()
     await d
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
-        id: SEASON,
+        id: DIVISION,
         league_id: 'lea_notice',
         name: 'Fall',
         year: 2026,
@@ -413,10 +413,10 @@ describe('adds made with a notice', function () {
       ])
       .execute()
     await d
-      .insertInto('season_teams')
+      .insertInto('division_teams')
       .values(
         [TEAM.falcons, TEAM.herons].map(teamId => ({
-          season_id: SEASON,
+          division_id: DIVISION,
           team_id: teamId
         }))
       )
@@ -775,7 +775,7 @@ describe('adds made with a notice', function () {
   })
 
   it('turns the games already played into a placeholder off the player’s own record', async function () {
-    // Freeman plays two Owls games and two Falcons games in the season.
+    // Freeman plays two Owls games and two Falcons games in the division.
     const owlsGames = [await game(), await game()]
     for (const id of owlsGames) {
       await db!
@@ -806,7 +806,7 @@ describe('adds made with a notice', function () {
     await line(across, 'Freddie Freeman', TEAM.herons)
     await play(across, 'Freddie Freeman', TEAM.herons)
     const totalsBefore = battingLines(
-      await statRows(db!, { seasonId: SEASON })
+      await statRows(db!, { divisionId: DIVISION })
     ).reduce((sum, each) => sum + each.h, 0)
     // As a Falcon he is visible to the Falcons' members.
     expect(
@@ -847,12 +847,16 @@ describe('adds made with a notice', function () {
       playerRemovedWords(told.metadata as any, 'Freddie F').description
     ).includes('3 games already played now read a placeholder')
 
-    // The season keeps both lines apart, and its totals.
-    const season = await call(TOKENS.admin, 'GET', `/seasons/${SEASON}/stats`)
-    const mine = season.body.batting.filter(
+    // The division keeps both lines apart, and its totals.
+    const division = await call(
+      TOKENS.admin,
+      'GET',
+      `/divisions/${DIVISION}/stats`
+    )
+    const mine = division.body.batting.filter(
       (row: any) => row.userId === ids['Freddie Freeman']
     )
-    const gone = season.body.batting.filter(
+    const gone = division.body.batting.filter(
       (row: any) => row.shortName === falconsLabel
     )
     // The two Owls games and the one against the Falcons for the Herons.
@@ -863,7 +867,7 @@ describe('adds made with a notice', function () {
       [1, null]
     ])
     expect(
-      battingLines(await statRows(db!, { seasonId: SEASON })).reduce(
+      battingLines(await statRows(db!, { divisionId: DIVISION })).reduce(
         (sum, each) => sum + each.h,
         0
       )
@@ -2025,7 +2029,7 @@ describe('adds made with a notice', function () {
     expect(roster.map(row => row.userId)).not.includes(ids['Held Parent'])
     const people = await peopleInScope(db!, {
       teams: [{ id: TEAM.falcons, name: 'Ridgeview Falcons' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     })
     expect(people.find(each => each.userId === ids['Held Child'])).to.include({
@@ -2232,30 +2236,30 @@ describe('adds made with a notice', function () {
     )
   })
 
-  it('keeps a held player’s family and name at a season as at a team', async function () {
+  it('keeps a held player’s family and name at a division as at a team', async function () {
     const held = await heldWithParent(
-      'Held Season',
-      'Season Parent',
-      'tok_notice_season_parent_000000000000'
+      'Held Division',
+      'Division Parent',
+      'tok_notice_division_parent_000000000000'
     )
     await db!
-      .insertInto('season_team_parents')
-      .values({ season_id: SEASON, team_id: TEAM.falcons })
+      .insertInto('division_team_parents')
+      .values({ division_id: DIVISION, team_id: TEAM.falcons })
       .execute()
-    const level = { kind: 'season', id: SEASON } as const
+    const level = { kind: 'division', id: DIVISION } as const
     const listed = async (): Promise<string[]> =>
       (await levelPeople(db!, undefined, level))!.map(row => row.userId)
-    // Nobody is on a season's list only for playing: the held player's
+    // Nobody is on a division's list only for playing: the held player's
     // name is read from their profile there, which still opens.
-    expect(await listed()).not.includes(ids['Held Season'])
-    expect(await listed()).not.includes(ids['Season Parent'])
+    expect(await listed()).not.includes(ids['Held Division'])
+    expect(await listed()).not.includes(ids['Division Parent'])
     await db!
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
         user_id: ids['Bears Coach'],
-        scope_type: 'season',
-        scope_id: SEASON,
+        scope_type: 'division',
+        scope_id: DIVISION,
         role: 'admin'
       })
       .execute()
@@ -2266,32 +2270,32 @@ describe('adds made with a notice', function () {
           undefined,
           { userId: ids['Bears Coach'], isAdmin: false, scopes: [] },
           level,
-          ids['Held Season']
+          ids['Held Division']
         )
       ).person.fullName
     expect(await profile()).equals(null)
     await held.settle()
-    expect(await listed()).includes(ids['Season Parent'])
-    expect(await listed()).not.includes(ids['Held Season'])
-    expect(await profile()).equals('Held Season')
+    expect(await listed()).includes(ids['Division Parent'])
+    expect(await listed()).not.includes(ids['Held Division'])
+    expect(await profile()).equals('Held Division')
   })
 
-  it('keeps a held player’s family, name and details from a season people manager off the holding team', async function () {
+  it('keeps a held player’s family, name and details from a division people manager off the holding team', async function () {
     const held = await heldWithParent(
       'Javier Baez',
       'Anthony Rizzo',
       'tok_notice_baez_parent_00000000000000'
     )
     const parented = await db!
-      .selectFrom('season_team_parents')
+      .selectFrom('division_team_parents')
       .select('team_id')
-      .where('season_id', '=', SEASON)
+      .where('division_id', '=', DIVISION)
       .where('team_id', '=', TEAM.falcons)
       .executeTakeFirst()
     if (parented == null)
       await db!
-        .insertInto('season_team_parents')
-        .values({ season_id: SEASON, team_id: TEAM.falcons })
+        .insertInto('division_team_parents')
+        .values({ division_id: DIVISION, team_id: TEAM.falcons })
         .execute()
     await person('Joe Girardi', { login: true })
     await db!
@@ -2299,8 +2303,8 @@ describe('adds made with a notice', function () {
       .values({
         id: makeId('scopeRole'),
         user_id: ids['Joe Girardi'],
-        scope_type: 'season',
-        scope_id: SEASON,
+        scope_type: 'division',
+        scope_id: DIVISION,
         role: 'coach'
       })
       .execute()
@@ -2339,7 +2343,7 @@ describe('adds made with a notice', function () {
           db!,
           {
             teams: [{ id: TEAM.falcons, name: 'Ridgeview Falcons' }],
-            seasons: [],
+            divisions: [],
             leagues: []
           },
           manager
@@ -2363,7 +2367,7 @@ describe('adds made with a notice', function () {
     expect(await mayViewFullName(db!, manager.userId, child, manager)).equals(
       false
     )
-    // Once the add stands, the season's coach manages his team's people.
+    // Once the add stands, the division's coach manages his team's people.
     await held.settle()
     const after = await lists()
     expect(after.roster.map(row => row.userId)).includes(parent)
@@ -2432,7 +2436,7 @@ describe('adds made with a notice', function () {
         db!,
         {
           teams: [{ id: TEAM.falcons, name: 'Ridgeview Falcons' }],
-          seasons: [],
+          divisions: [],
           leagues: []
         },
         coach
@@ -3467,7 +3471,7 @@ describe('adds made with a notice', function () {
     await add('roster', 'Moved Twice')
     const tree = {
       teams: [{ id: TEAM.falcons, name: 'Ridgeview Falcons' }],
-      seasons: [],
+      divisions: [],
       leagues: []
     }
     const read = async (userId?: string): Promise<any> =>

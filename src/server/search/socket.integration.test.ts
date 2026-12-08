@@ -525,7 +525,7 @@ describe('search socket', function () {
 
   it('searches one frame at a time, and only the newest that waited', async () => {
     // Every query waits, so that frames arrive while a search runs. Each
-    // search reads the leagues, seasons and teams once each, by one query
+    // search reads the leagues, divisions and teams once each, by one query
     // per kind; what it reads of the reader the socket keeps.
     let kinds = 0
     const counting = f.h.db.withPlugin({

@@ -16,7 +16,7 @@ import {
   pageText,
   stagePaths,
   tapText
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
  * A venue with no fields offers a whole "Add field" row in place of the
@@ -165,7 +165,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

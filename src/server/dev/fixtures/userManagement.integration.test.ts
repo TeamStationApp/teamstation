@@ -140,7 +140,7 @@ describe('the user-management world', function () {
       )
   })
 
-  it('gives the outsider a second unverified address, a team, a season and a league', async function () {
+  it('gives the outsider a second unverified address, a team, a division and a league', async function () {
     const { accounts, ids, nonce } = await seed()
     const raines = accounts.outsider.userId as never
     const emails = await the()
@@ -169,11 +169,11 @@ describe('the user-management world', function () {
       }
     ])
     const member = await the()
-      .selectFrom('season_members')
-      .select('season_id')
+      .selectFrom('division_members')
+      .select('division_id')
       .where('user_id', '=', raines)
       .execute()
-    expect(member).deep.equals([{ season_id: ids.seasonA }])
+    expect(member).deep.equals([{ division_id: ids.divisionA }])
     const follows = await the()
       .selectFrom('follows')
       .select(['group_type', 'group_id'])

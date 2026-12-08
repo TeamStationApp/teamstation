@@ -50,8 +50,8 @@ async function closeOf(ws: WebSocket): Promise<number | 'open'> {
 /**
  * Three keys of `scoring-game`'s scorer and the world's first game, which
  * starts as the world is seeded, so its scoreboard is open to a publisher.
- * (`team-with-roster`'s team plays in no season, so it can schedule no game:
- * every row of its batch comes back `noSeason`.)
+ * (`team-with-roster`'s team plays in no division, so it can schedule no game:
+ * every row of its batch comes back `noDivision`.)
  */
 async function keysAndGame(ctx: HarnessContext): Promise<{
   socketOrigin: string

@@ -268,7 +268,7 @@ export interface GameScreenProps {
   onOpenPlayer?: (
     userId: string,
     name: string,
-    from?: { seasonId?: string; teamId?: string; onTeam?: string }
+    from?: { divisionId?: string; teamId?: string; onTeam?: string }
   ) => void
 }
 
@@ -524,7 +524,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         found.id,
         found.homeTeamId,
         found.awayTeamId,
-        found.seasonId,
+        found.divisionId,
         found.withdrawnByTeamId,
         found.status,
         found.eventKind,
@@ -730,7 +730,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   useEffect(() => {
     let active = true
     // Authenticated-only APIs require sign-in regardless of the game projection.
-    // A signed-in non-member can still have scheduling rights through a season.
+    // A signed-in non-member can still have scheduling rights through a division.
     if (!permissionReady || props.signedIn !== true) {
       setCanManageSchedule(false)
       return
@@ -778,7 +778,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * Looked up ahead of the tap rather than on it: a name that answers a press
    * by doing nothing, a beat later, is worse than one that never answered. A
    * side missing from here is left un-pressable — an opponent from outside the
-   * season has no page, and neither has a team in a season this person is not
+   * division has no page, and neither has a team in a division this person is not
    * in.
    */
   const [openableTeams, setOpenableTeams] = useState<Map<string, TeamSummary>>(
@@ -1068,7 +1068,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     active: onShow
   })
 
-  const seasonId = game?.seasonId
+  const divisionId = game?.divisionId
   const awayTeamId = game?.awayTeamId
   const homeTeamId = game?.homeTeamId
   useEffect(() => {
@@ -1080,14 +1080,14 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     let live = true
     const load = async (): Promise<void> => {
       // Both lists: your own teams, which you can always open, and the rest of
-      // the season, which a season you are allowed to watch lets you open too.
-      // An opponent from outside the season is in neither, which is the whole
+      // the division, which a division you are allowed to watch lets you open too.
+      // An opponent from outside the division is in neither, which is the whole
       // point — it has no page.
       const lists = await Promise.all([
         client.teams().catch(() => []),
-        seasonId == null
+        divisionId == null
           ? Promise.resolve([])
-          : client.seasonTeams(seasonId).catch(() => [])
+          : client.divisionTeams(divisionId).catch(() => [])
       ])
       if (!live) return
       setOpenableTeams(teamsWithAPage(lists, [awayTeamId, homeTeamId]))
@@ -1096,7 +1096,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     return () => {
       live = false
     }
-  }, [awayTeamId, client, homeTeamId, seasonId, props.signedIn])
+  }, [awayTeamId, client, homeTeamId, divisionId, props.signedIn])
 
   // Keyed by the video's id, not its entry: a refresh that brings the same
   // video with a new status or start neither reloads its highlights nor

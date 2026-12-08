@@ -8080,7 +8080,7 @@ export class Scenarios {
         // Prove the read-only conversation is the one on screen before the
         // composer's absence counts; the previous screen can still be up.
         await ui.device.assertVisible({
-          text: exactText('Only season staff post here. You can react.'),
+          text: exactText('Only division staff post here. You can react.'),
           timeout: ui.surface === 'ios' ? 45000 : 15000
         })
         await ui.absent('chat-composer')

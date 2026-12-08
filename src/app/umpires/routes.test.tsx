@@ -13,14 +13,14 @@ it('round-trips every management screen and preserves schedule filters in the UR
     {
       name: 'umpireRequirementEdit',
       id: 'demo',
-      seasonIds: ['spring', 'fall']
+      divisionIds: ['spring', 'fall']
     },
     {
       name: 'umpireSchedule',
       id: 'demo',
       pill: 'leaderboard',
       view: 'league',
-      priorSeasons: 'true',
+      priorDivisions: 'true',
       levels: 'majors,minors',
       days: '0,6',
       from: '09:00',
@@ -50,7 +50,7 @@ it('round-trips every management screen and preserves schedule filters in the UR
   ).deep.equals({
     name: 'umpireRequirementEdit',
     id: 'demo',
-    seasonIds: []
+    divisionIds: []
   })
   expect(routePath({ name: 'umpireSchedule', id: 'demo' })).equals(
     '/umpires/demo'

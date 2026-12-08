@@ -24,9 +24,9 @@ import {
 
 /** Who signs in, each a reader of a different kind. Invented, with MLB players' names. */
 const PEOPLE = {
-  /** Administers Lakeshore, its seasons Spring and Fall, and Demo Hawks. */
+  /** Administers Lakeshore, its divisions Spring and Fall, and Demo Hawks. */
   admin: { first: 'Joe', last: 'Maddon' },
-  /** Administers the other league, its season Demo Tournament and Demo Eagles. */
+  /** Administers the other league, its division Demo Tournament and Demo Eagles. */
   rivalAdmin: { first: 'Bruce', last: 'Bochy' },
   /** Demo Hawks' coach: a member who plays not, and reads every Hawk in full. */
   coach: { first: 'Cal', last: 'Ripken' },
@@ -36,8 +36,8 @@ const PEOPLE = {
   stranger: { first: 'Babe', last: 'Ruth' },
   /** Alex Lee's guardian, and nobody else's. */
   parent: { first: 'Lou', last: 'Gehrig' },
-  /** Coaches the season Spring, whose people he manages. */
-  seasonCoach: { first: 'Ryne', last: 'Sandberg' },
+  /** Coaches the division Spring, whose people he manages. */
+  divisionCoach: { first: 'Ryne', last: 'Sandberg' },
   /** A Demo Hawk batting second: sees the game, may read no full name. */
   teammate: { first: 'Tony', last: 'Gwynn' }
 } satisfies Record<string, Person>
@@ -75,11 +75,11 @@ async function player(db: Kysely<Database>, name: string): Promise<string> {
   })
 }
 
-/** A role on a league, season or team. */
+/** A role on a league, division or team. */
 async function grant(
   db: Kysely<Database>,
   userId: string,
-  scope: { type: 'league' | 'season' | 'team'; id: string },
+  scope: { type: 'league' | 'division' | 'team'; id: string },
   role: 'admin' | 'coach' | 'scorekeeper',
   grantedBy: string | null
 ): Promise<void> {
@@ -100,7 +100,7 @@ async function grant(
 /**
  * Player name privacy's world (`people/name-privacy/*`), as the legacy
  * fixture (`src/test/playerNamePrivacyFixture.ts`) built it on the group
- * fixture: the league Lakeshore with its seasons Spring and Fall, which both
+ * fixture: the league Lakeshore with its divisions Spring and Fall, which both
  * manage Demo Hawks, and Demo Tournament of another league, which Demo Hawks
  * only competes in. Alex Lee bats first for Demo Hawks, away at Demo Eagles,
  * against Riley Chen, after one pitch (a ball); his box score line is there.
@@ -111,7 +111,7 @@ async function grant(
  * Its readers, one of each kind: `admin` (Lakeshore's, Spring's, Fall's and
  * Demo Hawks' administrator), `rivalAdmin` (the other league's, Demo
  * Tournament's and Demo Eagles'), `coach` and `scorekeeper` of Demo Hawks,
- * `parent` (Alex's guardian), `seasonCoach` (Spring's coach), `teammate`
+ * `parent` (Alex's guardian), `divisionCoach` (Spring's coach), `teammate`
  * (a Hawk in the lineup) and `stranger`.
  */
 export async function runNamePrivacy(
@@ -135,16 +135,16 @@ export async function runNamePrivacy(
     await db.insertInto('leagues').values({ id, name }).execute()
     await grantStartingCredits(db, id)
   }
-  const spring = makeId('season')
-  const fall = makeId('season')
-  const tournament = makeId('season')
+  const spring = makeId('division')
+  const fall = makeId('division')
+  const tournament = makeId('division')
   for (const [id, name, leagueId] of [
     [spring, 'Spring', league],
     [fall, 'Fall', league],
     [tournament, 'Demo Tournament', otherLeague]
   ])
     await db
-      .insertInto('seasons')
+      .insertInto('divisions')
       .values({
         id,
         name,
@@ -174,27 +174,27 @@ export async function runNamePrivacy(
   // Spring and Fall manage Demo Hawks; Demo Tournament manages Demo Eagles,
   // and Demo Hawks only competes in it, which must contribute nothing.
   await db
-    .insertInto('season_team_parents')
+    .insertInto('division_team_parents')
     .values([
-      { season_id: spring, team_id: hawks },
-      { season_id: fall, team_id: hawks },
-      { season_id: tournament, team_id: eagles }
+      { division_id: spring, team_id: hawks },
+      { division_id: fall, team_id: hawks },
+      { division_id: tournament, team_id: eagles }
     ])
     .execute()
   await db
-    .insertInto('season_teams')
-    .values({ season_id: tournament, team_id: hawks })
+    .insertInto('division_teams')
+    .values({ division_id: tournament, team_id: hawks })
     .execute()
   for (const [id, type] of [
     [league, 'league'],
-    [spring, 'season'],
-    [fall, 'season'],
+    [spring, 'division'],
+    [fall, 'division'],
     [hawks, 'team']
   ] as const)
     await grant(db, admin.userId, { type, id }, 'admin', admin.userId)
   for (const [id, type] of [
     [otherLeague, 'league'],
-    [tournament, 'season'],
+    [tournament, 'division'],
     [eagles, 'team']
   ] as const)
     await grant(db, rivalAdmin.userId, { type, id }, 'admin', rivalAdmin.userId)
@@ -252,17 +252,17 @@ export async function runNamePrivacy(
   // Mike's full name, and may still not change it.
   await grant(
     db,
-    accounts.seasonCoach.userId,
-    { type: 'season', id: spring },
+    accounts.divisionCoach.userId,
+    { type: 'division', id: spring },
     'coach',
     admin.userId
   )
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: trout,
-      season_id: spring,
+      division_id: spring,
       joined_at: now
     })
     .execute()

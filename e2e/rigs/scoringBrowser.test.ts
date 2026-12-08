@@ -49,7 +49,7 @@ const MANIFEST: FixtureManifest = {
   },
   ids: {
     game: 'gam_1',
-    season: 'sea_1',
+    division: 'sea_1',
     homeTeam: 'team_home',
     awayTeam: 'team_away',
     players: JSON.stringify({
@@ -187,7 +187,7 @@ describe('scoringBrowser', function () {
   it('reads a lineup-game world back', function () {
     const world = lineupWorld(MANIFEST)
     expect(world.gameId).equals('gam_1')
-    expect(world.seasonId).equals('sea_1')
+    expect(world.divisionId).equals('sea_1')
     expect(world.teams).deep.equals({ home: 'team_home', away: 'team_away' })
     expect(world.players.home[0].name).equals('Ohtani')
     expect(world.users.scorekeeper.email).equals('keeper@example.test')

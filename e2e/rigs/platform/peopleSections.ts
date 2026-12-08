@@ -7,7 +7,7 @@ import type { Box } from './geometry'
 import { byLabel, openPath, signedInBrowser, waitForText } from './nodeActivity'
 
 /**
- * The People sections of a league, a season and a team, and a person's
+ * The People sections of a league, a division and a team, and a person's
  * Affiliations on Account: where they are, and what the page shows of them
  * that maestro-d cannot read (section counts, switches, boxes).
  */
@@ -15,7 +15,7 @@ import { byLabel, openPath, signedInBrowser, waitForText } from './nodeActivity'
 export const DESKTOP = { width: 1280, height: 900 }
 
 export const peoplePath = (
-  kind: 'league' | 'season' | 'team',
+  kind: 'league' | 'division' | 'team',
   id: string
 ): string => `/groups/${kind}/${id}?tab=${kind === 'team' ? 'team' : 'people'}`
 

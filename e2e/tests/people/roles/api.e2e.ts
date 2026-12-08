@@ -44,7 +44,7 @@ async function teamRoles(
  * Assistant equals Coach, Scorekeeper includes Songkeeper, and only the
  * roster managers (admin, coach, assistant, scorekeeper) read a full name.
  * Then the people API: an add by address that applies at once, the
- * notification it leaves, leaving, a coach refused Admin, and the season's
+ * notification it leaves, leaving, a coach refused Admin, and the division's
  * people.
  */
 async function apiRoles(ctx: HarnessContext): Promise<void> {
@@ -156,9 +156,9 @@ async function apiRoles(ctx: HarnessContext): Promise<void> {
   )
   expect(down.body.roles).deep.equals([])
   // Demo Regular's people, by section.
-  const season = await admin('GET', `/seasons/${ids.seasonA}/people`)
-  expect(season.status).equals(200)
-  expect(season.body.manages).equals(true)
+  const division = await admin('GET', `/divisions/${ids.divisionA}/people`)
+  expect(division.status).equals(200)
+  expect(division.body.manages).equals(true)
 }
 
 /**
@@ -178,7 +178,7 @@ async function nonMemberApi(ctx: HarnessContext): Promise<void> {
     `/teams/${ids.teamA}/games`,
     `/teams/${ids.teamA}/stats`,
     `/teams/${ids.teamA}/stats?kind=pitching`,
-    `/seasons/${ids.seasonA}/standings`,
+    `/divisions/${ids.divisionA}/standings`,
     `/games/${ids.game1}`,
     `/games/${ids.game1}/box-score`,
     `/videos/${ids.video1}/highlights`,
@@ -249,7 +249,7 @@ export default defineHarness({
     'src/server/routes/teams.ts',
     'src/server/routes/media.ts',
     'src/server/routes/stats.ts',
-    'src/server/routes/seasons.ts',
+    'src/server/routes/divisions.ts',
     'src/server/groups/**',
     'src/server/notifications/**'
   ],

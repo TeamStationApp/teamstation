@@ -12,7 +12,7 @@ import { pageKeysScript, passed } from '../../../rigs/people/statsKeysLogic'
 
 /**
  * The stats keys in a browser, as the `stats-tables` world's reader (a site
- * administrator who coaches the Valley Pines) reads them: a season's, a
+ * administrator who coaches the Valley Pines) reads them: a division's, a
  * team's and a player's batting and pitching keys at a desktop's width and
  * a phone's, and the one key at the foot of a game's box score and of the
  * coach's, each defining what its tables draw, with each pitching table's
@@ -22,14 +22,14 @@ import { pageKeysScript, passed } from '../../../rigs/people/statsKeysLogic'
 export default defineHarness({
   id: 'people/stats/keys',
   title:
-    'The season, team, player and box score pages define every column their tables draw',
+    'The division, team, player and box score pages define every column their tables draw',
   kind: 'e2e',
   covers: [
     'src/app/screens/StatsKey.tsx',
     'src/app/screens/BoxScore.tsx',
     'src/app/screens/CoachGameScreen.tsx',
     'src/app/screens/TeamScreen.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/PlayerStatsTable.tsx',
     'src/app/components/FrozenNameTable.tsx',
     'src/app/screens/statColumns.ts'
@@ -48,7 +48,7 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
-    'season-team-player-keys': async ctx => {
+    'division-team-player-keys': async ctx => {
       const world = await ctx.fixture('stats-tables')
       for (const [size, suffix] of [
         [DESKTOP, 'desktop'],
@@ -57,7 +57,7 @@ export default defineHarness({
         const session = await signedInBrowser(ctx, size, 'reader')
         try {
           for (const [name, route] of [
-            ['season', `/seasons/${world.ids.season}?tab=stats`],
+            ['division', `/divisions/${world.ids.division}?tab=stats`],
             ['team', `/teams/${world.ids.homeTeam}?tab=stats`],
             ['player', `/players/${world.ids.playerId}?tab=stats`]
           ]) {

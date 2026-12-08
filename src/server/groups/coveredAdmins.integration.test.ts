@@ -7,6 +7,7 @@ import { makeId } from '../../common/ids'
 import type { PlayerAddTerms } from '../../common/notifications'
 import { userIdOfGumbo } from '../../common/userId'
 import { migration123CoveredAdmins } from '../../migrate/migrations/123coveredAdmins'
+import { withSeasonNames } from '../../migrate/testDatabase'
 import {
   actor,
   demoLocality,
@@ -42,7 +43,7 @@ describe('covered group administrators', function () {
   ): Promise<string> {
     const response = await f.h.request(
       'POST',
-      `/${kind === 'team' ? 'teams' : kind === 'season' ? 'seasons' : 'leagues'}`,
+      `/${kind === 'team' ? 'teams' : kind === 'division' ? 'divisions' : 'leagues'}`,
       {
         name: 'Demo Covered Group',
         idempotencyKey: makeId('team'),
@@ -72,9 +73,9 @@ describe('covered group administrators', function () {
     )
   }
   it('omits covered fresh grants, preserves standalone and site-only grants, and retains parent access', async () => {
-    const season = await create('season', ref('league', f.leagueA))
-    const team = await create('team', ref('season', season))
-    for (const group of [ref('season', season), ref('team', team)]) {
+    const division = await create('division', ref('league', f.leagueA))
+    const team = await create('team', ref('division', division))
+    for (const group of [ref('division', division), ref('team', team)]) {
       expect(await directAdminIds(f.h.db, group)).deep.equals([])
       expect(await inheritedAdminIds(f.h.db, group)).deep.equals([
         userIdOfGumbo(101)
@@ -82,12 +83,12 @@ describe('covered group administrators', function () {
     }
     for (const group of [
       ref('team', await create('team')),
-      ref('season', await create('season'))
+      ref('division', await create('division'))
     ])
       expect(await directAdminIds(f.h.db, group)).deep.equals([
         userIdOfGumbo(101)
       ])
-    const siteTeam = await create('team', ref('season', season), 105)
+    const siteTeam = await create('team', ref('division', division), 105)
     expect(await directAdminIds(f.h.db, ref('team', siteTeam))).deep.equals([
       userIdOfGumbo(105)
     ])
@@ -141,8 +142,8 @@ describe('covered group administrators', function () {
     // Team A competes in league B's tournament, which administers it only
     // until the cutover chooses its parent.
     await f.h.db
-      .insertInto('season_teams')
-      .values({ team_id: f.teamA, season_id: f.seasonB })
+      .insertInto('division_teams')
+      .values({ team_id: f.teamA, division_id: f.divisionB })
       .execute()
     await grant('team', f.teamA, 106)
     await f.h.db
@@ -170,7 +171,7 @@ describe('covered group administrators', function () {
         id: gameId,
         home_team_id: f.teamA,
         away_team_id: f.standaloneTeam,
-        season_id: f.seasonA,
+        division_id: f.divisionA,
         start_at: new Date('2027-03-01T12:00:00Z')
       })
       .execute()
@@ -188,7 +189,7 @@ describe('covered group administrators', function () {
   it('ignores inactive organizational admins and site-only status', async () => {
     await f.h.db
       .deleteFrom('scope_roles')
-      .where('scope_id', 'in', [f.teamA, f.seasonA])
+      .where('scope_id', 'in', [f.teamA, f.divisionA])
       .execute()
     const group = ref('team', f.teamA)
     for (const state of [
@@ -212,7 +213,7 @@ describe('covered group administrators', function () {
       userIdOfGumbo(101)
     ])
   })
-  it('uses legacy season membership only before cutover, grants site-admin teams until then, and keeps all owner memberships', async () => {
+  it('uses legacy division membership only before cutover, grants site-admin teams until then, and keeps all owner memberships', async () => {
     for (const ready of [false, true]) {
       await f.h.db
         .updateTable('system_settings')
@@ -221,7 +222,7 @@ describe('covered group administrators', function () {
         .execute()
       const team = await createTeam(
         f.h.db,
-        { name: 'Demo Legacy', externalIds: [], season: { id: f.seasonA } },
+        { name: 'Demo Legacy', externalIds: [], division: { id: f.divisionA } },
         { userId: userIdOfGumbo(101), isAdmin: false }
       )
       expect(await inheritedAdminIds(f.h.db, ref('team', team.id))).deep.equals(
@@ -240,7 +241,7 @@ describe('covered group administrators', function () {
         {
           name: 'Demo Site Legacy',
           externalIds: [],
-          season: { id: f.seasonA }
+          division: { id: f.divisionA }
         },
         { userId: userIdOfGumbo(105), isAdmin: true }
       )
@@ -254,12 +255,12 @@ describe('covered group administrators', function () {
           .where('team_id', '=', team.id)
           .execute()
       ).deep.equals([{ role: 'owner' }])
-      const freshSeason = await createTeam(
+      const freshDivision = await createTeam(
         f.h.db,
         {
-          name: 'Demo New Season Team',
+          name: 'Demo New Division Team',
           externalIds: [],
-          season: { name: `Demo Created ${ready}`, year: 2027 }
+          division: { name: `Demo Created ${ready}`, year: 2027 }
         },
         { userId: userIdOfGumbo(103), isAdmin: false }
       )
@@ -267,13 +268,13 @@ describe('covered group administrators', function () {
         await f.h.db
           .selectFrom('scope_roles')
           .select('id')
-          .where('scope_id', '=', freshSeason.id)
+          .where('scope_id', '=', freshDivision.id)
           .execute()
       ).length(ready ? 1 : 0)
     }
   })
   it('refuses a hierarchy detach that strands a group, but permits a complete covered move', async () => {
-    const team = await create('team', ref('season', f.seasonA))
+    const team = await create('team', ref('division', f.divisionA))
     const actions = [
       {
         child: ref('team', team),
@@ -296,7 +297,7 @@ describe('covered group administrators', function () {
       ...actions,
       {
         child: ref('team', team),
-        parent: ref('season', f.seasonB),
+        parent: ref('division', f.divisionB),
         operation: 'attach'
       }
     ])
@@ -305,11 +306,11 @@ describe('covered group administrators', function () {
       userIdOfGumbo(102)
     ])
   })
-  it('preserves inherited-only seasons and descendant teams through a complete league move', async () => {
-    const season = await create('season', ref('league', f.leagueA))
-    const team = await create('team', ref('season', season))
+  it('preserves inherited-only divisions and descendant teams through a complete league move', async () => {
+    const division = await create('division', ref('league', f.leagueA))
+    const team = await create('team', ref('division', division))
     const detach = {
-      child: ref('season', season),
+      child: ref('division', division),
       parent: ref('league', f.leagueA),
       operation: 'detach' as const
     }
@@ -323,7 +324,7 @@ describe('covered group administrators', function () {
     const move = await previewParents(f.h.db, [
       detach,
       {
-        child: ref('season', season),
+        child: ref('division', division),
         parent: ref('league', f.leagueB),
         operation: 'attach'
       },
@@ -334,12 +335,12 @@ describe('covered group administrators', function () {
       },
       {
         child: ref('team', team),
-        parent: ref('season', season),
+        parent: ref('division', division),
         operation: 'attach'
       }
     ])
     await applyParents(f.h.db, [actor(101), actor(102)], move)
-    for (const group of [ref('season', season), ref('team', team)]) {
+    for (const group of [ref('division', division), ref('team', team)]) {
       expect(await directAdminIds(f.h.db, group)).deep.equals([])
       expect(await inheritedAdminIds(f.h.db, group)).deep.equals([
         userIdOfGumbo(102)
@@ -412,7 +413,7 @@ describe('covered group administrators', function () {
       it(`preserves player-add stand-ins and notices (fresh=${fresh}, owner=${owner})`, async () => {
         const db = f.h.db
         const teamId = fresh
-          ? await create('team', ref('season', f.seasonA))
+          ? await create('team', ref('division', f.divisionA))
           : f.teamA
         const userId = userIdOfGumbo(101)
         await insertFixtureUsers(db, {
@@ -443,12 +444,12 @@ describe('covered group administrators', function () {
               role: 'owner'
             })
             .execute()
-        // Competition membership does not grant the other season's administrator a say.
+        // Competition membership does not grant the other division's administrator a say.
         await db
-          .insertInto('season_teams')
+          .insertInto('division_teams')
           .values({
             team_id: teamId,
-            season_id: f.seasonB
+            division_id: f.divisionB
           })
           .execute()
         const terms: PlayerAddTerms = {
@@ -482,7 +483,10 @@ describe('covered group administrators', function () {
           ).status
         ).equals(200)
         await db.transaction().execute(async trx => {
-          await sql.raw(migration123CoveredAdmins.up).execute(trx)
+          await withSeasonNames(
+            async text => await sql.raw(text).execute(trx),
+            async () => await sql.raw(migration123CoveredAdmins.up).execute(trx)
+          )
         })
         expect(await playerAddApprovers(db, playerId, f.teamB)).deep.equals({
           userIds: [userId],
@@ -560,7 +564,7 @@ describe('covered group administrators', function () {
 
     it(`preserves exhibition fields and chat moderation without a direct grant (fresh=${fresh})`, async () => {
       const teamId = fresh
-        ? await create('team', ref('season', f.seasonA))
+        ? await create('team', ref('division', f.divisionA))
         : f.teamA
       const userId = userIdOfGumbo(101)
       await f.h.db
@@ -573,18 +577,18 @@ describe('covered group administrators', function () {
         })
         .execute()
       // Competition alone must not make the other league's admin, or a coach
-      // of the season the team only competes in, a moderator.
+      // of the division the team only competes in, a moderator.
       await f.h.db
-        .insertInto('season_teams')
-        .values({ team_id: teamId, season_id: f.seasonB })
+        .insertInto('division_teams')
+        .values({ team_id: teamId, division_id: f.divisionB })
         .execute()
       await f.h.db
         .insertInto('scope_roles')
         .values({
           id: makeId('scopeRole'),
           user_id: userIdOfGumbo(106),
-          scope_type: 'season',
-          scope_id: f.seasonB,
+          scope_type: 'division',
+          scope_id: f.divisionB,
           role: 'coach',
           granted_by: userIdOfGumbo(105)
         })
@@ -596,7 +600,7 @@ describe('covered group administrators', function () {
           id: gameId,
           home_team_id: teamId,
           away_team_id: f.standaloneTeam,
-          season_id: null,
+          division_id: null,
           start_at: new Date('2027-03-01T12:00:00Z')
         })
         .execute()
@@ -632,7 +636,10 @@ describe('covered group administrators', function () {
       }
       await check(200)
       await f.h.db.transaction().execute(async trx => {
-        await sql.raw(migration123CoveredAdmins.up).execute(trx)
+        await withSeasonNames(
+          async text => await sql.raw(text).execute(trx),
+          async () => await sql.raw(migration123CoveredAdmins.up).execute(trx)
+        )
       })
       expect(await directAdminIds(f.h.db, ref('team', teamId))).deep.equals([])
       await check(210)

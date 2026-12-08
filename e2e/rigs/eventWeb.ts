@@ -1,3 +1,4 @@
+import { CHAT_KINDS_HEADER, NEWER_CHAT_KINDS } from '../../src/common/chatKinds'
 import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER
@@ -112,9 +113,11 @@ export async function api(
       headers: {
         authorization: `Bearer ${token}`,
         // As this checkout's app sends them: a save of a game's plays from
-        // an older app is refused, and newer records are read only by name.
+        // an older app is refused, newer records are read only by name, and
+        // so are the newer chat kinds, the division chats among them.
         [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+        [CHAT_KINDS_HEADER]: NEWER_CHAT_KINDS.join(','),
         ...(body === undefined ? {} : { 'content-type': 'application/json' })
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) })

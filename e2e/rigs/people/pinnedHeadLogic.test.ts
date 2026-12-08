@@ -81,7 +81,7 @@ describe('pinned head logic', function () {
   })
 
   it('reads a phone page at its end, and the room under its last row', function () {
-    // The finished season on a cloud Pixel: opened at its own end, the card
+    // The finished division on a cloud Pixel: opened at its own end, the card
     // showing, @ Marlins resting one card margin (16 pt, 42 px) above the
     // capsule.
     const opened = {
@@ -300,7 +300,7 @@ describe('pinned head logic', function () {
     expect(feedPairs('Mudcats\n@ Pelicans', 'Mudcats', 'Pelicans')).equals(true)
   })
 
-  it('lets a finished season defer only with its last game at, or below, the page’s end', function () {
+  it('lets a finished division defer only with its last game at, or below, the page’s end', function () {
     const card = (top: number, bottom: number): Bounds => ({
       x: 16,
       y: top,
@@ -321,7 +321,7 @@ describe('pinned head logic', function () {
     expect(atOrPastEnd(undefined, 769, 1, 16, 2)).equals(false)
   })
 
-  it('opens a season’s team by its path', function () {
+  it('opens a division’s team by its path', function () {
     const world = { ids: { normalTeam: 't1', overTeam: 't2' } }
     expect(teamPath(world)).equals('teams/t1')
     expect(teamPath(world, 'over')).equals('teams/t2')

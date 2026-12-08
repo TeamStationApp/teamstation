@@ -74,61 +74,41 @@ describe('upgraded ownership reads and current competition projections', functio
           .set({ role: 'owner' })
           .where('team_id', '=', 'tem_account')
           .execute()
-        await h.db
-          .insertInto('seasons')
-          .values([
-            {
-              starts_on: `2026-03-01`,
-              ends_on: `2026-05-31`,
-              id: 'sea_demo_upgrade_a',
-              name: 'Demo Legacy Regular',
-              year: 2026
-            },
-            ...(ambiguous
-              ? [
-                  {
-                    starts_on: '2026-03-01',
-                    ends_on: '2026-05-31',
-                    id: 'sea_demo_upgrade_b',
-                    name: 'Demo Legacy Other',
-                    year: 2026
-                  }
-                ]
-              : [])
-          ])
-          .execute()
-        await h.db
-          .insertInto('season_teams')
-          .values([
-            { season_id: 'sea_demo_upgrade_a', team_id: 'tem_account' },
-            ...(ambiguous
-              ? [{ season_id: 'sea_demo_upgrade_b', team_id: 'tem_account' }]
-              : [])
-          ])
-          .execute()
-        await h.db
-          .insertInto('scope_roles')
-          .values([
-            {
-              id: 'role_demo_upgrade_a',
-              scope_type: 'season',
-              scope_id: 'sea_demo_upgrade_a',
-              user_id: '102',
-              role: 'admin'
-            },
-            ...(ambiguous
-              ? [
-                  {
-                    id: 'role_demo_upgrade_b',
-                    scope_type: 'season' as const,
-                    scope_id: 'sea_demo_upgrade_b',
-                    user_id: '103',
-                    role: 'admin' as const
-                  }
-                ]
-              : [])
-          ])
-          .execute()
+        // Before 066, under the names and values of that schema.
+        const legacy = [
+          {
+            id: 'sea_demo_upgrade_a',
+            name: 'Demo Legacy Regular',
+            roleId: 'role_demo_upgrade_a',
+            adminId: '102'
+          },
+          ...(ambiguous
+            ? [
+                {
+                  id: 'sea_demo_upgrade_b',
+                  name: 'Demo Legacy Other',
+                  roleId: 'role_demo_upgrade_b',
+                  adminId: '103'
+                }
+              ]
+            : [])
+        ]
+        for (const each of legacy) {
+          await pool.query(
+            `insert into seasons (id, name, year, starts_on, ends_on)
+            values ($1, $2, 2026, '2026-03-01', '2026-05-31')`,
+            [each.id, each.name]
+          )
+          await pool.query(
+            `insert into season_teams (season_id, team_id) values ($1, 'tem_account')`,
+            [each.id]
+          )
+          await pool.query(
+            `insert into scope_roles (id, scope_type, scope_id, user_id, role)
+            values ($1, 'season', $2, $3, 'admin')`,
+            [each.roleId, each.id, each.adminId]
+          )
+        }
         await migrateUp(pool, migrations)
       } finally {
         await pool.end()
@@ -143,7 +123,7 @@ describe('upgraded ownership reads and current competition projections', functio
           .status
       ).equals(200)
       expect(
-        await h.db.selectFrom('season_team_parents').selectAll().execute()
+        await h.db.selectFrom('division_team_parents').selectAll().execute()
       ).length(0)
       const dry = await ownershipPreflight(h.db, { dryRun: true })
       expect(dry.ready).equals(!ambiguous)
@@ -164,7 +144,7 @@ describe('upgraded ownership reads and current competition projections', functio
               choices: [
                 {
                   teamId: 'tem_account',
-                  parentSeasonIds: ['sea_demo_upgrade_a']
+                  parentDivisionIds: ['sea_demo_upgrade_a']
                 }
               ]
             }
@@ -188,10 +168,10 @@ describe('upgraded ownership reads and current competition projections', functio
   it('never expands a visiting roster with host spectators and removes inactive membership from all current selectors while preserving games', async () => {
     f = await groupFixture()
     await f.h.db
-      .insertInto('season_members')
+      .insertInto('division_members')
       .values({
         id: 'membership_demo_host_spectator',
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         user_id: userIdOfGumbo(104)
       })
       .execute()
@@ -205,8 +185,8 @@ describe('upgraded ownership reads and current competition projections', functio
       '/relationship-requests',
       {
         kind: 'participation',
-        sender: { kind: 'season', id: f.seasonB },
-        seasonId: f.seasonB,
+        sender: { kind: 'division', id: f.divisionB },
+        divisionId: f.divisionB,
         teamId: f.teamA,
         idempotencyKey: 'demo-reader-join'
       },
@@ -229,13 +209,14 @@ describe('upgraded ownership reads and current competition projections', functio
       baseUrl: f.h.origin + '/api/v1',
       token: f.h.tokens.get(102)
     })
-    expect((await host.seasonTeams(f.seasonB)).map(team => team.id)).includes(
-      f.teamA
-    )
-    // A season counts every team in it: the team it manages and the one now
+    expect(
+      (await host.divisionTeams(f.divisionB)).map(team => team.id)
+    ).includes(f.teamA)
+    // A division counts every team in it: the team it manages and the one now
     // competing.
     expect(
-      (await host.seasons()).find(season => season.id === f!.seasonB)?.teams
+      (await host.divisions()).find(division => division.id === f!.divisionB)
+        ?.teams
     ).equals(2)
     await f.h.db
       .insertInto('games')
@@ -243,7 +224,7 @@ describe('upgraded ownership reads and current competition projections', functio
         id: 'gam_demo_retained_after_exit',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date('2027-04-01T19:00:00Z'),
         status: 'final',
         home_score: 3,
@@ -254,35 +235,35 @@ describe('upgraded ownership reads and current competition projections', functio
       (
         await f.h.request(
           'DELETE',
-          `/seasons/${f.seasonB}/memberships/${f.teamA}`,
+          `/divisions/${f.divisionB}/memberships/${f.teamA}`,
           undefined,
           101
         )
       ).status
     ).equals(200)
-    // The season's own page still lists the team, because it played there;
+    // The division's own page still lists the team, because it played there;
     // the scheduling selectors and competition below no longer do.
-    expect((await host.seasonTeams(f.seasonB)).map(team => team.id)).includes(
-      f.teamA
-    )
-    const summary = (await host.seasons()).find(
-      season => season.id === f!.seasonB
+    expect(
+      (await host.divisionTeams(f.divisionB)).map(team => team.id)
+    ).includes(f.teamA)
+    const summary = (await host.divisions()).find(
+      division => division.id === f!.divisionB
     )!
     expect(summary.teams).equals(2)
     expect(summary.games).equals(1)
-    expect((await host.standings(f.seasonB)).map(row => row.teamId)).includes(
+    expect((await host.standings(f.divisionB)).map(row => row.teamId)).includes(
       f.teamA
     )
     const selector = (await (
-      await f.h.request('GET', `/teams?season=${f.seasonB}`, undefined, 102)
+      await f.h.request('GET', `/teams?division=${f.divisionB}`, undefined, 102)
     ).json()) as Array<{ id: string }>
     expect(selector.map(team => team.id)).not.includes(f.teamA)
     const filtered = (await (
-      await f.h.request('GET', `/seasons?team=${f.teamA}`, undefined, 101)
+      await f.h.request('GET', `/divisions?team=${f.teamA}`, undefined, 101)
     ).json()) as Array<{ id: string }>
-    expect(filtered.map(season => season.id)).not.includes(f.seasonB)
+    expect(filtered.map(division => division.id)).not.includes(f.divisionB)
     expect(
-      (await host.group({ kind: 'season', id: f.seasonB })).competingTeams
+      (await host.group({ kind: 'division', id: f.divisionB })).competingTeams
     ).length(0)
     expect(
       (

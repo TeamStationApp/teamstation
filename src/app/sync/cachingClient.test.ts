@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import {
+  asDivisionGame,
   asPage,
-  asSeasonGame,
   type RosterCandidate,
   TeamStationClient
 } from '../../common/api'
@@ -37,11 +37,11 @@ import {
   rosterKey
 } from './documentKeys'
 import {
+  divisionScope,
   groupScope,
   ME_SCOPE,
   scheduleReadOf,
   scheduleWindow,
-  seasonScope,
   storedSchedule,
   teamScope
 } from './scheduleReads'
@@ -66,7 +66,7 @@ const team = (id: string, name: string): Record<string, unknown> => ({
   logoUrl: null,
   record: null,
   kind: 'full',
-  seasonCategory: 'inSeason'
+  divisionCategory: 'inSeason'
 })
 
 const rosterEntry = (gumbo: number, fullName?: string): unknown => ({
@@ -98,7 +98,7 @@ const upcomingGame = (id: string, home: string, away: string): unknown => ({
   awayTeamName: 'Owls',
   homeTeamExternal: false,
   awayTeamExternal: away === 'tem_external',
-  seasonId: null,
+  divisionId: null,
   startAt: '2026-10-22T18:00:00Z',
   venue: null,
   status: 'scheduled',
@@ -728,24 +728,24 @@ describe('CachingClient', function () {
     expect(await client.cached('game.g404', raw => raw)).equals(undefined)
   })
 
-  it('keeps a season’s games apart from the person’s whole list (Season query)', async function () {
+  it('keeps a division’s games apart from the person’s whole list (Division query)', async function () {
     const all = [upcomingGame('g1', 'tem_hawks', 'tem_owls')]
     const net = server({
-      '/events?season=sea_1': { body: [] },
+      '/events?division=sea_1': { body: [] },
       '/events': { body: all }
     })
     const client = clientOf(net.fetch)
     client.openFor('usr_1')
-    await client.seasonGames('sea_1')
+    await client.divisionGames('sea_1')
     await client.games({ when: 'all' })
     expect(await client.cached('games.all', raw => raw)).equals(undefined)
     net.offline = true
-    expect(await client.seasonGames('sea_1')).deep.equals([])
+    expect(await client.divisionGames('sea_1')).deep.equals([])
     expect(await client.games({})).length(1)
-    // A season never read has no list to answer.
+    // A division never read has no list to answer.
     let failure: unknown
     try {
-      await client.seasonGames('sea_2')
+      await client.divisionGames('sea_2')
     } catch (error) {
       failure = error
     }
@@ -1276,7 +1276,7 @@ describe('CachingClient', function () {
         scope: 'me',
         window: 'upcoming',
         cursor: 'first',
-        shape: 'SeasonGame',
+        shape: 'DivisionGame',
         paged: true,
         cursorOnly: false
       })
@@ -1287,8 +1287,8 @@ describe('CachingClient', function () {
         paged: false
       })
       expect(
-        scheduleReadOf('/events?season=sea_1&paged=1&hasVideo=1&order=desc')
-      ).deep.include({ scope: 'season:sea_1', window: 'all+videos+desc' })
+        scheduleReadOf('/events?division=sea_1&paged=1&hasVideo=1&order=desc')
+      ).deep.include({ scope: 'division:sea_1', window: 'all+videos+desc' })
       expect(
         scheduleReadOf('/teams/tem_1/games?paged=1&cursor=next%3A2')
       ).deep.include({
@@ -1302,7 +1302,7 @@ describe('CachingClient', function () {
         scheduleReadOf('/teams/tem_1/games?public=1&paged=1')
       ).deep.include({ scope: 'group:tem_1', shape: 'PublicGame' })
       expect(
-        scheduleReadOf('/seasons/sea_1/games?public=1&paged=1&when=past')
+        scheduleReadOf('/divisions/sea_1/games?public=1&paged=1&when=past')
       ).deep.include({ scope: 'group:sea_1', window: 'past' })
       for (const path of [
         '/events?played=1&limit=1',
@@ -1310,9 +1310,9 @@ describe('CachingClient', function () {
         '/events?when=recent',
         '/events?order=sideways',
         '/events?paged=1&hasVideo=true',
-        '/events?season=a&season=b',
-        '/events?season=',
-        '/seasons/sea_1/games',
+        '/events?division=a&division=b',
+        '/events?division=',
+        '/divisions/sea_1/games',
         '/teams/%E0%A4%A/games',
         '/teams/t/roster'
       ])
@@ -1323,39 +1323,45 @@ describe('CachingClient', function () {
       expect(groupScope('x')).equals('group:x')
     })
 
-    it('keeps each window of a season apart, and offline Past paints only past games', async function () {
+    it('keeps each window of a division apart, and offline Past paints only past games', async function () {
       const past = [game('p1', '2026-01-01T18:00:00Z')]
       const upcoming = [game('u1', '2026-12-01T18:00:00Z')]
       const net = server({
-        '/events?season=sea_1&paged=1&when=past&order=desc': {
+        '/events?division=sea_1&paged=1&when=past&order=desc': {
           body: pageOf(past)
         },
-        '/events?season=sea_1&paged=1&when=upcoming&order=asc': {
+        '/events?division=sea_1&paged=1&when=upcoming&order=asc': {
           body: pageOf(upcoming)
         }
       })
       const client = clientOf(net.fetch)
       client.openFor('usr_1')
-      await client.seasonGamesPage('sea_1', { when: 'past', order: 'desc' })
-      await client.seasonGamesPage('sea_1', { when: 'upcoming', order: 'asc' })
+      await client.divisionGamesPage('sea_1', { when: 'past', order: 'desc' })
+      await client.divisionGamesPage('sea_1', {
+        when: 'upcoming',
+        order: 'asc'
+      })
       net.offline = true
       expect(
         ids(
-          await client.seasonGamesPage('sea_1', { when: 'past', order: 'desc' })
+          await client.divisionGamesPage('sea_1', {
+            when: 'past',
+            order: 'desc'
+          })
         )
       ).deep.equals(['p1'])
       expect(
         ids(
           await client.scheduleGames(
-            seasonScope('sea_1'),
+            divisionScope('sea_1'),
             'past+desc',
-            asSeasonGame
+            asDivisionGame
           )
         )
       ).deep.equals(['p1'])
-      // A season's game is not the person's Upcoming.
+      // A division's game is not the person's Upcoming.
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame))
       ).deep.equals([])
     })
 
@@ -1368,7 +1374,7 @@ describe('CachingClient', function () {
         upcoming: 5,
         withVideo: 0,
         videos: 0,
-        newestSeasonId: null
+        newestDivisionId: null
       }
       const first = pageOf(rows, { limit: 2 }, { counts, anchorId: 'g1' })
       const second = pageOf(rows, { cursor: 'next:2', limit: 2 })
@@ -1388,7 +1394,7 @@ describe('CachingClient', function () {
         cursor: 'next:2',
         limit: 2
       })
-      expect(later).deep.equals(asPage(asSeasonGame)(second))
+      expect(later).deep.equals(asPage(asDivisionGame)(second))
       const opened = await client.gamesPage({ when: 'upcoming', limit: 2 })
       expect(ids(opened)).deep.equals(['g1', 'g2', 'g3', 'g4'])
       expect(opened.counts).deep.equals(counts)
@@ -1538,9 +1544,9 @@ describe('CachingClient', function () {
         .all()
         .map(row => ({ ...row }))
       expect(rows).deep.equals([
+        { shape: 'DivisionGame', game_id: 'g1' },
         { shape: 'GameSummary', game_id: 'g1' },
-        { shape: 'PublicGame', game_id: 'g1' },
-        { shape: 'SeasonGame', game_id: 'g1' }
+        { shape: 'PublicGame', game_id: 'g1' }
       ])
       const upcoming = await client.scheduleGames(
         ME_SCOPE,
@@ -1573,12 +1579,12 @@ describe('CachingClient', function () {
       const client = clientOf(net.fetch)
       client.openFor('usr_1')
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).deep.equals([])
       await client.gamesPage({ when: 'upcoming' })
       await client.gamesPage({ when: 'past' })
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).deep.equals(['u2', 'u1', 'p2', 'p1', 'tbd'])
       net.offline = true
       expect(ids(await client.gamesPage({}))).deep.equals([
@@ -1594,7 +1600,11 @@ describe('CachingClient', function () {
       // A scope with nothing stored paints nothing.
       expect(
         ids(
-          await client.scheduleGames(seasonScope('sea_9'), 'all', asSeasonGame)
+          await client.scheduleGames(
+            divisionScope('sea_9'),
+            'all',
+            asDivisionGame
+          )
         )
       ).deep.equals([])
     })
@@ -1615,7 +1625,7 @@ describe('CachingClient', function () {
       expect(net.calls).deep.equals(['/events?paged=1&when=upcoming'])
       // All, entered with those ten stored, paints them and still reads.
       expect(
-        ids(await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame))
+        ids(await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame))
       ).length(10)
       const scored = [
         { ...ten[0], homeScore: 3, awayScore: 1, status: 'final' },
@@ -1624,12 +1634,12 @@ describe('CachingClient', function () {
       routes['/events?paged=1'] = { body: pageOf(scored) }
       await client.gamesPage({})
       expect(net.calls.at(-1)).equals('/events?paged=1')
-      const all = await client.scheduleGames(ME_SCOPE, 'all', asSeasonGame)
+      const all = await client.scheduleGames(ME_SCOPE, 'all', asDivisionGame)
       expect(ids(all)).not.includes('g1')
       expect(all.items[0]).deep.include({ homeScore: 3, status: 'final' })
       // The same row: Upcoming's page shows the new score too.
       expect(
-        (await client.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame))
+        (await client.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame))
           .items[0]
       ).deep.include({ homeScore: 3 })
       await client.gamesPage({ when: 'past' })
@@ -1762,12 +1772,12 @@ describe('CachingClient', function () {
   describe('screen reads', function () {
     const read = rawRead
 
-    it('answers Home, a team, a season, a league, a game and its plays offline once their screens read them', async function () {
-      const home = { teams: [], seasons: [], leagues: [] }
+    it('answers Home, a team, a division, a league, a game and its plays offline once their screens read them', async function () {
+      const home = { teams: [], divisions: [], leagues: [] }
       const routes: Record<string, Answer | undefined> = {
         '/me/home': { body: home },
         '/teams/tem_hawks': { body: { id: 'tem_hawks' } },
-        '/seasons/sea_1/teams': { body: [] },
+        '/divisions/sea_1/teams': { body: [] },
         '/leagues/lea_1': { body: { id: 'lea_1' } },
         '/games/g1/events': {
           body: { plays: [], lineupsDigest: 'l1', playsDigest: 'p1' }
@@ -1786,8 +1796,8 @@ describe('CachingClient', function () {
       ).map(row => row.key)
       // A mapped read keeps its short key; the rest are their paths.
       expect(keys).deep.equals([
+        '/divisions/sea_1/teams',
         '/leagues/lea_1',
-        '/seasons/sea_1/teams',
         '/teams/tem_hawks',
         'events.g1',
         'home.lists'
@@ -1916,7 +1926,7 @@ describe('CachingClient', function () {
             teams: [
               { ...team('tem_hawks', 'Hawks'), direct: true, source: 'member' }
             ],
-            seasons: [],
+            divisions: [],
             leagues: []
           }
         }
@@ -1933,7 +1943,7 @@ describe('CachingClient', function () {
           ?.teams
       ).length(1)
       expect(
-        (await cold.scheduleGames(ME_SCOPE, 'upcoming', asSeasonGame)).items
+        (await cold.scheduleGames(ME_SCOPE, 'upcoming', asDivisionGame)).items
       ).deep.equals([])
     })
   })

@@ -44,7 +44,7 @@ struct Period {
   std::vector<Hours> hours;
 };
 
-struct Season {
+struct Division {
   std::string id = "sea_demo";
   std::vector<std::string> participants{"tem_hawks", "tem_owls", "tem_foxes", "tem_bears"};
   std::vector<std::string> exhibitionTeams;
@@ -75,7 +75,7 @@ struct Field {
 
 struct Game {
   std::string key;
-  std::string season = "sea_demo";
+  std::string division = "sea_demo";
   std::string home;
   std::string away;
   bool exhibition = false;
@@ -95,14 +95,14 @@ struct Booking {
 
 struct Required {
   std::string key;
-  std::string season = "sea_demo";
+  std::string division = "sea_demo";
   std::string home;
   std::string away;
   bool exhibition = false;
 };
 
 struct Run {
-  std::vector<Season> seasons{Season{}};
+  std::vector<Division> divisions{Division{}};
   std::vector<Field> fields{Field{}};
   std::vector<Game> fixed;
   std::vector<Booking> bookings;
@@ -155,33 +155,33 @@ inline std::string request(const Run& run) {
   Writer out;
   out.beginObject();
   out.key("input").beginObject();
-  out.key("seasons").beginArray();
-  for (const Season& season : run.seasons) {
+  out.key("divisions").beginArray();
+  for (const Division& division : run.divisions) {
     out.beginObject();
-    out.key("id").string(season.id);
-    out.key("name").string(season.id);
+    out.key("id").string(division.id);
+    out.key("name").string(division.id);
     out.key("participants");
-    strings(out, season.participants);
+    strings(out, division.participants);
     out.key("exhibitionTeams");
-    strings(out, season.exhibitionTeams);
+    strings(out, division.exhibitionTeams);
     out.key("settings").beginObject();
     out.key("fieldIds");
-    strings(out, season.fieldIds);
-    out.key("fieldSize").string(season.fieldSize);
-    out.key("gameMinutes").integer(season.gameMinutes);
-    out.key("bufferMinutes").integer(season.bufferMinutes);
-    out.key("regularGames").integer(season.regularGames);
-    out.key("exhibitionGames").integer(season.exhibitionGames);
-    out.key("doubleheaders").string(season.doubleheaders);
-    out.key("maxGamesOnWeekdays").integer(season.maxWeekdays);
-    out.key("maxGamesOnWeekend").integer(season.maxWeekend);
-    out.key("preferGameOn").string(season.preferGameOn);
-    out.key("startsOn").string(season.startsOn);
-    out.key("endsOn").string(season.endsOn);
+    strings(out, division.fieldIds);
+    out.key("fieldSize").string(division.fieldSize);
+    out.key("gameMinutes").integer(division.gameMinutes);
+    out.key("bufferMinutes").integer(division.bufferMinutes);
+    out.key("regularGames").integer(division.regularGames);
+    out.key("exhibitionGames").integer(division.exhibitionGames);
+    out.key("doubleheaders").string(division.doubleheaders);
+    out.key("maxGamesOnWeekdays").integer(division.maxWeekdays);
+    out.key("maxGamesOnWeekend").integer(division.maxWeekend);
+    out.key("preferGameOn").string(division.preferGameOn);
+    out.key("startsOn").string(division.startsOn);
+    out.key("endsOn").string(division.endsOn);
     out.key("blackouts");
-    strings(out, season.blackouts);
+    strings(out, division.blackouts);
     out.key("windows").beginArray();
-    for (const Period& period : season.windows) {
+    for (const Period& period : division.windows) {
       out.beginObject();
       out.key("from").string(period.from);
       if (!period.until.empty()) out.key("until").string(period.until);
@@ -241,7 +241,7 @@ inline std::string request(const Run& run) {
   for (const Game& game : run.fixed) {
     out.beginObject();
     out.key("key").string(game.key);
-    out.key("seasonId").string(game.season);
+    out.key("divisionId").string(game.division);
     out.key("homeTeamId").string(game.home);
     out.key("awayTeamId").string(game.away);
     out.key("exhibition").boolean(game.exhibition);
@@ -278,7 +278,7 @@ inline std::string request(const Run& run) {
     for (const Required& matchup : run.matchups) {
       out.beginObject();
       out.key("key").string(matchup.key);
-      out.key("seasonId").string(matchup.season);
+      out.key("divisionId").string(matchup.division);
       out.key("homeTeamId").string(matchup.home);
       out.key("awayTeamId").string(matchup.away);
       out.key("exhibition").boolean(matchup.exhibition);
@@ -335,12 +335,12 @@ inline const std::vector<teamstation::scheduler::json::Value>& games(
   return options->array.front().find("games")->array;
 }
 
-// The settled regular count of the first season.
-inline int regular(const teamstation::scheduler::json::Value& built, size_t season = 0) {
+// The settled regular count of the first division.
+inline int regular(const teamstation::scheduler::json::Value& built, size_t division = 0) {
   const auto* targets = built.find("targets");
   REQUIRE(targets != nullptr);
-  REQUIRE(targets->array.size() > season);
-  return static_cast<int>(targets->array[season].find("regular")->number);
+  REQUIRE(targets->array.size() > division);
+  return static_cast<int>(targets->array[division].find("regular")->number);
 }
 
 }  // namespace fixtures

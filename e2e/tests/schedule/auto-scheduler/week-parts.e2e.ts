@@ -9,12 +9,12 @@ import { defineHarness } from '../../../core/spec'
 import {
   byLabel,
   cssString,
+  DIVISION_A_SETTINGS,
   element,
   loadEngine,
   pageApi,
   pageApiOk,
   prepareAndBuild,
-  SEASON_A_SETTINGS,
   shown,
   signedIn,
   sqlOf,
@@ -26,7 +26,7 @@ import {
 } from '../../../rigs/schedule/schedulerSteps'
 
 /**
- * A season's weekly maximums: the most games a team plays on weekdays and
+ * A division's weekly maximums: the most games a team plays on weekdays and
  * on the weekend in a week, and which it prefers. The grid saves them and
  * reads them back; a build keeps every team within them, counting the
  * games already scheduled; a game added by hand cannot pass them; a
@@ -42,13 +42,13 @@ const ZONE = 'America/New_York'
 export default defineHarness({
   id: 'schedule/auto-scheduler/week-parts',
   title:
-    'A season’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication',
+    'A division’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication',
   kind: 'e2e',
   covers: [
-    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/DivisionScheduleGrid.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/common/gameWeekPart.ts',
-    'src/common/seasonScheduling.ts',
+    'src/common/divisionScheduling.ts',
     'src/common/scheduler/**',
     'src/server/autoScheduler/**',
     'src/server/routes/schedulingSetup.ts',
@@ -78,7 +78,7 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'gamesAdmin')
       const { m, page } = admin
       const screen = `/groups/league/${ids.gamesLeague}/scheduler`
-      const path = `/seasons/${ids.gamesSeason}/schedule-settings`
+      const path = `/divisions/${ids.gamesDivision}/schedule-settings`
       const read = async (): Promise<Record<string, unknown>> =>
         (
           (await pageApiOk(m, 'GET', path)) as {
@@ -86,7 +86,7 @@ export default defineHarness({
           }
         ).settings
       await visit(ctx, admin, screen)
-      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await shown(page, 'SELECT DIVISIONS TO AUTO SCHEDULE.')
       await ctx.checkpoint(
         'default-maximums',
         {
@@ -101,7 +101,7 @@ export default defineHarness({
         },
         m
       )
-      await m.takeScreenshot(ctx.artifact('season-settings-after.png'))
+      await m.takeScreenshot(ctx.artifact('division-settings-after.png'))
       const number = async (label: string, value: string): Promise<void> => {
         await m.tapOn({
           css: `[aria-label^="${cssString(label)}:"]`,
@@ -159,9 +159,9 @@ export default defineHarness({
       const lines = [
         `$ (teamstation-devops) npm run e2e -- run <ts>/e2e/tests/schedule/auto-scheduler/week-parts.e2e.ts --scenario maximums-hold --surface web-chromium`
       ]
-      const path = `/seasons/${ids.gamesSeason}/schedule-settings`
+      const path = `/divisions/${ids.gamesDivision}/schedule-settings`
       const settings = {
-        ...SEASON_A_SETTINGS,
+        ...DIVISION_A_SETTINGS,
         fieldIds: [ids.gamesField],
         regularGames: 2,
         exhibitionGames: 0,
@@ -171,7 +171,7 @@ export default defineHarness({
       }
       await pageApiOk(m, 'PUT', path, settings)
       await pageApiOk(m, 'PUT', `/leagues/${ids.gamesLeague}/schedule-setup`, {
-        seasonIds: [ids.gamesSeason],
+        divisionIds: [ids.gamesDivision],
         fieldIds: [ids.gamesField]
       })
       const build = async (): Promise<{ id: string; options: any[] }> => {
@@ -184,7 +184,7 @@ export default defineHarness({
       }
       const preview = await build()
       const games = preview.options[0].games as Array<{
-        seasonId: string
+        divisionId: string
         homeTeamId: string
         awayTeamId: string
         startAt: string
@@ -198,8 +198,8 @@ export default defineHarness({
             expect(games.length).greaterThan(0)
             const { rows: fixed } = await sql(
               `select home_team_id, away_team_id, start_at from games
-               where season_id = $1 and status != 'cancelled'`,
-              [ids.gamesSeason]
+               where division_id = $1 and status != 'cancelled'`,
+              [ids.gamesDivision]
             )
             const counts = new Map<string, number>()
             for (const game of [
@@ -252,7 +252,7 @@ export default defineHarness({
           rejectedGameKeys: [],
           addedGames: [
             {
-              seasonId: first.seasonId,
+              divisionId: first.divisionId,
               homeTeamId: first.homeTeamId,
               awayTeamId: first.awayTeamId,
               exhibition: false,

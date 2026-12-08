@@ -36,8 +36,8 @@ export function HeroCard({
   | {
       person?: undefined
       /**
-       * A team, league or season, drawn as its tile (`GroupEmblem`); `uri` is
-       * still its own picture, so a season without one is offered `Add
+       * A team, league or division, drawn as its tile (`GroupEmblem`); `uri` is
+       * still its own picture, so a division without one is offered `Add
        * picture` while its league's is drawn.
        */
       group: Omit<GroupTileSource, 'name' | 'uri'>

@@ -12,10 +12,10 @@ import { webSettings } from './web-build-settings.mjs'
 
 // Line coverage of the umpire schedule's sort: the sort keys and their
 // order, the schedule's sorted rows and sort-carrying cursor, the league
-// default sort on the umpire settings, the league season order and the
-// requirements that answer it, a moved season losing its place, the client,
+// default sort on the umpire settings, the league division order and the
+// requirements that answer it, a moved division losing its place, the client,
 // OpenAPI and the API-key family, and the schedule screen's Division column,
-// sort buttons, pickers and Save sort, and the requirements screen's season
+// sort buttons, pickers and Save sort, and the requirements screen's division
 // reorder, from the suites that exercise them. Each
 // file the work adds must have 95% of its lines covered and each file it
 // edits 95% of the lines it changes, read from `TS_COVERAGE_BASE`
@@ -35,7 +35,7 @@ const specs = [
   'src/server/umpires/settings.integration.test.ts',
   'src/server/umpires/admin.integration.test.ts',
   'src/server/umpires/client.integration.test.ts',
-  // A season moved to another league loses its place in the old order.
+  // A division moved to another league loses its place in the old order.
   'src/server/groups/relationships.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/auth/apiKeyFamilies.test.ts',

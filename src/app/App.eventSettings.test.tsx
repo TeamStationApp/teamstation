@@ -36,7 +36,7 @@ describe('actual app event Settings navigation', () => {
         awayTeamId: 'away',
         homeTeamName: 'Demo Hawks',
         awayTeamName: 'Demo Eagles',
-        seasonId: null,
+        divisionId: null,
         startAt: '2027-04-10T18:00:00Z',
         endAt: null,
         venue: null,
@@ -70,14 +70,14 @@ describe('actual app event Settings navigation', () => {
       proto.hasNotifications = async () => false
       proto.game = async id => ({ ...game, id })
       proto.teams = async () => []
-      proto.home = async () => ({ teams: [], seasons: [], leagues: [] })
+      proto.home = async () => ({ teams: [], divisions: [], leagues: [] })
       proto.eventInfo = async () => info
       proto.gameScheduling = async () =>
         asGameScheduling({
           game: {
             homeTeamId: 'home',
             awayTeamId: 'away',
-            seasonId: null,
+            divisionId: null,
             startAt: game.startAt,
             venue: null,
             timezone: 'UTC',
@@ -102,7 +102,7 @@ describe('actual app event Settings navigation', () => {
           parents: [],
           children: [],
           competingTeams: [],
-          participatingSeasons: [],
+          participatingDivisions: [],
           staff: [],
           games: [],
           canManage: status !== 'pending' || ref.id === 'home'

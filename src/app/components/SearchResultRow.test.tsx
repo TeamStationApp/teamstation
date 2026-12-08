@@ -73,7 +73,7 @@ describe('a search result row', function () {
       'League',
       'Person'
     ])
-    expect(kindLabel({ ...league, kind: 'season' })).equals('Season')
+    expect(kindLabel({ ...league, kind: 'division' })).equals('Division')
     expect(resultLines(team)).deep.equals([
       'Demo City, Demo Region',
       'Demo Spring · Demo League'
@@ -304,15 +304,15 @@ describe('a search result row', function () {
   })
 
   it('draws the rest of a measured name on its own full-width line, and keeps what fits beside the pills', async function () {
-    const season: SearchGroupResult = {
+    const division: SearchGroupResult = {
       ...team,
-      kind: 'season',
+      kind: 'division',
       name: 'Hawks Spring 2024 0ecc1009',
       cityLine: 'Demo City, Demo Region'
     }
     await mount(
       <SearchResultRow
-        result={season}
+        result={division}
         accessibilityLabel="Open it"
         onPress={() => {}}
         follow="follow"
@@ -346,14 +346,14 @@ describe('a search result row', function () {
     // Measured again the same, nothing changes.
     await lay(name, 120)
     await lay(runs[0], 50)
-    expect(top.textContent).equals('Hawks SpringSeasonFollow')
+    expect(top.textContent).equals('Hawks SpringDivisionFollow')
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')!
         .textContent
     ).equals('2024 0ecc1009')
     // Wide enough for the whole name: one block again.
     await lay(name, 300)
-    expect(top.textContent).equals(`${season.name}SeasonFollow`)
+    expect(top.textContent).equals(`${division.name}DivisionFollow`)
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')
     ).equals(null)

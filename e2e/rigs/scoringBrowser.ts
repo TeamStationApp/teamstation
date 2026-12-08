@@ -56,7 +56,7 @@ export interface Player {
 /** A `lineup-game` world, as its manifest names it. */
 export interface LineupWorld {
   gameId: string
-  seasonId: string
+  divisionId: string
   teams: Record<'home' | 'away', string>
   users: Record<string, { email: string; password: string; userId: string }>
   players: Record<'home' | 'away', Player[]>
@@ -65,7 +65,7 @@ export interface LineupWorld {
 export function lineupWorld(manifest: FixtureManifest): LineupWorld {
   return {
     gameId: manifest.ids.game,
-    seasonId: manifest.ids.season,
+    divisionId: manifest.ids.division,
     teams: { home: manifest.ids.homeTeam, away: manifest.ids.awayTeam },
     users: manifest.accounts,
     players: JSON.parse(manifest.ids.players) as LineupWorld['players']

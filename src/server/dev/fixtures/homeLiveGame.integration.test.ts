@@ -75,7 +75,7 @@ describe('the home-live-game world', function () {
         .select([
           'home_team_id',
           'away_team_id',
-          'season_id',
+          'division_id',
           'status',
           'start_at',
           'end_at'
@@ -85,7 +85,7 @@ describe('the home-live-game world', function () {
       expect(game).to.deep.include({
         home_team_id: ids.homeTeam,
         away_team_id: ids.awayTeam,
-        season_id: ids.season,
+        division_id: ids.division,
         status: 'scheduled'
       })
       const start = new Date(game.start_at).getTime()
@@ -97,12 +97,12 @@ describe('the home-live-game world', function () {
         .where('gameId', '=', ids.game)
         .execute()
       expect(plays).has.length(0)
-      const inSeason = await the()
-        .selectFrom('season_teams')
+      const inDivision = await the()
+        .selectFrom('division_teams')
         .select('team_id')
-        .where('season_id', '=', ids.season)
+        .where('division_id', '=', ids.division)
         .execute()
-      expect(inSeason.map(row => row.team_id).sort()).deep.equals(
+      expect(inDivision.map(row => row.team_id).sort()).deep.equals(
         [ids.homeTeam, ids.awayTeam].sort()
       )
     }
@@ -132,7 +132,7 @@ describe('the home-live-game world', function () {
     const users = (seed: FixtureManifest): string[] =>
       Object.values(seed.accounts).map(account => account.userId)
     const groups = (seed: FixtureManifest): string[] =>
-      ['homeTeam', 'awayTeam', 'league', 'season', 'game'].map(
+      ['homeTeam', 'awayTeam', 'league', 'division', 'game'].map(
         key => seed.ids[key]
       )
     expect(users(first)).to.not.include.any.members(users(second))

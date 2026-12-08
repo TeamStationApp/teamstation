@@ -14,9 +14,9 @@ import type { SwapEffect } from '../../common/scoring/playsLost'
 import type { TeamChoice } from './PlaceholderTeamForm'
 import type { TeamSelectorAnchor } from './TeamSelectorScene'
 
-/** Creating a game from a team or season page, or changing one. */
+/** Creating a game from a team or division page, or changing one. */
 export type GameFormMode =
-  | { kind: 'create'; source: { kind: 'team' | 'season'; id: string } }
+  | { kind: 'create'; source: { kind: 'team' | 'division'; id: string } }
   | { kind: 'edit'; gameId: string }
 
 export type Side = 'home' | 'away'
@@ -31,8 +31,8 @@ export interface GameDraft {
   notes: string
   arrival: string
   exhibition: boolean
-  /** The season a season page's game is in; a team page's game has none. */
-  season?: PublicGroup
+  /** The division a division page's game is in; a team page's game has none. */
+  division?: PublicGroup
   outsideTournament: string
   /**
    * The registry field the game is on. While one is chosen, the venue and
@@ -73,11 +73,11 @@ export function sourceTeamId(mode: GameFormMode): string | undefined {
 
 /** What a team page says in place of the Exhibition switch. */
 export const TEAM_GAME_NOTE =
-  'Creating a game from within the team interface always creates a scrimmage/exhibition game. To create a game that counts for season standings within a season, create the game from the season interface.'
+  'Creating a game from within the team interface always creates a scrimmage/exhibition game. To create a game that counts for division standings within a division, create the game from the division interface.'
 
 /**
  * From a team, that team is home and the game is a scrimmage or exhibition
- * in no season; from a season, the game is in that season.
+ * in no division; from a division, the game is in that division.
  */
 export function newGameDraft(
   mode: Extract<GameFormMode, { kind: 'create' }>,
@@ -86,7 +86,7 @@ export function newGameDraft(
   return {
     ...(mode.source.kind === 'team'
       ? { home: source }
-      : { season: source.group }),
+      : { division: source.group }),
     schedule: newEventSchedule(),
     venue: '',
     address: '',
@@ -98,16 +98,16 @@ export function newGameDraft(
 }
 
 /**
- * Whether the game can be marked exhibition: a season's game counts for its
- * standings or not; a game in no season is always a scrimmage or exhibition.
+ * Whether the game can be marked exhibition: a division's game counts for its
+ * standings or not; a game in no division is always a scrimmage or exhibition.
  */
 export function choosesExhibition(
   mode: GameFormMode,
   loaded?: LoadedGame
 ): boolean {
   return mode.kind === 'create'
-    ? mode.source.kind === 'season'
-    : loaded?.game.seasonId != null
+    ? mode.source.kind === 'division'
+    : loaded?.game.divisionId != null
 }
 
 /** A saved game, ready to change. */
@@ -138,7 +138,7 @@ export function loadedGameDraft(
 
 /**
  * The sides whose team may be replaced: from a team, every side but the one
- * holding it; from a season, both; a change, both while it may be proposed.
+ * holding it; from a division, both; a change, both while it may be proposed.
  */
 export function replaceableSides(
   draft: GameDraft,
@@ -198,21 +198,21 @@ const savedTeam = (choice: TeamChoice | undefined): string | undefined =>
 
 /**
  * What the selector for one side suggests around: the other side's team and
- * the season. A placeholder not yet made is never named; the side's own team
- * stands in for it when changing a game, then the season, then nothing.
+ * the division. A placeholder not yet made is never named; the side's own team
+ * stands in for it when changing a game, then the division, then nothing.
  */
 export function selectorAnchor(
   draft: GameDraft,
   side: Side,
   mode: GameFormMode,
-  seasonId: string | null | undefined
+  divisionId: string | null | undefined
 ): TeamSelectorAnchor {
   const teamId =
     savedTeam(draft[otherSide(side)]) ??
     (mode.kind === 'edit' ? savedTeam(draft[side]) : sourceTeamId(mode))
   return {
     ...(teamId == null ? {} : { teamId }),
-    ...(seasonId == null ? {} : { seasonId })
+    ...(divisionId == null ? {} : { divisionId })
   }
 }
 
@@ -246,7 +246,7 @@ export function editedGame(
 
 /**
  * The proposal Save sends, exactly as each mode always has: a team page
- * proposes as its team, a season page as its season, a change as the first
+ * proposes as its team, a division page as its division, a change as the first
  * team the person may withdraw.
  */
 export function gameProposalFields(
@@ -275,14 +275,14 @@ export function gameProposalFields(
     }
   }
   const { source } = mode
-  // A team page's game is a scrimmage or exhibition in no season; a season
-  // page's game is in that season, counting for its standings or not.
-  const season = source.kind === 'season' ? draft.season : undefined
+  // A team page's game is a scrimmage or exhibition in no division; a division
+  // page's game is in that division, counting for its standings or not.
+  const division = source.kind === 'division' ? draft.division : undefined
   return {
     sender:
       source.kind === 'team'
         ? { kind: 'team', id: source.id }
-        : { kind: 'season', id: source.id },
+        : { kind: 'division', id: source.id },
     ...(source.kind === 'team' &&
     [home.group.id, away.group.id].includes(source.id)
       ? { initiatingTeamId: source.id }
@@ -294,14 +294,14 @@ export function gameProposalFields(
       endAt,
       homeTeamId: home.group.id,
       awayTeamId: away.group.id,
-      seasonId: season?.id ?? null,
+      divisionId: division?.id ?? null,
       startAt,
       timezone,
       exhibition: source.kind === 'team' ? true : draft.exhibition,
       venue,
       ...fieldOf(draft, null),
       outsideTournament:
-        source.kind === 'season' || draft.outsideTournament.trim() === ''
+        source.kind === 'division' || draft.outsideTournament.trim() === ''
           ? null
           : draft.outsideTournament.trim(),
       status: 'scheduled'

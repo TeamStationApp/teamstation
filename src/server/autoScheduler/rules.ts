@@ -1,9 +1,9 @@
-import { seasonZones } from '../../common/autoScheduler/seasonZones'
+import { divisionZones } from '../../common/autoScheduler/divisionZones'
+import type { Doubleheaders } from '../../common/divisionScheduling'
 import type { Availability } from '../../common/fieldAvailability'
 import { coversGame } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
-import type { Doubleheaders } from '../../common/seasonScheduling'
 import { type FieldSize, fieldSizeLabel } from '../../common/venues'
 
 /** A game to check, or something already holding a field or teams. */
@@ -14,7 +14,7 @@ export interface Holding {
   fieldId: string | null
   size: string | null
   teamIds: string[]
-  seasonId: string | null
+  divisionId: string | null
   start: number
   end: number
 }
@@ -31,7 +31,7 @@ export interface RuleContext {
       switchMs: number
     }
   >
-  seasons: Map<
+  divisions: Map<
     string,
     {
       fieldIds?: string[]
@@ -45,7 +45,7 @@ export interface RuleContext {
   >
   /** Everything else holding the run's fields and teams. */
   others: Holding[]
-  /** Live season games for weekly caps while other rules use preview holdings. */
+  /** Live division games for weekly caps while other rules use preview holdings. */
   weeklyOthers?: Holding[]
 }
 
@@ -75,13 +75,13 @@ export function managerConflict(
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; nothing else on the field is closer than the later game's season's
+ * it; nothing else on the field is closer than the later game's division's
  * time between games, plus the size switch time when the sizes differ;
- * neither team is busy then; and in a season with no doubleheaders, neither
+ * neither team is busy then; and in a division with no doubleheaders, neither
  * team already plays that day.
  */
 export function ruleProblem(
-  game: Holding & { fieldId: string; size: FieldSize; seasonId: string },
+  game: Holding & { fieldId: string; size: FieldSize; divisionId: string },
   context: RuleContext
 ): string | null {
   const field = context.fields.get(game.fieldId)
@@ -97,16 +97,18 @@ export function ruleProblem(
     )
   )
     return `${where} is not open for all of this game.`
-  const season = context.seasons.get(game.seasonId)
-  if (!(season?.fieldIds ?? []).includes(game.fieldId))
-    return 'Choose one of this season’s selected fields.'
-  const bufferMs = (season?.bufferMinutes ?? 0) * 60 * 1000
-  // A retained game outside the run uses this season's selected-field zone.
+  const division = context.divisions.get(game.divisionId)
+  if (!(division?.fieldIds ?? []).includes(game.fieldId))
+    return 'Choose one of this division’s selected fields.'
+  const bufferMs = (division?.bufferMinutes ?? 0) * 60 * 1000
+  // A retained game outside the run uses this division's selected-field zone.
   const fallbackZone =
-    (season?.fallback?.size === game.size ? season.fallback.zone : undefined) ??
-    seasonZones(
+    (division?.fallback?.size === game.size
+      ? division.fallback.zone
+      : undefined) ??
+    divisionZones(
       [...context.fields].map(([id, each]) => ({ id, ...each })),
-      { fieldIds: season?.fieldIds, fieldSize: game.size }
+      { fieldIds: division?.fieldIds, fieldSize: game.size }
     )[0]
   const day = (holding: Holding): string => {
     const zone =
@@ -139,15 +141,17 @@ export function ruleProblem(
     if (other.fieldId === game.fieldId) {
       const switching =
         other.size != null && other.size !== game.size ? field.switchMs : 0
-      // The later game's season sets the time between them, as the engine
+      // The later game's division sets the time between them, as the engine
       // places them; a booking outside the run takes this game's.
-      const otherSeason =
-        other.seasonId == null ? undefined : context.seasons.get(other.seasonId)
+      const otherDivision =
+        other.divisionId == null
+          ? undefined
+          : context.divisions.get(other.divisionId)
       const before = bufferMs + switching
       const after =
-        (otherSeason == null
+        (otherDivision == null
           ? bufferMs
-          : otherSeason.bufferMinutes * 60 * 1000) + switching
+          : otherDivision.bufferMinutes * 60 * 1000) + switching
       if (game.start < other.end + before && other.start < game.end + after)
         return `Another game on ${where} is too close to this one.`
     }
@@ -156,25 +160,25 @@ export function ruleProblem(
     if (game.start < other.end && other.start < game.end)
       return 'A team already plays at this time.'
     if (
-      season?.doubleheaders === 'never' &&
-      other.seasonId === game.seasonId &&
+      division?.doubleheaders === 'never' &&
+      other.divisionId === game.divisionId &&
       day(other) === day(game)
     )
-      return 'This season has no doubleheaders, and a team already plays that day.'
+      return 'This division has no doubleheaders, and a team already plays that day.'
   }
   for (const other of context.weeklyOthers ?? context.others) {
     if (
       other.key === game.key ||
       other.managerOnly === true ||
-      other.seasonId !== game.seasonId ||
+      other.divisionId !== game.divisionId ||
       partOf(other).key !== portion.key
     )
       continue
     for (const team of other.teamIds.filter(id => game.teamIds.includes(id)))
       counts.set(team, (counts.get(team) ?? 0) + 1)
   }
-  const limit = weekPartMaximum(season ?? {}, portion.part)
+  const limit = weekPartMaximum(division ?? {}, portion.part)
   if (game.teamIds.some(team => (counts.get(team) ?? 0) >= limit))
-    return `A team has reached this season’s maximum of ${limit} games on ${portion.part} in this week.`
+    return `A team has reached this division’s maximum of ${limit} games on ${portion.part} in this week.`
   return null
 }

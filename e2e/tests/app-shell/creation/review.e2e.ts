@@ -15,7 +15,7 @@ import { containing } from '../../../rigs/people/creationWebLogic'
  * The creation review's corners on the `group-review` world
  * (`src/server/dev/fixtures/leaguePair.ts`), each in a desktop browser
  * signed in as the world's people: a reloaded creation screen works out its
- * parent's place and time zone, an administrator of more than fifty seasons
+ * parent's place and time zone, an administrator of more than fifty divisions
  * makes a team's game an exhibition, a renamed opponent leaves an
  * invitation's words alone, and a late read of a screen that has gone cannot
  * replace the one on show.
@@ -30,7 +30,7 @@ const sleep = async (ms: number): Promise<void> => {
 
 /**
  * E3/E4: a team created from its league, on a reloaded screen, is offered
- * the league's place; a season created from the league takes the league's
+ * the league's place; a division created from the league takes the league's
  * time zone.
  */
 async function parentLocalityTimezone(ctx: HarnessContext): Promise<void> {
@@ -84,26 +84,28 @@ async function parentLocalityTimezone(ctx: HarnessContext): Promise<void> {
       },
       league.m
     )
-    const seasonName = `Demo Context Season ${nonce}`
-    await league.go(`/create/season?parentKind=league&parentId=${ids.leagueA}`)
-    await league.fill('Season name', seasonName)
+    const divisionName = `Demo Context Division ${nonce}`
+    await league.go(
+      `/create/division?parentKind=league&parentId=${ids.leagueA}`
+    )
+    await league.fill('Division name', divisionName)
     await league.press('Continue')
     await league.press('Fall 2026')
     await league.press('Continue')
     await league.press('Use initials')
-    await league.press('Create Season')
-    await league.present('[aria-label="Season settings"]')
+    await league.press('Create Division')
+    await league.present('[aria-label="Division settings"]')
     await ctx.checkpoint(
-      'season-created',
+      'division-created',
       {
-        expect: [{ text: containing(seasonName) }],
+        expect: [{ text: containing(divisionName) }],
         readBack: async () => {
-          const [season] = await rows(
+          const [division] = await rows(
             ctx,
-            'SELECT timezone FROM seasons WHERE name = $1',
-            [seasonName]
+            'SELECT timezone FROM divisions WHERE name = $1',
+            [divisionName]
           )
-          expect(season?.timezone).equals('America/New_York')
+          expect(division?.timezone).equals('America/New_York')
         }
       },
       league.m
@@ -114,10 +116,10 @@ async function parentLocalityTimezone(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E4/E6: a team page's game is a scrimmage or exhibition in no season, however
- * many seasons its administrator keeps; seasons schedule their own games.
+ * E4/E6: a team page's game is a scrimmage or exhibition in no division, however
+ * many divisions its administrator keeps; divisions schedule their own games.
  */
-async function manySeasonsExhibition(ctx: HarnessContext): Promise<void> {
+async function manyDivisionsExhibition(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const { ids, accounts } = world
   const league = await openPage(ctx, 'leagueAdmin', CLOCK)
@@ -125,7 +127,7 @@ async function manySeasonsExhibition(ctx: HarnessContext): Promise<void> {
     await league.go(`/teams/${ids.teamA}?tab=schedule`)
     await league.press('Add Game')
     await league.text('always creates a scrimmage/exhibition game')
-    const seasonChoice = await league.web.page.evaluate(() =>
+    const divisionChoice = await league.web.page.evaluate(() =>
       [...document.querySelectorAll('[role="button"]')].some(node => {
         const label = node.getAttribute('aria-label')
         return (
@@ -133,11 +135,11 @@ async function manySeasonsExhibition(ctx: HarnessContext): Promise<void> {
             '[aria-hidden="true"], [data-testid="navigation-sidebar"]'
           ) == null &&
           label !== null &&
-          /season/i.test(label)
+          /division/i.test(label)
         )
       })
     )
-    expect(seasonChoice, 'a control that chooses a season').equals(false)
+    expect(divisionChoice, 'a control that chooses a division').equals(false)
     await ctx.checkpoint(
       'exhibition-only',
       {
@@ -147,7 +149,7 @@ async function manySeasonsExhibition(ctx: HarnessContext): Promise<void> {
         readBack: async () => {
           const [owned] = await rows(
             ctx,
-            "SELECT count(*)::int AS n FROM scope_roles WHERE user_id = $1 AND scope_type = 'season' AND role = 'admin'",
+            "SELECT count(*)::int AS n FROM scope_roles WHERE user_id = $1 AND scope_type = 'division' AND role = 'admin'",
             [accounts.leagueAdmin.userId]
           )
           expect(Number(owned?.n)).greaterThan(50)
@@ -171,11 +173,11 @@ async function renameKeepsHistory(ctx: HarnessContext): Promise<void> {
   const leagueApi = await apiAs(ctx, accounts.leagueAdmin)
   const frozen = await answer<{ id: string }>(
     await leagueApi('POST', '/game-requests', {
-      sender: { kind: 'season', id: ids.seasonA },
+      sender: { kind: 'division', id: ids.divisionA },
       game: {
         homeTeamId: ids.teamA,
         awayTeamId: ids.teamB,
-        seasonId: ids.seasonA,
+        divisionId: ids.divisionA,
         startAt: '2027-04-01T19:00:00Z',
         status: 'scheduled'
       },
@@ -238,15 +240,15 @@ async function renameKeepsHistory(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * E20 QA: the league's read, held while its season is opened and let go
- * once the season is on show, answers late or is abandoned with its screen;
- * neither replaces the season or changes its Create Team parent.
+ * E20 QA: the league's read, held while its division is opened and let go
+ * once the division is on show, answers late or is abandoned with its screen;
+ * neither replaces the division or changes its Create Team parent.
  */
 async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture(WORLD)
   const { accounts, nonce } = world
   const leagueApi = await apiAs(ctx, accounts.leagueAdmin)
-  const seasonName = `Demo Navigation Season ${nonce}`
+  const divisionName = `Demo Navigation Division ${nonce}`
   const navigationLeague = await answer<{ id: string }>(
     await leagueApi('POST', '/leagues', {
       name: `Demo Navigation League ${nonce}`,
@@ -262,24 +264,24 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     201,
     'Creating the navigation league'
   )
-  const navigationSeason = await answer<{ id: string }>(
-    await leagueApi('POST', '/seasons', {
-      name: seasonName,
+  const navigationDivision = await answer<{ id: string }>(
+    await leagueApi('POST', '/divisions', {
+      name: divisionName,
       startsOn: '2027-03-01',
       endsOn: '2027-05-31',
       timezone: 'UTC',
       parent: { kind: 'league', id: navigationLeague.id },
-      idempotencyKey: `browser-navigation-season-${nonce}`
+      idempotencyKey: `browser-navigation-division-${nonce}`
     }),
     201,
-    'Creating the navigation season'
+    'Creating the navigation division'
   )
   const navigation = await openPage(ctx, 'leagueAdmin', CLOCK)
   const leaguePath = `/api/v1/leagues/${navigationLeague.id}`
   const cdp = await navigation.web.page.createCDPSession()
   try {
     await navigation.go(`/groups/league/${navigationLeague.id}`)
-    await navigation.text(seasonName)
+    await navigation.text(divisionName)
     // Only the league's own read is held, once; everything else goes on.
     let held: { requestId: string; networkId?: string } | undefined
     let holding = true
@@ -307,8 +309,8 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     // The page read again, by its address, while the league's read is held.
     await navigation.reload()
     const paused = await until('the league read to be held', async () => held)
-    await navigation.press(`Open ${seasonName}`)
-    await navigation.present('[aria-label="Season settings"]')
+    await navigation.press(`Open ${divisionName}`)
+    await navigation.present('[aria-label="Division settings"]')
     await cdp
       .send('Fetch.continueRequest', { requestId: paused.requestId })
       .catch(() => {
@@ -321,15 +323,15 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
     // A moment for the late read to take effect, if it would.
     await sleep(1000)
     expect(new URL(navigation.url()).pathname).equals(
-      `/groups/season/${navigationSeason.id}`
+      `/groups/division/${navigationDivision.id}`
     )
-    await navigation.lacks('Create Season')
+    await navigation.lacks('Create Division')
     await ctx.checkpoint(
       'group-navigation-current',
       {
         expect: [
-          { text: containing(seasonName) },
-          { text: 'Create Season', absent: true }
+          { text: containing(divisionName) },
+          { text: 'Create Division', absent: true }
         ]
       },
       navigation.m
@@ -353,8 +355,8 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
       'the Create Team form'
     )
     const params = new URL(navigation.url()).searchParams
-    expect(params.get('parentKind')).equals('season')
-    expect(params.get('parentId')).equals(navigationSeason.id)
+    expect(params.get('parentKind')).equals('division')
+    expect(params.get('parentId')).equals(navigationDivision.id)
   } finally {
     await cdp.send('Fetch.disable').catch(() => undefined)
     await navigation.close()
@@ -397,7 +399,7 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'parent-locality-timezone': parentLocalityTimezone,
-    'many-seasons-exhibition': manySeasonsExhibition,
+    'many-divisions-exhibition': manyDivisionsExhibition,
     'rename-keeps-history': renameKeepsHistory,
     'late-league-read': lateLeagueRead
   }

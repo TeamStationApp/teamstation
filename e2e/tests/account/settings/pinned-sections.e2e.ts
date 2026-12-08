@@ -18,10 +18,10 @@ import {
  * Section pills pinned under the header (`settingsCleanup2.e2e.ts`'s E5,
  * E7 and E8): an event's, the schedule feed's, a team's and a player's pills
  * stay at the top once the page scrolls, at a phone's width and a desktop's;
- * a player's Stats filter keeps the season chosen across a reload.
+ * a player's Stats filter keeps the division chosen across a reload.
  *
  * The pages read the world's rows through the API: the Owls' final with 28
- * players, their practice and meeting, and the Mudcats' season either side
+ * players, their practice and meeting, and the Mudcats' division either side
  * of the day it was seeded, with the slugger's line.
  */
 
@@ -181,7 +181,7 @@ export default defineHarness({
         },
         { timeout: 15000 }
       )
-      // The chosen season survives a reload.
+      // The chosen division survives a reload.
       await web.m.openLink({ link: web.page.url() })
       await web.page.waitForSelector('[aria-label="Filter stats"]')
       expect(await filterText('Filter stats')).includes('Spring')

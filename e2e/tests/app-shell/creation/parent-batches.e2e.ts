@@ -44,18 +44,18 @@ async function leagueOf(ctx: HarnessContext, team: string): Promise<unknown> {
   )[0]?.league_id
 }
 
-async function parentSeasons(
+async function parentDivisions(
   ctx: HarnessContext,
   team: string
 ): Promise<string[]> {
   return (
     await rows(
       ctx,
-      'SELECT season_id FROM season_team_parents WHERE team_id = $1',
+      'SELECT division_id FROM division_team_parents WHERE team_id = $1',
       [team]
     )
   )
-    .map(row => String(row.season_id))
+    .map(row => String(row.division_id))
     .sort()
 }
 
@@ -99,11 +99,11 @@ async function closeAll(pages: CreationPage[]): Promise<void> {
 }
 
 /**
- * E5/E13: a second standalone parent season's conflict is resolved into one
+ * E5/E13: a second standalone parent division's conflict is resolved into one
  * explicit three-action batch that both sides' administrators approve, so
- * the team and its two seasons share one league; then an explicit
+ * the team and its two divisions share one league; then an explicit
  * cross-league detach and attach takes the child administrator's removal
- * consent and the destination league's acceptance, drops the parent seasons
+ * consent and the destination league's acceptance, drops the parent divisions
  * that no longer fit, and keeps the team's competition and its games.
  */
 async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
@@ -112,7 +112,7 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
   const standalone = await apiAs(ctx, accounts.standaloneAdmin)
   const extraName = `Demo Extra Standalone ${nonce}`
   const extra = await answer<{ id: string }>(
-    await standalone('POST', '/seasons', {
+    await standalone('POST', '/divisions', {
       name: extraName,
       startsOn: '2027-03-01',
       endsOn: '2027-05-31',
@@ -120,13 +120,13 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
       idempotencyKey: `review-extra-standalone-${nonce}`
     }),
     201,
-    'Creating the second standalone season'
+    'Creating the second standalone division'
   )
   await linkParents(standalone, [
     {
       operation: 'attach',
       child: { kind: 'team', id: ids.standaloneTeam },
-      parent: { kind: 'season', id: ids.standaloneSeason }
+      parent: { kind: 'division', id: ids.standaloneDivision }
     }
   ])
   const pages: CreationPage[] = []
@@ -139,22 +139,22 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
     const otherLeague = await openPage(ctx, 'hostAdmin', CLOCK)
     pages.push(owner, league, otherLeague)
     await owner.go(
-      `/groups/team/${ids.standaloneTeam}/link?target=season&relationship=parent&direction=parents`
+      `/groups/team/${ids.standaloneTeam}/link?target=division&relationship=parent&direction=parents`
     )
-    // The extra season is the owner's own, so the list of their groups shows
+    // The extra division is the owner's own, so the list of their groups shows
     // it before the search for its name answers; that answer clears the
-    // page's error, so the season is chosen only once it has come.
+    // page's error, so the division is chosen only once it has come.
     const searched = owner.web.page.waitForResponse(
-      response => searchedFor(response.url(), '/seasons', extraName),
+      response => searchedFor(response.url(), '/divisions', extraName),
       { timeout: 20000 }
     )
     await owner.fill('Search by name or city', extraName)
     await (await searched).text()
     await owner.press(`Choose ${extraName}`)
-    await owner.text('Two or more parent seasons must share a league')
-    for (const name of [ids.standaloneSeasonName, extraName]) {
+    await owner.text('Two or more parent divisions must share a league')
+    for (const name of [ids.standaloneDivisionName, extraName]) {
       await owner.press('Add another parent change')
-      await owner.press('Find a season')
+      await owner.press('Find a division')
       await owner.fill('Search additional group', name)
       await owner.press(`Choose change ${name}`)
       await owner.fill('Search additional group', ids.leagueAName)
@@ -183,8 +183,8 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
         expect: [{ text: containing('Accepted') }],
         readBack: async () => {
           expect(await leagueOf(ctx, ids.standaloneTeam)).equals(ids.leagueA)
-          expect(await parentSeasons(ctx, ids.standaloneTeam)).deep.equals(
-            [extra.id, ids.standaloneSeason].sort()
+          expect(await parentDivisions(ctx, ids.standaloneTeam)).deep.equals(
+            [extra.id, ids.standaloneDivision].sort()
           )
         }
       },
@@ -197,7 +197,7 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
     const participation = await answer<{ id: string }>(
       await standalone('POST', '/relationship-requests', {
         kind: 'participation',
-        seasonId: ids.seasonB,
+        divisionId: ids.divisionB,
         teamId: ids.standaloneTeam,
         sender: { kind: 'team', id: ids.standaloneTeam },
         idempotencyKey: `review-preserved-competition-${nonce}`
@@ -222,7 +222,7 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
         game: {
           homeTeamId: ids.standaloneTeam,
           awayTeamId: ids.teamB,
-          seasonId: null,
+          divisionId: null,
           startAt: '2027-07-01T19:00:00Z',
           venue: 'Demo park',
           status: 'scheduled'
@@ -280,12 +280,12 @@ async function standaloneParentConflict(ctx: HarnessContext): Promise<void> {
         expect: [{ text: containing('Accepted') }],
         readBack: async () => {
           expect(await leagueOf(ctx, ids.standaloneTeam)).equals(ids.leagueB)
-          expect(await parentSeasons(ctx, ids.standaloneTeam)).deep.equals([])
+          expect(await parentDivisions(ctx, ids.standaloneTeam)).deep.equals([])
           expect(
             await rows(
               ctx,
-              'SELECT team_id FROM season_teams WHERE season_id = $1 AND team_id = $2 AND active',
-              [ids.seasonB, ids.standaloneTeam]
+              'SELECT team_id FROM division_teams WHERE division_id = $1 AND team_id = $2 AND active',
+              [ids.divisionB, ids.standaloneTeam]
             )
           ).length(1)
           expect(await gamesOf(ctx, ids.standaloneTeam)).deep.equals(priorGames)
@@ -309,11 +309,11 @@ async function withdrawApproval(ctx: HarnessContext): Promise<void> {
   const leagueApi = await apiAs(ctx, accounts.leagueAdmin)
   const pending = await answer<{ id: string }>(
     await leagueApi('POST', '/game-requests', {
-      sender: { kind: 'season', id: ids.seasonA },
+      sender: { kind: 'division', id: ids.divisionA },
       game: {
         homeTeamId: ids.standaloneTeam,
         awayTeamId: ids.teamB,
-        seasonId: ids.seasonA,
+        divisionId: ids.divisionA,
         startAt: '2027-07-02T19:00:00Z',
         venue: 'Demo pending park',
         status: 'scheduled'

@@ -74,7 +74,7 @@ export function otherScheduleRead(row: LoggedRequest): boolean {
     return true
   if (route !== `${API}/events` || row.query == null) return false
   const params = new URLSearchParams(row.query)
-  if (params.has('season')) return false
+  if (params.has('division')) return false
   return params.get('when') !== 'upcoming' || params.get('hasVideo') === '1'
 }
 

@@ -1,4 +1,4 @@
-/** An explicit clock anchor lets integration tests exercise season and cutoff boundaries. */
+/** An explicit clock anchor lets integration tests exercise division and cutoff boundaries. */
 export function now(): number {
   const value = process.env.TS_UMPIRE_NOW
   if (value == null) return Date.now()

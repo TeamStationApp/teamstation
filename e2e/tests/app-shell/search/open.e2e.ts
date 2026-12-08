@@ -13,10 +13,10 @@ import {
   within
 } from '../../../rigs/search/searchRig'
 
-/** Tapping a row opens its league's, season's, team's or player's page. */
+/** Tapping a row opens its league's, division's, team's or player's page. */
 export default searchSpec({
   id: 'app-shell/search/open',
-  title: 'A search result opens its own league, season, team or player page',
+  title: 'A search result opens its own league, division, team or player page',
   covers: [
     'src/app/screens/SearchScreen.tsx',
     'src/app/components/SearchResultRow.tsx',
@@ -33,9 +33,9 @@ export default searchSpec({
           `/groups/league/${world.ids.league}`
         ],
         [
-          'season',
+          'division',
           byLabel(`Open ${named(world, 'Hawks Spring 2026')}`),
-          `/groups/season/${world.ids.season}`
+          `/groups/division/${world.ids.division}`
         ],
         [
           'team',

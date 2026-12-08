@@ -15,7 +15,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
 /**
  * Create Game and Game Settings, end to end: the team suggestions API, then
  * the shared game scene in a phone-sized browser in Los Angeles: created
- * from a team and from a season, its team selector with suggestions,
+ * from a team and from a division, its team selector with suggestions,
  * search, swaps and staged placeholders, Game Settings, withdrawal on a
  * narrow phone, Practice and Other, and the time zone and month pickers.
  * The `game-form` world's owner runs the Hawks (and keeps the Eagles); its
@@ -276,8 +276,8 @@ export default defineHarness({
   manual: false,
   sendsNoMail: true,
   scenarios: {
-    // E1: suggestions tiered season, recent opponents, then region, each
-    // naming its seasons and staff; a search names seasons too; a search
+    // E1: suggestions tiered division, recent opponents, then region, each
+    // naming its divisions and staff; a search names divisions too; a search
     // narrowed to a team's suggestions is refused.
     'suggestions-api': async ctx => {
       const w = await ctx.fixture('game-form')
@@ -301,14 +301,14 @@ export default defineHarness({
       expect(suggested.status).to.equal(200)
       const rows = suggested.body as Array<{
         id: string
-        seasonNames?: string[]
+        divisionNames?: string[]
         staffNames?: string[]
       }>
       const ids = rows.map(row => row.id)
       expect(ids, 'The anchor team is not its own suggestion').to.not.include(
         w.ids.teamA
       )
-      expect(ids, 'Same-season team suggested').to.include(w.ids.sameSeason)
+      expect(ids, 'Same-division team suggested').to.include(w.ids.sameDivision)
       expect(ids, 'Five-month opponent suggested').to.include(
         w.ids.recentOpponent
       )
@@ -317,19 +317,19 @@ export default defineHarness({
       )
       expect(ids, 'Same-region team suggested').to.include(w.ids.sameRegion)
       expect(
-        ids.indexOf(w.ids.sameSeason) < ids.indexOf(w.ids.recentOpponent) &&
+        ids.indexOf(w.ids.sameDivision) < ids.indexOf(w.ids.recentOpponent) &&
           ids.indexOf(w.ids.recentOpponent) < ids.indexOf(w.ids.sameRegion),
-        'Tiers: season, then opponents, then region'
+        'Tiers: division, then opponents, then region'
       ).to.equal(true)
-      const owls = rows.find(row => row.id === w.ids.sameSeason)!
-      expect(owls.seasonNames).to.deep.equal(['Demo Regular'])
+      const owls = rows.find(row => row.id === w.ids.sameDivision)!
+      expect(owls.divisionNames).to.deep.equal(['Demo Regular'])
       expect(owls.staffNames, 'The coach is named').to.include('Ichiro')
       const searched = await get(
         `/teams?view=public&query=${encodeURIComponent(`Owls ${w.ids.tag}`)}`
       )
       expect(searched.status).to.equal(200)
       expect(
-        (searched.body as Array<{ seasonNames?: string[] }>)[0].seasonNames
+        (searched.body as Array<{ divisionNames?: string[] }>)[0].divisionNames
       ).to.deep.equal(['Demo Regular'])
       const refused = await get(
         `/teams?view=public&relatedTeam=${encodeURIComponent(w.ids.teamA)}&query=ea`
@@ -408,18 +408,18 @@ export default defineHarness({
       )
       await see('Suggested')
       await wait(
-        `document.querySelector('[data-testid="team-result-${names.sameSeason}"]')!=null`
+        `document.querySelector('[data-testid="team-result-${names.sameDivision}"]')!=null`
       )
       const order = await evaluate<string[]>(
         `Array.from(document.querySelectorAll('[data-testid^="team-result-"]')).map(node=>node.getAttribute('data-testid').slice(12))`
       )
-      expect(order[0], 'Same-season team first').to.equal(names.sameSeason)
+      expect(order[0], 'Same-division team first').to.equal(names.sameDivision)
       expect(order, 'Hawks is not offered against itself').to.not.include(
         names.teamA
       )
       expect(
         await evaluate<string>(
-          `document.querySelector('[data-testid="team-staff-${names.sameSeason}"]').textContent`
+          `document.querySelector('[data-testid="team-staff-${names.sameDivision}"]').textContent`
         )
       ).to.include('Ichiro')
       const labels = await evaluate<string[]>(
@@ -517,15 +517,15 @@ export default defineHarness({
       await s.done()
     },
 
-    // E11: a season's game, either side choosable and swappable, counting
+    // E11: a division's game, either side choosable and swappable, counting
     // for its standings unless marked exhibition.
-    'season-game': async ctx => {
+    'division-game': async ctx => {
       const s = await scene(ctx)
       const { w, evaluate, wait, shot, button, exists, tap, fill, toTop, see } =
         s
       const names = w.ids
       await s.open(
-        `/groups/season/${encodeURIComponent(names.seasonA)}/create-game`,
+        `/groups/division/${encodeURIComponent(names.divisionA)}/create-game`,
         'Create Game'
       )
       expect(await exists('Choose Home Team')).to.equal(true)
@@ -544,7 +544,7 @@ export default defineHarness({
       await see('Suggested')
       await tap(`Choose ${names.teamAName}`)
       await tap('Choose Away Team')
-      await tap(`Choose ${names.sameSeasonName}`)
+      await tap(`Choose ${names.sameDivisionName}`)
       await tap('Swap home and away')
       await tap(`${names.teamAName}, Away`)
       await fill('Search all teams', `Eagles ${names.tag}`)
@@ -553,14 +553,14 @@ export default defineHarness({
         `document.querySelector('[data-testid="team-selector"]')==null`
       )
       await wait(`${button(`${names.teamBName}, Away`)}!=null`)
-      expect(await exists(`${names.sameSeasonName}, Home`)).to.equal(true)
+      expect(await exists(`${names.sameDivisionName}, Home`)).to.equal(true)
       await toTop()
-      await shot('season-create-game.png')
+      await shot('division-create-game.png')
       await s.done()
     },
 
     // E12–E13: Game Settings with the saved values, a change saved; a
-    // season's game keeps its Exhibition switch; withdrawal labels fit a
+    // division's game keeps its Exhibition switch; withdrawal labels fit a
     // narrow phone, Keep game keeps it, and confirming withdraws.
     'game-settings': async ctx => {
       const s = await scene(ctx)
@@ -578,7 +578,7 @@ export default defineHarness({
         see
       } = s
       const names = w.ids
-      await s.open(`/games/${names.seasonGame}/settings`, 'Game Settings')
+      await s.open(`/games/${names.divisionGame}/settings`, 'Game Settings')
       expect(
         await evaluate<boolean>(
           `document.querySelector('input[aria-label="Exhibition"]').checked`
@@ -587,7 +587,7 @@ export default defineHarness({
       await m.evalBrowserScript({
         script: `document.querySelector('input[aria-label="Exhibition"]').scrollIntoView({block:'center'})`
       })
-      await shot('game-settings-season.png')
+      await shot('game-settings-division.png')
       const settings = `/games/${encodeURIComponent(names.settingsGame)}/settings`
       await s.open(settings, 'Game Settings')
       expect(
@@ -703,11 +703,11 @@ export default defineHarness({
           `${button('Create event')}.getAttribute('aria-disabled')`
         )
       ).to.equal('true')
-      await fill('Title', 'Season party')
+      await fill('Title', 'Division party')
       await tap('Create event')
       await wait(`location.pathname.startsWith('/games/')`)
       await s.web.go(`/teams/${encodeURIComponent(names.teamA)}?tab=schedule`)
-      await see('Season party')
+      await see('Division party')
       // Rows mount near the screen, so they are gathered on the way down it.
       const rowLines = new Map<string, string>()
       for (let step = 0; step < 12; step++) {
@@ -726,7 +726,7 @@ export default defineHarness({
         `Two practices read Practice: ${JSON.stringify(firstLines)}`
       ).to.equal(2)
       expect(firstLines).to.include('Team dinner')
-      expect(firstLines).to.include('Season party')
+      expect(firstLines).to.include('Division party')
       expect(firstLines).to.not.include('Morning drills')
       expect(firstLines.some(line => line.includes(names.teamBName))).to.equal(
         true

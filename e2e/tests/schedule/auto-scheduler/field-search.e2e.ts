@@ -12,7 +12,7 @@ import {
   pageHolds,
   stagePaths,
   type StageWorld
-} from '../../../rigs/schedule/seasonStages'
+} from '../../../rigs/schedule/divisionStages'
 
 /**
  * A Field Manager search lists at least ten places, the person's own venue
@@ -127,7 +127,7 @@ async function webSearch(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('ten-places-own-first', {
     readBack: async () => {
       // The scene on top: the Auto-Scheduler beneath it stays mounted, with
-      // its "Open <season>" links (a86703d7e).
+      // its "Open <division>" links (a86703d7e).
       const rows = await web.page.evaluate(() =>
         [
           ...document.querySelectorAll(
@@ -253,7 +253,7 @@ export default defineHarness({
     'src/server/venues/venues.ts'
   ],
   stack: 'isolated',
-  fixtures: ['auto-scheduler-season'],
+  fixtures: ['auto-scheduler-division'],
   exclusive: false,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },

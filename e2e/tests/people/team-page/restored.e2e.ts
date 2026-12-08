@@ -33,7 +33,7 @@ interface Restored {
   world: FixtureManifest
   ids: Record<string, string>
   hawks: string
-  /** Demo Hawks' row on Home: team, season and record. */
+  /** Demo Hawks' row on Home: team, division and record. */
   homeRow: string
   web: WebPage
   api: (
@@ -55,7 +55,7 @@ async function restored(ctx: HarnessContext, size = WIDE): Promise<Restored> {
     world,
     ids,
     hawks: ids.teamAName,
-    homeRow: `${ids.teamAName}, ${ids.seasonAName} · 2–1–1`,
+    homeRow: `${ids.teamAName}, ${ids.divisionAName} · 2–1–1`,
     web,
     api: async (account, method, path, body) => {
       let token = tokens.get(account.email)
@@ -282,7 +282,7 @@ async function addresses(ctx: HarnessContext): Promise<void> {
     await web.visit(path)
     await shell(web, hawks)
   }
-  await web.visit(`/groups/season/${ids.seasonA}?tab=teams`)
+  await web.visit(`/groups/division/${ids.divisionA}?tab=teams`)
   await web.m.scrollUntilVisible({
     element: { css: `[aria-label="${open}"]` },
     centerElement: true,
@@ -290,7 +290,7 @@ async function addresses(ctx: HarnessContext): Promise<void> {
   })
   await tap(web, open)
   await shell(web, hawks)
-  await web.visit(`/groups/season/${ids.seasonA}`)
+  await web.visit(`/groups/division/${ids.divisionA}`)
   await tap(web, open)
   await shell(web, hawks)
   await web.visit(`/groups/league/${ids.leagueA}`)
@@ -298,7 +298,7 @@ async function addresses(ctx: HarnessContext): Promise<void> {
   await tap(web, open)
   await shell(web, hawks)
   await web.visit('/discover')
-  await fill(web, 'Search leagues, seasons, teams and people', hawks)
+  await fill(web, 'Search leagues, divisions, teams and people', hawks)
   // Search adds the place to a row's label only when another row shares its
   // name (`openLabel`): the legacy's plain "Demo Hawks" did, this world's
   // nonce-named team does not, unless a second seed on the stack matches.
@@ -316,9 +316,9 @@ async function standingsKey(ctx: HarnessContext): Promise<void> {
   const { web, ids } = r
   const { page } = web
   const foxes = `[aria-label="Open ${ids.foxesName}"]`
-  await web.visit(`/groups/season/${ids.seasonA}`)
+  await web.visit(`/groups/division/${ids.divisionA}`)
   await contains(page, 'PH means placeholder team.')
-  await ctx.checkpoint('season-tabs-after', {
+  await ctx.checkpoint('division-tabs-after', {
     expect: [{ text: 'PH means placeholder team.' }]
   })
   await ctx.checkpoint('standings-ph-after', {
@@ -514,8 +514,8 @@ export default defineHarness({
     'src/app/screens/TeamScreen.tsx',
     'src/app/screens/PublicTeamContent.tsx',
     'src/app/screens/HomeScreen.tsx',
-    'src/app/screens/SeasonScreen.tsx',
-    'src/app/screens/SeasonStandings.tsx',
+    'src/app/screens/DivisionScreen.tsx',
+    'src/app/screens/DivisionStandings.tsx',
     'src/app/screens/LeaguePage.tsx',
     'src/app/screens/ManagementCard.tsx',
     'src/server/groups/publicSummary.ts',

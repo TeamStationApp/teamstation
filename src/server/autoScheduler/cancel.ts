@@ -13,8 +13,8 @@ export interface TeamTally {
   scheduled: number
   awaiting: number
   removed: number
-  /** The seasons the team's changed games are in. */
-  seasonIds: Set<string>
+  /** The divisions the team's changed games are in. */
+  divisionIds: Set<string>
 }
 
 export type Tallies = Map<string, TeamTally>
@@ -22,14 +22,14 @@ export type Tallies = Map<string, TeamTally>
 export function tally(
   tallies: Tallies,
   teamId: string,
-  seasonId: string | null
+  divisionId: string | null
 ): TeamTally {
   let found = tallies.get(teamId)
   if (found == null) {
-    found = { scheduled: 0, awaiting: 0, removed: 0, seasonIds: new Set() }
+    found = { scheduled: 0, awaiting: 0, removed: 0, divisionIds: new Set() }
     tallies.set(teamId, found)
   }
-  if (seasonId != null) found.seasonIds.add(seasonId)
+  if (divisionId != null) found.divisionIds.add(divisionId)
   return found
 }
 
@@ -57,7 +57,13 @@ export async function cancelAsRescheduled(
     })
     .where('id', 'in', gameIds)
     .where('status', '=', 'scheduled')
-    .returning(['id', 'field_id', 'home_team_id', 'away_team_id', 'season_id'])
+    .returning([
+      'id',
+      'field_id',
+      'home_team_id',
+      'away_team_id',
+      'division_id'
+    ])
     .execute()
   if (cancelled.length === 0) return []
   const ids = cancelled.map(game => game.id)
@@ -73,15 +79,15 @@ export async function cancelAsRescheduled(
     .where('status', '=', 'pending')
     .execute()
   for (const game of cancelled) {
-    tally(tallies, game.home_team_id, game.season_id).removed++
-    tally(tallies, game.away_team_id, game.season_id).removed++
-    // Cancelled, it leaves its teams' records and its season's schedule:
+    tally(tallies, game.home_team_id, game.division_id).removed++
+    tally(tallies, game.away_team_id, game.division_id).removed++
+    // Cancelled, it leaves its teams' records and its division's schedule:
     // `noteGameFigures`, of the row as the update left it.
     noteScopeChange(trx, { gameId: game.id })
     noteScopeChange(trx, { teamId: game.home_team_id })
     noteScopeChange(trx, { teamId: game.away_team_id })
-    if (game.season_id != null)
-      noteScopeChange(trx, { seasonId: game.season_id })
+    if (game.division_id != null)
+      noteScopeChange(trx, { divisionId: game.division_id })
   }
   await notifyGameChanges(
     trx,
@@ -103,8 +109,8 @@ function plural(count: number, one: string, many = `${one}s`): string {
 /**
  * Tells each team's staff, once, what a publication or a rejection did to
  * its games: how many were scheduled, how many wait for another team's
- * approval, and how many earlier games were removed. It opens the season's
- * schedule, or the team's when several seasons changed; the league's own
+ * approval, and how many earlier games were removed. It opens the division's
+ * schedule, or the team's when several divisions changed; the league's own
  * pages are its admins'.
  */
 export async function noticeTeams(
@@ -122,19 +128,19 @@ export async function noticeTeams(
         .execute()
     ).map(team => [team.id, team.name])
   )
-  const seasonIds = [
-    ...new Set([...tallies.values()].flatMap(counts => [...counts.seasonIds]))
+  const divisionIds = [
+    ...new Set([...tallies.values()].flatMap(counts => [...counts.divisionIds]))
   ]
-  const seasons = new Map(
-    seasonIds.length === 0
+  const divisions = new Map(
+    divisionIds.length === 0
       ? []
       : (
           await trx
-            .selectFrom('seasons')
+            .selectFrom('divisions')
             .select(['id', 'name'])
-            .where('id', 'in', seasonIds)
+            .where('id', 'in', divisionIds)
             .execute()
-        ).map(season => [season.id, season.name])
+        ).map(division => [division.id, division.name])
   )
   const notices: Notice[] = []
   for (const [teamId, counts] of tallies) {
@@ -152,7 +158,7 @@ export async function noticeTeams(
     if (parts.length === 0) continue
     const team = names.get(teamId) ?? 'your team'
     const only =
-      counts.seasonIds.size === 1 ? [...counts.seasonIds][0] : undefined
+      counts.divisionIds.size === 1 ? [...counts.divisionIds][0] : undefined
     notices.push({
       type: 'schedulePublished',
       actorId: context.actorId,
@@ -162,9 +168,9 @@ export async function noticeTeams(
       title:
         only == null
           ? `Schedules updated for ${team}`
-          : `${seasons.get(only) ?? 'Season'} schedule updated for ${team}`,
+          : `${divisions.get(only) ?? 'Division'} schedule updated for ${team}`,
       description: `${parts.join(', ')}.`,
-      metadata: { teamId, ...(only == null ? {} : { seasonId: only }) }
+      metadata: { teamId, ...(only == null ? {} : { divisionId: only }) }
     })
   }
   await recordNotices(trx, notices)

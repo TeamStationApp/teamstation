@@ -352,32 +352,32 @@ export default defineHarness({
         await pill('Stats', 'right')
         await pill('Videos', 'left')
 
-        // W6: a season's last pill and back to its first, and the
+        // W6: a division's last pill and back to its first, and the
         // schedule's Past.
         await session.m.openLink({
-          link: `${originOf(ctx)}/seasons/${ids.seasonA}`
+          link: `${originOf(ctx)}/divisions/${ids.divisionA}`
         })
-        await settle(page, ids.seasonAName)
+        await settle(page, ids.divisionAName)
         const strip = await page.$$eval(
-          '[aria-label="Season sections"] [role="tab"]',
+          '[aria-label="Division sections"] [role="tab"]',
           nodes =>
             nodes.map(node => {
               const label = node.getAttribute('aria-label')
               return label === null ? '' : label
             })
         )
-        note(ctx, LOG, `W6 season pills ${strip.join(', ')}`)
+        note(ctx, LOG, `W6 division pills ${strip.join(', ')}`)
         for (const name of [strip.at(-1), strip[0]])
           if (name != null)
             await measure(
               ctx,
               page,
-              `W6 season ${name}`,
+              `W6 division ${name}`,
               PAGES,
               async () => {
                 await tapCss(
                   session,
-                  `[aria-label="Season sections"] [aria-label="${name}"]`
+                  `[aria-label="Division sections"] [aria-label="${name}"]`
                 )
               },
               { log: LOG }

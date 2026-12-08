@@ -23,7 +23,7 @@ export default defineHarness({
     'src/app/screens/BoxScore.tsx',
     'src/app/screens/CoachGameScreen.tsx',
     'src/app/screens/TeamScreen.tsx',
-    'src/app/screens/SeasonPresentation.tsx',
+    'src/app/screens/DivisionPresentation.tsx',
     'src/app/screens/PlayerStatsTable.tsx',
     'src/app/screens/PlayerScreen.tsx',
     'src/server/routes/stats.ts'

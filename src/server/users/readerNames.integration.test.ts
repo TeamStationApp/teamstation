@@ -209,26 +209,26 @@ describe('reader names', function () {
       login_enabled: true
     })
     await db
-      .insertInto('season_team_parents')
-      .values({ season_id: 'sea_demo', team_id: 'tem_home' })
+      .insertInto('division_team_parents')
+      .values({ division_id: 'sea_demo', team_id: 'tem_home' })
       .execute()
     await db
-      .insertInto('season_teams')
-      .values({ season_id: 'sea_demo', team_id: 'tem_home' })
+      .insertInto('division_teams')
+      .values({ division_id: 'sea_demo', team_id: 'tem_home' })
       .execute()
     await db
       .insertInto('scope_roles')
       .values({
         id: makeId('scopeRole'),
         user_id: idOf('Joe Girardi'),
-        scope_type: 'season',
+        scope_type: 'division',
         scope_id: 'sea_demo',
         role: 'coach',
         granted_at: new Date()
       })
       .execute()
-    // Mookie's guardian is on the Hawks' list, which the season's coach
-    // manages; the stranger is on no list of the season.
+    // Mookie's guardian is on the Hawks' list, which the division's coach
+    // manages; the stranger is on no list of the division.
     const asked = [idOf('Ken Griffey'), idOf('Aaron Judge')]
     expect([
       ...(await fullNamesFor(db, reader('Joe Girardi'), asked))

@@ -45,7 +45,7 @@ export function secondAddressLabel(nonce: string): string {
  * then in turn Lou Gehrig's, Mike Trout's, Ichiro Suzuki's and José
  * Alvarez's, from an iPhone, an Android phone, a Mac and the iPad app.
  *
- * Ids: the tree's (`leagueA`, `seasonA`, `teamA`, …).
+ * Ids: the tree's (`leagueA`, `divisionA`, `teamA`, …).
  */
 export async function runUserManagement(
   context: WorldContext
@@ -105,11 +105,11 @@ export async function runUserManagement(
     })
     .execute()
   await db
-    .insertInto('season_members')
+    .insertInto('division_members')
     .values({
-      id: makeId('seasonMember'),
+      id: makeId('divisionMember'),
       user_id: raines,
-      season_id: ids.seasonA,
+      division_id: ids.divisionA,
       joined_at: now
     })
     .execute()

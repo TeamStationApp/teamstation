@@ -115,7 +115,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
   const newGame = async (
     startAt: string,
     changes: {
-      seasonId?: string | null
+      divisionId?: string | null
       status?: 'scheduled' | 'final' | 'cancelled'
     } = {}
   ): Promise<string> => {
@@ -126,8 +126,8 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
         id,
         home_team_id: f.teamA,
         away_team_id: f.standaloneTeam,
-        season_id:
-          changes.seasonId === undefined ? f.seasonA : changes.seasonId,
+        division_id:
+          changes.divisionId === undefined ? f.divisionA : changes.divisionId,
         start_at: new Date(startAt),
         status: changes.status ?? 'scheduled',
         timezone: 'America/Los_Angeles'
@@ -149,7 +149,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     heard = []
   }
   const setRules = async (
-    table: 'seasons' | 'teams',
+    table: 'divisions' | 'teams',
     id: string,
     value: PlayingTimeRules | null
   ): Promise<void> => {
@@ -183,7 +183,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
   })
   beforeEach(async function () {
     await f.h.db.deleteFrom('game_plans').execute()
-    for (const table of ['seasons', 'teams'] as const)
+    for (const table of ['divisions', 'teams'] as const)
       await f.h.db
         .updateTable(table)
         .set({ playing_time_rules: null })
@@ -233,18 +233,18 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
   it('answers the plan to the team’s coaches and assistants alone: no scorekeeper or admin of any level, until an admin is given the coach or the assistant flag', async function () {
     const plan = planOf([[SORIANO, 'SS']])
     await saved(game, plan)
-    // The team's coach, a coach given the flag on its season, and the team's
+    // The team's coach, a coach given the flag on its division, and the team's
     // assistant.
     for (const id of [
       f.people.teamCoach,
-      f.people.seasonCoach,
+      f.people.divisionCoach,
       f.people.assistant
     ]) {
       const read = await plans(game, id)
       expect(read.home?.plan, String(id)).deep.equals(plan)
       expect(read.away, String(id)).equals(null)
     }
-    for (const id of [f.people.seasonCoach, f.people.assistant])
+    for (const id of [f.people.divisionCoach, f.people.assistant])
       expect((await put(game, f.teamA, plan, id)).status, String(id)).equals(
         200
       )
@@ -268,7 +268,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
         String(id)
       ).equals(403)
     }
-    // The league, season and team admin, given the coach or the assistant
+    // The league, division and team admin, given the coach or the assistant
     // flag on the team, reads and saves it.
     for (const flag of ['coach', 'assistant'] as const) {
       const role = makeId('scopeRole')
@@ -397,7 +397,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     ).equals(404)
   })
 
-  it('answers no season history, whatever the team planned earlier in the season', async function () {
+  it('answers no division history, whatever the team planned earlier in the division', async function () {
     const earlier = await newGame('2027-04-01T17:00:00Z')
     await saved(
       earlier,
@@ -422,7 +422,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     // 08:00 on the 10th in Los Angeles, before the game's 10:00.
     const morning = await newGame('2027-04-10T15:00:00Z')
     // 19:00 on the 10th in Los Angeles, though the 11th in UTC.
-    const evening = await newGame('2027-04-11T02:00:00Z', { seasonId: null })
+    const evening = await newGame('2027-04-11T02:00:00Z', { divisionId: null })
     // 01:00 on the 11th, and 23:00 on the 9th, in Los Angeles.
     const nextDay = await newGame('2027-04-11T08:00:00Z')
     const dayBefore = await newGame('2027-04-10T06:00:00Z')
@@ -516,37 +516,37 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     })
   })
 
-  it('judges by the team’s rules, then the game’s season’s, then the latest managing season’s, then none', async function () {
+  it('judges by the team’s rules, then the game’s division’s, then the latest managing division’s, then none', async function () {
     const spring = rules({ defensivePlayingTime: true })
     const fall = rules({ continuousBatting: true })
     const own = rules({ enforceSittingLimits: true })
     // Demo Playoffs manages the Hawks too, and starts last.
     await f.h.db
-      .insertInto('season_team_parents')
-      .values({ season_id: f.playoffs, team_id: f.teamA })
+      .insertInto('division_team_parents')
+      .values({ division_id: f.playoffs, team_id: f.teamA })
       .onConflict(oc => oc.doNothing())
       .execute()
     await f.h.db
-      .updateTable('seasons')
+      .updateTable('divisions')
       .set({ starts_on: '2027-08-01', ends_on: '2027-10-31' })
       .where('id', '=', f.playoffs)
       .execute()
     const fallGame = await newGame('2027-09-04T17:00:00Z', {
-      seasonId: f.playoffs
+      divisionId: f.playoffs
     })
     const rulesOf = async (gameId: string): Promise<unknown> =>
       (await plans(gameId)).home?.rules
     expect(await rulesOf(game)).equals(null)
-    await setRules('seasons', f.playoffs, fall)
-    // The spring season has none, so its game follows the managing season.
+    await setRules('divisions', f.playoffs, fall)
+    // The spring division has none, so its game follows the managing division.
     expect(await rulesOf(game)).deep.equals(fall)
-    await setRules('seasons', f.seasonA, spring)
+    await setRules('divisions', f.divisionA, spring)
     expect(await rulesOf(game)).deep.equals(spring)
     expect(await rulesOf(fallGame)).deep.equals(fall)
     await setRules('teams', f.teamA, own)
     expect(await rulesOf(game)).deep.equals(own)
     expect(await rulesOf(fallGame)).deep.equals(own)
-    // The visitors have none of their own, so the game's season's hold, as
+    // The visitors have none of their own, so the game's division's hold, as
     // a coach of theirs reads them.
     const visitorsCoach = makeId('scopeRole')
     await f.h.db
@@ -637,7 +637,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
   const reasonOf = (body: Record<string, unknown>): unknown =>
     (body.details as { reason?: unknown } | undefined)?.reason
 
-  it('names as a plan’s coaches only those given the coach or the assistant flag on the team, its season or its league', async function () {
+  it('names as a plan’s coaches only those given the coach or the assistant flag on the team, its division or its league', async function () {
     const g = await f.h.db
       .selectFrom('games')
       .select(['home_team_id', 'away_team_id'])
@@ -646,7 +646,7 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
     const teams = async (id: number): Promise<string[]> =>
       await planTeams(f.h.db, userIdOfGumbo(id), g)
     expect(await teams(f.people.teamCoach)).deep.equals([f.teamA])
-    expect(await teams(f.people.seasonCoach)).deep.equals([f.teamA])
+    expect(await teams(f.people.divisionCoach)).deep.equals([f.teamA])
     expect(await teams(f.people.assistant)).deep.equals([f.teamA])
     for (const id of [
       f.people.admin,

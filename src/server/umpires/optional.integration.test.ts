@@ -19,7 +19,7 @@ describe('optional field umpire positions', function () {
       'PUT',
       `/leagues/${f.leagueA}/umpire-requirements`,
       {
-        seasonIds: [f.seasonA],
+        divisionIds: [f.divisionA],
         levelId: 'ulv_majors',
         types: [
           { typeId: 'uty_plate', required: plate ? 1 : 0, optional: 0 },
@@ -90,15 +90,15 @@ describe('optional field umpire positions', function () {
         101
       )
     ).json()
-    expect(rows.seasons.find((s: any) => s.id === f.seasonA).requirement)
+    expect(rows.divisions.find((s: any) => s.id === f.divisionA).requirement)
       .property('types')
       .deep.equals([
         { typeId: 'uty_plate', required: 1, optional: 0 },
         { typeId: 'uty_field', required: 2, optional: 0 }
       ])
     await f.h.db
-      .deleteFrom('season_umpire_requirements')
-      .where('season_id', '=', f.seasonA)
+      .deleteFrom('division_umpire_requirements')
+      .where('division_id', '=', f.divisionA)
       .execute()
     expect((await set(1)).status).equals(200)
     expect(

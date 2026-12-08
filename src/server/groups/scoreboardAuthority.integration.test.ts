@@ -59,7 +59,7 @@ describe('live scoreboard credentials and current game authority', function () {
         id: 'gam_demo_scoreboard_authority',
         home_team_id: f.teamA,
         away_team_id: f.teamB,
-        season_id: f.seasonB,
+        division_id: f.divisionB,
         start_at: new Date(),
         status: 'scheduled'
       })
@@ -197,17 +197,17 @@ describe('live scoreboard credentials and current game authority', function () {
       it(`rechecks ${kind} authority after a ${change} change before any public scoreboard write`, async () => {
         if (change === 'parent') {
           await f.h.db
-            .insertInto('season_members')
+            .insertInto('division_members')
             .values({
               id: 'membership_demo_board_parent',
               user_id: userIdOfGumbo(106),
-              season_id: f.seasonA
+              division_id: f.divisionA
             })
             .execute()
           await setScopeRoles(
             f.h.db,
-            'season',
-            f.seasonA,
+            'division',
+            f.divisionA,
             userIdOfGumbo(106),
             { admin: true, flags: [] },
             userIdOfGumbo(101)
@@ -238,7 +238,7 @@ describe('live scoreboard credentials and current game authority', function () {
               {
                 operation: 'detach',
                 child: { kind: 'team', id: f.teamA },
-                parent: { kind: 'season', id: f.seasonA }
+                parent: { kind: 'division', id: f.divisionA }
               }
             ])
           )

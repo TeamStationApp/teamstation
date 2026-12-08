@@ -1,4 +1,5 @@
 import type { WebSession } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
 import { EMBLEMS } from '../tessWeb'
 
 /**
@@ -14,7 +15,7 @@ export type Web = Pick<WebSession, 'm' | 'page'>
 const POLL = { polling: 100, timeout: 20000 }
 
 /**
- * A golden of an umpire screen. The app tints every team, season and league
+ * A golden of an umpire screen. The app tints every team, division and league
  * tile and every person's face by its id (`teamTile.ts`), and the fixture's
  * ids are new each run, so each drawn one is masked, as the Tess goldens
  * mask them (`EMBLEMS`). A screen with none drawn masks nothing.
@@ -27,7 +28,7 @@ export function umpireGolden(...mask: Array<Record<string, unknown>>): {
 
 /** `value` as a literal in a script maestro-d runs on the page. */
 export function literal(value: unknown): string {
-  return JSON.stringify(value)
+  return scriptLiteral(value)
 }
 
 /** Runs `body` on the page through maestro-d; its `return` comes back as text. */

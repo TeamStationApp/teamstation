@@ -77,21 +77,21 @@ export function apiCost(method: string, path: string): ApiCost {
     (method === 'PUT' && p === '/node/sponsor-sample') ||
     (method !== 'GET' &&
       method !== 'HEAD' &&
-      /^\/(node\/ownership-preflight|leagues\/[^/]+\/(umpire-settings|umpire-requirements|umpire-season-priority|umpires))$/.test(
+      /^\/(node\/ownership-preflight|leagues\/[^/]+\/(umpire-settings|umpire-requirements|umpire-division-priority|umpires))$/.test(
         p
       ))
   )
     return 'expensive'
 
   if (
-    /^\/(teams|leagues|seasons|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
+    /^\/(teams|leagues|divisions|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
       p
     ) ||
-    /^\/(teams|leagues|seasons|games|players)\/[^/]+$/.test(p) ||
+    /^\/(teams|leagues|divisions|games|players)\/[^/]+$/.test(p) ||
     /^\/me\/(home|offline-scoring|groups|roles|affiliations|notifications(\/summary)?)$/.test(
       p
     ) ||
-    /^\/(teams|seasons|leagues|players|games|videos)\/[^/]+\/(stats|standings|highlights|plays|teams|people|games|roster|schedule|schedule-setup|umpire-schedule|umpire-leaderboard|games-to-reschedule|umpire-candidates|umpires|roster-players|default-lineup|box-score|events|halves|lineups|plans|line-score|scoreboard-timeline|narrations)(\/|$)/.test(
+    /^\/(teams|divisions|leagues|players|games|videos)\/[^/]+\/(stats|standings|highlights|plays|teams|people|games|roster|schedule|schedule-setup|umpire-schedule|umpire-leaderboard|games-to-reschedule|umpire-candidates|umpires|roster-players|default-lineup|box-score|events|halves|lineups|plans|line-score|scoreboard-timeline|narrations)(\/|$)/.test(
       p
     ) ||
     /^\/events\/[^/]+\/info$/.test(p) ||

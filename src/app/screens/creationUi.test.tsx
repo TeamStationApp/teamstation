@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Pressable, Text } from 'react-native'
 
 import {
-  asSeasonSummary,
+  asDivisionSummary,
   asTeamSummary,
   TeamStationClient
 } from '../../common/api'
@@ -85,7 +85,7 @@ it('offers a name first for every group and updates chosen initials after return
   api.pictures = async () => {
     throw new Error('Group flow must not request icons')
   }
-  for (const kind of ['league', 'season', 'team'] as const) {
+  for (const kind of ['league', 'division', 'team'] as const) {
     await mount(
       <CreateGroupScreen
         client={api}
@@ -98,7 +98,7 @@ it('offers a name first for every group and updates chosen initials after return
     expect(button('Continue').getAttribute('aria-disabled')).equals('true')
     await fill(label, 'Demo First')
     await press('Continue')
-    if (kind === 'season') {
+    if (kind === 'division') {
       await press('Custom time frame')
       await press('Cancel')
       continue
@@ -265,10 +265,10 @@ it('places navigation before the picture, whose menu keeps its dot, and preserve
 for (const kinds of [
   [],
   ['league'],
-  ['season'],
+  ['division'],
   ['team'],
-  ['league', 'season'],
-  ['league', 'season', 'team']
+  ['league', 'division'],
+  ['league', 'division', 'team']
 ] as GroupKind[][]) {
   it(`shows contextual home creation controls for ${kinds.length === 0 ? 'empty account' : kinds.join(',')}`, async () => {
     const api = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -288,12 +288,12 @@ for (const kinds of [
             }
           ]
         : [],
-      seasons: kinds.includes('season')
+      divisions: kinds.includes('division')
         ? [
             {
-              ...asSeasonSummary({
-                id: 'season_demo',
-                name: 'Demo Season',
+              ...asDivisionSummary({
+                id: 'division_demo',
+                name: 'Demo Division',
                 leagueId: null,
                 year: 2026,
                 term: null,
@@ -332,23 +332,23 @@ for (const kinds of [
         onCreateGroup={kind => opened.push(kind)}
         onOpenGroup={() => {}}
         onOpenTeam={() => {}}
-        onOpenSeason={() => {}}
+        onOpenDivision={() => {}}
         onOpenGame={() => {}}
       />
     )
-    for (const kind of ['league', 'season', 'team'] as const) {
+    for (const kind of ['league', 'division', 'team'] as const) {
       const title = kind[0].toUpperCase() + kind.slice(1)
       // A section on Home carries its own `Create League` pill; a kind with
       // no section yet is created from its large card.
       const label = `Create ${title}`
       await press(label)
     }
-    expect(opened).deep.equals(['league', 'season', 'team'])
+    expect(opened).deep.equals(['league', 'division', 'team'])
     const content = document.body.textContent!
-    if (kinds.includes('season') && !kinds.includes('team'))
+    if (kinds.includes('division') && !kinds.includes('team'))
       expect(content.indexOf('Create Team')).greaterThan(
         content.indexOf(
-          kinds.includes('season') ? 'Demo Season' : 'Demo League'
+          kinds.includes('division') ? 'Demo Division' : 'Demo League'
         )
       )
     expect(content).not.includes('Current & past')
@@ -356,10 +356,10 @@ for (const kinds of [
     // is; a kind there is has none.
     const words = {
       league: 'Create an organization',
-      season: 'Create a season or tournament',
+      division: 'Create a division or tournament',
       team: 'A team is a collection'
     }
-    for (const kind of ['league', 'season', 'team'] as const)
+    for (const kind of ['league', 'division', 'team'] as const)
       expect(content.includes(words[kind]), kind).equals(!kinds.includes(kind))
   })
 }
@@ -377,7 +377,7 @@ it('does not show empty-account creation cards while loading or on a failed load
       client={api}
       onCreateGroup={() => {}}
       onOpenTeam={() => {}}
-      onOpenSeason={() => {}}
+      onOpenDivision={() => {}}
       onOpenGame={() => {}}
     />
   )

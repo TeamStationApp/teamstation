@@ -44,7 +44,7 @@ async function teamRoles(
  * The roster in six sections, as the team's admin reads it: every row
  * opens (a player's page, anybody else's profile), each name in full, and
  * Spectators holds the team's own members with no role, then a member of
- * its league and one of its season, each pilled with the level; Followers
+ * its league and one of its division, each pilled with the level; Followers
  * holds the two who follow the team. The team card's place and gear share
  * its right-hand column without touching, on this phone and a narrow one.
  */
@@ -99,21 +99,21 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
   const row = (name: string): string => found(name).text
   // The admin manages the team's people, so reads everybody on its list in
   // full: the players, and the adults the list names beside them.
-  expect(row('Mike Trout')).includes('Season coach')
+  expect(row('Mike Trout')).includes('Division coach')
   expect(row('Babe Ruth')).includes('League admin')
   expect(row('Owen Miller')).includes('Assistant')
   expect(row('Nick Punto')).includes('Scorekeeper')
   expect(row('Ichiro')).includes('Coach')
-  expect(row('Ichiro')).not.includes('Season')
+  expect(row('Ichiro')).not.includes('Division')
   expect(row('Alfonso Soriano')).includes('SS · 2B')
   expect(row('Alfonso Soriano')).includes('#7')
   expect(row('Tim Raines')).not.includes('#')
   expect(row('Gil Hodges')).not.includes('#')
-  expect(row('Sandy Leon')).includes('Season spectator')
+  expect(row('Sandy Leon')).includes('Division spectator')
   expect(row('Leo Gomez')).includes('League spectator')
   // The team's own spectator and the followers carry no pill.
   for (const name of ['Gil Hodges', 'Grant Hartwig', 'Felipe Alou'])
-    expect(row(name), name).not.match(/Season|League/)
+    expect(row(name), name).not.match(/Division|League/)
   // For the team's admin every row opens, with a chevron: a player's page,
   // and staff, family, spectators and followers their profile.
   for (const name of [
@@ -137,14 +137,14 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
     expect(found(name).button, name).equals(true)
     expect(row(name), name).includes('chevron_right')
   }
-  // In its section's order: the team's own staff, then the season's coach.
+  // In its section's order: the team's own staff, then the division's coach.
   expect(page.indexOf('Owen Miller')).lessThan(page.indexOf('Mike Trout'))
   expect(page.indexOf('Mike Trout')).lessThan(page.indexOf('PLAYERS'))
   // His own row, after the line under the player he guards names him.
   expect(page.lastIndexOf('Tim Raines')).greaterThan(
     page.indexOf('FAMILY MEMBERS')
   )
-  // The team's own spectators, then the league's and the season's by name,
+  // The team's own spectators, then the league's and the division's by name,
   // then the followers by name.
   expect(page.indexOf('Gil Hodges')).greaterThan(page.indexOf('SPECTATORS'))
   expect(page.indexOf('Gil Hodges')).lessThan(page.indexOf('Leo Gomez'))
@@ -188,7 +188,7 @@ async function rosterSections(ctx: HarnessContext): Promise<void> {
  * roster and adds Scorekeeper at once; adds Grant Hartwig, who only follows
  * the Hawks, as their Coach and takes it away again. Ichiro opens Tim
  * Raines, with Alfonso under "Parent/Guardian of", and has no Admin
- * switch; the admin opens Tim from Demo Regular, where the season's roles
+ * switch; the admin opens Tim from Demo Regular, where the division's roles
  * change and the league's are for reading. A player who can sign in has
  * Team roles at the bottom of Settings, where one who cannot has none; and
  * the admin takes the first off the team from below them, back to a roster
@@ -289,7 +289,7 @@ async function profileRoles(ctx: HarnessContext): Promise<void> {
   const coachView = await heldRows(coach, 'team')
   expect(coachView.admin).equals('—')
   expect(coachView.coach).equals('Off')
-  for (const level of ['season', 'league'])
+  for (const level of ['division', 'league'])
     expect(
       Object.values(await heldRows(coach, level)).some(
         value => value === 'On' || value === 'Off'
@@ -314,25 +314,25 @@ async function profileRoles(ctx: HarnessContext): Promise<void> {
   )
   expect(where(coach).searchParams.get('onTeam')).equals(ids.teamA)
 
-  // The same person from the season: its roles change, the league's don't.
+  // The same person from the division: its roles change, the league's don't.
   await visit(
     ctx,
     admin,
-    `/seasons/${ids.seasonA}/people/${accounts.guardian.userId}`
+    `/divisions/${ids.divisionA}/people/${accounts.guardian.userId}`
   )
-  await shown(admin, `Season · ${ids.seasonAName}`)
+  await shown(admin, `Division · ${ids.divisionAName}`)
   await shown(admin, 'Alfonso Soriano')
-  const season = await bodyText(admin)
-  expect(season).includes('SEASON ROLES')
-  expect(season).includes('LEAGUE ROLES')
-  expect(season).not.includes('TEAM ROLES')
-  expect((await heldRows(admin, 'season')).admin).equals('Off')
+  const division = await bodyText(admin)
+  expect(division).includes('DIVISION ROLES')
+  expect(division).includes('LEAGUE ROLES')
+  expect(division).not.includes('TEAM ROLES')
+  expect((await heldRows(admin, 'division')).admin).equals('Off')
   expect((await heldRows(admin, 'league')).admin).equals('—')
   await ctx.checkpoint(
-    'person-profile-season',
+    'person-profile-division',
     {
       expect: [
-        { text: literal('SEASON ROLES') },
+        { text: literal('DIVISION ROLES') },
         { text: literal('TEAM ROLES'), absent: true }
       ]
     },
