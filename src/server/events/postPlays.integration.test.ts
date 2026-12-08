@@ -45,6 +45,7 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { game as fixture, TEAMS } from '../../test/scoringGames'
 import type { Actor } from '../auth/sessions'
 import { type Database, makeDatabase } from '../db/database'
+import { refoldGame } from '../dev/refoldScoredGames'
 import { resolvedRulesForGame } from '../gameRules/loadGameRules'
 import { releaseGameRules } from '../gameRules/lock'
 import { jsonBody } from '../jsonBody'
@@ -804,6 +805,89 @@ describe('the rules a game locks at its first pitch', function () {
     expect(record?.setupBefore.sides.home.defense.SF).equals(
       setup.sides.home.defense.SF
     )
+  })
+
+  it('folds the stored plays again under the rules a reapply locks, and refuses rules they no longer play under', async function () {
+    // Two games of the league's, locked at their first pitch under its
+    // iPride C, with a tenth fielder at SF on each side.
+    await setLeague(OTHER_LEAGUE, 'ipride.C')
+    try {
+      const [refolded, unplayable] = ['gam_rules_refold', 'gam_rules_sf']
+      for (const id of [refolded, unplayable]) await newGame(id, DIVISION_P)
+      const opened = await resolvedRulesForGame(db, refolded)
+      expect(opened.rules.fielders).equals(10)
+      const setup = tenASide(opened)
+      // The first is walked and taken a ball from; SF fields nothing.
+      const walking = await open(refolded, { rules: opened, setup })
+      await accepted(walking, session => [
+        ...firstPitch(session),
+        ...walked,
+        ball
+      ])
+      walking.close()
+      // In the second SF catches a fly ball.
+      const catching = await open(unplayable, { rules: opened, setup })
+      await accepted(catching, session => [
+        ...firstPitch(session),
+        {
+          type: 'ballInPlay',
+          contact: 'swing',
+          launchAngle: 38,
+          location: { x: 4, z: -92 },
+          fielder: setup.sides.home.defense.SF!
+        },
+        { type: 'result', eventType: 'field_out', outBy: 'catch' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      ])
+      catching.close()
+      // The league moves to Baseball, which fields nine.
+      await setLeague(OTHER_LEAGUE, null)
+      const fielding = async (id: string): Promise<unknown[]> => {
+        const game = await row(id)
+        const plays = await db
+          .selectFrom('events')
+          .select('gumbo')
+          .where('gameId', '=', id)
+          .orderBy('atBatIndex')
+          .execute()
+        return [...plays.map(play => play.gumbo), game.currentPlay].map(
+          play => {
+            const { sides } = recordOf(play, teamsOfRow(game))!.setupBefore
+            return [sides.away.defense.SF, sides.home.defense.SF]
+          }
+        )
+      }
+      const atSF = [setup.sides.away.defense.SF, setup.sides.home.defense.SF]
+      expect(atSF.every(id => typeof id === 'number')).equals(true)
+      expect(await fielding(refolded)).deep.equals([atSF, atSF])
+
+      // Re-locked, and its play and at-bat written again as Baseball folds
+      // them: nobody at SF. A refold finds nothing left to write.
+      const reapplied = await call('POST', `/games/${refolded}/rules/reapply`)
+      expect(reapplied.status, JSON.stringify(reapplied.body)).equals(200)
+      expect((await lockOf(refolded)).rules?.rules.fielders).equals(9)
+      expect(await fielding(refolded)).deep.equals([
+        [undefined, undefined],
+        [undefined, undefined]
+      ])
+      expect((await refoldGame(db, refolded, true)).kind).equals('unchanged')
+
+      // SF's catch does not play with nine fielders: refused, and the game
+      // keeps its lock and its plays.
+      const held = {
+        game: await row(unplayable),
+        events: await eventsOf(unplayable)
+      }
+      const refused = await call('POST', `/games/${unplayable}/rules/reapply`)
+      expect(refused.status, JSON.stringify(refused.body)).equals(409)
+      expect(String(refused.body.message)).contains(
+        'That player is not in the field'
+      )
+      expect(await row(unplayable)).deep.equals(held.game)
+      expect(await eventsOf(unplayable)).deep.equals(held.events)
+    } finally {
+      await setLeague(OTHER_LEAGUE, null)
+    }
   })
 
   it('clears the lock with a reset, and the next first pitch locks again', async function () {

@@ -23,6 +23,7 @@ import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
+import { refoldGame } from '../dev/refoldScoredGames'
 import { requireVisibleGame } from '../events/requireVisibleGame'
 import { teamDivision } from '../gameRules/chain'
 import {
@@ -48,7 +49,8 @@ import { requestGameStats } from '../statsBuilder/request'
  * its own. Once the game stores anything scored its rules are locked, and
  * both answer 409. An administrator of the game's division, of either side's
  * division when it was locked, or of one of their leagues, may re-apply what
- * the game resolves to now over its locked rules. A game with no division
+ * the game resolves to now over its locked rules, and what the game stores
+ * is folded again under them. A game with no division
  * resolves each side through the team's own rules, so there the team's own
  * division (or, for a team in none, its league) counts for a side locked
  * with no division.
@@ -341,8 +343,9 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
    * league's rules changed: by an administrator of its division, of either
    * side's division when it was locked, or of one of their leagues; in a
    * game with no division, of a side's own team division or league
-   * (`reappliesGame`). Its scorer's next save under the old rules is refused
-   * as stale.
+   * (`reappliesGame`). The game's stored plays are folded again under them
+   * (`refoldGame`), or, where they no longer play, it is refused with 409.
+   * Its scorer's next save under the old rules is refused as stale.
    */
   router.post(
     '/games/:gameId/rules/reapply',
@@ -364,6 +367,17 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           gameId,
           await resolvedRulesForGame(trx, gameId)
         )
+        // What the game stores was folded under the old rules: its plays
+        // and at-bat are folded again under the new ones and written as a
+        // scorer's save writes them, its line score and score with them, so
+        // what it stores is what every replay of it now folds. Rules its
+        // scored plays no longer play under are refused, and the old lock
+        // stays.
+        const refold = await refoldGame(trx, gameId, false)
+        if (refold.kind === 'skipped')
+          throw conflict(
+            `This game's scored plays do not play under the rules it resolves to now: ${refold.problem}`
+          )
         await requestGameStats(trx, gameId)
       })
       res.json(await gameRulesAnswer(db, gameId))
