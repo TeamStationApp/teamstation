@@ -18,6 +18,7 @@ import {
   type BoardStack,
   boardStack,
   broadcast,
+  broadcastTogether,
   camera,
   clock,
   dashboard,
@@ -835,10 +836,11 @@ async function grid(ctx: HarnessContext): Promise<void> {
   const stamped = await camera(stack, gameId, 'F1 stamped')
   const duration = 280
   const lead = 240
-  const shows = [
-    await broadcast(stack, unstamped, { duration, lead }),
-    await broadcast(stack, stamped, { stamped: true, duration, lead })
-  ]
+  // One group: the grid waits for both tiles, so they share a T0.
+  const shows = await broadcastTogether(stack, [
+    { into: unstamped, options: { duration, lead } },
+    { into: stamped, options: { stamped: true, duration, lead } }
+  ])
   const t0 = shows[0].t0
   part.t0 = t0
   part.unstampedPages = [
