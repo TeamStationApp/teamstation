@@ -381,12 +381,16 @@ const POSITION_NUMBERS: Record<string, Position> = {
   '6': 'SS',
   '7': 'LF',
   '8': 'CF',
-  '9': 'RF'
+  '9': 'RF',
+  // TeamStation's Gumbo extension codes for softball's extra fielders.
+  '14': 'SF',
+  '15': 'EF'
 }
 
 /**
- * A position as a document names it: `'SS'`, `{ abbreviation }`, `'6'`. One
- * outside the game's `positions` is none.
+ * A position as a document names it: `'SS'`, `{ abbreviation }`, `'6'`, or
+ * a softball extension code (`'14'` SF, `'15'` EF). One outside the game's
+ * `positions` is none, whichever way it is named.
  */
 function positionOf(
   raw: unknown,
@@ -394,14 +398,17 @@ function positionOf(
 ): Position | null {
   const known = (value: unknown): value is Position =>
     isPosition(value) && positions.includes(value)
+  const numbered = (value: string | number): Position | null => {
+    const position = POSITION_NUMBERS[String(value)]
+    return known(position) ? position : null
+  }
   if (known(raw)) return raw
-  if (typeof raw === 'string' || typeof raw === 'number')
-    return POSITION_NUMBERS[String(raw)] ?? null
+  if (typeof raw === 'string' || typeof raw === 'number') return numbered(raw)
   if (!object(raw)) return null
   if (known(raw.abbreviation)) return raw.abbreviation
   const code = raw.code
   if (typeof code === 'string' || typeof code === 'number')
-    return POSITION_NUMBERS[String(code)] ?? null
+    return numbered(code)
   return null
 }
 
