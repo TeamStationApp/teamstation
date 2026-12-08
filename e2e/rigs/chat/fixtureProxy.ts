@@ -67,6 +67,13 @@ function recordingQuery(filter: Record<string, string | undefined>): string {
  * `viewerId` is the surface viewer's user id: the person of any action whose
  * body names none. `now` is the harness clock the page requests and the
  * handed-out `lastEvent`s are stamped with.
+ *
+ * Each `lastEvent` the adapter answers is its own cursor, one higher at every
+ * answer, standing for the recording's last event and the harness moment of
+ * that answer. The recording's number alone cannot be one: it does not move
+ * while nothing is recorded, so two answers minutes apart would share it, and
+ * a media snapshot after the later one would count the page requests made
+ * since the earlier one. `afterEvent` 0 is the recording's start.
  */
 export function fixtureProxy(
   control: Pick<StackControl, 'call'>,
@@ -74,11 +81,22 @@ export function fixtureProxy(
   viewerId: string
 ): FixtureProxy {
   const page: Array<PageRequest & { at: number }> = []
-  // When each `lastEvent` was first handed out, on the harness clock, so a
-  // media snapshot after it takes the page requests from that moment on.
-  const handedOut = new Map<number, number>()
-  const remember = (lastEvent: number): void => {
-    if (!handedOut.has(lastEvent)) handedOut.set(lastEvent, now())
+  // Cursor n is `cursors[n - 1]`: the recording's last event when it was
+  // handed out, and that moment on the harness clock.
+  const cursors: Array<{ event: number; at: number }> = []
+  const handOut = (event: number): number => {
+    cursors.push({ event, at: now() })
+    return cursors.length
+  }
+  const cursor = (afterEvent: unknown): { event: number; at: number } => {
+    const n = Number(afterEvent ?? 0)
+    if (n === 0) return { event: 0, at: -Infinity }
+    const found = Number.isInteger(n) && n > 0 ? cursors[n - 1] : undefined
+    if (found == null)
+      throw new Error(
+        `event ${String(afterEvent)} was never handed out as a lastEvent`
+      )
+    return found
   }
 
   const fault = async (detail: Json): Promise<Json> => {
@@ -113,33 +131,31 @@ export function fixtureProxy(
     }
   }
 
+  /** The recording after `afterEvent`'s event, with a new cursor as `lastEvent`. */
   const events = async (
+    afterEvent: unknown,
     filter: Record<string, string | undefined>
-  ): Promise<{ events: Json[]; lastEvent: number }> => {
-    const answered = (await control.call('GET', recordingQuery(filter))) as {
-      events: Json[]
-      lastEvent: number
+  ): Promise<{ events: Json[]; lastEvent: number; since: number }> => {
+    const after = cursor(afterEvent)
+    const answered = (await control.call(
+      'GET',
+      recordingQuery({ after: String(after.event), ...filter })
+    )) as { events: Json[]; lastEvent: number }
+    return {
+      events: answered.events,
+      lastEvent: handOut(answered.lastEvent),
+      since: after.at
     }
-    remember(answered.lastEvent)
-    return answered
   }
 
   const media = async (detail: Json): Promise<Json> => {
-    const after = Number(detail.afterEvent ?? 0)
     // An attachment request has no conversation, so the recording is never
     // filtered by one here.
-    const recorded = await events({
-      after: String(after),
+    const recorded = await events(detail.afterEvent, {
       person: text(detail.viewerId) ?? viewerId,
       type: 'media-request'
     })
-    let since = -Infinity
-    if (after > 0) {
-      const moment = handedOut.get(after)
-      if (moment == null)
-        throw new Error(`event ${after} was never handed out as a lastEvent`)
-      since = moment
-    }
+    const since = recorded.since
     return {
       ok: true,
       events: [
@@ -168,8 +184,7 @@ export function fixtureProxy(
       return { ok: true, activeSockets: sockets }
     }
     if (detail.kind === 'media') return await media(detail)
-    const recorded = await events({
-      after: text(detail.afterEvent),
+    const recorded = await events(detail.afterEvent, {
       person: text(detail.viewerId) ?? viewerId,
       conversation: text(detail.conversationId)
     })
