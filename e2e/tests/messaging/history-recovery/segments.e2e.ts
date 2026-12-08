@@ -228,8 +228,14 @@ async function consumed(
       return
     await new Promise(resolve => setTimeout(resolve, 100))
   }
+  // A request whose session the fault server could not name meets no
+  // person's rule: name those, so the cause is not a silent miss.
+  const unnamed = (await faults.lookupFailures?.()) ?? []
   throw new Error(
-    `The application's requests never reached the relay's gates ${ids.join(', ')}`
+    `The application's requests never reached the relay's gates ${ids.join(', ')}` +
+      (unnamed.length === 0
+        ? ''
+        : `; the fault server named nobody for ${unnamed.length} request(s): ${unnamed.slice(-5).join('; ')}`)
   )
 }
 
