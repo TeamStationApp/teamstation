@@ -1400,6 +1400,168 @@ describe('the run limit', function () {
       )
       expect(halfRuns(scored)).equals(1)
     })
+
+    describe('ends the half between pitches, and takes back a run past it', function () {
+      /** Five home runs scored elsewhere: five in, none out, nobody on. */
+      const fiveIn = documents(
+        [1, 2, 3, 4, 5].map(batter => ({
+          batter,
+          eventType: 'home_run',
+          outs: 0,
+          away: batter
+        }))
+      )
+      /** Runner 3 put on third, and a ball to batter 6. */
+      const placed: ScoringAction[] = [
+        { type: 'gameFlow', kind: 'placeRunner', runner: 3, base: '3B' },
+        ball
+      ]
+      /** Runner 3 put on first instead, so nobody can score. */
+      const onFirst: ScoringAction[] = [
+        { type: 'gameFlow', kind: 'placeRunner', runner: 3, base: '1B' },
+        ball
+      ]
+      /** The same with an override, which writes him no row. */
+      const overridden: ScoringAction[] = [
+        { type: 'gameFlow', kind: 'override', bases: [null, null, 3] },
+        ball
+      ]
+      const placedRow: [number, number, number, boolean, boolean] = [
+        3,
+        0,
+        3,
+        false,
+        false
+      ]
+      const wildPitch: ScoringAction = {
+        type: 'batteryEvent',
+        kind: 'wild_pitch',
+        advances: [{ runner: 3, to: 'home' }]
+      }
+      const cases: Array<{
+        name: string
+        before: ScoringAction[]
+        action: ScoringAction
+        eventType: string
+        rows: Array<[number, number, number, boolean, boolean]>
+        events: string[]
+        /** The runs taken back, by transition. */
+        takenBack?: number[]
+      }> = [
+        {
+          name: 'a steal of home',
+          before: placed,
+          action: { type: 'baseRunning', kind: 'steal', runner: 3, to: 'home' },
+          eventType: 'stolen_base_home',
+          rows: [placedRow],
+          events: ['placed_runner', 'B']
+        },
+        {
+          name: 'a wild pitch',
+          before: placed,
+          action: wildPitch,
+          eventType: 'wild_pitch',
+          rows: [placedRow],
+          events: ['placed_runner', 'B']
+        },
+        {
+          name: 'a wild pitch, the play with no row',
+          before: overridden,
+          action: wildPitch,
+          eventType: 'wild_pitch',
+          rows: [],
+          events: ['B']
+        },
+        {
+          name: 'a balk',
+          before: placed,
+          action: { type: 'batteryEvent', kind: 'balk' },
+          eventType: 'balk',
+          rows: [placedRow],
+          events: ['placed_runner', 'B', 'balk']
+        },
+        {
+          name: 'a balk that scores nobody',
+          before: onFirst,
+          action: { type: 'batteryEvent', kind: 'balk' },
+          eventType: 'balk',
+          rows: [
+            [3, 0, 1, false, false],
+            [3, 1, 2, false, false]
+          ],
+          events: ['placed_runner', 'B', 'balk'],
+          takenBack: []
+        }
+      ]
+      for (const {
+        name,
+        before,
+        action,
+        eventType,
+        rows: kept,
+        events,
+        takenBack = [1]
+      } of cases)
+        it(`on ${name}, and replays it`, function () {
+          const read = derived(RUN_LIMIT, fiveIn)
+          expect(halfRuns(read)).equals(5)
+          expect(outs(read)).equals(0)
+          expect(read.liveData.linescore.isTopInning).equals(true)
+          const on = after(read, ...before)
+          expect(bases(on)).includes(3)
+          const applied = applyAction(on, action)
+          expect(applied.problems).deep.equals([])
+          expect(
+            applied.transitions.flatMap(t =>
+              t.type === 'runsTakenBack' ? [t.runs] : []
+            )
+          ).deep.equals(takenBack)
+
+          const scored = score(read, [...before, action])
+          const ended = scored.state
+          expect(ended).deep.equals(applied.state)
+          const play = lastFiled(ended)
+          expect(play.matchup.batter.id).equals(6)
+          expect(play.result.eventType).equals(eventType)
+          expect(rows(play)).deep.equals(kept)
+          expect(
+            play.playEvents.map(event => event.details.code ?? event.type)
+          ).deep.equals(events)
+          expect(play.count).deep.equals({ balls: 1, strikes: 0, outs: 3 })
+          expect(play.source.teamstation.halfEndedBy).equals('runLimit')
+          expect(play.source.teamstation.outsAdded).equals(3)
+          expect(runs(ended)).equals(5)
+          expect(halfRuns(ended)).equals(0)
+          expect(ended.pending).equals(null)
+          expect(ended.liveData.linescore.isTopInning).equals(false)
+          expect(outs(ended)).equals(0)
+          expect(bases(ended)).deep.equals([null, null, null])
+          expect(currentPlay(ended).matchup.batter.id).equals(10)
+
+          const stored = scored.plays.at(-1)!
+          expect(gumboViolations(stored)).deep.equals([])
+          expect(stored.result.eventType).equals(eventType)
+          expect(detailOf(stored)).include({
+            halfEndedBy: 'runLimit',
+            outsAdded: 3
+          })
+          expect(runnersOf(stored)).length(kept.length)
+          const again = replayPlays(
+            {
+              plays: [...fiveIn, ...scored.plays],
+              currentPlay: scored.current
+            },
+            {
+              gamePk: 'g1',
+              teams: TEAMS,
+              setup: setupOf(gameUnder(RUN_LIMIT)),
+              rules: RUN_LIMIT
+            }
+          )
+          expect(again.problems).deep.equals([])
+          expect(again.state).deep.equals(ended)
+        })
+    })
   })
 
   describe('applies to the innings it names', function () {
