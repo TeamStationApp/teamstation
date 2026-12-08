@@ -70,6 +70,7 @@ interface Fixture {
   moves: Array<[string, string]>
   reads: string[]
   swaps: unknown[]
+  cancels: number
   /** What each read of the division answers, in turn; the last one stays. */
   divisions: Array<GameDivision | Error>
 }
@@ -82,6 +83,7 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
     moves: [],
     reads: [],
     swaps: [],
+    cancels: 0,
     divisions
   }
   let scheduled = 0
@@ -139,7 +141,9 @@ async function mount(f: Fixture): Promise<void> {
       client={f.client}
       mode={{ kind: 'edit', gameId: 'game_demo' }}
       onSaved={result => f.saved.push(result)}
-      onCancel={() => {}}
+      onCancel={() => {
+        f.cancels += 1
+      }}
     />
   )
   await settle()
@@ -154,6 +158,9 @@ const checked = (name: string): boolean =>
   choice(name).getAttribute('aria-checked') === 'true'
 const disabled = (label: string): boolean =>
   find(label)?.getAttribute('aria-disabled') === 'true'
+/** The Counts in row's text: its label, choices, hint and error. */
+const countsRow = (): string =>
+  document.querySelector('[data-testid="counts-in"]')?.textContent ?? ''
 
 const FIRST_PITCH = 'Counts in can change only before the first pitch.'
 const UNSAVED =
@@ -168,9 +175,15 @@ describe('Counts in on Game Settings', () => {
     const f = fixture()
     await mount(f)
     expect(f.reads).deep.equals(['game_demo'])
-    expect(text()).includes('Counts in')
+    // Labelled in capitals, as the form's other fields are.
+    expect(text()).includes('COUNTS IN')
+    // One radio group, named, as the app's other radio pills are.
+    const group = document.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="Counts in"]'
+    )
+    expect(group).not.equals(null)
     const radios = [
-      ...document.querySelectorAll<HTMLElement>('[role="radio"]')
+      ...group!.querySelectorAll<HTMLElement>('[role="radio"]')
     ].map(node => node.getAttribute('aria-label'))
     expect(radios).deep.equals(['Counts in Demo North', 'Counts in Demo South'])
     expect(checked('Demo North')).equals(true)
@@ -199,7 +212,7 @@ describe('Counts in on Game Settings', () => {
       await mount(f)
       expect(find('Swap home and away')).not.equals(undefined)
       expect(find('Counts in Demo North')).equals(undefined)
-      expect(text()).not.includes('Counts in')
+      expect(text()).not.includes('COUNTS IN')
       expect(text()).not.includes('Demo division read failed')
     })
 
@@ -216,6 +229,30 @@ describe('Counts in on Game Settings', () => {
     expect(checked('Demo South')).equals(true)
     expect(checked('Demo North')).equals(false)
     expect(f.saved).length(0)
+  })
+
+  it('shows a move on its way beside Counts in, not on Save', async () => {
+    const f = fixture([answer(), answer({ divisionId: south.divisionId })])
+    let answered: (() => void) | undefined
+    f.client.moveGameDivision = async (gameId, divisionId) => {
+      f.moves.push([gameId, divisionId])
+      await new Promise<void>(resolve => {
+        answered = resolve
+      })
+      return answer({ divisionId })
+    }
+    await mount(f)
+    await press('Counts in Demo South')
+    const row = document.querySelector('[data-testid="counts-in"]')!
+    expect(row.querySelector('[role="progressbar"]')).not.equals(null)
+    expect(disabled('Counts in Demo North')).equals(true)
+    const save = find('Save')
+    expect(save?.getAttribute('aria-busy')).not.equals('true')
+    expect(save?.getAttribute('aria-disabled')).equals('true')
+    answered!()
+    await settle()
+    expect(checked('Demo South')).equals(true)
+    expect(document.querySelector('[role="progressbar"]')).equals(null)
   })
 
   it('keeps the choices read-only after the first pitch, and says why', async () => {
@@ -264,10 +301,13 @@ describe('Counts in on Game Settings', () => {
     await press('Counts in Demo South')
     await settle()
     expect(f.moves).length(1)
-    expect(text()).includes(
+    // Under the choices, where the move was asked for.
+    expect(countsRow()).includes(
       'Only an administrator of Demo South may move a game into it'
     )
+    expect(find('Reload game settings')).equals(undefined)
     expect(checked('Demo North')).equals(true)
+    expect(disabled('Counts in Demo South')).equals(false)
     expect(f.reads).length(1)
   })
 
@@ -282,8 +322,17 @@ describe('Counts in on Game Settings', () => {
     expect(text()).includes(PROMPT)
     expect(find('Move to Demo South')).not.equals(undefined)
     expect(disabled('Save')).equals(true)
-    // Counts in waits for the answer.
+    // Counts in waits for the answer, with no hint of unsaved changes.
     expect(disabled('Counts in Demo South')).equals(true)
+    expect(countsRow()).not.includes(UNSAVED)
+    // So does the rest of the form: only the prompt acts.
+    expect(disabled('Swap home and away')).equals(true)
+    expect(disabled('Withdraw Demo Hawks')).equals(true)
+    expect(
+      document
+        .querySelector('[data-testid="event-schedule-date"]')
+        ?.getAttribute('aria-disabled')
+    ).equals('true')
     expect(f.saved).length(0)
     await press('Move to Demo South')
     await settle()
@@ -305,6 +354,26 @@ describe('Counts in on Game Settings', () => {
     await press('Save')
     await settle()
     await press('Not now')
+    expect(f.moves).length(0)
+    expect(f.saved).deep.equals([
+      {
+        id: 'game_demo',
+        status: 'accepted',
+        gameId: 'game_demo',
+        notice: SWAPPED
+      }
+    ])
+  })
+
+  it('answers the prompt as Not now on Cancel, keeping the swap’s notice', async () => {
+    const f = fixture()
+    await mount(f)
+    await press('Swap home and away')
+    await press('Save')
+    await settle()
+    expect(text()).includes(PROMPT)
+    await press('Cancel')
+    expect(f.cancels).equals(0)
     expect(f.moves).length(0)
     expect(f.saved).deep.equals([
       {
@@ -363,6 +432,8 @@ describe('Counts in on Game Settings', () => {
     expect(text()).includes(
       'A game can move to another division only before the first pitch'
     )
+    // In the prompt, not under Counts in.
+    expect(countsRow()).not.includes('A game can move')
     expect(find('Move to Demo South')).not.equals(undefined)
     expect(find('Not now')).not.equals(undefined)
     expect(f.saved).length(0)
@@ -381,6 +452,6 @@ describe('Counts in on Game Settings', () => {
     await settle()
     expect(text()).includes('Create Game')
     expect(f.reads).length(0)
-    expect(text()).not.includes('Counts in')
+    expect(text()).not.includes('COUNTS IN')
   })
 })
