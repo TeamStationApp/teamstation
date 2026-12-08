@@ -101,7 +101,8 @@ export default defineHarness({
       const world = await ctx.fixture('settings-league')
       const { ids, nonce } = world
       const media = stackMedia(control(ctx))
-      for (const camera of ['Left field', 'Right field']) {
+      // Each camera's play has its own at-bat: a game holds one play per at-bat.
+      for (const [index, camera] of ['Left field', 'Right field'].entries()) {
         const videoId = await media
           .singleFile({
             videoId: `vid_settings_${camera === 'Left field' ? 'left' : 'right'}_${nonce}`,
@@ -116,7 +117,7 @@ export default defineHarness({
           battingTeamId: ids.owls,
           videoId,
           secondsIn: 10,
-          atBatIndex: 0
+          atBatIndex: index
         })
       }
       const opened = await openSettings(ctx, {
