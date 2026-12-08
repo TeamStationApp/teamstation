@@ -7,7 +7,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -31,6 +31,7 @@ import {
   PROXY_FAULTS,
   startFaultServer
 } from './server'
+import { encodeFrame } from './socketFrames'
 import { MAIL_FROM, makeMailCert, standInConfig } from './stackConfig'
 
 const messageOf = (error: unknown): string =>
@@ -57,6 +58,13 @@ describe('the fault server', function () {
     api = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{"teams":[]}')
+    })
+    // A socket upgrade is accepted, and then left to the client.
+    api.on('upgrade', (_req, socket: Socket) => {
+      socket.on('data', () => {})
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'
+      )
     })
     const apiPort = await listen(api)
     started = await startFaultServer({
@@ -190,6 +198,102 @@ describe('the fault server', function () {
       { teams: [] }
     ])
     expect((await control('GET', 'rules')).body).deep.equals({ rules: [] })
+  })
+
+  it('records what a rule does to a request, behind the token', async function () {
+    expect((await control('GET', 'recording', undefined, null)).status).equals(
+      401
+    )
+    expect(
+      (await control('GET', 'recording/sockets', undefined, null)).status
+    ).equals(401)
+    const from = (await control('GET', 'recording')).body.lastEvent as number
+    const { rule } = (
+      await control('PUT', 'rules', {
+        class: 'send',
+        action: 'hold-then-fail',
+        status: 502,
+        conversation: 'cnv_9'
+      })
+    ).body
+    const held = fetch(`${base}/api/v1/chat/conversations/cnv_9/messages`, {
+      method: 'POST',
+      body: '{}'
+    })
+    for (
+      let i = 0;
+      i < 100 && (await control('GET', 'rules')).body.rules[0]?.held !== 1;
+      i++
+    )
+      await new Promise(resolve => setTimeout(resolve, 10))
+    expect((await control('DELETE', 'rules')).body.settled).equals(1)
+    expect((await held).status).equals(502)
+    const { events, lastEvent } = (
+      await control('GET', `recording?after=${from}&conversation=cnv_9`)
+    ).body
+    expect(lastEvent).equals(from + 2)
+    expect(events.map((event: { type: string }) => event.type)).deep.equals([
+      'rule-matched',
+      'rule-settled'
+    ])
+    expect(events[0]).deep.include({
+      ruleId: rule.id,
+      actorId: null,
+      conversationId: 'cnv_9',
+      method: 'POST',
+      path: '/api/v1/chat/conversations/cnv_9/messages'
+    })
+    expect(events[1]).deep.include({
+      ruleId: rule.id,
+      outcome: 'failed',
+      status: 502,
+      by: 'clear'
+    })
+    expect(
+      (await control('GET', `recording?after=${from}&type=media-request`)).body
+        .events
+    ).deep.equals([])
+  })
+
+  it('lists an open WebSocket with its status and the payload bytes it sent, until it closes', async function () {
+    const client = connect(started.proxy.port, '127.0.0.1')
+    try {
+      await new Promise<void>(resolve => client.once('connect', resolve))
+      let reply = ''
+      client.on('data', data => {
+        reply += String(data)
+      })
+      client.write(
+        Buffer.concat([
+          Buffer.from(
+            'GET /socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'
+          ),
+          encodeFrame(1, '{"hello":1}', { mask: Buffer.from([1, 2, 3, 4]) })
+        ])
+      )
+      let sockets: Array<{ status: number; clientPayloadBytes: number }> = []
+      for (let i = 0; i < 100 && sockets[0]?.clientPayloadBytes !== 11; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        sockets = (await control('GET', 'recording/sockets')).body.sockets
+      }
+      expect(reply).includes('101')
+      expect(sockets).length(1)
+      expect(sockets[0]).deep.include({
+        status: 101,
+        path: '/socket',
+        actorId: null,
+        clientPayloadBytes: 11,
+        serverPayloadBytes: 0
+      })
+      client.destroy()
+      for (let i = 0; i < 100 && sockets.length > 0; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        sockets = (await control('GET', 'recording/sockets')).body.sockets
+      }
+      expect(sockets).deep.equals([])
+    } finally {
+      client.destroy()
+    }
   })
 
   it('refuses a fault it cannot apply, and a body that is not JSON', async function () {

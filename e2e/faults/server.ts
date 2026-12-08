@@ -18,6 +18,7 @@ import { PLACES_ANSWERS, startPlacesStub } from '../core/placesStub'
 import { ApiLogTail } from './apiLog'
 import { stackBroadcasts } from './broadcast'
 import { FAULTS } from './catalogue'
+import { ChatRecording, recordingRoute } from './chatRecording'
 import {
   clearRateLimits,
   rateLimitsAsk,
@@ -113,6 +114,11 @@ import { stackTestPatternLive } from './testPatternLive'
  *   GET  /__e2e/rules                     { rules } with their live counts
  *   POST /__e2e/rules/<id>/release        { settled } what the rule holds now
  *   DELETE /__e2e/rules[/<id>]            { cleared, settled } one rule or every one
+ *   GET  /__e2e/recording?after=<n>&person=&conversation=&type=
+ *                                         { events, lastEvent } the recording's
+ *                                         events numbered above `after`
+ *                                         (`chatRecording.ts`)
+ *   GET  /__e2e/recording/sockets?person= { sockets } open through the proxy
  *
  * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
  * events and tags, and the app's analytics POSTs) is a line of its log, its
@@ -523,7 +529,8 @@ export function controlRoutes(
   apiLog?: ApiLogTail,
   captures?: Captures,
   valkey?: ValkeyReader,
-  rules?: RequestRules
+  rules?: RequestRules,
+  recording?: ChatRecording
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -572,6 +579,11 @@ export function controlRoutes(
       captureRoute(route, res, captures, url, since)
     } else if (rules != null && rulesRoute(rules, route, req, res)) {
       // Answered by the rules.
+    } else if (
+      recording != null &&
+      recordingRoute(recording, route, req, res)
+    ) {
+      // Answered by the recording.
     } else if (route === 'valkey' && req.method === 'GET') {
       valkeyRoute(res, url, valkey)
     } else if (route === 'seed' && req.method === 'POST') {
@@ -725,7 +737,13 @@ export async function startFaultServer(
     }
   }
   if (options.pushLog != null) captures.push = new PushCapture(options.pushLog)
-  const rules = new RequestRules()
+  // Every rule's match and settlement is an event of the recording.
+  const recording = new ChatRecording()
+  const rules = new RequestRules({
+    onEvent: event => {
+      recording.rule(event)
+    }
+  })
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -746,9 +764,11 @@ export async function startFaultServer(
       apiLog,
       captures,
       options.valkey,
-      rules
+      rules,
+      recording
     ),
     rules,
+    recording,
     ...(standIns == null
       ? {}
       : {
