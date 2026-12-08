@@ -69,7 +69,9 @@ export interface MachineRemote {
       timeoutMs?: number
       tries?: number
       restartMs?: number
+      /** The drops in a row it is started again after: the count starts over once a restart has stayed up `steadyMs`. */
       restarts?: number
+      steadyMs?: number
     }
   ) => Promise<Forward>
 }
@@ -392,6 +394,7 @@ export function machineRemote(
       const tries = options.tries ?? 3
       const restartMs = options.restartMs ?? 1000
       const restarts = options.restarts ?? 5
+      const steadyMs = options.steadyMs ?? 60_000
 
       /**
        * `mason ssh --forward` on `port`: its child once the port answers, else
@@ -478,6 +481,8 @@ export function machineRemote(
       let left = restarts
       let ended: string | undefined
       let waiting: ReturnType<typeof setTimeout> | undefined
+      // Set once a restart answers: when it fires, the restart has stayed up, and the drops in a row start over.
+      let steady: ReturnType<typeof setTimeout> | undefined
       let restarting: Promise<void> | undefined
       /** A child while it starts, before it answers: the first's or a restart's. */
       let starting: ChildProcess | undefined
@@ -490,6 +495,7 @@ export function machineRemote(
         end: () => {
           closed = true
           clearTimeout(waiting)
+          clearTimeout(steady)
           if (child != null && running(child)) endGroup(child, kill)
           if (starting != null) endGroup(starting, kill)
         }
@@ -526,8 +532,12 @@ export function machineRemote(
        * Starts the forward again on its port after `restartMs`, `why` being
        * how the last one ended. A restart that fails counts as one, and the
        * next follows it, until the restarts are spent: then `ended` says why.
+       * They count the drops in a row: a restart that answers and stays up
+       * `steadyMs` gives the forward all its restarts again, so a long run's
+       * blips, each recovered, never add up to its end.
        */
       const again = (why: string): void => {
+        clearTimeout(steady)
         if (closed) return
         if (left <= 0) {
           ended = `${why}; restarted ${restarts} times, not again`
@@ -552,6 +562,9 @@ export function machineRemote(
             }
             child = next.child
             watch(child, next.why)
+            steady = setTimeout(() => {
+              left = restarts
+            }, steadyMs)
           })()
         }, restartMs)
       }
@@ -573,6 +586,7 @@ export function machineRemote(
           // A restart not begun never begins; one under way is ended now,
           // and its start gives up once its child exits.
           clearTimeout(waiting)
+          clearTimeout(steady)
           if (starting != null) endGroup(starting, kill)
           if (child != null) await stop(child)
           await restarting

@@ -389,7 +389,7 @@ describe('the commands on an attached stack', function () {
           )
           expect(error, argv[0]).instanceOf(HarnessError)
           expect(String(error), argv[0]).contains(
-            'has a version 3 handle: take it down and bring it up again with stack up'
+            'has a version 3 handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
           )
         }
         expect(calls).deep.equals([])

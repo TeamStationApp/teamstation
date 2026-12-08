@@ -1,4 +1,4 @@
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -61,6 +61,10 @@ describe('the Mason shortfalls a scenario meets', function () {
     try {
       noteShortfall(SHORTFALL.gog)
       noteShortfall(SHORTFALL.gog)
+      // Once per process outside a run: a script that polls the mailbox writes gog's row once, not at every poll.
+      expect(readFileSync(file, 'utf8').trim().split('\n')).deep.equals([
+        JSON.stringify(SHORTFALL.gog)
+      ])
       // A run's own (an `e2e run` the sweep started) are appended once it has them.
       inRun({}, () => {
         noteShortfall(SHORTFALL.swift)

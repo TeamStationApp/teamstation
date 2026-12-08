@@ -116,7 +116,7 @@ describe('attached stacks', function () {
     const { dir, handle } = scratch()
     const old = attachStack(dir, handle({ ...HANDLE, version: 1 }))
     expect(thrown(() => stackHandleFor(old)).message).includes(
-      'bring it up again with stack up'
+      'bring it up again through teamstation-devops: npm run e2e -- stack up'
     )
     // A droplet's handle, reached over its own SSH, is not one any more.
     const droplet = attachStack(
@@ -131,7 +131,7 @@ describe('attached stacks', function () {
     const refused = thrown(() => stackHandleFor(droplet))
     expect(refused).instanceOf(HarnessError)
     expect(refused.message).includes(
-      'has a version 2 handle: take it down and bring it up again with stack up'
+      'has a version 2 handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
     )
     const partial = attachStack(
       dir,

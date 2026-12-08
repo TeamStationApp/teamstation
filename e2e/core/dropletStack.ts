@@ -40,7 +40,7 @@ export interface DropletHandle extends AttachedHandle {
 export function requireDropletHandle(handle: AttachedHandle): DropletHandle {
   if (handle.version < 4) {
     throw new HarnessError(
-      `stack "${handle.id}" has a version ${handle.version} handle: take it down and bring it up again with stack up`
+      `stack "${handle.id}" has a version ${handle.version} handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up`
     )
   }
   const missing = [
@@ -132,11 +132,15 @@ export interface OpenedStack {
  * (`forward to <machine> ended: <why>`): `fn` may have caught its clients'
  * refusals and answered them as its own failure, as a scenario run does.
  * An answer `keep` takes (a passing outcome, which no refusal produced) is
- * answered all the same.
+ * answered all the same. `fn` is handed the forward's `ended` too, to check
+ * before it records anything the forward may have caused.
  */
 export async function withOpenStack<T>(
   entry: StackEntry,
-  fn: (opened: StackEntry) => Promise<T>,
+  fn: (
+    opened: StackEntry,
+    forward: { ended: () => string | undefined }
+  ) => Promise<T>,
   options: {
     remoteFor?: (machine: string) => MachineRemote
     keep?: (result: T) => boolean
@@ -145,7 +149,7 @@ export async function withOpenStack<T>(
   const opened = await openStack(entry, options)
   let answer: T
   try {
-    answer = await fn(opened.entry)
+    answer = await fn(opened.entry, { ended: opened.ended })
   } catch (error) {
     throw opened.explain(error)
   } finally {

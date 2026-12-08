@@ -26,19 +26,30 @@ export const SHORTFALLS_FILE_ENV = 'TS_E2E_SHORTFALLS'
 /** The legacy sweep's shortfalls file: its results file's name with this added. */
 export const SHORTFALLS_SUFFIX = '.shortfalls'
 
+/** A row's step and tool, what a shortfall is noted once by. */
+const keyOf = (row: Shortfall): string => `${row.step}\u0000${row.tool}`
+
+/** The rows this process appended outside a run, by file, step and tool: each once. */
+const appended = new Set<string>()
+
 /**
  * Notes a shortfall once per step and tool, for the run that is going
- * (`runScope.ts`); outside a run, to the file TS_E2E_SHORTFALLS names
- * (readShortfalls dedupes it), else nowhere.
+ * (`runScope.ts`); outside a run, once per process to the file
+ * TS_E2E_SHORTFALLS names (a legacy script that polls the mailbox notes gog
+ * once, not at every poll), else nowhere.
  */
 export function noteShortfall(row: Shortfall): void {
   const noted = currentRun()?.shortfalls
   if (noted == null) {
+    const file = runVar(SHORTFALLS_FILE_ENV)
+    if (file == null || file === '') return
+    const key = `${file}\u0000${keyOf(row)}`
+    if (appended.has(key)) return
+    appended.add(key)
     appendShortfalls([row])
     return
   }
-  if (noted.some(seen => seen.step === row.step && seen.tool === row.tool))
-    return
+  if (noted.some(seen => keyOf(seen) === keyOf(row))) return
   noted.push(row)
 }
 
@@ -52,14 +63,13 @@ export function appendShortfalls(rows: Shortfall[]): void {
 /** The rows a shortfalls file holds, once per step and tool; none when it is absent. */
 export function readShortfalls(file: string): Shortfall[] {
   if (!existsSync(file)) return []
-  const rows: Shortfall[] = []
+  const rows = new Map<string, Shortfall>()
   for (const line of readFileSync(file, 'utf8').split('\n')) {
     if (line.trim() === '') continue
     const row = JSON.parse(line) as Shortfall
-    if (!rows.some(seen => seen.step === row.step && seen.tool === row.tool))
-      rows.push(row)
+    if (!rows.has(keyOf(row))) rows.set(keyOf(row), row)
   }
-  return rows
+  return [...rows.values()]
 }
 
 /** The shortfalls this run noted since the last `takeShortfalls`, and clears them. */

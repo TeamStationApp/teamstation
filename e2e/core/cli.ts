@@ -14,7 +14,7 @@ import {
   STACKS
 } from './attach'
 import { mergeCoverage } from './coverage'
-import { detectFault } from './detect'
+import { detectFault, notCaught } from './detect'
 import {
   requireDropletHandle,
   seedOnStack,
@@ -156,9 +156,10 @@ const OPTIONS = {
 } as const
 
 /**
- * Whether a run's or detect's outcome stands even when its stack's forward
- * ended under it: a pass does, since no refused client produced it; any
- * other outcome may be the forward's doing.
+ * Whether a run's outcome stands even when its stack's forward ended under
+ * it: a pass does, since no refused client produced it; any other outcome
+ * may be the forward's doing. A detect's is the reverse (detect.ts
+ * notCaught): its exit 0 is a catch, which a refused client may have made.
  */
 export const passed = (outcome: { exitCode: number }): boolean =>
   outcome.exitCode === 0
@@ -175,14 +176,23 @@ export async function main(
   const opening = { remoteFor: deps.remoteFor ?? machineRemote }
   // A run or detect is one run (runScope.ts): what its scenario notes (gog, a seat's command, swift) goes in its
   // result.json, and to the file a legacy sweep names for them (TS_E2E_SHORTFALLS).
+  // `keep`: the outcomes that stand though the forward ended (a run's pass; a detect's miss, detect.ts notCaught).
   const withStack = async <T extends { exitCode: number }>(
     id: string | undefined,
-    fn: (entry: StackEntry | undefined) => Promise<T>
+    fn: (
+      entry: StackEntry | undefined,
+      forwardEnded?: () => string | undefined
+    ) => Promise<T>,
+    keep: (outcome: T) => boolean = passed
   ): Promise<T> =>
     await inRun({}, async () =>
       id == null
         ? await fn(undefined)
-        : await withOpenStack(stackState(id), fn, { ...opening, keep: passed })
+        : await withOpenStack(
+            stackState(id),
+            async (entry, forward) => await fn(entry, forward.ended),
+            { ...opening, keep }
+          )
     )
   const { values, positionals } = parseArgs({
     args: argv,
@@ -397,9 +407,10 @@ export async function main(
       }
       // A proxy fault is set on the named stack's fault server, and cleared after.
       const { surface, fault } = values
+      // A catch while the forward has ended may be the forward's: no ledger row, and it fails as the harness's.
       const outcome = await withStack(
         values.stack,
-        async entry =>
+        async (entry, forwardEnded) =>
           await detectFault(
             {
               id,
@@ -412,8 +423,10 @@ export async function main(
               runDir: values['run-dir'],
               settings
             },
-            ledgerPath(values.ledger)
-          )
+            ledgerPath(values.ledger),
+            { forwardEnded }
+          ),
+        notCaught
       )
       print({ ...outcome.row, runDir: outcome.runDir })
       return outcome.exitCode
