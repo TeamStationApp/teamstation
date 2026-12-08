@@ -152,10 +152,11 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `attachment`   | `GET /api/v1/chat/attachments/:id`                                                       |
 | `socket`       | the upgrade of `/socket`; it takes only `fail`                                           |
 
-- `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute. `conversation` matches only that conversation's path.
+- `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.
 - `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.
 - `times` (1–100) is how many requests the rule claims; without it the rule applies until cleared. `holdMs` (1–600000) bounds a hold; a hold without it ends at 600000 ms.
 - Rules match in the order they were installed, and the first live one wins. Clearing a rule settles what it holds by its action. A held request whose client goes away is dropped, never forwarded.
+- The harness keeps the id of each rule a run installs through `ctx.stack.control` until the run deletes it, and deletes the ones left when the run ends, however it ends, so a run that dies before its own clear leaves no rule on the stack. It never deletes another run's rules (`DELETE /__e2e/rules` would), and counts a 404 as already gone.
 - The rules run after the scoring outage and the event gates, and before the read delay. A request a gate lets through meets them too.
 
 Chat fault relays and per-person gates build on this interface: they add their classes to `REQUEST_CLASSES` rather than a second proxy.
