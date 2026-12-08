@@ -46,9 +46,10 @@ A second isolation verifies that stale scoring cannot reopen the finalized game.
 
 `network-recovery-older-<a|b>` (two-phones) measures both phones under
 500 ms one-way delay, 100 ms jitter, 2% loss and a 1 Mbit cap, then blocks one
-scorer's traffic while the other authors a newer pitch. Each phone is shaped by
-its own hub (maestro-d's `setTrafficShape`, cleared with `resetTrafficShape` in
-`finally`). It records the shapes, saved counts, screen reads and recovery
+scorer's traffic while the other authors a newer pitch. Each phone is shaped
+through Mason's per-device traffic shaping (`e2e/rigs/platform/phoneNetwork.ts`:
+the leased device's `setTrafficShape`, cleared with `resetTrafficShape` in
+`finally`); a phone Mason cannot shape blocks with `mason-gap:network-shaping`. It records the shapes, saved counts, screen reads and recovery
 bounds in `network-recovery.json`. Recovery reads
 are repeated to measure convergence; normal-network checks still inspect once
 after the three-second allowance. Device inspection time is included in the
