@@ -1086,6 +1086,76 @@ describe('the run limit', function () {
             expect(rows(lastFiled(again)), order).deep.equals(rows(play))
           }
         })
+
+        it('takes back the trailing runner’s held run past it when the game ends before the lead runner is called, and replays so', function () {
+          // The choice puts the batter on first and sends 7, 6 and 5 home.
+          // 7 and 6 are called home, past the limit, while 5 is undecided.
+          const twoCalled: ScoringAction[] = [
+            ...LOADED_FOUR_IN,
+            ...K,
+            ...choice,
+            { type: 'runnerMovement', runner: 9, to: '1B' },
+            { type: 'runnerMovement', runner: 7, to: 'home' },
+            { type: 'runnerMovement', runner: 6, to: 'home' },
+            { type: 'runnerMovement', runner: 5, to: 'home' },
+            safe(7),
+            safe(6)
+          ]
+          const endGame: ScoringAction = { type: 'gameFlow', kind: 'endGame' }
+          const start = gameUnder(RUN_LIMIT)
+          const held = after(start, ...twoCalled)
+          expect(runs(held)).equals(6)
+          expect(outs(held)).equals(1)
+          expect(held.homeQueue).deep.equals([5])
+          const applied = applyAction(held, endGame)
+          expect(applied.problems).deep.equals([])
+          expect(
+            applied.transitions.flatMap(t =>
+              t.type === 'runsTakenBack' ? [t.runs] : []
+            )
+          ).deep.equals([1])
+
+          const scored = score(start, [...twoCalled, endGame])
+          expect(scored.state).deep.equals(applied.state)
+          expect(scored.state.final).equals(true)
+          expect(runs(scored.state)).equals(5)
+          const play = lastFiled(scored.state)
+          expect(play.source.teamstation.partialResult).equals(true)
+          // 6 crossed ahead of 7, so 6 keeps the run that reached the limit.
+          expect(rows(play)).deep.equals([
+            [9, 0, 1, false, false],
+            [6, 2, 4, false, true]
+          ])
+          expect(play.result.awayScore).equals(5)
+          expect(play.count.outs).equals(3)
+          expect(play.source.teamstation.halfEndedBy).equals('runLimit')
+          expect(play.source.teamstation.outsAdded).equals(2)
+          const stored = scored.plays.find(
+            doc => doc.about.atBatIndex === play.about.atBatIndex
+          )!
+          expect(gumboViolations(stored)).deep.equals([])
+          expect(stored.result.awayScore).equals(5)
+          expect(detailOf(stored)).include({
+            halfEndedBy: 'runLimit',
+            outsAdded: 2
+          })
+          expect(scored.plays.at(-1)!.result.awayScore).equals(5)
+          const again = replayed(start, RUN_LIMIT, scored)
+          expect(rows(lastFiled(again))).deep.equals(rows(play))
+          expect(runs(again)).equals(5)
+
+          // With no limit both runs stand, and nothing is marked.
+          const baseball = after(game(), ...twoCalled, endGame)
+          expect(runs(baseball)).equals(6)
+          expect(rows(lastFiled(baseball))).deep.equals([
+            [9, 0, 1, false, false],
+            [7, 1, 4, false, true],
+            [6, 2, 4, false, true]
+          ])
+          expect(lastFiled(baseball).source.teamstation).not.have.property(
+            'halfEndedBy'
+          )
+        })
       })
     })
 
@@ -1399,6 +1469,35 @@ describe('the run limit', function () {
         ])
       )
       expect(halfRuns(scored)).equals(1)
+    })
+
+    it('says no run is taken back when the half is already past it and the play scores none', function () {
+      const read = derived(
+        RUN_LIMIT,
+        documents(
+          [1, 2, 3, 4, 5, 6, 7].map(batter => ({
+            batter,
+            eventType: 'home_run',
+            outs: 0,
+            away: batter
+          }))
+        )
+      )
+      expect(halfRuns(read)).equals(7)
+      expect(outs(read)).equals(0)
+      const applied = applyAction(read, {
+        type: 'result',
+        eventType: 'single'
+      })
+      expect(applied.problems).deep.equals([])
+      expect(
+        applied.transitions.filter(t => t.type === 'runsTakenBack')
+      ).deep.equals([])
+      expect(runs(applied.state)).equals(7)
+      expect(outs(applied.state)).equals(3)
+      expect(currentPlay(applied.state).source.teamstation.halfEndedBy).equals(
+        'runLimit'
+      )
     })
 
     describe('ends the half between pitches, and takes back a run past it', function () {
