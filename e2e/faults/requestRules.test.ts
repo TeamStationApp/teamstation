@@ -1,0 +1,545 @@
+import { EventEmitter } from 'node:events'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { PassThrough } from 'node:stream'
+
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import {
+  type ClassedRequest,
+  FAIL_MESSAGE,
+  HOLD_CAP_MS,
+  REQUEST_CLASSES,
+  requestClass,
+  RequestRules,
+  type RuleEvent,
+  ruleProblem,
+  type RuleSpec,
+  rulesRoute,
+  type RuleTimers
+} from './requestRules'
+
+const C = '/api/v1/chat/conversations/cnv_1'
+
+/** A clock whose timers run only when it is moved on. */
+class FakeClock implements RuleTimers {
+  at = 0
+  private readonly timers = new Map<number, { due: number; run: () => void }>()
+  private next = 1
+  set = (run: () => void, ms: number): unknown => {
+    const id = this.next++
+    this.timers.set(id, { due: this.at + ms, run })
+    return id
+  }
+
+  clear = (timer: unknown): void => {
+    this.timers.delete(timer as number)
+  }
+
+  tick(ms: number): void {
+    this.at += ms
+    for (const [id, timer] of [...this.timers]) {
+      if (timer.due <= this.at) {
+        this.timers.delete(id)
+        timer.run()
+      }
+    }
+  }
+
+  get pending(): number {
+    return this.timers.size
+  }
+}
+
+/** A response that records what it was answered. */
+class FakeResponse extends EventEmitter {
+  status = 0
+  body = ''
+  headers: Record<string, unknown> = {}
+  ended = false
+  writeHead(status: number, headers: Record<string, unknown>): this {
+    this.status = status
+    this.headers = headers
+    return this
+  }
+
+  end(body = ''): void {
+    this.body = body
+    this.ended = true
+  }
+}
+
+function exchange(): {
+  req: IncomingMessage
+  res: FakeResponse
+  forwarded: () => number
+  forward: () => void
+} {
+  let count = 0
+  const req = Object.assign(new PassThrough(), {
+    method: 'GET',
+    url: '/'
+  }) as unknown as IncomingMessage
+  return {
+    req,
+    res: new FakeResponse(),
+    forwarded: () => count,
+    forward: () => {
+      count++
+    }
+  }
+}
+
+function classed(method: string, url: string): ClassedRequest {
+  const request = requestClass(method, url)
+  if (request == null) throw new Error(`${method} ${url} is in no class`)
+  return request
+}
+
+function rulesWith(clock = new FakeClock()): {
+  rules: RequestRules
+  events: RuleEvent[]
+  clock: FakeClock
+} {
+  const events: RuleEvent[] = []
+  const rules = new RequestRules({
+    onEvent: event => events.push(event),
+    now: () => clock.at,
+    timers: clock
+  })
+  return { rules, events, clock }
+}
+
+/** Claims and acts on a request as the proxy does; whether a rule took it. */
+function run(
+  rules: RequestRules,
+  request: ClassedRequest,
+  person: string | null,
+  x: ReturnType<typeof exchange>
+): boolean {
+  const rule = rules.claim(request, person)
+  if (rule == null) return false
+  rules.act(
+    rule,
+    request,
+    person,
+    x.req,
+    x.res as unknown as ServerResponse,
+    x.forward
+  )
+  return true
+}
+
+describe('request classes', function () {
+  it('maps each table row and refuses near misses', function () {
+    const name = (method: string, url: string): string | undefined =>
+      requestClass(method, url)?.class
+    expect(name('GET', `${C}/messages`)).equals('history')
+    expect(name('GET', `${C}/messages?after=3`)).equals('history')
+    expect(name('GET', `${C}/messages?before=3&limit=50`)).equals(
+      'history-page'
+    )
+    expect(name('POST', `${C}/messages`)).equals('send')
+    expect(name('PATCH', `${C}/preferences`)).equals('preferences')
+    expect(name('GET', `${C}/epochs?boxesAfter=2`)).equals('epochs')
+    expect(name('GET', `${C}/epochs`)).equals(undefined)
+    expect(name('POST', `${C}/epochs`)).equals('epoch-post')
+    expect(name('GET', '/api/v1/chat/attachments/a')).equals('attachment')
+    expect(name('GET', '/socket')).equals('socket')
+    expect(name('GET', `${C}/messages/x`)).equals(undefined)
+    expect(name('DELETE', `${C}/messages`)).equals(undefined)
+    expect(name('GET', '/api/v1/chat/conversations/cnv_1/x/messages')).equals(
+      undefined
+    )
+    expect(name('GET', '/api/v1/teams')).equals(undefined)
+    expect(requestClass('POST', `${C}/messages`)?.conversation).equals('cnv_1')
+    expect(
+      requestClass('GET', '/api/v1/chat/attachments/a')?.conversation
+    ).equals(null)
+    expect(REQUEST_CLASSES.map(row => row.name)).includes('history-page')
+  })
+})
+
+describe('a rule', function () {
+  const ok = { class: 'history', action: 'fail' }
+
+  it('accepts the minimal rule, and refuses what it cannot follow', function () {
+    expect(ruleProblem(ok)).equals(null)
+    expect(
+      ruleProblem({ class: 'socket', action: 'fail', person: 'usr_a' })
+    ).equals(null)
+    expect(ruleProblem({ ...ok, code: 'forbidden' })).equals(null)
+    expect(ruleProblem({ ...ok, code: 'unavailable' })).equals(null)
+    expect(
+      ruleProblem({ class: 'history-page', action: 'empty', beforeAtMost: 412 })
+    ).equals(null)
+    const refused: unknown[] = [
+      null,
+      [],
+      'rule',
+      { ...ok, extra: 1 },
+      { class: 'nowhere', action: 'fail' },
+      { class: 'history', action: 'explode' },
+      { class: 'send', action: 'empty' },
+      { class: 'epochs', action: 'empty' },
+      { ...ok, code: '' },
+      { ...ok, code: 42 },
+      { ...ok, code: 'serviceUnavailable' },
+      { class: 'socket', action: 'defer' },
+      { class: 'socket', action: 'hold-then-fail' },
+      { ...ok, times: 0 },
+      { ...ok, times: 101 },
+      { ...ok, holdMs: 0 },
+      { ...ok, holdMs: 600001 },
+      { ...ok, status: 399 },
+      { ...ok, status: 600 },
+      { class: 'history-page', action: 'fail', beforeAtMost: 1.5 },
+      { class: 'history-page', action: 'fail', beforeAtMost: '412' },
+      { class: 'send', action: 'fail', beforeAtMost: 412 },
+      { ...ok, person: '' },
+      { ...ok, conversation: 7 }
+    ]
+    for (const body of refused)
+      expect(ruleProblem(body), JSON.stringify(body)).a('string')
+  })
+
+  it('matches by person, conversation and beforeAtMost', function () {
+    const { rules } = rulesWith()
+    rules.install({ class: 'send', action: 'fail', person: 'usr_a' })
+    const send = classed('POST', `${C}/messages`)
+    expect(rules.match(send, 'usr_b')).equals(undefined)
+    expect(rules.match(send, null)).equals(undefined)
+    expect(rules.match(send, 'usr_a')?.id).equals('r1')
+
+    rules.install({ class: 'history', action: 'empty', conversation: 'cnv_2' })
+    expect(rules.match(classed('GET', `${C}/messages`), null)).equals(undefined)
+    expect(
+      rules.match(
+        classed('GET', '/api/v1/chat/conversations/cnv_2/messages?before=9'),
+        null
+      )?.id
+    ).equals('r2')
+
+    rules.install({ class: 'history-page', action: 'empty', beforeAtMost: 412 })
+    expect(
+      rules.match(classed('GET', `${C}/messages?before=413`), null)
+    ).equals(undefined)
+    expect(
+      rules.match(classed('GET', `${C}/messages?before=412`), null)?.id
+    ).equals('r3')
+    expect(rules.match(classed('GET', `${C}/messages`), null)).equals(undefined)
+    expect(rules.candidates(send).map(rule => rule.id)).deep.equals(['r1'])
+  })
+
+  it('claims one of two concurrent requests with times 1, and every request without times', function () {
+    const { rules } = rulesWith()
+    rules.install({ class: 'send', action: 'fail', times: 1 })
+    const send = classed('POST', `${C}/messages`)
+    expect([
+      rules.claim(send, null)?.id,
+      rules.claim(send, null)?.id
+    ]).deep.equals(['r1', undefined])
+    expect(rules.list()[0]).includes({ matched: 1, held: 0 })
+    rules.install({ class: 'send', action: 'fail' })
+    for (let i = 0; i < 5; i++) expect(rules.claim(send, null)?.id).equals('r2')
+    expect(rules.list()[1].matched).equals(5)
+  })
+
+  it('fails with its status and code, or internal, and answers empty with []', function () {
+    const { rules } = rulesWith()
+    rules.install({ class: 'send', action: 'fail', times: 1 })
+    rules.install({
+      class: 'send',
+      action: 'fail',
+      status: 403,
+      code: 'forbidden'
+    })
+    const first = exchange()
+    expect(run(rules, classed('POST', `${C}/messages`), null, first)).equals(
+      true
+    )
+    expect([first.res.status, JSON.parse(first.res.body)]).deep.equals([
+      503,
+      { code: 'internal', message: FAIL_MESSAGE }
+    ])
+    const second = exchange()
+    run(rules, classed('POST', `${C}/messages`), null, second)
+    expect([second.res.status, JSON.parse(second.res.body)]).deep.equals([
+      403,
+      { code: 'forbidden', message: FAIL_MESSAGE }
+    ])
+    rules.install({ class: 'history', action: 'empty' })
+    const empty = exchange()
+    run(rules, classed('GET', `${C}/messages?before=3`), null, empty)
+    expect([empty.res.status, empty.res.body, empty.forwarded()]).deep.equals([
+      200,
+      '[]',
+      0
+    ])
+  })
+
+  it('records a match with its query parsed', function () {
+    const { rules, events, clock } = rulesWith()
+    clock.at = 77
+    rules.install({ class: 'history', action: 'empty' })
+    rules.claim(
+      classed('GET', `${C}/messages?before=412&limit=50&order=old`),
+      'usr_a'
+    )
+    rules.claim(classed('GET', `${C}/messages`), null)
+    expect(events).deep.equals([
+      {
+        type: 'rule-matched',
+        at: 77,
+        rule: 'r1',
+        class: 'history-page',
+        action: 'empty',
+        person: 'usr_a',
+        conversation: 'cnv_1',
+        query: { before: 412, limit: 50, order: 'old' }
+      },
+      {
+        type: 'rule-matched',
+        at: 77,
+        rule: 'r1',
+        class: 'history',
+        action: 'empty',
+        person: null,
+        conversation: 'cnv_1',
+        query: {}
+      }
+    ])
+  })
+
+  it('defers until released, forwards a hold-then-release at holdMs, and fails a hold-then-fail at holdMs and at release', function () {
+    const { rules, events, clock } = rulesWith()
+    const send = classed('POST', `${C}/messages`)
+    rules.install({ class: 'send', action: 'defer', times: 1 })
+    const deferred = exchange()
+    run(rules, send, null, deferred)
+    clock.tick(HOLD_CAP_MS - 1)
+    expect([deferred.forwarded(), rules.list()[0].held]).deep.equals([0, 1])
+    expect(rules.release('r1')).equals(1)
+    expect([
+      deferred.forwarded(),
+      rules.list()[0].held,
+      rules.list().length
+    ]).deep.equals([1, 0, 1])
+
+    rules.install({
+      class: 'send',
+      action: 'hold-then-release',
+      holdMs: 500,
+      times: 1
+    })
+    const released = exchange()
+    run(rules, send, null, released)
+    clock.tick(499)
+    expect(released.forwarded()).equals(0)
+    clock.tick(1)
+    expect(released.forwarded()).equals(1)
+
+    rules.install({
+      class: 'send',
+      action: 'hold-then-fail',
+      holdMs: 500,
+      status: 502,
+      times: 2
+    })
+    const timed = exchange()
+    run(rules, send, null, timed)
+    clock.tick(500)
+    expect([timed.res.status, timed.forwarded()]).deep.equals([502, 0])
+    const early = exchange()
+    run(rules, send, null, early)
+    expect(rules.release('r3')).equals(1)
+    expect([early.res.status, JSON.parse(early.res.body).code]).deep.equals([
+      502,
+      'internal'
+    ])
+    expect(clock.pending).equals(0)
+    expect(
+      events
+        .filter(event => event.type === 'rule-settled')
+        .map(
+          event =>
+            event.type === 'rule-settled' && [
+              event.rule,
+              event.by,
+              event.outcome
+            ]
+        )
+    ).deep.equals([
+      ['r1', 'release', 'forwarded'],
+      ['r2', 'hold', 'forwarded'],
+      ['r3', 'hold', 'failed'],
+      ['r3', 'release', 'failed']
+    ])
+  })
+
+  it('settles what a cleared rule held by its action, removes it, and answers the counts', function () {
+    const { rules, clock } = rulesWith()
+    const send = classed('POST', `${C}/messages`)
+    rules.install({ class: 'send', action: 'defer', times: 2 })
+    rules.install({ class: 'send', action: 'hold-then-fail', holdMs: 1000 })
+    const [a, b, c] = [exchange(), exchange(), exchange()]
+    for (const x of [a, b, c]) run(rules, send, null, x)
+    expect(rules.list().map(rule => rule.held)).deep.equals([2, 1])
+    expect(rules.clear('r1')).deep.equals({ cleared: ['r1'], settled: 2 })
+    expect([a.forwarded(), b.forwarded()]).deep.equals([1, 1])
+    expect(rules.clear('r1')).equals(null)
+    expect(rules.release('r1')).equals(null)
+    rules.install({ class: 'history', action: 'defer' })
+    const d = exchange()
+    run(rules, classed('GET', `${C}/messages`), null, d)
+    expect(rules.clear()).deep.equals({ cleared: ['r2', 'r3'], settled: 2 })
+    expect([
+      c.res.status,
+      d.forwarded(),
+      rules.list(),
+      clock.pending
+    ]).deep.equals([503, 1, [], 0])
+  })
+
+  it('drops a held request whose client closes, and never forwards it', function () {
+    const { rules, events, clock } = rulesWith()
+    rules.install({ class: 'send', action: 'defer' })
+    const x = exchange()
+    run(rules, classed('POST', `${C}/messages`), 'usr_a', x)
+    x.res.emit('close')
+    expect([rules.list()[0].held, clock.pending]).deep.equals([0, 0])
+    expect(rules.release('r1')).equals(0)
+    clock.tick(HOLD_CAP_MS)
+    expect(x.forwarded()).equals(0)
+    expect(events.at(-1)).deep.include({
+      type: 'rule-settled',
+      by: 'hold',
+      outcome: 'dropped',
+      person: 'usr_a'
+    })
+  })
+
+  it('settles a defer without holdMs at the cap', function () {
+    const { rules, clock } = rulesWith()
+    rules.install({ class: 'send', action: 'defer' })
+    const x = exchange()
+    run(rules, classed('POST', `${C}/messages`), null, x)
+    clock.tick(HOLD_CAP_MS - 1)
+    expect(x.forwarded()).equals(0)
+    clock.tick(1)
+    expect(x.forwarded()).equals(1)
+  })
+
+  it('refuses a socket upgrade on the raw socket', function () {
+    const { rules } = rulesWith()
+    const view = rules.install({
+      class: 'socket',
+      action: 'fail',
+      status: 429,
+      code: 'rateLimited'
+    })
+    let written = ''
+    const socket = new PassThrough()
+    socket.on('data', chunk => {
+      written += String(chunk)
+    })
+    rules.refuseUpgrade(view, socket)
+    const body = JSON.stringify({ code: 'rateLimited', message: FAIL_MESSAGE })
+    expect(written).equals(
+      'HTTP/1.1 429 Too Many Requests\r\ncontent-type: application/json\r\n' +
+        `content-length: ${body.length}\r\nconnection: close\r\n\r\n${body}`
+    )
+    const odd = rules.install({ class: 'socket', action: 'fail', status: 418 })
+    let other = ''
+    const second = new PassThrough()
+    second.on('data', chunk => {
+      other += String(chunk)
+    })
+    rules.refuseUpgrade(odd, second)
+    expect(other.split('\r\n')[0]).equals('HTTP/1.1 418 Error')
+  })
+
+  it('works with real timers by default', async function () {
+    const rules = new RequestRules()
+    rules.install({ class: 'send', action: 'hold-then-release', holdMs: 5 })
+    const x = exchange()
+    run(rules, classed('POST', `${C}/messages`), null, x)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(x.forwarded()).equals(1)
+  })
+})
+
+describe('the rules routes', function () {
+  /** Calls `rulesRoute` with a body; its status, JSON answer, and whether it took the route. */
+  async function call(
+    rules: RequestRules,
+    method: string,
+    route: string,
+    body?: string
+  ): Promise<{ taken: boolean; status: number; body: any }> {
+    const req = Object.assign(new PassThrough(), {
+      method
+    }) as unknown as IncomingMessage
+    const res = new FakeResponse()
+    const done = new Promise<void>(resolve => {
+      const end = res.end.bind(res)
+      res.end = (text = '') => {
+        end(text)
+        resolve()
+      }
+    })
+    const taken = rulesRoute(
+      rules,
+      route,
+      req,
+      res as unknown as ServerResponse
+    )
+    ;(req as unknown as PassThrough).end(body)
+    if (!taken) return { taken, status: 0, body: null }
+    await done
+    return { taken, status: res.status, body: JSON.parse(res.body) }
+  }
+
+  it('answers each route, 400 for a bad body and 404 for an unknown id', async function () {
+    const { rules } = rulesWith()
+    expect((await call(rules, 'GET', 'fault')).taken).equals(false)
+    const spec: RuleSpec = { class: 'send', action: 'defer', person: 'usr_a' }
+    expect(await call(rules, 'PUT', 'rules', JSON.stringify(spec))).deep.equals(
+      {
+        taken: true,
+        status: 200,
+        body: { rule: { ...spec, id: 'r1', matched: 0, held: 0 } }
+      }
+    )
+    expect((await call(rules, 'GET', 'rules')).body).deep.equals({
+      rules: [{ ...spec, id: 'r1', matched: 0, held: 0 }]
+    })
+    const x = exchange()
+    run(rules, classed('POST', `${C}/messages`), 'usr_a', x)
+    expect((await call(rules, 'GET', 'rules')).body.rules[0]).includes({
+      matched: 1,
+      held: 1
+    })
+    expect(await call(rules, 'POST', 'rules/r1/release')).deep.include({
+      status: 200,
+      body: { settled: 1 }
+    })
+    expect(x.forwarded()).equals(1)
+    expect((await call(rules, 'PUT', 'rules', '{nope')).status).equals(400)
+    expect(await call(rules, 'PUT', 'rules', '{"class":"send"}')).deep.include({
+      status: 400
+    })
+    expect((await call(rules, 'POST', 'rules/r9/release')).status).equals(404)
+    expect((await call(rules, 'DELETE', 'rules/r9')).status).equals(404)
+    expect((await call(rules, 'PATCH', 'rules')).status).equals(404)
+    await call(rules, 'PUT', 'rules', JSON.stringify(spec))
+    expect((await call(rules, 'DELETE', 'rules/r1')).body).deep.equals({
+      cleared: ['r1'],
+      settled: 0
+    })
+    expect((await call(rules, 'DELETE', 'rules')).body).deep.equals({
+      cleared: ['r2'],
+      settled: 0
+    })
+  })
+})

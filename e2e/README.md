@@ -132,6 +132,52 @@ A scenario never runs FFmpeg or reaches a stack's Space itself: `ctx.stack.contr
 - **Sponsor recordings.** `recordGame(stackControl(ctx), { gameId, startAt, angles? })` (`rigs/media/sponsorRecordings.ts`) records each angle through `recording`. The legacy specs' SSH version is `recordGameOverSsh` (`sponsorRecordingsLegacy.ts`).
 - **Making the catalogue.** On a Mac, with an FFmpeg that has drawtext and VideoToolbox (the pinned build in `~/.local`), in a scratch directory outside git and any synced folder (about 25 GB): `node -r sucrase/register e2e/faults/stackMediaCatalogue.ts encode|package|upload|verify --dir <dir> --ffmpeg <ffmpeg> [--keys <dev Space keys file>]`. `upload` rewrites `faults/mediaCatalogue.json`; commit it.
 
+## Request rules
+
+The stack's fault server (`faults/server.ts`, the proxy in `faults/proxy.ts`) sits between Caddy and the API, so it sees every API request and every `/socket` upgrade. A **request rule** (`faults/requestRules.ts`) fails, empties, defers or holds one kind of request: who sent it, in which conversation, and how often. A spec installs one through `ctx.stack.control.call`:
+
+```ts
+const { rule } = await ctx.stack.control.call('PUT', 'rules', {
+  person: viewerId,
+  conversation: conversationId,
+  class: 'send',
+  action: 'hold-then-fail',
+  holdMs: 30000
+})
+// ... the app sends; the POST is held ...
+await ctx.stack.control.call('POST', `rules/${rule.id}/release`)
+await ctx.stack.control.call('DELETE', 'rules')
+```
+
+| Route                            | Answer                                                       |
+| -------------------------------- | ------------------------------------------------------------ |
+| `PUT /__e2e/rules`               | `{ rule }`, with its id (`r<n>`), `matched: 0` and `held: 0` |
+| `GET /__e2e/rules`               | `{ rules }`, each with its live `matched` and `held` counts  |
+| `POST /__e2e/rules/<id>/release` | `{ settled }`: settles what it holds now; the rule stays     |
+| `DELETE /__e2e/rules/<id>`       | `{ cleared: [id], settled }`                                 |
+| `DELETE /__e2e/rules`            | `{ cleared: [ids], settled }`, every rule                    |
+
+A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdMs?, status?, code? }`. `class` names the request (`REQUEST_CLASSES`):
+
+| Class          | Request                                                                                  |
+| -------------- | ---------------------------------------------------------------------------------------- |
+| `send`         | `POST /api/v1/chat/conversations/:c/messages`                                            |
+| `history`      | `GET /api/v1/chat/conversations/:c/messages`, any query                                  |
+| `history-page` | the same with a `before` query, an older page; `beforeAtMost` narrows it to `before ≤ n` |
+| `preferences`  | `PATCH /api/v1/chat/conversations/:c/preferences`                                        |
+| `epochs`       | `GET /api/v1/chat/conversations/:c/epochs` with `boxesAfter`                             |
+| `epoch-post`   | `POST /api/v1/chat/conversations/:c/epochs`                                              |
+| `attachment`   | `GET /api/v1/chat/attachments/:id`                                                       |
+| `socket`       | the upgrade of `/socket`; it takes only `fail`                                           |
+
+- `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute. `conversation` matches only that conversation's path.
+- `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.
+- `times` (1–100) is how many requests the rule claims; without it the rule applies until cleared. `holdMs` (1–600000) bounds a hold; a hold without it ends at 600000 ms.
+- Rules match in the order they were installed, and the first live one wins. Clearing a rule settles what it holds by its action. A held request whose client goes away is dropped, never forwarded.
+- The rules run after the scoring outage and the event gates, and before the read delay. A request a gate lets through meets them too.
+
+Chat fault relays and per-person gates build on this interface: they add their classes to `REQUEST_CLASSES` rather than a second proxy.
+
 ## Coverage
 
 ```sh
