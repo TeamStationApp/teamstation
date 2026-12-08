@@ -69,6 +69,7 @@ import {
   forcedFrom,
   GROUND_OUTS,
   groundOfferAt,
+  halfRuns,
   hasEligiblePitch,
   HIT_BASES,
   homeBackProposal,
@@ -78,6 +79,7 @@ import {
   pendingPutouts,
   playEligibility,
   previousRunnerError,
+  runLimitOf,
   runLimitReached,
   runnerDecisionError,
   tiebreakerSetupError,
@@ -504,12 +506,36 @@ function filePartialResult(ctx: Ctx): void {
   filePlay(ctx)
 }
 
+type AnsweredCall = NonNullable<Resolution['answeredChoice']>['calls'][number]
+
+/**
+ * The choice's calls, with its runners sent home safe put in base order, the
+ * lead runner first, when there are more of them than runs left before the
+ * run limit: the runners who cross first score, whatever order they were
+ * called in, and the runner past the limit does not, as on a wild pitch.
+ * Otherwise, and with no run limit, the calls as made.
+ */
+function leadRunnersHome(ctx: Ctx, calls: AnsweredCall[]): AnsweredCall[] {
+  const limit = runLimitOf(ctx.state)
+  if (limit == null) return calls
+  const home = calls.filter(
+    call => call.to === 4 && call.putout == null && call.replaced !== true
+  )
+  if (home.length <= limit - halfRuns(ctx.state)) return calls
+  const movements = ctx.state.pending!.movements
+  const from = (call: AnsweredCall): number =>
+    movements.find(move => move.playerId === call.runner)!.from
+  const lead = [...home].sort((a, b) => from(b) - from(a))
+  return calls.map(call => (home.includes(call) ? lead.shift()! : call))
+}
+
 /**
  * Applies confirmed relay calls in their original order. They describe one
  * defensive sequence, so a run among them reaches the run limit only once all
  * of them are applied: a forced third out among them takes the run back, as
  * with no limit, whichever order they were called in. A runner past the limit
- * still does not score. With `settleRunLimit` false, an out that follows the
+ * still does not score: the runners sent home score lead runner first
+ * (`leadRunnersHome`). With `settleRunLimit` false, an out that follows the
  * calls on the same play settles it instead.
  */
 function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
@@ -520,7 +546,7 @@ function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
   const ordinaryOuts = line(ctx).outs
   const earlierCalls = new Map<number, number>()
   let routeStart = 0
-  for (const call of answered.calls) {
+  for (const call of leadRunnersHome(ctx, answered.calls)) {
     if (line(ctx).outs >= 3) break
     const start = routeStart
     if (call.putout != null) routeStart = call.putout
