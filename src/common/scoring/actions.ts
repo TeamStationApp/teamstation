@@ -276,8 +276,8 @@ export const PRODUCED_EVENT_TYPES = [
   'ts_courtesy_runner',
   'ts_at_bat_ended',
   'final_score',
-  // Softball's, under its rules: the engine folds illegal_pitch; the others
-  // wait for the milestones that score them.
+  // Softball's, under its rules: the engine folds illegal_pitch and
+  // ts_hr_over_limit; the others wait for the milestones that score them.
   'ts_hr_over_limit',
   'illegal_pitch',
   'ts_automatic_out',
@@ -620,7 +620,8 @@ export function dictatedAction(
  * keeps decisions tied to an earlier chain pitch (`RUNNER_CHAIN_SINCE`). 7
  * files the batter's row on a fielder's choice whose putout made the third
  * out. 8 plays a game by its rules: the count, two-strike calls, a hit
- * batter as a ball or strike, bunts and illegal pitches.
+ * batter as a ball or strike, bunts, illegal pitches, and the home-run and
+ * run limits.
  */
 export const FOLD_VERSION = 8
 

@@ -59,6 +59,7 @@ import { homeRunKind, isFair } from './park'
 import { pitchZone } from './pitchLocation'
 import { pitchTypeOf } from './pitchType'
 import {
+  atHomeRunLimit,
   canField,
   choiceOpen,
   closesFirst,
@@ -68,6 +69,7 @@ import {
   forcedFrom,
   GROUND_OUTS,
   groundOfferAt,
+  halfRuns,
   hasEligiblePitch,
   HIT_BASES,
   homeBackProposal,
@@ -77,11 +79,14 @@ import {
   pendingPutouts,
   playEligibility,
   previousRunnerError,
+  runLimitOf,
+  runLimitReached,
   runnerDecisionError,
   tiebreakerSetupError,
   trajectoryLabel,
   trajectoryOf,
-  undoesHitOffer
+  undoesHitOffer,
+  unsaidHomeRunKind
 } from './rules'
 import {
   BASE_KEYS,
@@ -155,6 +160,12 @@ interface Ctx {
   replay: boolean
   /** What each runner is charged with, while the action lands. */
   charges: ChargeBook
+  /**
+   * The reason of the last run past the run limit this action took back,
+   * which names the at-bat when no run of its own reached the limit
+   * (`endHalfAtRunLimit`).
+   */
+  runTakenBack?: string
 }
 
 const line = (ctx: Ctx): GameState['liveData']['linescore'] =>
@@ -205,10 +216,22 @@ interface Recorded {
   route?: Array<{ id: FielderRef; point: Point }>
   thrower?: Point
   defender?: Point
+  /**
+   * A run this movement scores waits for the rest of the play's calls before
+   * the run limit is settled, as a forced third out among them takes it back.
+   */
+  holdRunLimit?: boolean
 }
 
-/** Writes one runner's movement onto the current play. */
-function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
+/**
+ * Writes one runner's movement onto the current play. A run it scores
+ * settles the run limit (`settleRunLimit`), which can end the half: the outs
+ * go to 3, the play is marked `halfEndedBy` and `outsAdded`, and nobody else
+ * is asked about home. `holdRunLimit` defers that to the caller, until the
+ * rest of the play's calls are in. Returns whether the row stands: a run
+ * past the limit is taken back with its row.
+ */
+function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): boolean {
   const state = ctx.state
   const play = current(ctx)
   const out = movement.decision === 'out'
@@ -281,6 +304,97 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
       delete play.source.teamstation.retainedPitch
   }
   play.count = count(ctx)
+  if (scored && record.holdRunLimit !== true && line(ctx).outs < 3)
+    settleRunLimit(ctx)
+  return play.runners.includes(runner)
+}
+
+/**
+ * A run this play scored waits while a runner ahead of its scorer is still
+ * headed home: that runner crosses first, or is put out, so the trailing
+ * runner's run cannot take the limiting run ahead of him.
+ */
+function leadStillHome(ctx: Ctx): boolean {
+  const { pending, homeQueue } = ctx.state
+  if (pending == null || homeQueue.length === 0) return false
+  const lead = pending.movements.find(move => move.playerId === homeQueue[0])!
+  return current(ctx)
+    .runners.slice(pending.originalRunnerRecordCount)
+    .some(
+      row => row.movement.runScored === true && row.movement.start < lead.from
+    )
+}
+
+/**
+ * Settles the run limit once the play's runs so far are known: the run that
+ * brings the half's runs to the limit ends the half (`limitEndsHalf`), and
+ * the runs past it are taken back, the trailing runners' first, so the lead
+ * runners, who crossed first, keep theirs. With the third out already made
+ * the runs past the limit are taken back and nothing is marked. Nothing is
+ * settled while a runner ahead of a run is still headed home.
+ */
+function settleRunLimit(ctx: Ctx): void {
+  const limit = runLimitOf(ctx.state)
+  if (limit == null || leadStillHome(ctx)) return
+  const over = halfRuns(ctx.state) - limit
+  if (over < 0) return
+  if (over > 0) takeBackRunsPast(ctx, over)
+  limitEndsHalf(ctx, 'runLimit')
+}
+
+/**
+ * Takes back `over` of the runs this play scored, the trailing runners'
+ * first. A runner past the run limit does not score, and has no row on the
+ * play, as on a home run or a wild pitch: his row goes, and he is left
+ * headed home, undecided, until the half's end clears him. Between pitches,
+ * in a half read from documents already at the limit, the only run that is
+ * the action's own is the one just recorded: its row goes, with no event of
+ * its own, and nothing is pending to leave him in.
+ */
+function takeBackRunsPast(ctx: Ctx, over: number): void {
+  const pending = ctx.state.pending
+  const play = current(ctx)
+  const trailing = play.runners
+    .slice(pending?.originalRunnerRecordCount ?? -1)
+    .filter(row => row.movement.runScored === true)
+    .sort((a, b) => a.movement.start - b.movement.start)
+    .slice(0, over)
+  for (const row of trailing) {
+    const index = play.runners.indexOf(row)
+    play.runners.splice(index, 1)
+    play.source.teamstation.runnerActions!.splice(index, 1)
+    // The events of the rows after it point one row earlier.
+    for (const event of play.playEvents) {
+      const entry = event.details.runnerEntry
+      if (entry != null && entry > index) event.details.runnerEntry = entry - 1
+    }
+    ctx.runTakenBack = row.details.movementReason
+    if (pending != null)
+      pending.movements.find(
+        move => move.playerId === row.details.runner.id
+      )!.decision = 'pending'
+  }
+  countRbi(play)
+  line(ctx).teams[battingSide(ctx.state)].runs -= trailing.length
+  if (trailing.length > 0)
+    ctx.out.push({ type: 'runsTakenBack', runs: trailing.length })
+}
+
+/**
+ * A limit ends the half: the outs become 3, as a third out leaves them, so
+ * everything that stops at the third out stops here, and nobody else is
+ * asked about home. The play marks what ended it and the outs it added,
+ * which no runner made. With 3 out already there is nothing to add.
+ */
+function limitEndsHalf(ctx: Ctx, by: 'runLimit' | 'homeRunLimit'): void {
+  const l = line(ctx)
+  if (l.outs >= 3) return
+  const play = current(ctx)
+  play.source.teamstation.halfEndedBy = by
+  play.source.teamstation.outsAdded = 3 - l.outs
+  l.outs = 3
+  play.count.outs = 3
+  ctx.state.homeQueue = []
 }
 /** A runner's movement as an event of its own, after its runner entry. */
 function actionEvent(
@@ -536,7 +650,13 @@ function filePlay(ctx: Ctx): void {
   })
 }
 
-/** Files the calls already made while a result is still waiting on the scorer. */
+/**
+ * Files the calls already made while a result is still waiting on the scorer.
+ * A run held for a lead runner still headed home settles the run limit now:
+ * that runner never crosses, so nobody is left headed home, the runs past the
+ * limit are taken back from the trailing runners, and the half ends at it. So
+ * does a run held for a dropped third strike's batter who was never called.
+ */
 function filePartialResult(ctx: Ctx): void {
   const pending = ctx.state.pending!
   current(ctx).source.teamstation.partialResult = true
@@ -548,11 +668,26 @@ function filePartialResult(ctx: Ctx): void {
   }
   fileChoiceMovements(ctx)
   fileThirdOutChoiceBatter(ctx)
+  // A run held for a lead runner still headed home, or for a dropped third
+  // strike's batter never called, settles now.
+  if (leadStillHome(ctx)) {
+    ctx.state.homeQueue = []
+    settleRunLimit(ctx)
+  } else if (pending.outcome === 'Dropped Third Strike') settleRunLimit(ctx)
   filePlay(ctx)
 }
 
-/** Applies confirmed relay calls in their original order. */
-function applyAnsweredChoice(ctx: Ctx): void {
+/**
+ * Applies confirmed relay calls in their original order. The calls describe
+ * one defensive sequence, so the run limit is settled only once all of them
+ * are applied (`settleRunLimit`): a forced third out among them takes their
+ * runs back first, as with no limit, whichever order they were called in, and
+ * the runs still past the limit are then taken back from the trailing
+ * runners, so the lead runners keep theirs. With `settleNow` false, an out
+ * that follows the calls on the same play is made first, and the action's
+ * `settle` settles the limit after it.
+ */
+function applyAnsweredChoice(ctx: Ctx, settleNow = true): void {
   const pending = ctx.state.pending!
   const answered = pending.answeredChoice
   if (answered == null) return
@@ -591,11 +726,12 @@ function applyAnsweredChoice(ctx: Ctx): void {
         const rbi = earnsRbi(pending.outcome, reason)
         setBase(ctx, call.runner, 0)
         scoreRun(ctx, call.runner, rbi)
-        recordRunner(ctx, move, { reason, rbi })
+        recordRunner(ctx, move, { reason, rbi, holdRunLimit: true })
       }
     }
   }
   if (earlierCalls.size > 0) orderChoiceOuts(ctx, earlierCalls)
+  if (settleNow) settleRunLimit(ctx)
 }
 
 /** A later ordinary out can already have a row when a relay putout is filed.
@@ -650,10 +786,13 @@ function orderChoiceOuts(ctx: Ctx, earlierCalls: Map<number, number>): void {
   }
 }
 
-/** Places the choice advances after applying each remaining relay call. */
-function fileChoiceMovements(ctx: Ctx): void {
+/**
+ * Places the choice advances after applying each remaining relay call, the
+ * run limit settled as `applyAnsweredChoice` says.
+ */
+function fileChoiceMovements(ctx: Ctx, settleNow = true): void {
   const pending = ctx.state.pending!
-  applyAnsweredChoice(ctx)
+  applyAnsweredChoice(ctx, settleNow)
   // A choice normally places its safe runners together once everyone has a
   // destination. Outs already have entries, and home needs its separate call.
   if (pending.outcome === "Fielder's Choice" && pending.choiceApplied !== true)
@@ -1097,6 +1236,28 @@ function finishBetween(
   nextHalf(ctx)
 }
 
+/**
+ * A run between pitches, or on an award that keeps the appearance, reached
+ * the run limit: the at-bat is filed as the play that scored that run, and
+ * the half ends. A run past the limit, in a half read from documents already
+ * at it, was taken back: the at-bat is filed as the play that would have
+ * scored it. In such a half an `award` that scores nobody ends it too, and
+ * names the at-bat. The batter at the plate leads off his team's next half.
+ */
+function endHalfAtRunLimit(ctx: Ctx, award?: string): void {
+  const play = current(ctx)
+  const reason =
+    ctx.runTakenBack ??
+    play.runners.findLast(runner => runner.movement.runScored === true)?.details
+      .movementReason ??
+    award!
+  play.result.event = reason
+  play.result.description = reason
+  play.result.eventType = safeActionEventType(reason, 4)
+  filePlay(ctx)
+  nextHalf(ctx)
+}
+
 /** A run counts for the side; whether it was batted in is the runner's `rbi`. */
 function scoreRun(ctx: Ctx, runner: number, rbi: boolean): void {
   line(ctx).teams[battingSide(ctx.state)].runs++
@@ -1174,9 +1335,14 @@ function settle(ctx: Ctx): void {
   if (pending == null || choiceOpen(ctx.state)) return
   commitChoiceIfResolved(ctx)
   resolveAutomaticHomes(ctx)
+  // A run held for the play's calls, or for a runner ahead of it still headed
+  // home, settles the run limit once nothing holds it.
+  settleRunLimit(ctx)
   if (pending.sameAppearance === true && nextDecision(ctx.state) === 'close') {
     ctx.state.pending = null
-    finishBetween(ctx, pending.outcome, 0, 0)
+    if (current(ctx).source.teamstation.halfEndedBy === 'runLimit')
+      endHalfAtRunLimit(ctx, pending.outcome)
+    else finishBetween(ctx, pending.outcome, 0, 0)
   }
 }
 
@@ -1391,8 +1557,11 @@ function finishOut(ctx: Ctx, call: OutCall): void {
     if (l.outs + pendingPutouts(earlier) + 1 >= 3) {
       relay.calls = earlier
       // The scoring controls place their safe advances as the play completes.
-      if (call.relayCall == null) fileChoiceMovements(ctx)
-      else applyAnsweredChoice(ctx)
+      // The run limit waits for this out, which ends the half with the calls:
+      // forced, it takes back the runs they scored. The action's `settle`
+      // settles the limit after it.
+      if (call.relayCall == null) fileChoiceMovements(ctx, false)
+      else applyAnsweredChoice(ctx, false)
     }
   }
   if (l.outs >= 3) return
@@ -1918,15 +2087,26 @@ function battedResult(
     !baseIds(ctx.state).some(id => id != null)
   )
     refuse('illegal', "A fielder's choice needs a runner on base")
+  // A home run said to be neither is read as the batting team's limit has it.
+  const side = battingSide(ctx.state)
+  const kind =
+    play.source.teamstation.homeRunKind ?? unsaidHomeRunKind(ctx.state, side)
+  if (
+    outcome === 'Home Run' &&
+    kind === 'out-of-park' &&
+    atHomeRunLimit(ctx.state, side)
+  ) {
+    homeRunOverLimit(ctx, contact)
+    return
+  }
   // A stand-in at an empty position is known by his position alone.
   const standIn = play.hitData?.position
   const fielder =
     play.hitData?.fielder?.id ?? (isPosition(standIn) ? standIn : undefined)
-  const kind = play.source.teamstation.homeRunKind
   ctx.state.pending = newResolution(ctx, outcome, {
     contactKind: contact,
     fielder,
-    ...(outcome === 'Home Run' ? { homeRunKind: kind ?? 'in-park' } : {})
+    ...(outcome === 'Home Run' ? { homeRunKind: kind } : {})
   })
   if (outcome === 'Error') batterReachedOnError(ctx)
   play.result.event = outcome
@@ -1935,8 +2115,7 @@ function battedResult(
   play.source.teamstation.outcome = outcome
   if (GROUND_OUTS.includes(outcome) || outcome === 'Ball Caught')
     play.source.teamstation.outSubtype = outcome
-  if (outcome === 'Home Run')
-    play.source.teamstation.homeRunKind = kind ?? 'in-park'
+  if (outcome === 'Home Run') play.source.teamstation.homeRunKind = kind
   else {
     delete play.source.teamstation.homeRunKind
     delete play.source.teamstation.landingHeight
@@ -1979,6 +2158,36 @@ function illegalBunt(ctx: Ctx): void {
     reason: 'Illegal Bunt',
     fielders: [line(ctx).defense.C?.id ?? 'C']
   })
+}
+
+/**
+ * A home run over the fence with the batting team at its limit: the batter
+ * is out, the catcher's putout, and the runners hold. It is no hit, scores
+ * nobody and does not count toward the limit. Where the rules make it an
+ * inning-ending out, the half ends with it, the outs it added marked.
+ */
+function homeRunOverLimit(ctx: Ctx, contactKind: 'swing' | 'bunt'): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  play.result.event = 'Home Run Over Limit'
+  play.result.eventType = 'ts_hr_over_limit'
+  play.result.description = 'Home Run Over Limit'
+  detail.outcome = 'Home Run Over Limit'
+  // The ball left the park, and the field still draws where it went.
+  detail.homeRunKind = 'out-of-park'
+  ctx.state.pending = newResolution(ctx, 'Batter Out — Other', {
+    contactKind,
+    automaticAward: true
+  })
+  finishOut(ctx, {
+    runner: play.matchup.batter.id,
+    from: 0,
+    to: 0,
+    reason: 'Home Run Over Limit',
+    fielders: [line(ctx).defense.C?.id ?? 'C']
+  })
+  if (rulesOf(ctx.state).rules.overLimit === 'inningEndingOut')
+    limitEndsHalf(ctx, 'homeRunLimit')
 }
 
 function fieldingPlay(ctx: Ctx, action: FieldingPlayAction): void {
@@ -2441,6 +2650,20 @@ function returnHitAdvance(
   move.automaticHome = false
   setBase(ctx, action.runner, to)
   countRbi(play)
+  // Taking back the run that reached the run limit takes back the outs it
+  // added, and the runners still headed home are asked about again.
+  const detail = play.source.teamstation
+  if (
+    detail.halfEndedBy === 'runLimit' &&
+    detail.outsAdded != null &&
+    !runLimitReached(ctx.state)
+  ) {
+    line(ctx).outs -= detail.outsAdded
+    play.count.outs = line(ctx).outs
+    delete detail.halfEndedBy
+    delete detail.outsAdded
+    rebuildQueue(ctx)
+  }
   ctx.out.push({ type: 'runnerReturned', runner: action.runner, from, to })
   return true
 }
@@ -2491,8 +2714,17 @@ function commitSafe(
           moved(ctx, movement)
         }
       }
-      recordRunner(ctx, movement, { reason: pending.outcome })
-      if (action.legacyDroppedThirdStrike !== true) return
+      // A run scored while the batter is undecided waits for his call: an out
+      // at first that is the third out takes it back (a force), as in any
+      // order of the calls.
+      recordRunner(ctx, movement, {
+        reason: pending.outcome,
+        holdRunLimit: choiceOpen(ctx.state)
+      })
+      if (action.legacyDroppedThirdStrike !== true) {
+        if (!choiceOpen(ctx.state)) settleRunLimit(ctx)
+        return
+      }
     }
     let required = 0
     for (const other of [...pending.movements]
@@ -2574,7 +2806,7 @@ function commitSafe(
           point: locations[i]
         }))
       : undefined
-  recordRunner(ctx, movement, {
+  const stands = recordRunner(ctx, movement, {
     reason,
     rbi,
     credits:
@@ -2596,8 +2828,9 @@ function commitSafe(
   })
   if (action.error != null && action.errorEvent == null)
     line(ctx).teams[fieldingSide(ctx.state)].errors++
-  // A hit-offer advance belongs on the in-play pitch, not a new action event.
-  if (joining == null && !hitOffer)
+  // A hit-offer advance belongs on the in-play pitch, not a new action event,
+  // and a run taken back past the run limit has no row for one to name.
+  if (stands && joining == null && !hitOffer)
     actionEvent(ctx, action.runner, reason, action.pitchReference)
   moved(ctx, movement)
   settle(ctx)
@@ -2798,7 +3031,10 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
     // it moved: the lead runner writes or reuses it, and the rest join that
     // actual event, which may have been recorded by an earlier runner drag.
     let event: number | undefined
-    lead.forEach(advance => {
+    for (const advance of lead) {
+      // A run that reached the run limit, or one past it taken back, ended
+      // the half: the runners behind it stand where they were.
+      if (line(ctx).outs >= 3) break
       runnerMovement(
         ctx,
         {
@@ -2809,8 +3045,8 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
         },
         event
       )
-      event = current(ctx).runners.at(-1)!.details.playIndex
-    })
+      event = current(ctx).runners.at(-1)?.details.playIndex
+    }
     return
   }
   ctx.state.recentPitch = null
@@ -2856,6 +3092,7 @@ const BATTERY_LABELS = {
 function illegalPitch(ctx: Ctx): void {
   ctx.state.recentPitch = null
   playAction(ctx, 'illegal_pitch', 'Illegal Pitch')
+  const held = current(ctx)
   const penalty = rulesOf(ctx.state).rules.illegalPitchPenalty
   if (
     (penalty === 'ballAndAdvance' || penalty === 'managerChoice') &&
@@ -2870,6 +3107,8 @@ function illegalPitch(ctx: Ctx): void {
     applyAwardMovements(ctx, 'Illegal Pitch')
     // The award is closed before the ball, which needs no play open.
     settle(ctx)
+    // Its run reached the run limit and ended the half: no ball follows.
+    if (held.about.isComplete) return
   }
   pitch(ctx, { type: 'pitch', call: 'B' })
 }
@@ -3466,6 +3705,13 @@ export function applyAction(
         delete ctx.state.deferredLineups
     }
     settle(ctx)
+    // A run between pitches that reached the run limit ends the half now.
+    if (
+      ctx.state.pending == null &&
+      ctx.state.liveData.plays.currentPlay?.source.teamstation.halfEndedBy ===
+        'runLimit'
+    )
+      endHalfAtRunLimit(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
     const open = ctx.state.liveData.plays.currentPlay
     if (
