@@ -57,31 +57,6 @@ function privateJson(path: string, value: unknown): void {
   })
 }
 
-interface OwnedRelay {
-  endpoint: string
-  token: string
-  audit: string
-}
-
-/** The owned relay `CHAT_RECOVERY_RELAY` names, checked against the owner. */
-function ownedRelay(owner: RecoveryFixtureOwner): OwnedRelay {
-  const relayFile = process.env.CHAT_RECOVERY_RELAY
-  assert(
-    relayFile != null &&
-      resolve(relayFile).startsWith(resolve(owner.artifacts) + '/'),
-    'CHAT_RECOVERY_RELAY must name the owned relay settings'
-  )
-  const ready = JSON.parse(readFileSync(relayFile, 'utf8')) as OwnedRelay & {
-    disposable: true
-    source: string
-    upstream: string
-  }
-  assert.equal(ready.disposable, true)
-  assert.equal(ready.source, owner.source)
-  assert.equal(ready.upstream, owner.apiUrl)
-  return ready
-}
-
 interface FixtureProvider {
   client: TeamStationClient
   engine: ChatEngine
@@ -533,9 +508,7 @@ export async function prepareRecoveryFixture(args: string[]): Promise<string> {
         replyId: reply.id,
         replyBody: reply.body ?? ''
       },
-      other: { id: dm.id },
-      relay:
-        process.env.CHAT_RECOVERY_RELAY == null ? undefined : ownedRelay(owner)
+      other: { id: dm.id }
     })
     const fixture = {
       ...scene.fixture,
