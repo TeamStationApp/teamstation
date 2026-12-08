@@ -1,10 +1,25 @@
-import { type Expression, type Kysely, sql, type SqlBool } from 'kysely'
+import {
+  type Expression,
+  type ExpressionBuilder,
+  type Kysely,
+  type RawBuilder,
+  sql,
+  type SqlBool
+} from 'kysely'
 
 import { inningsPitched } from '../../common/statExtras'
 import { visibleGamesWhere, type VisibleScopes } from '../access'
 import { survivorsOf } from '../admin/people'
 import type { Database } from '../db/database'
 import { publicNames } from '../groups/playerNamePrivacy'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  elsewhereQuery,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { battingRates, DEFAULT_ERA_INNINGS, pitchingRates } from '../stats'
 import type { Reader } from '../users/readerNames'
 
@@ -262,6 +277,65 @@ export async function statSplits(
   const opponent = pitching
     ? sql.ref('plate_appearances.batting_team_id')
     : sql.ref('plate_appearances.pitching_team_id')
+  // The division the line counts in: the team's (`statDivision`), from a
+  // join made only for a split that reads it.
+  const counted = countedDivision('split_member')
+  const readsCounted = groups.has('division') || filter.divisionId != null
+  const allowed =
+    query.allGames === true ? undefined : visibleGamesWhere(scopes)
+  // A read meets only some teams' lines: some people's, one team's, the
+  // teams that played one opponent, or those of the games the reader sees.
+  // Only an admin's whole read takes every set.
+  const gameTeams = (
+    where: (
+      side: 'home' | 'away'
+    ) => (eb: ExpressionBuilder<Database, 'games'>) => Expression<SqlBool>
+  ): RawBuilder<unknown> =>
+    sql`${db
+      .selectFrom('games')
+      .select('games.home_team_id as id')
+      .where(where('home'))
+      .union(
+        db
+          .selectFrom('games')
+          .select('games.away_team_id as id')
+          .where(where('away'))
+      )}`
+  const opponentId = filter.opponentId
+  const teamsOf =
+    filter.userIds != null
+      ? sql`select distinct ${team} from plate_appearances
+          join gumbo_ids person_gumbo on person_gumbo.gumbo_id = ${person}
+         where person_gumbo.user_id = any(${filter.userIds}::text[])
+           and ${team} is not null`
+      : filter.teamId != null
+        ? null
+        : opponentId != null
+          ? gameTeams(
+              side => eb =>
+                eb(
+                  side === 'home' ? 'games.away_team_id' : 'games.home_team_id',
+                  '=',
+                  opponentId
+                )
+            )
+          : // A division's read is bounded by the division already, a smaller
+            // set than the teams of every game the reader sees.
+            allowed != null && filter.divisionId == null
+            ? gameTeams(() => allowed)
+            : null
+  const scope = {
+    divisionId: filter.divisionId,
+    teamId: filter.teamId,
+    teamsOf
+  }
+  const meetsEvery =
+    teamsOf == null && filter.teamId == null && filter.divisionId == null
+  const elsewhere = !readsCounted
+    ? []
+    : meetsEvery
+      ? elsewhereQuery(scope)
+      : await elsewhereDivisions(db, scope)
   const side = sql<'home' | 'away' | null>`case
     when ${team} = games.home_team_id then 'home'
     when ${team} = games.away_team_id then 'away'
@@ -286,6 +360,11 @@ export async function statSplits(
     .innerJoin('games', 'games.id', 'plate_appearances.game_id')
     .leftJoin('gumbo_ids', join =>
       join.on(sql<SqlBool>`gumbo_ids.gumbo_id = ${person}`)
+    )
+    .$if(readsCounted, qb =>
+      qb.leftJoin(statDivisionJoin(elsewhere, 'split_member'), join =>
+        join.on(statDivisionOn('split_member', team))
+      )
     )
     .select([
       sql<number>`count(distinct plate_appearances.game_id)::int`.as('games'),
@@ -332,8 +411,8 @@ export async function statSplits(
     grouped.push(opponent)
   }
   if (groups.has('division')) {
-    q = q.select('games.division_id as divisionId')
-    grouped.push(sql`games.division_id`)
+    q = q.select(counted.as('divisionId'))
+    grouped.push(counted)
   }
   if (groups.has('game')) {
     q = q.select('plate_appearances.game_id as gameId')
@@ -356,8 +435,6 @@ export async function statSplits(
     grouped.push(firstPitchColumn)
   }
 
-  const allowed =
-    query.allGames === true ? undefined : visibleGamesWhere(scopes)
   if (allowed != null) q = q.where(allowed)
   // A batter's line is his plate appearances, and a run he batted in on
   // another's (a pinch hitter's on a strikeout); rows of outs alone and of
@@ -393,8 +470,19 @@ export async function statSplits(
     q = q.where(sql<SqlBool>`${team} = ${filter.teamId}`)
   if (filter.opponentId != null)
     q = q.where(sql<SqlBool>`${opponent} = ${filter.opponentId}`)
-  if (filter.divisionId != null)
-    q = q.where('games.division_id', '=', filter.divisionId)
+  // The games the division can count, by indexed columns; then the lines
+  // that count in it. With a team as well, that team's lines from games
+  // filed in the division are in it too, as `statRows` keeps them.
+  if (filter.divisionId != null) {
+    const divisionId = filter.divisionId
+    q = q
+      .where(await listedInDivision(db, divisionId))
+      .where(
+        filter.teamId == null
+          ? sql<SqlBool>`${counted} = ${divisionId}`
+          : sql<SqlBool>`(${counted} = ${divisionId} or games.division_id = ${divisionId})`
+      )
+  }
   if (filter.from != null) q = q.where('games.start_at', '>=', filter.from)
   if (filter.to != null) q = q.where('games.start_at', '<', filter.to)
   if (filter.side === 'home')

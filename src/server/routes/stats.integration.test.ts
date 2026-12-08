@@ -9,6 +9,10 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { asUserId, mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Database } from '../db/database'
@@ -56,6 +60,11 @@ const stranger = mintUser()
 const teammate = mintUser()
 const divisionFan = mintUser()
 const hawksFan = mintUser()
+// The cross-division world's players and readers.
+const cPlayer = mintUser()
+const bPlayer = mintUser()
+const bMember = mintUser()
+const cMember = mintUser()
 
 describe('one player’s figures', function () {
   this.timeout(60000)
@@ -775,6 +784,223 @@ describe('one player’s figures', function () {
         `/players/${userIdOfGumbo(jordan)}/stats?year=2019`
       )
       expect(body.splits).deep.equals({ by: 'game', batting: [], pitching: [] })
+    })
+  })
+
+  describe('a game between teams of two divisions', function () {
+    let world: CrossDivisionWorld
+    // C's batter's plays in the C-vs-B game filed in B.
+    const cbSingle = makeId('event')
+    const cbDouble = makeId('event')
+
+    before(async function () {
+      if (db == null) return this.skip()
+      const the = db
+      world = await crossDivisionWorld(the, 'stats')
+      const { games, teams } = world
+      await insertFixtureUsers(
+        the,
+        [cPlayer, bPlayer, bMember, cMember].map(user => ({
+          id: userIdOfGumbo(user),
+          legacyId: legacyId(user),
+          display_name: `Cross ${user}`
+        }))
+      )
+      const now = new Date()
+      await the
+        .insertInto('division_members')
+        .values([
+          {
+            id: makeId('divisionMember'),
+            user_id: userIdOfGumbo(bMember),
+            division_id: world.b,
+            joined_at: now
+          },
+          {
+            id: makeId('divisionMember'),
+            user_id: userIdOfGumbo(cMember),
+            division_id: world.c,
+            joined_at: now
+          }
+        ])
+        .execute()
+      // Each of the C player's lines its own size, so a total says which
+      // games it holds: 3 at-bats in bcInC, 4 in cbInB, 5 in cdInD.
+      const line = (
+        gameId: string,
+        team: string,
+        user: number,
+        ab: number
+      ): Record<string, unknown> => ({
+        id: makeId('gamePlayerStats'),
+        game_id: gameId,
+        gumbo_id: user,
+        team_id: team,
+        pa: ab,
+        ab,
+        h: 1
+      })
+      await the
+        .insertInto('game_player_stats')
+        .values([
+          line(games.bcInC, teams.c1, cPlayer, 3),
+          line(games.cbInB, teams.c1, cPlayer, 4),
+          line(games.cdInD, teams.c1, cPlayer, 5),
+          line(games.cbInB, teams.b1, bPlayer, 2),
+          line(games.bcInC, teams.b1, bPlayer, 2)
+        ] as never)
+        .execute()
+      await the
+        .insertInto('events')
+        .values(
+          [cbSingle, cbDouble].map((id, atBatIndex) => ({
+            id,
+            gameId: games.cbInB,
+            battingTeamId: teams.c1,
+            hidden: false,
+            startTime: new Date('2027-04-10T17:30:00Z'),
+            createdAt: now,
+            updatedAt: now,
+            gumbo: JSON.stringify({
+              about: { atBatIndex, inning: 1, halfInning: 'top' },
+              result: { eventType: atBatIndex === 0 ? 'single' : 'double' },
+              matchup: { batter: { id: cPlayer } }
+            })
+          }))
+        )
+        .execute()
+    })
+
+    /** The ownership cutover's flag, set for `run` and put back after. */
+    const afterCutover = async (run: () => Promise<void>): Promise<void> => {
+      const the = db!
+      const held = await the
+        .selectFrom('system_settings')
+        .select('value')
+        .where('key', '=', 'creation.hierarchyReady')
+        .executeTakeFirst()
+      await the
+        .insertInto('system_settings')
+        .values({ key: 'creation.hierarchyReady', value: true })
+        .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
+        .execute()
+      try {
+        await run()
+      } finally {
+        if (held == null)
+          await the
+            .deleteFrom('system_settings')
+            .where('key', '=', 'creation.hierarchyReady')
+            .execute()
+        else
+          await the
+            .updateTable('system_settings')
+            .set({ value: held.value })
+            .where('key', '=', 'creation.hierarchyReady')
+            .execute()
+      }
+    }
+
+    const statsOf = async (query: string, actor = cPlayer): Promise<any> =>
+      (await ask(`/players/${userIdOfGumbo(cPlayer)}/stats${query}`, actor))
+        .body
+
+    it('counts a player’s game filed in another division of his team’s in his own, and offers only the divisions he counts in', async function () {
+      const inC = await statsOf(`?divisionId=${world.c}`)
+      expect(inC.games).equals(2)
+      expect(inC.batting.ab).equals(7)
+      const offered = inC.options.divisions.map(
+        (division: any) => division.divisionId
+      )
+      expect(offered).to.have.members([world.c, world.d])
+      const inB = await statsOf(`?divisionId=${world.b}`)
+      expect(inB.games).equals(0)
+      expect(inB.batting).equals(null)
+    })
+
+    it('opens the box score’s player on its game, with the game’s division and the side’s team', async function () {
+      const body = await statsOf(
+        `?divisionId=${world.b}&teamId=${world.teams.c1}`
+      )
+      expect(body.games).equals(1)
+      expect(body.batting.ab).equals(4)
+      expect(
+        body.options.divisions.map((division: any) => division.divisionId)
+      ).to.have.members([world.c, world.d])
+    })
+
+    it('shows his line to a member of the division the game is filed in', async function () {
+      // A member of B alone reaches no team of his: only the game's own
+      // division admits the line, which counts in C.
+      const all = await statsOf('', bMember)
+      expect(all.games).equals(1)
+      expect(all.batting.ab).equals(4)
+      const inC = await statsOf(`?divisionId=${world.c}`, bMember)
+      expect(inC.games).equals(1)
+      expect(inC.batting.ab).equals(4)
+    })
+
+    it('lists his game filed in B in C’s table, and not the B player’s lines', async function () {
+      const { status, body } = await ask(`/divisions/${world.c}/stats`, cMember)
+      expect(status).equals(200)
+      const batters = new Map(
+        body.batting.map((line: any) => [line.userId, line.ab])
+      )
+      expect(batters.get(userIdOfGumbo(cPlayer))).equals(7)
+      expect(batters.has(userIdOfGumbo(bPlayer))).equals(false)
+    })
+
+    it('leaves the game filed in B out of C’s table for a member whose team only competes in C, after the cutover', async function () {
+      const the = db!
+      const table = async (): Promise<number | undefined> =>
+        (
+          (await ask(`/divisions/${world.c}/stats`, cMember)).body
+            .batting as any[]
+        ).find(line => line.userId === userIdOfGumbo(cPlayer))?.ab
+      await afterCutover(async () => {
+        // While C is c1's parent, its member reaches c1.
+        expect(await table()).equals(7)
+        await the
+          .deleteFrom('division_team_parents')
+          .where('division_id', '=', world.c)
+          .where('team_id', '=', world.teams.c1)
+          .execute()
+        try {
+          // Only the game filed in C admits his line now.
+          expect(await table()).equals(3)
+        } finally {
+          await the
+            .insertInto('division_team_parents')
+            .values({ division_id: world.c, team_id: world.teams.c1 })
+            .execute()
+        }
+      })
+    })
+
+    it('lists his plays in the game filed in B under C, each answering C', async function () {
+      const plays = async (query: string, actor = cPlayer): Promise<any[]> =>
+        (await ask(`/players/${userIdOfGumbo(cPlayer)}/plays${query}`, actor))
+          .body
+      const inC = await plays(`?divisionId=${world.c}`)
+      expect(inC.map(play => play.eventId)).to.have.members([
+        cbSingle,
+        cbDouble
+      ])
+      expect(inC.map(play => play.divisionId)).deep.equals([world.c, world.c])
+      expect(await plays(`?divisionId=${world.b}`)).deep.equals([])
+      // A member of B alone sees them through the game's own division, and
+      // each still answers the division it counts in.
+      for (const query of ['', `?divisionId=${world.c}`]) {
+        const seen = await plays(query, bMember)
+        expect(seen.map(play => play.eventId)).to.have.members([
+          cbSingle,
+          cbDouble
+        ])
+        expect(seen.map(play => play.divisionId)).deep.equals([
+          world.c,
+          world.c
+        ])
+      }
     })
   })
 })
