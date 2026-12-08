@@ -14,6 +14,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { HeaderSlotProvider } from '../components/headerSlot'
 import { GameFormScreen, type GameSettingsResult } from './GameFormScreen'
 
 /**
@@ -135,8 +136,8 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
   return f
 }
 
-async function mount(f: Fixture): Promise<void> {
-  await mountElement(
+function form(f: Fixture): React.ReactElement {
+  return (
     <GameFormScreen
       client={f.client}
       mode={{ kind: 'edit', gameId: 'game_demo' }}
@@ -146,7 +147,31 @@ async function mount(f: Fixture): Promise<void> {
       }}
     />
   )
+}
+
+async function mount(f: Fixture): Promise<void> {
+  await mountElement(form(f))
   await settle()
+}
+
+/** Mounts the form under a header that lends its Back; reads who holds it. */
+async function mountUnderHeader(
+  f: Fixture
+): Promise<() => (() => void) | null> {
+  let back: (() => void) | null = null
+  await mountElement(
+    <HeaderSlotProvider
+      headerHeight={48}
+      onHandoff={() => undefined}
+      onBackOverride={handler => {
+        back = handler
+      }}
+    >
+      {form(f)}
+    </HeaderSlotProvider>
+  )
+  await settle()
+  return () => back
 }
 
 function choice(name: string): HTMLElement {
@@ -437,6 +462,96 @@ describe('Counts in on Game Settings', () => {
     expect(find('Move to Demo South')).not.equals(undefined)
     expect(find('Not now')).not.equals(undefined)
     expect(f.saved).length(0)
+  })
+
+  it('opens the swap prompt without an earlier refusal from Counts in', async () => {
+    const f = fixture()
+    f.client.moveGameDivision = async (gameId, divisionId) => {
+      f.moves.push([gameId, divisionId])
+      throw new Error('Demo move refused')
+    }
+    await mount(f)
+    await press('Counts in Demo South')
+    await settle()
+    expect(countsRow()).includes('Demo move refused')
+    await press('Swap home and away')
+    await press('Save')
+    await settle()
+    expect(text()).includes(PROMPT)
+    expect(text()).not.includes('Demo move refused')
+  })
+
+  it('spins only Move while the prompt’s move is on its way', async () => {
+    const f = fixture()
+    let answered: (() => void) | undefined
+    f.client.moveGameDivision = async (gameId, divisionId) => {
+      f.moves.push([gameId, divisionId])
+      await new Promise<void>(resolve => {
+        answered = resolve
+      })
+      return answer({ divisionId })
+    }
+    await mount(f)
+    await press('Swap home and away')
+    await press('Save')
+    await settle()
+    await press('Move to Demo South')
+    // One spinner, Move's: Save keeps its label, disabled, not busy.
+    expect(document.querySelectorAll('[role="progressbar"]')).length(1)
+    const save = find('Save')
+    expect(save, 'Save').not.equals(undefined)
+    expect(save?.getAttribute('aria-busy')).not.equals('true')
+    expect(save?.getAttribute('aria-disabled')).equals('true')
+    expect(disabled('Not now')).equals(true)
+    answered!()
+    await settle()
+    expect(f.saved).length(1)
+  })
+
+  it('closes with the swap’s notice on the header’s Back', async () => {
+    const f = fixture()
+    const back = await mountUnderHeader(f)
+    // Before the swap, Back leaves the screen as it always does.
+    expect(back()).equals(null)
+    await press('Swap home and away')
+    await press('Save')
+    await settle()
+    expect(text()).includes(PROMPT)
+    back()!()
+    expect(f.cancels).equals(0)
+    expect(f.moves).length(0)
+    expect(f.saved).deep.equals([
+      {
+        id: 'game_demo',
+        status: 'accepted',
+        gameId: 'game_demo',
+        notice: SWAPPED
+      }
+    ])
+  })
+
+  it('holds the header’s Back while the prompt’s move is on its way', async () => {
+    const f = fixture()
+    let answered: (() => void) | undefined
+    f.client.moveGameDivision = async (gameId, divisionId) => {
+      f.moves.push([gameId, divisionId])
+      await new Promise<void>(resolve => {
+        answered = resolve
+      })
+      return answer({ divisionId })
+    }
+    const back = await mountUnderHeader(f)
+    await press('Swap home and away')
+    await press('Save')
+    await settle()
+    await press('Move to Demo South')
+    back()!()
+    expect(f.saved).length(0)
+    answered!()
+    await settle()
+    expect(f.saved.map(result => result.notice)).deep.equals([
+      `${SWAPPED}. Counts in Demo South.`
+    ])
   })
 
   it('reads nothing of divisions when creating a game', async () => {

@@ -15,6 +15,7 @@ import { EventArrivalField } from '../components/EventArrivalField'
 import { EventScheduleFields } from '../components/EventScheduleFields'
 import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
+import { useBackOverride } from '../components/headerSlot'
 import { ListRow } from '../components/ListRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -374,6 +375,9 @@ export function GameFormScreen({
       newHome != null &&
       newHome.divisionId !== fresh.divisionId
     ) {
+      // The prompt opens clean, as useConfirmedAction's does: a refusal
+      // left by an earlier move from Counts in is not this question's.
+      setMoveError('')
       setMovePrompt({ team: draft.home!.group.name, division: newHome, notice })
       return
     }
@@ -510,6 +514,12 @@ export function GameFormScreen({
   const eventMode = eventType !== 'game'
   const title = creating ? titles[eventType] : 'Game Settings'
   const handoff = useTitleHandoff(title)
+  // The swap is saved while its prompt is open, so the header's Back answers
+  // it as Not now does, closing with the swap's notice. A move on its way
+  // holds Back until it answers.
+  useBackOverride(movePrompt != null, () => {
+    if (movePrompt != null && !sending.current) keepDivision(movePrompt.notice)
+  })
   const heading = (
     <View ref={handoff.ref} collapsable={false}>
       <Text style={styles.title} accessibilityRole="header">
@@ -985,8 +995,9 @@ export function GameFormScreen({
             <Button
               label={resetShown ? 'Reset and Swap' : 'Save'}
               block
-              // A move from Counts in spins beside Counts in, not here.
-              busy={busy && moving == null}
+              // A move spins where it was asked for, beside Counts in or on
+              // the prompt's Move, not here.
+              busy={busy && moving == null && !prompting}
               color={resetShown ? theme.dangerColor : theme.successColor}
               disabled={
                 (!permitted && !(swapOnly && onlySwapped())) ||
@@ -1147,10 +1158,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.activeColor,
     fontFamily: theme.semiBoldTextFont
   },
+  // The form's label-to-control gap (`fieldRow`), inset as the card's team
+  // rows are.
   counts: {
-    gap: theme.rem(0.5),
+    gap: theme.rem(0.375),
     paddingHorizontal: theme.rem(theme.cardContentInsetRem),
-    paddingVertical: theme.rem(0.75),
+    paddingVertical: theme.rem(theme.cardContentInsetRem),
     borderTopWidth: 1,
     borderTopColor: theme.defaultBorderColor
   },
