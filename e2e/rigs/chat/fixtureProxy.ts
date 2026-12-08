@@ -91,15 +91,17 @@ export function fixtureProxy(
     cursors.push({ event, at: now() })
     return cursors.length
   }
-  const cursor = (afterEvent: unknown): { event: number; at: number } => {
+  const cursor = (
+    afterEvent: unknown
+  ): { event: number; at: number; handedOut: boolean } => {
     const n = Number(afterEvent ?? 0)
-    if (n === 0) return { event: 0, at: -Infinity }
+    if (n === 0) return { event: 0, at: -Infinity, handedOut: false }
     const found = Number.isInteger(n) && n > 0 ? cursors[n - 1] : undefined
     if (found == null)
       throw new Error(
         `event ${String(afterEvent)} was never handed out as a lastEvent`
       )
-    return found
+    return { ...found, handedOut: true }
   }
 
   const fault = async (detail: Json): Promise<Json> => {
@@ -161,7 +163,13 @@ export function fixtureProxy(
     return { ok: true, cleared: true, settled }
   }
 
-  /** The recording after `afterEvent`'s event, with a new cursor as `lastEvent`. */
+  /**
+   * The recording after `afterEvent`'s event, with a new cursor as
+   * `lastEvent`. After a cursor it handed out, it throws when the recording
+   * no longer holds the event just past it, since the events between fell
+   * off its cap and an absence check would pass on what it cannot see. With
+   * no cursor (0) it reads whatever the recording holds.
+   */
   const events = async (
     afterEvent: unknown,
     filter: Record<string, string | undefined>
@@ -170,7 +178,19 @@ export function fixtureProxy(
     const answered = (await control.call(
       'GET',
       recordingQuery({ after: String(after.event), ...filter })
-    )) as { events: Json[]; lastEvent: number }
+    )) as { events: Json[]; lastEvent: number; firstEvent?: unknown }
+    if (after.handedOut) {
+      const first = answered.firstEvent
+      if (typeof first !== 'number')
+        throw new Error(
+          `the recording answered no firstEvent after event ${after.event}`
+        )
+      if (first > after.event + 1)
+        throw new Error(
+          `the recording's firstEvent ${first} is past event ${after.event + 1}: ` +
+            `events ${after.event + 1}-${first - 1} fell off its cap`
+        )
+    }
     return {
       events: answered.events,
       lastEvent: handOut(answered.lastEvent),
