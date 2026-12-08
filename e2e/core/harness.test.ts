@@ -2431,6 +2431,31 @@ describe("a stack control that keeps a run's request rules", function () {
     await clearRules()
     expect(calls).deep.equals(['DELETE rules/r1'])
   })
+
+  it('keeps and forgets a rule by its route with a leading slash or a query', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', '/rules', {})
+    await control.call('PUT', '//rules?note=1', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', '/rules/r3')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    await control.call('PUT', '/rules', {})
+    await control.call('DELETE', '/rules?all=1')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals([])
+  })
 })
 
 describe('a stack control around an API restart', function () {

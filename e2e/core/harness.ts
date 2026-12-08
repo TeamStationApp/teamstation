@@ -356,18 +356,21 @@ export function keptRules(control: StackControl): {
   clearRules: () => Promise<void>
 } {
   const kept = new Set<string>()
-  const ruleRoute = /^rules\/([^/?]+)$/
+  const ruleRoute = /^rules\/([^/]+)$/
   return {
     control: {
       ...control,
       call: async (method, route, body) => {
         const reply = await control.call(method, route, body)
+        // The route as the control sends it: no leading slash (the control
+        // strips them), and without its query.
+        const path = route.replace(/^\/+/, '').replace(/[?#].*$/, '')
         const id: unknown = reply?.rule?.id
-        if (method === 'PUT' && route === 'rules' && typeof id === 'string')
+        if (method === 'PUT' && path === 'rules' && typeof id === 'string')
           kept.add(id)
-        const one = ruleRoute.exec(route)
+        const one = ruleRoute.exec(path)
         if (method === 'DELETE' && one != null) kept.delete(one[1])
-        if (method === 'DELETE' && route === 'rules') kept.clear()
+        if (method === 'DELETE' && path === 'rules') kept.clear()
         return reply
       }
     },
