@@ -197,6 +197,11 @@ interface Recorded {
   route?: Array<{ id: FielderRef; point: Point }>
   thrower?: Point
   defender?: Point
+  /**
+   * A run this movement scores waits for the rest of the play's calls before
+   * it can reach the run limit, as a force out among them takes it back.
+   */
+  holdRunLimit?: boolean
 }
 /** Writes one runner's movement onto the current play. */
 function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
@@ -267,7 +272,12 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   })
   play.count = count(ctx)
   // The run that brings the half's runs to the run limit ends the half.
-  if (scored && line(ctx).outs < 3 && runLimitReached(state))
+  if (
+    scored &&
+    record.holdRunLimit !== true &&
+    line(ctx).outs < 3 &&
+    runLimitReached(state)
+  )
     limitEndsHalf(ctx, 'runLimit')
 }
 
@@ -494,8 +504,15 @@ function filePartialResult(ctx: Ctx): void {
   filePlay(ctx)
 }
 
-/** Applies confirmed relay calls in their original order. */
-function applyAnsweredChoice(ctx: Ctx): void {
+/**
+ * Applies confirmed relay calls in their original order. They describe one
+ * defensive sequence, so a run among them reaches the run limit only once all
+ * of them are applied: a forced third out among them takes the run back, as
+ * with no limit, whichever order they were called in. A runner past the limit
+ * still does not score. With `settleRunLimit` false, an out that follows the
+ * calls on the same play settles it instead.
+ */
+function applyAnsweredChoice(ctx: Ctx, settleRunLimit = true): void {
   const pending = ctx.state.pending!
   const answered = pending.answeredChoice
   if (answered == null) return
@@ -523,6 +540,8 @@ function applyAnsweredChoice(ctx: Ctx): void {
         runnerLocation: call.location
       })
     } else {
+      // A runner past the run limit does not score.
+      if (call.to === 4 && runLimitReached(ctx.state)) continue
       move.to = call.to
       move.decision = 'safe'
       move.force = call.to === move.from + 1 && forcedFrom(ctx.state, move.from)
@@ -534,11 +553,13 @@ function applyAnsweredChoice(ctx: Ctx): void {
         const rbi = earnsRbi(pending.outcome, reason)
         setBase(ctx, call.runner, 0)
         scoreRun(ctx, call.runner, rbi)
-        recordRunner(ctx, move, { reason, rbi })
+        recordRunner(ctx, move, { reason, rbi, holdRunLimit: true })
       }
     }
   }
   if (earlierCalls.size > 0) orderChoiceOuts(ctx, earlierCalls)
+  if (settleRunLimit && line(ctx).outs < 3 && runLimitReached(ctx.state))
+    limitEndsHalf(ctx, 'runLimit')
 }
 
 /** A later ordinary out can already have a row when a relay putout is filed.
@@ -593,10 +614,13 @@ function orderChoiceOuts(ctx: Ctx, earlierCalls: Map<number, number>): void {
   }
 }
 
-/** Places the choice advances after applying each remaining relay call. */
-function fileChoiceMovements(ctx: Ctx): void {
+/**
+ * Places the choice advances after applying each remaining relay call, the
+ * run limit settled as `applyAnsweredChoice` says.
+ */
+function fileChoiceMovements(ctx: Ctx, settleRunLimit = true): void {
   const pending = ctx.state.pending!
-  applyAnsweredChoice(ctx)
+  applyAnsweredChoice(ctx, settleRunLimit)
   // A choice normally places its safe runners together once everyone has a
   // destination. Outs already have entries, and home needs its separate call.
   if (pending.outcome === "Fielder's Choice" && pending.choiceApplied !== true)
@@ -1294,8 +1318,10 @@ function finishOut(ctx: Ctx, call: OutCall): void {
     if (l.outs + pendingPutouts(earlier) + 1 >= 3) {
       relay.calls = earlier
       // The scoring controls place their safe advances as the play completes.
-      if (call.relayCall == null) fileChoiceMovements(ctx)
-      else applyAnsweredChoice(ctx)
+      // The run limit waits for this out, which ends the half with the calls:
+      // forced, it takes back a run they scored.
+      if (call.relayCall == null) fileChoiceMovements(ctx, false)
+      else applyAnsweredChoice(ctx, false)
     }
   }
   if (l.outs >= 3) return
