@@ -1570,8 +1570,12 @@ const gumboEventType = {
     'on base by hand), `ts_batter_out` (a batter out on a play MLB has no ' +
     'code for), `ts_batting_order` (a change of batting order), ' +
     '`ts_courtesy_runner` (a pinch runner who takes a runner’s base and ' +
-    'leaves the batting order as it is) and `ts_at_bat_ended` (an at-bat ' +
-    'the half was ended in with only pitches in it, no plate appearance). ' +
+    'leaves the batting order as it is), `ts_at_bat_ended` (an at-bat ' +
+    'the half was ended in with only pitches in it, no plate appearance), ' +
+    "and softball's: `ts_hr_over_limit` (a home run past the game's " +
+    "limit, the batter's out), `illegal_pitch` (softball's balk), " +
+    '`ts_automatic_out` (an empty spot in the batting order coming up) and ' +
+    '`sac_slap` (a sacrifice on a slap). ' +
     'A post ' +
     'may still send `catcher_interference`, `placed_runner` or ' +
     '`manual_placement`; they are stored as `catcher_interf`, ' +
@@ -1587,7 +1591,14 @@ const gumboPosition = {
   type: 'object',
   required: ['code', 'name', 'type', 'abbreviation'],
   properties: {
-    code: { type: 'string', enum: sorted(POSITION_CODES) },
+    code: {
+      type: 'string',
+      enum: sorted(POSITION_CODES),
+      description:
+        "MLB's position codes, and TeamStation's for softball's tenth and " +
+        'eleventh fielders: `14` the short fielder (`SF`) and `15` the extra ' +
+        'fielder (`EF`).'
+    },
     name: { type: 'string' },
     type: { type: 'string' },
     abbreviation: { type: 'string' }
@@ -2111,7 +2122,8 @@ const gumboSchemas = {
             enum: sorted(PITCH_CODES),
             description:
               "MLB's pitch codes (`api/v1/pitchCodes`). TeamStation writes " +
-              '`B`, `C`, `S`, `F`, `T`, `L` and `H` from the call, and for the ' +
+              '`B`, `C`, `S`, `F`, `T`, `L`, `H` and its own `U` (the batter ' +
+              'hit by his own ball, a strike) from the call, and for the ' +
               'ball in play `E` when it scored a run, else `X` when it made an ' +
               'out, else `D`. A dropped third strike is an `S`.'
           },
