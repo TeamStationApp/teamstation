@@ -30,8 +30,8 @@ import {
  *   than a request scans, and hidden plays among them, so a page of his
  *   highlights can come up short, or empty, with more to read.
  * - One game has 300 highlights.
- * - Demo League A manages umpires: a Field 2 optional in the regular season
- *   and required in the playoffs, two kinds of note, and assignments.
+ * - Demo League A manages umpires: a Field 2 optional in the regular division
+ *   and required in the playoffs division, two kinds of note, and assignments.
  * - Demo Visitors in Demo Standalone are the public team and division, with a
  *   private team event a guest must never see.
  *

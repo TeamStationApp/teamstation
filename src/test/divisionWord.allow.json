@@ -365,7 +365,6 @@
   "src/server/tess/tess.integration.ts:188",
   "src/test/divisionWord.allow.json",
   "src/test/divisionWord.test.ts",
-  "src/test/longListsSeed.ts:33",
   "src/test/teamScheduleFixture.ts:37",
   "src/test/tessFixture.ts:373",
   "src/test/tessFixture.ts:377",
