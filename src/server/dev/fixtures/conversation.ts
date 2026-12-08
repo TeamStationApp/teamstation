@@ -76,6 +76,10 @@ async function markAdult(
  *   Heron.
  * - `former`: the holder's direct conversation with the former member, who
  *   met the holder on the Driftwood Dippers and has left it.
+ * - `bitterns`: the Beacon Bitterns, the holder's team with the viewer and
+ *   the switcher, in no season. Its Members chat is how the holder and the
+ *   viewer name each other, and the holder the switcher, when the history
+ *   scenarios open direct conversations between them.
  * - The authorization probe: the youth (a minor) plays for the Tidewater
  *   Terns, which the coach made, in the Bayside Youth Baseball league's
  *   season; the guardian is the youth's, an included adult. The coach is
@@ -209,6 +213,12 @@ export async function runConversation(
   const cranes = await team('Cedar Cranes', peer, [viewer], false)
   const larks = await team('Lantern Larks', holder, [locked], false)
   const dippers = await team('Driftwood Dippers', holder, [former], false)
+  const bitterns = await team(
+    'Beacon Bitterns',
+    holder,
+    [viewer, switcher],
+    false
+  )
   const terns = await team('Tidewater Terns', coach, [youth], true, {
     league: youthLeague,
     season: youthSeason
@@ -245,6 +255,7 @@ export async function runConversation(
       cranes,
       larks,
       dippers,
+      bitterns,
       terns,
       youthLeague,
       youthSeason,

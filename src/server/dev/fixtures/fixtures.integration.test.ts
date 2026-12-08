@@ -15,6 +15,7 @@ import {
 } from '../../../migrate/testDatabase'
 import { readPasswordRecord } from '../../auth/passwords'
 import { preparePreview } from '../../autoScheduler/previews'
+import { createDm } from '../../chat/dms'
 import { type Database, makeDatabase } from '../../db/database'
 import { accountMailEnabled } from '../../email/accountMail'
 import { hasPendingNotifications, inbox } from '../../notifications/inbox'
@@ -34,6 +35,7 @@ import {
   WORLDS
 } from './cli'
 import { runCoachGame } from './coachGame'
+import { runConversation } from './conversation'
 import { DATED_DAYS, runMessaging, runMessagingDated } from './messaging'
 import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
@@ -1107,6 +1109,58 @@ describe('fixture worlds', function () {
       new Date(times.find(row => row.id === id)!.created_at).getTime()
     const days = (at(one) - at(two)) / (24 * 60 * 60 * 1000)
     expect(days).greaterThan(DATED_DAYS - 0.01)
+  })
+
+  it("conversation world lets the holder name the viewer and the switcher, and the viewer name the holder, and keeps the other chats' members", async function () {
+    const world = await runConversation({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    const id = (role: string): string => world.accounts[role].userId
+    const members = async (team: string): Promise<string[]> =>
+      (
+        await the()
+          .selectFrom('chat_members')
+          .innerJoin(
+            'chat_conversations',
+            'chat_conversations.id',
+            'chat_members.conversation_id'
+          )
+          .select('chat_members.user_id')
+          .where('chat_conversations.kind', '=', 'teamMembers')
+          .where('chat_conversations.scope_id', '=', team)
+          .where('chat_members.left_at', 'is', null)
+          .execute()
+      )
+        .map(row => row.user_id)
+        .sort()
+    const roles = (...names: string[]): string[] => names.map(id).sort()
+    // Before the Bitterns, both refused with 403 notCandidate.
+    const viewerDm = await createDm(the(), id('viewer'), [
+      id('holder'),
+      id('peer')
+    ])
+    expect(viewerDm.created).equals(true)
+    const holderDm = await createDm(the(), id('holder'), [
+      id('viewer'),
+      id('switcher')
+    ])
+    expect(holderDm.created).equals(true)
+    expect(await members(world.ids.bitterns)).deep.equals(
+      roles('holder', 'viewer', 'switcher')
+    )
+    expect(await members(world.ids.herons)).deep.equals(
+      roles('peer', 'viewer', 'jordanAvery', 'jordanAbbott', 'switcher')
+    )
+    expect(await members(world.ids.quails)).deep.equals(roles('peer', 'viewer'))
+    expect(await members(world.ids.cranes)).deep.equals(roles('peer', 'viewer'))
+    expect(await members(world.ids.larks)).deep.equals(
+      roles('holder', 'locked')
+    )
+    expect(await members(world.ids.dippers)).deep.equals(
+      roles('holder', 'former')
+    )
   })
 
   it('creates accounts with no role by default and distinct passwords', async function () {
