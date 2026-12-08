@@ -10,7 +10,7 @@ import {
   withOpenStack
 } from './dropletStack'
 import type { MachineRemote } from './machine'
-import { HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
 
 /** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
 function fetchFailed(code: string, message: string): TypeError {
@@ -474,6 +474,11 @@ describe('opening a stack', function () {
     const named = opened.explain(refused) as Error
     expect(named).instanceOf(HarnessError)
     expect(named.cause).equals(refused)
+    // A Blocked thrown after the blip names a gap no forward causes: it stays as it was.
+    const gap = new BlockedError(
+      'mason-gap:memory-profiling: no device samples memory'
+    )
+    expect(opened.explain(gap)).equals(gap)
     // The work is handed the forward's dropped, to check before it records a catch.
     forward.dropped = undefined
     const seen = await withOpenStack(

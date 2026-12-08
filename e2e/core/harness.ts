@@ -3,11 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { HARNESS_MAILBOX } from '../../src/server/dev/fixtures/address'
 import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
 import { signInUnlessSignedIn } from './accountSession'
 import { appLinksFor } from './appLinks'
+import { readHandleFile } from './attach'
 import {
   applyEmulation,
   browserFor,
@@ -25,6 +27,7 @@ import {
 } from './checkpoint'
 import { isCloudDeviceId, markCloudPhone } from './cloudPhone'
 import { detectRow } from './detectRow'
+import { type OpenedStack, openStack } from './dropletStack'
 import { dumpAccount } from './dumps'
 import {
   fetchShowingCause,
@@ -35,6 +38,7 @@ import { findAccount, type FixtureManifest, worldIdsOf } from './fixtures'
 import { browserClassOf, deviceClassOf, readGoldenSuite } from './goldens'
 import type { ServerError } from './invariants'
 import { Budget, judgeHasAuthority } from './judge'
+import type { MachineRemote } from './machine'
 import type { MaestroDevice } from './maestro'
 import { freshAddresses } from './mail'
 import { ROOT } from './manifest'
@@ -74,9 +78,11 @@ import { goldensOf } from './visual'
  * deletes a device, and drives every device through the client it is
  * handed, loading no Mason client of its own. Version 2: the Mason target
  * replaces the hub, ids arrive qualified, and the handoff carries the
- * runner's tools and the handed settings.
+ * runner's tools and the handed settings. Version 3: the handoff may name the
+ * pool stack's handle file (`stack.handle`), which the harness opens for the
+ * scenario as `ctx.stack.attached`, and a TV role's app kind ends in `-tvos`.
  */
-export const HARNESS_VERSION = 2
+export const HARNESS_VERSION = 3
 
 /**
  * What the runner hands one run. Its `target`, `tools` and `settings`, which
@@ -118,6 +124,12 @@ export interface Handoff {
     baselineManifest?: string
     /** The stack's second origin, its pages stand-in. */
     pagesOrigin?: string
+    /**
+     * The path of the pool stack's handle file the runner holds, never its
+     * contents: opened for the scenario as `ctx.stack.attached` when its spec
+     * needs one of `HANDLE_SERVICES`.
+     */
+    handle?: string
   }
   /** Only the names the spec declared, as the caller passed them. */
   secrets: Record<string, string>
@@ -158,10 +170,12 @@ export interface HarnessDeps {
   /** How long `ctx.mail` waits, and how often it looks. */
   mailWaitMs?: number
   mailPollMs?: number
+  /** How a handed stack's machine is reached (`mason ssh`), for its database forward. */
+  remoteFor?: (machine: string) => MachineRemote
 }
 
 /** The mailbox a harness run's addresses are on: the stack's mail capture keeps it all. */
-export const HARNESS_MAILBOX = 'e2e@example.test'
+export { HARNESS_MAILBOX }
 
 /** What a pool stack supplies beside the ref's API and web build. */
 export const POOL_SERVICES = [
@@ -171,8 +185,19 @@ export const POOL_SERVICES = [
   'real-dictation',
   'google-maps',
   'reverse-proxy',
-  'log-collector'
+  'log-collector',
+  // The stack's publisher machine and its synthetic cameras.
+  'stream-publisher',
+  // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
+  'rtmp-bench'
 ]
+
+/**
+ * The pool services reached through the stack's handle: a spec that needs one
+ * gets the handed stack opened as `ctx.stack.attached`; any other opens
+ * nothing, whatever the runner hands over.
+ */
+export const HANDLE_SERVICES = ['stream-publisher', 'rtmp-bench']
 
 /** The old service names, read through the mapping table until M4 converts them. */
 const SERVICE_MAP: Record<string, string | null> = {
@@ -650,7 +675,15 @@ export function onCloud(given: { id: string; cloud?: boolean }): boolean {
   return given.cloud === true || isCloudDeviceId(given.id)
 }
 
-/** The app kind a platform's device launches, among the spec's. */
+/**
+ * The platform Mason builds a device class's app for, which an app kind ends
+ * in: `tvos` for the TV, otherwise its maestro-d platform.
+ */
+export function buildPlatformOf(deviceClass: string): string | undefined {
+  return deviceClass === 'apple-tv' ? 'tvos' : platformOf(deviceClass)
+}
+
+/** The app kind a build platform's device launches, among the spec's. */
 function appKindFor(
   apps: string[],
   platform: string | undefined
@@ -763,6 +796,10 @@ async function runScenarioInRun(
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
   let clearRules: (() => Promise<void>) | undefined
+  // The pool stack the runner handed over, its database forwarded here for
+  // the scenario's whole run (as `withOpenStack` does), closed in `finally`:
+  // only for a spec that needs a service the handle carries.
+  let opened: OpenedStack | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -777,6 +814,16 @@ async function runScenarioInRun(
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
+    if (
+      handoff.stack.handle != null &&
+      needs.services.some(service => HANDLE_SERVICES.includes(service))
+    ) {
+      opened = await openStack(
+        readHandleFile(handoff.stack.handle),
+        deps.remoteFor == null ? {} : { remoteFor: deps.remoteFor }
+      )
+    }
+    const attached = opened?.entry.handle
     const surface = handoff.surface
     if (handoff.fault != null) refuseUnreachable(handoff.fault, surface)
     if (handoff.goldensDir != null) {
@@ -820,7 +867,7 @@ async function runScenarioInRun(
     for (const role of needs.surfaces[surface]?.devices ?? []) {
       const given = handoff.devices[role.role]
       const platform = platformOf(given.deviceClass)
-      const kind = appKindFor(needs.apps, platform)
+      const kind = appKindFor(needs.apps, buildPlatformOf(given.deviceClass))
       const appId = kind == null ? undefined : handoff.apps[kind]
       const device = await live.maestro.attach({
         device: given.id,
@@ -888,6 +935,7 @@ async function runScenarioInRun(
         ? {}
         : { pagesOrigin: handoff.stack.pagesOrigin }),
       serverErrors: async since => await control?.serverLog(since),
+      ...(attached == null ? {} : { attached }),
       ...(scenarioControl == null
         ? {}
         : {
@@ -1174,10 +1222,18 @@ async function runScenarioInRun(
       throw failure
     }
     const verdict = statusFromCheckpoints(running.records)
+    // A forward that ended for good, or dropped and restarted, may be why a
+    // check failed: the harness's, as `withOpenStack` judges it.
+    const dropped = opened?.dropped()
+    if (dropped != null && verdict.status !== 'passed') {
+      throw new HarnessError(dropped)
+    }
     if (verdict.status !== 'passed')
       return finish(verdict.status, verdict.reason)
     return finish(degradations.length > 0 ? 'passed-degraded' : 'passed')
-  } catch (error) {
+  } catch (thrown) {
+    // A scenario whose stack forward ended for good failed as the harness's.
+    const error = opened == null ? thrown : opened.explain(thrown)
     const message = error instanceof Error ? error.message : String(error)
     if (error instanceof BlockedError) return finish('blocked', message)
     if (error instanceof HarnessError) return finish('harness-error', message)
@@ -1194,6 +1250,9 @@ async function runScenarioInRun(
     for (const detach of detaches.splice(0)) {
       await detach().catch(() => undefined)
     }
+    await opened?.close().catch((error: unknown) => {
+      console.error(`could not close the stack's forward: ${String(error)}`)
+    })
     // Cleared whatever happened, so the stack's next run finds no fault set,
     // and none of the request rules this run installed.
     await faultSet?.setFault(null).catch((error: unknown) => {

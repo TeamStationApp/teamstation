@@ -120,6 +120,8 @@ import { stackTestPatternLive } from './testPatternLive'
  *                                         `after`, and the oldest it holds
  *                                         (`chatRecording.ts`)
  *   GET  /__e2e/recording/sockets?person= { sockets } open through the proxy
+ *   GET  /__e2e/caller                    { address } the caller's address, as
+ *                                         the stack's Caddy forwards it
  *
  * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
  * events and tags, and the app's analytics POSTs) is a line of its log, its
@@ -517,6 +519,19 @@ function valkeyRoute(
   )
 }
 
+/**
+ * The address a request came from: the first `X-Forwarded-For` hop, which
+ * the stack's Caddy sets to its client, else the socket's own peer.
+ */
+export function callerAddress(req: IncomingMessage): string | undefined {
+  const header = req.headers['x-forwarded-for']
+  const first = (Array.isArray(header) ? header[0] : header)
+    ?.split(',')[0]
+    ?.trim()
+  if (first != null && first !== '') return first
+  return req.socket?.remoteAddress
+}
+
 /** The /__e2e/ routes, for `startFaultProxy`'s `control`. */
 export function controlRoutes(
   proxy: () => FaultProxy,
@@ -585,6 +600,8 @@ export function controlRoutes(
       recordingRoute(recording, route, req, res)
     ) {
       // Answered by the recording.
+    } else if (route === 'caller' && req.method === 'GET') {
+      json(res, 200, { address: callerAddress(req) ?? null })
     } else if (route === 'valkey' && req.method === 'GET') {
       valkeyRoute(res, url, valkey)
     } else if (route === 'seed' && req.method === 'POST') {

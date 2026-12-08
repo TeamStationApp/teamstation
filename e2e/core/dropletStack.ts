@@ -115,7 +115,9 @@ export async function openStack(
     ended,
     dropped,
     explain: error => {
-      // A client of a forward that dropped says only that it was refused.
+      // A client of a forward that dropped says only that it was refused. A
+      // Blocked scenario names a gap no forward causes: it stays Blocked.
+      if (error instanceof BlockedError) return error
       const why = dropped()
       if (why == null) return error
       return new HarnessError(why, { cause: error })
