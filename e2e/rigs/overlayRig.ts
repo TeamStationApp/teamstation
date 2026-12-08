@@ -156,21 +156,63 @@ export async function broadcast(
   everyMs = 2000
 ): Promise<Show> {
   const started = await stack.media.broadcast({ url: into.url, ...options })
+  return showOf(stack, started.id, started.t0, options.duration, everyMs)
+}
+
+/** The most cameras one broadcast group takes: the stack's own limit (`MAX_GROUP` in `e2e/faults/broadcast.ts`). */
+export const MAX_GROUP = 16
+
+/** One camera of a broadcast group, and how its broadcaster publishes. */
+export interface GroupMember {
+  into: Camera
+  options: Omit<BroadcastOptions, 'url'>
+}
+
+/**
+ * The stack's fake broadcaster publishing into several cameras as one group,
+ * a game's angles: every picture starts at the group's one T0, so a grid of
+ * them plays together. More than the stack's `MAX_GROUP` is refused here,
+ * before the stack is asked.
+ */
+export async function broadcastTogether(
+  stack: BoardStack,
+  members: readonly GroupMember[],
+  everyMs = 2000
+): Promise<Show[]> {
+  if (members.length < 1 || members.length > MAX_GROUP) {
+    throw new Error(
+      `a broadcast group is 1 to ${MAX_GROUP} cameras (the stack's MAX_GROUP), not ${members.length}`
+    )
+  }
+  const group = await stack.media.broadcastGroup(
+    members.map(({ into, options }) => ({ url: into.url, ...options }))
+  )
+  return group.broadcasts.map((started, i) =>
+    showOf(stack, started.id, group.t0, members[i].options.duration, everyMs)
+  )
+}
+
+/** A broadcast that has planned its start, `t0`, and how to wait for its exit. */
+function showOf(
+  stack: BoardStack,
+  id: string,
+  t0: number,
+  duration: number,
+  everyMs: number
+): Show {
   return {
-    id: started.id,
-    t0: started.t0,
+    id,
+    t0,
     done: async () =>
       (
         await untilBroadcast(
           stack.media,
-          started.id,
+          id,
           'it ended',
           status => status.exit != null,
           {
             // From its T0, which the stack's encode queue may put far off.
-            timeoutMs:
-              Math.max(0, started.t0 - Date.now()) +
-              (options.duration + 900) * 1000,
+            timeoutMs: Math.max(0, t0 - Date.now()) + (duration + 900) * 1000,
             everyMs
           }
         )
