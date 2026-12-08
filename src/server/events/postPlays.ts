@@ -685,7 +685,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // the locked ones was folded under other rules: its sender reads the game
     // again, and the refusal carries the locked rules to rebuild under. The
     // first post that leaves something scored locks the rules it was folded
-    // with (or, posting none, what the game resolves to); one that leaves
+    // with (or, posting none, what the game resolves to), with the division
+    // snapshot the game resolves to, never the post's; one that leaves
     // nothing scored, the first pitch taken back, releases them, so the game
     // may swap sides and locks afresh at its next first pitch. So this post's
     // own replay below folds with the rules the game holds after it.

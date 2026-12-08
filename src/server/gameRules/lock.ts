@@ -78,6 +78,9 @@ export async function writeLockedRules(
 /**
  * The game's locked rules, locking them now when it has none: the posted
  * rules when the post carried readable ones, else what the game resolves to.
+ * Either way the division snapshot is what the game resolves to: it folds
+ * nothing, and decides who may reapply the game (`reappliesGame`), so a post
+ * that names another division, or a phone's older one, never writes it.
  * `held` is the game's lock as the caller read it under the game row's lock,
  * which spares reading it again. The write takes only an unlocked row, so a
  * lock is never overwritten here, whoever wrote it first.
@@ -97,7 +100,9 @@ export async function lockGameRules(
   const row = held ?? (await read())
   const locked = row == null ? null : lockedRulesOf(gameId, row)
   if (locked != null) return locked
-  const rules = posted ?? (await resolvedRulesForGame(trx, gameId))
+  const resolved = await resolvedRulesForGame(trx, gameId)
+  const rules =
+    posted == null ? resolved : { ...posted, divisions: resolved.divisions }
   if (await writeLockedRules(trx, gameId, rules, { unlockedOnly: true }))
     return rules
   // Somebody else locked it since `held`, or since the read above.

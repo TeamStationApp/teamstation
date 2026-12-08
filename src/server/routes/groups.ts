@@ -1142,6 +1142,12 @@ export function groupRoutes(
           .where('team_id', '=', teamId)
           .execute()
         noteScopeChange(trx, { divisionId, teamId })
+        // The team's games not locked yet resolve without this division now.
+        await noteUnlockedGamesBelow(
+          trx,
+          { kind: 'team', id: teamId },
+          clock.now()
+        )
       })
       res.json({ ok: true })
     })
@@ -1324,6 +1330,9 @@ export function groupRoutes(
                     .execute()
               )
               season = seasonId
+              // Its games not locked yet resolve through the new season: its
+              // level, its pair and each side's division for the game.
+              await noteUnlockedGamesBelow(trx, ref, clock.now())
             }
           }
           if (override === false && season != null)

@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'mocha'
 import { Client } from 'pg'
 
 import { asGameRulesForGame } from '../../common/gameRules/forGame'
+import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import {
   asGameRulesAnswer,
@@ -12,6 +13,8 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { postGamePlays } from '../events/postPlays'
+import { resolvedRulesForGame } from '../gameRules/loadGameRules'
 import { lockGameRules } from '../gameRules/lock'
 import { gameRulesRoutes } from './gameRules'
 
@@ -680,5 +683,49 @@ describe('a game’s rules routes', function () {
     await clearing.commit()
     expect((await reapply).status).equals(409)
     expect((await row(reset)).locked_rules).equals(null)
+  })
+
+  it('locks the divisions the game resolves to at a first pitch, never the post’s, so a foreign division’s admin may not re-apply', async function () {
+    // Ichiro, a member of the Hawks, administers Demo Tournament, a division
+    // of another league that has no part in the game.
+    await grant(104, 'division', f.divisionB, 'admin')
+    await setLeague('ipride.C')
+    const game = await makeGame()
+    const opened = await resolvedRulesForGame(f.h.db, game)
+    const foreign = { id: f.divisionB, class: 'C' }
+    const body = asPostEventsBody({
+      source: { system: 'manual' },
+      plays: [
+        {
+          about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+          result: { eventType: 'stolen_base', awayScore: null, homeScore: null }
+        }
+      ],
+      rules: { ...opened, divisions: { home: foreign, away: foreign } }
+    })
+    expect(body.rules?.divisions).deep.equals({ home: foreign, away: foreign })
+    // The league moves on after the scorer opened the game.
+    await setLeague('ipride.A')
+    await postGamePlays(f.h.db, game, body)
+
+    // What folds is the scorer's; the divisions are what the game resolves
+    // to as it locks.
+    const stored = await row(game)
+    const locked = asGameRulesForGame(stored.locked_rules)
+    expect(locked?.presetId).equals('ipride.C')
+    expect(locked?.homeRunLimit).deep.equals(opened.homeRunLimit)
+    const own = { id: f.divisionA, class: 'A' }
+    expect(locked?.divisions).deep.equals({ home: own, away: own })
+    expect(stored).deep.include({
+      home_division_id: f.divisionA,
+      away_division_id: f.divisionA,
+      home_division_class: 'A',
+      away_division_class: 'A'
+    })
+    expect(
+      (await call('POST', `/games/${game}/rules/reapply`, undefined, 104))
+        .status
+    ).equals(403)
+    expect(await row(game)).deep.equals(stored)
   })
 })

@@ -556,7 +556,11 @@ describe('the rules a game locks at its first pitch', function () {
     await setLeague(OTHER_LEAGUE, 'ipride.A')
     posting = opened
     await accepted(session, firstPitch)
-    expect((await lockOf('gam_rules_opened')).rules).deep.equals(opened)
+    // What folds is the scorer's; the division snapshot is the server's own.
+    expect((await lockOf('gam_rules_opened')).rules).deep.equals({
+      ...opened,
+      divisions: (await resolvedRulesForGame(db, 'gam_rules_opened')).divisions
+    })
     session.close()
     await setLeague(OTHER_LEAGUE, null)
   })
@@ -585,7 +589,13 @@ describe('the rules a game locks at its first pitch', function () {
     expect(refused.details).deep.equals({
       stale: true,
       reason: 'rulesChanged',
-      rules: JSON.parse(JSON.stringify(IPRIDE_C))
+      rules: JSON.parse(
+        JSON.stringify({
+          ...IPRIDE_C,
+          divisions: (await resolvedRulesForGame(db, 'gam_rules_stale'))
+            .divisions
+        })
+      )
     })
     expect(posts.every(post => post.status === 409)).equals(true)
     expect(await row('gam_rules_stale')).deep.equals(before.game)
@@ -651,15 +661,19 @@ describe('the rules a game locks at its first pitch', function () {
     expect(await eventsOf('gam_rules_ipride')).deep.equals(held.events)
     tool.close()
 
-    // The first post of a Baseball session locks Baseball.
+    // The first post of a Baseball session locks Baseball, with the
+    // divisions the game resolves to: the post's name none.
     posts = []
     await newGame('gam_rules_tool', DIVISION_A)
     const first = await open('gam_rules_tool')
     posting = BASEBALL_GAME_RULES
     await accepted(first, firstPitch)
     const tooled = await lockOf('gam_rules_tool')
-    expect(tooled.rules).deep.equals(BASEBALL_GAME_RULES)
-    expect(tooled.snapshot).deep.equals([null, null, null, null])
+    expect(tooled.rules).deep.equals({
+      ...BASEBALL_GAME_RULES,
+      divisions: (await resolvedRulesForGame(db, 'gam_rules_tool')).divisions
+    })
+    expect(tooled.snapshot).deep.equals([DIVISION_A, DIVISION_C, 'A', 'C'])
     first.close()
   })
 

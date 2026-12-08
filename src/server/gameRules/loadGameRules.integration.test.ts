@@ -384,18 +384,21 @@ describe('a game’s Game Rules, through each team’s division chain', function
   it('locks a game once: a second lock answers the first', async function () {
     await game('gam_twice', 'tem_home', 'tem_away', 'div_a')
     expect((await gameRulesState(live(), 'gam_twice')).locked).equals(false)
+    // The posted rules lock, with the divisions the game resolves to.
+    const posted = {
+      ...BASEBALL_GAME_RULES,
+      divisions: (await resolvedRulesForGame(live(), 'gam_twice')).divisions
+    }
     const first = await lockGameRules(live(), 'gam_twice', BASEBALL_GAME_RULES)
-    expect(first).deep.equals(BASEBALL_GAME_RULES)
+    expect(first).deep.equals(posted)
     // A caller that read the row before the first lock does not overwrite it.
     expect(
       await lockGameRules(live(), 'gam_twice', null, {
         locked_rules: null,
         locked_at: null
       })
-    ).deep.equals(BASEBALL_GAME_RULES)
-    expect(await loadGameRules(live(), 'gam_twice')).deep.equals(
-      BASEBALL_GAME_RULES
-    )
+    ).deep.equals(posted)
+    expect(await loadGameRules(live(), 'gam_twice')).deep.equals(posted)
   })
 
   it('answers not found for a game that does not exist', async function () {

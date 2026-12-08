@@ -169,37 +169,40 @@ describe('Game Rules on leagues, divisions and teams', function () {
     )
   })
 
+  /** This many hours from the fixture's now. */
+  const hoursFromNow = (hours: number): Date =>
+    new Date(f.clock.now().getTime() + hours * 60 * 60 * 1000)
+  /** A game of these teams starting at `startAt`, locked when `locked`. */
+  const game = async (
+    home: string,
+    away: string,
+    divisionId: string | null,
+    startAt: Date,
+    locked = false
+  ): Promise<string> => {
+    const id = makeId('game')
+    const now = f.clock.now()
+    await f.h.db
+      .insertInto('games')
+      .values({
+        id,
+        home_team_id: home,
+        away_team_id: away,
+        division_id: divisionId,
+        start_at: startAt,
+        updated_at: now,
+        ...(locked
+          ? {
+              locked_rules: JSON.stringify(BASEBALL_GAME_RULES),
+              locked_at: now
+            }
+          : {})
+      })
+      .execute()
+    return id
+  }
+
   it('tells the unlocked games around now below a level whose rules change', async function () {
-    const now = f.clock.now().getTime()
-    const hoursFromNow = (hours: number): Date =>
-      new Date(now + hours * 60 * 60 * 1000)
-    const game = async (
-      home: string,
-      away: string,
-      divisionId: string | null,
-      startAt: Date,
-      locked = false
-    ): Promise<string> => {
-      const id = makeId('game')
-      await f.h.db
-        .insertInto('games')
-        .values({
-          id,
-          home_team_id: home,
-          away_team_id: away,
-          division_id: divisionId,
-          start_at: startAt,
-          updated_at: new Date(now),
-          ...(locked
-            ? {
-                locked_rules: JSON.stringify(BASEBALL_GAME_RULES),
-                locked_at: new Date(now)
-              }
-            : {})
-        })
-        .execute()
-      return id
-    }
     // The Hawks play for Demo Regular.
     await f.h.db
       .insertInto('division_teams')
@@ -429,5 +432,107 @@ describe('Game Rules on leagues, divisions and teams', function () {
     // A null lifts an inherited limit, so it is kept.
     expect(team.gameRules).deep.equals({ overrides: { homeRunLimit: null } })
     expect(team.resolvedGameRules?.rules.homeRunLimit).equals(null)
+  })
+
+  it('tells the unlocked games around now of a division moved to another season, and of a team that joins or leaves a division', async function () {
+    const { season_id: seasonBefore } = await f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', f.playoffs)
+      .executeTakeFirstOrThrow()
+    const fall = makeId('season')
+    await f.h.db
+      .insertInto('seasons')
+      .values({
+        id: fall,
+        league_id: f.leagueA,
+        name: 'Demo Fall',
+        starts_on: '2027-09-01',
+        ends_on: '2027-11-30',
+        timezone: 'UTC'
+      })
+      .execute()
+    const games: string[] = []
+    try {
+      // Filed in Demo Playoffs, whose season, and so its rules, move.
+      const filed = await game(
+        f.teamB,
+        f.standaloneTeam,
+        f.playoffs,
+        hoursFromNow(2)
+      )
+      const started = await game(
+        f.teamB,
+        f.standaloneTeam,
+        f.playoffs,
+        hoursFromNow(-1),
+        true
+      )
+      // The Hawks', filed in no division: its home side resolves through
+      // the division the Hawks play for.
+      const hawks = await game(f.teamA, f.teamB, null, hoursFromNow(-2))
+      const hawksStarted = await game(
+        f.teamA,
+        f.teamB,
+        null,
+        hoursFromNow(-1),
+        true
+      )
+      games.push(filed, started, hawks, hawksStarted)
+      await notedGames()
+
+      expect(
+        (await put('division', f.playoffs, { seasonId: fall })).status
+      ).equals(200)
+      expect(await notedGames()).deep.equals([filed])
+      // Moving it to the season it is in moves nothing.
+      expect(
+        (await put('division', f.playoffs, { seasonId: fall })).status
+      ).equals(200)
+      expect(await notedGames()).deep.equals([])
+
+      // The Hawks join Demo Regular: Babe Ruth administers both, and
+      // confirms both sides.
+      const joined = await f.h.request(
+        'POST',
+        '/relationship-requests',
+        {
+          kind: 'participation',
+          teamId: f.teamA,
+          divisionId: f.divisionA,
+          sender: { kind: 'division', id: f.divisionA },
+          confirmBoth: true,
+          idempotencyKey: `join-${makeId('audit')}`
+        },
+        101
+      )
+      expect(joined.status).equals(201)
+      expect(((await joined.json()) as { status: string }).status).equals(
+        'accepted'
+      )
+      expect(await notedGames()).deep.equals([hawks])
+
+      // And leave it.
+      const left = await f.h.request(
+        'DELETE',
+        `/divisions/${f.divisionA}/memberships/${f.teamA}`,
+        undefined,
+        101
+      )
+      expect(left.status).equals(200)
+      expect(await notedGames()).deep.equals([hawks])
+    } finally {
+      await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
+      await f.h.db
+        .deleteFrom('division_teams')
+        .where('team_id', '=', f.teamA)
+        .execute()
+      await f.h.db
+        .updateTable('divisions')
+        .set({ season_id: seasonBefore })
+        .where('id', '=', f.playoffs)
+        .execute()
+      await f.h.db.deleteFrom('seasons').where('id', '=', fall).execute()
+    }
   })
 })
