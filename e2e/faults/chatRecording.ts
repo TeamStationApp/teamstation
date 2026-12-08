@@ -23,7 +23,7 @@ export const RECORDING_CAP = 20_000
 /** How many closed sockets are kept for `closedSockets`. */
 const CLOSED_CAP = 100
 
-/** A request's parsed query: integers as numbers (`parsedQuery`). */
+/** A request's parsed query: `before`, `after` and `limit` as numbers (`parsedQuery`). */
 export type RecordedQuery = Record<string, string | number>
 
 interface EventBase {
@@ -55,7 +55,7 @@ export type RecordingEvent = EventBase &
         type: 'rule-settled'
         ruleId: string
         class: string
-        by: 'release' | 'clear' | 'hold'
+        by: 'release' | 'clear' | 'hold' | 'closed'
         outcome: 'forwarded' | 'failed' | 'closed'
         status: number | null
       }

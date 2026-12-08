@@ -203,7 +203,7 @@ const { events } = await ctx.stack.control.call(
 | Type            | When                                                           | Fields                                                                                                                    |
 | --------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `rule-matched`  | a rule claims a request                                        | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                    |
-| `rule-settled`  | a held request is settled, or its client closes                | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed) |
+| `rule-settled`  | a held request is settled, or its client closes                | `ruleId`, `class`, `by` (`release`, `clear`, `hold`, or `closed` when its client left first), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed) |
 | `history-page`  | a `history` request is answered, by the API or an `empty` rule | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)  |
 | `media-request` | an `attachment` request                                        | `method`, `path`                                                                                                          |
 
