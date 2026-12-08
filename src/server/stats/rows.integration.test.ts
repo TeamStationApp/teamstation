@@ -3,6 +3,10 @@ import { before, describe, it } from 'mocha'
 
 import { shortNames } from '../../common/names'
 import { userIdOfGumbo } from '../../common/userId'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { statsDatabase } from '../../test/statsDatabase'
@@ -156,5 +160,144 @@ describe('stat rows', function () {
       }))
     )
     expect(names.get(userIdOfGumbo(ids[0]))).equals('Ted W')
+  })
+  describe('a game between teams of two divisions', function () {
+    // A C player on c1, a B player on b1 and an external player on x.
+    const cPlayer = mintUserId(() => false)
+    const bPlayer = mintUserId(() => false)
+    const xPlayer = mintUserId(() => false)
+    let world: CrossDivisionWorld
+
+    /** Each line of the world's games: its game, its player and its division. */
+    const lines = async (
+      filter: Parameters<typeof statRows>[1]
+    ): Promise<Array<[string, number, string | null]>> =>
+      (await statRows(fixture.db, filter))
+        .filter(row => Object.values(world.games).includes(row.gameId))
+        .map(row => [row.gameId, row.gumboId, row.divisionId])
+
+    before(async function () {
+      const { db } = fixture
+      world = await crossDivisionWorld(db, 'rows')
+      await insertFixtureUsers(
+        db,
+        [cPlayer, bPlayer, xPlayer].map((user, at) => ({
+          id: userIdOfGumbo(user.userId),
+          legacyId: user.legacyId,
+          display_name: `Cross Player ${at}`
+        }))
+      )
+      // The game's own division's innings: B's apart from C's.
+      await db
+        .updateTable('divisions')
+        .set({ era_innings: 9 })
+        .where('id', '=', world.b)
+        .execute()
+      await db
+        .updateTable('divisions')
+        .set({ era_innings: 7 })
+        .where('id', '=', world.c)
+        .execute()
+      const { games, teams } = world
+      const line = (
+        gameId: string,
+        team: string,
+        user: number
+      ): {
+        id: string
+        game_id: string
+        team_id: string
+        gumbo_id: number
+        pa: number
+        ab: number
+        h: number
+      } => ({
+        id: `gps_${gameId}_${user}`,
+        game_id: gameId,
+        team_id: team,
+        gumbo_id: user,
+        pa: 3,
+        ab: 3,
+        h: 1
+      })
+      await db
+        .insertInto('game_player_stats')
+        .values([
+          line(games.cbInB, teams.c1, cPlayer.userId),
+          line(games.bcInC, teams.c1, cPlayer.userId),
+          line(games.cxInC, teams.c1, cPlayer.userId),
+          line(games.cdInD, teams.c1, cPlayer.userId),
+          line(games.cbInB, teams.b1, bPlayer.userId),
+          line(games.bcInC, teams.b1, bPlayer.userId),
+          line(games.cxInC, teams.x, xPlayer.userId)
+        ])
+        .execute()
+    })
+
+    it('counts each line in its team’s division, an external opponent’s in the game’s', async function () {
+      const { games } = world
+      expect(await lines({ divisionId: world.c })).to.have.deep.members([
+        [games.bcInC, cPlayer.userId, world.c],
+        [games.cbInB, cPlayer.userId, world.c],
+        [games.cxInC, cPlayer.userId, world.c],
+        [games.cxInC, xPlayer.userId, world.c]
+      ])
+      // The B player's lines count in B, the one filed in C too.
+      expect(await lines({ divisionId: world.b })).to.have.deep.members([
+        [games.bcInC, bPlayer.userId, world.b],
+        [games.cbInB, bPlayer.userId, world.b]
+      ])
+      expect(await lines({ divisionId: world.d })).deep.equals([
+        [games.cdInD, cPlayer.userId, world.d]
+      ])
+    })
+
+    it('names the division a line counts in, and keeps the game’s own for its ERA', async function () {
+      const rows = await statRows(fixture.db, { gameId: world.games.cbInB })
+      const of = (user: number): (typeof rows)[number] => {
+        const row = rows.find(each => each.gumboId === user)
+        if (row == null) throw new Error(`no line for ${user}`)
+        return row
+      }
+      expect(of(cPlayer.userId)).includes({
+        divisionId: world.c,
+        divisionName: 'Division C',
+        divisionYear: 2027,
+        gameDivisionId: world.b,
+        eraInnings: 9
+      })
+      expect(of(bPlayer.userId)).includes({
+        divisionId: world.b,
+        divisionName: 'Division B',
+        gameDivisionId: world.b,
+        eraInnings: 9
+      })
+    })
+
+    it('holds a team’s games filed elsewhere in its division’s table', async function () {
+      const { games, teams } = world
+      expect(
+        await lines({ teamId: teams.c1, divisionId: world.c })
+      ).to.have.deep.members([
+        [games.bcInC, cPlayer.userId, world.c],
+        [games.cbInB, cPlayer.userId, world.c],
+        [games.cxInC, cPlayer.userId, world.c]
+      ])
+    })
+
+    it('keeps a team’s lines from games filed in the division a filter names with the team', async function () {
+      const { games, teams } = world
+      // The Team screen's read when c1's newest game is filed in B.
+      expect(
+        await lines({ teamId: teams.c1, divisionId: world.b })
+      ).deep.equals([[games.cbInB, cPlayer.userId, world.c]])
+      expect(
+        await lines({ teamId: teams.b1, divisionId: world.c })
+      ).deep.equals([[games.bcInC, bPlayer.userId, world.b]])
+      // With no team, only what counts in the division.
+      expect(
+        (await lines({ divisionId: world.b })).map(([, user]) => user)
+      ).not.include(cPlayer.userId)
+    })
   })
 })
