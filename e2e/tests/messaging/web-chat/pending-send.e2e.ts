@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -10,6 +9,7 @@ import {
   dismissNotificationAskOn,
   membersFixture,
   openWeb,
+  picture,
   WEB_SURFACE,
   webChat
 } from './webChat'
@@ -17,16 +17,38 @@ import {
 /** How long the stack holds the conversation's send on its way to the API. */
 const HOLD_MS = 30000
 
+/** The bound on the failing send's hold; the scenario releases it first. */
+const FAIL_HOLD_MS = 60000
+
+/** The status the held send fails with. */
+const FAIL_STATUS = 503
+
+const SEND_FAILED = 'That did not send. Try again.'
+
+interface RecordedEvent {
+  event: number
+  type: string
+  ruleId?: string
+  outcome?: string
+  status?: number | null
+}
+
 /**
  * A send still on its way when the reader leaves the conversation and comes
- * back: the returning composer refuses a second submission, a newer draft
- * typed meanwhile survives the old send's completion, and the send makes
- * exactly one post. The stack holds the conversation's requests on their
- * way to the API until the reader has returned and typed.
+ * back: the returning composer refuses a second submission, and a newer
+ * draft typed meanwhile survives the old send's end.
+ *
+ * - `success`: the stack holds the conversation's requests on their way to
+ *   the API until the reader has returned and typed; the send makes exactly
+ *   one post.
+ * - `failure`: a request rule holds the conversation's POST and, once
+ *   released, fails it with a 503; the failure shows, the newer draft stays
+ *   and no post is written.
  */
-async function pendingSendSuccess(
+async function pendingSend(
   ctx: HarnessContext,
-  narrow: boolean
+  narrow: boolean,
+  outcome: 'success' | 'failure'
 ): Promise<void> {
   const control = ctx.stack.control
   assert(control != null, 'the stack has no control routes')
@@ -87,12 +109,50 @@ async function pendingSendSuccess(
       ).requests.filter(
         request => request.method === 'POST' && request.path === prefix
       ).length
+    const composerValue = async (): Promise<unknown> =>
+      value(
+        await m.evalBrowserScript({
+          script: `return document.querySelector('[data-testid="chat-composer"]')?.value ?? null`
+        })
+      )
+    const recorded = async (
+      after: number,
+      type: string,
+      ruleId: string
+    ): Promise<RecordedEvent | undefined> =>
+      (
+        (await control.call(
+          'GET',
+          'recording?after=' +
+            after +
+            '&conversation=' +
+            encodeURIComponent(conversation) +
+            '&type=' +
+            type
+        )) as { events: RecordedEvent[] }
+      ).events.find(event => event.ruleId === ruleId)
+    const awaitRecorded = async (
+      after: number,
+      type: string,
+      ruleId: string
+    ): Promise<RecordedEvent> => {
+      const deadline = Date.now() + 10000
+      for (;;) {
+        const event = await recorded(after, type, ruleId)
+        if (event != null) return event
+        assert(
+          Date.now() < deadline,
+          `The fault server recorded no ${type} for rule ${ruleId}`
+        )
+        await delay(50)
+      }
+    }
+    let ruleId: string | undefined
     try {
       await m.openLink({ link: chat.origin + '/chat' })
       await select(conversation, false)
       await select(other, true)
       await select(conversation, true)
-      const outcome = 'success'
       const marker = `Submitted ${outcome} ${Date.now()}`
       const next = `New unsent ${outcome} ${Date.now()}`
       await input(marker)
@@ -104,6 +164,67 @@ async function pendingSendSuccess(
         )
       )
       const postsBefore = await posts()
+      if (outcome === 'failure') {
+        const { lastEvent } = (await control.call('GET', 'recording')) as {
+          lastEvent: number
+        }
+        const { rule } = (await control.call('PUT', 'rules', {
+          conversation,
+          class: 'send',
+          action: 'hold-then-fail',
+          holdMs: FAIL_HOLD_MS,
+          times: 1,
+          status: FAIL_STATUS
+        })) as { rule: { id: string } }
+        ruleId = rule.id
+        await m.tapOn({ text: 'Send' })
+        await awaitRecorded(lastEvent, 'rule-matched', rule.id)
+        await select(other, true)
+        await select(conversation, true)
+        await m.evalBrowserScript({
+          script: `const send=document.querySelector('[aria-label="Send"]');const input=document.querySelector('[data-testid="chat-composer"]');if(send.getAttribute('aria-disabled')!=='true')throw new Error('Returning pending composer permitted another submission');input.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}));send.click();return true`
+        })
+        await input(next)
+        assert.equal(
+          await posts(),
+          postsBefore,
+          'Conversation return and newer typing must occur before the held send fails'
+        )
+        await control.call('POST', 'rules/' + rule.id + '/release')
+        const settled = await awaitRecorded(lastEvent, 'rule-settled', rule.id)
+        assert.equal(settled.outcome, 'failed', 'The held send must fail')
+        assert.equal(settled.status, FAIL_STATUS)
+        await m.assertVisible({ text: SEND_FAILED, timeout: 30000 })
+        assert.equal(
+          await composerValue(),
+          next,
+          'The failed send must keep the newer draft'
+        )
+        assert.equal(
+          await posts(),
+          postsBefore,
+          'A failed send must write no post'
+        )
+        await picture(
+          ctx,
+          m,
+          'pending-send-failure-' + (narrow ? 'narrow' : 'wide')
+        )
+        await select(other, true)
+        await select(conversation, true)
+        assert.equal(
+          await composerValue(),
+          next,
+          'The newer draft must survive later navigation'
+        )
+        assert.equal(
+          await posts(),
+          postsBefore,
+          'No post may appear after later navigation'
+        )
+        await input('')
+        return
+      }
       const sentBefore = await forwardedPosts()
       await control.call('PUT', 'delay', { prefix, ms: HOLD_MS })
       await m.tapOn({ text: 'Send' })
@@ -147,22 +268,12 @@ async function pendingSendSuccess(
       )
       await input('')
     } finally {
-      await control.call('PUT', 'delay', null)
+      if (ruleId != null) await control.call('DELETE', 'rules/' + ruleId)
+      else await control.call('PUT', 'delay', null)
     }
   } finally {
     await chat.stop()
   }
-}
-
-/**
- * The same with a send that fails after the hold: no post, and the newer
- * draft kept. The stack's hold forwards every held request, so a held
- * request that then fails is beyond it.
- */
-async function pendingSendFailure(): Promise<void> {
-  throw new BlockedError(
-    'needs the stack to hold one conversation’s POST and then fail it (the owned relay’s failure gate); its delay route only forwards'
-  )
 }
 
 export default defineHarness({
@@ -191,12 +302,16 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'pending-send-success-wide': async ctx => {
-      await pendingSendSuccess(ctx, false)
+      await pendingSend(ctx, false, 'success')
     },
     'pending-send-success-narrow': async ctx => {
-      await pendingSendSuccess(ctx, true)
+      await pendingSend(ctx, true, 'success')
     },
-    'pending-send-failure-wide': pendingSendFailure,
-    'pending-send-failure-narrow': pendingSendFailure
+    'pending-send-failure-wide': async ctx => {
+      await pendingSend(ctx, false, 'failure')
+    },
+    'pending-send-failure-narrow': async ctx => {
+      await pendingSend(ctx, true, 'failure')
+    }
   }
 })
