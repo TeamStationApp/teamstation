@@ -38,6 +38,13 @@ export interface Forward {
   close: () => Promise<void>
   /** Why the forward stopped for good, or undefined while it holds. */
   ended: () => string | undefined
+  /**
+   * Why the relay last dropped the forward since it opened, whether a
+   * restart answered or not: undefined while it never dropped. A client
+   * refused during the drop failed for the forward, though `ended` is
+   * undefined once a restart answers.
+   */
+  dropped?: () => string | undefined
 }
 
 export interface MachineRemote {
@@ -480,6 +487,8 @@ export function machineRemote(
       let closed = false
       let left = restarts
       let ended: string | undefined
+      // The last drop's why, kept once a restart answers: a client refused meanwhile failed for the forward.
+      let dropped: string | undefined
       let waiting: ReturnType<typeof setTimeout> | undefined
       // Set once a restart answers: when it fires, the restart has stayed up, and the drops in a row start over.
       let steady: ReturnType<typeof setTimeout> | undefined
@@ -539,6 +548,7 @@ export function machineRemote(
       const again = (why: string): void => {
         clearTimeout(steady)
         if (closed) return
+        dropped = why
         if (left <= 0) {
           ended = `${why}; restarted ${restarts} times, not again`
           release(held)
@@ -579,6 +589,7 @@ export function machineRemote(
       return {
         port,
         ended: () => ended,
+        dropped: () => dropped,
         close: async () => {
           release(held)
           if (closed) return

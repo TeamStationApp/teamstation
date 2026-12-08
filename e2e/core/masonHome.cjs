@@ -201,9 +201,15 @@ function masonClientEnv(env, options = {}) {
 
 /**
  * The run's homes, for a Mason client loaded into this process: it reads
- * this process's MASON_DAEMON_HOME, not the run's, so the two must be the
- * same directory. Refused otherwise; this process's environment is never
- * changed to make them so.
+ * this process's MASON_DAEMON_HOME, not the run's, and every daemon it
+ * starts inherits this process's environment whole, so this process's
+ * MASON_DAEMON_HOME and MASON_CONFIG must be the run's (neither resolving
+ * into `~/.mason`, for this process's HOME or this user's), and its
+ * MASON_TARGET and MASON_PIN the run's own or none, never a caller's for a
+ * daemon to inherit. HOME is not asked: a daemon keeps the real one (Xcode,
+ * Android), and the two Mason paths it would derive from it are these.
+ * Refused otherwise; this process's environment is never changed to make
+ * them so.
  *
  * @param {Record<string, string | undefined>} env The run's variables.
  * @param {Record<string, string | undefined>} processEnv This process's.
@@ -220,6 +226,43 @@ function inProcessMasonHomes(env, processEnv, options = {}) {
     throw new MasonHomeRefused(
       `the Mason client in this process reads this process's MASON_DAEMON_HOME (${own == null || own === '' ? 'unset' : own}), not the run's (${homes.MASON_DAEMON_HOME}): it would use another daemon home; ${UNDER_RUNNER}`
     )
+  }
+  const config = processEnv.MASON_CONFIG
+  if (
+    config == null ||
+    config === '' ||
+    realPath(config) !== realPath(homes.MASON_CONFIG)
+  ) {
+    throw new MasonHomeRefused(
+      `a daemon the Mason client in this process starts reads this process's MASON_CONFIG (${config == null || config === '' ? `unset: Mason's default ~/.mason/config.json` : config}), not the run's (${homes.MASON_CONFIG}); ${UNDER_RUNNER}`
+    )
+  }
+  const roots = [
+    ...new Set([
+      ...forbiddenRoots(processEnv, options),
+      ...forbiddenRoots(env, options)
+    ])
+  ]
+  for (const [name, value] of [
+    ['MASON_DAEMON_HOME', own],
+    ['MASON_CONFIG', config]
+  ]) {
+    const real = realPath(value)
+    const root = roots.find(each => isWithin(real, each, options.platform))
+    if (root != null) {
+      throw new MasonHomeRefused(
+        `this process's ${name}=${value} puts Mason in ${real}, inside ${root}: that is the machine's own Mason home (a deployed worker's), never a run's; ${UNDER_RUNNER}`
+      )
+    }
+  }
+  for (const name of ['MASON_TARGET', 'MASON_PIN']) {
+    const set = processEnv[name]
+    const run = env[name]
+    if (set != null && set !== '' && set !== run) {
+      throw new MasonHomeRefused(
+        `this process's ${name} is ${set}, not the run's (${run == null || run === '' ? 'none' : run}): a daemon the Mason client in this process starts would inherit a target of the caller's; ${UNDER_RUNNER}`
+      )
+    }
   }
   return homes
 }

@@ -559,7 +559,10 @@ describe("a forward to a stack's machine", function () {
       expect(await answers(forward.port)).equals(true)
       expect(openForwardPorts()).includes(forward.port)
       expect(forward.ended()).equals(undefined)
+      // Never dropped: no drop to answer for. A close is no drop either.
+      expect(forward.dropped?.()).equals(undefined)
       await forward.close()
+      expect(forward.dropped?.()).equals(undefined)
       expect(kills).deep.equals([[-spawned[0].child.pid, 'SIGTERM']])
       expect(openForwardPorts()).not.includes(forward.port)
       expect(await answers(forward.port)).equals(false)
@@ -671,6 +674,8 @@ describe("a forward to a stack's machine", function () {
     }
     expect(spawned).has.length(8)
     expect(forward.ended()).equals(undefined)
+    // Recovered, but a client refused during a drop failed for the forward: the drop is still answered.
+    expect(forward.dropped?.()).equals('mason ssh exited 255')
     expect(await answers(forward.port)).equals(true)
     await forward.close()
     // Drops closer together than steadyMs are in a row: the third ends it.

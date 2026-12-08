@@ -61,8 +61,11 @@ export function masonClientEnv(
 
 /**
  * The run's homes, before a Mason client in this process connects: it reads
- * this process's MASON_DAEMON_HOME, so that must be the run's; Blocked
- * otherwise, and this process's environment is left alone.
+ * this process's MASON_DAEMON_HOME, and a daemon it starts inherits this
+ * process's environment, so its MASON_DAEMON_HOME and MASON_CONFIG must be
+ * the run's and its MASON_TARGET and MASON_PIN the run's or none
+ * (`masonHome.cjs` inProcessMasonHomes); Blocked otherwise, and this
+ * process's environment is left alone.
  */
 export function requireInProcessMasonHome(
   env: NodeJS.ProcessEnv = runVars(),

@@ -227,7 +227,7 @@ describe("the run's Mason homes", function () {
     })
   })
 
-  it("lets a client in this process connect only when this process's MASON_DAEMON_HOME is the run's", function () {
+  it("lets a client in this process connect only when this process's MASON_DAEMON_HOME and MASON_CONFIG are the run's and it has no caller target", function () {
     expect(
       requireInProcessMasonHome(good, { ...good }, options).MASON_CONFIG
     ).equals(good.MASON_CONFIG)
@@ -236,8 +236,11 @@ describe("the run's Mason homes", function () {
     const link = join(dir, 'daemon-link')
     symlinkSync(good.MASON_DAEMON_HOME, link)
     expect(
-      requireInProcessMasonHome(good, { MASON_DAEMON_HOME: link }, options)
-        .MASON_DAEMON_HOME
+      requireInProcessMasonHome(
+        good,
+        { ...good, MASON_DAEMON_HOME: link },
+        options
+      ).MASON_DAEMON_HOME
     ).equals(good.MASON_DAEMON_HOME)
     for (const own of [undefined, '', join(dir, 'elsewhere')]) {
       expect(
@@ -247,6 +250,62 @@ describe("the run's Mason homes", function () {
       ).equals(
         `the Mason client in this process reads this process's MASON_DAEMON_HOME (${own == null || own === '' ? 'unset' : own}), not the run's (${good.MASON_DAEMON_HOME}): it would use another daemon home; ${UNDER_RUNNER}`
       )
+    }
+    // A daemon the client starts inherits this process's environment: its MASON_CONFIG unset (Mason's
+    // default ~/.mason/config.json) or not the run's is refused.
+    for (const config of [
+      undefined,
+      '',
+      join(dir, 'elsewhere', 'config.json')
+    ]) {
+      expect(
+        refusal(() =>
+          requireInProcessMasonHome(
+            good,
+            { ...good, MASON_CONFIG: config },
+            options
+          )
+        )
+      ).equals(
+        `a daemon the Mason client in this process starts reads this process's MASON_CONFIG (${config == null || config === '' ? `unset: Mason's default ~/.mason/config.json` : config}), not the run's (${good.MASON_CONFIG}); ${UNDER_RUNNER}`
+      )
+    }
+    // Nor do the run's homes resolve into this process's own ~/.mason (a HOME of its own whose .mason is the run's directory).
+    const processHome = join(dir, 'process-home')
+    mkdirSync(join(dir, 'scratch', 'mason'), { recursive: true })
+    mkdirSync(processHome, { recursive: true })
+    symlinkSync(join(dir, 'scratch', 'mason'), join(processHome, '.mason'))
+    expect(
+      refusal(() =>
+        requireInProcessMasonHome(good, { ...good, HOME: processHome }, options)
+      )
+    ).includes(
+      `this process's MASON_DAEMON_HOME=${good.MASON_DAEMON_HOME} puts Mason in`
+    )
+    // A caller's MASON_TARGET or MASON_PIN, which a daemon would inherit, is refused; the run's own, or none, is not.
+    for (const name of ['MASON_TARGET', 'MASON_PIN']) {
+      expect(
+        refusal(() =>
+          requireInProcessMasonHome(
+            good,
+            { ...good, [name]: 'callers' },
+            options
+          )
+        )
+      ).equals(
+        `this process's ${name} is callers, not the run's (none): a daemon the Mason client in this process starts would inherit a target of the caller's; ${UNDER_RUNNER}`
+      )
+      expect(
+        requireInProcessMasonHome(
+          { ...good, [name]: 'runs' },
+          { ...good, [name]: 'runs' },
+          options
+        ).MASON_CONFIG
+      ).equals(good.MASON_CONFIG)
+      expect(
+        requireInProcessMasonHome(good, { ...good, [name]: '' }, options)
+          .MASON_CONFIG
+      ).equals(good.MASON_CONFIG)
     }
     // The run's own homes are checked first.
     expect(

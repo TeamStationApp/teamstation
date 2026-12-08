@@ -174,7 +174,8 @@ describe('a droplet stack', function () {
 /** A machine whose forwards answer `port` and record their opens and closes. */
 function fakeMachines(
   port = 40123,
-  ended: () => string | undefined = () => undefined
+  ended: () => string | undefined = () => undefined,
+  dropped?: () => string | undefined
 ): {
   remoteFor: (machine: string) => MachineRemote
   calls: string[]
@@ -188,6 +189,7 @@ function fakeMachines(
         return {
           port,
           ended,
+          ...(dropped == null ? {} : { dropped }),
           close: async () => {
             calls.push(`close ${machine}`)
           }
@@ -432,5 +434,71 @@ describe('opening a stack', function () {
     expect((failure as Error).message).equals(
       'forward to tm-abcdefgh23 ended: mason ssh exited 1: machine gone; restarted 5 times, not again'
     )
+  })
+
+  it("fails work whose forward dropped and came back while it ran, as the harness: a refusal in the blip is the forward's", async function () {
+    const forward: { dropped?: string } = {}
+    const { remoteFor, calls } = fakeMachines(
+      40123,
+      () => undefined,
+      () => forward.dropped
+    )
+    // The relay blipped once during the work; a restart answered, so the forward never ended.
+    const work = (status: string) => async () => {
+      forward.dropped = 'mason ssh exited 255'
+      return { status }
+    }
+    const keep = (result: { status: string }): boolean =>
+      result.status === 'passed'
+    let failure: unknown
+    await withOpenStack(ENTRY, work('failed'), { remoteFor, keep }).catch(
+      (error: unknown) => {
+        failure = error
+      }
+    )
+    expect(failure).instanceOf(HarnessError)
+    expect((failure as Error).message).equals(
+      'forward to tm-abcdefgh23 dropped and restarted: mason ssh exited 255'
+    )
+    // A pass stands: no refusal produced it.
+    expect(
+      await withOpenStack(ENTRY, work('passed'), { remoteFor, keep })
+    ).deep.equals({ status: 'passed' })
+    expect(calls).has.length(4)
+    // A failure the work throws after the blip is named the forward's, the throw its cause.
+    const refused = new Error('connect ECONNREFUSED 127.0.0.1:40123')
+    const opened = await openStack(ENTRY, { remoteFor })
+    expect(opened.dropped()).equals(
+      'forward to tm-abcdefgh23 dropped and restarted: mason ssh exited 255'
+    )
+    const named = opened.explain(refused) as Error
+    expect(named).instanceOf(HarnessError)
+    expect(named.cause).equals(refused)
+    // The work is handed the forward's dropped, to check before it records a catch.
+    forward.dropped = undefined
+    const seen = await withOpenStack(
+      ENTRY,
+      async (_entry, handed) => {
+        forward.dropped = 'mason ssh exited 255'
+        return { status: 'passed', dropped: handed.dropped() }
+      },
+      { remoteFor, keep }
+    )
+    expect(seen.dropped).equals(
+      'forward to tm-abcdefgh23 dropped and restarted: mason ssh exited 255'
+    )
+    // An ended forward answers ended's why for dropped too; one with no machine never drops.
+    const gone = fakeMachines(
+      40123,
+      () => 'relay gone; restarted 5 times, not again'
+    )
+    expect(
+      (await openStack(ENTRY, { remoteFor: gone.remoteFor })).dropped()
+    ).equals(
+      'forward to tm-abcdefgh23 ended: relay gone; restarted 5 times, not again'
+    )
+    expect(
+      (await openStack({ id: 'x', origin: 'https://x.test' })).dropped()
+    ).equals(undefined)
   })
 })
