@@ -440,6 +440,84 @@ describe('a game’s rules routes', function () {
     expect(stats?.status).equals('pending')
   })
 
+  it('re-applies a game with no division for an admin of a side’s own division or league', async function () {
+    const reapply = async (gameId: string, user: number): Promise<number> =>
+      (await call('POST', `/games/${gameId}/rules/reapply`, undefined, user))
+        .status
+    /** An unscored game filed in no division, locked under the league's ipride.C. */
+    const lockedUndivided = async (
+      home: string,
+      away: string
+    ): Promise<string> => {
+      const id = makeId('game')
+      await f.h.db
+        .insertInto('games')
+        .values({
+          id,
+          home_team_id: home,
+          away_team_id: away,
+          division_id: null,
+          start_at: new Date('2027-04-01T18:00:00Z'),
+          updated_at: new Date('2027-01-01T00:00:00Z')
+        })
+        .execute()
+      await setLeague('ipride.C')
+      await lockGameRules(f.h.db, id, null)
+      await setLeague('ipride.A')
+      return id
+    }
+    // The Hawks and the Robins, both of Demo Regular, in a game filed in no
+    // division: each side resolves its team's own rules and locks no snapshot.
+    const game = await lockedUndivided(f.teamA, regularTeam)
+    expect(await row(game)).deep.include({
+      home_division_id: null,
+      away_division_id: null
+    })
+    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
+      'ipride.C'
+    )
+    expect(await reapply(game, 103)).equals(403)
+    const reapplied = await answerOf(
+      await call('POST', `/games/${game}/rules/reapply`, undefined, 106)
+    )
+    expect(reapplied.rules.presetId).equals('ipride.A')
+    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
+      'ipride.A'
+    )
+
+    // Two teams in no division, of Demo League A: its admin may re-apply,
+    // Demo Regular's may not.
+    const leagueTeam = async (name: string): Promise<string> => {
+      const id = makeId('team')
+      await f.h.db
+        .insertInto('teams')
+        .values({ id, name, league_id: f.leagueA })
+        .execute()
+      return id
+    }
+    const larks = await leagueTeam('Demo Larks')
+    const finches = await leagueTeam('Demo Finches')
+    await f.h.db
+      .insertInto('memberships')
+      .values({
+        id: makeId('membership'),
+        user_id: userIdOfGumbo(106),
+        team_id: larks,
+        role: 'member',
+        joined_at: new Date()
+      })
+      .execute()
+    const undivided = await lockedUndivided(larks, finches)
+    expect(await reapply(undivided, 106)).equals(403)
+    expect(
+      asGameRulesForGame((await row(undivided)).locked_rules)?.presetId
+    ).equals('ipride.C')
+    expect(await reapply(undivided, 101)).equals(200)
+    expect(
+      asGameRulesForGame((await row(undivided)).locked_rules)?.presetId
+    ).equals('ipride.A')
+  })
+
   it('moves the game’s updated_at with each write, and leaves it on a refusal', async function () {
     await setLeague(null)
     const game = await makeGame()

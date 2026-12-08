@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import {
   asImported,
+  AWAY_PLAYERS,
   correctedGame,
   finalGame,
   importedThenScoredGame,
@@ -10,13 +11,17 @@ import {
   REPLAY_GAME_ID,
   replayActions,
   replayContext,
-  scored
+  scored,
+  SHORT_FIELDER,
+  shortFielderGame,
+  TEN_FIELDER_RULES
 } from '../../test/replayGameFixture'
 import { withoutHalves } from '../../test/storedNamesRoundTrip'
 import { BASEBALL_GAME_RULES, rulesForGame } from '../gameRules/forGame'
 import { PRESETS } from '../gameRules/presets'
 import type { ScoringAction } from '../scoring/actions'
 import type { StoredGame } from '../scoring/session'
+import { replayScore, replaySourceOf } from './replaySource'
 import {
   extendTimeline,
   hasRecords,
@@ -261,6 +266,39 @@ describe('replay context and whether a game replays', function () {
     expect(replayContextOf(gameDetail(), final)!.rules).equals(
       BASEBALL_GAME_RULES
     )
+  })
+
+  it('folds a replay with the rules its detail serves, and a Baseball game as before', async function () {
+    const stored = await shortFielderGame()
+    const outsOf = (game: Parameters<typeof replayContextOf>[0]): number[] => {
+      const source = replaySourceOf(game, stored)!
+      return replayScore(
+        source.timeline.end,
+        source.timeline
+      ).home.pitching.map(line => line.outs)
+    }
+    // With its ten fielders the short fielder's catch is Soto's out.
+    const ten = replaySourceOf(
+      { ...gameDetail(), rules: TEN_FIELDER_RULES },
+      stored
+    )!
+    const box = replayScore(ten.timeline.end, ten.timeline)
+    expect(box.home.pitching.map(line => line.outs)).deep.equals([1])
+    expect(box.away.batting[0]).deep.include({
+      id: AWAY_PLAYERS[0].gumboId,
+      ab: 1
+    })
+    expect(box.home.batting.map(row => row.id)).includes(SHORT_FIELDER.gumboId)
+    // Baseball's nine fielders have nobody at SF, so the catch folds no out.
+    expect(outsOf(gameDetail())).deep.equals([0])
+    expect(outsOf({ ...gameDetail(), rules: BASEBALL_GAME_RULES })).deep.equals(
+      [0]
+    )
+    // A Baseball game replays the same with Baseball served as with nothing.
+    const final = await finalGame()
+    expect(
+      replaySourceOf({ ...gameDetail(), rules: BASEBALL_GAME_RULES }, final)
+    ).deep.equals(replaySourceOf(gameDetail(), final))
   })
 
   it('replays a final or live game with a record for a member only', function () {

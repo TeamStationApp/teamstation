@@ -6095,7 +6095,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Re-lock a started game with the rules it resolves to now',
           description:
-            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, and asks for its statistics to be built again. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, and asks for its statistics to be built again. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; in a game with no division, a side locked with no division counts its team's own division, or for a team in none its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {

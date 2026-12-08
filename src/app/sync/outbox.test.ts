@@ -9411,6 +9411,34 @@ describe('the phone outbox', function () {
         if (why.startsWith('the refusal')) expect(rebuilds).equals(0)
       })
 
+    it('lets go of a game held for changed rules as of any held game: its rows go and the game is read again', async function () {
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, _signal, rules) =>
+          rebuiltUnder(
+            rules,
+            rules?.presetId === 'ipride.A' ? [play(0), play(1)] : undefined
+          )
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged())
+      await r.go()
+      expect(r.p.rows().map(row => [row.state, row.message])).deep.equals([
+        ['parked', RULES_CHANGED]
+      ])
+      expect((await r.p.client.outboxSummary()).games.g1?.state).equals(
+        'parked'
+      )
+      r.p.sent.splice(0)
+      expect(await r.p.client.discardHeld({ kind: 'game', id: 'g1' })).equals(
+        'arrived'
+      )
+      expect(r.p.rows()).deep.equals([])
+      expect((await r.p.client.outboxSummary()).games.g1).equals(undefined)
+      expect(
+        r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
+      ).includes('/games/g1/events')
+    })
+
     it('sends a save refused for changed rules again once the server can be read, and rebuilds it then', async function () {
       let reachable = false
       const r = await rig({

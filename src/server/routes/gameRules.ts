@@ -22,6 +22,7 @@ import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
+import { teamDivision } from '../gameRules/chain'
 import { loadGameRules, resolvedRulesForGame } from '../gameRules/loadGameRules'
 import { writeLockedRules } from '../gameRules/lock'
 import { requireActor } from '../middleware/withAuth'
@@ -41,7 +42,10 @@ import { requestGameStats } from '../statsBuilder/request'
  * its own. Once the game stores anything scored its rules are locked, and
  * both answer 409. An administrator of the game's division, of either side's
  * division when it was locked, or of one of their leagues, may re-apply what
- * the game resolves to now over its locked rules.
+ * the game resolves to now over its locked rules. A game with no division
+ * resolves each side through the team's own rules, so there the team's own
+ * division (or, for a team in none, its league) counts for a side locked
+ * with no division.
  *
  * Each write runs in one transaction that reads the caller's rights, then
  * locks the game row before its guard, as a post of plays and a reset do, so
@@ -159,6 +163,66 @@ async function schedulesGame(
   )
 }
 
+/**
+ * An administrator of a division or league whose rules the game was locked
+ * under or resolves through: a site admin; an admin of the game's division,
+ * of either side's division when it was locked, or of one of their leagues.
+ * In a game with no division a side locked with no division resolved its
+ * team's own rules, so its team's own division counts, or, for a team in
+ * none, its league.
+ */
+async function reappliesGame(
+  trx: Transaction<Database>,
+  user: { userId: string; isAdmin: boolean },
+  game: LockedGame
+): Promise<boolean> {
+  const scopes = await adminScopes(trx, user.userId, user.isAdmin)
+  if (scopes.isAdmin) return true
+  const ownSides =
+    game.division_id != null
+      ? []
+      : [
+          ...(game.home_division_id == null ? [game.home_team_id] : []),
+          ...(game.away_division_id == null ? [game.away_team_id] : [])
+        ]
+  const owned: Array<{ teamId: string; divisionId: string | null }> = []
+  for (const teamId of ownSides)
+    owned.push({ teamId, divisionId: await teamDivision(trx, teamId) })
+  const divisionIds = [
+    ...new Set(
+      [
+        game.division_id,
+        game.home_division_id,
+        game.away_division_id,
+        ...owned.map(side => side.divisionId)
+      ].filter((id): id is string => id != null)
+    )
+  ]
+  if (divisionIds.some(id => scopes.divisionIds.has(id))) return true
+  const undivided = owned
+    .filter(side => side.divisionId == null)
+    .map(side => side.teamId)
+  const leagues = [
+    ...(divisionIds.length === 0
+      ? []
+      : await trx
+          .selectFrom('divisions')
+          .select('league_id')
+          .where('id', 'in', divisionIds)
+          .execute()),
+    ...(undivided.length === 0
+      ? []
+      : await trx
+          .selectFrom('teams')
+          .select('league_id')
+          .where('id', 'in', undivided)
+          .execute())
+  ]
+  return leagues.some(
+    row => row.league_id != null && scopes.leagueIds.has(row.league_id)
+  )
+}
+
 /** Writes the game's own stored rules; null when nothing is left. */
 async function storeGameRules(
   trx: Transaction<Database>,
@@ -260,8 +324,10 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
   /**
    * Re-locks a started game with what it resolves to now, as after its
    * league's rules changed: by an administrator of its division, of either
-   * side's division when it was locked, or of one of their leagues. Its
-   * scorer's next save under the old rules is refused as stale.
+   * side's division when it was locked, or of one of their leagues; in a
+   * game with no division, of a side's own team division or league
+   * (`reappliesGame`). Its scorer's next save under the old rules is refused
+   * as stale.
    */
   router.post(
     '/games/:gameId/rules/reapply',
@@ -272,31 +338,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
       const gameId = pathParam(req.params.gameId)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       await rulesWrite(db, actor, gameId, async (trx, user, game) => {
-        const divisionIds = [
-          ...new Set(
-            [
-              game.division_id,
-              game.home_division_id,
-              game.away_division_id
-            ].filter((id): id is string => id != null)
-          )
-        ]
-        const leagues =
-          divisionIds.length === 0
-            ? []
-            : await trx
-                .selectFrom('divisions')
-                .select('league_id')
-                .where('id', 'in', divisionIds)
-                .execute()
-        const scopes = await adminScopes(trx, user.userId, user.isAdmin)
-        if (
-          !scopes.isAdmin &&
-          !divisionIds.some(id => scopes.divisionIds.has(id)) &&
-          !leagues.some(
-            row => row.league_id != null && scopes.leagueIds.has(row.league_id)
-          )
-        )
+        if (!(await reappliesGame(trx, user, game)))
           throw forbidden(
             "Only an admin of its division or league may re-apply a game's rules"
           )
