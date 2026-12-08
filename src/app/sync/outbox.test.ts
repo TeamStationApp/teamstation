@@ -9502,6 +9502,40 @@ describe('the phone outbox', function () {
       expect(r.events()).length(1)
     })
 
+    it('cuts off at the request deadline the read of the game after a rebuild, which a give-up waits on', async function () {
+      const r = await rig({
+        rebuildEvents: async (_gameId, _log, _signal, rules) =>
+          rebuiltUnder(rules)
+      })
+      await r.save({ rules: IPRIDE_C, log: kept })
+      r.answers.push(rulesChanged())
+      // The game read again once the save is rebuilt gets no answer.
+      r.readsStall.value = true
+      const draining = r.go()
+      const reread = (call: Sent): boolean =>
+        call.method === 'GET' && call.path === '/games/g1'
+      for (let i = 0; i < 2000 && !r.p.sent.some(reread); i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      const reading = r.p.signals[r.p.sent.findIndex(reread)]
+      expect(reading?.aborted).equals(false)
+      // Only that read stalls: what the give-up reads after is answered.
+      r.readsStall.value = false
+      const given = r.p.client.giveUpGame('g1')
+      for (let i = 0; i < 20; i++)
+        await new Promise(resolve => setTimeout(resolve, 1))
+      r.p.timers
+        .find(
+          timer => timer.ms === REQUEST_DEADLINE_MS && timer.cleared !== true
+        )!
+        .run()
+      await given
+      await draining
+      expect(reading?.aborted).equals(true)
+      expect(r.p.rows()).deep.equals([])
+      // Refused once; the rebuilt save never went.
+      expect(r.events()).length(1)
+    })
+
     for (const rules of [IPRIDE_A, undefined])
       it(`sends a save an older build queued, rebuilt, ${rules == null ? 'with no rules where the rebuild folded on none' : 'carrying the rules it was rebuilt under'}`, async function () {
         const asked: Array<GameRulesForGame | undefined> = []

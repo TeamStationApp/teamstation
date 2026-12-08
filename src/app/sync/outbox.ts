@@ -4696,9 +4696,16 @@ export class Outbox {
     })
     // The game as the server holds it now, its locked rules included, for
     // the next session that opens on it. The rebuilt save goes either way.
-    await this.options
-      .read?.(`/games/${encodeURIComponent(call.gameId)}`)
-      .catch(() => undefined)
+    // A read of the chain's, which `giveUp`'s deadline aborts like its
+    // sends: the drain's send is still open, and a give-up waits for it.
+    const again = this.chainRead(row)
+    try {
+      await this.options
+        .read?.(`/games/${encodeURIComponent(call.gameId)}`, again.signal)
+        .catch(() => undefined)
+    } finally {
+      again.end()
+    }
     return true
   }
 
