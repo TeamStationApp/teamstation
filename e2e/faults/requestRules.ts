@@ -69,9 +69,12 @@ export const RULE_ACTIONS = [
 ] as const
 export type RuleAction = (typeof RULE_ACTIONS)[number]
 
-/** A request a rule may act on: its class, its conversation and its parsed query. */
+/** A request a rule may act on: its class, method, path, conversation and parsed query. */
 export interface ClassedRequest {
   class: string
+  method: string
+  /** Without its query. */
+  path: string
   conversation: string | null
   /** Each query parameter, a number when it is an integer. */
   query: Record<string, string | number>
@@ -102,6 +105,8 @@ export function requestClass(
     if (row.query != null && !parsed.searchParams.has(row.query)) continue
     return {
       class: row.name,
+      method,
+      path: parsed.pathname,
       conversation: found[1] ?? null,
       query: parsedQuery(parsed.searchParams)
     }
@@ -209,6 +214,8 @@ export type RuleEvent =
       rule: string
       class: string
       action: RuleAction
+      method: string
+      path: string
       person: string | null
       conversation: string | null
       query: Record<string, string | number>
@@ -224,6 +231,8 @@ export type RuleEvent =
       by: 'release' | 'clear' | 'hold'
       /** What happened to the request. */
       outcome: 'forwarded' | 'failed' | 'dropped'
+      /** What a failed request was answered; null for the others. */
+      status: number | null
     }
 
 /** The timers holds use; the real ones by default, a fake clock in tests. */
@@ -336,6 +345,8 @@ export class RequestRules {
       rule: rule.id,
       class: request.class,
       action: rule.action,
+      method: request.method,
+      path: request.path,
       person,
       conversation: request.conversation,
       query: request.query
@@ -457,7 +468,8 @@ export class RequestRules {
       person: entry.person,
       conversation: entry.request.conversation,
       by,
-      outcome
+      outcome,
+      status: outcome === 'failed' ? (entry.rule.status ?? 503) : null
     })
   }
 
