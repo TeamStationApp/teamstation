@@ -97,26 +97,90 @@ export function passwordField(root: HierarchyNode, label: Rect): Rect | null {
   return focused?.rect ?? null
 }
 
+/** Where the chips' row was: its centre and its height, in screen points. */
+export interface ChipRow {
+  rowY: number
+  rowH: number
+}
+
+/** The `Primary` chip's row, read before the row is swiped sideways. */
+export function chipRowOf(nodes: Found[]): ChipRow | null {
+  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
+  if (primary == null) return null
+  return { rowY: primary.rect.y + primary.rect.h / 2, rowH: primary.rect.h }
+}
+
 /**
  * An angle chip on the game page: the node with this exact text in the same
  * row as the `Primary` chip — never the navigation bar's `Home` — and the
  * largest of them, which is the control rather than its label.
+ *
+ * With `row` given, the row recorded before a sideways swipe is used instead
+ * of looking for `Primary`: the swipe can carry `Primary` off the screen,
+ * and Android's tree drops what is off the screen.
  */
-export function chipFor(nodes: Found[], label: string): Found | null {
-  const primary = nodes.find(node => node.text === 'Primary' && node.rect.h > 0)
-  if (primary == null) return null
-  const row = primary.rect.y + primary.rect.h / 2
+export function chipFor(
+  nodes: Found[],
+  label: string,
+  row?: ChipRow
+): Found | null {
+  const at = row ?? chipRowOf(nodes)
+  if (at == null) return null
   // A chip is a pill, wider than tall: the floating navigation's square Home
   // button can sit level with the chips, and is not one.
   const inRow = nodes.filter(
     node =>
       node.text === label &&
       node.rect.w > node.rect.h &&
-      Math.abs(node.rect.y + node.rect.h / 2 - row) <= primary.rect.h / 2
+      Math.abs(node.rect.y + node.rect.h / 2 - at.rowY) <= at.rowH / 2
   )
   return (
     inRow.sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0] ?? null
   )
+}
+
+/** The rig's rectangle for a tree node's bounds. */
+function rectOf(bounds: NonNullable<HierarchyNode['bounds']>): Rect {
+  return { x: bounds.x, y: bounds.y, w: bounds.width, h: bounds.height }
+}
+
+/**
+ * The inline player's picture layer (`gameVideoZones`), where the tree has
+ * it: the app's tree on either phone does; Safari's need not.
+ */
+export function playerZones(root: HierarchyNode): Rect | null {
+  if (
+    root.id === 'gameVideoZones' &&
+    root.bounds != null &&
+    root.bounds.width > 0 &&
+    root.bounds.height > 0
+  ) {
+    return rectOf(root.bounds)
+  }
+  for (const child of root.children ?? []) {
+    const found = playerZones(child)
+    if (found != null) return found
+  }
+  return null
+}
+
+/**
+ * The inline player's picture. The node named "Watch full screen" is the
+ * player's corner button (`gameVideoOpen`), its top-right quarter, so the
+ * picture is never that node: it is the `gameVideoZones` layer in the raw
+ * tree, or, where the tree has no such layer (Safari) or there is no raw
+ * tree (Chrome's page), four times the button, leftwards and down. Null with
+ * neither.
+ */
+export function playerRect(
+  root: HierarchyNode | undefined,
+  button: Found | undefined
+): Rect | null {
+  const zones = root == null ? null : playerZones(root)
+  if (zones != null) return zones
+  if (button == null) return null
+  const b = button.rect
+  return { x: b.x - 3 * b.w, y: b.y, w: 4 * b.w, h: 4 * b.h }
 }
 
 /**
