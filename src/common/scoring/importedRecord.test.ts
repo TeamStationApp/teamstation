@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { GameRules } from '../gameRules/types'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
 import { BASEBALL_GAME_RULES } from './gameRules'
@@ -1540,6 +1541,36 @@ describe('the setup an imported game starts from', function () {
       )
       expect(setup.sides.home.defense.SF).equals(14)
       expect(setup.sides.home.defense.SS).equals(16)
+    })
+
+    const fielding = (fielders: 9 | 10 | 11): Pick<GameRules, 'fielders'> => ({
+      ...BASEBALL_GAME_RULES.rules,
+      fielders
+    })
+
+    it('reads the extension code 14 as no position in baseball, and as SF in a game that fields ten', function () {
+      for (const code of [{ code: '14' }, { code: 14 }, '14'] as const) {
+        const sent = naming(code)
+        expect(
+          importedSetup(sent, ROSTERS, TEAMS).sides.home.defense,
+          JSON.stringify(code)
+        ).not.have.property('SF')
+        expect(
+          importedSetup(sent, ROSTERS, TEAMS, fielding(10)).sides.home.defense
+            .SF,
+          JSON.stringify(code)
+        ).equals(14)
+      }
+    })
+
+    it('reads the extension code 15 as EF only in a game that fields eleven', function () {
+      const sent = naming({ code: '15' })
+      expect(
+        importedSetup(sent, ROSTERS, TEAMS, fielding(10)).sides.home.defense
+      ).not.have.property('EF')
+      expect(
+        importedSetup(sent, ROSTERS, TEAMS, fielding(11)).sides.home.defense.EF
+      ).equals(14)
     })
   })
 
