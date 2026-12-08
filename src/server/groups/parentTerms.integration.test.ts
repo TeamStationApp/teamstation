@@ -3,12 +3,16 @@ import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { seasonRoutes } from '../routes/seasons'
 
 describe('immutable parent-division invitation time frames', function () {
   this.timeout(60000)
   let f: GroupFixture
   beforeEach(async () => {
-    f = await groupFixture()
+    // With the season routes, whose date edits reach pending requests too.
+    f = await groupFixture(undefined, undefined, (app, { db, media }) => {
+      app.use('/api/v1', seasonRoutes(db, media))
+    })
   })
   afterEach(async () => {
     await f?.h.close()
@@ -140,6 +144,116 @@ describe('immutable parent-division invitation time frames', function () {
           .executeTakeFirstOrThrow()
       ).league_id
     ).equals(null)
+  })
+  it("states a season's dates on a request linking a division into it, and an edit of them, not a rename, supersedes it", async () => {
+    const created = await f.h.request(
+      'POST',
+      '/seasons',
+      {
+        leagueId: f.leagueA,
+        name: 'Fall 2028',
+        startsOn: '2028-09-01',
+        endsOn: '2028-11-30',
+        timezone: 'America/Los_Angeles',
+        idempotencyKey: 'parent-terms-fall-2028'
+      },
+      101
+    )
+    expect(created.status).equals(201)
+    const season = ((await created.json()) as { id: string }).id
+    const ask = async (key: string): Promise<string> => {
+      const sent = await f.h.request(
+        'POST',
+        '/relationship-requests',
+        {
+          sender: { kind: 'league', id: f.leagueA },
+          kind: 'parent',
+          actions: [
+            {
+              operation: 'attach',
+              child: { kind: 'division', id: f.standaloneDivision },
+              parent: { kind: 'league', id: f.leagueA },
+              seasonId: season
+            }
+          ],
+          idempotencyKey: key
+        },
+        101
+      )
+      expect(sent.status).equals(201)
+      return ((await sent.json()) as { id: string }).id
+    }
+    const status = async (id: string): Promise<string> =>
+      (
+        await f.h.db
+          .selectFrom('group_requests')
+          .select('status')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).status
+    const id = await ask('parent-terms-into-fall')
+    // The division takes the season's dates, so those are what it states.
+    const shown = (await (
+      await f.h.request('GET', `/me/notifications/${id}`, undefined, 103)
+    ).json()) as { description: string }
+    expect(shown.description).includes('takes Fall 2028’s dates')
+    expect(shown.description).includes('2028')
+    expect(shown.description).includes('America/Los_Angeles')
+    expect(shown.description).not.includes('reference time frame')
+    const edit = async (body: object): Promise<void> => {
+      expect(
+        (await f.h.request('PUT', `/seasons/${season}`, body, 101)).status
+      ).equals(200)
+    }
+    await edit({ name: 'Autumn 2028' })
+    expect(await status(id)).equals('pending')
+    await edit({ endsOn: '2028-12-15' })
+    expect(await status(id)).equals('superseded')
+    const old = await f.h.request(
+      'POST',
+      `/relationship-requests/${id}/accept`,
+      {},
+      103
+    )
+    expect(await old.json()).property('status', 'superseded')
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select(['league_id', 'season_id'])
+        .where('id', '=', f.standaloneDivision)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ league_id: null, season_id: null })
+    // The timezone alone counts too; one asked on the new dates is accepted
+    // into them.
+    const zoned = await ask('parent-terms-into-autumn')
+    await edit({ timezone: 'America/Denver' })
+    expect(await status(zoned)).equals('superseded')
+    const next = await ask('parent-terms-into-autumn-denver')
+    expect(
+      await (
+        await f.h.request(
+          'POST',
+          `/relationship-requests/${next}/accept`,
+          {},
+          103
+        )
+      ).json()
+    ).property('status', 'accepted')
+    expect(
+      await f.h.db
+        .selectFrom('divisions')
+        .select([
+          'season_id',
+          'timezone',
+          sql<string>`ends_on::text`.as('ends_on')
+        ])
+        .where('id', '=', f.standaloneDivision)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      season_id: season,
+      timezone: 'America/Denver',
+      ends_on: '2028-12-15'
+    })
   })
   it("sets a league division's override with its own dates, and drops it for the season's", async () => {
     const sent = await f.h.request(

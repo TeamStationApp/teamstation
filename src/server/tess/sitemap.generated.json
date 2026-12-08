@@ -1241,7 +1241,8 @@
         "Time frame",
         "Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.",
         "Delete season",
-        "Move or remove its divisions first"
+        "Move or remove its divisions first",
+        "Cancel"
       ]
     },
     {

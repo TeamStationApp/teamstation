@@ -5,8 +5,9 @@ import type { Migration } from '../runner'
  * every league division has exactly one, a league-less one none. The season
  * holds the dates. A division's own `starts_on`, `ends_on`, `timezone` and
  * `year` stay the dates that apply to it: its season's, copied by the triggers
- * here, while `dates_overridden` is false; its own while true. So every reader
- * of a division's dates reads the right ones unchanged.
+ * here, while `dates_overridden` is false; its own while true, which writing
+ * other dates on it sets. So every reader of a division's dates reads the
+ * right ones unchanged.
  *
  * `up` wraps each league division in a season of its own, with its name,
  * league, dates and timezone. A team is active in at most one division per
@@ -95,6 +96,12 @@ before insert or update of league_id on divisions
 for each row execute function divisions_default_season();
 
 -- Runs after divisions_default_season, by name, so a new season's dates land.
+-- A division that takes its season's dates is given them when written, when
+-- it joins a season and when its override is dropped. Its dates written
+-- otherwise, in a season it stays in, are its own from then on: the override
+-- is set, as the route sets it, so a division's dates differ from its
+-- season's only while it says so, and the next edit of the season's dates
+-- leaves them.
 create function divisions_season_dates() returns trigger
 language plpgsql as $fn$
 declare
@@ -104,16 +111,29 @@ begin
     return new;
   end if;
   select * into season from seasons where id = new.season_id;
-  if found then
-    new.starts_on := season.starts_on;
-    new.ends_on := season.ends_on;
-    new.timezone := season.timezone;
-    new.year := extract(year from season.starts_on)::integer;
+  if not found then
+    return new;
   end if;
+  if tg_op = 'UPDATE'
+    and new.season_id is not distinct from old.season_id
+    and not old.dates_overridden
+    and (new.starts_on, new.ends_on, new.timezone)
+      is distinct from (old.starts_on, old.ends_on, old.timezone)
+    and (new.starts_on, new.ends_on, new.timezone)
+      is distinct from (season.starts_on, season.ends_on, season.timezone)
+  then
+    new.dates_overridden := true;
+    return new;
+  end if;
+  new.starts_on := season.starts_on;
+  new.ends_on := season.ends_on;
+  new.timezone := season.timezone;
+  new.year := extract(year from season.starts_on)::integer;
   return new;
 end $fn$;
 create trigger divisions_season_dates
-before insert or update of season_id, dates_overridden on divisions
+before insert or update of season_id, dates_overridden, starts_on, ends_on,
+  timezone on divisions
 for each row execute function divisions_season_dates();
 
 create function seasons_dates_to_divisions() returns trigger

@@ -2,6 +2,7 @@ import { type Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { badRequest, unauthorized } from '../../common/errors'
+import { asRetryKey } from '../../common/groupCreation'
 import {
   asCreateSeason,
   asUpdateSeason,
@@ -187,11 +188,27 @@ export function seasonRoutes(
         fromSeasonId.length > 100
       )
         throw badRequest('Choose a season to copy from')
+      // Optional, for callers from before it: sent, a retry copies nothing
+      // twice.
+      const raw: unknown = req.body?.idempotencyKey
+      const idempotencyKey = raw == null ? undefined : clean(asRetryKey, raw)
       await atomic(db, async trx => {
-        await lockKeys(trx, ['creation:parent-graph'])
+        await lockKeys(trx, [
+          'creation:parent-graph',
+          ...(idempotencyKey == null
+            ? []
+            : [creationLock(actor.userId, idempotencyKey)])
+        ])
         const leagueId = await requireSeasonAdmin(trx, actor, seasonId)
         await lockKeys(trx, [`umpires:${leagueId}`])
-        await copyDivisions(trx, seasonId, fromSeasonId)
+        await copyDivisions(
+          trx,
+          seasonId,
+          fromSeasonId,
+          idempotencyKey == null
+            ? undefined
+            : { userId: actor.userId, idempotencyKey }
+        )
       })
       res.json(await seasonDetail(db, media.space, seasonId, actor))
     })

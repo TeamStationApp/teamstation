@@ -6711,17 +6711,19 @@ export class TeamStationClient {
 
   /**
    * Copies each division of `fromSeasonId`, another season of the league, into
-   * this one: its settings, not its teams, games or dates.
+   * this one: its settings, not its teams, games or dates. Sent again with the
+   * same `idempotencyKey`, a copy that was made answers and is not made twice.
    */
   async copySeasonDivisions(
     id: string,
-    fromSeasonId: string
+    fromSeasonId: string,
+    idempotencyKey: string
   ): Promise<SeasonDetail> {
     return await this.request(
       'POST',
       `/seasons/${encodeURIComponent(id)}/copy-divisions`,
       asSeasonDetail,
-      { fromSeasonId }
+      { fromSeasonId, idempotencyKey }
     )
   }
 

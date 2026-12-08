@@ -472,6 +472,97 @@ describe('135: seasons group a league’s divisions', function () {
     })
   })
 
+  it('makes dates written directly on a division that takes its season’s its own, with the override, so a season edit leaves them', async function () {
+    await addSeason(
+      'szn_thin_direct',
+      LEAGUE_A,
+      'Demo Direct',
+      '2027-04-01',
+      '2027-06-30',
+      'America/Denver'
+    )
+    for (const id of ['sea_thin_direct', 'sea_thin_zone', 'sea_thin_same'])
+      await run(
+        `insert into divisions (id, league_id, season_id, name, year, starts_on, ends_on, timezone)
+        values ($1, $2, 'szn_thin_direct', $1, 2027, '2027-04-01', '2027-06-30', 'America/Denver')`,
+        [id, LEAGUE_A]
+      )
+    // Dates written as a fixture writes them: kept, and now its own.
+    await run(
+      `update divisions set starts_on = '2027-05-01', ends_on = '2027-05-31'
+      where id = 'sea_thin_direct'`
+    )
+    expect(await division('sea_thin_direct')).deep.include({
+      startsOn: '2027-05-01',
+      endsOn: '2027-05-31',
+      timezone: 'America/Denver',
+      overridden: true
+    })
+    // The timezone alone counts too.
+    await run(
+      `update divisions set timezone = 'UTC' where id = 'sea_thin_zone'`
+    )
+    expect(await division('sea_thin_zone')).deep.include({
+      startsOn: '2027-04-01',
+      timezone: 'UTC',
+      overridden: true
+    })
+    // The season's own dates written again override nothing.
+    await run(
+      `update divisions set name = 'Demo Same', starts_on = '2027-04-01', ends_on = '2027-06-30'
+      where id = 'sea_thin_same'`
+    )
+    expect(await division('sea_thin_same')).deep.include({ overridden: false })
+    await run(
+      `update seasons set starts_on = '2027-03-15', ends_on = '2027-07-15'
+      where id = 'szn_thin_direct'`
+    )
+    expect(await division('sea_thin_same')).deep.include({
+      startsOn: '2027-03-15',
+      endsOn: '2027-07-15',
+      overridden: false
+    })
+    expect(await division('sea_thin_direct')).deep.include({
+      startsOn: '2027-05-01',
+      endsOn: '2027-05-31',
+      overridden: true
+    })
+    expect(await division('sea_thin_zone')).deep.include({
+      startsOn: '2027-04-01',
+      endsOn: '2027-06-30',
+      timezone: 'UTC',
+      overridden: true
+    })
+    // Dropping the override still takes the season's dates back, and dates
+    // written with a move into another season are that season's.
+    await run(
+      `update divisions set dates_overridden = false where id = 'sea_thin_zone'`
+    )
+    expect(await division('sea_thin_zone')).deep.include({
+      startsOn: '2027-03-15',
+      endsOn: '2027-07-15',
+      timezone: 'America/Denver',
+      overridden: false
+    })
+    await addSeason(
+      'szn_thin_direct_next',
+      LEAGUE_A,
+      'Demo Direct Next',
+      '2028-03-01',
+      '2028-05-31'
+    )
+    await run(
+      `update divisions set season_id = 'szn_thin_direct_next', starts_on = '2020-01-01'
+      where id = 'sea_thin_same'`
+    )
+    expect(await division('sea_thin_same')).deep.include({
+      seasonId: 'szn_thin_direct_next',
+      startsOn: '2028-03-01',
+      endsOn: '2028-05-31',
+      overridden: false
+    })
+  })
+
   it('lets a team play in one division of a season (TS001), whatever else it plays in', async function () {
     const spring = await seasonOf(SPRING)
     await run(

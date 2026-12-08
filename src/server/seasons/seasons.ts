@@ -24,7 +24,7 @@ import { canAdminister } from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
 import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
-import { supersedeDatedRequests } from './dates'
+import { supersedeDatedRequests, supersedeSeasonRequests } from './dates'
 import { orderDivisions, reorderDivisions } from './order'
 
 /**
@@ -341,7 +341,9 @@ async function datedDivisions(
  * other one, and the end may not precede the start. The new dates reach every
  * division that takes the season's (`seasons_dates_to_divisions`); those
  * whose dates changed have their pending requests superseded, since the
- * terms named the old dates, and are noted. Answers those divisions.
+ * terms named the old dates, and are noted. The pending parent requests that
+ * link a division into the season are superseded too, since their terms gave
+ * its old dates. Answers those divisions.
  */
 export async function updateSeason(
   trx: Transaction<Database>,
@@ -357,6 +359,7 @@ export async function updateSeason(
   const endsOn = fields.endsOn ?? season.endsOn
   if (endsOn < startsOn) throw badRequest('End date precedes start date')
   if (Object.keys(fields).length === 0) return []
+  const timezone = fields.timezone ?? season.timezone
   const before = await datedDivisions(trx, seasonId)
   await trx
     .updateTable('seasons')
@@ -364,11 +367,17 @@ export async function updateSeason(
       ...(fields.name == null ? {} : { name: fields.name }),
       starts_on: startsOn,
       ends_on: endsOn,
-      timezone: fields.timezone ?? season.timezone,
+      timezone,
       updated_at: at
     })
     .where('id', '=', seasonId)
     .execute()
+  if (
+    startsOn !== season.startsOn ||
+    endsOn !== season.endsOn ||
+    timezone !== season.timezone
+  )
+    await supersedeSeasonRequests(trx, seasonId, at)
   const after = await datedDivisions(trx, seasonId)
   const changed = [...after]
     .filter(([id, dates]) => before.get(id) !== dates)
@@ -402,12 +411,34 @@ export async function deleteSeason(
  * never its teams, games, people, roles, umpire needs or dates, which are this
  * season's. The copies join the end of the league's division order, in that
  * order, and are noted. Answers their ids.
+ *
+ * With a retry key it replays, as a create does (`creation_idempotency`): the
+ * same key for the same two seasons answers the copies it made first, and
+ * copies nothing again; for others it is 409. The caller holds the key's lock
+ * (`creationLock`).
  */
 export async function copyDivisions(
   trx: Transaction<Database>,
   seasonId: string,
-  fromSeasonId: string
+  fromSeasonId: string,
+  retry?: { userId: Actor['userId']; idempotencyKey: string }
 ): Promise<string[]> {
+  const hash = createHash('sha256')
+    .update(JSON.stringify({ kind: 'copy-divisions', seasonId, fromSeasonId }))
+    .digest('hex')
+  if (retry != null) {
+    const held = await trx
+      .selectFrom('creation_idempotency')
+      .select(['body_hash', 'response'])
+      .where('user_id', '=', retry.userId)
+      .where('key', '=', retry.idempotencyKey)
+      .executeTakeFirst()
+    if (held != null) {
+      if (held.body_hash !== hash)
+        throw conflict('This retry key already belongs to another copy')
+      return (held.response as { ids: string[] }).ids
+    }
+  }
   const seasons = await seasonsQuery(trx)
     .where('seasons.id', 'in', [seasonId, fromSeasonId])
     .execute()
@@ -472,6 +503,16 @@ export async function copyDivisions(
   }
   await reorderDivisions(trx, season.leagueId, copies)
   for (const id of copies) noteScopeChange(trx, groupScopeIds('division', id))
+  if (retry != null)
+    await trx
+      .insertInto('creation_idempotency')
+      .values({
+        user_id: retry.userId,
+        key: retry.idempotencyKey,
+        body_hash: hash,
+        response: { ids: copies }
+      })
+      .execute()
   return copies
 }
 

@@ -3,6 +3,7 @@ import { after, before, describe, it } from 'mocha'
 
 import { asParentActions, type ParentAction } from '../../common/groupLinks'
 import { makeId } from '../../common/ids'
+import { formatDateRange } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -392,13 +393,30 @@ describe('a division joining a season of its new league', function () {
       .execute()
   }
 
-  it('holds the season at its league in the preview, and answers its deletion before the apply as a changed graph', async () => {
+  it('holds the season at its league and dates in the preview, and answers its deletion before the apply as a changed graph', async () => {
     await fall()
     const preview = await previewParents(f.h.db, joinFall())
     expect(preview.actions).deep.equals(joinFall())
     expect(preview.actions[0]).property('seasonId', FALL)
-    expect(preview.expected).property(`season:${FALL}`, f.leagueA)
+    expect(preview.expected).property(
+      `season:${FALL}`,
+      JSON.stringify([
+        f.leagueA,
+        '2028-09-01',
+        '2028-11-30',
+        'America/Los_Angeles'
+      ])
+    )
     expect(preview.expected).property(`division:${f.standaloneDivision}`)
+    // It states the dates accepting gives the division: the season's.
+    expect(preview.explanation).includes(
+      `Demo Standalone takes Fall 2028’s dates: ${formatDateRange('2028-09-01', '2028-11-30')} (America/Los_Angeles).`
+    )
+    expect(
+      preview.explanation.some(line =>
+        line.startsWith('Demo Standalone reference time frame')
+      )
+    ).equals(false)
     expect(preview.effects).deep.equals([
       {
         child: { kind: 'division', id: f.standaloneDivision },
@@ -412,6 +430,11 @@ describe('a division joining a season of its new league', function () {
     expect(
       Object.keys(own.expected).some(key => key.startsWith('season:'))
     ).equals(false)
+    expect(
+      own.explanation.some(line =>
+        line.startsWith('Demo Standalone reference time frame: ')
+      )
+    ).equals(true)
     await f.h.db.deleteFrom('seasons').where('id', '=', FALL).execute()
     const stale = await applyParents(
       f.h.db,
@@ -440,6 +463,49 @@ describe('a division joining a season of its new league', function () {
         .where('id', '=', f.standaloneDivision)
         .executeTakeFirstOrThrow()
     ).deep.equals({ league_id: null, season_id: null })
+  })
+
+  it('answers an edit of the season’s dates before the apply as a changed graph, and a rename not', async () => {
+    await fall()
+    try {
+      const preview = await previewParents(f.h.db, joinFall())
+      await f.h.db
+        .updateTable('seasons')
+        .set({ name: 'Autumn 2028' })
+        .where('id', '=', FALL)
+        .execute()
+      // Renamed, its dates still hold: the preview stands.
+      expect((await previewParents(f.h.db, joinFall())).expected).deep.equals(
+        preview.expected
+      )
+      await f.h.db
+        .updateTable('seasons')
+        .set({ ends_on: '2028-12-15' })
+        .where('id', '=', FALL)
+        .execute()
+      const stale = await applyParents(
+        f.h.db,
+        [actor(101), actor(103)],
+        preview
+      ).then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect(stale).property('code', 'conflict')
+      expect(stale).property(
+        'message',
+        'The parent relationships changed. Review a fresh invitation or preview.'
+      )
+      expect(
+        await f.h.db
+          .selectFrom('divisions')
+          .select(['league_id', 'season_id'])
+          .where('id', '=', f.standaloneDivision)
+          .executeTakeFirstOrThrow()
+      ).deep.equals({ league_id: null, season_id: null })
+    } finally {
+      await f.h.db.deleteFrom('seasons').where('id', '=', FALL).execute()
+    }
   })
 
   it("refuses another league's season in the preview", async () => {

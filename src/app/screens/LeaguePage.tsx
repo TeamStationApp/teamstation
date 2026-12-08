@@ -581,6 +581,7 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
           title={sheetSeasons == null ? 'Loading seasons…' : 'Choose a season'}
           choices={(sheetSeasons ?? []).map(season => ({
             label: season.name,
+            id: season.id,
             detail: seasonPeriodLabel(season.startsOn, season.endsOn),
             onPress: () => {
               choosingSeason === 'create'

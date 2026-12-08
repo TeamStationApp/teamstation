@@ -333,7 +333,12 @@ describe('a league’s seasons in the app', () => {
     const sent = signedIn()
     // Opened by its address: the league's page takes the season's place.
     await open('/seasons/szn_empty/settings')
+    // It asks first.
     await press('Delete season')
+    await settle()
+    expect(text()).includes('Delete Fall 2027?')
+    expect(sent.deleted).deep.equals([])
+    await press('Delete')
     await settle(300)
     expect(sent.deleted).deep.equals(['szn_empty'])
     expect(address()).equals(`/groups/league/${league.id}`)
@@ -355,6 +360,8 @@ describe('a league’s seasons in the app', () => {
     expect(address()).equals('/seasons/szn_empty/settings')
     const opening = window.history.state?.tsRouteIndex as number
     await press('Delete season')
+    await settle()
+    await press('Delete')
     await settle(300)
     expect(address()).equals(`/groups/league/${league.id}`)
     expect(find('Season settings')).equals(undefined)

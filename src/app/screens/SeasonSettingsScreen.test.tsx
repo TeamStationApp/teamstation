@@ -187,17 +187,28 @@ describe('Season settings', () => {
     expect(deleted).deep.equals([])
   })
 
-  it('deletes an empty season and returns to its league', async () => {
+  it('asks before it deletes an empty season, then returns to its league', async () => {
     const f = fake(season(0))
     const deleted: GroupRef[] = []
     await mount(f, [], deleted)
     expect(text()).not.includes('Move or remove its divisions first')
+    // One tap only asks; Cancel deletes nothing.
+    await press('Delete season')
+    expect(text()).includes('Delete Spring 2027?')
+    expect(text()).includes('This cannot be undone.')
+    expect(f.calls).deep.equals([])
+    await press('Cancel')
+    expect(text()).not.includes('Delete Spring 2027?')
+    expect(f.calls).deep.equals([])
+    // A refusal is said in the confirmation, which stays to try again.
     f.fail.write = true
     await press('Delete season')
+    await press('Delete')
     expect(text()).includes('Move or remove its divisions first')
+    expect(text()).includes('Delete Spring 2027?')
     expect(deleted).deep.equals([])
     f.fail.write = false
-    await press('Delete season')
+    await press('Delete')
     expect(f.calls).deep.equals([
       ['delete', 'szn_spring'],
       ['delete', 'szn_spring']

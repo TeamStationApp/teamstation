@@ -10,6 +10,11 @@ export interface ChoiceSheetProps {
   title: string
   choices: Array<{
     label: string
+    /**
+     * What tells it from a choice with the same label, such as the id of the
+     * group it names; its label when none is given.
+     */
+    id?: string
     detail?: string
     /** Takes something away: its label in the danger colour. */
     destructive?: boolean
@@ -39,7 +44,7 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
       <Text style={styles.title}>{title}</Text>
       {choices.map(choice => (
         <Pressable
-          key={choice.label}
+          key={choice.id ?? choice.label}
           accessibilityRole="button"
           accessibilityLabel={choice.label}
           accessibilityState={

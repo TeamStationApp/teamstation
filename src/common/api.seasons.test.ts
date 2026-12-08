@@ -80,9 +80,9 @@ describe('api client seasons', () => {
     expect(
       await api.sortSeasonDivisions('szn_spring', ['div_regular'])
     ).deep.equals(detail)
-    expect(await api.copySeasonDivisions('szn_spring', 'szn_fall')).deep.equals(
-      detail
-    )
+    expect(
+      await api.copySeasonDivisions('szn_spring', 'szn_fall', 'copy-fall-1')
+    ).deep.equals(detail)
     expect(calls).deep.equals([
       { url: '/api/v1/seasons/szn_spring', method: 'GET', body: undefined },
       { url: '/api/v1/seasons', method: 'POST', body },
@@ -99,7 +99,7 @@ describe('api client seasons', () => {
       {
         url: '/api/v1/seasons/szn_spring/copy-divisions',
         method: 'POST',
-        body: { fromSeasonId: 'szn_fall' }
+        body: { fromSeasonId: 'szn_fall', idempotencyKey: 'copy-fall-1' }
       }
     ])
   })

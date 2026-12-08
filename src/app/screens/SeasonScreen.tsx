@@ -71,6 +71,12 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
   const [menu, setMenu] = useState<Menu | undefined>()
   /** The league's other seasons, newest-ending first, once read. */
   const [others, setOthers] = useState<SeasonSummary[] | undefined>()
+  /**
+   * A copy's retry key, by this season and the one it copies from, until the
+   * copy answers: chosen again after a failure, a copy that was made but
+   * whose answer was lost answers as it did, and is not made twice.
+   */
+  const copyKeys = useRef(new Map<string, string>())
   const handoff = useTitleHandoff(season?.name ?? '')
   const begin = useLatestRequest()
   const load = useCallback(async (): Promise<void> => {
@@ -399,10 +405,20 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
           }
           choices={copyFrom.map(other => ({
             label: other.name,
+            id: other.id,
             detail: seasonPeriodLabel(other.startsOn, other.endsOn),
             onPress: () => {
+              const copy = `${seasonId} ${other.id}`
+              const key =
+                copyKeys.current.get(copy) ??
+                `copy-${Date.now()}-${Math.random().toString(36).slice(2)}`
+              copyKeys.current.set(copy, key)
               run(
-                async () => await client.copySeasonDivisions(seasonId, other.id)
+                async () =>
+                  await client.copySeasonDivisions(seasonId, other.id, key),
+                () => {
+                  copyKeys.current.delete(copy)
+                }
               )
             }
           }))}
@@ -415,9 +431,12 @@ export function SeasonScreen(props: SeasonScreenProps): React.ReactElement {
         <ChoiceSheet
           title={others == null ? 'Loading seasons…' : 'Add existing division'}
           choices={[
+            // Its season's dates tell apart divisions named alike, such as
+            // a 10U from each year in seasons of their own.
             ...elsewhere.map(({ division, other }) => ({
               label: divisionInSeason(division.name, other),
-              detail: 'Moves it into this season',
+              id: division.id,
+              detail: `${seasonPeriodLabel(other.startsOn, other.endsOn)} · Moves it into this season`,
               onPress: () => {
                 run(async () => {
                   await client.updateGroup(

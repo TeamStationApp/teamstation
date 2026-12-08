@@ -30,3 +30,24 @@ export async function supersedeDatedRequests(
     )
     .execute()
 }
+
+/**
+ * Every pending parent request that links a division into this season is
+ * superseded: its terms gave the season's dates, which the division would
+ * take on accepting, and they have changed. Called when they do.
+ */
+export async function supersedeSeasonRequests(
+  trx: Kysely<Database>,
+  seasonId: string,
+  at: Date
+): Promise<void> {
+  await trx
+    .updateTable('group_requests')
+    .set({ status: 'superseded', resolved_at: at })
+    .where('kind', '=', 'parent')
+    .where('status', '=', 'pending')
+    .where(
+      sql<boolean>`(terms->'preview'->'expected') ? ${`season:${seasonId}`}`
+    )
+    .execute()
+}

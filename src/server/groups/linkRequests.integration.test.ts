@@ -408,7 +408,16 @@ describe('a parent request that puts a division in a league season', function ()
           .where('id', '=', id)
           .executeTakeFirstOrThrow()
       ).terms
-    ).nested.property(`preview.expected.season:${FALL}`, f.leagueA)
+    ).nested.property(
+      `preview.expected.season:${FALL}`,
+      // Held at its league and the dates the division takes.
+      JSON.stringify([
+        f.leagueA,
+        '2028-09-01',
+        '2028-11-30',
+        'America/Los_Angeles'
+      ])
+    )
     const dated = await f.h.request(
       'POST',
       '/relationship-requests',

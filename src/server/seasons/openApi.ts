@@ -205,13 +205,16 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       post: {
         summary: 'Copy another season’s divisions into this one',
         description:
-          'For its league’s administrators. `fromSeasonId` is another season of the same league: 409 for another league’s, 404 for one there is not. One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order.',
+          'For its league’s administrators. `fromSeasonId` is another season of the same league: 409 for another league’s, 404 for one there is not. One division is made in this season for each of that season’s, in its order, with its name, age group, picture, term, Playing Time Rules, fence distance, ERA innings, spectator access, player name privacy and schedule settings; never its teams, games, people, roles, umpire needs or dates, which are this season’s. The copies join the end of the league division order. `idempotencyKey`, optional, is the copy’s retry key: sent again for the same two seasons it answers the season as it now is and copies nothing again; for other seasons it is 409. Send one, so that a copy whose answer was lost is not made twice.',
         security: [{ bearer: [] }],
         parameters: [seasonId],
         requestBody: body({
           type: 'object',
           required: ['fromSeasonId'],
-          properties: { fromSeasonId: { type: 'string', pattern: '^szn_' } }
+          properties: {
+            fromSeasonId: { type: 'string', pattern: '^szn_' },
+            idempotencyKey: { type: 'string', minLength: 8, maxLength: 120 }
+          }
         }),
         responses: {
           ...refusals,

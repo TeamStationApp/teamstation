@@ -14,6 +14,7 @@ import {
   TextField
 } from '../components'
 import { DangerText } from '../components/DangerText'
+import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
@@ -52,6 +53,8 @@ export function SeasonSettingsScreen({
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const working = useRef(false)
+  /** Delete season asks first, as every delete does. */
+  const confirm = useConfirmedAction(client, seasonId)
   const begin = useLatestRequest()
   const load = useCallback(async (): Promise<void> => {
     const current = begin()
@@ -177,12 +180,21 @@ export function SeasonSettingsScreen({
             <View style={styles.section}>
               <DangerText
                 label="Delete season"
-                disabled={busy || !empty}
+                disabled={busy || confirm.busy || !empty}
                 onPress={() => {
-                  run(async () => {
-                    await client.deleteSeason(seasonId)
-                    onDeleted({ kind: 'league', id: season.league.id })
-                  }).catch(() => undefined)
+                  setError('')
+                  setNotice('')
+                  confirm.open({
+                    title: `Delete ${season.name}?`,
+                    detail:
+                      'Its name and dates go with it. This cannot be undone.',
+                    label: 'Delete',
+                    run: async current => {
+                      await client.deleteSeason(seasonId)
+                      if (current())
+                        onDeleted({ kind: 'league', id: season.league.id })
+                    }
+                  })
                 }}
               />
               {!empty && (
@@ -194,6 +206,7 @@ export function SeasonSettingsScreen({
           </>
         )}
       </View>
+      {confirm.sheet}
     </Screen>
   )
 }

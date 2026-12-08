@@ -29,8 +29,17 @@ interface Graph {
     { startsOn: string | null; endsOn: string | null; timezone: string }
   >
   leagues: Set<string>
-  /** Each season's league. */
-  seasons: Map<string, string>
+  /** Each season: its league, and the dates a division joining it takes. */
+  seasons: Map<
+    string,
+    {
+      leagueId: string
+      name: string
+      startsOn: string | null
+      endsOn: string | null
+      timezone: string
+    }
+  >
 }
 async function graph(db: Kysely<Database>): Promise<Graph> {
   const teams = await db
@@ -46,7 +55,7 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
   const leagues = await db.selectFrom('leagues').select('id').execute()
   const seasons = await db
     .selectFrom('seasons')
-    .select(['id', 'league_id'])
+    .select(['id', 'league_id', 'name', 'starts_on', 'ends_on', 'timezone'])
     .execute()
   const parents = await db
     .selectFrom('division_team_parents')
@@ -78,8 +87,34 @@ async function graph(db: Kysely<Database>): Promise<Graph> {
       ])
     ),
     leagues: new Set(leagues.map(row => row.id)),
-    seasons: new Map(seasons.map(row => [row.id, row.league_id]))
+    seasons: new Map(
+      seasons.map(row => [
+        row.id,
+        {
+          leagueId: row.league_id,
+          name: row.name,
+          startsOn: calendarDateText(row.starts_on),
+          endsOn: calendarDateText(row.ends_on),
+          timezone: row.timezone
+        }
+      ])
+    )
   }
+}
+/**
+ * A season a division joins, as a preview holds it: its league and the dates
+ * the division takes. Undefined once it is deleted.
+ */
+function seasonState(value: Graph, id: string): string | undefined {
+  const season = value.seasons.get(id)
+  return season == null
+    ? undefined
+    : JSON.stringify([
+        season.leagueId,
+        season.startsOn,
+        season.endsOn,
+        season.timezone
+      ])
 }
 function state(value: Graph, ref: GroupRef): string {
   if (ref.kind === 'team') {
@@ -126,20 +161,26 @@ export async function previewParents(
   const original = await graph(db)
   const proposed = await graph(db)
   const affected = new Map<string, GroupRef>()
-  // A season a division joins, held at its league: deleted or moved before
-  // the apply, the preview no longer stands.
+  // A season a division joins, held at its league and its dates: deleted,
+  // moved or dated otherwise before the apply, the preview no longer stands.
   const seasons = new Map<string, string>()
+  /** Each division joining a season here, with that season's id. */
+  const joining = new Map<string, string>()
   for (const action of actions) {
     state(original, action.child)
     state(original, action.parent)
     affected.set(groupKey(action.child), action.child)
     affected.set(groupKey(action.parent), action.parent)
     if (action.seasonId != null) {
-      const league = original.seasons.get(action.seasonId)
-      if (league == null) throw notFound('Choose a season of this league')
-      if (league !== action.parent.id)
+      const season = original.seasons.get(action.seasonId)
+      if (season == null) throw notFound('Choose a season of this league')
+      if (season.leagueId !== action.parent.id)
         throw conflict('That season belongs to another league')
-      seasons.set(`season:${action.seasonId}`, action.parent.id)
+      seasons.set(
+        `season:${action.seasonId}`,
+        seasonState(original, action.seasonId)!
+      )
+      joining.set(action.child.id, action.seasonId)
     }
     if (action.child.kind === 'division') {
       const before = proposed.divisions.get(action.child.id)!
@@ -266,6 +307,12 @@ export async function previewParents(
     [...affected.values()]
       .filter(ref => ref.kind === 'division')
       .map(async ref => {
+        // One joining a season takes its dates, which accepting gives it.
+        const seasonId = joining.get(ref.id)
+        if (seasonId != null) {
+          const season = original.seasons.get(seasonId)!
+          return `${await groupName(ref)} takes ${season.name}’s dates: ${formatDateRange(season.startsOn, season.endsOn)} (${season.timezone}).`
+        }
         const range = original.ranges.get(ref.id)!
         return `${await groupName(ref)} reference time frame: ${formatDateRange(range.startsOn, range.endsOn)} (${range.timezone}).`
       })
@@ -319,7 +366,7 @@ export async function applyParents(
       const id = rest.join(':')
       if (
         (kind === 'season'
-          ? now.seasons.get(id)
+          ? seasonState(now, id)
           : state(now, { kind: kind as GroupRef['kind'], id })) !== expected
       )
         throw conflict(

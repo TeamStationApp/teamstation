@@ -641,6 +641,13 @@ describe('the API document', function () {
       schemaOf(paths['/seasons/{seasonId}/copy-divisions'].post).required
     ).deep.equals(['fromSeasonId'])
     expect(
+      schemaOf(paths['/seasons/{seasonId}/copy-divisions'].post).properties
+        .idempotencyKey
+    ).deep.equals({ type: 'string', minLength: 8, maxLength: 120 })
+    expect(
+      paths['/seasons/{seasonId}/copy-divisions'].post.description
+    ).includes('retry key')
+    expect(
       schemaOf(paths['/seasons/{seasonId}/division-order'].put).required
     ).deep.equals(['divisionIds'])
     expect(

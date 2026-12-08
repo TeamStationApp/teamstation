@@ -813,6 +813,100 @@ describe('a league’s seasons', function () {
     ])
   })
 
+  it('replays a copy sent again with its retry key, copying nothing twice', async function () {
+    const source = await makeSeason(
+      'Demo Retry Source',
+      '2034-03-01',
+      '2034-05-31'
+    )
+    await addDivision(source, 'Demo Retry Majors')
+    await addDivision(source, 'Demo Retry Minors')
+    const target = await makeSeason(
+      'Demo Retry Target',
+      '2035-03-01',
+      '2035-05-31'
+    )
+    const other = await makeSeason(
+      'Demo Retry Other',
+      '2036-03-01',
+      '2036-05-31'
+    )
+    const copy = async (
+      into: SeasonDetail,
+      body: Record<string, unknown>
+    ): Promise<Response> =>
+      await call('POST', `/seasons/${into.id}/copy-divisions`, {
+        fromSeasonId: source.id,
+        ...body
+      })
+    const first = await copy(target, { idempotencyKey: 'copy-retry-once' })
+    expect(first.status).equals(200)
+    const made = (await detail(first)).divisions.map(division => division.id)
+    expect(made).length(2)
+    // Its answer lost, the same copy sent again answers the season, and makes
+    // nothing new.
+    const again = await copy(target, { idempotencyKey: 'copy-retry-once' })
+    expect(again.status).equals(200)
+    expect((await detail(again)).divisions.map(d => d.id)).deep.equals(made)
+    const held = async (seasonId: string): Promise<number> =>
+      (
+        await f.h.db
+          .selectFrom('divisions')
+          .select('id')
+          .where('season_id', '=', seasonId)
+          .execute()
+      ).length
+    expect(await held(target.id)).equals(2)
+    // The key is the copy's: into another season it is 409, and nothing is
+    // copied there.
+    const reused = await copy(other, { idempotencyKey: 'copy-retry-once' })
+    expect(reused.status).equals(409)
+    expect(await message(reused)).equals(
+      'This retry key already belongs to another copy'
+    )
+    expect(await held(other.id)).equals(0)
+    // So is a create's key.
+    const created = await call('POST', '/seasons', {
+      leagueId: f.leagueA,
+      name: 'Demo Retry Season',
+      startsOn: '2037-03-01',
+      endsOn: '2037-05-31',
+      timezone: 'UTC',
+      idempotencyKey: 'copy-retry-created'
+    })
+    expect(created.status).equals(201)
+    expect(
+      (await copy(other, { idempotencyKey: 'copy-retry-created' })).status
+    ).equals(409)
+    // A key that is not one is refused; none at all copies, as before keys.
+    for (const idempotencyKey of ['short', 7, 'k'.repeat(121)]) {
+      const refused = await copy(other, { idempotencyKey })
+      expect(refused.status, String(idempotencyKey)).equals(400)
+      expect(await message(refused)).equals('Creation needs a retry key')
+    }
+    expect(await held(other.id)).equals(0)
+    expect((await copy(other, {})).status).equals(200)
+    expect((await copy(other, {})).status).equals(200)
+    expect(await held(other.id)).equals(4)
+    // Another user's key of the same name is theirs.
+    const elsewhere = await makeSeason(
+      'Demo Retry Elsewhere',
+      '2038-03-01',
+      '2038-05-31'
+    )
+    expect(
+      (
+        await call(
+          'POST',
+          `/seasons/${elsewhere.id}/copy-divisions`,
+          { fromSeasonId: source.id, idempotencyKey: 'copy-retry-once' },
+          105
+        )
+      ).status
+    ).equals(200)
+    expect(await held(elsewhere.id)).equals(2)
+  })
+
   it('sorts a season’s divisions, which the umpire priority screen lists in the same order', async function () {
     const season = await makeSeason('Demo Sorted', '2027-01-01', '2027-12-31')
     const ids = [

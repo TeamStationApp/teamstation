@@ -145,14 +145,18 @@ function fake(
           f.shown.divisions.find(row => row.id === one)!
         )
       })),
-    copySeasonDivisions: async (id: string, from: string) =>
-      change(['copy', id, from], () => ({
+    copySeasonDivisions: async (id: string, from: string, key: string) =>
+      change(['copy', id, from, key], () => ({
         ...f.shown,
         divisions: [
           ...f.shown.divisions,
           ...all
             .find(one => one.id === from)!
-            .divisions.map(row => ({ ...row, id: `${row.id}_copy`, teams: 0 }))
+            .divisions.map(row => ({
+              ...row,
+              id: `${row.id}_copy${f.calls.length}`,
+              teams: 0
+            }))
         ]
       })),
     updateGroup: async (ref: GroupRef, fields: unknown) => {
@@ -358,18 +362,55 @@ describe('the Season screen', () => {
         )
     ).deep.equals(['Summer 2027', 'Fall 2026'])
     await press('Fall 2026')
-    expect(f.calls.at(-1)).deep.equals(['copy', 'szn_spring', 'szn_fall'])
+    expect(f.calls.at(-1)?.slice(0, 3)).deep.equals([
+      'copy',
+      'szn_spring',
+      'szn_fall'
+    ])
     expect(labelled('Open ')).deep.equals(['Open C', 'Open B'])
   })
 
-  it('says when a copy fails, and when the league has no other season', async () => {
-    const f = fake(spring([]), [summary('szn_fall', 'Fall 2026', '2026-11-30')])
+  it('says when a copy fails, retries it with its retry key, and says when the league has no other season', async () => {
+    const f = fake(spring([]), [
+      summary('szn_fall', 'Fall 2026', '2026-11-30', [division('sea_x', 'X')]),
+      summary('szn_summer', 'Summer 2026', '2026-08-31')
+    ])
     f.fail.change = true
     await mount(f)
-    await press('Add divisions')
-    await press('Copy divisions from a previous season')
-    await press('Fall 2026')
+    const copy = async (from: string): Promise<void> => {
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      await press(from)
+    }
+    await copy('Fall 2026')
     expect(text()).includes('The season is busy')
+    // Chosen again after a failure, the same copy sends the same key, so one
+    // made whose answer was lost is not made twice; another season's has its
+    // own.
+    await copy('Fall 2026')
+    await copy('Summer 2026')
+    f.fail.change = false
+    await copy('Fall 2026')
+    // Once a copy answers, copying again is a new copy.
+    await copy('Fall 2026')
+    const keys = f.calls
+      .filter(call => call[0] === 'copy')
+      .map(call => [call[2], call[3]])
+    expect(keys.map(([from]) => from)).deep.equals([
+      'szn_fall',
+      'szn_fall',
+      'szn_summer',
+      'szn_fall',
+      'szn_fall'
+    ])
+    const fall = keys[0][1] as string
+    expect(fall).match(/^copy-.{8,}/)
+    expect(keys.slice(1, 4).map(([, key]) => key === fall)).deep.equals([
+      true,
+      false,
+      true
+    ])
+    expect(keys[4][1]).not.equals(fall)
     await act(async () => root?.unmount())
     document.body.replaceChildren()
     await mount(fake(spring([])))
@@ -436,6 +477,50 @@ describe('the Season screen', () => {
         seasonId: 'szn_spring'
       }
     ])
+  })
+
+  it('tells same-named divisions and seasons apart by their dates, each its own row', async () => {
+    // A 10U from each year, each in a season of its own named as it is.
+    const f = fake(spring([]), [
+      summary('szn_10u_2026', '10U', '2026-05-31', [division('sea_a', '10U')]),
+      summary('szn_10u_2025', '10U', '2025-05-31', [division('sea_b', '10U')])
+    ])
+    const errors: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => errors.push(args)
+    try {
+      await mount(f)
+      await press('Add divisions')
+      await press('Add existing division')
+      const rows = [
+        ...document.querySelectorAll<HTMLElement>('[role="button"]')
+      ].filter(node => node.getAttribute('aria-label') === '10U')
+      expect(rows.map(node => node.textContent)).deep.equals([
+        `10U${seasonPeriodLabel('2026-01-01', '2026-05-31')} · Moves it into this season`,
+        `10U${seasonPeriodLabel('2025-01-01', '2025-05-31')} · Moves it into this season`
+      ])
+      await act(async () => {
+        rows[1].click()
+      })
+      await settle()
+      expect(f.calls.find(call => call[0] === 'move')).deep.equals([
+        'move',
+        { kind: 'division', id: 'sea_b' },
+        { seasonId: 'szn_spring' }
+      ])
+      await press('Add divisions')
+      await press('Copy divisions from a previous season')
+      expect(
+        [...document.querySelectorAll('[role="button"]')].filter(
+          node => node.getAttribute('aria-label') === '10U'
+        )
+      ).length(2)
+    } finally {
+      console.error = error
+    }
+    expect(
+      errors.filter(args => String(args[0]).includes('same key'))
+    ).deep.equals([])
   })
 
   it('sorts its divisions with grips, and Done sends the order', async () => {
@@ -552,11 +637,11 @@ describe('the Season screen', () => {
     await mount(f)
     const copy = f.client.copySeasonDivisions.bind(f.client)
     let release = (): void => undefined
-    f.client.copySeasonDivisions = async (id, from) => {
+    f.client.copySeasonDivisions = async (id, from, key) => {
       await new Promise<void>(resolve => {
         release = resolve
       })
-      return await copy(id, from)
+      return await copy(id, from, key)
     }
     await press('Add divisions')
     await press('Copy divisions from a previous season')
