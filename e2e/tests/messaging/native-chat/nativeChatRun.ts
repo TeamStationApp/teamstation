@@ -22,6 +22,11 @@ import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
+import {
+  type ChatFaultRelay,
+  chatFaultRelay,
+  type RelayAudit
+} from '../../../rigs/chat/chatFaultRelay'
 import type { ChatLinkFixture } from '../../../rigs/chat/messageLinkFixture'
 import { chatAppKind, chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import {
@@ -207,14 +212,8 @@ export interface NativeRunOptions {
   unlinkedCheck?: boolean
 }
 
-/** The relay the fault modes drove, which no stack has. */
-interface NativeFaults {
-  control: (args: string[]) => Promise<void>
-  audit: () => string
-}
-
-export const RELAY_MISSING =
-  'needs a chat fault relay in front of the stack’s API that holds, fails, delays or empties one actor’s chat requests on command and audits each one (the recovery relay’s pending, send, delay, page, empty, history-delay and history-outage controls); the stack’s fault server applies whole-API faults only'
+const RECOVERY_UNPORTED =
+  'the native history-recovery modes are not yet ported onto the chat fault relay'
 
 export const DOCUMENT_MISSING =
   'needs a document over the 100 MB attachment limit in the phone’s Files (Downloads), placed before the run: the harness cannot put a file on a hub device, and the legacy run used one staged by hand'
@@ -225,14 +224,13 @@ export const UPGRADE_MISSING =
 /** Modes whose document must already be on the phone (DOCUMENT_MISSING). */
 const DOCUMENT_MODES = new Set<NativeMode>(['picker-document-large'])
 
-const FAULT_MODES = new Set<NativeMode>([
+/** The send-fault modes, which fault the coach's requests through the chat fault relay. */
+const RELAY_MODES = new Set<NativeMode>([
   'fault-pending-send',
   'fault-send',
   'fault-page',
   'fault-empty',
-  'fault-cancel',
-  'recovery-draft',
-  'recovery-retry'
+  'fault-cancel'
 ])
 const UI_LINK_MODES = new Set<NativeMode>([
   'locked-link',
@@ -265,11 +263,14 @@ async function runMode(
   options: NativeRunOptions,
   checks: string[]
 ): Promise<void> {
-  if (
-    FAULT_MODES.has(mode) &&
+  if (mode === 'recovery-draft' || mode === 'recovery-retry')
+    throw new BlockedError(RECOVERY_UNPORTED)
+  // `fault-send` stopped before its fault makes no relay.
+  const relayed =
+    RELAY_MODES.has(mode) &&
     !(mode === 'fault-send' && options.untilFault === true)
-  )
-    throw new BlockedError(RELAY_MISSING)
+  if (relayed && ctx.stack.control == null)
+    throw new BlockedError('the stack has no control routes')
   if (mode === 'intact-record' || mode === 'intact-compare')
     throw new BlockedError(UPGRADE_MISSING)
   if (DOCUMENT_MODES.has(mode)) throw new BlockedError(DOCUMENT_MISSING)
@@ -283,14 +284,6 @@ async function runMode(
   // Every phone runs a build with conversation row ids.
   const legacyRows = false
   const sourceStage = 'M4'
-  const faults: NativeFaults = {
-    control: async () => {
-      throw new BlockedError(RELAY_MISSING)
-    },
-    audit: () => {
-      throw new BlockedError(RELAY_MISSING)
-    }
-  }
   const results: Record<string, unknown> = {
     platform,
     stage: sourceStage,
@@ -1014,6 +1007,10 @@ async function runMode(
   let recording = false
   let recordingName = ''
   let restorePendingPreferences: (() => Promise<void>) | undefined
+  /** The chat fault relay, for a mode that faults the coach's requests. */
+  let relay: ChatFaultRelay | undefined
+  /** Whether the body threw, so the relay clear's failure never hides it. */
+  let bodyFailed = false
   /** Starts maestro-d's recording of the phone's screen, kept as `<name>.mp4`. */
   async function startRecording(name: string): Promise<void> {
     await m.startRecording({ path: name })
@@ -1040,6 +1037,30 @@ async function runMode(
     await m.tapOn({ text: '^Open$' })
   }
   try {
+    // The coach in the mode's conversation, named for the platform as the
+    // legacy relay's actors were.
+    relay = relayed
+      ? chatFaultRelay(ctx.stack.control, {
+          [platform]: {
+            userId: fixture.actor.userId,
+            conversationId:
+              mode === 'fault-pending-send'
+                ? need(scene.pending, 'pending').conversationId
+                : need(scene.deep, 'deep').conversationId
+          }
+        })
+      : undefined
+    const faults: ChatFaultRelay = relay ?? {
+      control: async () => {
+        throw new Error(`the ${mode} mode makes no chat fault relay`)
+      },
+      audit: async () => {
+        throw new Error(`the ${mode} mode makes no chat fault relay`)
+      },
+      held: async () => {
+        throw new Error(`the ${mode} mode makes no chat fault relay`)
+      }
+    }
     const approver = scene.approver ?? (await world.provider('Hc'))
     if (!UI_LINK_MODES.has(mode)) {
       // Signed in through the app's own form, its chat device linked by the
@@ -2198,20 +2219,8 @@ async function runMode(
         })),
         physicalUiClaim: false
       }
-      const auditFor = (
-        gateId: string
-      ): Array<{
-        at: string
-        gateId: string
-        event?: string
-        remaining?: number
-      }> =>
-        faults
-          .audit()
-          .split('\n')
-          .filter(Boolean)
-          .map(line => JSON.parse(line))
-          .filter(hit => hit.gateId === gateId)
+      const auditFor = async (gateId: string): Promise<RelayAudit[]> =>
+        (await faults.audit()).filter(hit => hit.gateId === gateId)
       await scopedOpen(pending.conversationId, pending.replyBody)
       const startingText = await composerValue(m)
       const other = pinnedBefore.find(row => row.id === fixture.conversationId)!
@@ -2445,10 +2454,12 @@ async function runMode(
         await until(
           'The normal encrypted post must consume the delayed gate',
           async () =>
-            auditFor(gateId).some(hit => hit.event == null) ? true : undefined
+            (await auditFor(gateId)).some(hit => hit.event == null)
+              ? true
+              : undefined
         )
         assert(
-          !auditFor(gateId).some(hit => hit.event === 'delay-released'),
+          await faults.held(gateId),
           'The request must still be pending before timed navigation'
         )
         for (const [action, point] of [
@@ -2532,16 +2543,17 @@ async function runMode(
           action: 'exact newer draft verified',
           at: newerVerifiedAt
         })
+        // Read right after the newer draft is verified: the original request
+        // is still held, so both came before it completed.
+        assert(
+          await faults.held(gateId),
+          'Remount and newer draft must occur before the original request completes'
+        )
         await photo(`pending-${outcome}-remounted-newer-draft`)
         const release = await until(
           'Delayed send release must be audited',
           async () =>
-            auditFor(gateId).find(hit => hit.event === 'delay-released')
-        )
-        assert(
-          newerDraftAt < Date.parse(release.at) &&
-            newerVerifiedAt < Date.parse(release.at),
-          'Remount and newer draft must occur before the original request completes'
+            (await auditFor(gateId)).find(hit => hit.event === 'delay-released')
         )
         await until(
           'Pending completion must release the submission guard',
@@ -2583,7 +2595,7 @@ async function runMode(
         )
         if (outcome === 'success')
           assert.equal(posts[0].senderUserId, fixture.actor.userId)
-        const audit = auditFor(gateId)
+        const audit = await auditFor(gateId)
         const consumption = audit.filter(hit => hit.event == null)
         assert.equal(consumption.length, 1)
         assert.equal(consumption[0].remaining, 0)
@@ -2593,10 +2605,11 @@ async function runMode(
             outcome,
             delayMs: pendingDelay,
             gateId,
-            consumedAt: consumption[0].at,
-            releasedAt: release.at,
+            consumedStackAt: consumption[0].stackAt,
+            releasedStackAt: release.stackAt,
             newerDraftAt,
             newerVerifiedAt,
+            heldAfterNewerDraft: true,
             newPosts: posts.length,
             duplicateBlockedOnRemount: true,
             newerDraftPreserved: true
@@ -3147,6 +3160,15 @@ async function runMode(
         'Actual visible user-scrolled anchor required'
       )
       const anchorAt = Date.now()
+      // Read after the gesture and the anchor: no settlement for the gate yet
+      // means the old page was still pending through both, even when it was
+      // claimed after the gesture.
+      assert(
+        !(await faults.audit()).some(
+          row => row.gateId === gateId && row.event != null
+        ),
+        'Cancellation gesture and visible anchor must occur while the old page is still pending'
+      )
       results.pagingCancelRequest = {
         gateId,
         dragDoneAt,
@@ -3161,22 +3183,7 @@ async function runMode(
       const after = flatten(await m.hierarchy())
       const retained = after.find(node => node.id === anchor.id)?.bounds
       assert(retained != null, 'Delayed page must retain user-selected anchor')
-      const audit = faults
-        .audit()
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map(
-          line =>
-            JSON.parse(line) as {
-              gateId: string
-              at: string
-              remaining?: number
-              event?: string
-              mode?: string
-            }
-        )
-        .filter(hit => hit.gateId === gateId)
+      const audit = (await faults.audit()).filter(hit => hit.gateId === gateId)
       const consume = audit.filter(hit => hit.mode != null && hit.event == null)
       const release = audit.find(hit => hit.event === 'delay-released')
       assert.equal(consume.length, 1)
@@ -3185,7 +3192,6 @@ async function runMode(
         release != null,
         'Actual private delayed-page release must be audited'
       )
-      const releasedAt = Date.parse(release.at)
       results.pagingCancelObservation = {
         gateId,
         dragDoneAt,
@@ -3195,15 +3201,10 @@ async function runMode(
         before: anchor.bounds,
         after: retained,
         delta: retained.y - anchor.bounds.y,
-        requestAt: consume[0].at,
-        releasedAt: release.at,
-        dragBeforeRelease: dragDoneAt < releasedAt,
-        anchorBeforeRelease: anchorAt < releasedAt
+        requestStackAt: consume[0].stackAt,
+        releasedStackAt: release.stackAt,
+        unsettledAfterAnchor: true
       }
-      assert(
-        dragDoneAt < releasedAt && anchorAt < releasedAt,
-        'Cancellation gesture and visible anchor must occur while the old page is still pending'
-      )
       assert(
         Math.abs(retained.y - anchor.bounds.y) <
           Math.max(24, anchor.bounds.height * 0.25),
@@ -3216,16 +3217,9 @@ async function runMode(
         old == null || old.y + old.height < 0 || old.y >= composer.y,
         'Canceled jump must not display the old original in place of user position'
       )
-      const hits = faults
-        .audit()
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map(line => JSON.parse(line) as { gateId: string; remaining: number })
-        .filter(
-          hit =>
-            hit.gateId === gateId && (hit as { event?: string }).event == null
-        )
+      const hits = (await faults.audit()).filter(
+        hit => hit.gateId === gateId && hit.event == null
+      )
       assert.equal(hits.length, 1)
       assert.equal(hits[0].remaining, 0)
       results.pagingCancel = {
@@ -3338,13 +3332,7 @@ async function runMode(
         before.lastSeq,
         'Rejected post must not enter encrypted history'
       )
-      const hits = faults
-        .audit()
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map(line => JSON.parse(line) as { gateId: string; remaining: number })
-        .filter(hit => hit.gateId === gateId)
+      const hits = (await faults.audit()).filter(hit => hit.gateId === gateId)
       assert.equal(hits.length, 1)
       assert.equal(hits[0].remaining, 0)
       await photo('failed-send-retains-draft-reply-file')
@@ -3415,6 +3403,10 @@ async function runMode(
       return
     }
     if (['fault-page', 'fault-empty'].includes(mode)) {
+      // Hc's chat engine still runs, and a catch-up or an unsynced open of
+      // its own reads with `before`, the `history-page` class these rules
+      // fault. Nothing posts or alerts while a rule is live here, so it sends
+      // none; a body that posts then must call `world.away('Hc')` first.
       const exhausted = mode === 'fault-empty'
       stage = exhausted
         ? 'S7-native-paging-exhaustion'
@@ -3467,20 +3459,7 @@ async function runMode(
         },
         30000
       )
-      const hits = faults
-        .audit()
-        .trim()
-        .split('\n')
-        .filter(Boolean)
-        .map(
-          line =>
-            JSON.parse(line) as {
-              gateId: string
-              remaining: number
-              method: string
-            }
-        )
-        .filter(hit => hit.gateId === gateId)
+      const hits = (await faults.audit()).filter(hit => hit.gateId === gateId)
       const retainedAnchor = flatten(await m.hierarchy()).find(
         node => node.id === `chat-message-${deep.replyId}`
       )?.bounds
@@ -7353,6 +7332,7 @@ async function runMode(
       await api.chatMessages(fixture.conversationId)
     ).map(row => row.id)
   } catch (error) {
+    bodyFailed = true
     const failurePrefix = `${platform}-m4-${mode}-failure`
     results.failure = { stage, proofPrefix: failurePrefix }
     let hierarchyAvailable = false
@@ -7392,6 +7372,15 @@ async function runMode(
     }
     throw error
   } finally {
+    // Settles whatever a failed body left held; a clear after the body's own
+    // sends nothing.
+    const relayClear: { failure?: { error: unknown } } = {}
+    if (relay != null)
+      await relay.control(['clear']).catch((error: unknown) => {
+        relayClear.failure = { error }
+        results.relayClearFailure =
+          error instanceof Error ? error.message : String(error)
+      })
     if (restorePendingPreferences != null) await restorePendingPreferences()
     if (recording) await stopRecording().catch(() => undefined)
     writeFileSync(
@@ -7399,6 +7388,12 @@ async function runMode(
       JSON.stringify(results, null, 2)
     )
     await world.stop()
+    // A body that passed (or returned early) fails on rules it could not
+    // clear, which would stay live on the stack; a body's own error is the
+    // one that propagates.
+    if (relayClear.failure != null && !bodyFailed)
+      // eslint-disable-next-line no-unsafe-finally
+      throw relayClear.failure.error
   }
 }
 
