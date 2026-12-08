@@ -9,7 +9,8 @@ import {
   asTuple,
   asUnknown,
   asValue,
-  type Cleaner
+  type Cleaner,
+  type ObjectCleaner
 } from 'cleaners'
 
 import {
@@ -202,6 +203,16 @@ import type {
 import { type Position, POSITIONS, type Side } from './scoring/state'
 import { SCORING_FEATURE_HEADER, SCORING_FEATURES } from './scoring/teamRecord'
 import { SEARCH_RESULTS_MAX } from './search/types'
+import {
+  asSeasonDetail,
+  asSeasonPage,
+  asSeasonRef,
+  type CreateSeason,
+  type SeasonDetail,
+  type SeasonPage,
+  type SeasonRef,
+  type UpdateSeason
+} from './seasons'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -2088,7 +2099,7 @@ export type Playback = Omit<ReturnType<typeof asPlayback>, 'pending'> & {
   pending?: boolean
 }
 
-export const asDivisionSummary = asObject({
+const cleanDivisionSummary = asObject({
   id: asString,
   /** Null until somebody creates a league and moves this division into it. */
   leagueId: asNullable(asString),
@@ -2108,9 +2119,25 @@ export const asDivisionSummary = asObject({
    * The league's picture, signed, which the division is drawn with when it has
    * none of its own; null without a league. Absent on older servers.
    */
-  leaguePictureUrl: asOptional(asNullable(asString), null)
+  leaguePictureUrl: asOptional(asNullable(asString), null),
+  /** Its season; null without a league, and absent on older servers. */
+  season: asOptional(asNullable(asSeasonRef), null),
+  /** The end date that applies to it; null from an older server. */
+  endsOn: asOptional(asNullable(asString), null)
 })
-export type DivisionSummary = ReturnType<typeof asDivisionSummary>
+/**
+ * The cleaner always fills `season` and `endsOn`; a summary built by hand may
+ * leave them out.
+ */
+export type DivisionSummary = Omit<
+  ReturnType<typeof cleanDivisionSummary>,
+  'season' | 'endsOn'
+> & {
+  season?: SeasonRef | null
+  endsOn?: string | null
+}
+export const asDivisionSummary: ObjectCleaner<DivisionSummary> =
+  cleanDivisionSummary
 
 const asHomeMemberTeam = asObject({
   ...asTeamSummary.shape,
@@ -4645,7 +4672,9 @@ export class TeamStationClient {
 
   /**
    * Saves the league's division order: `divisionIds`, current and upcoming
-   * divisions first to last. The league's other divisions lose their position.
+   * divisions first to last. They take the positions they already held, plus
+   * new ones after the league's last for those with none, in the order sent;
+   * every other division of the league keeps its position.
    */
   async setUmpireDivisionPriority(
     league: string,
@@ -5871,6 +5900,13 @@ export class TeamStationClient {
        * team follows its division's again.
        */
       playingTimeRules?: PlayingTimeRules | null
+      /**
+       * Moves a division into another season of its league, for the league's
+       * admins. Dates sent for a division with a season override its season's.
+       */
+      seasonId?: string
+      /** False takes the season's dates back; an override is set by dates. */
+      datesOverridden?: false
     }
   ): Promise<PublicGroup> {
     return await this.request(
@@ -6636,6 +6672,83 @@ export class TeamStationClient {
   /** The divisions this person can see, which is what home leads with. */
   async divisions(): Promise<DivisionSummary[]> {
     return await this.request('GET', '/divisions', asArray(asDivisionSummary))
+  }
+
+  /** A page of a league's seasons, newest-ending first, each with its divisions. */
+  async seasons(
+    leagueId: string,
+    page: { limit?: number; offset?: number } = {}
+  ): Promise<SeasonPage> {
+    const params = new URLSearchParams({ league: leagueId })
+    if (page.limit != null) params.set('limit', String(page.limit))
+    if (page.offset != null) params.set('offset', String(page.offset))
+    return await this.request(
+      'GET',
+      `/seasons?${params.toString()}`,
+      asSeasonPage
+    )
+  }
+
+  async season(id: string): Promise<SeasonDetail> {
+    return await this.request(
+      'GET',
+      `/seasons/${encodeURIComponent(id)}`,
+      asSeasonDetail
+    )
+  }
+
+  async createSeason(body: CreateSeason): Promise<SeasonDetail> {
+    return await this.request('POST', '/seasons', asSeasonDetail, body)
+  }
+
+  /** Its name, or its dates, which reach every division that takes them. */
+  async updateSeason(id: string, fields: UpdateSeason): Promise<SeasonDetail> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(id)}`,
+      asSeasonDetail,
+      fields
+    )
+  }
+
+  /** Refused while the season has any division. */
+  async deleteSeason(id: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      `/seasons/${encodeURIComponent(id)}`,
+      asUnknownOk
+    )
+  }
+
+  /**
+   * Copies each division of `fromSeasonId`, another season of the league, into
+   * this one: its settings, not its teams, games or dates. Sent again with the
+   * same `idempotencyKey`, a copy that was made answers and is not made twice.
+   */
+  async copySeasonDivisions(
+    id: string,
+    fromSeasonId: string,
+    idempotencyKey: string
+  ): Promise<SeasonDetail> {
+    return await this.request(
+      'POST',
+      `/seasons/${encodeURIComponent(id)}/copy-divisions`,
+      asSeasonDetail,
+      { fromSeasonId, idempotencyKey }
+    )
+  }
+
+  /** Orders the season's divisions: every one of them, once, first to last. */
+  async sortSeasonDivisions(
+    id: string,
+    divisionIds: string[]
+  ): Promise<SeasonDetail> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(id)}/division-order`,
+      asSeasonDetail,
+      { divisionIds }
+    )
   }
 
   /**

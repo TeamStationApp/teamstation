@@ -91,6 +91,38 @@ describe('Explicit analytics delivery', () => {
   })
 })
 
+describe('A season in analytics', () => {
+  it('queues its page and its views, rather than dropping them', async () => {
+    const sent: EventRecord[] = []
+    let n = 0
+    const analytics = new AnalyticsClient({
+      endpoint: 'https://example.com/api/analytics/events',
+      app: 'TS',
+      version: '1',
+      id: () => uuid(++n),
+      monotonic: () => 1000,
+      storage: {
+        getItem: async () => null,
+        setItem: async () => undefined
+      },
+      request: (async (_url, options: RequestInit) => {
+        sent.push(...(JSON.parse(options.body as string) as EventRecord[]))
+        return { status: 202 }
+      }) as typeof fetch
+    })
+    analytics.identify('user-one', 'synthetic-one')
+    analytics.navigate('season')
+    await analytics.emit('group_viewed', { id: 'szn_example', ty: 'season' })
+    await analytics.flush()
+    expect(
+      sent.filter(row => row.E === 'page_viewed').map(row => row.P.pg)
+    ).deep.equals(['season'])
+    expect(
+      sent.filter(row => row.E === 'group_viewed').map(row => row.P)
+    ).deep.equals([{ id: 'szn_example', ty: 'season' }])
+  })
+})
+
 describe('Active video watch time', () => {
   it('counts selected foreground playback using monotonic time, excludes pauses, buffers and seeks', () => {
     let time = 0

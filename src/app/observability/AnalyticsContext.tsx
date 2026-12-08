@@ -115,7 +115,12 @@ export function analyticsPage(name: string): string {
     name === 'oauthNative'
   )
     return 'login'
-  if (name === 'createGame' || name === 'createGroup') return 'create'
+  if (
+    name === 'createGame' ||
+    name === 'createGroup' ||
+    name === 'createSeason'
+  )
+    return 'create'
   if (name === 'scoreGame' || name === 'scoreOptions') return 'scoring'
   if (name === 'streaming') return 'stream'
   return name

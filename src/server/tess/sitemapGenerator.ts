@@ -60,7 +60,8 @@ const NAV_FILE = 'src/app/components/tabBarModel.ts'
  */
 export const ROUND_TRIP_SAMPLES: Record<string, string> = {
   userId: 'usr_1111111111111111111112',
-  handle: 'h'.repeat(43)
+  handle: 'h'.repeat(43),
+  seasonId: 'szn_1111111111111111'
 }
 
 /**
@@ -83,6 +84,8 @@ const SETTINGS_ROUTES = new Set([
   'nodeAdministration',
   'playingTimeRules',
   'divisionTimeFrame',
+  'seasonSettings',
+  'seasonTimeFrame',
   'teamAddPlayer',
   'teamCreatePlayer',
   'umpireLevels',

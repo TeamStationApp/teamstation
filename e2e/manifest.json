@@ -52822,6 +52822,52 @@
       "file": "e2e/tests/schedule/divisions/renamed.e2e.ts"
     },
     {
+      "id": "schedule/divisions/season-with-divisions#two-divisions",
+      "title": "A league's seasons group its divisions: created, sorted and copied, with their dates, and shown on Home, the League page, the hero and the umpire order, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/seasons.ts",
+        "src/server/seasons/**",
+        "src/migrate/migrations/135thinSeasons.ts",
+        "src/app/screens/SeasonScreen.tsx",
+        "src/app/screens/SeasonSettingsScreen.tsx",
+        "src/app/screens/LeaguePage.tsx",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/screens/DivisionPresentation.tsx",
+        "src/app/screens/DivisionTimeFrameScreen.tsx",
+        "src/app/screens/CreateGroupScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "wrong-data",
+        "hidden-element",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "schedule/divisions/season-with-divisions",
+      "file": "e2e/tests/schedule/divisions/season-with-divisions.e2e.ts"
+    },
+    {
       "id": "schedule/league/safari-teams-card#navigation-and-leave",
       "title": "In Safari on the iPhone, a league’s Teams card opens its screens and leaves a team only after review",
       "kind": "e2e",

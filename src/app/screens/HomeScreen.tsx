@@ -20,7 +20,7 @@ import type { GroupKind, GroupRef } from '../../common/groupCreation'
 import { windowHomeList } from '../../common/homeList'
 import { localityLabel } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
-import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { seasonBeside } from '../../common/seasons'
 import { creationIcons } from '../assets'
 import {
   Button,
@@ -438,7 +438,7 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
       }}
       subtitle={
         group.kind === 'division'
-          ? seasonPeriodLabel(group.startsOn, group.endsOn)
+          ? seasonBeside(group.name, group.season)
           : (group.parentNames[0] ??
             (group.locality == null
               ? undefined
@@ -733,7 +733,8 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
               <ListRow
                 key={division.id}
                 title={division.name}
-                subtitle={`${division.teams} teams · ${division.games} games · ${division.videos} videos`}
+                // Its season, the way to tell its divisions apart.
+                subtitle={seasonBeside(division.name, division.season)}
                 group={{
                   kind: 'division',
                   id: division.id,
@@ -742,8 +743,6 @@ export function HomeScreen(props: HomeScreenProps): React.ReactElement {
                   uri: division.logoUrl,
                   leagueUri: division.leaguePictureUrl
                 }}
-                badgeLabel={division.term ?? undefined}
-                badgeTone="neutral"
                 onPress={() => {
                   props.onOpenGroup == null
                     ? onOpenDivision(division)

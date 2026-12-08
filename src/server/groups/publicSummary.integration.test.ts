@@ -555,6 +555,62 @@ describe('limited public organization profiles', function () {
     }
   })
 
+  it('gives a division its season and whether its dates are its own, and a league or team neither', async () => {
+    const detail = async (
+      path: string
+    ): Promise<ReturnType<typeof asGroupDetail>> =>
+      asGroupDetail(
+        await (await f.h.request('GET', path, undefined, null)).json()
+      )
+    const { season_id: season } = await f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', f.divisionB)
+      .executeTakeFirstOrThrow()
+    await f.h.db
+      .updateTable('seasons')
+      .set({ name: 'Tournament 2027' })
+      .where('id', '=', season!)
+      .execute()
+    // Its own end, which the season no longer sets for it.
+    await f.h.db
+      .updateTable('divisions')
+      .set({ ends_on: '2027-06-30', dates_overridden: true })
+      .where('id', '=', f.divisionB)
+      .execute()
+    try {
+      const division = await detail(`/divisions/${f.divisionB}`)
+      expect(division.group).deep.include({
+        season: { id: season, name: 'Tournament 2027' },
+        datesOverridden: true,
+        endsOn: '2027-06-30'
+      })
+      // Its league, and a division with no league, have no season.
+      expect(division.parents[0]).deep.include({
+        kind: 'league',
+        season: null,
+        datesOverridden: false
+      })
+      expect(
+        (await detail(`/divisions/${f.standaloneDivision}`)).group
+      ).deep.include({ season: null, datesOverridden: false })
+      expect((await detail(`/teams/${f.teamB}`)).group).deep.include({
+        season: null,
+        datesOverridden: false
+      })
+    } finally {
+      await f.h.db
+        .updateTable('divisions')
+        .set({ dates_overridden: false })
+        .where('id', '=', f.divisionB)
+        .execute()
+    }
+    expect((await detail(`/divisions/${f.divisionB}`)).group).deep.include({
+      datesOverridden: false,
+      endsOn: '2027-05-31'
+    })
+  })
+
   it('includes aggregate results and parent context without private play events or stats', async () => {
     await f.h.db
       .insertInto('games')

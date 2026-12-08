@@ -15,6 +15,7 @@ import {
 } from '../common/api'
 import { HttpError } from '../common/errors'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
+import { asSeasonSummary } from '../common/seasons'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
@@ -85,6 +86,24 @@ const division = asPublicGroup({
   name: 'Demo Regular',
   imageUrl: null,
   locality: null
+})
+/** The season a division named as it gets: Demo Regular's own. */
+const regularSeason = asSeasonSummary({
+  id: 'szn_regular',
+  name: 'Demo Regular',
+  startsOn: '2027-03-01',
+  endsOn: '2027-05-31',
+  timezone: 'UTC',
+  leagueId: league.id,
+  divisions: [
+    {
+      id: division.id,
+      name: division.name,
+      logoUrl: null,
+      leaguePictureUrl: null,
+      teams: 0
+    }
+  ]
 })
 
 /**
@@ -179,6 +198,7 @@ describe('a navbar press clears that tab', () => {
       withoutVideo: 0
     })
     proto.discoverGroups = async () => [league]
+    proto.seasons = async () => ({ seasons: [regularSeason], more: false })
     proto.group = async ref =>
       asGroupDetail({
         nonMemberView: false,
@@ -342,7 +362,11 @@ describe('a navbar press clears that tab', () => {
   })
 
   it('starts expanded when the window shrinks from a scrolled desktop to a phone', async () => {
-    window.history.replaceState(null, '', '/groups/league/league_demo')
+    window.history.replaceState(
+      null,
+      '',
+      '/groups/league/league_demo?tab=divisions'
+    )
     const viewport = document.documentElement
     const previous = Object.getOwnPropertyDescriptor(viewport, 'clientWidth')
     async function resize(width: number): Promise<void> {
@@ -375,7 +399,11 @@ describe('a navbar press clears that tab', () => {
   })
 
   it('resets scroll history for a new group and keeps it for metadata changes to the same group', async () => {
-    window.history.replaceState(null, '', '/groups/league/league_demo')
+    window.history.replaceState(
+      null,
+      '',
+      '/groups/league/league_demo?tab=divisions'
+    )
     const cleanup = await render()
     try {
       await scrollFrom(control('Open Demo Regular')!, 0, 160)
@@ -424,6 +452,7 @@ describe('a navbar press clears that tab', () => {
       await pressNav('Search', 350)
       await search('Demo League')
       await press('Open Demo League')
+      await pressIn('League sections', 'Divisions')
       await press('Open Demo Regular')
       expect(window.location.pathname).equals('/groups/division/sea_regular')
       await pressNav('Search', 350)

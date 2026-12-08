@@ -73,13 +73,28 @@ export async function publicGroup(
   if (row == null) throw notFound()
   const parentNames: string[] = []
   let leaguePictureUrl: string | null = null
+  // A division's season, read with its league: only a league division has one.
+  let season: PublicGroup['season'] = null
   if ('league_id' in row && row.league_id != null) {
+    const seasonId = 'season_id' in row ? row.season_id : null
     const parent = await db
       .selectFrom('leagues')
-      .select(['name', 'logo_path'])
-      .where('id', '=', row.league_id)
+      .leftJoin('seasons', join =>
+        join
+          .onRef('seasons.league_id', '=', 'leagues.id')
+          .on('seasons.id', '=', seasonId ?? '')
+      )
+      .select([
+        'leagues.name',
+        'leagues.logo_path',
+        'seasons.id as seasonId',
+        'seasons.name as seasonName'
+      ])
+      .where('leagues.id', '=', row.league_id)
       .executeTakeFirst()
     if (parent != null) parentNames.push(parent.name)
+    if (parent?.seasonId != null && parent.seasonName != null)
+      season = { id: parent.seasonId, name: parent.seasonName }
     // A division with no picture of its own is drawn with its league's.
     if (parent != null && ref.kind === 'division')
       leaguePictureUrl = imageUrl(space, parent.logo_path, PROFILE_SIZE)
@@ -127,7 +142,9 @@ export async function publicGroup(
     timezone: 'timezone' in row ? row.timezone : 'UTC',
     external: 'kind' in row && row.kind === 'external',
     leagueId: 'league_id' in row ? row.league_id : null,
-    leaguePictureUrl
+    leaguePictureUrl,
+    season,
+    datesOverridden: 'dates_overridden' in row && row.dates_overridden
   }
 }
 
