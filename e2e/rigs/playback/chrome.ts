@@ -1,3 +1,5 @@
+import { masonCannot } from '../../core/masonCannot'
+import { BlockedError } from '../../core/result'
 import { scriptLiteral } from '../pageScript'
 import type { Found } from './device'
 
@@ -149,10 +151,12 @@ export function coverScript(color: 'black' | 'white' | null): string {
 }
 
 /**
- * The debug readout's lines and nothing else: one query, no layout, so it can
- * be asked several times a second without slowing the page it is measuring.
+ * The debug readout's lines and nothing else, the grid's and the game
+ * page's own player's (`singlePlayerReadout`, its `SINGLE_PLAYER` tile):
+ * one query, no layout, so it can be asked several times a second without
+ * slowing the page it is measuring.
  */
-export const READOUT_SCRIPT = `JSON.stringify(Array.from(document.querySelectorAll('[data-testid="playerReadout"] > *'), line => line.textContent ?? ''))`
+export const READOUT_SCRIPT = `JSON.stringify(Array.from(document.querySelectorAll('[data-testid="playerReadout"] > *, [data-testid="singlePlayerReadout"] > *'), line => line.textContent ?? ''))`
 
 /** The slice of a maestro-d device that reads Chrome's page on Android. */
 export interface WebViewReader {
@@ -165,13 +169,34 @@ function answered(result: unknown): string | undefined {
   return typeof data === 'string' ? data : undefined
 }
 
+/**
+ * Mason's refusal of a script in Chrome's page: its 2.5 driver has no
+ * `evalWebViewScript` step, so a run that reads the page is blocked, never
+ * failed.
+ */
+export const WEBVIEW_SCRIPT_GAP =
+  "mason-gap:eval-webview-script: Mason cannot run a script in Chrome's page on Android"
+
 export class ChromePage {
   constructor(private readonly device: WebViewReader) {}
 
+  private async script(script: string): Promise<unknown> {
+    try {
+      return await this.device.evalWebViewScript({ script })
+    } catch (error) {
+      if (
+        masonCannot(error, {
+          commands: ['evalWebViewScript'],
+          also: [/\bunknown step type: \*flow\.EvalWebViewScriptStep\b/]
+        })
+      )
+        throw new BlockedError(WEBVIEW_SCRIPT_GAP)
+      throw error
+    }
+  }
+
   private async value(expression: string): Promise<string | undefined> {
-    return answered(
-      await this.device.evalWebViewScript({ script: `return ${expression}` })
-    )
+    return answered(await this.script(`return ${expression}`))
   }
 
   /**
@@ -179,7 +204,7 @@ export class ChromePage {
    * (null).
    */
   async cover(color: 'black' | 'white' | null): Promise<void> {
-    await this.device.evalWebViewScript({ script: coverScript(color) })
+    await this.script(coverScript(color))
   }
 
   /** Confirm the typing destination without reading its value. */

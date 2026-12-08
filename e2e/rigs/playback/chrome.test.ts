@@ -3,14 +3,17 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { BlockedError } from '../../core/result'
 import {
   ChromePage,
   coverScript,
   framesOver,
   NODES_SCRIPT,
   READOUT_SCRIPT,
-  toScreen
+  toScreen,
+  WEBVIEW_SCRIPT_GAP
 } from './chrome'
+import { parseReadout, SINGLE_PLAYER } from './readout'
 
 describe('playback probe: Chrome over DevTools', function () {
   it('lists elements with their own text or a name, with their boxes, and skips empty ones', function () {
@@ -85,6 +88,28 @@ describe('playback probe: Chrome over DevTools', function () {
       'Primary  buf 3.0s  ready 4',
       'clock 1.0s  playing'
     ])
+  })
+
+  it("reads the game page's own player's readout, where no grid is open", function () {
+    const dom = new JSDOM(
+      '<body><div>Watch full screen</div><div data-testid="singlePlayerReadout">' +
+        '<div>playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0</div>' +
+        '<div>play@0 playing@1</div></div></body>',
+      { runScripts: 'outside-only' }
+    )
+    const evaluate = (
+      dom.window as unknown as { eval: (code: string) => unknown }
+    ).eval
+    const lines = JSON.parse(String(evaluate(READOUT_SCRIPT))) as string[]
+    assert.deepEqual(lines, [
+      'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0',
+      'play@0 playing@1'
+    ])
+    // Read, it is the single player's tile, whose position is judged.
+    assert.deepEqual(
+      parseReadout(lines, 1000).tiles.map(tile => [tile.name, tile.atSec]),
+      [[SINGLE_PLAYER, 29.1]]
+    )
   })
 
   it("counts each tile's frames, shown and dropped, between two reads", function () {
@@ -231,5 +256,32 @@ describe('playback probe: Chrome over DevTools', function () {
     assert.equal(await page.passwordFocused(), false)
     assert.deepEqual(await page.viewport(), {})
     await assert.rejects(page.nodes(0), /did not answer/)
+  })
+
+  it("blocks on Mason's refusal of a page script, and passes any other failure on", async function () {
+    const refused = new ChromePage({
+      evalWebViewScript: async () => {
+        throw new Error(
+          "evalWebViewScript: Step type '*flow.EvalWebViewScriptStep' is not supported (cause: unknown step type: *flow.EvalWebViewScriptStep) (COMMAND_FAILED)"
+        )
+      }
+    })
+    await assert.rejects(
+      refused.nodes(0),
+      (error: unknown) =>
+        error instanceof BlockedError && error.message === WEBVIEW_SCRIPT_GAP
+    )
+    await assert.rejects(refused.cover(null), BlockedError)
+    const broken = new ChromePage({
+      evalWebViewScript: async () => {
+        throw new Error('evalWebViewScript: the page went away')
+      }
+    })
+    await assert.rejects(
+      broken.readout(),
+      (error: unknown) =>
+        !(error instanceof BlockedError) &&
+        String(error).includes('the page went away')
+    )
   })
 })
