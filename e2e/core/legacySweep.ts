@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { readStack, STACKS } from './attach'
 import { chatFixtureEnv } from './chatFixture'
 import { daemonNames } from './daemons'
+import { openStack } from './dropletStack'
 import {
   harnessDisabled,
   harnessRuns,
@@ -44,7 +45,7 @@ import {
   startLegacyStack
 } from './legacyStack'
 import { auditListeners, describeListeners } from './listeners'
-import { BlockedError } from './result'
+import { BlockedError, HarnessError } from './result'
 import { type LegacyRun, runLegacy } from './runLegacy'
 import { loadSettings } from './settings'
 import { disabledFor, type StreamingFixture, streamingKnown } from './streaming'
@@ -246,6 +247,21 @@ function ensureDaemon(bin: string, name: string): void {
   if (daemonPid(bin, name) == null) restartDaemon(bin, name)
 }
 
+/**
+ * What stops a sweep on an attached stack after a file that did not pass,
+ * once the stack's forward has ended for good (`ended` names why): every
+ * later file would be refused the same way. Undefined after a pass or a
+ * disabled file, and while the forward holds.
+ */
+export function endedSweep(
+  line: string,
+  ended: () => string | undefined
+): HarnessError | undefined {
+  if (/^(passed|disabled)\t/.test(line)) return undefined
+  const why = ended()
+  return why == null ? undefined : new HarnessError(why)
+}
+
 /** `--stack <id>` and the rest of the arguments, in order. */
 export function sweepArgs(argv: string[]): {
   stackId: string | undefined
@@ -304,6 +320,10 @@ async function main(): Promise<void> {
   const bin = maestroBin()
   let stack: LegacyStack
   let fixture: StreamingFixture | undefined
+  // The attached stack's database, forwarded for the sweep and closed after it.
+  let closeStack = async (): Promise<void> => undefined
+  // Why that forward ended for good, once it has.
+  let forwardEnded = (): string | undefined => undefined
   if (stackId == null) {
     // The loopback harnesses serve `dist` and put their media on a port of
     // their own, so this build's policy lets in any loopback port.
@@ -319,27 +339,46 @@ async function main(): Promise<void> {
     if (built.status !== 0) throw new Error(`web build failed: ${built.stderr}`)
     stack = await startLegacyStack(cwd, stackArtifacts())
   } else {
-    const entry = readStack(STACKS, stackId)
-    if (entry.handle == null) {
+    const attached = readStack(STACKS, stackId)
+    if (attached.handle == null) {
       throw new Error(
         `stack "${stackId}" was not attached: e2e stack attach it`
       )
     }
-    const handle = requireStreamingHandle(entry.handle)
-    const mailbox = loadSettings().mailbox
-    if (mailbox == null) throw new Error('local settings name no mailbox')
-    const artifacts = join(stackArtifacts(), 'attached', stackId)
-    fixture = await seedStreamingFixture(
-      cwd,
-      handle,
-      mailbox,
-      join(artifacts, 'fixture')
-    )
-    stack = attachedLegacyStack(handle, join(artifacts, 'mirror'))
+    requireStreamingHandle(attached.handle)
+    const opened = await openStack(attached)
+    closeStack = opened.close
+    forwardEnded = opened.ended
+    try {
+      const handle = requireStreamingHandle(
+        opened.entry.handle ?? attached.handle
+      )
+      const mailbox = loadSettings().mailbox
+      if (mailbox == null) throw new Error('local settings name no mailbox')
+      const artifacts = join(stackArtifacts(), 'attached', stackId)
+      fixture = await seedStreamingFixture(
+        cwd,
+        handle,
+        mailbox,
+        join(artifacts, 'fixture')
+      )
+      stack = attachedLegacyStack(handle, join(artifacts, 'mirror'))
+    } catch (error) {
+      await closeStack()
+      throw opened.explain(error)
+    }
   }
-  // Once, so the phones' daemons carry this sweep's environment.
-  for (const name of DAEMONS.slice(1)) restartDaemon(bin, name)
+  // After a file's line: once the forward has ended, the sweep stops with
+  // one line saying so, in the results and (thrown) on stderr.
+  const stopIfEnded = (line: string): void => {
+    const stop = endedSweep(line, forwardEnded)
+    if (stop == null) return
+    appendFileSync(results, `error\t-\t-\t${stop.message}\n`)
+    throw stop
+  }
   try {
+    // Once, so the phones' daemons carry this sweep's environment.
+    for (const name of DAEMONS.slice(1)) restartDaemon(bin, name)
     for (const file of files) {
       const off = disabledFor(file) ?? harnessDisabled(file)
       if (off != null) {
@@ -397,6 +436,7 @@ async function main(): Promise<void> {
         const seconds = Math.round((Date.now() - started) / 1000)
         appendFileSync(results, `${line}\t${seconds}s\n`)
         process.stdout.write(`${line}\t${seconds}s\n`)
+        stopIfEnded(line)
         continue
       }
       // A script may shut the shared web daemon down when it finishes.
@@ -606,19 +646,24 @@ async function main(): Promise<void> {
       const seconds = Math.round((Date.now() - started) / 1000)
       appendFileSync(results, `${line}\t${seconds}s\n`)
       process.stdout.write(`${line}\t${seconds}s\n`)
+      stopIfEnded(line)
     }
   } finally {
     // Every script has its line by now: a stop that waits on a connection
     // nobody closes (droplets' sweeps sat for hours) is given a minute.
-    await Promise.race([
-      stack.stop(),
-      new Promise<void>(resolve => {
-        setTimeout(() => {
-          console.error('the stack did not stop within a minute')
-          resolve()
-        }, 60_000)
-      })
-    ])
+    try {
+      await Promise.race([
+        stack.stop(),
+        new Promise<void>(resolve => {
+          setTimeout(() => {
+            console.error('the stack did not stop within a minute')
+            resolve()
+          }, 60_000)
+        })
+      ])
+    } finally {
+      await closeStack()
+    }
   }
 }
 

@@ -1,10 +1,15 @@
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { handleOf, main, needsOf, runProvider } from './cli'
+import { attachStack, forgetStack, STACKS } from './attach'
+import { handleOf, main, needsOf, passed, runProvider } from './cli'
+import type { MachineRemote } from './machine'
 import { BlockedError, HarnessError } from './result'
 
 /** A provider that prints `out` and exits with `code`, recording how it was run. */
@@ -212,5 +217,212 @@ describe('the commands narrowed to the streaming freeze', function () {
         `Unknown command "${command}"`
       )
     }
+  })
+})
+
+describe('the commands on an attached stack', function () {
+  const SCENARIO = 'streaming/basic/four-synthetic#scrub'
+
+  /** A stack registered from `handle` under an id of its own, forgotten after `fn`. */
+  async function withAttached(
+    handle: Record<string, unknown>,
+    fn: (id: string, dir: string) => Promise<void>
+  ): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-cli-stack-'))
+    const id = `e2e-cli-${process.pid}-${Date.now()}`
+    const file = join(dir, 'handle.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        id,
+        name: 'e2e-09',
+        origin: 'https://e2e-09.example.test',
+        api: 'https://e2e-09.example.test/api/v1',
+        serverLog: '/example/log/api.log',
+        hlsRoot: '/example/media/videos',
+        databaseUrl: 'postgres://e2e_role:pw@127.0.0.1:5432/teamstation',
+        ...handle
+      })
+    )
+    attachStack(STACKS, file)
+    try {
+      await fn(id, dir)
+    } finally {
+      forgetStack(STACKS, id)
+    }
+  }
+
+  /** Machines whose forwards answer 40123, recording each call; `ended` says whether and why a forward ended. */
+  function machines(ended: () => string | undefined = () => undefined): {
+    remoteFor: (machine: string) => MachineRemote
+    calls: string[]
+  } {
+    const calls: string[] = []
+    const remoteFor = (machine: string): MachineRemote => {
+      calls.push(`remote ${machine}`)
+      return {
+        machine,
+        forward: async (port: number) => {
+          calls.push(`forward ${port}`)
+          return {
+            port: 40123,
+            ended,
+            close: async () => {
+              calls.push('close')
+            }
+          }
+        }
+      } as unknown as MachineRemote
+    }
+    return { remoteFor, calls }
+  }
+
+  /** `main`'s answer, its printing kept out of the test's output. */
+  async function quietly(run: () => Promise<number>): Promise<number> {
+    const log = console.log
+    console.log = () => undefined
+    try {
+      return await run()
+    } finally {
+      console.log = log
+    }
+  }
+
+  it('refuses a version 3 handle in dump, run and detect, reaching no machine', async function () {
+    await withAttached(
+      { version: 3, ssh: 'observer@203.0.113.9' },
+      async id => {
+        const { remoteFor, calls } = machines()
+        for (const argv of [
+          ['dump', 'team-with-roster', '--stack', id],
+          ['run', SCENARIO, '--surface', 'web-chromium', '--stack', id],
+          [
+            'detect',
+            SCENARIO,
+            '--fault',
+            'api-500',
+            '--surface',
+            'web-chromium',
+            '--stack',
+            id
+          ]
+        ]) {
+          const error = await failure(
+            async () => await main(argv, { remoteFor })
+          )
+          expect(error, argv[0]).instanceOf(HarnessError)
+          expect(String(error), argv[0]).contains(
+            'has a version 3 handle: take it down and bring it up again with stack up'
+          )
+        }
+        expect(calls).deep.equals([])
+      }
+    )
+  })
+
+  it("opens a version 4 stack's database forward once for each command, and closes it when the command ends", async function () {
+    await withAttached(
+      { version: 4, machine: 'tm-abcdefgh23' },
+      async (id, dir) => {
+        const { remoteFor, calls } = machines()
+        // A dump world that does not exist ends the dump inside its forward.
+        const dump = await failure(
+          async () =>
+            await main(['dump', 'no-such-world', '--stack', id], { remoteFor })
+        )
+        expect(String(dump)).contains('no dump world "no-such-world"')
+        expect(calls).deep.equals([
+          'remote tm-abcdefgh23',
+          'forward 5432',
+          'close'
+        ])
+        // A surface the scenario has no row for ends the run inside its forward.
+        calls.length = 0
+        const ran = await quietly(
+          async () =>
+            await main(
+              [
+                'run',
+                SCENARIO,
+                '--surface',
+                'no-such-surface',
+                '--stack',
+                id,
+                '--run-dir',
+                join(dir, 'run')
+              ],
+              { remoteFor }
+            )
+        )
+        expect(ran).not.equals(0)
+        expect(calls).deep.equals([
+          'remote tm-abcdefgh23',
+          'forward 5432',
+          'close'
+        ])
+        calls.length = 0
+        const detected = await quietly(
+          async () =>
+            await main(
+              [
+                'detect',
+                SCENARIO,
+                '--fault',
+                'api-500',
+                '--surface',
+                'no-such-surface',
+                '--stack',
+                id,
+                '--run-dir',
+                join(dir, 'detect')
+              ],
+              { remoteFor }
+            )
+        )
+        expect(detected).not.equals(0)
+        expect(calls).deep.equals([
+          'remote tm-abcdefgh23',
+          'forward 5432',
+          'close'
+        ])
+      }
+    )
+  })
+
+  it('fails a run or detect that did not pass as the harness when its forward ended, and keeps a pass', async function () {
+    expect(passed({ exitCode: 0 })).equals(true)
+    expect(passed({ exitCode: 1 })).equals(false)
+    expect(passed({ exitCode: 3 })).equals(false)
+    await withAttached(
+      { version: 4, machine: 'tm-abcdefgh23' },
+      async (id, dir) => {
+        const why = 'forward to tm-abcdefgh23 ended: relay gone'
+        const { remoteFor } = machines(() => why)
+        for (const argv of [
+          ['run', SCENARIO, '--surface', 'no-such-surface'],
+          [
+            'detect',
+            SCENARIO,
+            '--fault',
+            'api-500',
+            '--surface',
+            'no-such-surface'
+          ]
+        ]) {
+          const error = await failure(
+            async () =>
+              await quietly(
+                async () =>
+                  await main(
+                    [...argv, '--stack', id, '--run-dir', join(dir, argv[0])],
+                    { remoteFor }
+                  )
+              )
+          )
+          expect(error, argv[0]).instanceOf(HarnessError)
+          expect(String(error), argv[0]).contains(why)
+        }
+      }
+    )
   })
 })

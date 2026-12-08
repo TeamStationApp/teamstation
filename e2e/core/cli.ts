@@ -28,7 +28,11 @@ import {
 } from './corpus'
 import { mergeCoverage } from './coverage'
 import { detectFault } from './detect'
-import { requireDropletHandle, seedOnStack } from './dropletStack'
+import {
+  requireDropletHandle,
+  seedOnStack,
+  withOpenStack
+} from './dropletStack'
 import { makeDump } from './dumps'
 import { requireStore } from './goldens'
 import { normalizedNeeds } from './harness'
@@ -43,6 +47,7 @@ import {
 } from './judge'
 import { type DetectRow, ledgerPath, readLedger } from './ledger'
 import { readLegacy } from './legacy'
+import { type MachineRemote, machineRemote } from './machine'
 import { connectDaemon } from './maestro'
 import {
   buildManifest,
@@ -232,7 +237,27 @@ const OPTIONS = {
   'budget-usd': { type: 'string' }
 } as const
 
-export async function main(argv: string[]): Promise<number> {
+/**
+ * Whether a run's or detect's outcome stands even when its stack's forward
+ * ended under it: a pass does, since no refused client produced it; any
+ * other outcome may be the forward's doing.
+ */
+export const passed = (outcome: { exitCode: number }): boolean =>
+  outcome.exitCode === 0
+
+export async function main(
+  argv: string[],
+  deps: { remoteFor?: (machine: string) => MachineRemote } = {}
+): Promise<number> {
+  // A stack's database is reached through a forward the command opens once and closes when it ends.
+  const opening = { remoteFor: deps.remoteFor ?? machineRemote }
+  const withStack = async <T extends { exitCode: number }>(
+    id: string | undefined,
+    fn: (entry: StackEntry | undefined) => Promise<T>
+  ): Promise<T> =>
+    id == null
+      ? await fn(undefined)
+      : await withOpenStack(stackState(id), fn, { ...opening, keep: passed })
   const { values, positionals } = parseArgs({
     args: argv,
     options: OPTIONS,
@@ -289,19 +314,25 @@ export async function main(argv: string[]): Promise<number> {
         )
       }
       const entry = stackState(values.stack)
-      const handle = requireDropletHandle(
-        entry.handle ?? { version: 0, id: entry.id, origin: entry.origin }
-      )
-      print(
-        await makeDump({
-          root: ROOT,
-          world,
-          databaseUrl: handle.databaseUrl,
-          seed: async (source, mailbox) =>
-            await seedOnStack(handle, source, mailbox),
-          migrations: migrations.map(migration => migration.name),
-          scratch: mkdtempSync(join(tmpdir(), 'e2e-dump-'))
-        })
+      await withOpenStack(
+        entry,
+        async opened => {
+          const handle = requireDropletHandle(
+            opened.handle ?? { version: 0, id: entry.id, origin: entry.origin }
+          )
+          print(
+            await makeDump({
+              root: ROOT,
+              world,
+              databaseUrl: handle.databaseUrl,
+              seed: async (source, mailbox) =>
+                await seedOnStack(handle, source, mailbox),
+              migrations: migrations.map(migration => migration.name),
+              scratch: mkdtempSync(join(tmpdir(), 'e2e-dump-'))
+            })
+          )
+        },
+        opening
       )
       return 0
     }
@@ -357,14 +388,23 @@ export async function main(argv: string[]): Promise<number> {
           ...(values.name == null ? [] : ['--name', values.name])
         ])
         const entry = attachStack(STACKS, handleOf(lines))
-        if (settings.mailbox != null) {
-          const handle = requireDropletHandle(
-            entry.handle ?? { version: 0, id: entry.id, origin: entry.origin }
-          )
-          const baseline = await seedOnStack(
-            handle,
-            'baseline',
-            settings.mailbox
+        const mailbox = settings.mailbox
+        if (mailbox != null) {
+          const baseline = await withOpenStack(
+            entry,
+            async opened =>
+              await seedOnStack(
+                requireDropletHandle(
+                  opened.handle ?? {
+                    version: 0,
+                    id: entry.id,
+                    origin: entry.origin
+                  }
+                ),
+                'baseline',
+                mailbox
+              ),
+            opening
           )
           const file = baselineFile(STACKS, entry.id)
           writeFileSync(file, JSON.stringify(baseline), { mode: 0o600 })
@@ -438,25 +478,26 @@ export async function main(argv: string[]): Promise<number> {
       if (id == null || values.surface == null) {
         throw new Error('run wants <scenario-id> --surface <s>')
       }
-      const stack: StackHandle | undefined =
-        values.stack == null
-          ? undefined
-          : stackHandleFor(stackState(values.stack), settings.mailbox)
-      const outcome = await runScenario({
-        id,
-        surface: values.surface,
-        devices: roleMap(values.device),
-        seat: values.seat,
-        stack,
-        runDir: values['run-dir'],
-        retries: values.retries == null ? 0 : retryCount(values.retries),
-        concurrent: values.concurrent,
-        browserCoverage: values['browser-coverage'],
-        budgetUsd:
-          values['budget-usd'] == null
-            ? settings.judgeBudgetUsd
-            : Number(values['budget-usd']),
-        settings
+      const surface = values.surface
+      const outcome = await withStack(values.stack, async entry => {
+        const stack: StackHandle | undefined =
+          entry == null ? undefined : stackHandleFor(entry, settings.mailbox)
+        return await runScenario({
+          id,
+          surface,
+          devices: roleMap(values.device),
+          seat: values.seat,
+          stack,
+          runDir: values['run-dir'],
+          retries: values.retries == null ? 0 : retryCount(values.retries),
+          concurrent: values.concurrent,
+          browserCoverage: values['browser-coverage'],
+          budgetUsd:
+            values['budget-usd'] == null
+              ? settings.judgeBudgetUsd
+              : Number(values['budget-usd']),
+          settings
+        })
       })
       print({ ...outcome.result, runDir: outcome.runDir })
       return outcome.exitCode
@@ -480,24 +521,24 @@ export async function main(argv: string[]): Promise<number> {
         )
       }
       // A proxy fault is set on the named stack's fault server, and cleared after.
-      const outcome = await detectFault(
-        {
-          id,
-          surface: values.surface,
-          fault: values.fault,
-          ...(values.stack == null
-            ? {}
-            : {
-                stack: stackHandleFor(
-                  stackState(values.stack),
-                  settings.mailbox
-                )
-              }),
-          devices: roleMap(values.device),
-          runDir: values['run-dir'],
-          settings
-        },
-        ledgerPath(settings, values.ledger)
+      const { surface, fault } = values
+      const outcome = await withStack(
+        values.stack,
+        async entry =>
+          await detectFault(
+            {
+              id,
+              surface,
+              fault,
+              ...(entry == null
+                ? {}
+                : { stack: stackHandleFor(entry, settings.mailbox) }),
+              devices: roleMap(values.device),
+              runDir: values['run-dir'],
+              settings
+            },
+            ledgerPath(settings, values.ledger)
+          )
       )
       print({ ...outcome.row, runDir: outcome.runDir })
       return outcome.exitCode

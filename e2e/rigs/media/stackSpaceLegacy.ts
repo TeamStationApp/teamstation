@@ -1,16 +1,13 @@
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-
 import type { SpaceSettings } from '../../../src/server/media/spacesHls'
+import { type MachineRemote, machineRemote } from '../../core/machine'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import {
   requireStreamingHandle,
-  SSH_OPTIONS,
   type StreamingHandle
 } from '../../core/streamingStack'
 
-const run = promisify(execFile)
+type RemoteFor = (machine: string) => MachineRemote
 
 /** Where a stack's droplet runs the branch, built, with its own config. */
 export const STACK_APP = '/srv/e2e/app'
@@ -24,26 +21,16 @@ export function stackHandle(ctx: E2eContext): StreamingHandle {
   return requireStreamingHandle(attached)
 }
 
-function sshArgs(handle: StreamingHandle): string[] {
-  const key = handle.sshKeyFile
-  return [
-    ...SSH_OPTIONS,
-    ...(typeof key === 'string' && key !== '' ? ['-i', key] : []),
-    handle.ssh
-  ]
-}
-
-/** Runs a shell command on the stack's droplet and answers its output. */
+/** Runs a shell command on the stack's machine over mason ssh and answers its output. */
 export async function onStack(
   handle: StreamingHandle,
   command: string,
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; remoteFor?: RemoteFor } = {}
 ): Promise<string> {
-  const { stdout } = await run('ssh', [...sshArgs(handle), command], {
-    maxBuffer: 1 << 26,
-    timeout: options.timeoutMs ?? 600_000
-  })
-  return stdout
+  return await (options.remoteFor ?? machineRemote)(handle.machine).run(
+    command,
+    { timeoutMs: options.timeoutMs ?? 600_000 }
+  )
 }
 
 /**
@@ -51,9 +38,14 @@ export async function onStack(
  * Never logged or written anywhere: it carries the Space's secret key.
  */
 export async function stackSpace(
-  handle: StreamingHandle
+  handle: StreamingHandle,
+  options: { remoteFor?: RemoteFor } = {}
 ): Promise<SpaceSettings> {
-  const text = await onStack(handle, `cat ${STACK_APP}/serverConfig.json`)
+  const text = await onStack(
+    handle,
+    `cat ${STACK_APP}/serverConfig.json`,
+    options
+  )
   const space = (JSON.parse(text) as { space?: SpaceSettings }).space
   if (space?.bucket == null || space.bucket === '') {
     throw new BlockedError('the stack has no Space configured')

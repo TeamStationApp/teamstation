@@ -3,8 +3,9 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { type MachineRemote, machineRemote } from '../../core/machine'
 import type { E2eContext } from '../../core/spec'
-import { SSH_OPTIONS, type StreamingHandle } from '../../core/streamingStack'
+import type { StreamingHandle } from '../../core/streamingStack'
 import { DropletPublisher, requirePublisher } from './dropletPublisher'
 import { PhonePublisher } from './phonePublisher'
 import { sampleMeminfo } from './samplers/adbMeminfo'
@@ -25,6 +26,7 @@ import {
   recordSessions,
   rtmpUrl,
   seedStreamingWorld,
+  shellQuote,
   SIGN_IN_AS,
   tvKit
 } from './streamingSession'
@@ -212,10 +214,27 @@ export function adbSampler(
   }
 }
 
-/** The stack's API and ingest, read over SSH: informational, never gated. */
-export function dropletSampler(handle: StreamingHandle): SoakSampler {
-  const ssh: Exec = async (command, args) =>
-    await exec('ssh', [...SSH_OPTIONS, handle.ssh, command, ...args])
+/**
+ * How long one sample's read may take: one the relay stalls is ended, and
+ * the informational sampler records it, so the soak still reaches its end.
+ */
+export const DROPLET_SAMPLE_TIMEOUT_MS = 30_000
+
+/**
+ * The stack's API and ingest, read over mason ssh on its machine:
+ * informational, never gated. The machine is reached on the first sample.
+ */
+export function dropletSampler(
+  handle: StreamingHandle,
+  options: { remoteFor?: (machine: string) => MachineRemote } = {}
+): SoakSampler {
+  let remote: MachineRemote | undefined
+  const ssh: Exec = async (command, args) => {
+    remote ??= (options.remoteFor ?? machineRemote)(handle.machine)
+    return await remote.run([command, ...args].map(shellQuote).join(' '), {
+      timeoutMs: DROPLET_SAMPLE_TIMEOUT_MS
+    })
+  }
   return {
     name: 'stack',
     informational: true,

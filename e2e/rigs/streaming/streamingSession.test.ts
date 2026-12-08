@@ -29,11 +29,11 @@ import {
 import { awaitable, fakeDevice, fixture, png } from './surfaces/fakes.test'
 
 const HANDLE: StreamingHandle = {
-  version: 1,
+  version: 4,
   id: 'streamtest-1',
   origin: 'https://streamtest.example.test/',
   api: 'https://streamtest.example.test/api/v1',
-  ssh: 'stack@203.0.113.7',
+  machine: 'tm-abcdefgh23',
   serverLog: '/example/api.log',
   hlsRoot: '/example/hls',
   databaseUrl: 'postgres://u:p@db.example.test/ts?sslmode=require',
@@ -262,6 +262,17 @@ describe('opening a streaming world', function () {
     )
     expect(noMail).instanceOf(BlockedError)
     expect(noMail.message).equals('local settings name no mailbox')
+  })
+
+  it('refuses a stack reached over its own SSH rather than a Mason machine', async function () {
+    const { machine, ...rest } = HANDLE
+    expect(machine).equals('tm-abcdefgh23')
+    const { ctx } = context({ ...rest, ssh: 'stack@203.0.113.7' })
+    const refused = await rejection(
+      openWorld({ ctx, cwd: '/' }, worldDeps().deps)
+    )
+    expect(refused).instanceOf(HarnessError)
+    expect(refused.message).includes('its handle has no machine')
   })
 })
 

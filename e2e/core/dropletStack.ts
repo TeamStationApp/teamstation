@@ -14,20 +14,22 @@ import { fetchShowingCause } from './fetchCause'
 import type { FixtureManifest } from './fixtures'
 import type { ServerError } from './invariants'
 import type { JevControl, JevView } from './jevStub'
+import { MACHINE_ID, type MachineRemote, machineRemote } from './machine'
 import { ROOT } from './manifest'
 import { BlockedError, HarnessError } from './result'
 import type { StackHandle } from './spec'
 
 /**
- * A stack on a droplet of its own, as the devops repo's e2e-stack makes it
- * (version 2 of the handle): its pool name and origin, the API, the observer's
- * SSH, the API's log and HLS root on the droplet, a Postgres URL this machine
- * reaches, and the fault server's control route, when the ref has it.
+ * A stack on a Mason test machine of its own, as the devops repo's e2e-stack
+ * makes it (version 4 of the handle): its pool name and origin, the API, the
+ * machine's id (`mason ssh <machine>`), the API's log and HLS root on it, its
+ * Postgres URL as the machine sees it (`openStack` forwards it here), and the
+ * fault server's control route, when the ref has it.
  */
 export interface DropletHandle extends AttachedHandle {
   name: string
   api: string
-  ssh: string
+  machine: string
   serverLog: string
   hlsRoot: string
   databaseUrl: string
@@ -36,7 +38,7 @@ export interface DropletHandle extends AttachedHandle {
 
 /** The handle as a droplet stack's, or why it is not one. */
 export function requireDropletHandle(handle: AttachedHandle): DropletHandle {
-  if (handle.version < 2) {
+  if (handle.version < 4) {
     throw new HarnessError(
       `stack "${handle.id}" has a version ${handle.version} handle: take it down and bring it up again with stack up`
     )
@@ -44,7 +46,7 @@ export function requireDropletHandle(handle: AttachedHandle): DropletHandle {
   const missing = [
     'name',
     'api',
-    'ssh',
+    'machine',
     'serverLog',
     'hlsRoot',
     'databaseUrl'
@@ -54,7 +56,106 @@ export function requireDropletHandle(handle: AttachedHandle): DropletHandle {
       `stack "${handle.id}" is not a droplet stack: its handle has no ${missing.join(', ')}`
     )
   }
+  if (!MACHINE_ID.test(String(handle.machine))) {
+    throw new HarnessError(
+      `stack "${handle.id}" names ${String(handle.machine)}, which is not a Mason test machine id`
+    )
+  }
   return handle as DropletHandle
+}
+
+/**
+ * A stack's entry with its database reachable from here: when its handle
+ * names a Mason machine, one forward of the machine's Postgres to a port the
+ * system hands out, and the handle's `databaseUrl` on that port. Every reader
+ * of `databaseUrl` then reaches the stack through it. `close` ends the
+ * forward; `explain` answers a failure of work on the stack, naming why the
+ * forward ended when it has. An entry with no machine comes back as it is.
+ */
+export async function openStack(
+  entry: StackEntry,
+  options: { remoteFor?: (machine: string) => MachineRemote } = {}
+): Promise<OpenedStack> {
+  const handle = entry.handle
+  if (handle == null || typeof handle.machine !== 'string') {
+    return {
+      entry,
+      close: async () => undefined,
+      ended: () => undefined,
+      explain: error => error
+    }
+  }
+  if (typeof handle.databaseUrl !== 'string') {
+    throw new HarnessError(`stack "${entry.id}" names no databaseUrl`)
+  }
+  const url = new URL(handle.databaseUrl)
+  const remote = (options.remoteFor ?? machineRemote)(handle.machine)
+  const forward = await remote.forward(
+    Number(url.port === '' ? 5432 : url.port)
+  )
+  url.hostname = '127.0.0.1'
+  url.port = String(forward.port)
+  const machine = handle.machine
+  const ended = (): string | undefined => {
+    const why = forward.ended()
+    return why == null ? undefined : `forward to ${machine} ended: ${why}`
+  }
+  return {
+    entry: { ...entry, handle: { ...handle, databaseUrl: url.toString() } },
+    close: forward.close,
+    ended,
+    explain: error => {
+      // A client of a forward that ended says only that it was refused.
+      const why = ended()
+      if (why == null) return error
+      return new HarnessError(why, { cause: error })
+    }
+  }
+}
+
+export interface OpenedStack {
+  entry: StackEntry
+  close: () => Promise<void>
+  /**
+   * `forward to <machine> ended: <why>` once the forward has ended for good
+   * (its restarts spent), so every later client of it would be refused.
+   */
+  ended: () => string | undefined
+  /** `error`, or a harness error naming why the forward ended (`error` its cause) when it has. */
+  explain: (error: unknown) => unknown
+}
+
+/**
+ * Runs `fn` with the stack's database forwarded here (`openStack`), and ends
+ * the forward when `fn` settles, either way: what `fn` answers or throws.
+ * A forward that ended for good while `fn` ran fails it as the harness's
+ * (`forward to <machine> ended: <why>`): `fn` may have caught its clients'
+ * refusals and answered them as its own failure, as a scenario run does.
+ * An answer `keep` takes (a passing outcome, which no refusal produced) is
+ * answered all the same.
+ */
+export async function withOpenStack<T>(
+  entry: StackEntry,
+  fn: (opened: StackEntry) => Promise<T>,
+  options: {
+    remoteFor?: (machine: string) => MachineRemote
+    keep?: (result: T) => boolean
+  } = {}
+): Promise<T> {
+  const opened = await openStack(entry, options)
+  let answer: T
+  try {
+    answer = await fn(opened.entry)
+  } catch (error) {
+    throw opened.explain(error)
+  } finally {
+    await opened.close()
+  }
+  const why = opened.ended()
+  if (why != null && options.keep?.(answer) !== true) {
+    throw new HarnessError(why)
+  }
+  return answer
 }
 
 /**
