@@ -168,21 +168,47 @@ async function gameTimezone(
           .executeTakeFirst()
       )?.timezone ?? 'UTC')
 }
-/** Legacy clients did not hash the fields migration 052 initialized. */
+/**
+ * The version a request stored before migration 134 holds: the 1.x app and
+ * server hashed the same material with the division under `seasonId`, in the
+ * same place among its keys.
+ */
+function firstVersionOf(material: object): string {
+  return createHash('sha256')
+    .update(
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(material).map(([key, value]) => [
+            key === 'divisionId' ? 'seasonId' : key,
+            value
+          ])
+        )
+      )
+    )
+    .digest('hex')
+}
+/**
+ * Legacy clients did not hash the fields migration 052 initialized, and a
+ * request stored before migration 134 hashed the 1.x key.
+ */
 async function matchesVersion(
   db: Kysely<Database>,
   current: GameRow,
   expected: string | null | undefined
 ): Promise<boolean> {
   const material = materialGame(current)
-  if (gameVersion(material) === expected) return true
+  if (
+    gameVersion(material) === expected ||
+    firstVersionOf(material) === expected
+  )
+    return true
   if (
     current.exhibition ||
     current.timezone !== (await gameTimezone(db, current.division_id))
   )
     return false
   const { exhibition, timezone, ...legacy } = material
-  return gameVersion(legacy) === expected
+  return gameVersion(legacy) === expected || firstVersionOf(legacy) === expected
 }
 /**
  * Takes the shared player-edit lock, before any games row lock as every

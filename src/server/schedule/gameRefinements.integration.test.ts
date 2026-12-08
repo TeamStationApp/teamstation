@@ -621,6 +621,39 @@ describe('two-team scheduling and replacement history', function () {
         .execute()
     ).deep.equals([{ scope_type: 'team' }, { scope_type: 'team' }])
   })
+  it('accepts a change stored before migration 134, whose version hashed the 1.x key', async () => {
+    const id = await published()
+    const material = materialGame(await row(id))
+    const change = await send(
+      { ...intent(), venue: 'Demo Moved Field' },
+      'first-version-change',
+      id,
+      gameVersion(material)
+    )
+    // What 134 leaves behind: the terms' keys renamed, and the version they
+    // hold the 1.x hash of the same material, the division under `seasonId`.
+    const firstVersion = createHash('sha256')
+      .update(
+        JSON.stringify(
+          Object.fromEntries(
+            Object.entries(material).map(([key, value]) => [
+              key === 'divisionId' ? 'seasonId' : key,
+              value
+            ])
+          )
+        )
+      )
+      .digest('hex')
+    await f.h.db
+      .updateTable('group_requests')
+      .set({
+        terms: sql`jsonb_set(terms, '{expected}', to_jsonb(${firstVersion}::text))`
+      })
+      .where('id', '=', change.id)
+      .execute()
+    expect((await accept(change.id, 102)).status).equals('accepted')
+    expect((await row(id)).venue).equals('Demo Moved Field')
+  })
   const revokeHosting = async (): Promise<void> => {
     for (const [kind, id] of [
       ['league', f.leagueA],
