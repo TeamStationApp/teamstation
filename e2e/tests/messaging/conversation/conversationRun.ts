@@ -17,7 +17,7 @@ import {
   type Chat2Surface
 } from '../../../fixtures/chat2Fixture'
 import { withCleanups } from '../../../rigs/chat/cleanups'
-import { conversationRun, NO_FIXTURE_PROXY } from './conversationFixture'
+import { conversationRun } from './conversationFixture'
 import { Scenarios } from './conversationScenarios'
 import { conversationUi, isPhysical, type WEB_SURFACES } from './conversationUi'
 
@@ -39,6 +39,10 @@ export interface Check {
    */
   apiOnly?: true
 }
+
+/** E11's checks wait for the stress history the fixture does not write yet. */
+const NO_STRESS_HISTORY =
+  'E11 needs its cold multi-page history, which the conversation fixture does not write yet'
 
 const IDENTITY_BASELINE =
   'needs the identity compatibility baseline the private chat2 fixture carried: '
@@ -174,36 +178,31 @@ export const CHECKS: Record<string, Check> = {
     method: 'E11',
     check:
       'E11 real cold workspace, deferred old-original request and completed classification',
-    blocked:
-      'E11 starts with a deferred old-original request: ' + NO_FIXTURE_PROXY
+    blocked: NO_STRESS_HISTORY
   },
   'edit-and-delete-reduce-count': {
     method: 'E11',
     check:
       'E11 visible edit/delete reduce complete count; failed original discovery remains retryable',
-    blocked:
-      'E11 starts with a deferred old-original request: ' + NO_FIXTURE_PROXY
+    blocked: NO_STRESS_HISTORY
   },
   'back-cancels-unresolved-verification': {
     method: 'E11',
     check:
       'E11 Back cancels unresolved verification without consuming unseen; empty history terminates',
-    blocked:
-      'E11 starts with a deferred old-original request: ' + NO_FIXTURE_PROXY
+    blocked: NO_STRESS_HISTORY
   },
   'empty-older-page-keeps-reader': {
     method: 'E11',
     check:
       'E11 injected terminal empty older page preserves actual reader compensation',
-    blocked:
-      'E11 starts with a deferred old-original request: ' + NO_FIXTURE_PROXY
+    blocked: NO_STRESS_HISTORY
   },
   'account-switch-clears-reader': {
     method: 'E11',
     check:
       'E11 real public account switch clears old reader, draft and attention',
-    blocked:
-      'E11 starts with a deferred old-original request: ' + NO_FIXTURE_PROXY
+    blocked: NO_STRESS_HISTORY
   },
   'legacy-identity-and-history': {
     method: 'I1',
@@ -296,6 +295,7 @@ export function checkScenario(
         if (opened.web != null) run.observe(opened.web.page)
         scenarios = new Scenarios(run.f, opened.ui, check.method)
         scenarios.ownAccess = run.access
+        scenarios.artifact = ctx.artifact
         if (check.check !== '') scenarios.stopAfter = check.check
         scenarios.skipChecks = new Map(
           Object.values(CHECKS)
