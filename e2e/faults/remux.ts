@@ -34,7 +34,8 @@ import type { PagesStandIn } from './pages'
  *   objects     { prefix }             the Space's objects → { objects }
  *   play        { gameId, battingTeamId, videoId, secondsIn, atBatIndex }
  *                                      a play that far into the video's own
- *                                      clock → { eventId }
+ *                                      clock → { eventId }, or 409 when the
+ *                                      game already has that at-bat
  *   machine     {}                     this machine → { vcpus, memGiB }
  *   take        { seconds, path }      a short video-only H.264 take with no
  *                                      B-frames, as Director's upload client
@@ -51,6 +52,15 @@ export class RemuxError extends Error {
   ) {
     super(message)
   }
+}
+
+/** Whether a failed insert broke `events_game_atbat`: the game already has a play at that at-bat. */
+function duplicateAtBat(error: unknown): boolean {
+  const { code, constraint } = (error ?? {}) as {
+    code?: unknown
+    constraint?: unknown
+  }
+  return code === '23505' && constraint === 'events_game_atbat'
 }
 
 export type RemuxHandler = (body: unknown) => Promise<unknown>
@@ -308,10 +318,20 @@ export function remuxActions(deps: RemuxDeps): RemuxHandler {
         },
         result: { eventType: 'double', awayScore: 0, homeScore: 0 }
       }
-      await db.query(
-        'INSERT INTO events (id, "gameId", "startTime", "battingTeamId", gumbo) VALUES ($1, $2, $3, $4, $5::jsonb)',
-        [id, gameId, at, battingTeamId, JSON.stringify(gumbo)]
-      )
+      await db
+        .query(
+          'INSERT INTO events (id, "gameId", "startTime", "battingTeamId", gumbo) VALUES ($1, $2, $3, $4, $5::jsonb)',
+          [id, gameId, at, battingTeamId, JSON.stringify(gumbo)]
+        )
+        .catch((error: unknown) => {
+          if (duplicateAtBat(error)) {
+            throw new RemuxError(
+              409,
+              `remux: game ${gameId} already has at-bat ${atBatIndex}: give each remux its own atBatIndex`
+            )
+          }
+          throw error
+        })
       return { eventId: id }
     },
 
