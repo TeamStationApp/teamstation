@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { filesReaching } from './modules'
 import { PHONE_NETWORK, shapingProblems } from './validate'
 
 /** A temporary root holding `files` (path to text). */
@@ -104,5 +105,28 @@ describe('shapingProblems', function () {
     ).deep.equals([])
     // Neither spec is loaded: the freeze and the import closure decide first.
     expect(loaded).deep.equals([])
+  })
+
+  it('reads each shared rig once across the specs, and names each spec that reaches the helper', function () {
+    const second = 'e2e/tests/net/second.e2e.ts'
+    const root = rootWith({
+      [PHONE_NETWORK]: 'export const drop = 1\n',
+      'e2e/rigs/net/rig.ts':
+        "export { drop } from '../platform/phoneNetwork'\n",
+      [SPEC]: specText("import { drop } from '../../rigs/net/rig'\n", [
+        'ios-phone'
+      ]),
+      [second]: specText("import { drop } from '../../rigs/net/rig'\n", [
+        'ios-phone'
+      ])
+    })
+    expect(
+      [...filesReaching(PHONE_NETWORK, [SPEC, second], root)].sort()
+    ).deep.equals(['e2e/rigs/net/rig.ts', PHONE_NETWORK, second, SPEC].sort())
+    expect(shapingProblems(root, [SPEC, second], new Set())).to.have.length(2)
+    // A target no root reaches: none reach it.
+    expect([
+      ...filesReaching('e2e/rigs/none.ts', [SPEC, second], root)
+    ]).deep.equals([])
   })
 })

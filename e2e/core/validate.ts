@@ -20,8 +20,8 @@ import {
 } from './manifest'
 import {
   computeFreeze,
+  filesReaching,
   freezeProblems,
-  importClosure,
   isUnitTest,
   legacyOnlyRigs,
   moduleOf,
@@ -119,7 +119,17 @@ function declaresShaping(
 /**
  * A spec outside the streaming freeze that reaches the phone-network helper
  * and declares `network-shaping` on no role and no scenario: the runner
- * would place its shaped scenarios on a phone Mason cannot shape.
+ * would place its shaped scenarios on a phone Mason cannot shape. The specs
+ * that reach it come from one walk over their shared imports
+ * (`filesReaching`), not one closure per spec.
+ *
+ * The check is per spec, not per scenario: a spec that declares
+ * `network-shaping` for one scenario passes, even when another of its
+ * scenarios also calls `drop`, `stall` or `shapeLink` without its own
+ * `scenarioNeeds` entry. That scenario is placed on any phone (or a
+ * simulator, where the role allows one) and blocks mid-run on a phone Mason
+ * cannot shape. Telling which scenario reaches the helper would take
+ * static analysis of each scenario's calls, which this check does not do.
  */
 export function shapingProblems(
   root: string,
@@ -129,9 +139,10 @@ export function shapingProblems(
     loadSpec(file, root)
 ): string[] {
   const problems: string[] = []
-  for (const file of files) {
-    if (frozen.has(file)) continue
-    if (!importClosure([file], root).has(PHONE_NETWORK)) continue
+  const live = files.filter(file => !frozen.has(file))
+  const reaching = filesReaching(PHONE_NETWORK, live, root)
+  for (const file of live) {
+    if (!reaching.has(file)) continue
     if (declaresShaping(load(file))) continue
     problems.push(
       `${file}: reaches ${PHONE_NETWORK} but declares network-shaping on no role and no scenario`
