@@ -100,6 +100,7 @@ describe('needs --json', function () {
         'id',
         'manual',
         'minutes',
+        'scenarioNeeds',
         'scenarios',
         'secrets',
         'services',
@@ -113,6 +114,7 @@ describe('needs --json', function () {
       stack: 'isolated',
       fixtures: ['coach-season-dump'],
       scenarios: ['coach-sees-team'],
+      scenarioNeeds: {},
       surfaces: {
         'web-chromium': {
           devices: [],

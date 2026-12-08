@@ -27,6 +27,7 @@ import {
   moduleProblems,
   readFreeze
 } from './modules'
+import { scenarioNeedsProblems } from './scenarioNeeds'
 import { type E2eSpec, OLD_SERVICES, SERVICES, specProblems } from './spec'
 
 export interface ValidationReport extends LegacyReport {
@@ -143,12 +144,18 @@ function namedFaults(root: string): Record<string, string[]> {
   return named
 }
 
-/** A spec's needs outside `specProblems`: its capabilities and its services. */
-export function needProblems(spec: {
-  surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
-  services: string[]
-}): string[] {
-  const problems = capabilityProblems(spec)
+/**
+ * A spec's needs outside `specProblems`: its capabilities, its scenarios'
+ * added features and its services. A call without `scenarioNeeds` checks
+ * none.
+ */
+export function needProblems(
+  spec: {
+    surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
+    services: string[]
+  } & Partial<Pick<E2eSpec, 'scenarios' | 'scenarioNeeds'>>
+): string[] {
+  const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
   const known: readonly string[] = [...SERVICES, ...OLD_SERVICES]
   for (const service of spec.services) {
     if (!known.includes(service)) problems.push(`unknown service "${service}"`)

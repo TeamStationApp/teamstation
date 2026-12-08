@@ -2,6 +2,7 @@ import { globSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
 import { HarnessError } from './result'
+import { scenarioSurfaces } from './scenarioNeeds'
 import type { E2eSpec, Surface, SurfaceNeeds } from './spec'
 
 export const ROOT = resolve(__dirname, '..', '..')
@@ -59,6 +60,8 @@ export function buildManifest(root = ROOT): Manifest {
     const spec = loadSpec(file, root)
     for (const name of Object.keys(spec.scenarios).sort()) {
       const { scenarios: _scenarios, ...rest } = spec
+      delete rest.scenarioNeeds
+      rest.surfaces = scenarioSurfaces(spec, name)
       scenarios.push({
         ...rest,
         id: `${spec.id}#${name}`,

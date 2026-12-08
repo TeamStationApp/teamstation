@@ -33,6 +33,12 @@ export const FEATURES = [
   'push',
   'gpu',
   'keyboard-hardware',
+  // Mason shapes the phone's own link (drop, stall, impair) and clears it.
+  'network-shaping',
+  // Mason sets and restores the phone's OS appearance and accessibility
+  // settings (dark mode, Reduce Motion, Reduce Transparency); a simulator
+  // always can.
+  'appearance',
   // In the bench webcam's view, for a scenario whose proof is its picture.
   'bench-webcam'
 ] as const
@@ -48,6 +54,8 @@ export const REAL_ONLY: readonly Feature[] = [
   'camera',
   'push',
   'gpu',
+  // A simulator shares the Mac's link, so only a phone's can be shaped alone.
+  'network-shaping',
   'bench-webcam'
 ]
 
