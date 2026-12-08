@@ -702,7 +702,8 @@ describe("the fault proxy's recording", function () {
 
   /**
    * An upstream that answers `/api/v1/auth/me` per bearer token after 50 ms,
-   * a history page (plain JSON, text with `?text`, over 2 MiB with `?big`),
+   * a history page (plain JSON, text with `?text`, over 2 MiB with `?big`,
+   * 304 with no body to a conditional request),
    * and socket upgrades: 101 then `FROM_SERVER`, or 400 with `x-refuse`.
    */
   async function upstream(): Promise<{
@@ -736,6 +737,15 @@ describe("the fault proxy's recording", function () {
         res.write('[')
         res.write(`"${'b'.repeat(MAX_RECORDED_REPLY_BYTES)}"`)
         res.end(']')
+        return
+      }
+      if (
+        req.headers['if-none-match'] != null ||
+        req.headers['if-modified-since'] != null
+      ) {
+        // As Express answers an unchanged page: no type, no body.
+        res.writeHead(304, { etag: 'W/"page"' })
+        res.end()
         return
       }
       res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
@@ -842,6 +852,43 @@ describe("the fault proxy's recording", function () {
           path: '/api/v1/chat/attachments/att_1'
         }
       ])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('asks the API for a full history page even when the client asks conditionally', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    try {
+      const conditional = {
+        authorization: 'Bearer a',
+        'if-none-match': 'W/"page"',
+        'if-modified-since': 'Tue, 01 Dec 2026 00:00:00 GMT'
+      }
+      const reply = await fetch(`${proxy.url}${HISTORY}?before=12`, {
+        headers: conditional
+      })
+      expect([reply.status, await reply.text()]).deep.equals([200, PAGE])
+      // A request the recording does not read keeps its conditions.
+      const other = await fetch(`${proxy.url}/api/v1/teams`, {
+        headers: conditional
+      })
+      expect(other.status).equals(304)
+      expect(
+        recording
+          .events()
+          .events.map(event =>
+            event.type === 'history-page'
+              ? [event.type, event.status, event.rows?.length]
+              : [event.type]
+          )
+      ).deep.equals([['history-page', 200, 2]])
     } finally {
       await proxy.close()
       api.close()

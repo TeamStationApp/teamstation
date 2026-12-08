@@ -259,6 +259,12 @@ export async function startFaultProxy(
     // (/tv-login, the association files), which answer only for their host.
     const headers = { ...req.headers, host: req.headers.host ?? target.host }
     if (alter) delete headers['accept-encoding']
+    // A recorded history request always gets a full page: a conditional one
+    // could be answered 304 with no body, and the page would go unrecorded.
+    if (taps.has(req)) {
+      delete headers['if-none-match']
+      delete headers['if-modified-since']
+    }
     const upstream = httpRequest(
       {
         host: target.hostname,
