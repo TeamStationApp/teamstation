@@ -49,6 +49,7 @@ import {
   stackRemux,
   stackServerConfig
 } from './remux'
+import { RequestRules, rulesRoute } from './requestRules'
 import { captureOf } from './stackConfig'
 import {
   indexReader,
@@ -108,6 +109,10 @@ import { stackTestPatternLive } from './testPatternLive'
  *                                         newest last (`mailCapture.ts`)
  *   GET  /__e2e/push?since=<ms>           { pushes } the server sent
  *                                         (`pushCapture.ts`)
+ *   PUT  /__e2e/rules  { rule }           installs a request rule (`requestRules.ts`)
+ *   GET  /__e2e/rules                     { rules } with their live counts
+ *   POST /__e2e/rules/<id>/release        { settled } what the rule holds now
+ *   DELETE /__e2e/rules[/<id>]            { cleared, settled } one rule or every one
  *
  * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
  * events and tags, and the app's analytics POSTs) is a line of its log, its
@@ -517,7 +522,8 @@ export function controlRoutes(
   remux?: RemuxHandler,
   apiLog?: ApiLogTail,
   captures?: Captures,
-  valkey?: ValkeyReader
+  valkey?: ValkeyReader,
+  rules?: RequestRules
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -564,6 +570,8 @@ export function controlRoutes(
       apiLogRoute(res, apiLog, since)
     } else if ((route === 'mail' || route === 'push') && req.method === 'GET') {
       captureRoute(route, res, captures, url, since)
+    } else if (rules != null && rulesRoute(rules, route, req, res)) {
+      // Answered by the rules.
     } else if (route === 'valkey' && req.method === 'GET') {
       valkeyRoute(res, url, valkey)
     } else if (route === 'seed' && req.method === 'POST') {
@@ -717,6 +725,7 @@ export async function startFaultServer(
     }
   }
   if (options.pushLog != null) captures.push = new PushCapture(options.pushLog)
+  const rules = new RequestRules()
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -736,8 +745,10 @@ export async function startFaultServer(
       options.remux?.(pages),
       apiLog,
       captures,
-      options.valkey
+      options.valkey,
+      rules
     ),
+    rules,
     ...(standIns == null
       ? {}
       : {
