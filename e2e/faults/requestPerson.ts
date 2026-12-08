@@ -7,10 +7,20 @@ import { sessionToken } from '../../src/server/auth/tokens'
 export const PERSON_CACHE_MS = 60_000
 const LOOKUP_TIMEOUT_MS = 10_000
 
+/** A credential the API did not name a person for: its status, or why it never answered. */
+export interface PersonLookupFailure {
+  /** The API's status, or null when it never answered. */
+  status: number | null
+  /** `status <n>`, `no user id`, `timeout`, or the connection error's code. */
+  reason: string
+}
+
 export interface PersonLookupOptions {
   /** The API, as the proxy's target. */
   target: string
   now?: () => number
+  /** Told of each lookup that named no person, once per question asked. */
+  onFailure?: (failure: PersonLookupFailure) => void
 }
 
 /**
@@ -18,17 +28,21 @@ export interface PersonLookupOptions {
  * else its `ts_session` cookie, as the API reads them. The API is asked
  * `GET /api/v1/auth/me` with the request's own `authorization` and
  * `cookie`, and a user it names is remembered for a minute by a SHA-256 of
- * the credential. A request with no session, or one the API refuses or
- * cannot answer, has no person.
+ * the credential. Requests with the same credential that arrive while it is
+ * being asked share that one question. A request with no session, or one the
+ * API refuses or cannot answer, has no person, and `onFailure` is told why.
  */
 export class PersonLookup {
   private readonly target: URL
   private readonly now: () => number
   private readonly cache = new Map<string, { person: string; at: number }>()
+  private readonly asking = new Map<string, Promise<string | null>>()
+  private readonly onFailure: PersonLookupOptions['onFailure']
 
   constructor(options: PersonLookupOptions) {
     this.target = new URL(options.target)
     this.now = options.now ?? Date.now
+    this.onFailure = options.onFailure
   }
 
   async person(headers: IncomingHttpHeaders): Promise<string | null> {
@@ -40,17 +54,32 @@ export class PersonLookup {
     const cached = this.cache.get(key)
     if (cached != null && this.now() - cached.at < PERSON_CACHE_MS)
       return cached.person
-    const person = await this.ask(authorization, cookie)
-    if (person == null) this.cache.delete(key)
-    else this.cache.set(key, { person, at: this.now() })
-    return person
+    const pending = this.asking.get(key)
+    if (pending != null) return await pending
+    const asked = this.ask(authorization, cookie).then(answer => {
+      this.asking.delete(key)
+      if (answer.person == null) {
+        this.cache.delete(key)
+        this.onFailure?.(answer.failure)
+      } else this.cache.set(key, { person: answer.person, at: this.now() })
+      return answer.person
+    })
+    this.asking.set(key, asked)
+    return await asked
   }
 
   private async ask(
     authorization: string | undefined,
     cookie: string | undefined
-  ): Promise<string | null> {
+  ): Promise<
+    | { person: string; failure?: never }
+    | { person: null; failure: PersonLookupFailure }
+  > {
     return await new Promise(resolve => {
+      let timedOut = false
+      const fail = (status: number | null, reason: string): void => {
+        resolve({ person: null, failure: { status, reason } })
+      }
       const asked = httpRequest(
         {
           host: this.target.hostname,
@@ -69,12 +98,12 @@ export class PersonLookup {
         reply => {
           const chunks: Buffer[] = []
           reply.on('data', (chunk: Buffer) => chunks.push(chunk))
-          reply.on('error', () => {
-            resolve(null)
+          reply.on('error', (error: NodeJS.ErrnoException) => {
+            fail(reply.statusCode ?? null, error.code ?? 'reply error')
           })
           reply.on('end', () => {
             if (reply.statusCode !== 200) {
-              resolve(null)
+              fail(reply.statusCode ?? null, `status ${reply.statusCode}`)
               return
             }
             try {
@@ -83,18 +112,20 @@ export class PersonLookup {
                   id?: unknown
                 }
               ).id
-              resolve(typeof id === 'string' && id !== '' ? id : null)
+              if (typeof id === 'string' && id !== '') resolve({ person: id })
+              else fail(200, 'no user id')
             } catch {
-              resolve(null)
+              fail(200, 'no user id')
             }
           })
         }
       )
       asked.on('timeout', () => {
+        timedOut = true
         asked.destroy()
       })
-      asked.on('error', () => {
-        resolve(null)
+      asked.on('error', (error: NodeJS.ErrnoException) => {
+        fail(null, timedOut ? 'timeout' : (error.code ?? error.message))
       })
       asked.end()
     })

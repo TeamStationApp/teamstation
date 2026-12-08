@@ -115,8 +115,9 @@ import { stackTestPatternLive } from './testPatternLive'
  *   POST /__e2e/rules/<id>/release        { settled } what the rule holds now
  *   DELETE /__e2e/rules[/<id>]            { cleared, settled } one rule or every one
  *   GET  /__e2e/recording?after=<n>&person=&conversation=&type=
- *                                         { events, lastEvent } the recording's
- *                                         events numbered above `after`
+ *                                         { events, lastEvent, firstEvent } the
+ *                                         recording's events numbered above
+ *                                         `after`, and the oldest it holds
  *                                         (`chatRecording.ts`)
  *   GET  /__e2e/recording/sockets?person= { sockets } open through the proxy
  *
