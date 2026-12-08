@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -8,6 +8,7 @@ import { describe, it } from 'mocha'
 import {
   centre,
   chipFor,
+  chipRowOf,
   clockSeconds,
   dragAlong,
   findExact,
@@ -16,6 +17,8 @@ import {
   type HierarchyNode,
   knobFraction,
   passwordField,
+  playerRect,
+  playerZones,
   pngHeight,
   pngWidth,
   sampleScreens,
@@ -23,6 +26,28 @@ import {
   statusBarBottomOf,
   toPixels
 } from './device'
+
+/**
+ * An iPhone's game page from a real run, the inline player playing: the
+ * app's raw tree, with every text and id but the player's own replaced by
+ * invented strings.
+ */
+function gamePage(): HierarchyNode {
+  return JSON.parse(
+    readFileSync(join(__dirname, 'fixtures', 'gamePageIos.json'), 'utf8')
+  ) as HierarchyNode
+}
+
+/** A copy of `node` with the player's picture layer no longer named, as Safari's tree has it. */
+function withoutZones(node: HierarchyNode): HierarchyNode {
+  return {
+    ...node,
+    ...(node.id === 'gameVideoZones' ? { id: 'node 0' } : {}),
+    ...(node.children == null
+      ? {}
+      : { children: node.children.map(withoutZones) })
+  }
+}
 
 /** The first 24 bytes of a PNG of this width. */
 function png(width: number): Uint8Array {
@@ -247,6 +272,83 @@ describe('playback probe: device', function () {
       }
     ]
     assert.equal(chipFor(level, 'Home'), null)
+  })
+
+  it('finds a chip in a row recorded before a swipe carried Primary away', function () {
+    const before = flatten({
+      children: [
+        {
+          type: 'View',
+          text: 'Primary',
+          bounds: { x: 65, y: 1368, width: 234, height: 129 }
+        }
+      ]
+    })
+    const row = chipRowOf(before)
+    assert.deepEqual(row, { rowY: 1432.5, rowH: 129 })
+    assert.equal(chipRowOf([]), null)
+    // Swiped: Primary has left the tree, All angles has come on.
+    const after = flatten({
+      children: [
+        {
+          type: 'View',
+          text: 'All angles',
+          bounds: { x: 700, y: 1368, width: 290, height: 129 }
+        },
+        {
+          type: 'Button',
+          text: 'All angles',
+          bounds: { x: 700, y: 2100, width: 290, height: 129 }
+        }
+      ]
+    })
+    assert.deepEqual(chipFor(after, 'All angles', row ?? undefined)?.rect, {
+      x: 700,
+      y: 1368,
+      w: 290,
+      h: 129
+    })
+    // Without the recorded row, no Primary is no chip.
+    assert.equal(chipFor(after, 'All angles'), null)
+  })
+
+  it("measures the inline player's picture, not its corner button", function () {
+    const root = gamePage()
+    const button = findExact(flatten(root), 'Watch full screen')[0]
+    // The button is the picture's top-right quarter.
+    assert.deepEqual(button.rect, { x: 288, y: 393, w: 92, h: 52 })
+    // The app's tree names the picture's own layer.
+    const zones = { x: 13, y: 393, w: 367, h: 206 }
+    assert.deepEqual(playerZones(root), zones)
+    assert.deepEqual(playerRect(root, button), zones)
+    assert.deepEqual(playerRect(root, undefined), zones)
+    // Safari's tree has no such layer: four times the button.
+    const safari = withoutZones(root)
+    assert.equal(playerZones(safari), null)
+    assert.deepEqual(playerRect(safari, button), {
+      x: 12,
+      y: 393,
+      w: 368,
+      h: 208
+    })
+    // Chrome's page has no raw tree at all: the button alone.
+    assert.deepEqual(playerRect(undefined, button), {
+      x: 12,
+      y: 393,
+      w: 368,
+      h: 208
+    })
+    // Neither the layer nor the button: no player.
+    assert.equal(playerRect(safari, undefined), null)
+    assert.equal(playerRect(undefined, undefined), null)
+    // A layer with no size is not the picture.
+    assert.equal(
+      playerZones({
+        id: 'gameVideoZones',
+        bounds: { x: 0, y: 0, width: 0, height: 0 }
+      }),
+      null
+    )
   })
 
   it('scrolls just enough to lift the chips clear without sticking the player', function () {
