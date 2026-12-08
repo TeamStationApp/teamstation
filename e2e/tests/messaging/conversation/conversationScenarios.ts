@@ -8920,6 +8920,8 @@ export class Scenarios {
           await ui.present(this.controlId('attentionLoading'))
           await ui.replaceDraft('Keep a cold synthetic draft')
           if (ui.native) await ui.hideKeyboard()
+          // Discovery is still deferred: the loading control and the draft.
+          await this.shot('attention-loading')
           const before = await this.visibleReaderAnchor()
           const reads = await this.stableReads(conversation)
           await this.access.control(this.f, 'clear-fault')
