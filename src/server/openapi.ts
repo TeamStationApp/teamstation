@@ -1214,6 +1214,31 @@ const userIdParam = {
   schema: userIdSchema
 }
 
+/**
+ * Where a line counts, in the words every division filter of lines, plays
+ * and highlights uses.
+ */
+const COUNTED_IN =
+  "a line counts in its team's division in the season of the division its " +
+  'game is filed in, or in the division its game is filed in when the team ' +
+  'has no division in that season (an external or unplaced team) or that ' +
+  'division has no season'
+
+/**
+ * A player's stats and highlights narrow by one division filter, so both
+ * routes list this one object.
+ */
+const playerDivisionParam = {
+  name: 'divisionId',
+  in: 'query',
+  schema: { type: 'string' },
+  description:
+    `Only what counts in this division: ${COUNTED_IN}. A highlight counts ` +
+    'where a line of a team its credits name counts, and in the division its ' +
+    'game is filed in when they name no team. With `teamId`, also that ' +
+    "team's lines and highlights from games filed in this division"
+}
+
 const conversationIdParam = {
   name: 'conversationId',
   in: 'path',
@@ -7532,12 +7557,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,
-            {
-              name: 'divisionId',
-              in: 'query',
-              schema: { type: 'string' },
-              description: 'Only games in this division'
-            },
+            playerDivisionParam,
             {
               name: 'teamId',
               in: 'query',
@@ -7588,12 +7608,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               schema: { type: 'integer', minimum: 1, maximum: 50 },
               description: 'Page size; 20 unless set, never more than 50'
             },
-            {
-              name: 'divisionId',
-              in: 'query',
-              schema: { type: 'string' },
-              description: 'Only games in this division'
-            },
+            playerDivisionParam,
             {
               name: 'teamId',
               in: 'query',
@@ -7627,7 +7642,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'Only this division'
+              description:
+                "Only plays that count in this division: a play counts where its team's " +
+                `line does, and ${COUNTED_IN}. Each play's \`divisionId\` is the ` +
+                'division it counts in'
             },
             {
               name: 'eventType',
@@ -7734,6 +7752,8 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'To anybody, signed in or not, and only with `public` and ' +
             '`paged`: a member reads a division through `GET /events?division=…`. ' +
+            "A division's games include its teams' games filed in another " +
+            'division of its season. ' +
             '`counts` take in the whole public list. Without `public` the ' +
             'path answers 404.',
           security: [{}, { bearer: [] }],
@@ -10494,7 +10514,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               name: 'divisionId',
               in: 'query',
               schema: { type: 'string' },
-              description: 'One division, or every division when unset'
+              description:
+                "This team's lines that count in this division, and also its " +
+                `lines from games filed in this division. Here ${COUNTED_IN}. ` +
+                'Every division when unset'
             }
           ],
           responses: {
@@ -11810,7 +11833,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'query',
               schema: { type: 'array', items: { type: 'string' } },
               style: 'form',
-              explode: true
+              explode: true,
+              description:
+                "Only these divisions' schedules. A division's games include " +
+                "its teams' games filed in another division of its season"
             },
             {
               name: 'when',
@@ -12603,7 +12629,11 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Authorized division batting and pitching aggregates',
           description:
-            'Requires private division access. Adds only stored stat rows from visible games assigned to this division. Each name is full where the caller may read it and shortened otherwise. Public discovery never receives this resource.',
+            'Requires private division access. Adds only stored stat rows ' +
+            `from visible games, the lines that count in this division: ${COUNTED_IN}. ` +
+            "So the table takes in its teams' games filed in another division " +
+            'of its season. Each name is full where the caller may read it and ' +
+            'shortened otherwise. Public discovery never receives this resource.',
           security: [{ bearer: [] }],
           parameters: [
             {

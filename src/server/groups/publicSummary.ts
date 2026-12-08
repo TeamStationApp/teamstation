@@ -37,6 +37,7 @@ import type { SpaceSettings } from '../media/spacesHls'
 import { inSchedule, listCounts } from '../routes/divisions'
 import { annotatePending, pendingSchedule } from '../schedule/pendingProjection'
 import { inListOrder, pageOfHeld } from '../schedule/scheduleCursor'
+import { listedIn } from '../seasons/crossDivision'
 import { followMerges } from '../teams/followMerges'
 import { teamHeadCoach } from '../teams/teamHeadCoach'
 import { assignedUmpireGames } from '../umpires/presence'
@@ -264,8 +265,9 @@ export async function publicGames(
         eb('games.away_team_id', '=', ref.id)
       ])
     )
-  else if (ref.kind === 'division')
-    query = query.where('games.division_id', '=', ref.id)
+  // A division's, with its teams' games filed in another division that
+  // counts them in it (`listedIn`).
+  else if (ref.kind === 'division') query = query.where(listedIn([ref.id]))
   else
     query = query.where(
       'games.division_id',

@@ -438,6 +438,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/search/readerCache.js',
   'server/search/readerPlace.js',
   'server/search/socket.js',
+  'server/seasons/crossDivision.js',
   'server/seasons/dates.js',
   'server/seasons/divisionConflict.js',
   'server/seasons/openApi.js',

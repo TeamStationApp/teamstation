@@ -4,6 +4,12 @@ import { after, before, describe, it } from 'mocha'
 import { asApiKey } from '../../common/apiKeys'
 import { userIdOfGumbo } from '../../common/userId'
 import { type ApiFixture, apiFixture } from '../../test/apiFixture'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
+import { mintUserId } from '../../test/historicalUserIds'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { apiKeyRoutes } from '../routes/apiKeys'
 import { graphqlRoutes, MAX_QUERY_LENGTH } from '../routes/graphql'
 import { umpireRoutes } from '../routes/umpires'
@@ -754,6 +760,94 @@ describe('the GraphQL API', function () {
         filter: { playerId: alfonso }
       })
       expect(allowed.body.data.stats[0]).deep.include({ pa: 7 })
+    })
+
+    describe('in a game between teams of two divisions', function () {
+      // Gus bats for c1 of division C: twice in the C-vs-B game filed in B,
+      // once in the B-vs-C game filed in C.
+      const gus = mintUserId(() => false)
+      let world: CrossDivisionWorld
+      const gusFilter = (
+        more: Record<string, unknown>
+      ): Record<string, unknown> => ({
+        playerId: userIdOfGumbo(gus.userId),
+        ...more
+      })
+
+      before(async function () {
+        const db = f.h.db
+        world = await crossDivisionWorld(db, 'gql')
+        await insertFixtureUsers(db, {
+          id: gus.userId,
+          legacyId: gus.legacyId,
+          display_name: 'Gus Cross'
+        })
+        const { games, teams } = world
+        await db
+          .insertInto('plate_appearances')
+          .values(
+            (
+              [
+                [games.cbInB, 0, teams.b1, 1],
+                [games.cbInB, 1, teams.b1, 0],
+                [games.bcInC, 0, teams.b1, 1]
+              ] as Array<[string, number, string, number]>
+            ).map(([gameId, atBatIndex, pitchingTeamId, h]) => ({
+              id: `pla_xd_${gameId}_${atBatIndex}`,
+              game_id: gameId,
+              at_bat_index: atBatIndex,
+              inning: 1,
+              half_inning: 'top' as const,
+              batter_gumbo_id: gus.userId,
+              pitcher_gumbo_id: null,
+              batting_team_id: teams.c1,
+              pitching_team_id: pitchingTeamId,
+              is_pa: true,
+              ab: 1,
+              h,
+              singles: h
+            }))
+          )
+          .execute()
+      })
+
+      it('counts the game filed in B under C, the division his team counts it in', async function () {
+        const inC = await stats(105, {
+          filter: gusFilter({ divisionId: world.c })
+        })
+        expect(inC.body.errors).equals(undefined)
+        expect(inC.body.data.stats).to.have.length(1)
+        expect(inC.body.data.stats[0]).deep.include({ games: 2, pa: 3, h: 2 })
+        const inB = await stats(105, {
+          filter: gusFilter({ divisionId: world.b })
+        })
+        expect(inB.body.data.stats).deep.equals([])
+      })
+
+      it('groups his lines under the division they count in, by its name', async function () {
+        const byDivision = await stats(105, {
+          filter: gusFilter({}),
+          groupBy: ['DIVISION']
+        })
+        expect(byDivision.body.errors).equals(undefined)
+        expect(
+          (
+            byDivision.body.data.stats as Array<{
+              division: { id: string; name: string }
+              games: number
+              pa: number
+            }>
+          ).map(line => [line.division.id, line.division.name, line.games])
+        ).deep.equals([[world.c, 'Division C', 2]])
+      })
+
+      it('keeps his team’s game filed in the division a filter names with the team', async function () {
+        const answer = await stats(105, {
+          filter: gusFilter({ teamId: world.teams.c1, divisionId: world.b })
+        })
+        expect(answer.body.errors).equals(undefined)
+        expect(answer.body.data.stats[0]).deep.include({ games: 1, pa: 2 })
+      })
     })
   })
 

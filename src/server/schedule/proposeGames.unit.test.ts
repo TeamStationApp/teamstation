@@ -144,10 +144,13 @@ function memory(): Memory {
         return byId('group_request_sides', 'request_id', p[0])
       if (sql.startsWith('select "field_id" from "games" where "id" = $1'))
         return byId('games', 'id', p[0])
+      // A game's teams and division, and the division each team counts it
+      // in (`noteGameFigures`), which these rows leave to the game's own.
       if (
         sql.startsWith(
-          'select "home_team_id", "away_team_id", "division_id" from "games" where "id" = $1'
-        )
+          'select "home_team_id", "away_team_id", "division_id"'
+        ) &&
+        sql.endsWith(' from "games" where "id" = $1')
       )
         return byId('games', 'id', p[0])
       if (sql.startsWith('select "id" from "divisions" where "id" = $1'))
