@@ -214,6 +214,28 @@ const { events } = await ctx.stack.control.call(
 - To read a history page, the proxy keeps a copy of the API's JSON answer, up to 2 MiB, as it sends the same bytes on. A longer or non-JSON answer streams through unrecorded; a JSON one that does not parse records its `status` with no `rows`.
 - A socket (`faults/socketFrames.ts` decodes its frames as they pass, changing nothing) is `{ connectionId, actorId, path, status, openedAt, clientPayloadBytes, serverPayloadBytes, chatMessageHints }`. `status` is 101, or the upstream's refusal, which carries no payload bytes. Only text and binary frames count; ping, pong and close do not. Each `{ type: 'chat', conversationId, seq, kind }` frame the server sends adds a hint. A socket leaves the list when either side closes.
 
+## The chat fault relay
+
+`rigs/chat/chatFaultRelay.ts` holds, fails, delays or empties one person's chat requests in one conversation, in the legacy relay's vocabulary, on the stack's fault server. `chatFaultRelay(ctx.stack.control, actors)` names each actor (a `userId` and a `conversationId`); `control([actor, action, gateId, delay?])` installs one request rule (`PUT /__e2e/rules`) for it, and `control(['clear'])` deletes every rule the relay installed, which settles what each holds by its action. A stack with no control routes, or whose fault server has no request rules, blocks the scenario.
+
+| Action                               | Class          | No delay | With a delay (ms, up to 60000) | Claims | Audit `mode` |
+| ------------------------------------ | -------------- | -------- | ------------------------------ | ------ | ------------ |
+| `send`, `failure`, `pending-failure` | `send`         | `fail`   | `hold-then-fail`               | 1      | `failure`    |
+| `success`, `pending-success`         | `send`         | refused  | `hold-then-release`            | 1      | `success`    |
+| `page`                               | `history-page` | `fail`   | `hold-then-fail`               | 1      | `failure`    |
+| `empty`                              | `history-page` | `empty`  | refused                        | 1      | `empty`      |
+| `delay`                              | `history-page` | refused  | `hold-then-release`            | 1      | `success`    |
+| `history-delay`                      | `epochs`       | refused  | `hold-then-release`            | 1      | `success`    |
+| `history-failure`                    | `epochs`       | `fail`   | `hold-then-fail`               | 1      | `failure`    |
+| `history-outage`                     | `epochs`       | `fail`   | `hold-then-fail`               | 100    | `failure`    |
+| `epoch-delay`                        | `epoch-post`   | refused  | `hold-then-release`            | 1      | `success`    |
+
+A failure answers 503 with the code `internal`, as a real server failure does. A `gateId` is used once per relay. `audit()` answers the relay's rows from the fault server's recording, in its event order: a consumption carries `method`, `mode` and the claims left (`remaining`), a settlement carries `event` (`delay-released`, or `closed` when the client went away first) and its `outcome`. Rows hold ids, counts, methods and times, never a message body.
+
+- **A rule matches a person, not a device.** Every client the scenario runs for that person counts, so a spec keeps its own clients for the faulted person off the ruled class while a rule is live.
+- **`held(gateId)`, not clocks.** Audit rows carry the stack's clock as `stackAt`, for the record only. To prove an action happened while a request was still held, read `held(gateId)` right after the action, or, when the request may be claimed after it, check the audit has no settlement for the gate yet. Never compare a row's time with `Date.now()`.
+- **Clear in `finally`.** A scenario clears in its `finally` too; a second `clear` sends nothing, and the audit still answers the cleared gates' rows.
+
 ## Coverage
 
 ```sh
