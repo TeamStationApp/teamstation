@@ -1,5 +1,5 @@
 // Physical local or already-open Director/Preview camera controls.
-// FOCUS_DEVICE, FOCUS_PLATFORM, MAESTRO_D, MAESTRO_D_CLIENT_ROOT, ARTIFACT_DIR required.
+// FOCUS_DEVICE, FOCUS_PLATFORM, MASON_DAEMON, MASON_CLI_ROOT, ARTIFACT_DIR required.
 // FOCUS_APP defaults to Cameraman; FOCUS_LAUNCH=1 launches it. The caller owns the device lease.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -23,12 +23,12 @@ function required(name: string): string {
 }
 const wait = async (ms: number): Promise<void> => await new Promise(resolve => setTimeout(resolve, ms))
 async function main(): Promise<void> {
-  const { MaestroD } = require(required('MAESTRO_D_CLIENT_ROOT'))
+  const { Mason } = require(required('MASON_CLI_ROOT'))
   const platform = required('FOCUS_PLATFORM')
   const appId = process.env.FOCUS_APP ?? 'app.teamstation.cameraman'
   const artifactDir = required('ARTIFACT_DIR')
   await mkdir(artifactDir, { recursive: true })
-  const m = await MaestroD.attach({ name: required('MAESTRO_D'), device: required('FOCUS_DEVICE'), platform,
+  const m = await Mason.attach({ name: required('MASON_DAEMON'), device: required('FOCUS_DEVICE'), platform,
     teamId: process.env.FOCUS_TEAM_ID, appId })
   if (process.env.FOCUS_LAUNCH === '1') await m.launchApp({ appId, stopApp: true, arguments: { uiTest: true } })
   await m.assertVisible({ id: 'camera-screen', timeout: 15000 })

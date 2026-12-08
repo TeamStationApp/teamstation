@@ -25,7 +25,7 @@ async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
     TV_ARTIFACTS: artifacts,
-    MAESTRO_D_CLIENT_ROOT: clientRoot,
+    MASON_CLI_ROOT: clientRoot,
     TV_METRO_URL: metro
   } = process.env
   assert(
@@ -39,10 +39,10 @@ async function main(): Promise<void> {
     real || process.env.TV_PROBE_FILE !== undefined,
     'Fixture playback requires TV_PROBE_FILE'
   )
-  const { MaestroD } = createRequire(path.join(clientRoot, 'package.json'))(
+  const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )
-  const daemon = await MaestroD.connect({ name: process.env.MAESTRO_D })
+  const daemon = await Mason.connect({ name: process.env.MASON_DAEMON })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
   // Real-data mode uses the already signed-in, paused recording selected in the private manifest.
   const fixture = real ? undefined : await tvFixture({ scored: true })

@@ -1,20 +1,19 @@
 /**
- * maestro-d for the phone and iPad tests: one daemon per agent, one pinned
+ * Mason for the phone and iPad tests: one daemon per agent, one pinned
  * device, and screenshots saved where the run can find them.
  *
- * The JavaScript client is loaded from MAESTRO_D_CLIENT_ROOT, a maestro-d
- * checkout's npm/maestro-d directory, by default ~/git/maestro-d/npm/maestro-d. The binary it spawns
- * the daemon from is MAESTRO_D_BIN, by default ~/.maestro-d/bin/maestro-d.
- * The client's docs are in ~/git/maestro-d/docs/daemon/. MAESTRO_D_TEAM_ID is
- * the team that signs WebDriverAgent on a physical iOS device.
+ * The JavaScript client is `@edge.app/mason-cli`, loaded from MASON_CLI_ROOT
+ * (that package's directory); the binary it spawns the daemon from is
+ * MASON_CLI_BIN. Both are required: the devops runner sets them
+ * (`npm run e2e -- run | exec`), and nothing falls back to `mason` on PATH.
+ * The client's docs are in Mason's engine/docs/daemon/.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-/** The part of maestro-d's `MaestroDevice` these tests use. */
+/** The part of Mason's device handle these tests use. */
 export interface MaestroDevice {
   launchApp: (value?: unknown) => Promise<unknown>
   stopApp: (value?: unknown) => Promise<unknown>
@@ -53,28 +52,24 @@ export interface AttachedDevice extends MaestroDevice {
   artifactDir: string
 }
 
-/** The maestro-d client package, from its checkout. */
+/** The Mason client package, `@edge.app/mason-cli`, from MASON_CLI_ROOT. */
 export function maestroClient(): {
-  MaestroD: {
+  Mason: {
     connect: (options: { name: string; spawn?: boolean; bin?: string }) => Promise<{
       attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
     }>
   }
 } {
-  const root = resolve(
-    process.env.MAESTRO_D_CLIENT_ROOT ??
-      join(homedir(), 'git', 'maestro-d', 'npm', 'maestro-d')
-  )
-  return createRequire(join(root, 'package.json'))('maestro-d')
+  const root = process.env.MASON_CLI_ROOT
+  if (root == null || root === '') throw new Error('MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)')
+  return createRequire(join(resolve(root), 'package.json'))('@edge.app/mason-cli')
 }
 
-/** The maestro-d binary: MAESTRO_D_BIN, the usual install, or PATH. */
+/** The `mason` binary: MASON_CLI_BIN, required. */
 export function maestroBin(): string {
-  if (process.env.MAESTRO_D_BIN != null && process.env.MAESTRO_D_BIN !== '') {
-    return process.env.MAESTRO_D_BIN
-  }
-  const installed = join(homedir(), '.maestro-d', 'bin', 'maestro-d')
-  return existsSync(installed) ? installed : 'maestro-d'
+  const bin = process.env.MASON_CLI_BIN
+  if (bin == null || bin === '') throw new Error('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
+  return bin
 }
 
 /** Every node of a hierarchy, depth first. */
@@ -100,21 +95,14 @@ export async function attach(options: {
     )
   }
   const bin = maestroBin()
-  process.env.MAESTRO_D_BIN = bin
-  const ps = execFileSync(bin, ['ps'], { encoding: 'utf8' })
-  console.log(`maestro-d ps:\n${ps.trim()}`)
+  const ps = execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' })
+  console.log(`mason daemon ps:\n${ps.trim()}`)
 
-  const { MaestroD } = maestroClient()
-  const connection = await MaestroD.connect({ name: daemon, bin })
-  // A physical iPad or iPhone signs WebDriverAgent with a development team,
-  // and is attached by its hardware UDID (00008132-…), not the CoreDevice
-  // identifier `devicectl list devices` prints.
-  const teamId = process.env.MAESTRO_D_TEAM_ID
-  const handle = await connection.attach({
-    device,
-    appId,
-    ...(teamId != null && teamId !== '' ? { teamId } : {})
-  })
+  const { Mason } = maestroClient()
+  const connection = await Mason.connect({ name: daemon, bin })
+  // A physical iPad or iPhone is attached by its hardware UDID (00008132-…),
+  // not the CoreDevice identifier `devicectl list devices` prints.
+  const handle = await connection.attach({ device, appId })
 
   const artifactDir =
     options.artifactDir ??

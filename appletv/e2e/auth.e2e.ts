@@ -10,23 +10,23 @@ async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
     TV_ARTIFACTS: artifacts,
-    MAESTRO_D_CLIENT_ROOT: clientRoot,
+    MASON_CLI_ROOT: clientRoot,
     TV_METRO_URL: metro
   } = process.env
   assert(
     device != null && artifacts != null && clientRoot != null && metro != null,
     'Set simulator, artifacts, client root and Metro URL'
   )
-  const { MaestroD } = createRequire(path.join(clientRoot, 'package.json'))(
+  const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )
   const h = await tvFixture({ webRoot: path.resolve('dist') })
-  const daemon = await MaestroD.connect({
-    name: process.env.MAESTRO_D ?? 'appleTvNative'
+  const daemon = await Mason.connect({
+    name: process.env.MASON_DAEMON ?? 'appleTvNative'
   })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
-  const browserDaemon = await MaestroD.connect({
-    name: process.env.MAESTRO_D_WEB ?? 'appleTvExperience'
+  const browserDaemon = await Mason.connect({
+    name: process.env.MASON_DAEMON_WEB ?? 'appleTvExperience'
   })
   const browser = await browserDaemon.attach({
     artifacts: 'none',

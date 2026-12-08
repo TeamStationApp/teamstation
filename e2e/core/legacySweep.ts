@@ -176,68 +176,79 @@ const LONG: Record<string, number> = {
 const DAEMON = daemonNames()
 const DAEMONS = [DAEMON.web, DAEMON.ios, DAEMON.android]
 
-function maestroBin(): string {
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroBin?: string }
-    if (raw.maestroBin != null) return raw.maestroBin
-  } catch {
-    // No local settings: the shared install below.
-  }
-  return join(homedir(), '.maestro-d/bin/maestro-d')
+/** What `daemonPid` and `restartDaemon` spawn and signal with; tests pass fakes. */
+export interface DaemonDeps {
+  spawnSync: typeof spawnSync
+  kill: (pid: number, signal?: NodeJS.Signals | number) => boolean
 }
 
-function daemonPid(bin: string, name: string): number | undefined {
-  const status = spawnSync(bin, ['status', '--daemon', name], {
+const realDeps: DaemonDeps = {
+  spawnSync,
+  kill: (pid, signal) => process.kill(pid, signal)
+}
+
+/**
+ * The `mason` binary: MASON_CLI_BIN, which the devops runner sets. Never a
+ * home-directory install or `mason` from PATH (on a Mason node that is the
+ * node's own binary).
+ */
+export function masonBin(): string {
+  const bin = process.env.MASON_CLI_BIN
+  if (bin == null || bin === '') {
+    throw new Error(
+      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+    )
+  }
+  return bin
+}
+
+/** The pid `mason daemon status` reports for `name`; none when it is not running. */
+export function daemonPid(
+  bin: string,
+  name: string,
+  deps: DaemonDeps = realDeps
+): number | undefined {
+  const status = deps.spawnSync(bin, ['daemon', 'status', '--daemon', name], {
     encoding: 'utf8',
     timeout: 20_000
   })
   if (status.status !== 0) return undefined
-  const match = /pid (\d+)/.exec(status.stdout)
+  const match = /pid (\d+)/.exec(String(status.stdout))
   return match == null ? undefined : Number(match[1])
 }
 
-/** A daemon built apart from its drivers finds them under `maestroHome`. */
-function daemonEnv(): NodeJS.ProcessEnv {
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroHome?: string }
-    if (raw.maestroHome != null) {
-      return { ...process.env, MAESTRO_RUNNER_HOME: raw.maestroHome }
-    }
-  } catch {
-    // No local settings: the daemon finds its drivers beside its binary.
-  }
-  return process.env
+/** The environment a daemon starts in: this one, with its MASON_DAEMON_HOME. */
+export function daemonEnv(): NodeJS.ProcessEnv {
+  return { ...process.env }
 }
 
 /** Stops `name` however it is stuck, then starts it fresh. */
-export function restartDaemon(bin: string, name: string): void {
-  const pid = daemonPid(bin, name)
+export function restartDaemon(
+  bin: string,
+  name: string,
+  deps: DaemonDeps = realDeps
+): void {
+  const pid = daemonPid(bin, name, deps)
   if (pid != null) {
-    spawnSync(bin, ['stop', '--daemon', name], { timeout: 30_000 })
+    deps.spawnSync(bin, ['daemon', 'stop', '--daemon', name], {
+      timeout: 30_000
+    })
     try {
-      process.kill(pid, 0)
-      process.kill(pid, 'SIGKILL')
+      deps.kill(pid, 0)
+      deps.kill(pid, 'SIGKILL')
     } catch {
-      // `stop` ended it already.
+      // `daemon stop` ended it already.
     }
   }
-  const started = spawnSync(
+  const started = deps.spawnSync(
     bin,
-    ['start', '--daemon', name, '--idle-timeout', '0'],
+    ['daemon', 'start', '--daemon', name, '--idle-timeout', '0'],
     { encoding: 'utf8', timeout: 60_000, env: daemonEnv() }
   )
   if (started.status !== 0) {
-    throw new Error(`maestro-d start ${name} failed: ${started.stderr}`)
+    throw new Error(
+      `mason daemon start ${name} failed: ${String(started.stderr)}`
+    )
   }
 }
 
@@ -301,7 +312,7 @@ async function main(): Promise<void> {
         )
   const files = continuingAfter(listed, file => tableRecipe(cwd, file))
   const defaultTimeout = Number(process.env.LEGACY_TIMEOUT_MS ?? 20 * 60 * 1000)
-  const bin = maestroBin()
+  const bin = masonBin()
   let stack: LegacyStack
   let fixture: StreamingFixture | undefined
   if (stackId == null) {

@@ -5,8 +5,8 @@
 // not there.
 //
 // Environment, read by both scripts:
-//   MAESTRO_D=<this agent's daemon> MAESTRO_D_CLIENT_ROOT=<maestro-d npm package>
-//   [MAESTRO_D_BIN=<binary>] [TS_STREAM_TEAM_ID=<WebDriverAgent team, real iPhone>]
+//   MASON_DAEMON=<this agent's daemon> MASON_CLI_ROOT=<@edge.app/mason-cli package>
+//   [MASON_CLI_BIN=<binary>] [TS_STREAM_TEAM_ID=<WebDriverAgent team, real iPhone>]
 //   TS_STREAM_API=http://<address>:<port>/api/v1
 //   TS_STREAM_SERVER_LOG=<the local server's log, which carries sign-in links>
 //   TS_STREAM_EMAIL=<a seeded user who may film> TS_STREAM_GAME=<a game>
@@ -369,15 +369,15 @@ export class Phone {
     platform: 'ios' | 'android'
   ): Promise<Phone> {
     const requireClient = createRequire(
-      path.join(required('MAESTRO_D_CLIENT_ROOT'), 'package.json')
+      path.join(required('MASON_CLI_ROOT'), 'package.json')
     )
-    const { MaestroD } = requireClient('./dist/cjs/index.js') as {
-      MaestroD: {
+    const { Mason } = requireClient('./dist/cjs/index.js') as {
+      Mason: {
         connect: (options: { name: string; spawn: boolean }) => Promise<Daemon>
       }
     }
-    const daemon = await MaestroD.connect({
-      name: required('MAESTRO_D'),
+    const daemon = await Mason.connect({
+      name: required('MASON_DAEMON'),
       spawn: true
     })
     const teamId = optional('TS_STREAM_TEAM_ID')

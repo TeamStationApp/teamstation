@@ -78,19 +78,13 @@ export async function chatFixtureEnv(
     root,
     `${fixture.runner}-${fixture.scenario}-${surface}-${Date.now()}`
   )
-  // The browser helpers it runs find maestro-d where the e2e settings say.
+  // The browser helpers it runs find the Mason client where the e2e settings
+  // say; the binary is MASON_CLI_BIN, which the child inherits.
   const settings = loadSettings()
-  const maestro: Record<string, string> = {
-    ...(settings.maestroClientRoot == null
+  const maestro: Record<string, string> =
+    settings.maestroClientRoot == null
       ? {}
-      : {
-          MAESTRO_D_CLIENT_ROOT: settings.maestroClientRoot,
-          TS_MAESTRO_D_CLIENT: settings.maestroClientRoot
-        }),
-    ...(settings.maestroBin == null
-      ? {}
-      : { MAESTRO_D_BIN: settings.maestroBin })
-  }
+      : { MASON_CLI_ROOT: settings.maestroClientRoot }
   const { code, stdout } = await new Promise<{
     code: number | null
     stdout: string

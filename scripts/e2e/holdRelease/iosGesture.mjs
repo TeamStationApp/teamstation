@@ -9,9 +9,13 @@ import { hostname } from 'node:os'
 const { device, duration, hold, tap } = JSON.parse(readFileSync(0, 'utf8'))
 assert.equal(device, process.env.TS_HOLD_IOS_DEVICE, 'select the leased iPhone')
 assert.ok(duration === 5000 || duration === 30000, 'unexpected hold duration')
-const hub = process.env.MAESTRO_D_BIN ?? 'maestro-d'
+const hub = process.env.MASON_CLI_BIN
+assert.ok(
+  hub != null && hub !== '',
+  'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+)
 const inventory = JSON.parse(
-  execFileSync(hub, ['device', 'list', '--json'], { encoding: 'utf8' })
+  execFileSync(hub, ['devices', 'list', '--json'], { encoding: 'utf8' })
 )
 const host = name => name.toLowerCase().split('.')[0]
 const local = inventory.devices.filter(
@@ -31,7 +35,7 @@ assert.equal(
   1,
   'ambiguous local device port'
 )
-execFileSync(hub, ['get', 'hierarchy', '--device', device], {
+execFileSync(hub, ['device', device, 'get', 'hierarchy'], {
   stdio: 'ignore',
   timeout: 15000
 })

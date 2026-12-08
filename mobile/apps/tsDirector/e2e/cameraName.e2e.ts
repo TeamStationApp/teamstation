@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
 
 import { flatten, maestroBin, maestroClient } from '../../../test/maestroD'
 
@@ -15,7 +13,7 @@ import { flatten, maestroBin, maestroClient } from '../../../test/maestroD'
  *
  * Then:
  *
- *   MAESTRO_D=camera-name-director \
+ *   MASON_DAEMON=camera-name-director \
  *   DIRECTOR_DEVICE_UDID=<udid> \
  *   SEAT_HOST=<seat host> \
  *   SEAT_SIGN_IN_CODE=<command that prints the newest code for the email given as its last argument> \
@@ -202,30 +200,21 @@ async function signIn(m: Device, email: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  const daemon = required('MAESTRO_D')
+  const daemon = required('MASON_DAEMON')
   const device = required('DIRECTOR_DEVICE_UDID')
   const host = required('SEAT_HOST')
   const email = required('TS_E2E_EMAIL')
   const token = required('TS_E2E_TOKEN')
   const gameId = required('TS_E2E_GAME')
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
 
-  const { MaestroD } = maestroClient()
-  const connection = await MaestroD.connect({ name: daemon, spawn: false, bin })
-  // The team that signs Director, from its gitignored clientConfig.json.
-  const teamId =
-    process.env.MAESTRO_D_TEAM_ID ??
-    (
-      JSON.parse(
-        readFileSync(path.join(__dirname, '..', 'clientConfig.json'), 'utf8')
-      ) as { appleTeamId?: string }
-    ).appleTeamId
+  const { Mason } = maestroClient()
+  const connection = await Mason.connect({ name: daemon, spawn: false, bin })
   const attached = await connection.attach({
     device,
     platform: 'ios',
-    appId: APP_ID,
-    teamId
+    appId: APP_ID
   })
   const m = attached as unknown as Device
   try {

@@ -25,7 +25,7 @@ import {
  *
  * Then:
  *
- *   MAESTRO_D=<this agent's daemon> \
+ *   MASON_DAEMON=<this agent's daemon> \
  *   DIRECTOR_DEVICE_UDID=<udid> \
  *   SEAT_HOST=<host:port of the server> \
  *   SEAT_SIGN_IN_CODE=<command printing the newest sign-in code for the email given as its last argument> \
@@ -458,7 +458,7 @@ async function streamOnAFullGame(
 }
 
 async function main(): Promise<void> {
-  const daemon = required('MAESTRO_D')
+  const daemon = required('MASON_DAEMON')
   const device = required('DIRECTOR_DEVICE_UDID')
   env.host = required('SEAT_HOST')
   env.game = required('TS_E2E_GAME')
@@ -475,9 +475,9 @@ async function main(): Promise<void> {
   assert.equal(streams().length, 0, 'the game starts with no cameras')
 
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
-  const { MaestroD } = maestroClient()
-  const connection = await MaestroD.connect({ name: daemon, bin })
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+  const { Mason } = maestroClient()
+  const connection = await Mason.connect({ name: daemon, bin })
   const m = (await connection.attach({
     device,
     platform: 'ios',

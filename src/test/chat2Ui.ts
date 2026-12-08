@@ -218,8 +218,8 @@ export class Chat2UI {
     outsideCheckout(this.root, this.artifactRoot)
     this.binding = sourceBinding(this.root, fixture, surface)
     this.daemonName = need(
-      process.env.MAESTRO_D,
-      'Each run requires its own explicit MAESTRO_D name'
+      process.env.MASON_DAEMON,
+      'Each run requires its own explicit MASON_DAEMON name'
     )
     assert(
       this.daemonName.startsWith(fixture.ownershipId + '-') &&
@@ -241,8 +241,11 @@ export class Chat2UI {
   }
 
   async start(): Promise<void> {
-    const bin = process.env.MAESTRO_D_BIN ?? 'maestro-d'
-    const inventory = execFileSync(bin, ['ps'], {
+    const bin = need(
+      process.env.MASON_CLI_BIN,
+      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+    )
+    const inventory = execFileSync(bin, ['daemon', 'ps'], {
       encoding: 'utf8',
       timeout: 8000
     })
@@ -250,15 +253,17 @@ export class Chat2UI {
       mode: 0o600
     })
     const clientRoot = need(
-      process.env.MAESTRO_D_CLIENT_ROOT,
-      'MAESTRO_D_CLIENT_ROOT must identify the installed/built client'
+      process.env.MASON_CLI_ROOT,
+      'MASON_CLI_ROOT is not set: run under the devops runner (npm run e2e -- run | exec)'
     )
-    const { MaestroD } = createRequire(
-      join(resolve(clientRoot), 'package.json')
-    )('maestro-d') as { MaestroD: { connect: (args: Args) => Promise<Daemon> } }
+    const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
+      '@edge.app/mason-cli'
+    ) as {
+      Mason: { connect: (args: Args) => Promise<Daemon> }
+    }
     this.connectCleanup = async () =>
-      await MaestroD.connect({ name: this.daemonName, bin, spawn: false })
-    this.daemon = await MaestroD.connect({
+      await Mason.connect({ name: this.daemonName, bin, spawn: false })
+    this.daemon = await Mason.connect({
       name: this.daemonName,
       bin,
       idleTimeout: 0,
@@ -4707,8 +4712,11 @@ export class Chat2UI {
         )
       }
       const daemonStatus = spawnSync(
-        process.env.MAESTRO_D_BIN ?? 'maestro-d',
-        ['status', '--daemon', this.daemonName, '--json'],
+        need(
+          process.env.MASON_CLI_BIN,
+          'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+        ),
+        ['daemon', 'status', '--daemon', this.daemonName, '--json'],
         { encoding: 'utf8', timeout: 5000 }
       )
       this.cleanup.daemonAbsence = {

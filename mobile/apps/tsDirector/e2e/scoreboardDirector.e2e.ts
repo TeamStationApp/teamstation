@@ -29,7 +29,7 @@ import { attach, flatten } from '../../../test/maestroD'
  * and every step stops at once when the preview says "No output source":
  * with nothing on the preview, overlays are not drawn and D3–D6 prove nothing.
  *
- *   MAESTRO_D             the daemon's name, e.g. director-nativeScoreboard
+ *   MASON_DAEMON             the daemon's name, e.g. director-nativeScoreboard
  *   DIRECTOR_DEVICE_UDID  the iPad
  *   SEAT_HOST             the seat's host, e.g. devhost1.example-ts.test
  *   TS_E2E_GAMES          the seeder's ids, comma-separated, in its order:
@@ -139,7 +139,7 @@ function env(): Env {
   const games = required('TS_E2E_GAMES').split(',')
   assert(games.length === 9, 'TS_E2E_GAMES holds the seeder’s nine ids')
   return {
-    daemon: required('MAESTRO_D'),
+    daemon: required('MASON_DAEMON'),
     device: required('DIRECTOR_DEVICE_UDID'),
     host: required('SEAT_HOST'),
     games,

@@ -6,8 +6,6 @@
   "seatManifest": "~/e2e-runs/tester-manifest.json",
   "gogEnvFile": "~/.keys/gog-keyring.env",
   "maestroClientRoot": "~/git/maestro-d/npm/maestro-d",
-  "maestroBin": "~/.maestro-d/bin/maestro-d",
-  "maestroHome": "~/.maestro-d",
   "secretsFile": "~/.keys/e2e-secrets.json",
   "judgeBudgetUsd": 1,
   "sweepRef": "origin/master",

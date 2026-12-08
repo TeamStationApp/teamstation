@@ -204,6 +204,9 @@ describe('maestro-d through a hub', function () {
 
   it('connects to the hub with its address and token, spawning nothing', async function () {
     const dir = mkdtempSync(join(tmpdir(), 'hub-client-'))
+    // MASON_CLI_ROOT wins over the settings' client: this test's is the settings'.
+    const root = process.env.MASON_CLI_ROOT
+    delete process.env.MASON_CLI_ROOT
     try {
       const token = join(dir, 'token')
       writeFileSync(token, 'secret-token\n')
@@ -216,14 +219,14 @@ describe('maestro-d through a hub', function () {
       writeFileSync(
         join(client, 'package.json'),
         JSON.stringify({
-          name: 'maestro-d',
+          name: '@edge.app/mason-cli',
           main: 'dist/cjs/index.js',
           exports: './dist/cjs/index.js'
         })
       )
       writeFileSync(
         join(cjs, 'index.js'),
-        'module.exports = { MaestroD: { connect: async o => globalThis.__hubConnect(o) } }'
+        'module.exports = { Mason: { connect: async o => globalThis.__hubConnect(o) } }'
       )
       ;(globalThis as Record<string, unknown>).__hubConnect = async (
         options: unknown
@@ -234,7 +237,6 @@ describe('maestro-d through a hub', function () {
       const daemon = await connectDaemon(
         {
           maestroClientRoot: client,
-          maestroBin: join(dir, 'no-binary'),
           maestroHub: { address: '192.0.2.1:7433', tokenFile: token }
         },
         'test'
@@ -246,6 +248,7 @@ describe('maestro-d through a hub', function () {
       ])
       expect(daemon.attach).a('function')
     } finally {
+      if (root != null) process.env.MASON_CLI_ROOT = root
       Reflect.deleteProperty(globalThis, '__hubConnect')
       rmSync(dir, { recursive: true, force: true })
     }
