@@ -4,6 +4,7 @@ import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { migrations } from '../../migrate/migrations'
 import {
   createMigratedDatabase,
@@ -13,7 +14,11 @@ import {
 } from '../../migrate/testDatabase'
 import type { Database } from '../db/database'
 import { groupGameRules } from './chain'
-import { loadGameRules, resolvedRulesForGame } from './loadGameRules'
+import {
+  gameRulesState,
+  loadGameRules,
+  resolvedRulesForGame
+} from './loadGameRules'
 import { lockGameRules } from './lock'
 
 describe('a game’s Game Rules, through each team’s division chain', function () {
@@ -326,27 +331,75 @@ describe('a game’s Game Rules, through each team’s division chain', function
     expect(rules.presetId).equals('ipride.A')
   })
 
-  it('keeps a locked game’s rules after its league changes, and resolves one whose lock does not clean', async function () {
+  it('keeps a locked game’s rules after its league changes, and never resolves a lock that no longer checks', async function () {
     await game('gam_locked', 'tem_home', 'tem_away', 'div_a')
     const locked = await lockGameRules(live(), 'gam_locked', null)
     expect(locked.homeRunLimit).deep.equals({ home: 5, away: 3 })
+    expect(locked.rules.fielders).equals(10)
     await run("update leagues set game_rules = $1 where id = 'lea_one'", [
       JSON.stringify({ preset: 'baseball' })
     ])
     await run("update divisions set game_rules = null where id = 'div_a'")
     expect(await loadGameRules(live(), 'gam_locked')).deep.equals(locked)
+    expect(await gameRulesState(live(), 'gam_locked')).deep.equals({
+      locked: true,
+      rules: locked
+    })
     const resolved = await resolvedRulesForGame(live(), 'gam_locked')
     expect(resolved.presetId).equals('baseball')
     expect(resolved.homeRunLimit).deep.equals({ home: null, away: 3 })
 
+    // A lock written before a switch was added keeps all it holds, and
+    // takes Baseball's for that switch; locking again writes nothing.
+    const { fielders: _fielders, ...older } = locked.rules
+    const olderLock = JSON.stringify({ ...locked, rules: older })
     await run("update games set locked_rules = $1 where id = 'gam_locked'", [
-      JSON.stringify({ presetId: 'nonsense' })
+      olderLock
     ])
-    expect(await loadGameRules(live(), 'gam_locked')).deep.equals(resolved)
+    const kept = {
+      ...locked,
+      rules: { ...locked.rules, fielders: BASEBALL_GAME_RULES.rules.fielders }
+    }
+    expect(await loadGameRules(live(), 'gam_locked')).deep.equals(kept)
+    expect(
+      await lockGameRules(live(), 'gam_locked', BASEBALL_GAME_RULES)
+    ).deep.equals(kept)
+    const stored = await live()
+      .selectFrom('games')
+      .select('locked_rules')
+      .where('id', '=', 'gam_locked')
+      .executeTakeFirstOrThrow()
+    expect(stored.locked_rules).deep.equals(JSON.parse(olderLock))
+
+    // One that does not read at all is Baseball, and still locked.
+    await run("update games set locked_rules = $1 where id = 'gam_locked'", [
+      JSON.stringify('nonsense')
+    ])
+    expect(await gameRulesState(live(), 'gam_locked')).deep.equals({
+      locked: true,
+      rules: BASEBALL_GAME_RULES
+    })
+  })
+
+  it('locks a game once: a second lock answers the first', async function () {
+    await game('gam_twice', 'tem_home', 'tem_away', 'div_a')
+    expect((await gameRulesState(live(), 'gam_twice')).locked).equals(false)
+    const first = await lockGameRules(live(), 'gam_twice', BASEBALL_GAME_RULES)
+    expect(first).deep.equals(BASEBALL_GAME_RULES)
+    // A caller that read the row before the first lock does not overwrite it.
+    expect(
+      await lockGameRules(live(), 'gam_twice', null, {
+        locked_rules: null,
+        locked_at: null
+      })
+    ).deep.equals(BASEBALL_GAME_RULES)
+    expect(await loadGameRules(live(), 'gam_twice')).deep.equals(
+      BASEBALL_GAME_RULES
+    )
   })
 
   it('answers not found for a game that does not exist', async function () {
-    for (const read of [loadGameRules, resolvedRulesForGame]) {
+    for (const read of [loadGameRules, resolvedRulesForGame, gameRulesState]) {
       const error = await read(live(), 'gam_missing').then(
         () => null,
         (caught: unknown) => caught

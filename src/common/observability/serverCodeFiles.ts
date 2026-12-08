@@ -192,6 +192,8 @@ export const SERVER_CODE_FILES = new Set([
   'server/gameRules/gate.js',
   'server/gameRules/loadGameRules.js',
   'server/gameRules/lock.js',
+  'server/gameRules/lockedRules.js',
+  'server/gameRules/unlockedGames.js',
   'server/games/fenceDistance.js',
   'server/games/gameLive.js',
   'server/games/gamePlans.js',

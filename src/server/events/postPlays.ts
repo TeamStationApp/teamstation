@@ -4,7 +4,6 @@ import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { withPreviousTagIdentities } from '../../common/eventTags'
-import { asGameRulesForGame } from '../../common/gameRules/forGame'
 import type {
   PlayEdit,
   PlayEditsData,
@@ -55,6 +54,7 @@ import {
   rulesChanged,
   storesScoring
 } from '../gameRules/lock'
+import { lockedRulesOf } from '../gameRules/lockedRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { scoringActivitySql } from '../games/scoringActivity'
 import { radarSettings } from '../nodeSettings'
@@ -334,6 +334,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         'scoring_mutation',
         'scoring_authorship',
         'locked_rules',
+        'locked_at',
         // The rest of what a list shows of the game (`listFieldsChanged`).
         'linescore',
         'start_at',
@@ -688,7 +689,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // nothing scored, the first pitch taken back, releases them, so the game
     // may swap sides and locks afresh at its next first pitch. So this post's
     // own replay below folds with the rules the game holds after it.
-    const locked = asGameRulesForGame(game.locked_rules)
+    const locked = lockedRulesOf(gameId, game)
     if (
       locked != null &&
       body.rules != null &&
@@ -701,7 +702,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       })
     const scored = storesScoring(next.plays, next.currentPlay)
     if (locked == null && scored)
-      await lockGameRules(trx, gameId, body.rules ?? null)
+      await lockGameRules(trx, gameId, body.rules ?? null, game)
     else if (locked != null && !scored) await releaseGameRules(trx, gameId)
     // The game's `event_players` as this post finds them, read at most once.
     let playersRead: Promise<GamePlayerRow[]> | undefined
@@ -856,7 +857,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       gameId,
       homeTeamId: game.home_team_id,
       awayTeamId: game.away_team_id,
-      plays
+      plays,
+      // Locked above, under the row lock, whenever this write leaves plays.
+      rulesLocked: true
     }
     if (live) {
       await upsertGameEvents(trx, { ...write, remove: body.remove ?? [] })

@@ -467,7 +467,7 @@ export function creationPaths(errorResponse: unknown): Record<string, unknown> {
                 { type: 'null' }
               ],
               description:
-                'A league, division or team: its own Game Rules, a preset and overrides of single switches, for its administrators. Read leniently, and choices are dropped; null, or a value that cleans to nothing, is none set here, so it follows the levels above it.'
+                'A league, division or team: its own Game Rules, a preset and overrides of single switches, for its administrators. Taken exactly: an unknown preset, an unknown switch, a bad value or any other field (choices, which belong to a game, included) is refused with 400 naming it, and nothing the request sends is stored. Null, or neither field, is none set here, so it follows the levels above it. A change is told to the games below the group, not locked yet, that somebody could have open now.'
             }
           }
         }),

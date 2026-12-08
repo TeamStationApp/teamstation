@@ -20,10 +20,11 @@ import type {
   SeasonSummary,
   UpdateSeason
 } from '../../common/seasons'
-import { servedGameRules } from '../../common/servedGameRules'
+import { sameJson, servedGameRules } from '../../common/servedGameRules'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { seasonGameRules } from '../gameRules/chain'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { leaguePictures } from '../groups/leaguePictures'
 import { canAdminister } from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
@@ -334,7 +335,9 @@ async function datedDivisions(
  * season's (`seasons_dates_to_divisions`); those whose dates changed have
  * their pending requests superseded, since the terms named the old dates,
  * and are noted. A pair naming a division outside the season is dropped,
- * not refused (`seasonPairs`), and none left stores null. The caller holds
+ * not refused (`seasonPairs`), and none left stores null. When the rules or
+ * pairs change, the season's unlocked games around now are noted
+ * (`noteUnlockedGamesBelow`). The caller holds
  * the parent graph's lock, as a division's move does, so no division leaves
  * between the read and the write. Answers the divisions whose dates changed.
  */
@@ -357,21 +360,33 @@ export async function updateSeason(
     fields.divisionPairs == null
       ? fields.divisionPairs
       : await seasonPairs(trx, seasonId, fields.divisionPairs)
+  const rulesBefore = await trx
+    .selectFrom('seasons')
+    .select(['game_rules', 'division_pairs'])
+    .where('id', '=', seasonId)
+    .executeTakeFirst()
+  const gameRules =
+    fields.gameRules === undefined ? undefined : (fields.gameRules ?? null)
+  const divisionPairs =
+    pairs === undefined
+      ? undefined
+      : pairs == null || pairs.length === 0
+        ? null
+        : pairs
   await trx
     .updateTable('seasons')
     .set({
       ...(fields.name == null ? {} : { name: fields.name }),
-      ...(fields.gameRules === undefined
+      ...(gameRules === undefined
         ? {}
         : {
-            game_rules:
-              fields.gameRules == null ? null : JSON.stringify(fields.gameRules)
+            game_rules: gameRules == null ? null : JSON.stringify(gameRules)
           }),
-      ...(pairs === undefined
+      ...(divisionPairs === undefined
         ? {}
         : {
             division_pairs:
-              pairs == null || pairs.length === 0 ? null : JSON.stringify(pairs)
+              divisionPairs == null ? null : JSON.stringify(divisionPairs)
           }),
       starts_on: startsOn,
       ends_on: endsOn,
@@ -386,6 +401,14 @@ export async function updateSeason(
     .map(([id]) => id)
   if (changed.length > 0) await supersedeDatedRequests(trx, changed, at)
   for (const id of changed) noteScopeChange(trx, groupScopeIds('division', id))
+  // Every game of its divisions not locked yet is served other rules now.
+  if (
+    (gameRules !== undefined &&
+      !sameJson(rulesBefore?.game_rules ?? null, gameRules)) ||
+    (divisionPairs !== undefined &&
+      !sameJson(rulesBefore?.division_pairs ?? null, divisionPairs))
+  )
+    await noteUnlockedGamesBelow(trx, { kind: 'season', id: seasonId }, at)
   return changed
 }
 

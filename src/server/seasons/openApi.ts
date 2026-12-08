@@ -188,7 +188,7 @@ export function seasonPaths(errorResponse: unknown): Record<string, unknown> {
       put: {
         summary: 'Rename a season, change its dates or set its Game Rules',
         description:
-          'For its league’s administrators; an administrator of one of its divisions alone may not. Send only what changes. A date sent alone keeps the stored other one, and the end may not precede the start. `gameRules` is the season’s own preset and overrides (null clears them). `divisionPairs` replaces every pair the season keeps (null clears them); a pair naming a division outside the season is dropped, not refused, so a pair is kept and served only while both its divisions are in the season. ' +
+          'For its league’s administrators; an administrator of one of its divisions alone may not. Send only what changes. A date sent alone keeps the stored other one, and the end may not precede the start. `gameRules` is the season’s own preset and overrides (null clears them). `divisionPairs` replaces every pair the season keeps (null clears them); a pair naming a division outside the season is dropped, not refused, so a pair is kept and served only while both its divisions are in the season. Both are taken exactly: a bad preset, switch or value, a pair with a missing or bad field, or two pairs joining the same divisions, is refused with 400 naming it, and nothing is stored. A change to either is told to the season’s games, not locked yet, that somebody could have open now. ' +
           dates,
         security: [{ bearer: [] }],
         parameters: [seasonId],

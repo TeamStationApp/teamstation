@@ -1469,7 +1469,7 @@ const gameChoicesSchema = {
 const storedGameRulesSchema = {
   type: 'object',
   description:
-    'A level\u2019s own Game Rules: a `preset` to start from and `overrides` of single switches (`homeRunLimit: null` lifts an inherited limit). Read leniently: an unknown preset, an unknown switch and a bad value are dropped.',
+    'A level\u2019s own Game Rules: a `preset` to start from and `overrides` of single switches (`homeRunLimit: null` lifts an inherited limit), either left out. A write takes it exactly: an unknown preset, an unknown switch, a bad value or any other field is refused with 400 naming it, and nothing is stored.',
   properties: {
     preset: { type: 'string' },
     overrides: { type: 'object' }
@@ -6018,7 +6018,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: "Set or clear a game's own preset and overrides",
           description:
-            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Read leniently: an unknown preset, an unknown switch and a bad value are dropped. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Taken exactly: an unknown preset, an unknown switch, a bad value or any other field (choices included) is refused with 400 naming it, and nothing is stored. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6063,7 +6063,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary:
             "Answer the rule choices a game's division pair leaves to game start",
           description:
-            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start; what is not a valid answer is dropped, and an empty body clears them. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start, and an empty body clears them. Taken exactly: an answer that is not valid, or any other field, is refused with 400 naming it, and nothing is stored. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6084,6 +6084,7 @@ export function openApiDocument(version: string): OpenApiDocument {
                 }
               }
             },
+            400: errorResponse,
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,

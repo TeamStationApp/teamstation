@@ -961,11 +961,34 @@ describe('a league’s seasons', function () {
         .where('id', '=', f.leagueA)
         .execute()
       try {
+        // Rules or pairs that do not clean exactly are refused, naming
+        // what, and the season keeps what it stored.
+        for (const [body, refusal] of [
+          [
+            { gameRules: { overrides: { homeRunLimit: 3, unknown: true } } },
+            'gameRules.overrides.unknown is not a switch'
+          ],
+          [
+            { gameRules: { choices: { homeRuns: 'own' } } },
+            'gameRules.choices is not a field here'
+          ],
+          [
+            { divisionPairs: [{ ...pair(a, b), homeRuns: 'most' }] },
+            'divisionPairs[0].homeRuns is not valid'
+          ],
+          [
+            { name: 'Demo Renamed', divisionPairs: [pair(a, b), pair(b, a)] },
+            'divisionPairs[1] joins divisions an earlier pair joins'
+          ]
+        ] as const) {
+          const refused = await call('PUT', `/seasons/${season.id}`, body)
+          expect(refused.status, JSON.stringify(body)).equals(400)
+          expect(await message(refused)).equals(refusal)
+        }
+        expect(await storedPairs(season.id)).equals(null)
+        expect((await read(season.id)).name).equals('Demo Rules')
         const saved = await call('PUT', `/seasons/${season.id}`, {
-          gameRules: {
-            overrides: { homeRunLimit: 3, unknown: true },
-            choices: { homeRuns: 'own' }
-          },
+          gameRules: { overrides: { homeRunLimit: 3 } },
           divisionPairs: [pair(a, b)]
         })
         expect(saved.status).equals(200)
@@ -1042,6 +1065,74 @@ describe('a league’s seasons', function () {
       ).equals(200)
       expect(await storedPairs(season.id)).equals(null)
       expect((await read(season.id)).divisionPairs).equals(null)
+    })
+
+    it('tells the unlocked games around now of its divisions when its rules or pairs change', async function () {
+      const season = await makeSeason('Demo Told', '2036-03-01', '2036-05-31')
+      const a = await addDivision(season, 'Demo Told A')
+      const b = await addDivision(season, 'Demo Told B')
+      const [home] = await addTeams(a, 1)
+      const [away] = await addTeams(b, 1)
+      const now = f.clock.now().getTime()
+      const game = async (startAt: number, locked = false): Promise<string> => {
+        const id = makeId('game')
+        await f.h.db
+          .insertInto('games')
+          .values({
+            id,
+            home_team_id: home,
+            away_team_id: away,
+            division_id: a,
+            start_at: new Date(startAt),
+            ...(locked
+              ? {
+                  locked_rules: JSON.stringify({ presetId: 'baseball' }),
+                  locked_at: new Date(now)
+                }
+              : {})
+          })
+          .execute()
+        return id
+      }
+      const open = await game(now + 60 * 60 * 1000)
+      await game(now - 60 * 60 * 1000, true)
+      await game(now + 10 * DAY)
+      await forgetHeard()
+      const noted = async (): Promise<string[]> => {
+        const mark = makeId('game')
+        await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, ${JSON.stringify({ mark })})`.execute(
+          f.h.db
+        )
+        while (!heard.some(payload => payload.mark === mark))
+          await new Promise(resolve => setTimeout(resolve, 10))
+        const games = heard
+          .map(payload => payload.gameId)
+          .filter((id): id is string => typeof id === 'string')
+        heard.length = 0
+        return [...new Set(games)]
+      }
+
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          divisionPairs: [pair(a, b)]
+        })
+      ).equals(200)
+      expect(await noted()).deep.equals([open])
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          gameRules: { preset: 'ipride.C' }
+        })
+      ).equals(200)
+      expect(await noted()).deep.equals([open])
+      // The same rules and pairs again, or a new name, change no game.
+      expect(
+        await status('PUT', `/seasons/${season.id}`, {
+          name: 'Demo Told Again',
+          gameRules: { preset: 'ipride.C' },
+          divisionPairs: [pair(a, b)]
+        })
+      ).equals(200)
+      expect(await noted()).deep.equals([])
     })
 
     it('neither serves nor keeps a pair whose division has left the season', async function () {

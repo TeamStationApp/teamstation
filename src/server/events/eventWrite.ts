@@ -63,6 +63,12 @@ export interface ReplaceGameEventsInput extends GameTeams {
   gameId: string
   /** The whole set: a stored play whose index is not here is deleted. */
   plays: PlayWrite[]
+  /**
+   * The caller has locked the game's rules already, in this transaction and
+   * under the game row's lock (`postGamePlays`), so the write does not read
+   * the lock again.
+   */
+  rulesLocked?: boolean
 }
 
 /**
@@ -145,7 +151,8 @@ export function withoutDescriptions(events: readonly unknown[]): unknown[] {
  * index: whether it is hidden, its title, its time nudge, and the fielder,
  * catcher and scorer rows. A play posted without `credits` keeps the list
  * already stored. A write that leaves plays locks the game's rules, when
- * they are not locked yet, at what the game resolves to (`lockGameRules`).
+ * they are not locked yet, at what the game resolves to (`lockGameRules`),
+ * unless its caller has (`rulesLocked`).
  */
 export async function replaceGameEvents(
   db: Kysely<Database>,
@@ -229,7 +236,8 @@ export async function replaceGameEvents(
     }
   }
 
-  if (input.plays.length > 0) await lockGameRules(db, input.gameId, null)
+  if (input.plays.length > 0 && input.rulesLocked !== true)
+    await lockGameRules(db, input.gameId, null)
   await requestGameStats(db, input.gameId)
 }
 
@@ -239,6 +247,8 @@ export interface UpsertGameEventsInput extends GameTeams {
   plays: PlayWrite[]
   /** The indexes to delete, and the only ones that are. */
   remove: number[]
+  /** As `ReplaceGameEventsInput.rulesLocked`. */
+  rulesLocked?: boolean
 }
 
 /**
@@ -256,7 +266,8 @@ export async function upsertGameEvents(
 ): Promise<void> {
   if (input.plays.length === 0 && input.remove.length === 0) return
   await writeLivePlays(db, input)
-  if (input.plays.length > 0) await lockGameRules(db, input.gameId, null)
+  if (input.plays.length > 0 && input.rulesLocked !== true)
+    await lockGameRules(db, input.gameId, null)
   await requestGameStats(db, input.gameId)
 }
 

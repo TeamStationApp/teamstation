@@ -14,8 +14,12 @@ import { asGroupDetail } from './publicGroups'
 import {
   asGameRulesAnswer,
   asServedGameRules,
+  checkDivisionPairs,
+  checkGameChoices,
+  checkStoredGameRules,
   foldsAlike,
   foldsLikeBaseball,
+  sameJson,
   servedGameRules
 } from './servedGameRules'
 
@@ -255,5 +259,170 @@ describe('asGroupDetail', () => {
       'resolvedGameRules' in
         asGroupDetail({ ...detail, resolvedGameRules: { presetId: 'x' } })
     ).equals(false)
+  })
+})
+
+/** The message a strict cleaner refuses `raw` with. */
+const refusal = (check: (raw: unknown) => unknown, raw: unknown): string => {
+  try {
+    check(raw)
+  } catch (error) {
+    expect(error).instanceOf(TypeError)
+    return (error as TypeError).message
+  }
+  throw new Error(`${JSON.stringify(raw)} was not refused`)
+}
+
+describe('Game Rules as a write takes them', function () {
+  it('compares JSON whatever the order of its keys', function () {
+    expect(
+      sameJson({ a: 1, b: [{ c: 2, d: 3 }] }, { b: [{ d: 3, c: 2 }], a: 1 })
+    ).equals(true)
+    expect(sameJson({ a: 1 }, { a: 1, b: 2 })).equals(false)
+    expect(sameJson([1, 2], [2, 1])).equals(false)
+    expect(sameJson(null, null)).equals(true)
+  })
+
+  it('takes a level’s preset and overrides exactly as sent', function () {
+    expect(
+      checkStoredGameRules({
+        preset: 'ipride.C',
+        overrides: {
+          homeRunLimit: null,
+          fielders: 10,
+          runsPerHalfInning: {
+            exemptLastAndExtra: false,
+            runs: 5,
+            innings: 'all'
+          }
+        }
+      })
+    ).deep.equals({
+      preset: 'ipride.C',
+      overrides: {
+        homeRunLimit: null,
+        fielders: 10,
+        runsPerHalfInning: {
+          runs: 5,
+          innings: 'all',
+          exemptLastAndExtra: false
+        }
+      }
+    })
+    // Neither, or no override, stores nothing.
+    expect(checkStoredGameRules({})).deep.equals({})
+    expect(checkStoredGameRules({ overrides: {} })).deep.equals({})
+  })
+
+  it('refuses whatever a lenient read would drop, naming it', function () {
+    for (const [raw, message] of [
+      ['ipride.C', 'gameRules must be an object or null'],
+      [[], 'gameRules must be an object or null'],
+      [{ preset: 'ipride.c' }, 'gameRules.preset is not a preset'],
+      [{ preset: null }, 'gameRules.preset is not a preset'],
+      [{ overrides: [] }, 'gameRules.overrides must be an object'],
+      [
+        { overrides: { stealing: 'yes' } },
+        'gameRules.overrides.stealing is not valid'
+      ],
+      [
+        { overrides: { fielders: 12 } },
+        'gameRules.overrides.fielders is not valid'
+      ],
+      [
+        { overrides: { unknown: 1 } },
+        'gameRules.overrides.unknown is not a switch'
+      ],
+      // A shape with a key the switch does not take.
+      [
+        { overrides: { extraInningRunner: { fromInning: 8, base: 2 } } },
+        'gameRules.overrides.extraInningRunner is not valid'
+      ],
+      [
+        { choices: { homeRuns: 'lower' } },
+        'gameRules.choices is not a field here'
+      ]
+    ] as const)
+      expect(refusal(checkStoredGameRules, raw), JSON.stringify(raw)).equals(
+        message
+      )
+    expect(
+      refusal(raw => checkStoredGameRules(raw, 'rules'), { preset: 'x' })
+    ).equals('rules.preset is not a preset')
+  })
+
+  it('takes a game’s choices exactly as sent', function () {
+    expect(
+      checkGameChoices({ homeRuns: 'lower', runLimit: false })
+    ).deep.equals({ homeRuns: 'lower', runLimit: false })
+    expect(checkGameChoices({})).deep.equals({})
+    for (const [raw, message] of [
+      [{ homeRuns: 'Lower' }, 'choices.homeRuns is not valid'],
+      [{ runLimit: 'yes' }, 'choices.runLimit is not valid'],
+      [{ homeRuns: null }, 'choices.homeRuns is not valid'],
+      [{ innings: 3 }, 'choices.innings is not a field here'],
+      [null, 'Game choices must be an object'],
+      ['lower', 'Game choices must be an object']
+    ] as const)
+      expect(refusal(checkGameChoices, raw), JSON.stringify(raw)).equals(
+        message
+      )
+  })
+
+  it('takes a season’s division pairs exactly as sent', function () {
+    const pair: DivisionPair = {
+      a: 'div_a',
+      b: 'div_b',
+      homeRuns: 'choose',
+      runLimit: { runs: 5 },
+      exhibition: false
+    }
+    const other: DivisionPair = {
+      a: 'div_a',
+      b: 'div_c',
+      homeRuns: 'lower',
+      runLimit: 'off',
+      exhibition: true
+    }
+    expect(checkDivisionPairs([pair, other])).deep.equals([pair, other])
+    expect(checkDivisionPairs([])).deep.equals([])
+    for (const [raw, message] of [
+      ['none', 'divisionPairs must be an array or null'],
+      [['pair'], 'divisionPairs[0] must be an object'],
+      [[pair, { ...other, a: '' }], 'divisionPairs[1].a must be a division id'],
+      [
+        [{ ...pair, b: 'div_a' }],
+        'divisionPairs[0].b must be another division'
+      ],
+      [
+        [{ ...pair, homeRuns: 'most' }],
+        'divisionPairs[0].homeRuns is not valid'
+      ],
+      [
+        [{ ...pair, runLimit: { runs: 0 } }],
+        'divisionPairs[0].runLimit is not valid'
+      ],
+      [
+        [{ ...pair, runLimit: { runs: 5, innings: 'all' } }],
+        'divisionPairs[0].runLimit is not valid'
+      ],
+      [[{ ...pair, runLimit: 'on' }], 'divisionPairs[0].runLimit is not valid'],
+      [
+        [{ ...pair, exhibition: 'no' }],
+        'divisionPairs[0].exhibition is not valid'
+      ],
+      [
+        [{ a: 'div_a', b: 'div_b', homeRuns: 'own', runLimit: 'off' }],
+        'divisionPairs[0].exhibition is not valid'
+      ],
+      [[{ ...pair, note: 'x' }], 'divisionPairs[0].note is not a field here'],
+      [
+        [pair, { ...other, a: 'div_b', b: 'div_a' }],
+        'divisionPairs[1] joins divisions an earlier pair joins'
+      ]
+    ] as const)
+      expect(refusal(checkDivisionPairs, raw), JSON.stringify(raw)).equals(
+        message
+      )
   })
 })

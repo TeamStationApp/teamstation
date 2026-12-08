@@ -276,11 +276,28 @@ describe('a game’s rules routes', function () {
         .execute()
       expect((await rulesOf(game)).rules.pending).deep.equals(['homeRuns'])
 
+      // An answer that does not clean exactly is refused, and stores nothing.
+      for (const body of [
+        { homeRuns: 'Lower' },
+        { homeRuns: 'lower', runLimit: 'maybe' },
+        { homeRuns: 'lower', innings: 3 }
+      ]) {
+        const refused = await call(
+          'PUT',
+          `/games/${game}/rules/choices`,
+          body,
+          103
+        )
+        expect(refused.status, JSON.stringify(body)).equals(400)
+        expect((await row(game)).game_rules).deep.equals({
+          preset: 'ipride.A'
+        })
+      }
       const byScorer = await answerOf(
         await call(
           'PUT',
           `/games/${game}/rules/choices`,
-          { homeRuns: 'lower', runLimit: 'maybe' },
+          { homeRuns: 'lower' },
           103
         )
       )
@@ -348,12 +365,23 @@ describe('a game’s rules routes', function () {
       .set({ game_rules: JSON.stringify({ choices: { runLimit: true } }) })
       .where('id', '=', game)
       .execute()
+    // Rules that do not clean exactly are refused, and store nothing.
+    for (const gameRules of [
+      { preset: 'ipride.c' },
+      { preset: 'ipride.C', overrides: { fielders: 11, bunting: 'no' } },
+      { overrides: { innings: 7 } },
+      { preset: 'ipride.C', choices: { runLimit: false } },
+      'ipride.C'
+    ]) {
+      const refused = await call('PUT', `/games/${game}/rules`, { gameRules })
+      expect(refused.status, JSON.stringify(gameRules)).equals(400)
+      expect((await row(game)).game_rules).deep.equals({
+        choices: { runLimit: true }
+      })
+    }
     const set = await answerOf(
       await call('PUT', `/games/${game}/rules`, {
-        gameRules: {
-          preset: 'ipride.C',
-          overrides: { fielders: 11, bunting: 'no' }
-        }
+        gameRules: { preset: 'ipride.C', overrides: { fielders: 11 } }
       })
     )
     expect(set.rules.presetId).equals('ipride.C')
@@ -575,6 +603,53 @@ describe('a game’s rules routes', function () {
         200
       )
     ).equals(true)
+  })
+
+  it('keeps a lock that no longer checks locked: answered as read, never resolved again or overwritten', async function () {
+    await setLeague('ipride.C')
+    const game = await makeGame()
+    const locked = await lockGameRules(f.h.db, game, null)
+    // As a lock written before a switch was added reads after it.
+    const { fielders: _fielders, ...older } = locked.rules
+    await f.h.db
+      .updateTable('games')
+      .set({ locked_rules: JSON.stringify({ ...locked, rules: older }) })
+      .where('id', '=', game)
+      .execute()
+    await setLeague('ipride.A')
+    const answer = await rulesOf(game, 104)
+    expect(answer.locked).equals(true)
+    expect(answer.rules.presetId).equals('ipride.C')
+    expect(answer.rules.homeRunLimit).deep.equals({ home: 1, away: 1 })
+    expect(answer.rules.rules.fielders).equals(9)
+    const stored = await row(game)
+    expect(
+      (
+        await call('PUT', `/games/${game}/rules/choices`, {
+          homeRuns: 'lower'
+        })
+      ).status
+    ).equals(409)
+    expect(
+      (
+        await call('PUT', `/games/${game}/rules`, {
+          gameRules: { preset: 'ipride.A' }
+        })
+      ).status
+    ).equals(409)
+    // Locking again keeps it.
+    expect((await lockGameRules(f.h.db, game, null)).presetId).equals(
+      'ipride.C'
+    )
+    expect(await row(game)).deep.equals(stored)
+    // An administrator may still re-apply what it resolves to now.
+    const reapplied = await answerOf(
+      await call('POST', `/games/${game}/rules/reapply`, undefined, 106)
+    )
+    expect(reapplied.rules.presetId).equals('ipride.A')
+    expect(asGameRulesForGame((await row(game)).locked_rules)?.presetId).equals(
+      'ipride.A'
+    )
   })
 
   it('reads its guard under the game row’s lock', async function () {

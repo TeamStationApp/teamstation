@@ -159,42 +159,60 @@ describe('season cleaners', () => {
     )
   })
 
-  it('cleans the Game Rules and division pairs an edit sends, null kept', () => {
+  it('takes the Game Rules and division pairs an edit sends exactly, null kept', () => {
     expect(
       asUpdateSeason({ gameRules: null, divisionPairs: null })
     ).deep.equals({ gameRules: null, divisionPairs: null })
+    const pair = {
+      a: 'div_a',
+      b: 'div_b',
+      homeRuns: 'lower',
+      runLimit: { runs: 5 },
+      exhibition: false
+    }
     expect(
       asUpdateSeason({
-        gameRules: {
-          preset: 'ipride.C',
-          overrides: { homeRunLimit: 2, stealing: 'yes', unknown: 1 },
-          choices: { homeRuns: 'lower' }
-        },
-        divisionPairs: [
-          { a: 'div_a', b: 'div_b', homeRuns: 'lower', runLimit: { runs: 5 } },
-          { a: 'div_a', b: 'div_a' },
-          'not a pair'
-        ]
+        gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } },
+        divisionPairs: [pair]
       })
     ).deep.equals({
       gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } },
-      divisionPairs: [
+      divisionPairs: [pair]
+    })
+    // Neither a preset nor an override is none.
+    expect(asUpdateSeason({ gameRules: { overrides: {} } })).deep.equals({
+      gameRules: null
+    })
+  })
+
+  it('refuses Game Rules or division pairs that do not clean exactly', () => {
+    for (const [body, message] of [
+      [
+        { gameRules: { overrides: { homeRunLimit: 2, stealing: 'yes' } } },
+        'gameRules.overrides.stealing is not valid'
+      ],
+      [
+        { gameRules: { preset: 'cricket' } },
+        'gameRules.preset is not a preset'
+      ],
+      [
+        { gameRules: { preset: 'ipride.C', choices: { homeRuns: 'lower' } } },
+        'gameRules.choices is not a field here'
+      ],
+      [
         {
-          a: 'div_a',
-          b: 'div_b',
-          homeRuns: 'lower',
-          runLimit: { runs: 5 },
-          exhibition: false
-        }
-      ]
-    })
-    // Nothing a season stores is none.
-    expect(
-      asUpdateSeason({ gameRules: { preset: 'cricket', choices: {} } })
-    ).deep.equals({ gameRules: null })
-    expect(asUpdateSeason({ divisionPairs: 'none' })).deep.equals({
-      divisionPairs: []
-    })
+          divisionPairs: [
+            { a: 'div_a', b: 'div_b', homeRuns: 'lower', runLimit: { runs: 5 } }
+          ]
+        },
+        'divisionPairs[0].exhibition is not valid'
+      ],
+      [{ divisionPairs: 'none' }, 'divisionPairs must be an array or null']
+    ] as const)
+      expect(() => asUpdateSeason(body), JSON.stringify(body)).throws(
+        TypeError,
+        message
+      )
   })
 
   it('reads a season’s Game Rules, pairs and resolved rules when sent', () => {

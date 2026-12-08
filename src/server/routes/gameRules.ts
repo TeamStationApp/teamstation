@@ -8,14 +8,16 @@ import {
   notFound,
   unauthorized
 } from '../../common/errors'
-import { asGameRulesForGame } from '../../common/gameRules/forGame'
 import {
-  asGameChoices,
   asStoredGameRules,
   type StoredGameRules
 } from '../../common/gameRules/stored'
 import { rulesSummary } from '../../common/gameRules/summary'
-import type { GameRulesAnswer } from '../../common/servedGameRules'
+import {
+  checkGameChoices,
+  checkStoredGameRules,
+  type GameRulesAnswer
+} from '../../common/servedGameRules'
 import { adminScopes, canScore, roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
@@ -23,8 +25,12 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireVisibleGame } from '../events/requireVisibleGame'
 import { teamDivision } from '../gameRules/chain'
-import { loadGameRules, resolvedRulesForGame } from '../gameRules/loadGameRules'
+import {
+  gameRulesState,
+  resolvedRulesForGame
+} from '../gameRules/loadGameRules'
 import { writeLockedRules } from '../gameRules/lock'
+import { isLocked } from '../gameRules/lockedRules'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { mayScheduleIn, scheduleRights } from '../schedule/scheduleGames'
@@ -50,7 +56,9 @@ import { requestGameStats } from '../statsBuilder/request'
  * Each write runs in one transaction that reads the caller's rights, then
  * locks the game row before its guard, as a post of plays and a reset do, so
  * the guard sees what they committed. Each tells the game's readers: a
- * rules write changes what `GET /games/:gameId` serves.
+ * rules write changes what `GET /games/:gameId` serves. A body that does
+ * not clean exactly is refused with 400 before the game row is locked, and
+ * nothing is written.
  */
 
 /** The game row a rules write reads, locked. */
@@ -70,20 +78,24 @@ function pathParam(value: string | string[] | undefined): string {
   return value
 }
 
+/** A body cleaned strictly: a `TypeError` naming the bad field is a 400. */
+function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
+  try {
+    return fn(raw)
+  } catch (error) {
+    if (error instanceof TypeError) throw badRequest(error.message)
+    throw error
+  }
+}
+
 /** `GET /games/:gameId/rules`'s answer. */
 export async function gameRulesAnswer(
   db: Kysely<Database>,
   gameId: string
 ): Promise<GameRulesAnswer> {
-  const game = await db
-    .selectFrom('games')
-    .select('locked_rules')
-    .where('id', '=', gameId)
-    .executeTakeFirst()
-  if (game == null) throw notFound()
-  const rules = await loadGameRules(db, gameId)
+  const { locked, rules } = await gameRulesState(db, gameId)
   return {
-    locked: asGameRulesForGame(game.locked_rules) != null,
+    locked,
     rules,
     summary: rulesSummary(rules.rules),
     divisions: rules.divisions
@@ -269,7 +281,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
-      const choices = asGameChoices(req.body)
+      const choices = clean(checkGameChoices, req.body)
       await rulesWrite(db, actor, gameId, async (trx, user, game) => {
         const scopes = await roleScopes(trx, user.userId, user.isAdmin)
         if (
@@ -280,7 +292,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           throw forbidden(
             "Only a scorer of its teams or an admin of its schedule may answer a game's rule choices"
           )
-        if (game.locked_at != null) throw conflict(LOCKED)
+        if (isLocked(game)) throw conflict(LOCKED)
         const { preset, overrides } = asStoredGameRules(game.game_rules)
         await storeGameRules(trx, gameId, {
           ...(preset == null ? {} : { preset }),
@@ -303,13 +315,16 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       if (!Object.hasOwn(req.body ?? {}, 'gameRules'))
         throw badRequest('Send the game rules, or null to clear them')
-      const { preset, overrides } = asStoredGameRules(req.body.gameRules)
+      const { preset, overrides } =
+        req.body.gameRules === null
+          ? {}
+          : clean(checkStoredGameRules, req.body.gameRules)
       await rulesWrite(db, actor, gameId, async (trx, user, game) => {
         if (!(await schedulesGame(trx, user, game)))
           throw forbidden(
             "Only an admin of its teams, its division or its league may set a game's rules"
           )
-        if (game.locked_at != null) throw conflict(LOCKED)
+        if (isLocked(game)) throw conflict(LOCKED)
         const { choices } = asStoredGameRules(game.game_rules)
         await storeGameRules(trx, gameId, {
           ...(preset == null ? {} : { preset }),
@@ -342,7 +357,7 @@ export function gameRulesRoutes(db: Kysely<Database>): Router {
           throw forbidden(
             "Only an admin of its division or league may re-apply a game's rules"
           )
-        if (game.locked_rules == null)
+        if (!isLocked(game))
           throw conflict("This game's rules are not locked yet")
         await writeLockedRules(
           trx,

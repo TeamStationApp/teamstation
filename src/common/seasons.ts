@@ -13,7 +13,11 @@ import { asAccountName } from './accountSettings'
 import { asDivisionPairs, type DivisionPair } from './gameRules/pairs'
 import { asStoredGameRules, type StoredGameRules } from './gameRules/stored'
 import { asCalendarDate, isRecord } from './groupCreation'
-import { asServedGameRules } from './servedGameRules'
+import {
+  asServedGameRules,
+  checkDivisionPairs,
+  checkStoredGameRules
+} from './servedGameRules'
 
 /**
  * A season (`szn_`) belongs to a league and groups the league's divisions
@@ -181,18 +185,17 @@ export function asUpdateSeason(raw: unknown): UpdateSeason {
   checkDateOrder(fields.startsOn, fields.endsOn)
   if (raw.timezone !== undefined) fields.timezone = asTimezone(raw.timezone)
   if (raw.gameRules !== undefined) {
-    // A season's preset and overrides, leniently; choices belong to a game.
-    const { preset, overrides } = asStoredGameRules(raw.gameRules)
+    // A season's preset and overrides, strictly: a bad preset, switch or
+    // value, or a game's choices, is refused. Null, or neither, clears them.
+    const stored =
+      raw.gameRules === null ? null : checkStoredGameRules(raw.gameRules)
     fields.gameRules =
-      raw.gameRules === null || (preset == null && overrides == null)
-        ? null
-        : {
-            ...(preset == null ? {} : { preset }),
-            ...(overrides == null ? {} : { overrides })
-          }
+      stored == null || Object.keys(stored).length === 0 ? null : stored
   }
+  // Strictly too; a pair naming a division outside the season is the
+  // route's to drop (`seasonPairs`), not a bad value.
   if (raw.divisionPairs !== undefined)
     fields.divisionPairs =
-      raw.divisionPairs === null ? null : asDivisionPairs(raw.divisionPairs)
+      raw.divisionPairs === null ? null : checkDivisionPairs(raw.divisionPairs)
   return fields
 }

@@ -1,9 +1,14 @@
 import { expect } from 'chai'
+import { sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
+import { Client } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { asGroupDetail, type GroupDetail } from '../../common/publicGroups'
+import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import { SCREEN_SCOPES_CHANNEL } from '../socket/syncRevision'
 
 /**
  * Game Rules on a league, a division and a team, through
@@ -61,10 +66,38 @@ describe('Game Rules on leagues, divisions and teams', function () {
         .executeTakeFirstOrThrow()
     ).season_id!
 
+  let listener: Client | undefined
+  const heard: Array<Record<string, unknown>> = []
+  /** The games the commits since the last call noted, heard out and then forgotten. */
+  const notedGames = async (): Promise<string[]> => {
+    const mark = makeId('game')
+    await sql`select pg_notify(${SCREEN_SCOPES_CHANNEL}, ${JSON.stringify({ mark })})`.execute(
+      f.h.db
+    )
+    while (!heard.some(payload => payload.mark === mark))
+      await new Promise(resolve => setTimeout(resolve, 10))
+    const noted = heard
+      .map(payload => payload.gameId)
+      .filter((id): id is string => typeof id === 'string')
+    heard.length = 0
+    return [...new Set(noted)].sort()
+  }
+
   before(async function () {
     f = await groupFixture()
+    const { rows } = await sql<{
+      name: string
+    }>`select current_database() as name`.execute(f.h.db)
+    listener = new Client({ connectionString: testDatabaseUrlOf(rows[0].name) })
+    await listener.connect()
+    listener.on('notification', notice => {
+      if (notice.payload != null)
+        heard.push(JSON.parse(notice.payload) as Record<string, unknown>)
+    })
+    await listener.query(`listen ${SCREEN_SCOPES_CHANNEL}`)
   })
   after(async function () {
+    await listener?.end()
     await f.h.close()
   })
   beforeEach(async function () {
@@ -72,38 +105,167 @@ describe('Game Rules on leagues, divisions and teams', function () {
       await f.h.db.updateTable(table).set({ game_rules: null }).execute()
   })
 
-  it('stores a league’s, a division’s and a team’s rules, cleaned, and clears them with null', async function () {
+  it('stores a league’s, a division’s and a team’s rules exactly as sent, and clears them with null', async function () {
     for (const [kind, table, id] of [
       ['league', 'leagues', f.leagueA],
       ['division', 'divisions', f.divisionA],
       ['team', 'teams', f.teamA]
     ] as const) {
       const answer = await put(kind, id, {
-        gameRules: {
-          preset: 'ipride.C',
-          overrides: { homeRunLimit: 2, stealing: 'sometimes', unknown: 1 },
-          choices: { homeRuns: 'lower' }
-        }
+        gameRules: { preset: 'ipride.C', overrides: { homeRunLimit: 2 } }
       })
       expect(answer.status, kind).equals(200)
-      // A bad switch and the choices, which belong to a game, are dropped.
       expect(await stored(table, id), kind).deep.equals({
         preset: 'ipride.C',
         overrides: { homeRunLimit: 2 }
       })
-      // An unknown preset and a bad override clean to nothing: none set.
-      expect(
-        (
-          await put(kind, id, {
-            gameRules: { preset: 'cricket', overrides: { fielders: 12 } }
-          })
-        ).status
-      ).equals(200)
+      // A bad preset, switch or value, or a game's choices, is refused
+      // naming it, and nothing the request sent is stored.
+      for (const [gameRules, message] of [
+        [{ preset: 'cricket' }, 'gameRules.preset is not a preset'],
+        [
+          { preset: 'ipride.A', overrides: { stealing: 'sometimes' } },
+          'gameRules.overrides.stealing is not valid'
+        ],
+        [
+          { overrides: { fielders: 12 } },
+          'gameRules.overrides.fielders is not valid'
+        ],
+        [
+          { overrides: { unknown: 1 } },
+          'gameRules.overrides.unknown is not a switch'
+        ],
+        [
+          { preset: 'ipride.A', choices: { homeRuns: 'lower' } },
+          'gameRules.choices is not a field here'
+        ]
+      ] as const) {
+        const refused = await put(kind, id, {
+          name: 'Demo Renamed',
+          gameRules
+        })
+        expect(refused.status, `${kind} ${JSON.stringify(gameRules)}`).equals(
+          400
+        )
+        expect(((await refused.json()) as { message: string }).message).equals(
+          message
+        )
+        expect(await stored(table, id), kind).deep.equals({
+          preset: 'ipride.C',
+          overrides: { homeRunLimit: 2 }
+        })
+      }
+      // Neither field is none set here.
+      expect((await put(kind, id, { gameRules: {} })).status).equals(200)
       expect(await stored(table, id), kind).equals(null)
       await put(kind, id, { gameRules: { preset: 'ipride.A' } })
       expect(await stored(table, id), kind).deep.equals({ preset: 'ipride.A' })
       expect((await put(kind, id, { gameRules: null })).status).equals(200)
       expect(await stored(table, id), kind).equals(null)
+    }
+    // The refused renames stored nothing either.
+    expect((await detail('team', f.teamA)).group.name).not.equals(
+      'Demo Renamed'
+    )
+  })
+
+  it('tells the unlocked games around now below a level whose rules change', async function () {
+    const now = f.clock.now().getTime()
+    const hoursFromNow = (hours: number): Date =>
+      new Date(now + hours * 60 * 60 * 1000)
+    const game = async (
+      home: string,
+      away: string,
+      divisionId: string | null,
+      startAt: Date,
+      locked = false
+    ): Promise<string> => {
+      const id = makeId('game')
+      await f.h.db
+        .insertInto('games')
+        .values({
+          id,
+          home_team_id: home,
+          away_team_id: away,
+          division_id: divisionId,
+          start_at: startAt,
+          updated_at: new Date(now),
+          ...(locked
+            ? {
+                locked_rules: JSON.stringify(BASEBALL_GAME_RULES),
+                locked_at: new Date(now)
+              }
+            : {})
+        })
+        .execute()
+      return id
+    }
+    // The Hawks play for Demo Regular.
+    await f.h.db
+      .insertInto('division_teams')
+      .values({ division_id: f.divisionA, team_id: f.teamA, active: true })
+      .execute()
+    const games: string[] = []
+    try {
+      // Filed in no division, its home side the division's member.
+      const member = await game(f.teamA, f.teamB, null, hoursFromNow(2))
+      // Filed in the division, neither team its member.
+      const filed = await game(
+        f.teamB,
+        f.standaloneTeam,
+        f.divisionA,
+        hoursFromNow(-30)
+      )
+      // Started, so locked: its rules no longer follow the division's.
+      const locked = await game(
+        f.teamA,
+        f.teamB,
+        f.divisionA,
+        hoursFromNow(-1),
+        true
+      )
+      // Nobody has it open yet.
+      const nextWeek = await game(
+        f.teamA,
+        f.teamB,
+        f.divisionA,
+        hoursFromNow(24 * 7)
+      )
+      games.push(member, filed, locked, nextWeek)
+      await notedGames()
+
+      expect(
+        (
+          await put('division', f.divisionA, {
+            gameRules: { preset: 'ipride.C' }
+          })
+        ).status
+      ).equals(200)
+      expect(await notedGames()).deep.equals([member, filed].sort())
+      // The same rules again change nothing a game is served.
+      await put('division', f.divisionA, { gameRules: { preset: 'ipride.C' } })
+      expect(await notedGames()).deep.equals([])
+      // A refused write tells nobody.
+      await put('division', f.divisionA, { gameRules: { preset: 'cricket' } })
+      expect(await notedGames()).deep.equals([])
+
+      const league = await put('league', f.leagueA, {
+        gameRules: { overrides: { stealing: false } }
+      })
+      expect(league.status).equals(200)
+      const byLeague = await notedGames()
+      expect(byLeague).to.include.members([member, filed])
+      expect(byLeague).not.to.include.members([locked])
+      expect(byLeague).not.to.include.members([nextWeek])
+
+      await put('team', f.teamA, { gameRules: { overrides: { fielders: 10 } } })
+      expect(await notedGames()).deep.equals([member])
+    } finally {
+      await f.h.db.deleteFrom('games').where('id', 'in', games).execute()
+      await f.h.db
+        .deleteFrom('division_teams')
+        .where('team_id', '=', f.teamA)
+        .execute()
     }
   })
 
