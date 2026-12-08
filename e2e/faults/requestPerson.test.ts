@@ -82,6 +82,64 @@ describe('who a request is', function () {
     expect(asked).length(4)
   })
 
+  it('asks once for requests with the same credential that arrive together', async function () {
+    asked.length = 0
+    const failures: unknown[] = []
+    const persons = new PersonLookup({
+      target,
+      onFailure: (failure, asker) => failures.push([failure, asker])
+    })
+    const a = { authorization: 'Bearer tok_a' }
+    expect(
+      await Promise.all([
+        persons.person(a),
+        persons.person(a),
+        persons.person({ cookie: 'ts_session=tok_a' }),
+        persons.person({ authorization: 'Bearer tok_b' })
+      ])
+    ).deep.equals(['usr_a', 'usr_a', 'usr_a', 'usr_b'])
+    expect(asked).length(2)
+    const stale = { authorization: 'Bearer stale' }
+    const first = {
+      class: 'history',
+      method: 'GET',
+      path: '/api/v1/chat/conversations/cnv_1/messages',
+      conversation: 'cnv_1'
+    }
+    const second = { ...first, class: 'send', method: 'POST' }
+    expect(
+      await Promise.all([
+        persons.person(stale, first),
+        persons.person(stale, second)
+      ])
+    ).deep.equals([null, null])
+    expect(asked).length(3)
+    // A shared question is told with the request that asked it first.
+    expect(failures).deep.equals([
+      [{ status: 401, reason: 'status 401' }, first]
+    ])
+    // A refusal is not remembered: the next request asks again.
+    expect(await persons.person(stale)).equals(null)
+    expect(asked).length(4)
+  })
+
+  it('tells onFailure why each lookup named nobody', async function () {
+    const failures: unknown[] = []
+    const persons = new PersonLookup({
+      target,
+      onFailure: failure => failures.push(failure)
+    })
+    await persons.person({ authorization: 'Bearer stale' })
+    await persons.person({ authorization: 'Bearer garbled' })
+    await persons.person({ authorization: 'Bearer nameless' })
+    await persons.person({})
+    expect(failures).deep.equals([
+      { status: 401, reason: 'status 401' },
+      { status: 200, reason: 'no user id' },
+      { status: 200, reason: 'no user id' }
+    ])
+  })
+
   it('never asks for a request with no credential', async function () {
     asked.length = 0
     const persons = new PersonLookup({ target })
@@ -101,7 +159,12 @@ describe('who a request is', function () {
         resolve()
       })
     )
-    const persons = new PersonLookup({ target: `http://127.0.0.1:${port}` })
+    const failures: unknown[] = []
+    const persons = new PersonLookup({
+      target: `http://127.0.0.1:${port}`,
+      onFailure: failure => failures.push(failure)
+    })
     expect(await persons.person({ authorization: 'Bearer tok_a' })).equals(null)
+    expect(failures).deep.equals([{ status: null, reason: 'ECONNREFUSED' }])
   })
 })

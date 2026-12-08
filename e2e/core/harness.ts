@@ -349,6 +349,59 @@ export function exclusiveFaults(
   }
 }
 
+/**
+ * The stack's control, keeping the id of each request rule a run installs
+ * through it (`PUT rules`) until the run deletes it (`DELETE rules/<id>`).
+ * `clearRules` deletes the ones still kept, so a run that dies before its own
+ * clear leaves none on the stack; it never touches a rule another run
+ * installed, and counts a 404 (the rule, or the route, gone) as cleared.
+ */
+export function keptRules(control: StackControl): {
+  control: StackControl
+  clearRules: () => Promise<void>
+} {
+  const kept = new Set<string>()
+  const ruleRoute = /^rules\/([^/]+)$/
+  return {
+    control: {
+      ...control,
+      call: async (method, route, body) => {
+        const reply = await control.call(method, route, body)
+        // The route as the control sends it: no leading slash (the control
+        // strips them), and without its query.
+        const path = route.replace(/^\/+/, '').replace(/[?#].*$/, '')
+        const id: unknown = reply?.rule?.id
+        if (method === 'PUT' && path === 'rules' && typeof id === 'string')
+          kept.add(id)
+        const one = ruleRoute.exec(path)
+        if (method === 'DELETE' && one != null) kept.delete(one[1])
+        if (method === 'DELETE' && path === 'rules') kept.clear()
+        return reply
+      }
+    },
+    clearRules: async () => {
+      let failure: { error: unknown } | undefined
+      for (const id of [...kept]) {
+        const route = `rules/${id}`
+        try {
+          await control.call('DELETE', route)
+          kept.delete(id)
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.startsWith(
+              `the stack's control answered DELETE ${route} with 404`
+            )
+          )
+            kept.delete(id)
+          else failure ??= { error }
+        }
+      }
+      if (failure != null) throw failure.error
+    }
+  }
+}
+
 /** The connection errors behind a 502 the fault proxy answered with no API to reach. */
 const API_DOWN = new Set(['ECONNREFUSED', 'ECONNRESET'])
 /** How far a restart's window reaches either side: the stack's clock stamps its errors. */
@@ -700,6 +753,7 @@ async function runScenarioInRun(
   const sessions: WebSession[] = []
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
+  let clearRules: (() => Promise<void>) | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -722,10 +776,14 @@ async function runScenarioInRun(
       }
     }
     const fetchFn = deps.fetchFn ?? fetch
-    const control =
+    const rulesKept =
       handoff.stack.control == null
         ? undefined
-        : quietDuringRestarts(stackControl(handoff.stack.control, fetchFn))
+        : keptRules(
+            quietDuringRestarts(stackControl(handoff.stack.control, fetchFn))
+          )
+    clearRules = rulesKept?.clearRules
+    const control = rulesKept?.control
     // A sweep signs a stack's world accounts in over and over, a few scenarios at
     // once, for hours: production's sign-in limits would lock them. Each scenario
     // starts with every limit raised; one that tests a limit sets its own scale,
@@ -1125,9 +1183,13 @@ async function runScenarioInRun(
     for (const detach of detaches.splice(0)) {
       await detach().catch(() => undefined)
     }
-    // Cleared whatever happened, so the stack's next run finds no fault set.
+    // Cleared whatever happened, so the stack's next run finds no fault set,
+    // and none of the request rules this run installed.
     await faultSet?.setFault(null).catch((error: unknown) => {
       console.error(`could not clear the stack's fault: ${String(error)}`)
+    })
+    await clearRules?.().catch((error: unknown) => {
+      console.error(`could not clear the run's request rules: ${String(error)}`)
     })
   }
 }
