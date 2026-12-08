@@ -167,7 +167,7 @@ Chat fault relays and per-person gates build on this interface: they add their c
 
 ### The recording
 
-The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. A spec reads the events after the last one it saw:
+The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. Every answer carries `firstEvent`, the oldest number it still holds: a spec that needs every event since some `lastEvent` fails when `firstEvent` is past `lastEvent + 1`, since the ones between fell off the cap. A spec reads the events after the last one it saw:
 
 ```ts
 const { lastEvent } = await ctx.stack.control.call('GET', 'recording')
@@ -178,17 +178,18 @@ const { events } = await ctx.stack.control.call(
 )
 ```
 
-| Route                                                        | Answer                                                               |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `GET /__e2e/recording?after=<n>&person=&conversation=&type=` | `{ events, lastEvent }`: the events numbered above `after`, filtered |
-| `GET /__e2e/recording/sockets?person=`                       | `{ sockets }`: the sockets open through the proxy now                |
+| Route                                                        | Answer                                                                           |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `GET /__e2e/recording?after=<n>&person=&conversation=&type=` | `{ events, lastEvent, firstEvent }`: the events numbered above `after`, filtered |
+| `GET /__e2e/recording/sockets?person=`                       | `{ sockets }`: the sockets open through the proxy now                            |
 
-| Type            | When                                                           | Fields                                                                                                                    |
-| --------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `rule-matched`  | a rule claims a request                                        | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                    |
-| `rule-settled`  | a held request is settled, or its client closes                | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed) |
-| `history-page`  | a `history` request is answered, by the API or an `empty` rule | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)  |
-| `media-request` | an `attachment` request                                        | `method`, `path`                                                                                                          |
+| Type                   | When                                                               | Fields                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `rule-matched`         | a rule claims a request                                            | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                                   |
+| `rule-settled`         | a held request is settled, or its client closes                    | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed)                |
+| `history-page`         | a `history` request is answered, by the API or an `empty` rule     | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)                 |
+| `media-request`        | an `attachment` request                                            | `method`, `path`                                                                                                                         |
+| `person-lookup-failed` | the API named no person for a request's session (`actorId` `null`) | `status` (the API's, or `null` when it never answered), `reason` (`status <n>`, `no user id`, `timeout`, or the connection error's code) |
 
 - `query` is the request's parsed query: `before`, `after` and `limit` as numbers when the URL has them, any other parameter as its string, and `{}` for none.
 - To read a history page, the proxy keeps a copy of the API's JSON answer, up to 2 MiB, as it sends the same bytes on. A longer or non-JSON answer streams through unrecorded; a JSON one that does not parse records its `status` with no `rows`.
