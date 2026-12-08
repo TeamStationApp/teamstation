@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: A division's schedule and stats include its teams' games filed in another division of the same season.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.

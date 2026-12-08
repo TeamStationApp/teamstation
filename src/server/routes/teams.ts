@@ -93,6 +93,7 @@ import {
   playbackLine,
   statisticsQuery
 } from '../scoring/gameStatistics'
+import { gameTeamDivisions } from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import {
   battingLines,
@@ -102,7 +103,7 @@ import {
 } from '../stats'
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
 import { teamRecords } from '../stats/records'
-import { statRows } from '../stats/rows'
+import { statRows, type StatRowWithGame } from '../stats/rows'
 import { gameStatsStatus } from '../statsBuilder/status'
 import { createTeam } from '../teams/createTeam'
 import { followMerges } from '../teams/followMerges'
@@ -1226,7 +1227,8 @@ export function teamRoutes(
         db,
         gameId,
         game.division_id,
-        scopes
+        scopes,
+        rows
       )
       // Whose page a line may open: nobody's for a withdrawn line or a pool
       // player the viewer could not already see.
@@ -1350,14 +1352,18 @@ function toIso(value: Date | string | null): string | null {
  *
  * The average printed beside a name in a box score is read as what kind of
  * hitter somebody is, and one afternoon does not say. So it is counted over
- * each currently visible game of the same division up to this one. For a game
- * with no division, only visible games involving these teams contribute.
+ * each currently visible game up to this one whose line counts in the
+ * division his line in this game counts in (`statDivision`): each team's
+ * own, in a game between teams of two divisions. For a game with no
+ * division, only visible games involving these teams contribute.
  */
 async function averagesToDate(
   db: Kysely<Database>,
   gameId: string,
   divisionId: string | null,
-  scopes: VisibleScopes
+  scopes: VisibleScopes,
+  /** The game's own lines, as the box score read them. */
+  lines: readonly StatRowWithGame[]
 ): Promise<Map<string, number>> {
   const game = await db
     .selectFrom('games')
@@ -1365,22 +1371,68 @@ async function averagesToDate(
     .where('id', '=', gameId)
     .executeTakeFirst()
   if (game == null) return new Map()
+  // Up to and including this one, by when it was played. A game with no date
+  // cannot be placed in the order, so it counts only for its own box score.
+  const playedBy = game.start_at == null ? undefined : new Date(game.start_at)
+  const averages = (rows: StatRowWithGame[]): Map<string, number> => {
+    const out = new Map<string, number>()
+    for (const line of battingLines(rows)) {
+      if (line.ab > 0) out.set(line.userId, line.h / line.ab)
+    }
+    return out
+  }
 
-  const rows = await statRows(db, {
-    visibleGames: scopes,
-    divisionId: divisionId ?? undefined,
-    // A one-off belongs to no division, and the only honest answer for it is
-    // visible games these two teams have played.
-    teamIds:
-      divisionId == null ? [game.home_team_id, game.away_team_id] : undefined,
-    // Up to and including this one, by when it was played. A game with no date
-    // cannot be placed in the order, so it counts only for its own box score.
-    playedBy: game.start_at == null ? undefined : new Date(game.start_at)
+  // A one-off belongs to no division, and the only honest answer for it is
+  // visible games these two teams have played.
+  if (divisionId == null)
+    return averages(
+      await statRows(db, {
+        visibleGames: scopes,
+        teamIds: [game.home_team_id, game.away_team_id],
+        playedBy,
+        noCountedDivision: true
+      })
+    )
+
+  // The division each side counts the game in; an external opponent counts
+  // it in the game's own.
+  const sides = await gameTeamDivisions(db, {
+    ...game,
+    division_id: divisionId
   })
+  const home = sides.home ?? divisionId
+  const away = sides.away ?? divisionId
+  const reads = new Map<string, Promise<Map<string, number>>>()
+  const read = async (division: string): Promise<Map<string, number>> => {
+    const held = reads.get(division)
+    if (held != null) return await held
+    const reading = statRows(db, {
+      visibleGames: scopes,
+      divisionId: division,
+      playedBy
+    }).then(averages)
+    reads.set(division, reading)
+    return await reading
+  }
+  if (home === divisionId && away === divisionId) return await read(divisionId)
 
+  // Each batter's average is that of the one division his line in this game
+  // counts in, so a batter who changed teams between two divisions is not
+  // given the sum of both.
   const out = new Map<string, number>()
-  for (const line of battingLines(rows)) {
-    if (line.ab > 0) out.set(line.userId, line.h / line.ab)
+  await Promise.all([read(home), read(away)])
+  for (const line of lines) {
+    if (out.has(line.userId)) continue
+    const average = (
+      await read(
+        line.teamId === game.home_team_id
+          ? home
+          : line.teamId === game.away_team_id
+            ? away
+            : divisionId
+      )
+    ).get(line.userId)
+    if (average != null) out.set(line.userId, average)
   }
   return out
 }

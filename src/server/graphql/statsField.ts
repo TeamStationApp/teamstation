@@ -114,7 +114,13 @@ const Group = new GraphQLEnumType({
     PLAYER: { value: 'player' },
     TEAM: { value: 'team' },
     OPPONENT: { value: 'opponent' },
-    DIVISION: { value: 'division' },
+    DIVISION: {
+      value: 'division',
+      description:
+        'The division a line counts in. A filter naming a team and a division also ' +
+        "keeps that team's lines from games filed in the division, grouped under " +
+        'the division they count in'
+    },
     GAME: { value: 'game' },
     SIDE: { value: 'side', description: 'Home or away' },
     OUTS: {

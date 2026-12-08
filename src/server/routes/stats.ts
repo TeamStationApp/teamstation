@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type SqlBool } from 'kysely'
 
 import { divisionStandings } from '../../common/divisionStandings'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
@@ -19,6 +19,13 @@ import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import {
+  countedDivision,
+  elsewhereDivisions,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
+import {
   battingLines,
   battingRates,
   pitchingLines,
@@ -33,9 +40,11 @@ import { readerOf } from '../users/readerNames'
  * A player's stats by division and for their career, a division's standings, and
  * the plays behind any of it.
  *
- * Every figure can be opened: `/players/:userId/plays` returns the plays a
- * number was worked out from, so a total is never something a viewer has to
- * take on trust.
+ * A figure can be opened: `/players/:userId/plays` returns the plays a number
+ * was worked out from, so a total is never something a viewer has to take on
+ * trust. The plays route takes no team, so a figure read with both a team and
+ * a division (that team's lines from games filed in the division, the box
+ * score's Player link) is the one it does not reproduce.
  */
 export function statsRoutes(
   db: Kysely<Database>,
@@ -84,7 +93,8 @@ export function statsRoutes(
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
-      // visible only for the teams the reader can already see.
+      // visible only for the teams the reader can already see, or the
+      // division the game is filed in.
       const ownFigures =
         person.userIds.includes(actor.userId) ||
         (await guardsPerson(db, scopes, actor.userId, person))
@@ -94,16 +104,21 @@ export function statsRoutes(
           : all.filter(
               row =>
                 (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-                (row.divisionId != null &&
-                  scopes.divisionIds.has(row.divisionId))
+                (row.gameDivisionId != null &&
+                  scopes.divisionIds.has(row.gameDivisionId))
             )
       if (visible.length === 0 && all.length > 0 && !ownFigures) {
         throw notFound()
       }
 
+      // A line is in the division it counts in. Asked with a team as well,
+      // that team's lines from games filed in the division are in it too, as
+      // the box score asks for its game's division and the side's team.
       const chosen = visible.filter(
         row =>
-          (divisionId == null || row.divisionId === divisionId) &&
+          (divisionId == null ||
+            row.divisionId === divisionId ||
+            (teamId != null && row.gameDivisionId === divisionId)) &&
           (teamId == null || row.teamId === teamId) &&
           (year == null || yearOf(row.startAt) === year)
       )
@@ -313,11 +328,28 @@ export function statsRoutes(
       // Games their part in was withdrawn from are not on their record.
       const withdrawn = await withdrawnGames(db, person.userIds)
 
+      const playDivision = countedDivision('play_member')
+      const asked = req.query.divisionId
+      // Their plays meet only the teams the plays name.
+      const elsewhere = await elsewhereDivisions(db, {
+        divisionId: typeof asked === 'string' && asked !== '' ? asked : null,
+        teamsOf: sql`select distinct person_play.team_id from event_players person_play
+          join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_play.gumbo_id
+         where person_gumbo.user_id = any(${person.userIds}::text[])
+           and person_play.team_id is not null`
+      })
       let query = db
         .selectFrom('event_players')
         .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'event_players.gumbo_id')
         .innerJoin('events', 'events.id', 'event_players.event_id')
         .innerJoin('games', 'games.id', 'events.gameId')
+        // The division the play counts in, as its team's line does, worked
+        // out once for the read.
+        .leftJoin(statDivisionJoin(elsewhere, 'play_member'), join =>
+          join.on(
+            statDivisionOn('play_member', sql.ref('event_players.team_id'))
+          )
+        )
         .select([
           'events.id as eventId',
           'events.gameId as gameId',
@@ -327,7 +359,10 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          'games.division_id as divisionId',
+          // The division the play counts in, and the one its game is filed
+          // in, which decides who may see it.
+          playDivision.as('divisionId'),
+          'games.division_id as gameDivisionId',
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
           'event_players.role as role'
@@ -340,7 +375,9 @@ export function statsRoutes(
 
       const divisionId = req.query.divisionId
       if (typeof divisionId === 'string' && divisionId !== '') {
-        query = query.where('games.division_id', '=', divisionId)
+        query = query
+          .where(await listedInDivision(db, divisionId))
+          .where(sql<SqlBool>`${playDivision} = ${divisionId}`)
       }
       const eventType = req.query.eventType
       if (typeof eventType === 'string' && eventType !== '') {
@@ -370,7 +407,8 @@ export function statsRoutes(
           scopes.isAdmin ||
           ownPlays ||
           (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-          (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
+          (row.gameDivisionId != null &&
+            scopes.divisionIds.has(row.gameDivisionId))
       )
 
       res.json(
