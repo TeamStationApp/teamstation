@@ -135,6 +135,63 @@ describe('the fault server', function () {
     expect(await reply.json()).deep.equals({ teams: [] })
   })
 
+  it('installs, lists, releases and clears request rules behind the token', async function () {
+    const send = `${base}/api/v1/chat/conversations/cnv_1/messages`
+    const rule = {
+      class: 'send',
+      action: 'hold-then-fail',
+      status: 502,
+      times: 1
+    }
+    expect((await control('GET', 'rules', undefined, null)).status).equals(401)
+    expect((await control('PUT', 'rules', rule, null)).status).equals(401)
+    expect((await control('DELETE', 'rules', undefined, null)).status).equals(
+      401
+    )
+    expect(
+      (await control('POST', 'rules/r1/release', undefined, null)).status
+    ).equals(401)
+    expect((await control('PUT', 'rules', { class: 'send' })).status).equals(
+      400
+    )
+    const installed = (await control('PUT', 'rules', rule)).body.rule
+    expect(installed).deep.include({ ...rule, matched: 0, held: 0 })
+    const failed = fetch(send, { method: 'POST', body: '{}' })
+    let listed: Array<{ held: number }> = []
+    for (let i = 0; i < 100 && listed[0]?.held !== 1; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+      listed = (await control('GET', 'rules')).body.rules
+    }
+    expect(listed[0]).deep.include({ matched: 1, held: 1 })
+    expect(
+      (await control('POST', `rules/${installed.id}/release`)).body
+    ).deep.equals({ settled: 1 })
+    const reply = await failed
+    expect([reply.status, (await reply.json()).code]).deep.equals([
+      502,
+      'internal'
+    ])
+
+    // A deferred request is forwarded when every rule is cleared.
+    await control('PUT', 'rules', { class: 'send', action: 'defer' })
+    const deferred = fetch(send, { method: 'POST', body: '{}' })
+    for (
+      let i = 0;
+      i < 100 && (await control('GET', 'rules')).body.rules.at(-1)?.held !== 1;
+      i++
+    )
+      await new Promise(resolve => setTimeout(resolve, 10))
+    const cleared = (await control('DELETE', 'rules')).body
+    expect(cleared.settled).equals(1)
+    expect(cleared.cleared).length(2)
+    const forwarded = await deferred
+    expect([forwarded.status, await forwarded.json()]).deep.equals([
+      200,
+      { teams: [] }
+    ])
+    expect((await control('GET', 'rules')).body).deep.equals({ rules: [] })
+  })
+
   it('refuses a fault it cannot apply, and a body that is not JSON', async function () {
     expect(PROXY_FAULTS).includes('api-500').and.not.includes('app-crash')
     expect(
