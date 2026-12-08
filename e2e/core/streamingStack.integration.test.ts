@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import type { MachineRemote } from './machine'
 import { HarnessError } from './result'
 import {
   attachedLegacyStack,
@@ -14,14 +15,15 @@ import {
 } from './streamingStack'
 
 const HANDLE: StreamingHandle = {
-  version: 1,
+  version: 4,
   id: 'streamtest-1',
   origin: 'https://streamtest.example.test',
   api: 'https://streamtest.example.test/api/v1/',
-  ssh: 'stack@203.0.113.7',
+  machine: 'tm-abcdefgh23',
   serverLog: '/example/api.log',
   hlsRoot: '/example/hls/',
-  databaseUrl: 'postgres://u:p@db.example.test:5432/ts?sslmode=require'
+  // As `openStack` hands it on: the stack's Postgres through a forward here.
+  databaseUrl: 'postgres://u:p@127.0.0.1:40123/ts'
 }
 
 describe('seeding the streaming world on an attached stack', function () {
@@ -56,7 +58,7 @@ describe('seeding the streaming world on an attached stack', function () {
     )
     expect(fixture.ids.config).deep.equals({
       testSettings: true,
-      databaseUrl: `${HANDLE.databaseUrl}&uselibpqcompat=true`
+      databaseUrl: HANDLE.databaseUrl
     })
     expect(existsSync(join(scratch, 'serverConfig.json'))).equals(false)
   })
@@ -85,12 +87,37 @@ describe('an attached stack’s copies', function () {
       '-e',
       "const x = 'x'.repeat(1 << 20); process.stdout.write(x); process.stderr.write(x)"
     ]
+    // The machine is a fake: its follow exits at once, and no mason runs.
+    const ends: unknown[] = []
+    const spawned: string[] = []
+    const remoteFor = (machine: string): MachineRemote =>
+      ({
+        machine,
+        follow: () =>
+          spawn(process.execPath, ['-e', ''], {
+            stdio: ['ignore', 'pipe', 'pipe']
+          }),
+        end: (child: unknown) => ends.push(child),
+        rsyncShell: async () => 'ssh -F /dev/null',
+        rsyncSource: (path: string) =>
+          `${machine}@${machine}:${path.replace(/\/$/, '')}/`
+      }) as unknown as MachineRemote
     const stack = attachedLegacyStack(HANDLE, dir, {
       everyMs: 60000,
-      spawn: command =>
-        spawn(process.execPath, command === 'rsync' ? chatty : ['-e', ''], {
-          stdio: ['ignore', 'pipe', 'pipe']
-        })
+      remoteFor,
+      spawn: (command, args) => {
+        spawned.push(command)
+        expect(args.slice(-2, -1)).deep.equals([
+          'tm-abcdefgh23@tm-abcdefgh23:/example/hls/'
+        ])
+        return spawn(
+          process.execPath,
+          command === 'rsync' ? chatty : ['-e', ''],
+          {
+            stdio: ['ignore', 'pipe', 'pipe']
+          }
+        )
+      }
     })
     const done = await Promise.race([
       stack.ensureApi().then(() => true),
@@ -102,5 +129,7 @@ describe('an attached stack’s copies', function () {
     ])
     await stack.stop()
     expect(done).equals(true)
+    expect(ends).has.length(1)
+    expect(spawned.every(command => command === 'rsync')).equals(true)
   }).timeout(20000)
 })

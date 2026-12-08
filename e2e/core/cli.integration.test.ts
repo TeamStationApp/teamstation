@@ -1,12 +1,14 @@
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { forgetStack, STACKS } from './attach'
 import { main } from './cli'
 import { readLegacy } from './legacy'
+import type { MachineRemote } from './machine'
 import { ROOT } from './manifest'
 import { computeFreeze } from './modules'
 import { trackedFiles } from './validate'
@@ -56,5 +58,68 @@ describe('freeze and validate --strict', function () {
     expect(said.find(line => String(line).startsWith('validate:'))).matches(
       /^validate: \d+ rig\(s\) wait for their legacy category before the lint reads them$/
     )
+  })
+})
+
+// A real provider child prints the handle the command attaches and seeds.
+describe('stack up', function () {
+  this.timeout(60000)
+
+  it("seeds the baseline inside the stack's forward, and refuses a version 3 handle there", async function () {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-stack-up-'))
+    const id = `e2e-up-${process.pid}-${Date.now()}`
+    const handle = join(dir, 'handle.json')
+    writeFileSync(
+      handle,
+      JSON.stringify({
+        version: 3,
+        id,
+        name: 'e2e-09',
+        origin: 'https://e2e-09.example.test',
+        api: 'https://e2e-09.example.test/api/v1',
+        ssh: 'observer@203.0.113.9',
+        serverLog: '/example/log/api.log',
+        hlsRoot: '/example/media/videos',
+        databaseUrl: 'postgres://e2e_role:pw@127.0.0.1:5432/teamstation'
+      })
+    )
+    const provider = join(dir, 'provider.cjs')
+    writeFileSync(
+      provider,
+      `console.log('${id}: teamstation develop'); console.log('handle: ' + ${JSON.stringify(handle)})\n`
+    )
+    const settings = join(dir, 'local.json')
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        mailbox: 'mailbox@example.test',
+        stackProvider: { command: [process.execPath, provider] }
+      })
+    )
+    const calls: string[] = []
+    const remoteFor = (machine: string): MachineRemote => {
+      calls.push(machine)
+      return {} as unknown as MachineRemote
+    }
+    const before = process.env.E2E_LOCAL_SETTINGS
+    process.env.E2E_LOCAL_SETTINGS = settings
+    let failure: unknown
+    try {
+      await main(['stack', 'up', '--ref', 'develop'], { remoteFor }).catch(
+        (error: unknown) => {
+          failure = error
+        }
+      )
+      // Attached before the seed, as a stack the provider made always is.
+      expect(existsSync(join(STACKS, `${id}.json`))).equals(true)
+    } finally {
+      if (before == null) delete process.env.E2E_LOCAL_SETTINGS
+      else process.env.E2E_LOCAL_SETTINGS = before
+      forgetStack(STACKS, id)
+    }
+    expect(String(failure)).contains(
+      `stack "${id}" has a version 3 handle: take it down and bring it up again with stack up`
+    )
+    expect(calls).deep.equals([])
   })
 })

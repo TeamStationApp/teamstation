@@ -6,12 +6,17 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import type { FixtureAccount } from '../../../src/server/dev/fixtures/accounts'
-import { BlockedError } from '../../core/result'
+import type { MachineRemote } from '../../core/machine'
+import { BlockedError, HarnessError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
+import type { MemorySample } from './soakRecords'
+import type { SoakSampler } from './soakRun'
 import type { SoakSchedule } from './soakSchedule'
 import {
   APP_PROCESS,
+  DROPLET_SAMPLE_TIMEOUT_MS,
+  dropletSampler,
   gameLinks,
   REVOKE_SESSIONS,
   rtmpUrl,
@@ -28,11 +33,11 @@ import { awaitable, fakeDevice, fixture } from './surfaces/fakes.test'
 import type { SoakSurfaceDriver } from './surfaces/surface'
 
 const HANDLE: StreamingHandle = {
-  version: 1,
+  version: 4,
   id: 'streamtest-1',
   origin: 'https://streamtest.example.test/',
   api: 'https://streamtest.example.test/api/v1',
-  ssh: 'stack@203.0.113.7',
+  machine: 'tm-abcdefgh23',
   serverLog: '/example/api.log',
   hlsRoot: '/example/hls',
   databaseUrl: 'postgres://u:p@db.example.test/ts?sslmode=require',
@@ -625,5 +630,103 @@ describe('building the soak parts', function () {
       if (before == null) delete process.env.SOAK_TV_MEMORY
       else process.env.SOAK_TV_MEMORY = before
     }
+  })
+})
+
+describe("the stack's memory sampler", function () {
+  async function sampleOf(
+    sampler: SoakSampler,
+    now: number
+  ): Promise<MemorySample[]> {
+    expect(sampler.sample).a('function')
+    return (await sampler.sample?.(now)) ?? []
+  }
+
+  /** A machine whose `run` answers `answer(command)`, recording each machine made, command run and its options. */
+  function machines(answer: (command: string) => string): {
+    remoteFor: (machine: string) => MachineRemote
+    made: string[]
+    ran: string[]
+    options: unknown[]
+  } {
+    const made: string[] = []
+    const ran: string[] = []
+    const options: unknown[] = []
+    const remoteFor = (machine: string): MachineRemote => {
+      made.push(machine)
+      return {
+        machine,
+        run: async (command: string, given?: unknown) => {
+          ran.push(command)
+          options.push(given)
+          return answer(command)
+        }
+      } as unknown as MachineRemote
+    }
+    return { remoteFor, made, ran, options }
+  }
+
+  it('reads the API and ingest through mason on the machine, each as one quoted command line with its deadline', async function () {
+    const { remoteFor, made, ran, options } = machines(command =>
+      command.startsWith("'pgrep' '-of' 'lib/server/index.js'")
+        ? '101\n'
+        : command.startsWith("'pgrep' '-nf'")
+          ? '102\n'
+          : command.startsWith("'pgrep'")
+            ? '103\n'
+            : '101 2000\n102 1000\n103 500\n'
+    )
+    const sampler = dropletSampler(HANDLE, { remoteFor })
+    expect(sampler.name).equals('stack')
+    expect(sampler.informational).equals(true)
+    const rows = await sampleOf(sampler, 1234)
+    expect(rows.map(row => [row.process, row.pid, row.bytes])).deep.equals([
+      ['api', 101, 2000 * 1024],
+      ['apiWorker', 102, 1000 * 1024],
+      ['ingest', 103, 500 * 1024]
+    ])
+    expect(
+      rows.every(row => row.device === 'stack' && row.atMs === 1234)
+    ).equals(true)
+    expect(ran).deep.equals([
+      "'pgrep' '-of' 'lib/server/index.js'",
+      "'pgrep' '-nf' 'lib/server/index.js'",
+      "'pgrep' '-of' 'lib/server/ingest/main.js'",
+      "'ps' '-o' 'pid=,rss=' '-p' '101,102,103'"
+    ])
+    // Each read is bounded: a relay that stalls one ends it, and the sample fails.
+    expect(DROPLET_SAMPLE_TIMEOUT_MS).equals(30_000)
+    expect(options).deep.equals(
+      ran.map(() => ({ timeoutMs: DROPLET_SAMPLE_TIMEOUT_MS }))
+    )
+    expect(made).deep.equals(['tm-abcdefgh23'])
+  })
+
+  it('fails the sample when a read on the machine fails', async function () {
+    const { remoteFor } = machines(() => {
+      throw new HarnessError('pgrep on tm-abcdefgh23 exited 255')
+    })
+    let failure: unknown
+    await sampleOf(dropletSampler(HANDLE, { remoteFor }), 0).catch(
+      (error: unknown) => {
+        failure = error
+      }
+    )
+    expect(failure).instanceOf(HarnessError)
+    expect(String(failure)).includes('exited 255')
+  })
+
+  it('reaches the machine on its first sample alone, and once across two', async function () {
+    const { remoteFor, made } = machines(() => '')
+    const { machine, ...rest } = HANDLE
+    expect(machine).equals('tm-abcdefgh23')
+    const sampler = dropletSampler(
+      { ...rest, machine: undefined } as unknown as StreamingHandle,
+      { remoteFor }
+    )
+    expect(made).deep.equals([])
+    expect(await sampleOf(sampler, 0)).deep.equals([])
+    expect(await sampleOf(sampler, 1)).deep.equals([])
+    expect(made).deep.equals([undefined])
   })
 })

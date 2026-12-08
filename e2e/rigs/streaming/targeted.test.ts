@@ -658,7 +658,7 @@ describe('running a targeted scenario', function () {
     const r = rig()
     const samplers = memorySamplers(
       r.ctx,
-      { handle: JSON.parse('{"ssh": "o@h"}') },
+      { handle: JSON.parse('{"machine": "tm-abcdefghij"}') },
       ['ipad', 'chrome', 'tv']
     )
     expect(samplers.map(s => s.name)).deep.equals(['ipad-xctrace', 'stack'])
