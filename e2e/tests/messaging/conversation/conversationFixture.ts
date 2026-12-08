@@ -467,6 +467,9 @@ export async function conversationRun(
           ? {}
           : {
               attentionStress: await listed(viewer, stress.room),
+              // The title is a placeholder no surface shows: an empty DM may
+              // not be listed yet, so it is not read from the list. Find
+              // this room by its id, never by its title.
               attentionEmpty: {
                 id: stress.empty,
                 title: 'Empty attention',
