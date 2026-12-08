@@ -177,22 +177,63 @@ describe('the chat recording', function () {
     ).deep.equals([3])
     expect(recording.events({ after: 4 })).deep.equals({
       events: [],
-      lastEvent: 4
+      lastEvent: 4,
+      firstEvent: 1
     })
   })
 
   it('keeps the newest events up to its cap, and lastEvent stays the highest', function () {
     const recording = new ChatRecording({ cap: 3 })
+    expect([recording.firstEvent, recording.lastEvent]).deep.equals([1, 0])
     for (let i = 0; i < 5; i++)
       recording.mediaRequest({ actorId: null, method: 'GET', path: `/m${i}` })
-    const { events, lastEvent } = recording.events()
+    const { events, lastEvent, firstEvent } = recording.events()
     expect(events.map(event => event.event)).deep.equals([3, 4, 5])
-    expect(lastEvent).equals(5)
+    expect(events.map(event => (event as { path: string }).path)).deep.equals([
+      '/m2',
+      '/m3',
+      '/m4'
+    ])
+    expect([firstEvent, lastEvent]).deep.equals([3, 5])
     const full = new ChatRecording()
     for (let i = 0; i < 20_001; i++)
       full.mediaRequest({ actorId: null, method: 'GET', path: '/m' })
     expect(full.events().events.length).equals(20_000)
     expect(full.events().events[0].event).equals(2)
+    expect(full.firstEvent).equals(2)
+  })
+
+  it('answers the events above after across the wrap, and none above the newest', function () {
+    const recording = new ChatRecording({ cap: 4 })
+    for (let i = 0; i < 7; i++)
+      recording.mediaRequest({ actorId: null, method: 'GET', path: `/m${i}` })
+    const numbers = (after: number): number[] =>
+      recording.events({ after }).events.map(event => event.event)
+    expect(numbers(0)).deep.equals([4, 5, 6, 7])
+    expect(numbers(3)).deep.equals([4, 5, 6, 7])
+    expect(numbers(5)).deep.equals([6, 7])
+    expect(numbers(7)).deep.equals([])
+    expect(numbers(99)).deep.equals([])
+    expect(recording.events({ after: 99 }).firstEvent).equals(4)
+  })
+
+  it('records a lookup that named nobody, with its status and reason', function () {
+    const { recording } = recordingAt()
+    recording.personLookupFailed({ status: 429, reason: 'status 429' })
+    recording.personLookupFailed({ status: null, reason: 'timeout' })
+    expect(
+      recording
+        .events({ type: 'person-lookup-failed' })
+        .events.map(({ event, actorId, status, reason }: any) => ({
+          event,
+          actorId,
+          status,
+          reason
+        }))
+    ).deep.equals([
+      { event: 1, actorId: null, status: 429, reason: 'status 429' },
+      { event: 2, actorId: null, status: null, reason: 'timeout' }
+    ])
   })
 
   it('records a history page as id, seq and kind, with empty, operationsOnly and injected', function () {
@@ -455,11 +496,12 @@ describe('the recording routes', function () {
       'usr_b'
     )
     const all = ask(recording, 'GET', '/__e2e/recording')
-    expect([all.handled, all.status, all.body.lastEvent]).deep.equals([
-      true,
-      200,
-      3
-    ])
+    expect([
+      all.handled,
+      all.status,
+      all.body.lastEvent,
+      all.body.firstEvent
+    ]).deep.equals([true, 200, 3, 1])
     expect(all.body.events).has.length(3)
     const some = ask(
       recording,

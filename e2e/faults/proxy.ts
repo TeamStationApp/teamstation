@@ -219,7 +219,15 @@ export async function startFaultProxy(
   const persons =
     rules == null && recording == null
       ? undefined
-      : (options.persons ?? new PersonLookup({ target: options.target }))
+      : (options.persons ??
+        new PersonLookup({
+          target: options.target,
+          // A lookup that named nobody is why a person's rule missed a
+          // request: the recording keeps it for the spec to name.
+          onFailure: failure => {
+            recording?.personLookupFailed(failure)
+          }
+        }))
   const classOf = (req: IncomingMessage): ClassedRequest | null =>
     rules != null
       ? rules.classOf(req.method ?? 'GET', req.url ?? '/')

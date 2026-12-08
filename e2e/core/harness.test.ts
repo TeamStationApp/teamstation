@@ -22,6 +22,7 @@ import {
   HARNESS_VERSION,
   holdScenarioFetch,
   hubId,
+  keptRules,
   type MaestroClient,
   mapService,
   normalizedNeeds,
@@ -499,6 +500,52 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.detect?.caughtBy).equals('expect')
+  })
+
+  it("deletes the request rules a run left behind, by id, after a throw, and no other run's", async function () {
+    const calls: string[] = []
+    let next = 0
+    const fetchFn = (async (url: string, init: any) => {
+      const route = url.slice('https://stack.example.test/__e2e/'.length)
+      const method = String(init?.method ?? 'GET')
+      if (route.startsWith('rules')) calls.push(`${method} ${route}`)
+      if (method === 'PUT' && route === 'rules')
+        return new Response(JSON.stringify({ rule: { id: `r${++next}` } }), {
+          status: 200
+        })
+      if (method === 'DELETE' && route === 'rules/r3')
+        return new Response('{"error":"no rule r3"}', { status: 404 })
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const result = await runScenario(
+      specWith(async ctx => {
+        const control = ctx.stack.control!
+        for (let i = 0; i < 3; i++)
+          await control.call('PUT', 'rules', { class: 'send', action: 'fail' })
+        await control.call('DELETE', 'rules/r1')
+        throw new Error('the body died before its own clear')
+      }),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(result.status).equals('failed')
+    expect(calls).deep.equals([
+      'PUT rules',
+      'PUT rules',
+      'PUT rules',
+      'DELETE rules/r1',
+      'DELETE rules/r2',
+      'DELETE rules/r3'
+    ])
   })
 
   it('lets an exclusive spec set a fault, and refuses one that is not before any control call', async function () {
@@ -2029,6 +2076,69 @@ describe('defineHarness', function () {
       }
     })
     expect(spec.id).equals(base.id)
+  })
+})
+
+describe("a stack control that keeps a run's request rules", function () {
+  const refusal = (method: string, route: string, status: number): Error =>
+    new Error(`the stack's control answered ${method} ${route} with ${status}`)
+
+  it('deletes each rule still kept, forgets one deleted or cleared, and counts a 404 as gone', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (route === 'rules/r4') throw refusal(method, route, 404)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules/r1')
+    await control.call('GET', 'rules')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r2'])
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules')
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    await clearRules()
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r4'])
+  })
+
+  it('rethrows a failed delete after trying the rest, and tries it again next time', async function () {
+    const calls: string[] = []
+    let next = 0
+    let stuck = true
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (stuck && route === 'rules/r1') throw refusal(method, route, 500)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    let thrown: unknown
+    try {
+      await clearRules()
+    } catch (error) {
+      thrown = error
+    }
+    expect(String(thrown)).contains('DELETE rules/r1 with 500')
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    stuck = false
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1'])
   })
 })
 
