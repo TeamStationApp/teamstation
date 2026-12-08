@@ -43,6 +43,8 @@ const SIZE = { width: 1280, height: 800 }
 const STEP_MS = 30_000
 /** The game's first pitch, inside the season the scenario makes. */
 const START = '2027-03-06T18:00:00.000Z'
+/** The row's label, in capitals as the form's other labels are. */
+const LABEL = 'COUNTS IN'
 const LOCKED = 'Counts in can change only before the first pitch.'
 const REFUSED =
   'A game can move to another division only before the first pitch'
@@ -172,7 +174,7 @@ async function countsIn(run: Run): Promise<CountsIn> {
 /** Game Settings of the game, once Counts in has drawn. */
 async function openSettings(run: Run, web: WebSession): Promise<void> {
   await visit(run.ctx, web, `/games/${run.gameId}/settings`)
-  await shows(web, 'Counts in')
+  await shows(web, LABEL)
 }
 
 /** Waits until the page shows `text`. */
@@ -287,7 +289,7 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   await openSettings(run, web)
   await ctx.checkpoint('counts-in-shown', {
     expect: [
-      { text: 'Counts in' },
+      { text: LABEL },
       { text: 'S2' },
       { text: 'S1' },
       { text: 'Swap home and away' }
@@ -309,7 +311,7 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('counts-in-after.png'))
   await choose(web, 'S1')
   await ctx.checkpoint('counts-in-moved', {
-    expect: [{ text: 'Counts in' }, { text: 'S1' }],
+    expect: [{ text: LABEL }, { text: 'S1' }],
     readBack: async () => {
       expect((await countsIn(run)).divisionId).equals(ids.S1)
       expect((await choices(web)).S1.checked).equals(true)
@@ -319,7 +321,7 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   // 2. And back to S2.
   await choose(web, 'S2')
   await ctx.checkpoint('counts-in-moved-back', {
-    expect: [{ text: 'Counts in' }, { text: 'S2' }],
+    expect: [{ text: LABEL }, { text: 'S2' }],
     readBack: async () => {
       expect((await countsIn(run)).divisionId).equals(ids.S2)
       expect((await choices(web)).S2.checked).equals(true)
@@ -369,7 +371,7 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   })
   await openSettings(run, web)
   await ctx.checkpoint('counts-in-after-swap', {
-    expect: [{ text: 'Counts in' }, { text: 'S1' }],
+    expect: [{ text: LABEL }, { text: 'S1' }],
     readBack: async () => {
       expect(await choices(web)).deep.equals({
         S1: { checked: true, disabled: false },
@@ -390,7 +392,7 @@ async function moveBeforeFirstPitch(ctx: HarnessContext): Promise<void> {
   expect(refused.status, 'a move after the first pitch').equals(409)
   expect(refused.body.message).equals(REFUSED)
   await ctx.checkpoint('counts-in-locked', {
-    expect: [{ text: 'Counts in' }, { text: LOCKED }],
+    expect: [{ text: LABEL }, { text: LOCKED }],
     readBack: async () => {
       await eventually(async () => {
         expect(await countsIn(run)).deep.include({
