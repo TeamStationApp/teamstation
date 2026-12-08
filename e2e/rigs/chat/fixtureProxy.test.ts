@@ -273,7 +273,7 @@ describe('the conversation fixture proxy', function () {
   it('renames the recording events and passes the filters', async function () {
     const { control, calls } = fakeControl(call =>
       query(call.route).after === '0'
-        ? { events: [], lastEvent: 3 }
+        ? { events: [], lastEvent: 3, firstEvent: 1 }
         : {
             events: [
               {
@@ -298,7 +298,8 @@ describe('the conversation fixture proxy', function () {
               },
               { event: 7, type: 'media-request', method: 'GET', path: '/x' }
             ],
-            lastEvent: 9
+            lastEvent: 9,
+            firstEvent: 1
           }
     )
     const proxy = fixtureProxy(control, () => 0, 'usr_v')
@@ -383,9 +384,10 @@ describe('the conversation fixture proxy', function () {
                 path: '/api/v1/chat/attachments/a1'
               }
             ],
-            lastEvent
+            lastEvent,
+            firstEvent: 1
           }
-        : { events: [], lastEvent }
+        : { events: [], lastEvent, firstEvent: 1 }
     )
     const proxy = fixtureProxy(control, () => clock, 'usr_v')
     proxy.pageRequest({ method: 'GET', path: '/early.png' })
@@ -448,7 +450,11 @@ describe('the conversation fixture proxy', function () {
 
   it('takes the page requests after the later of two answers that share the recording’s last event', async function () {
     let clock = 100
-    const { control, calls } = fakeControl(() => ({ events: [], lastEvent: 5 }))
+    const { control, calls } = fakeControl(() => ({
+      events: [],
+      lastEvent: 5,
+      firstEvent: 1
+    }))
     const proxy = fixtureProxy(control, () => clock, 'usr_v')
     const earlier = await proxy.answer('snapshot', {
       kind: 'media',
@@ -479,6 +485,42 @@ describe('the conversation fixture proxy', function () {
     expect(
       (since.events as Array<{ path: string }>).map(event => event.path)
     ).deep.equals(['/photo.png'])
+  })
+
+  it('refuses a snapshot when the recording no longer holds the event after its cursor', async function () {
+    let firstEvent: number | undefined = 1
+    const { control } = fakeControl(() => ({
+      events: [],
+      lastEvent: 3,
+      ...(firstEvent == null ? {} : { firstEvent })
+    }))
+    const proxy = fixtureProxy(control, () => 0, 'usr_v')
+    // With no cursor, whatever the recording holds is read.
+    firstEvent = 50
+    const start = await proxy.answer('snapshot', {})
+    const failure = async (
+      detail: Record<string, unknown>
+    ): Promise<string> => {
+      try {
+        await proxy.answer('snapshot', detail)
+      } catch (error) {
+        return String(error)
+      }
+      return 'no failure'
+    }
+    firstEvent = 4
+    expect(await failure({ afterEvent: start.lastEvent })).equals('no failure')
+    firstEvent = 5
+    expect(await failure({ afterEvent: start.lastEvent })).contains(
+      'firstEvent 5 is past event 4: events 4-4 fell off its cap'
+    )
+    expect(
+      await failure({ kind: 'media', afterEvent: start.lastEvent })
+    ).contains('firstEvent 5 is past event 4')
+    firstEvent = undefined
+    expect(await failure({ afterEvent: start.lastEvent })).contains(
+      'answered no firstEvent after event 3'
+    )
   })
 
   it('refuses a snapshot after an event it never handed out', async function () {
