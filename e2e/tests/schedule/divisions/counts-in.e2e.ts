@@ -104,7 +104,8 @@ async function begin(ctx: HarnessContext): Promise<Run> {
     name: `Counts in ${world.nonce}`,
     startsOn: '2027-03-01',
     endsOn: '2027-06-30',
-    timezone: 'UTC'
+    timezone: 'UTC',
+    idempotencyKey: `counts-in-season-${world.nonce}`
   })
   expect(season.status, 'the season is made').equals(201)
   for (const division of [ids.S1, ids.S2]) {
