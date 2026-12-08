@@ -2060,8 +2060,9 @@ const gumboSchemas = {
             type: 'boolean',
             description:
               'Optional. True on a scoring runner whose run is charged to ' +
-              'the fielding team, not a pitcher: his `responsiblePitcher` ' +
-              "is null, and the run counts on that team's Team pitching line."
+              'the fielding team rather than a pitcher: his ' +
+              "`responsiblePitcher` is null, and the run is on no pitcher's " +
+              'line.'
           },
           isScoringEvent: { type: 'boolean' },
           rbi: { type: 'boolean' },
