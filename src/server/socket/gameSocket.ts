@@ -2,7 +2,7 @@ import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
 
 import { asEither, asNumber, asObject, asOptional, asString } from 'cleaners'
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 import { type RawData, type WebSocket, WebSocketServer } from 'ws'
 
 import { asLiteral } from '../../common/asLiteral'
@@ -40,6 +40,7 @@ import { PostgresFeed } from '../changeFeed/postgresFeed'
 import { mayPost, type PostingStanding } from '../chat/messages'
 import { type Database, isConnectionUnavailable } from '../db/database'
 import { requestAnswerers } from '../notifications/inbox'
+import { statDivision } from '../seasons/crossDivision'
 import { ageBandOfUser } from '../users/age'
 import { claimUpgrade, leaveUpgrade } from './bindUpgrades'
 import { BoundaryTimers } from './boundaries'
@@ -1069,12 +1070,20 @@ export function attachGameSocket(
         spreadTimers
       )
     }
+    // With the division each team counts the game in, which may be another
+    // than the one it is filed in (`statDivision`).
     const row =
       gameId == null
         ? undefined
         : await db
             .selectFrom('games')
-            .select(['home_team_id', 'away_team_id', 'division_id'])
+            .select([
+              'home_team_id',
+              'away_team_id',
+              'division_id',
+              statDivision(sql.ref('games.home_team_id')).as('homeDivisionId'),
+              statDivision(sql.ref('games.away_team_id')).as('awayDivisionId')
+            ])
             .where('id', '=', gameId)
             .executeTakeFirst()
     const game: GameScope | undefined =
@@ -1106,10 +1115,17 @@ export function attachGameSocket(
         })
         .map(({ connection }) => connection)
     )
-    // A league's group screens hear what reaches one of its divisions.
+    // Every division the change reaches: the game's own, each division its
+    // teams count it in, and the one the notice names. A league's group
+    // screens hear what reaches one of its divisions.
     const divisionsAsked = [
       ...new Set(
-        [game?.divisionId, divisionId].filter((id): id is string => id != null)
+        [
+          game?.divisionId,
+          row?.homeDivisionId,
+          row?.awayDivisionId,
+          divisionId
+        ].filter((id): id is string => id != null)
       )
     ]
     const leagueOf = new Map<string, string>()
@@ -1146,14 +1162,11 @@ export function attachGameSocket(
             return
           }
           if (screen.scope === 'group') {
-            const divisions = [game?.divisionId, divisionId].filter(
-              (id): id is string => id != null
-            )
             if (
               screen.kind === 'division'
-                ? divisions.includes(screen.groupId!)
+                ? divisionsAsked.includes(screen.groupId!)
                 : screen.kind === 'league' &&
-                  divisions.some(id => leagueOf.get(id) === screen.groupId)
+                  divisionsAsked.some(id => leagueOf.get(id) === screen.groupId)
             )
               tell(connection, screen)
             return

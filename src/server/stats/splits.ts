@@ -5,6 +5,7 @@ import { visibleGamesWhere, type VisibleScopes } from '../access'
 import { survivorsOf } from '../admin/people'
 import type { Database } from '../db/database'
 import { publicNames } from '../groups/playerNamePrivacy'
+import { listedIn, statDivision } from '../seasons/crossDivision'
 import { battingRates, DEFAULT_ERA_INNINGS, pitchingRates } from '../stats'
 import type { Reader } from '../users/readerNames'
 
@@ -262,6 +263,8 @@ export async function statSplits(
   const opponent = pitching
     ? sql.ref('plate_appearances.batting_team_id')
     : sql.ref('plate_appearances.pitching_team_id')
+  // The division the line counts in: the team's (`statDivision`).
+  const counted = statDivision(team)
   const side = sql<'home' | 'away' | null>`case
     when ${team} = games.home_team_id then 'home'
     when ${team} = games.away_team_id then 'away'
@@ -332,8 +335,8 @@ export async function statSplits(
     grouped.push(opponent)
   }
   if (groups.has('division')) {
-    q = q.select('games.division_id as divisionId')
-    grouped.push(sql`games.division_id`)
+    q = q.select(counted.as('divisionId'))
+    grouped.push(counted)
   }
   if (groups.has('game')) {
     q = q.select('plate_appearances.game_id as gameId')
@@ -393,8 +396,19 @@ export async function statSplits(
     q = q.where(sql<SqlBool>`${team} = ${filter.teamId}`)
   if (filter.opponentId != null)
     q = q.where(sql<SqlBool>`${opponent} = ${filter.opponentId}`)
-  if (filter.divisionId != null)
-    q = q.where('games.division_id', '=', filter.divisionId)
+  // The games the division can count, by indexed columns; then the lines
+  // that count in it. With a team as well, that team's lines from games
+  // filed in the division are in it too, as `statRows` keeps them.
+  if (filter.divisionId != null) {
+    const divisionId = filter.divisionId
+    q = q
+      .where(listedIn([divisionId]))
+      .where(
+        filter.teamId == null
+          ? sql<SqlBool>`${counted} = ${divisionId}`
+          : sql<SqlBool>`(${counted} = ${divisionId} or games.division_id = ${divisionId})`
+      )
+  }
   if (filter.from != null) q = q.where('games.start_at', '>=', filter.from)
   if (filter.to != null) q = q.where('games.start_at', '<', filter.to)
   if (filter.side === 'home')
