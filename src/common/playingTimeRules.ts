@@ -465,7 +465,7 @@ const LEGACY_KEYS = [
   'catcherCountsAsInfield',
   'catcherInningLimit',
   'catcherBlocksIfCatchesFourth',
-  'trackDivisionInfieldBalance',
+  'trackSeasonInfieldBalance',
   'rotateLeadoff',
   'mustPlayNextSuggestions'
 ]
@@ -493,7 +493,7 @@ const isLegacy = (given: Record<string, unknown>): boolean =>
  * players) is infield, and one who did not is outfield. A game-end deadline
  * is none; a catcher limit that was off is none, and the catcher's block on
  * pitching is 4 innings when it was on. Apply in Shortened Games, the fourth
- * inning's block and the division-tracking rules are dropped.
+ * inning's block and the season-tracking rules are dropped.
  */
 function fromLegacy(given: Record<string, unknown>): Record<string, unknown> {
   const old = cleanLegacy(given)

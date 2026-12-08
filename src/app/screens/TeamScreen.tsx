@@ -236,7 +236,7 @@ const TABS = [
  * three ways was the single most visible inconsistency in the set.
  *
  * Everything loads on first open, in one pass rather than per tab. Four small
- * requests against a division's worth of rows is quicker than the spinner a
+ * requests against a season's worth of rows is quicker than the spinner a
  * parent would otherwise meet on every tap, and it means switching tabs is
  * instant, which is what makes a tab strip feel like one screen.
  */

@@ -165,7 +165,10 @@ describe('limited public organization profiles', function () {
     ])
       expect(text).not.includes(forbidden)
     expect(JSON.stringify(detail.staff)).not.includes('alex@example.com')
-    expect(detail.parents).length(2)
+    // League first, then the division: the order 1.x answered in.
+    expect(
+      (detail.parents as Array<{ kind: string }>).map(parent => parent.kind)
+    ).deep.equals(['league', 'division'])
     expect(
       (await f.h.request('GET', '/leagues?view=public', undefined, null)).status
     ).equals(200)

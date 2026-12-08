@@ -43,6 +43,17 @@ import { assignedUmpireGames } from '../umpires/presence'
 import { loadPlayerNamePrivacy } from './playerNamePrivacy'
 import { canAdminister, canManagePeople } from './rights'
 
+/**
+ * Parents and children come league first, then divisions, then teams: the
+ * order 1.x answered in, kept by rank rather than by the kinds' names, which
+ * no longer sort that way.
+ */
+const KIND_ORDER: Record<GroupKind, number> = {
+  league: 0,
+  division: 1,
+  team: 2
+}
+
 export async function publicGroup(
   db: Kysely<Database>,
   ref: GroupRef,
@@ -651,7 +662,7 @@ export async function groupDetail(
         refs.map(async ref => await publicGroup(db, ref, space))
       )
     ).sort((a, b) => {
-      if (a.kind !== b.kind) return a.kind.localeCompare(b.kind)
+      if (a.kind !== b.kind) return KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
       const range =
         a.kind === 'division'
           ? (b.startsOn ?? '').localeCompare(a.startsOn ?? '')

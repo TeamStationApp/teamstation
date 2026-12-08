@@ -20,10 +20,11 @@ function flagsOf(raw: string | null): HomeListExpanded {
   try {
     const parsed: unknown = JSON.parse(raw)
     if (parsed == null || typeof parsed !== 'object') return collapsed()
-    const record = parsed as Partial<HomeListExpanded>
+    const record = parsed as Partial<HomeListExpanded> & { seasons?: unknown }
     return {
       teams: record.teams === true,
-      divisions: record.divisions === true,
+      // A 1.x app stored the Divisions section's flag under its old name.
+      divisions: record.divisions === true || record.seasons === true,
       leagues: record.leagues === true
     }
   } catch {

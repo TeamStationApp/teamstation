@@ -66,7 +66,7 @@ const FIRST_DEFAULTS = {
   continuousBatting: false,
   lateArrivalsToEnd: false,
   departuresSkipWithoutOut: false,
-  trackDivisionInfieldBalance: false,
+  trackSeasonInfieldBalance: false,
   rotateLeadoff: false,
   mustPlayNextSuggestions: false
 }
@@ -411,7 +411,7 @@ describe('Playing Time Rules model', function () {
         infieldBy: 4,
         enforceSittingLimits: true,
         maxSitsPerGame: 2,
-        trackDivisionInfieldBalance: true,
+        trackSeasonInfieldBalance: true,
         rotateLeadoff: true,
         mustPlayNextSuggestions: true
       })

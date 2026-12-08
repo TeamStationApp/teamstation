@@ -142,7 +142,7 @@ export class TeamTally {
   }
 
   /**
-   * How unevenly its games spread over the division: the days from the first
+   * How unevenly its games spread over the season: the days from the first
    * to the last are cut into as many equal slices as it has games, and each
    * slice holding other than one game counts the difference. Games bunched
    * at the start leave the later slices empty, so they score worse.

@@ -952,7 +952,7 @@ describe('plan warnings', function () {
 
   it('has no division tracking: a set that tracked the division warns of nothing for it', function () {
     const tracked = asPlayingTimeRules({
-      trackDivisionInfieldBalance: true,
+      trackSeasonInfieldBalance: true,
       rotateLeadoff: true,
       mustPlayNextSuggestions: true
     })

@@ -628,7 +628,7 @@ describe('Playing Time Rules', function () {
         'infieldPositions',
         'catcherInningLimit',
         'catcherBlocksIfCatchesFourth',
-        'trackDivisionInfieldBalance',
+        'trackSeasonInfieldBalance',
         'rotateLeadoff',
         'mustPlayNextSuggestions'
       ])

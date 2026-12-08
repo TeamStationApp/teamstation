@@ -880,7 +880,7 @@ describe('the division screen', function () {
     expect(calls.loads.filter(call => call.startsWith('stats'))).has.lengthOf(2)
     expect(calls.loads.filter(call => call.startsWith('games'))).has.lengthOf(1)
   })
-  it('defaults to Standings with all five sections and requests only in-division records', async function () {
+  it('defaults to Standings with all five sections and requests only in-season records', async function () {
     const calls = await mount({ defaultTab: true })
     expect(tabNames('Division sections')).deep.equals([
       'Standings',

@@ -716,7 +716,7 @@ async function main(): Promise<void> {
           last != null &&
             last.y >= end.pill.y + end.pill.height &&
             last.y + last.height <= (await screen()).height,
-          `E13: a full division scrolls on to its last game, ${LAST_ROW}`
+          `E13: a full season scrolls on to its last game, ${LAST_ROW}`
         )
       }
     }

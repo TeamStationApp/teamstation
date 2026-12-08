@@ -718,7 +718,7 @@ describe('team screen: pinned pills and the schedule', function () {
             last != null &&
               last.top >= end.pill.bottom &&
               last.bottom <= size.viewport.height,
-            `${at} E13 normal: a full division scrolls on to its last game, ${LAST_ROW}`
+            `${at} E13 normal: a full season scrolls on to its last game, ${LAST_ROW}`
           )
           await page.close()
           continue

@@ -41,6 +41,22 @@ describe('home list expanded', function () {
     expect(await readHomeListExpanded()).deep.equals(collapsed)
   })
 
+  it('reads the Divisions flag a 1.x app stored under its old name', async () => {
+    window.localStorage.setItem(
+      HOME_LIST_EXPANDED_KEY,
+      '{"teams":false,"seasons":true,"leagues":true}'
+    )
+    expect(await readHomeListExpanded()).deep.equals({
+      teams: false,
+      divisions: true,
+      leagues: true
+    })
+    await writeHomeListExpanded(await readHomeListExpanded())
+    expect(
+      JSON.parse(window.localStorage.getItem(HOME_LIST_EXPANDED_KEY) ?? '{}')
+    ).deep.equals({ teams: false, divisions: true, leagues: true })
+  })
+
   it('reads missing and unreadable storage as collapsed', async () => {
     expect(await readHomeListExpanded()).deep.equals(collapsed)
     for (const raw of ['{', 'null', '[]', 'true']) {
