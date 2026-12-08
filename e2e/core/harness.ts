@@ -46,6 +46,7 @@ import {
   type Status,
   writeResult
 } from './result'
+import { scenarioSurfaces } from './scenarioNeeds'
 import { signInOnAnySurface } from './signIn'
 import type {
   BrowserNeed,
@@ -185,6 +186,8 @@ export interface NormalizedNeeds {
   secrets: string[]
   surfaces: Partial<Record<Surface, NormalizedSurface>>
   scenarios: string[]
+  /** Scenario → the features it adds to every device role (`E2eSpec.scenarioNeeds`). */
+  scenarioNeeds: Record<string, string[]>
   manual: boolean
   exclusive: boolean
   minutes: number
@@ -197,10 +200,16 @@ export interface NormalizedNeeds {
  * `real-model`, `smtp` is `mail-capture`, `api` and `web` go (every pool
  * stack serves them), `seat` is `isolated`, and a `none` stack naming a
  * service a pool stack supplies is `isolated`. A role without `simulator`
- * may not use one, and `camera`, `push`, `gpu` and `bench-webcam` never may. A web-chromium
- * surface always has a browser.
+ * may not use one, and `camera`, `push`, `gpu`, `bench-webcam` and
+ * `network-shaping` never may. A web-chromium surface always has a browser.
+ * Given a scenario, every device role also needs that scenario's
+ * `scenarioNeeds` features (`e2e/core/scenarioNeeds.ts`); without one, the
+ * spec's own needs.
  */
-export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
+export function normalizedNeeds(
+  spec: E2eSpec | HarnessSpec,
+  scenario?: string
+): NormalizedNeeds {
   const services: string[] = []
   let pooled = false
   for (const name of spec.services) {
@@ -215,7 +224,9 @@ export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
       ? 'isolated'
       : 'none'
   const surfaces: Partial<Record<Surface, NormalizedSurface>> = {}
-  for (const [surface, needs] of Object.entries(spec.surfaces)) {
+  const raw =
+    scenario == null ? spec.surfaces : scenarioSurfaces(spec, scenario)
+  for (const [surface, needs] of Object.entries(raw)) {
     if (needs == null) continue
     const devices = needs.devices.map(need => ({
       role: need.role,
@@ -248,6 +259,12 @@ export function normalizedNeeds(spec: E2eSpec | HarnessSpec): NormalizedNeeds {
     secrets: [...spec.secrets],
     surfaces,
     scenarios: Object.keys(spec.scenarios).sort(),
+    scenarioNeeds: Object.fromEntries(
+      Object.entries(spec.scenarioNeeds ?? {}).map(([name, features]) => [
+        name,
+        [...features]
+      ])
+    ),
     manual: spec.manual,
     exclusive: spec.exclusive,
     minutes: spec.minutes,
@@ -659,7 +676,7 @@ export async function runScenario(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
-    const needs = normalizedNeeds(spec)
+    const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
     const surface = handoff.surface

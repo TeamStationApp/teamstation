@@ -389,6 +389,14 @@ export interface E2eSpec {
   sendsNoMail?: boolean
   quarantine?: Quarantine
   scenarios: Record<string, Scenario>
+  /**
+   * Scenario name → features (`FEATURES` in `e2e/core/capabilities.ts`)
+   * every device role of that scenario needs on top of its own, on every
+   * surface: `network-shaping` for a scenario that shapes the phone's link,
+   * `appearance` for one that sets the OS appearance. The manifest row and
+   * the scenario's needs carry them (`e2e/core/scenarioNeeds.ts`).
+   */
+  scenarioNeeds?: Record<string, string[]>
 }
 
 const ID = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/

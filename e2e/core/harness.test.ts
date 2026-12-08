@@ -263,6 +263,42 @@ describe('the harness entry', function () {
     expect(calls).not.contains('setStatusBar PHONE-A@hub-a:7001 demo')
   })
 
+  it('checks the handoff against the needs of the scenario it runs', async function () {
+    const calls: string[] = []
+    const ran: string[] = []
+    const result = await runScenario(
+      specWith(async () => undefined, {
+        scenarios: {
+          go: async () => {
+            ran.push('go')
+          }
+        },
+        scenarioNeeds: { go: ['network-shaping'] }
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient(calls) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(ran).deep.equals(['go'])
+    expect(calls.filter(call => call.startsWith('attach'))).deep.equals([
+      'attach PHONE-A@hub-a:7001 app.example.ios',
+      'attach PHONE-B@hub-b app.example.ios'
+    ])
+    const blocked = await runScenario(
+      specWith(async () => undefined, {
+        scenarioNeeds: { go: ['network-shaping'] }
+      }),
+      'go',
+      handoff({ devices: {} }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(blocked.status).equals('blocked')
+    expect(blocked.reason).contains('no device for role "coach"')
+  })
+
   it('tells a scenario which roles are on cloud phones, by the runner’s word or a Device Farm id, and marks their devices', async function () {
     const seen: Record<string, unknown> = {}
     const result = await runScenario(
@@ -1373,6 +1409,100 @@ describe('the needs vocabulary', function () {
       needs.surfaces['android-app']?.devices.map(role => role.simulator)
     ).deep.equals(['allowed', 'never'])
     expect(needs.surfaces['web-chromium']?.browser?.placement).equals('mac')
+  })
+
+  it('adds a scenario’s declared features to its roles, and answers the spec’s own needs without one', function () {
+    const spec = specWith(async () => undefined, {
+      surfaces: {
+        'ios-app': {
+          devices: [
+            { role: 'coach', needs: ['ios-phone'], simulator: 'allowed' },
+            { role: 'player', needs: ['ios-phone'], simulator: 'allowed' }
+          ]
+        }
+      },
+      scenarios: { go: async () => undefined, look: async () => undefined },
+      scenarioNeeds: { go: ['network-shaping'], look: ['appearance'] }
+    })
+    const own = normalizedNeeds(spec)
+    expect(own.surfaces['ios-app']?.devices).deep.equals([
+      { role: 'coach', needs: ['ios-phone'], simulator: 'allowed' },
+      { role: 'player', needs: ['ios-phone'], simulator: 'allowed' }
+    ])
+    expect(own.scenarioNeeds).deep.equals({
+      go: ['network-shaping'],
+      look: ['appearance']
+    })
+    // A copy: the answer cannot change the spec.
+    own.scenarioNeeds.go.push('gpu')
+    expect(spec.scenarioNeeds?.go).deep.equals(['network-shaping'])
+    expect(
+      normalizedNeeds(spec, 'go').surfaces['ios-app']?.devices
+    ).deep.equals([
+      {
+        role: 'coach',
+        needs: ['ios-phone', 'network-shaping'],
+        simulator: 'never'
+      },
+      {
+        role: 'player',
+        needs: ['ios-phone', 'network-shaping'],
+        simulator: 'never'
+      }
+    ])
+    expect(
+      normalizedNeeds(spec, 'look').surfaces['ios-app']?.devices
+    ).deep.equals([
+      {
+        role: 'coach',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      },
+      {
+        role: 'player',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      }
+    ])
+    // A spec without the map answers an empty one, with or without a scenario.
+    const plain = specWith(async () => undefined)
+    expect(normalizedNeeds(plain).scenarioNeeds).deep.equals({})
+    expect(normalizedNeeds(plain, 'go')).deep.equals(normalizedNeeds(plain))
+  })
+
+  it('checks scenarioNeeds when given, and a call without scenarios or the map stays clean', function () {
+    const surfaces = {
+      'ios-app': {
+        devices: [
+          {
+            role: 'coach',
+            needs: ['ios-phone'],
+            simulator: 'never' as const
+          }
+        ]
+      }
+    }
+    expect(needProblems({ surfaces, services: [] })).deep.equals([])
+    expect(
+      needProblems({
+        surfaces,
+        services: [],
+        scenarios: { go: async () => undefined },
+        scenarioNeeds: { go: ['network-shaping'] }
+      })
+    ).deep.equals([])
+    expect(
+      needProblems({
+        surfaces,
+        services: ['carrier-pigeon'],
+        scenarios: { go: async () => undefined },
+        scenarioNeeds: { go: ['ipad'], gone: ['appearance'] }
+      })
+    ).deep.equals([
+      'scenarioNeeds "go": "ipad" is a device class, not a feature',
+      'scenarioNeeds: "gone" names no scenario',
+      'unknown service "carrier-pigeon"'
+    ])
   })
 
   it("still validates 'seat' and the old service names in M2", function () {
