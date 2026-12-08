@@ -59,6 +59,7 @@ import { homeRunKind, isFair } from './park'
 import { pitchZone } from './pitchLocation'
 import { pitchTypeOf } from './pitchType'
 import {
+  atHomeRunLimit,
   canField,
   choiceOpen,
   closesFirst,
@@ -71,11 +72,13 @@ import {
   hasEligiblePitch,
   HIT_BASES,
   homeBackProposal,
+  homeRunLimitOf,
   inPlay,
   nextDecision,
   pendingPutouts,
   playEligibility,
   previousRunnerError,
+  runLimitReached,
   runnerDecisionError,
   tiebreakerSetupError,
   trajectoryLabel,
@@ -263,6 +266,26 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     defensiveRoute: record.route?.map(hop => routeHop(state, hop.id, hop.point))
   })
   play.count = count(ctx)
+  // The run that brings the half's runs to the run limit ends the half.
+  if (scored && line(ctx).outs < 3 && runLimitReached(state))
+    limitEndsHalf(ctx, 'runLimit')
+}
+
+/**
+ * A limit ends the half: the outs become 3, as a third out leaves them, so
+ * everything that stops at the third out stops here, and nobody else is
+ * asked about home. The play marks what ended it and the outs it added,
+ * which no runner made. With 3 out already there is nothing to add.
+ */
+function limitEndsHalf(ctx: Ctx, by: 'runLimit' | 'homeRunLimit'): void {
+  const l = line(ctx)
+  if (l.outs >= 3) return
+  const play = current(ctx)
+  play.source.teamstation.halfEndedBy = by
+  play.source.teamstation.outsAdded = 3 - l.outs
+  l.outs = 3
+  play.count.outs = 3
+  ctx.state.homeQueue = []
 }
 /** A runner's movement as an event of its own, after its runner entry. */
 function actionEvent(ctx: Ctx, id: number, reason: string): void {
@@ -958,6 +981,24 @@ function finishBetween(
   nextHalf(ctx)
 }
 
+/**
+ * A run between pitches, or on an award that keeps the appearance, reached
+ * the run limit: the at-bat is filed as the play that scored that run, and
+ * the half ends. The batter at the plate leads off his team's next half.
+ */
+function endHalfAtRunLimit(ctx: Ctx): void {
+  const play = current(ctx)
+  const run = play.runners.findLast(
+    runner => runner.movement.runScored === true
+  )!
+  const reason = run.details.movementReason
+  play.result.event = reason
+  play.result.description = reason
+  play.result.eventType = safeActionEventType(reason, 4)
+  filePlay(ctx)
+  nextHalf(ctx)
+}
+
 /** A run counts for the side; whether it was batted in is the runner's `rbi`. */
 function scoreRun(ctx: Ctx, runner: number, rbi: boolean): void {
   line(ctx).teams[battingSide(ctx.state)].runs++
@@ -1037,7 +1078,9 @@ function settle(ctx: Ctx): void {
   resolveAutomaticHomes(ctx)
   if (pending.sameAppearance === true && nextDecision(ctx.state) === 'close') {
     ctx.state.pending = null
-    finishBetween(ctx, pending.outcome, 0, 0)
+    if (current(ctx).source.teamstation.halfEndedBy === 'runLimit')
+      endHalfAtRunLimit(ctx)
+    else finishBetween(ctx, pending.outcome, 0, 0)
   }
 }
 
@@ -1705,15 +1748,28 @@ function battedResult(
     !baseIds(ctx.state).some(id => id != null)
   )
     refuse('illegal', "A fielder's choice needs a runner on base")
+  // A home run said to be neither went over the fence where the batting
+  // team has a limit, and stayed in the park where it has none.
+  const side = battingSide(ctx.state)
+  const kind =
+    play.source.teamstation.homeRunKind ??
+    (homeRunLimitOf(ctx.state, side) == null ? 'in-park' : 'out-of-park')
+  if (
+    outcome === 'Home Run' &&
+    kind === 'out-of-park' &&
+    atHomeRunLimit(ctx.state, side)
+  ) {
+    homeRunOverLimit(ctx, contact)
+    return
+  }
   // A stand-in at an empty position is known by his position alone.
   const standIn = play.hitData?.position
   const fielder =
     play.hitData?.fielder?.id ?? (isPosition(standIn) ? standIn : undefined)
-  const kind = play.source.teamstation.homeRunKind
   ctx.state.pending = newResolution(ctx, outcome, {
     contactKind: contact,
     fielder,
-    ...(outcome === 'Home Run' ? { homeRunKind: kind ?? 'in-park' } : {})
+    ...(outcome === 'Home Run' ? { homeRunKind: kind } : {})
   })
   if (outcome === 'Error') batterReachedOnError(ctx)
   play.result.event = outcome
@@ -1722,8 +1778,7 @@ function battedResult(
   play.source.teamstation.outcome = outcome
   if (GROUND_OUTS.includes(outcome) || outcome === 'Ball Caught')
     play.source.teamstation.outSubtype = outcome
-  if (outcome === 'Home Run')
-    play.source.teamstation.homeRunKind = kind ?? 'in-park'
+  if (outcome === 'Home Run') play.source.teamstation.homeRunKind = kind
   else {
     delete play.source.teamstation.homeRunKind
     delete play.source.teamstation.landingHeight
@@ -1766,6 +1821,36 @@ function illegalBunt(ctx: Ctx): void {
     reason: 'Illegal Bunt',
     fielders: [line(ctx).defense.C?.id ?? 'C']
   })
+}
+
+/**
+ * A home run over the fence with the batting team at its limit: the batter
+ * is out, the catcher's putout, and the runners hold. It is no hit, scores
+ * nobody and does not count toward the limit. Where the rules make it an
+ * inning-ending out, the half ends with it, the outs it added marked.
+ */
+function homeRunOverLimit(ctx: Ctx, contactKind: 'swing' | 'bunt'): void {
+  const play = current(ctx)
+  const detail = play.source.teamstation
+  play.result.event = 'Home Run Over Limit'
+  play.result.eventType = 'ts_hr_over_limit'
+  play.result.description = 'Home Run Over Limit'
+  detail.outcome = 'Home Run Over Limit'
+  // The ball left the park, and the field still draws where it went.
+  detail.homeRunKind = 'out-of-park'
+  ctx.state.pending = newResolution(ctx, 'Batter Out — Other', {
+    contactKind,
+    automaticAward: true
+  })
+  finishOut(ctx, {
+    runner: play.matchup.batter.id,
+    from: 0,
+    to: 0,
+    reason: 'Home Run Over Limit',
+    fielders: [line(ctx).defense.C?.id ?? 'C']
+  })
+  if (rulesOf(ctx.state).rules.overLimit === 'inningEndingOut')
+    limitEndsHalf(ctx, 'homeRunLimit')
 }
 
 function fieldingPlay(ctx: Ctx, action: FieldingPlayAction): void {
@@ -2181,6 +2266,20 @@ function returnHitAdvance(
   move.automaticHome = false
   setBase(ctx, action.runner, to)
   countRbi(play)
+  // Taking back the run that reached the run limit takes back the outs it
+  // added, and the runners still headed home are asked about again.
+  const detail = play.source.teamstation
+  if (
+    detail.halfEndedBy === 'runLimit' &&
+    detail.outsAdded != null &&
+    !runLimitReached(ctx.state)
+  ) {
+    line(ctx).outs -= detail.outsAdded
+    play.count.outs = line(ctx).outs
+    delete detail.halfEndedBy
+    delete detail.outsAdded
+    rebuildQueue(ctx)
+  }
   ctx.out.push({ type: 'runnerReturned', runner: action.runner, from, to })
   return true
 }
@@ -2524,7 +2623,10 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
     // it moved: the lead runner writes or reuses it, and the rest join that
     // actual event, which may have been recorded by an earlier runner drag.
     let event: number | undefined
-    lead.forEach(advance => {
+    for (const advance of lead) {
+      // A run that reached the run limit ended the half: the runners behind
+      // it stand where they were.
+      if (line(ctx).outs >= 3) break
       runnerMovement(
         ctx,
         {
@@ -2536,7 +2638,7 @@ function batteryEvent(ctx: Ctx, action: BatteryEventAction): void {
         event
       )
       event = current(ctx).runners.at(-1)!.details.playIndex
-    })
+    }
     return
   }
   ctx.state.recentPitch = null
@@ -2582,6 +2684,7 @@ const BATTERY_LABELS = {
 function illegalPitch(ctx: Ctx): void {
   ctx.state.recentPitch = null
   playAction(ctx, 'illegal_pitch', 'Illegal Pitch')
+  const held = current(ctx)
   const penalty = rulesOf(ctx.state).rules.illegalPitchPenalty
   if (
     (penalty === 'ballAndAdvance' || penalty === 'managerChoice') &&
@@ -2596,6 +2699,8 @@ function illegalPitch(ctx: Ctx): void {
     applyAwardMovements(ctx, 'Illegal Pitch')
     // The award is closed before the ball, which needs no play open.
     settle(ctx)
+    // Its run reached the run limit and ended the half: no ball follows.
+    if (held.about.isComplete) return
   }
   pitch(ctx, { type: 'pitch', call: 'B' })
 }
@@ -3169,6 +3274,13 @@ export function applyAction(
         delete ctx.state.deferredLineups
     }
     settle(ctx)
+    // A run between pitches that reached the run limit ends the half now.
+    if (
+      ctx.state.pending == null &&
+      ctx.state.liveData.plays.currentPlay?.source.teamstation.halfEndedBy ===
+        'runLimit'
+    )
+      endHalfAtRunLimit(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
     const open = ctx.state.liveData.plays.currentPlay
     if (

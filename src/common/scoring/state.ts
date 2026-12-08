@@ -442,6 +442,13 @@ const asPlayFields = asObject({
       homeRunKind: asOptional(asLiteral('out-of-park', 'in-park')),
       landingHeight: asOptional(asNumber),
       /**
+       * The limit that ended the half by adding outs: the half-inning run
+       * limit, or a home run over the limit that is an inning-ending out.
+       */
+      halfEndedBy: asOptional(asLiteral('runLimit', 'homeRunLimit')),
+      /** How many of the half's 3 outs that limit added, which no runner made. */
+      outsAdded: asOptional(asNumber),
+      /**
        * The trajectory the scorer chose, in the action's own terms
        * (`chopper` included), or the one his launch angle falls in.
        */
@@ -495,8 +502,14 @@ const asPlayFields = asObject({
     })
   })
 })
-/** The play details only a game's rules make, each written only when true. */
-const RULE_DETAILS = ['foulOut', 'ownBall', 'illegalBunt'] as const
+/** The play details only a game's rules make, each written only when set. */
+const RULE_DETAILS = [
+  'foulOut',
+  'ownBall',
+  'illegalBunt',
+  'halfEndedBy',
+  'outsAdded'
+] as const
 /**
  * One play as the game holds it, in GUMBO's shape, with session ids. Where a
  * bare `asObject` writes every declared key, absent ones as undefined, the

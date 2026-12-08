@@ -12,6 +12,7 @@ import {
   baseIds,
   battersOf,
   battingSide,
+  begun,
   canSwitchBatter,
   fieldingSide,
   freshGame,
@@ -34,7 +35,8 @@ import {
   type Movement,
   type Position,
   type Resolution,
-  type ResolutionOutcome
+  type ResolutionOutcome,
+  type Side
 } from './state'
 
 /**
@@ -119,6 +121,103 @@ export function currentSetupError(
     acceptedLineup !== battingLineupKey(state)
   )
     return 'Accept the current batting lineup before scoring.'
+  // A choice the division pair left to game start decides the game's rules,
+  // which lock at its first pitch.
+  if (rulesOf(state).pending.length > 0 && !begun(state))
+    return "Answer the game's rule choices before scoring"
+}
+
+/** The over-the-fence home runs `side` may hit in this game; null is no limit. */
+export function homeRunLimitOf(state: GameState, side: Side): number | null {
+  return rulesOf(state).homeRunLimit[side]
+}
+
+/**
+ * The game's plays so far: every filed one, and the current one while it is
+ * open. A play just filed is in the list already, so it is not read twice.
+ */
+function playsSoFar(state: GameState): GamePlay[] {
+  const { allPlays, currentPlay } = state.liveData.plays
+  return currentPlay == null || currentPlay.about.isComplete
+    ? allPlays
+    : [...allPlays, currentPlay]
+}
+
+/** The team at bat in a play. */
+const battedIn = (play: GamePlay): Side =>
+  play.about.halfInning === 'top' ? 'away' : 'home'
+
+/**
+ * The home runs over the fence `side` has hit, from the game's plays. A home
+ * run with no kind went over the fence when `side` has a limit, and stayed in
+ * the park when it has none. A home run returned to a triple, or past the
+ * limit (`ts_hr_over_limit`), is no home run.
+ */
+export function homeRunsOverFence(state: GameState, side: Side): number {
+  const unsaid = homeRunLimitOf(state, side) == null ? 'in-park' : 'out-of-park'
+  return playsSoFar(state).filter(
+    play =>
+      battedIn(play) === side &&
+      play.result.eventType === 'home_run' &&
+      (play.source.teamstation.homeRunKind ?? unsaid) === 'out-of-park'
+  ).length
+}
+
+/** `side` has a home-run limit and has hit that many over the fence. */
+export function atHomeRunLimit(state: GameState, side: Side): boolean {
+  const limit = homeRunLimitOf(state, side)
+  return limit != null && homeRunsOverFence(state, side) >= limit
+}
+
+/**
+ * The runs the batting team may score this half, or null when the game's run
+ * limit does not apply to this inning: there is none, the inning is not on
+ * its list, or the limit spares the scheduled last inning and any after it.
+ */
+export function runLimitOf(state: GameState): number | null {
+  const { runsPerHalfInning: limit, rules } = rulesOf(state)
+  if (limit == null) return null
+  const inning = state.liveData.linescore.currentInning
+  if (limit.innings !== 'all' && !limit.innings.includes(inning)) return null
+  if (
+    limit.exemptLastAndExtra &&
+    rules.scheduledInnings != null &&
+    inning >= rules.scheduledInnings
+  )
+    return null
+  return limit.runs
+}
+
+/**
+ * The runs the batting team has scored this half. A play the engine scored
+ * counts its runners who scored; a run taken back is not one. A play read
+ * from its document (`appeared`, with no runners) counts what the document's
+ * score added to the play's before it.
+ */
+export function halfRuns(state: GameState): number {
+  const line = state.liveData.linescore
+  const half = line.isTopInning ? 'top' : 'bottom'
+  const score = line.isTopInning ? 'awayScore' : 'homeScore'
+  const { allPlays } = state.liveData.plays
+  const plays = playsSoFar(state)
+  let runs = 0
+  plays.forEach((play, index) => {
+    if (play.about.inning !== line.currentInning) return
+    if (play.about.halfInning !== half) return
+    if (play.appeared != null)
+      runs += play.result[score] - (allPlays[index - 1]?.result[score] ?? 0)
+    else
+      runs += play.runners.filter(
+        runner => runner.movement.runScored === true
+      ).length
+  })
+  return runs
+}
+
+/** The batting team's runs this half have reached the run limit. */
+export function runLimitReached(state: GameState): boolean {
+  const limit = runLimitOf(state)
+  return limit != null && halfRuns(state) >= limit
 }
 
 /** Why this roster could not be taken now, or undefined when it could. */
