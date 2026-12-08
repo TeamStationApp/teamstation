@@ -10,14 +10,17 @@ import { type AddressInfo, connect, type Socket } from 'node:net'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { ChatRecording } from './chatRecording'
 import {
   type LoggedRequest,
   loggedRoute,
+  MAX_RECORDED_REPLY_BYTES,
   requestLogLine,
   startFaultProxy,
   watchLoggedRequest
 } from './proxy'
 import { FAIL_MESSAGE, RequestRules } from './requestRules'
+import { encodeFrame } from './socketFrames'
 
 describe('the fault proxy', function () {
   it('closes both sides of an upgraded connection when it closes', async function () {
@@ -670,6 +673,396 @@ describe("the fault proxy's request rules", function () {
       expect(rules.list()[0].matched).equals(0)
       expect(api.upgrades).deep.equals([])
     } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+})
+
+describe("the fault proxy's recording", function () {
+  const HISTORY = '/api/v1/chat/conversations/cnv_1/messages'
+  /** A history page with its own spacing, so a re-serialised copy would differ. */
+  const PAGE =
+    '[ {"id":"msg_1", "seq":3,"kind":"post"},\n{"id":"msg_2","seq":4,"kind":"reaction"} ]'
+  const CHAT = JSON.stringify({
+    type: 'chat',
+    conversationId: 'cnv_1',
+    seq: 9,
+    kind: 'post'
+  })
+  const FROM_SERVER = Buffer.concat([
+    encodeFrame(1, CHAT),
+    encodeFrame(9, 'ping'),
+    encodeFrame(2, Buffer.alloc(30, 7))
+  ])
+  const FROM_CLIENT = Buffer.concat([
+    encodeFrame(1, 'hello', { mask: Buffer.from([4, 3, 2, 1]) }),
+    encodeFrame(10, '', { mask: Buffer.from([4, 3, 2, 1]) })
+  ])
+
+  /**
+   * An upstream that answers `/api/v1/auth/me` per bearer token after 50 ms,
+   * a history page (plain JSON, text with `?text`, over 2 MiB with `?big`,
+   * 304 with no body to a conditional request),
+   * and socket upgrades: 101 then `FROM_SERVER`, or 400 with `x-refuse`.
+   */
+  async function upstream(): Promise<{
+    port: number
+    received: Buffer[]
+    close: () => void
+  }> {
+    const received: Buffer[] = []
+    const api = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname === '/api/v1/auth/me') {
+        const token = /^Bearer (\w+)$/.exec(
+          req.headers.authorization ?? ''
+        )?.[1]
+        setTimeout(() => {
+          res.writeHead(token == null ? 401 : 200, {
+            'content-type': 'application/json'
+          })
+          res.end(token == null ? '{}' : JSON.stringify({ id: `usr_${token}` }))
+        }, 50)
+        return
+      }
+      if (url.searchParams.has('text')) {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end(PAGE)
+        return
+      }
+      if (url.searchParams.has('big')) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        // Chunked, so only its length read so far says it is too long.
+        res.write('[')
+        res.write(`"${'b'.repeat(MAX_RECORDED_REPLY_BYTES)}"`)
+        res.end(']')
+        return
+      }
+      if (
+        req.headers['if-none-match'] != null ||
+        req.headers['if-modified-since'] != null
+      ) {
+        // As Express answers an unchanged page: no type, no body.
+        res.writeHead(304, { etag: 'W/"page"' })
+        res.end()
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' })
+      res.end(PAGE)
+    })
+    api.on('upgrade', (req, socket: Socket, head: Buffer) => {
+      received.push(head)
+      socket.on('data', (chunk: Buffer) => received.push(chunk))
+      if (req.headers['x-refuse'] != null) {
+        socket.end(
+          'HTTP/1.1 400 Bad Request\r\ncontent-length: 7\r\nconnection: close\r\n\r\nrefused'
+        )
+        return
+      }
+      socket.write(
+        Buffer.concat([
+          Buffer.from(
+            'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'
+          ),
+          FROM_SERVER
+        ])
+      )
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    return {
+      port: (api.address() as AddressInfo).port,
+      received,
+      close: () => {
+        api.closeAllConnections()
+        api.close()
+      }
+    }
+  }
+
+  /** Opens a socket through the proxy, sending `FROM_CLIENT` behind the request; what came back. */
+  async function openSocket(
+    port: number,
+    headers: string
+  ): Promise<{ client: Socket; read: () => Buffer }> {
+    const client = connect(port, '127.0.0.1')
+    await new Promise<void>(resolve => client.once('connect', resolve))
+    const chunks: Buffer[] = []
+    client.on('data', (chunk: Buffer) => chunks.push(chunk))
+    client.write(
+      Buffer.concat([
+        Buffer.from(
+          `GET /socket HTTP/1.1\r\nHost: x\r\n${headers}Upgrade: websocket\r\nConnection: Upgrade\r\n\r\n`
+        ),
+        FROM_CLIENT
+      ])
+    )
+    return { client, read: () => Buffer.concat(chunks) }
+  }
+
+  const waitFor = async (check: () => boolean): Promise<void> => {
+    for (let i = 0; i < 200 && !check(); i++)
+      await new Promise(resolve => setTimeout(resolve, 10))
+  }
+
+  it('sends a history reply on byte for byte and records it as its person asked it', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    try {
+      const reply = await fetch(`${proxy.url}${HISTORY}?before=12&limit=2`, {
+        headers: { authorization: 'Bearer a' }
+      })
+      expect(await reply.text()).equals(PAGE)
+      const attachment = await fetch(
+        `${proxy.url}/api/v1/chat/attachments/att_1?size=s`
+      )
+      expect(attachment.status).equals(200)
+      const other = await fetch(`${proxy.url}/api/v1/teams`)
+      expect(await other.text()).equals(PAGE)
+      expect(
+        recording.events().events.map(event => {
+          const { at: _at, ...rest } = event
+          return rest
+        })
+      ).deep.equals([
+        {
+          event: 1,
+          actorId: 'usr_a',
+          conversationId: 'cnv_1',
+          type: 'history-page',
+          query: { before: 12, limit: 2 },
+          status: 200,
+          rows: [
+            { id: 'msg_1', seq: 3, kind: 'post' },
+            { id: 'msg_2', seq: 4, kind: 'reaction' }
+          ],
+          empty: false,
+          operationsOnly: false,
+          injected: false
+        },
+        {
+          event: 2,
+          actorId: null,
+          type: 'media-request',
+          method: 'GET',
+          path: '/api/v1/chat/attachments/att_1'
+        }
+      ])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('asks the API for a full history page even when the client asks conditionally', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    try {
+      const conditional = {
+        authorization: 'Bearer a',
+        'if-none-match': 'W/"page"',
+        'if-modified-since': 'Tue, 01 Dec 2026 00:00:00 GMT'
+      }
+      const reply = await fetch(`${proxy.url}${HISTORY}?before=12`, {
+        headers: conditional
+      })
+      expect([reply.status, await reply.text()]).deep.equals([200, PAGE])
+      // A request the recording does not read keeps its conditions.
+      const other = await fetch(`${proxy.url}/api/v1/teams`, {
+        headers: conditional
+      })
+      expect(other.status).equals(304)
+      expect(
+        recording
+          .events()
+          .events.map(event =>
+            event.type === 'history-page'
+              ? [event.type, event.status, event.rows?.length]
+              : [event.type]
+          )
+      ).deep.equals([['history-page', 200, 2]])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('streams a non-JSON reply and one over 2 MiB through unrecorded', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    try {
+      const text = await fetch(`${proxy.url}${HISTORY}?text=1`)
+      expect(await text.text()).equals(PAGE)
+      const big = await fetch(`${proxy.url}${HISTORY}?big=1`)
+      expect((await big.text()).length).equals(MAX_RECORDED_REPLY_BYTES + 4)
+      expect(recording.events().events).deep.equals([])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it("records a rule's match and its empty page, with the person who asked", async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const rules = new RequestRules({
+      onEvent: event => {
+        recording.rule(event)
+      }
+    })
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules,
+      recording
+    })
+    try {
+      rules.install({ class: 'history-page', action: 'empty', times: 1 })
+      rules.install({ class: 'send', action: 'fail', times: 1 })
+      const emptied = await fetch(`${proxy.url}${HISTORY}?before=5`, {
+        headers: { authorization: 'Bearer a' }
+      })
+      expect(await emptied.json()).deep.equals([])
+      const failed = await fetch(`${proxy.url}${HISTORY}`, {
+        method: 'POST',
+        headers: { authorization: 'Bearer b' },
+        body: '{}'
+      })
+      expect(failed.status).equals(503)
+      expect(
+        recording
+          .events()
+          .events.map(event => [
+            event.type,
+            event.actorId,
+            event.type === 'history-page' ? event.injected : null
+          ])
+      ).deep.equals([
+        ['rule-matched', 'usr_a', null],
+        ['history-page', 'usr_a', true],
+        ['rule-matched', 'usr_b', null]
+      ])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('records a socket with its person, status, payload bytes both ways and chat hints, and changes no byte', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    const clients: Socket[] = []
+    try {
+      const a = await openSocket(proxy.port, 'Authorization: Bearer a\r\n')
+      clients.push(a.client)
+      await waitFor(() => a.read().includes(FROM_SERVER))
+      const nobody = await openSocket(proxy.port, '')
+      clients.push(nobody.client)
+      await waitFor(() => nobody.read().includes(FROM_SERVER))
+      const head = a.read().subarray(0, a.read().indexOf('\r\n\r\n') + 4)
+      expect(Buffer.concat([head, FROM_SERVER]).equals(a.read())).equals(true)
+      await waitFor(() => Buffer.concat(api.received).indexOf(FROM_CLIENT) >= 0)
+      const sockets = recording.sockets()
+      expect(
+        sockets.map(row => [
+          row.connectionId,
+          row.actorId,
+          row.path,
+          row.status,
+          row.clientPayloadBytes,
+          row.serverPayloadBytes,
+          row.chatMessageHints.map(hint => [hint.conversationId, hint.seq])
+        ])
+      ).deep.equals([
+        ['s1', 'usr_a', '/socket', 101, 5, CHAT.length + 30, [['cnv_1', 9]]],
+        ['s2', null, '/socket', 101, 5, CHAT.length + 30, [['cnv_1', 9]]]
+      ])
+      a.client.destroy()
+      await waitFor(() => recording.sockets().length === 1)
+      expect(recording.sockets('usr_a')).deep.equals([])
+    } finally {
+      for (const client of clients) client.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('records an upgrade the upstream refuses with its status and no bytes, and passes the refusal on unchanged', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    let client: Socket | undefined
+    try {
+      const refused = await openSocket(proxy.port, 'x-refuse: 1\r\n')
+      client = refused.client
+      await new Promise(resolve => refused.client.once('close', resolve))
+      expect(String(refused.read())).equals(
+        'HTTP/1.1 400 Bad Request\r\ncontent-length: 7\r\nconnection: close\r\n\r\nrefused'
+      )
+      await waitFor(() => recording.closedSockets().length === 1)
+      const [row] = recording.closedSockets()
+      expect([
+        row.status,
+        row.clientPayloadBytes,
+        row.serverPayloadBytes,
+        row.chatMessageHints
+      ]).deep.equals([400, 0, 0, []])
+    } finally {
+      client?.destroy()
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
+  it('opens no socket record for an upgrade a rule refuses, and names the person the delayed lookup answered', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const rules = new RequestRules({
+      onEvent: event => {
+        recording.rule(event)
+      }
+    })
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      rules,
+      recording
+    })
+    const clients: Socket[] = []
+    try {
+      rules.install({ class: 'socket', action: 'fail', person: 'usr_a' })
+      const a = await openSocket(proxy.port, 'Authorization: Bearer a\r\n')
+      const b = await openSocket(proxy.port, 'Authorization: Bearer b\r\n')
+      clients.push(a.client, b.client)
+      await new Promise(resolve => a.client.once('close', resolve))
+      expect(String(a.read()).split('\r\n')[0]).equals(
+        'HTTP/1.1 503 Service Unavailable'
+      )
+      await waitFor(() => b.read().includes(FROM_SERVER))
+      expect(recording.sockets().map(row => row.actorId)).deep.equals(['usr_b'])
+      expect(recording.closedSockets()).deep.equals([])
+      expect(
+        recording.events().events.map(event => [event.type, event.actorId])
+      ).deep.equals([['rule-matched', 'usr_a']])
+    } finally {
+      for (const client of clients) client.destroy()
       await proxy.close()
       api.close()
     }
