@@ -68,7 +68,11 @@ export const SERVICES = [
   // only an `exclusive` spec may declare it.
   'stack-builds',
   // Apple push from the stack, with the caller's `apns` key.
-  'real-push'
+  'real-push',
+  // The stack's publisher machine and its synthetic cameras.
+  'stream-publisher',
+  // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
+  'rtmp-bench'
 ] as const
 
 /** The names specs used before `SERVICES`, valid until M4 converts them. */

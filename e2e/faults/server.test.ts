@@ -116,6 +116,33 @@ describe('the fault server', function () {
     expect((await control('GET', 'nowhere')).status).equals(404)
   })
 
+  it("answers the caller's address behind the token: the first X-Forwarded-For hop, else the socket's", async function () {
+    const caller = async (
+      headers: Record<string, string>
+    ): Promise<{ status: number; body: any }> => {
+      const reply = await fetch(`${base}/__e2e/caller`, { headers })
+      return { status: reply.status, body: await reply.json() }
+    }
+    const bearer = { authorization: `Bearer ${TOKEN}` }
+    expect(
+      await caller({ ...bearer, 'x-forwarded-for': '203.0.113.7, 10.0.0.2' })
+    ).deep.equals({ status: 200, body: { address: '203.0.113.7' } })
+    const direct = await caller(bearer)
+    expect(direct.status).equals(200)
+    expect(direct.body.address).matches(/127\.0\.0\.1$/)
+    expect((await caller({ 'x-forwarded-for': '203.0.113.7' })).status).equals(
+      401
+    )
+    expect(
+      (
+        await caller({
+          authorization: `Bearer ${'b'.repeat(64)}`,
+          'x-forwarded-for': '203.0.113.7'
+        })
+      ).status
+    ).equals(401)
+  })
+
   it('breaks the API while a fault is set, says so, and forwards again once cleared', async function () {
     const since = Date.now()
     expect(
