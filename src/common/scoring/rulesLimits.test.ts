@@ -816,6 +816,64 @@ describe('the run limit', function () {
           expect(halfRuns(ended)).equals(0)
         }
       })
+
+      it('gives the limiting run to the lead runner, in either order, as a wild pitch does', function () {
+        // Four in, one out, the bases loaded: 5 on third, 6 on second, 7 on first.
+        const oneOut = [...LOADED_FOUR_IN, ...K]
+        const second = relayCall({ runner: 6, to: 4 })
+        const toSecond = relayCall({ runner: 7, to: 2 })
+        const batter: ScoringAction = {
+          type: 'runnerMovement',
+          runner: 9,
+          to: '1B'
+        }
+        const lead: Array<[number, number, number, boolean, boolean]> = [
+          [5, 3, 4, false, true]
+        ]
+        const wildPitch = after(gameUnder(RUN_LIMIT), ...oneOut, ball, {
+          type: 'batteryEvent',
+          kind: 'wild_pitch',
+          advances: [
+            { runner: 7, to: '2B' },
+            { runner: 6, to: 'home' },
+            { runner: 5, to: 'home' }
+          ]
+        })
+        expect(rows(lastFiled(wildPitch))).deep.equals(lead)
+        for (const calls of [
+          [home, second, toSecond],
+          [second, home, toSecond]
+        ]) {
+          const start = gameUnder(RUN_LIMIT)
+          const scored = score(start, [
+            ...oneOut,
+            ...choice,
+            ...calls,
+            batter,
+            close
+          ])
+          const play = lastFiled(scored.state)
+          const order = JSON.stringify(calls)
+          expect(runs(scored.state), order).equals(5)
+          expect(rows(play), order).deep.equals([
+            ...lead,
+            [7, 1, 2, false, false],
+            [9, 0, 1, false, false]
+          ])
+          expect(play.source.teamstation.halfEndedBy).equals('runLimit')
+          expect(play.source.teamstation.outsAdded).equals(2)
+          const stored = scored.plays.at(-1)!
+          expect(
+            runnersOf(stored).map(
+              runner => ((runner.details as Json).runner as Json).id
+            ),
+            order
+          ).deep.equals([5, 7, 9])
+          const again = replayed(start, RUN_LIMIT, scored)
+          expect(rows(lastFiled(again)), order).deep.equals(rows(play))
+          expect(runs(again)).equals(5)
+        }
+      })
     })
 
     it('takes the end back with the run that reached it', function () {
