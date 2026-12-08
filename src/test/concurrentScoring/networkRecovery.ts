@@ -1,12 +1,28 @@
 import { writeFile } from 'node:fs/promises'
 
+import {
+  clear as clearLink,
+  DROPPED,
+  type ShapedDevice,
+  shapeLink,
+  type TrafficShape
+} from '../../../e2e/rigs/platform/phoneNetwork'
 import type { ConcurrentScoringRig } from './concurrentScoring'
+
+/** The impaired link both phones score through before the outage. */
+export const IMPAIRED: TrafficShape = {
+  latencyMs: 500,
+  jitterMs: 100,
+  lossPct: 2,
+  mbit: 1
+}
 
 /**
  * Real routed impairment, restored even when a scoring assertion fails. Each
- * phone's network is shaped by its own hub (maestro-d's setTrafficShape),
- * never by this machine. `older` is the scorer whose traffic is held while
- * the other authors a newer pitch.
+ * phone's link is shaped through Mason's per-device shaping
+ * (`e2e/rigs/platform/phoneNetwork`), never by this machine; a phone Mason
+ * cannot shape blocks with `mason-gap:network-shaping`. `older` is the scorer
+ * whose traffic is held while the other authors a newer pitch.
  */
 export async function networkRecovery(
   rig: ConcurrentScoringRig,
@@ -21,19 +37,24 @@ export async function networkRecovery(
       JSON.stringify(evidence, null, 2)
     )
   }
-  const phones = (): any[] => [rig.clients[0].m, rig.clients[1].m]
-  const shape = async (
-    index: number,
-    values: Record<string, number>
-  ): Promise<void> => {
-    await phones()[index].setTrafficShape(values)
+  const phones = (): ShapedDevice[] => [rig.clients[0].m, rig.clients[1].m]
+  const shape = async (index: number, values: TrafficShape): Promise<void> => {
+    await shapeLink(phones()[index], values)
     await record({ shape: { phone: index, ...values } })
   }
+  // Each phone is cleared even when the other's clear fails; the first
+  // failure is thrown once both have been tried.
   const clear = async (): Promise<void> => {
+    const failures: unknown[] = []
     for (const [index, phone] of phones().entries()) {
-      await phone.resetTrafficShape()
-      await record({ shape: { phone: index, cleared: true } })
+      try {
+        await clearLink(phone)
+        await record({ shape: { phone: index, cleared: true } })
+      } catch (error) {
+        failures.push(error)
+      }
     }
+    if (failures.length > 0) throw failures[0]
   }
   const count = async (): Promise<{ balls?: unknown; strikes?: unknown }> => {
     const read = await rig.api.gameEvents(rig.fixture.ids.game)
@@ -86,18 +107,16 @@ export async function networkRecovery(
     }, 'both scorers and saved game to agree')
   }
   await rig.open()
-  let owned = false
+  let failed = false
   try {
-    owned = true
-    for (const index of [0, 1])
-      await shape(index, { latencyMs: 500, jitterMs: 100, lossPct: 2, mbit: 1 })
+    for (const index of [0, 1]) await shape(index, IMPAIRED)
     const started = Date.now()
     await rig.pitch(0, 'Ball', true)
     await record({ action: 'Ball', author: 0, started, finished: Date.now() })
     await synced(1, 0, started)
     await clear()
     // Hold the older scorer’s routed traffic. WDA remains on its USB tunnel.
-    await shape(older, { lossPct: 100 })
+    await shape(older, DROPPED)
     await rig.pitch(older, 'Ball', true)
     await record({ action: 'older Ball', author: older })
     await rig.pitch(newer, 'Called Strike', true)
@@ -116,7 +135,13 @@ export async function networkRecovery(
     )
     await rig.capture('network-recovered')
     await record({ status: 'passed' })
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    if (owned) await clear()
+    // After a failure, a clear that fails too must not hide it (Mason also
+    // resets the shape when the session ends).
+    if (failed) await clear().catch(() => {})
+    else await clear()
   }
 }
