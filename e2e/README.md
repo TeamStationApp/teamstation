@@ -156,17 +156,18 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 | `attachment`   | `GET /api/v1/chat/attachments/:id`                                                       |
 | `socket`       | the upgrade of `/socket`; it takes only `fail`                                           |
 
-- `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute. `conversation` matches only that conversation's path.
+- `person` is a user id: the rule matches only requests whose session (bearer token, else the session cookie) is that user's. The fault server asks the API's `/api/v1/auth/me` with the request's own credentials, and remembers the answer for a minute; requests with the same credential that arrive while it asks share that one question. A request it could not name (the API refused, failed or timed out) has no person and meets no person's rule. `conversation` matches only that conversation's path.
 - `action`: `fail` answers `status` (400–599, 503 by default) with `{ code, message }`, `code` an API error code (`internal` by default, as a real server failure reads); `empty` answers 200 `[]` (`history` and `history-page` only); `defer` holds the request until the rule is released or cleared, then forwards it; `hold-then-release` holds it for `holdMs`, or until released or cleared, then forwards it; `hold-then-fail` holds it the same way, then fails it.
 - `times` (1–100) is how many requests the rule claims; without it the rule applies until cleared. `holdMs` (1–600000) bounds a hold; a hold without it ends at 600000 ms.
 - Rules match in the order they were installed, and the first live one wins. Clearing a rule settles what it holds by its action. A held request whose client goes away is dropped, never forwarded.
+- The harness keeps the id of each rule a run installs through `ctx.stack.control` until the run deletes it, and deletes the ones left when the run ends, however it ends, so a run that dies before its own clear leaves no rule on the stack. It never deletes another run's rules (`DELETE /__e2e/rules` would), and counts a 404 as already gone.
 - The rules run after the scoring outage and the event gates, and before the read delay. A request a gate lets through meets them too.
 
 Chat fault relays and per-person gates build on this interface: they add their classes to `REQUEST_CLASSES` rather than a second proxy.
 
 ### The recording
 
-The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. A spec reads the events after the last one it saw:
+The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. Every answer carries `firstEvent`, the oldest number it still holds: a spec that needs every event since some `lastEvent` fails when `firstEvent` is past `lastEvent + 1`, since the ones between fell off the cap. A spec reads the events after the last one it saw:
 
 ```ts
 const { lastEvent } = await ctx.stack.control.call('GET', 'recording')
@@ -177,17 +178,18 @@ const { events } = await ctx.stack.control.call(
 )
 ```
 
-| Route                                                        | Answer                                                               |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- |
-| `GET /__e2e/recording?after=<n>&person=&conversation=&type=` | `{ events, lastEvent }`: the events numbered above `after`, filtered |
-| `GET /__e2e/recording/sockets?person=`                       | `{ sockets }`: the sockets open through the proxy now                |
+| Route                                                        | Answer                                                                           |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `GET /__e2e/recording?after=<n>&person=&conversation=&type=` | `{ events, lastEvent, firstEvent }`: the events numbered above `after`, filtered |
+| `GET /__e2e/recording/sockets?person=`                       | `{ sockets }`: the sockets open through the proxy now                            |
 
-| Type            | When                                                           | Fields                                                                                                                    |
-| --------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `rule-matched`  | a rule claims a request                                        | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                    |
-| `rule-settled`  | a held request is settled, or its client closes                | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed) |
-| `history-page`  | a `history` request is answered, by the API or an `empty` rule | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)  |
-| `media-request` | an `attachment` request                                        | `method`, `path`                                                                                                          |
+| Type                   | When                                                               | Fields                                                                                                                                   |
+| ---------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `rule-matched`         | a rule claims a request                                            | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                                   |
+| `rule-settled`         | a held request is settled, or its client closes                    | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed)                |
+| `history-page`         | a `history` request is answered, by the API or an `empty` rule     | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)                 |
+| `media-request`        | an `attachment` request                                            | `method`, `path`                                                                                                                         |
+| `person-lookup-failed` | the API named no person for a request's session (`actorId` `null`) | `status` (the API's, or `null` when it never answered), `reason` (`status <n>`, `no user id`, `timeout`, or the connection error's code) |
 
 - `query` is the request's parsed query: `before`, `after` and `limit` as numbers when the URL has them, any other parameter as its string, and `{}` for none.
 - To read a history page, the proxy keeps a copy of the API's JSON answer, up to 2 MiB, as it sends the same bytes on. A longer or non-JSON answer streams through unrecorded; a JSON one that does not parse records its `status` with no `rows`.
