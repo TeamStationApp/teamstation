@@ -2,7 +2,6 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { BlockedError, HarnessError } from '../../core/result'
-import type { RuleEvent } from '../../faults/requestRules'
 import {
   type ChatFaultRelay,
   chatFaultRelay,
@@ -28,6 +27,9 @@ interface FakeStack {
   match: (id: string, method?: string, hold?: boolean) => void
   settle: (id: string, outcome: 'forwarded' | 'failed' | 'closed') => void
   foreign: () => void
+  lookupFailed: (status: number | null, reason: string) => void
+  /** Drops the recording's oldest events, as its cap does. */
+  forget: (count: number) => void
 }
 
 /**
@@ -37,10 +39,12 @@ interface FakeStack {
 function fakeStack(): FakeStack {
   const calls: Array<{ method: string; route: string; body?: unknown }> = []
   const rules: FakeRule[] = []
-  const events: Array<Record<string, unknown>> = []
+  let events: Array<Record<string, unknown> & { event: number }> = []
   const failures = new Map<string, { status: number; text: string }>()
   let next = 1
   let event = 0
+  let firstEvent = 1
+  const at = (n: number): number => Date.UTC(2026, 11, 7) + n * 1000
   const refuse = (
     method: string,
     route: string,
@@ -77,11 +81,14 @@ function fakeStack(): FakeStack {
       rules.splice(at, 1)
       return { cleared: [id], settled: 0 }
     }
-    const type = /^recording\?type=([a-z-]+)$/.exec(route)?.[1]
-    if (method === 'GET' && type != null)
+    const asked = /^recording\?type=([a-z-]+)&after=(\d+)$/.exec(route)
+    if (method === 'GET' && asked != null)
       return {
-        events: events.filter(row => row.type === type),
-        lastEvent: event
+        events: events.filter(
+          row => row.type === asked[1] && row.event > Number(asked[2])
+        ),
+        lastEvent: event,
+        firstEvent
       }
     return refuse(method, route, 404, 'no route')
   }
@@ -97,7 +104,7 @@ function fakeStack(): FakeStack {
       if (hold) rule.held += 1
       events.push({
         event: ++event,
-        at: `2026-12-07T00:00:0${event}.000Z`,
+        at: at(event),
         type: 'rule-matched',
         actorId: rule.person,
         ruleId: id,
@@ -113,7 +120,7 @@ function fakeStack(): FakeStack {
       if (rule != null) rule.held -= 1
       events.push({
         event: ++event,
-        at: Date.UTC(2026, 11, 7) + event * 1000,
+        at: at(event),
         type: 'rule-settled',
         ruleId: id,
         outcome,
@@ -123,11 +130,25 @@ function fakeStack(): FakeStack {
     foreign: () => {
       events.push({
         event: ++event,
-        at: '2026-12-07T00:00:00.000Z',
+        at: at(event),
         type: 'rule-matched',
         ruleId: 'r999',
         method: 'GET'
       })
+    },
+    lookupFailed: (status, reason) => {
+      events.push({
+        event: ++event,
+        at: at(event),
+        type: 'person-lookup-failed',
+        actorId: null,
+        status,
+        reason
+      })
+    },
+    forget: count => {
+      events = events.filter(row => row.event >= firstEvent + count)
+      firstEvent += count
     }
   }
 }
@@ -284,6 +305,10 @@ describe('the chat fault relay', function () {
             : ['ios', action, 'gate-1', String(delay)]
         )
         expect(stack.calls).deep.equals([
+          {
+            method: 'GET',
+            route: `recording?type=rule-matched&after=${Number.MAX_SAFE_INTEGER}`
+          },
           { method: 'PUT', route: 'rules', body: translated.rule }
         ])
       })
@@ -377,6 +402,16 @@ describe('the chat fault relay', function () {
       )
     })
 
+    it('blocks when the fault server has no recording, before any rule', async function () {
+      const stack = fakeStack()
+      const route = `recording?type=rule-matched&after=${Number.MAX_SAFE_INTEGER}`
+      stack.failures.set(`GET ${route}`, { status: 404, text: 'no route' })
+      const error = await refusal(relayOn(stack).control(['ios', 'send', 'g']))
+      expect(error).instanceOf(BlockedError)
+      expect(error.message).equals("the stack's fault server has no recording")
+      expect(stack.rules).deep.equals([])
+    })
+
     it('rethrows a 500 on PUT rules unchanged', async function () {
       const stack = fakeStack()
       stack.failures.set('PUT rules', { status: 500, text: 'boom' })
@@ -391,7 +426,7 @@ describe('the chat fault relay', function () {
       const stack = fakeStack()
       const relay = relayOn(stack)
       await relay.control(['ios', 'send', 'g'])
-      stack.failures.set('GET recording?type=rule-matched', {
+      stack.failures.set('GET recording?type=rule-matched&after=0', {
         status: 404,
         text: 'no route'
       })
@@ -399,7 +434,7 @@ describe('the chat fault relay', function () {
       expect(error).instanceOf(HarnessError)
       expect(error).not.instanceOf(BlockedError)
       expect(error.message).equals(
-        "the stack's control answered GET recording?type=rule-matched with 404: no route"
+        "the stack's control answered GET recording?type=rule-matched&after=0 with 404: no route"
       )
     })
   })
@@ -487,8 +522,8 @@ describe('the chat fault relay', function () {
       stack.settle('r4', 'closed')
       const audit = await relay.audit()
       expect(stack.calls.slice(-2)).deep.equals([
-        { method: 'GET', route: 'recording?type=rule-matched' },
-        { method: 'GET', route: 'recording?type=rule-settled' }
+        { method: 'GET', route: 'recording?type=rule-matched&after=0' },
+        { method: 'GET', route: 'recording?type=rule-settled&after=0' }
       ])
       expect(audit).deep.equals([
         {
@@ -574,83 +609,41 @@ describe('the chat fault relay', function () {
         }
       ])
     })
-    it("reads the fault server's own rule events: rule ids, ms clocks, no event number, dropped", async function () {
+    it('reads only the events since its first gate, and fails once the recording has dropped one of them', async function () {
       const stack = fakeStack()
-      const base = Date.UTC(2026, 11, 7)
-      const where = {
-        person: ACTOR.userId,
-        conversation: ACTOR.conversationId
-      }
-      const ruleEvents: RuleEvent[] = [
-        {
-          type: 'rule-matched',
-          at: base + 2000,
-          rule: 'r1',
-          class: 'epoch-post',
-          action: 'hold-then-release',
-          method: 'POST',
-          path: `/api/v1/chat/conversations/${ACTOR.conversationId}/epochs`,
-          ...where,
-          query: {}
-        },
-        {
-          type: 'rule-matched',
-          at: base + 1000,
-          rule: 'r2',
-          class: 'epochs',
-          action: 'fail',
-          method: 'GET',
-          path: `/api/v1/chat/conversations/${ACTOR.conversationId}/epochs`,
-          ...where,
-          query: { boxesAfter: '0' }
-        },
-        {
-          type: 'rule-settled',
-          at: base + 3000,
-          rule: 'r1',
-          class: 'epoch-post',
-          ...where,
-          by: 'hold',
-          outcome: 'dropped',
-          status: null
-        }
-      ]
-      const call = async (
-        method: string,
-        route: string,
-        body?: unknown
-      ): Promise<any> => {
-        const type = /^recording\?type=([a-z-]+)$/.exec(route)?.[1]
-        if (method === 'GET' && type != null)
-          // Out of clock order, with no event number: only `at` orders them.
-          return { events: ruleEvents.filter(row => row.type === type) }
-        return await stack.call(method, route, body)
-      }
-      const relay = chatFaultRelay({ call }, { ios: ACTOR })
-      await relay.control(['ios', 'epoch-delay', 'publish', '60000'])
+      stack.foreign()
+      stack.foreign()
+      const relay = relayOn(stack)
       await relay.control(['ios', 'history-outage', 'outage'])
-      expect(await relay.audit()).deep.equals([
-        {
-          gateId: 'outage',
-          remaining: 99,
-          stackAt: '2026-12-07T00:00:01.000Z',
-          method: 'GET',
-          mode: 'failure'
-        },
-        {
-          gateId: 'publish',
-          remaining: 0,
-          stackAt: '2026-12-07T00:00:02.000Z',
-          method: 'POST',
-          mode: 'success'
-        },
-        {
-          gateId: 'publish',
-          remaining: 0,
-          stackAt: '2026-12-07T00:00:03.000Z',
-          event: 'closed',
-          outcome: 'closed'
-        }
+      stack.match('r1', 'GET')
+      stack.match('r1', 'GET')
+      const audit = await relay.audit()
+      expect(stack.calls.slice(-2).map(call => call.route)).deep.equals([
+        'recording?type=rule-matched&after=2',
+        'recording?type=rule-settled&after=2'
+      ])
+      expect(audit.map(row => row.remaining)).deep.equals([99, 98])
+      // Events 1 and 2 were before the gate: dropping them changes nothing.
+      stack.forget(2)
+      expect(await relay.audit()).has.length(2)
+      stack.forget(1)
+      const error = await refusal(relay.audit())
+      expect(error.message).equals(
+        "the fault server's recording no longer holds events 3–3, from the relay's first gate on: its audit would miss them"
+      )
+    })
+
+    it('names the lookups that named nobody since its first gate', async function () {
+      const stack = fakeStack()
+      stack.lookupFailed(401, 'status 401')
+      const relay = relayOn(stack)
+      expect(await relay.lookupFailures?.()).deep.equals([])
+      await relay.control(['ios', 'page', 'p'])
+      stack.lookupFailed(429, 'status 429')
+      stack.lookupFailed(null, 'timeout')
+      expect(await relay.lookupFailures?.()).deep.equals([
+        'event 2: status 429',
+        'event 3: timeout'
       ])
     })
   })
