@@ -132,9 +132,13 @@ A scenario never runs FFmpeg or reaches a stack's Space itself: `ctx.stack.contr
 - **Sponsor recordings.** `recordGame(stackControl(ctx), { gameId, startAt, angles? })` (`rigs/media/sponsorRecordings.ts`) records each angle through `recording`. The legacy specs' SSH version is `recordGameOverSsh` (`sponsorRecordingsLegacy.ts`).
 - **Making the catalogue.** On a Mac, with an FFmpeg that has drawtext and VideoToolbox (the pinned build in `~/.local`), in a scratch directory outside git and any synced folder (about 25 GB): `node -r sucrase/register e2e/faults/stackMediaCatalogue.ts encode|package|upload|verify --dir <dir> --ffmpeg <ffmpeg> [--keys <dev Space keys file>]`. `upload` rewrites `faults/mediaCatalogue.json`; commit it.
 
-## Request rules
+## Request rules and the recording
 
-The stack's fault server (`faults/server.ts`, the proxy in `faults/proxy.ts`) sits between Caddy and the API, so it sees every API request and every `/socket` upgrade. A **request rule** (`faults/requestRules.ts`) fails, empties, defers or holds one kind of request: who sent it, in which conversation, and how often. A spec installs one through `ctx.stack.control.call`:
+The stack's fault server (`faults/server.ts`, the proxy in `faults/proxy.ts`) sits between Caddy and the API, so it sees every API request and every `/socket` upgrade. It applies request rules and keeps a recording of the chat's traffic.
+
+### Request rules
+
+A **request rule** (`faults/requestRules.ts`) fails, empties, defers or holds one kind of request: who sent it, in which conversation, and how often. A spec installs one through `ctx.stack.control.call`:
 
 ```ts
 const { rule } = await ctx.stack.control.call('PUT', 'rules', {
@@ -177,6 +181,35 @@ A rule is `{ class, action, person?, conversation?, beforeAtMost?, times?, holdM
 - The rules run after the scoring outage and the event gates, and before the read delay. A request a gate lets through meets them too.
 
 Chat fault relays and per-person gates build on this interface: they add their classes to `REQUEST_CLASSES` rather than a second proxy.
+
+### The recording
+
+The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. A spec reads the events after the last one it saw:
+
+```ts
+const { lastEvent } = await ctx.stack.control.call('GET', 'recording')
+// ... the app asks for an older page ...
+const { events } = await ctx.stack.control.call(
+  'GET',
+  `recording?after=${lastEvent}&person=${viewerId}&type=history-page`
+)
+```
+
+| Route                                                        | Answer                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| `GET /__e2e/recording?after=<n>&person=&conversation=&type=` | `{ events, lastEvent }`: the events numbered above `after`, filtered |
+| `GET /__e2e/recording/sockets?person=`                       | `{ sockets }`: the sockets open through the proxy now                |
+
+| Type            | When                                                           | Fields                                                                                                                    |
+| --------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `rule-matched`  | a rule claims a request                                        | `ruleId`, `action`, `class`, `method`, `path`, `query`                                                                    |
+| `rule-settled`  | a held request is settled, or its client closes                | `ruleId`, `class`, `by` (`release`, `clear`, `hold`), `outcome` (`forwarded`, `failed`, `closed`), `status` (when failed) |
+| `history-page`  | a `history` request is answered, by the API or an `empty` rule | `query`, `status`, `rows` (`id`, `seq`, `kind`), `empty`, `operationsOnly` (rows, none a `post`), `injected` (by a rule)  |
+| `media-request` | an `attachment` request                                        | `method`, `path`                                                                                                          |
+
+- `query` is the request's parsed query: `before`, `after` and `limit` as numbers when the URL has them, any other parameter as its string, and `{}` for none.
+- To read a history page, the proxy keeps a copy of the API's JSON answer, up to 2 MiB, as it sends the same bytes on. A longer or non-JSON answer streams through unrecorded; a JSON one that does not parse records its `status` with no `rows`.
+- A socket (`faults/socketFrames.ts` decodes its frames as they pass, changing nothing) is `{ connectionId, actorId, path, status, openedAt, clientPayloadBytes, serverPayloadBytes, chatMessageHints }`. `status` is 101, or the upstream's refusal, which carries no payload bytes. Only text and binary frames count; ping, pong and close do not. Each `{ type: 'chat', conversationId, seq, kind }` frame the server sends adds a hint. A socket leaves the list when either side closes.
 
 ## Coverage
 
