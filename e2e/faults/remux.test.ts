@@ -38,11 +38,35 @@ interface Fake {
   served: Array<[string, string, string]>
 }
 
+/** The error pg gives an insert that breaks `events_game_atbat`. */
+function duplicateAtBat(): Error {
+  return Object.assign(
+    new Error(
+      'duplicate key value violates unique constraint "events_game_atbat"'
+    ),
+    { code: '23505', constraint: 'events_game_atbat' }
+  )
+}
+
+const DUPLICATE =
+  'remux: game gam_1 already has at-bat 0: give each remux its own atBatIndex'
+
+const PLAY = {
+  action: 'play',
+  gameId: 'gam_1',
+  battingTeamId: 'tem_2',
+  videoId: 'vid_1',
+  secondsIn: 10,
+  atBatIndex: 0
+}
+
 function fake(
   options: {
     space?: boolean
     database?: boolean
     startAt?: string | null
+    /** What the events insert throws, when it fails. */
+    insert?: Error
   } = {}
 ): Fake {
   const scratch = mkdtempSync(join(tmpdir(), 'e2e-remux-test-'))
@@ -68,6 +92,9 @@ function fake(
               : [{ start_at: options.startAt ?? '2026-11-26T10:00:00.000Z' }],
           rowCount: 1
         }
+      }
+      if (text.startsWith('INSERT INTO events') && options.insert != null) {
+        throw options.insert
       }
       return { rows: [], rowCount: 1 }
     },
@@ -251,6 +278,37 @@ describe('the remux route’s media work', function () {
         })
       )
     ).deep.equals({ status: 404, message: 'video v has no start' })
+  })
+
+  it('answers 409 naming the fix when the game already has that at-bat', async function () {
+    expect(
+      await refused(remuxActions(fake({ insert: duplicateAtBat() }).deps)(PLAY))
+    ).deep.equals({ status: 409, message: DUPLICATE })
+  })
+
+  it('lets any other insert failure through as it was', async function () {
+    const others = [
+      // Another unique constraint on events.
+      Object.assign(new Error('duplicate key on events_pkey'), {
+        code: '23505',
+        constraint: 'events_pkey'
+      }),
+      // The same constraint named, but not a unique violation.
+      Object.assign(new Error('a foreign key failed'), {
+        code: '23503',
+        constraint: 'events_game_atbat'
+      }),
+      new Error('connection terminated')
+    ]
+    for (const other of others) {
+      let thrown: unknown
+      try {
+        await remuxActions(fake({ insert: other }).deps)(PLAY)
+      } catch (error) {
+        thrown = error
+      }
+      expect(thrown).equals(other)
+    }
   })
 
   it('refuses a body it cannot follow, and work the stack cannot do', async function () {
@@ -447,6 +505,21 @@ describe('the fault server’s remux route', function () {
       expect((await post(bare.proxy.url, { action: 'machine' })).status).equals(
         501
       )
+      const duplicate = fake({ insert: duplicateAtBat() })
+      const refusing = await startFaultServer({
+        listen: { host: '127.0.0.1', port: 0 },
+        target: 'http://127.0.0.1:1',
+        token: TOKEN,
+        remux: () => remuxActions(duplicate.deps)
+      })
+      try {
+        expect(await post(refusing.proxy.url, PLAY)).deep.equals({
+          status: 409,
+          body: { error: DUPLICATE }
+        })
+      } finally {
+        await refusing.close()
+      }
     } finally {
       await started.close()
       await bare.close()
