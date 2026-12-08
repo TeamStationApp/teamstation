@@ -42,7 +42,7 @@ import { LevelPeopleTab } from './LevelPeopleTab'
 import { divisionInSeason } from './seasonNames'
 import { useBreakParent } from './useBreakParent'
 
-/** The seasons the Seasons tab reads at a time, and See more adds. */
+/** The seasons first read, and the seasons each See more adds. */
 const SEASON_PAGE = 20
 /** The seasons the Divisions tab shows at first. */
 const DIVISION_SEASONS = 2
@@ -461,14 +461,15 @@ export function LeaguePage(props: LeaguePageProps): React.ReactElement {
                       const next =
                         shownSeasons +
                         (shownSeasons <= DIVISION_SEASONS ? 5 : 10)
-                      // Past the loaded seasons, the next page first.
+                      // Past the loaded seasons, the next page first, and
+                      // only once it is read.
                       const loading =
                         next > (seasons.list ?? []).length && seasons.more
                           ? seasons.loadMore()
-                          : Promise.resolve()
+                          : Promise.resolve(true)
                       loading
-                        .then(() => {
-                          setShownSeasons(next)
+                        .then(read => {
+                          if (read) setShownSeasons(next)
                         })
                         .catch(() => undefined)
                     }}
@@ -630,14 +631,18 @@ interface LeagueSeasons {
   more: boolean
   busy: boolean
   error: string
-  loadMore: () => Promise<void>
+  /** True once a page more is shown; false when it failed or was overtaken. */
+  loadMore: () => Promise<boolean>
   retry: () => void
 }
 
 /**
  * The seasons both tabs show, newest-ending first. They are read again with
  * every `detail` GroupScreen hands the page (shown again, or a note naming
- * one of its divisions), as many as are loaded, so each tab keeps its length.
+ * one of its divisions), as many as are wanted, so each tab keeps its length.
+ * See more is one more such read, a page longer, from the first: the latest
+ * read always answers with the league as it is, so a refresh and See more
+ * never drop each other, and no page lands on a list that has since changed.
  */
 function useLeagueSeasons(
   client: TeamStationClient,
@@ -649,9 +654,11 @@ function useLeagueSeasons(
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const loaded = useRef(0)
+  /** The seasons each read asks for: a page, and one more per See more. */
+  const wanted = useRef(SEASON_PAGE)
   const begin = useLatestRequest()
   const read = useCallback(
-    async (count: number): Promise<void> => {
+    async (count: number): Promise<boolean> => {
       const current = begin()
       try {
         const seasons: SeasonSummary[] = []
@@ -664,48 +671,38 @@ function useLeagueSeasons(
           seasons.push(...page.seasons)
           remaining = page.more && page.seasons.length > 0
         }
-        if (!current()) return
+        if (!current()) return false
         loaded.current = seasons.length
         setList(seasons)
         setMore(remaining)
         setError('')
+        setBusy(false)
+        return true
       } catch {
-        if (current()) setError('The seasons could not load.')
+        if (current()) {
+          setError('The seasons could not load.')
+          setBusy(false)
+        }
+        return false
       }
     },
     [begin, client, leagueId]
   )
   useEffect(() => {
-    read(Math.max(SEASON_PAGE, loaded.current)).catch(() => undefined)
+    read(wanted.current).catch(() => undefined)
   }, [detail, read])
-  const loadMore = async (): Promise<void> => {
-    const current = begin()
-    setBusy(true)
-    try {
-      const page = await client.seasons(leagueId, {
-        limit: SEASON_PAGE,
-        offset: loaded.current
-      })
-      if (!current()) return
-      const seasons = [...(list ?? []), ...page.seasons]
-      loaded.current = seasons.length
-      setList(seasons)
-      setMore(page.more && page.seasons.length > 0)
-      setError('')
-    } catch {
-      if (current()) setError('The seasons could not load.')
-    } finally {
-      setBusy(false)
-    }
-  }
   return {
     list,
     more,
     busy,
     error,
-    loadMore,
+    loadMore: async () => {
+      wanted.current = loaded.current + SEASON_PAGE
+      setBusy(true)
+      return await read(wanted.current)
+    },
     retry: () => {
-      read(Math.max(SEASON_PAGE, loaded.current)).catch(() => undefined)
+      read(wanted.current).catch(() => undefined)
     }
   }
 }

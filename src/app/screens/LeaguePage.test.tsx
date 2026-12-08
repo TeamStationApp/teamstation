@@ -515,7 +515,7 @@ describe('the league page', () => {
     expect(button('Create division')).equals(undefined)
     expect(button('See more')).equals(undefined)
   })
-  it('loads twenty seasons at a time while there are more', async () => {
+  it('shows twenty seasons more with each See more, read again from the first', async () => {
     const asked: Paging[] = []
     const api = leagueClient(paged(numbered(1, 45)), asked)
     await mount(render(api))
@@ -532,8 +532,101 @@ describe('the league page', () => {
     expect(button('See more seasons')).equals(undefined)
     expect(asked).deep.equals([
       { limit: 20, offset: 0 },
-      { limit: 20, offset: 20 },
-      { limit: 20, offset: 40 }
+      { limit: 40, offset: 0 },
+      { limit: 50, offset: 0 }
+    ])
+  })
+  it('shows a season added before See more once, in its place', async () => {
+    const all = numbered(1, 45)
+    const api = leagueClient(paged(all))
+    await mount(render(api))
+    await settle()
+    // Another admin's season, newest-ending: a page read from the twentieth
+    // would repeat Season 20.
+    all.unshift(
+      season('szn_new', 'Summer 2027', '2027-06-01', '2027-08-31', [
+        seasonDivision('division_new_summer', 'Demo Summer')
+      ])
+    )
+    await press('See more seasons')
+    await settle()
+    const rows = labels(label => /^(Season \d+|Summer 2027), /.test(label))
+    expect(rows.map(label => label.split(',')[0])).deep.equals([
+      'Summer 2027',
+      ...numbered(1, 39).map(one => one.name)
+    ])
+    await press('Divisions')
+    await press('See more')
+    expect(
+      labels(label => label.startsWith('Open season ')).map(label =>
+        label.slice('Open season '.length)
+      )
+    ).deep.equals(['Summer 2027', ...numbered(1, 6).map(one => one.name)])
+  })
+  it('keeps the newer read when See more and a reread meet, either first', async () => {
+    const all = numbered(1, 45)
+    const asked: Paging[] = []
+    /** Reads answered when let go, each with the league as it was asked. */
+    const held: Array<() => void> = []
+    let holding = false
+    const serve = paged(all)
+    const api = leagueClient(async page => {
+      const answer = await serve(page)
+      if (holding) await new Promise<void>(resolve => held.push(resolve))
+      return answer
+    }, asked)
+    await mount(page(api, detail))
+    await settle()
+    const shown = (): string[] =>
+      labels(label =>
+        /^(Season \d+|Summer 2027|Autumn 2027), /.test(label)
+      ).map(label => label.split(',')[0])
+    const rehand = async (): Promise<void> => {
+      await act(async () => {
+        root!.render(<ThemeProvider>{page(api, { ...detail })}</ThemeProvider>)
+      })
+    }
+    // A note's reread is out, then a season is added and See more pressed:
+    // See more reads from the first, and the reread answering last changes
+    // nothing.
+    holding = true
+    await rehand()
+    all.unshift(season('szn_summer', 'Summer 2027', '2027-06-01', '2027-08-31'))
+    holding = false
+    await press('See more seasons')
+    await settle()
+    const summerFirst = ['Summer 2027', ...numbered(1, 39).map(one => one.name)]
+    expect(shown()).deep.equals(summerFirst)
+    await act(async () => {
+      held.shift()!()
+    })
+    await settle()
+    expect(shown()).deep.equals(summerFirst)
+    // See more is out when another season is added and the page is shown
+    // again: the reread carries See more's page, and See more answering last
+    // changes nothing.
+    asked.length = 0
+    holding = true
+    await press('See more seasons')
+    all.unshift(season('szn_autumn', 'Autumn 2027', '2027-09-01', '2027-11-30'))
+    holding = false
+    await rehand()
+    await settle()
+    const every = [
+      'Autumn 2027',
+      'Summer 2027',
+      ...numbered(1, 45).map(one => one.name)
+    ]
+    expect(shown()).deep.equals(every)
+    await act(async () => {
+      held.shift()!()
+    })
+    await settle()
+    expect(shown()).deep.equals(every)
+    expect(button('See more seasons')).equals(undefined)
+    expect(asked).deep.equals([
+      { limit: 50, offset: 0 },
+      { limit: 50, offset: 0 }
     ])
   })
   it('groups the Divisions tab by season: two, then five more, then ten', async () => {
@@ -567,12 +660,39 @@ describe('the league page', () => {
     expect(button('See more')).equals(undefined)
     expect(asked).deep.equals([
       { limit: 20, offset: 0 },
-      { limit: 20, offset: 20 }
+      { limit: 40, offset: 0 }
     ])
     await press('Open season Season 3')
     expect(into.seasons).deep.equals(['szn_3'])
     await press('Open Division 3')
     expect(into.groups).deep.equals([{ kind: 'division', id: 'division_3' }])
+  })
+  it('shows no more seasons on the Divisions tab when their page fails', async () => {
+    let fail = false
+    const serve = paged(numbered(1, 25))
+    const api = leagueClient(async page => {
+      if (fail) throw new Error('offline')
+      return await serve(page)
+    })
+    await mount(render(api, opened(), 'divisions'))
+    await settle()
+    const pills = (): string[] =>
+      labels(label => label.startsWith('Open season '))
+    await press('See more')
+    await press('See more')
+    expect(pills()).length(17)
+    fail = true
+    await press('See more')
+    await settle()
+    expect(text()).includes('The seasons could not load.')
+    fail = false
+    await press('Retry seasons')
+    await settle()
+    // The tab is as it was; the next See more shows the rest.
+    expect(pills()).length(17)
+    await press('See more')
+    expect(pills()).length(25)
+    expect(button('See more')).equals(undefined)
   })
   it('says when a season has no divisions', async () => {
     const api = leagueClient(async () => ({
