@@ -1009,6 +1009,8 @@ async function runMode(
   let restorePendingPreferences: (() => Promise<void>) | undefined
   /** The chat fault relay, for a mode that faults the coach's requests. */
   let relay: ChatFaultRelay | undefined
+  /** Whether the body threw, so the relay clear's failure never hides it. */
+  let bodyFailed = false
   /** Starts maestro-d's recording of the phone's screen, kept as `<name>.mp4`. */
   async function startRecording(name: string): Promise<void> {
     await m.startRecording({ path: name })
@@ -3401,6 +3403,10 @@ async function runMode(
       return
     }
     if (['fault-page', 'fault-empty'].includes(mode)) {
+      // Hc's chat engine still runs, and a catch-up or an unsynced open of
+      // its own reads with `before`, the `history-page` class these rules
+      // fault. Nothing posts or alerts while a rule is live here, so it sends
+      // none; a body that posts then must call `world.away('Hc')` first.
       const exhausted = mode === 'fault-empty'
       stage = exhausted
         ? 'S7-native-paging-exhaustion'
@@ -7326,6 +7332,7 @@ async function runMode(
       await api.chatMessages(fixture.conversationId)
     ).map(row => row.id)
   } catch (error) {
+    bodyFailed = true
     const failurePrefix = `${platform}-m4-${mode}-failure`
     results.failure = { stage, proofPrefix: failurePrefix }
     let hierarchyAvailable = false
@@ -7367,8 +7374,10 @@ async function runMode(
   } finally {
     // Settles whatever a failed body left held; a clear after the body's own
     // sends nothing.
+    const relayClear: { failure?: { error: unknown } } = {}
     if (relay != null)
       await relay.control(['clear']).catch((error: unknown) => {
+        relayClear.failure = { error }
         results.relayClearFailure =
           error instanceof Error ? error.message : String(error)
       })
@@ -7379,6 +7388,12 @@ async function runMode(
       JSON.stringify(results, null, 2)
     )
     await world.stop()
+    // A body that passed (or returned early) fails on rules it could not
+    // clear, which would stay live on the stack; a body's own error is the
+    // one that propagates.
+    if (relayClear.failure != null && !bodyFailed)
+      // eslint-disable-next-line no-unsafe-finally
+      throw relayClear.failure.error
   }
 }
 
