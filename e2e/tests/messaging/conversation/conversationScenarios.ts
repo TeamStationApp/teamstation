@@ -1941,6 +1941,8 @@ export class Scenarios {
   stoppedAfter?: string
   /** This instance's fixture access: the run's, or a unit test's fakes. */
   ownAccess?: ConversationAccess
+  /** A file's path in the run's directory, set by the harness run. */
+  artifact?: (name: string) => string
   get access(): ConversationAccess {
     return need(this.ownAccess, 'Conversation fixture access required')
   }
@@ -2247,16 +2249,13 @@ export class Scenarios {
     )
   }
 
-  /** A control a synchronous callback needs; an asynchronous answer cannot serve it. */
-  controlNow(action: Chat2ControlAction, detail?: Json): Json {
-    const result = this.access.control(this.f, action, detail)
-    if (result instanceof Promise) {
-      result.catch(() => undefined)
-      throw new Chat2Blocked(
-        'This check needs its fixture control before the app starts: ' + action
-      )
-    }
-    return result
+  /** A proving screenshot of the state a check reached, in the run's directory. */
+  async shot(name: string): Promise<void> {
+    const path = need(
+      this.artifact,
+      'Run artifacts required'
+    )(name + '-' + this.ui.surface + '.png')
+    writeFileSync(path, await this.ui.device.screenshot(), { mode: 0o600 })
   }
 
   async snapshot(conversationId: string, afterEvent = 0): Promise<Json> {
@@ -7691,6 +7690,7 @@ export class Scenarios {
           )
           await ui.present(this.controlId('jumpRetry'))
           assert.equal(await ui.draft(), 'Keep pin retry draft')
+          await this.shot('pin-retry')
           const failed = await this.targetBounds(
             'chat-bubble-' + this.f.messages.target.id
           )
@@ -8874,19 +8874,21 @@ export class Scenarios {
       'E11 real cold workspace, deferred old-original request and completed classification',
       async () => {
         this.access.afterArchive(this.f)
-        await ui.coldOpen('/chat/' + conversation, () => {
-          const state = this.controlNow('restore-attention', {
+        await ui.coldOpen('/chat/' + conversation, async () => {
+          const state = await this.access.control(this.f, 'restore-attention', {
             viewerId: this.viewerId,
             conversationId: conversation
           })
           assert.equal(state.cursor, fixture.readCursor)
           cutoff = Number(
-            this.controlNow('snapshot', {
-              viewerId: this.viewerId,
-              conversationId: conversation
-            }).lastEvent
+            (
+              await this.access.control(this.f, 'snapshot', {
+                viewerId: this.viewerId,
+                conversationId: conversation
+              })
+            ).lastEvent
           )
-          this.controlNow('fault', {
+          await this.access.control(this.f, 'fault', {
             phase: 'history-original',
             mode: 'defer',
             beforeAtMost: fixture.readCursor,
@@ -9050,12 +9052,12 @@ export class Scenarios {
           countProgress: [initial + 3, initial + 2, initial + 1, initial],
           onlyFreshRegressionPostsMutated: true
         })
-        await ui.coldOpen('/chat/' + conversation, () => {
-          this.controlNow('restore-attention', {
+        await ui.coldOpen('/chat/' + conversation, async () => {
+          await this.access.control(this.f, 'restore-attention', {
             viewerId: this.viewerId,
             conversationId: conversation
           })
-          this.controlNow('fault', {
+          await this.access.control(this.f, 'fault', {
             phase: 'history-original',
             mode: 'fail',
             beforeAtMost: fixture.readCursor,
@@ -9087,19 +9089,21 @@ export class Scenarios {
       'E11 Back cancels unresolved verification without consuming unseen; empty history terminates',
       async () => {
         let start = 0
-        await ui.coldOpen('/chat/' + conversation, () => {
-          this.controlNow('restore-attention', {
+        await ui.coldOpen('/chat/' + conversation, async () => {
+          await this.access.control(this.f, 'restore-attention', {
             viewerId: this.viewerId,
             conversationId: conversation
           })
           start = Number(
-            this.controlNow('snapshot', {
-              viewerId: this.viewerId,
-              conversationId: conversation,
-              afterEvent: 0
-            }).lastEvent
+            (
+              await this.access.control(this.f, 'snapshot', {
+                viewerId: this.viewerId,
+                conversationId: conversation,
+                afterEvent: 0
+              })
+            ).lastEvent
           )
-          this.controlNow('fault', {
+          await this.access.control(this.f, 'fault', {
             phase: 'history-original',
             mode: 'defer',
             beforeAtMost: fixture.readCursor,
