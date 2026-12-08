@@ -185,7 +185,7 @@ Chat fault relays and per-person gates build on this interface rather than a sec
 
 ### The recording
 
-The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. Every answer carries `firstEvent`, the oldest number it still holds: a spec that needs every event since some `lastEvent` fails when `firstEvent` is past `lastEvent + 1`, since the ones between fell off the cap. A spec reads the events after the last one it saw:
+The fault server always records (`faults/chatRecording.ts`). It keeps the newest 20,000 events, each numbered by `event`, which rises by one across the whole server, with `at`, `type`, `actorId` (the person who asked, or `null`) and, where the path names one, `conversationId`. Every answer carries `firstEvent`, the oldest number it still holds: a spec that needs every event since some `lastEvent` fails when `firstEvent` is past `lastEvent + 1`, since the ones between fell off the cap. The conversation fixture's snapshot (`rigs/chat/fixtureProxy.ts`) does this for every `afterEvent` it handed out. A spec reads the events after the last one it saw:
 
 ```ts
 const { lastEvent } = await ctx.stack.control.call('GET', 'recording')
