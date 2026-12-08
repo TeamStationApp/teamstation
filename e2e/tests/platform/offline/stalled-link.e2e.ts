@@ -57,6 +57,14 @@ export default offlineSpec({
     'On a stalled link scoring waits only for its deadline, Confirm Swap, Refresh and leaving scoring never wait, and the queue drains without a relaunch',
   fixtures: ['offline-cache'],
   minutes: 15,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'stall-deadline': ['network-shaping'],
+    'swap-stalled': ['network-shaping'],
+    'refresh-stalled': ['network-shaping'],
+    'exit-stalled': ['network-shaping'],
+    'drain-without-relaunch': ['network-shaping']
+  },
   scenarios: {
     'stall-deadline': async ctx => {
       await offlineWorld(ctx)

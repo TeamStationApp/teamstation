@@ -106,6 +106,11 @@ export default offlineSpec({
     'Screens opened online paint again on a relaunch with the network dropped, under the offline banner, and the phone reads only what it opened',
   fixtures: ['offline-cache', 'coach-game'],
   minutes: 20,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'cold-relaunch-offline': ['network-shaping'],
+    'relaunch-banners': ['network-shaping']
+  },
   scenarios: {
     'prefetch-discipline': async ctx => {
       const world = await offlineWorld(ctx)

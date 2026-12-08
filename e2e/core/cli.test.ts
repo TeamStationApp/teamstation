@@ -10,6 +10,7 @@ import { describe, it } from 'mocha'
 import { attachStack, forgetStack, STACKS } from './attach'
 import { handleOf, main, needsOf, passed, runProvider } from './cli'
 import type { MachineRemote } from './machine'
+import { buildManifest } from './manifest'
 import { BlockedError, HarnessError } from './result'
 
 /** A provider that prints `out` and exits with `code`, recording how it was run. */
@@ -141,6 +142,95 @@ describe('needs --json', function () {
     expect(
       String(await failure(async () => await main(['dump', 'x'])))
     ).contains('dump wants <world> --stack')
+  })
+})
+
+describe('the declared scenario needs on the real tree', function () {
+  this.timeout(60000)
+
+  it('fold the shaped and appearance scenarios’ features into their rows alone', function () {
+    const rows = new Map(
+      buildManifest().scenarios.map(row => [row.id, row] as const)
+    )
+    const roles = (id: string, surface: string): unknown[] => {
+      const row = rows.get(id)
+      expect(row, id).to.not.equal(undefined)
+      expect(row).to.not.have.property('scenarioNeeds')
+      return (row!.surfaces as any)[surface].devices
+    }
+    for (const surface of ['ios-app', 'android-app']) {
+      const phone = surface === 'ios-app' ? 'ios-phone' : 'android-phone'
+      expect(
+        roles('platform/offline/stalled-link#stall-deadline', surface)
+      ).deep.equals([
+        {
+          role: 'phone',
+          needs: [phone, 'gpu', 'network-shaping'],
+          simulator: 'never'
+        }
+      ])
+    }
+    expect(
+      roles('platform/offline/held-edits#offline-scoring', 'ios-app')
+    ).deep.equals([
+      {
+        role: 'device',
+        needs: ['ios-phone', 'gpu', 'network-shaping'],
+        simulator: 'never'
+      }
+    ])
+    expect(
+      roles('platform/offline/held-edits#refused-state', 'ios-app')
+    ).deep.equals([
+      { role: 'device', needs: ['ios-phone', 'gpu'], simulator: 'never' }
+    ])
+    expect(
+      roles('app-shell/tab-bar/system#unread-in-dark-appearance', 'ios-app')
+    ).deep.equals([
+      {
+        role: 'device',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      }
+    ])
+    expect(roles('app-shell/tab-bar/system#five-tabs', 'ios-app')).deep.equals([
+      { role: 'device', needs: ['ios-phone'], simulator: 'allowed' }
+    ])
+    const scorers = roles(
+      'scoring/concurrent/two-phones#network-recovery-older-a',
+      'web-safari-ios'
+    ) as Array<{ role: string; needs: string[]; simulator: string }>
+    expect(scorers.map(role => role.role)).deep.equals(['scorer-a', 'scorer-b'])
+    for (const role of scorers) {
+      expect(role.needs).to.include('network-shaping')
+      expect(role.simulator).equals('never')
+    }
+    for (const role of roles(
+      'scoring/concurrent/two-phones#follow',
+      'web-safari-ios'
+    ) as Array<{ needs: string[] }>) {
+      expect(role.needs).to.not.include('network-shaping')
+    }
+  })
+
+  it('print the spec’s scenarioNeeds in needs --json', function () {
+    const needs = needsOf('platform/offline/stalled-link') as {
+      scenarioNeeds: Record<string, string[]>
+    }
+    expect(needs.scenarioNeeds).deep.equals({
+      'stall-deadline': ['network-shaping'],
+      'swap-stalled': ['network-shaping'],
+      'refresh-stalled': ['network-shaping'],
+      'exit-stalled': ['network-shaping'],
+      'drain-without-relaunch': ['network-shaping']
+    })
+    expect(
+      (
+        needsOf('app-shell/tab-bar/reduced-transparency') as {
+          scenarioNeeds: Record<string, string[]>
+        }
+      ).scenarioNeeds
+    ).deep.equals({ system: ['appearance'], capsule: ['appearance'] })
   })
 })
 

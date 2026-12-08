@@ -83,6 +83,11 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'network-recovery-older-a': ['network-shaping'],
+    'network-recovery-older-b': ['network-shaping']
+  },
   scenarios: {
     follow: journey('follow', async rig => {
       await rig.open()

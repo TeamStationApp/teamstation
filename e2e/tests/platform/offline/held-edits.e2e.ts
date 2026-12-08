@@ -267,6 +267,10 @@ export default defineHarness({
   // The scenarios set and clear `api-hang` themselves, as setup.
   faults: [],
   manual: false,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'offline-scoring': ['network-shaping']
+  },
   scenarios: {
     // Taps nothing this work adds, so it runs on the base build too: the
     // before and after screenshots.

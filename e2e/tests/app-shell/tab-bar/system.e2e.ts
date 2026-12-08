@@ -60,6 +60,11 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // The scenarios that set the phone's OS appearance or accessibility settings.
+  scenarioNeeds: {
+    'unread-in-dark-appearance': ['appearance'],
+    'reduce-motion-compact': ['appearance']
+  },
   scenarios: {
     'reduce-motion-compact': async ctx => {
       const handset = await longHome(ctx)
