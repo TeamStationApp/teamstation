@@ -6,7 +6,8 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   type ChatFaultRelay,
-  chatFaultRelay
+  chatFaultRelay,
+  UNTIL_CLEAR
 } from '../../../rigs/chat/chatFaultRelay'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -517,13 +518,15 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
     assert.equal(await posts(client, dm.id), 3)
     await r.shot(one, 'concurrent-fresh-messages.png')
     // The holder returns while both recovery deliveries, then both current
-    // sends, are held.
+    // sends, are held. They hold until the clear below, not on a timer: the
+    // holder's attach and sign-in, and the waits, fall inside the hold, and a
+    // slow stack must not release them before the barrier is checked.
     for (const actor of ['one', 'two'])
       await faults.control([
         actor,
         'history-delay',
         'history-' + actor,
-        '60000'
+        UNTIL_CLEAR
       ])
     const reopen = Promise.all([r.open(one, dm.id), r.open(two, dm.id)])
     reopen.catch(() => {})
@@ -532,7 +535,12 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
     await r.open(holder, dm.id)
     for (const text of [first, raceOne, raceTwo]) await r.message(holder, text)
     for (const actor of ['one', 'two'])
-      await faults.control([actor, 'pending-success', 'send-' + actor, '60000'])
+      await faults.control([
+        actor,
+        'pending-success',
+        'send-' + actor,
+        UNTIL_CLEAR
+      ])
     const sends = Promise.all([r.send(one, duringOne), r.send(two, duringTwo)])
     sends.catch(() => {})
     await consumed(faults, ['send-one', 'send-two'])
