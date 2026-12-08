@@ -62,7 +62,7 @@ async function main(): Promise<void> {
   const address = server.address()
   if (address == null || typeof address === 'string')
     throw new Error('No server')
-  const daemon = await maestro(process.env.MAESTRO_D ?? 'game-recording')
+  const daemon = await maestro(process.env.MASON_DAEMON ?? 'game-recording')
   const session = await browserSession(
     daemon,
     process.env.TS_UI_DEVICE ?? 'game-recording-web',

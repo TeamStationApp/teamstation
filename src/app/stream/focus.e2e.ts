@@ -1,6 +1,6 @@
 // Physical phone, already signed in with the recording preview open.
 // Claim the device before running; the script never acquires or steals a lease.
-// FOCUS_DEVICE, FOCUS_PLATFORM, FOCUS_APP, MAESTRO_D, MAESTRO_D_CLIENT_ROOT,
+// FOCUS_DEVICE, FOCUS_PLATFORM, FOCUS_APP, MASON_DAEMON, MASON_CLI_ROOT,
 // ARTIFACT_DIR required. FOCUS_RECORD=1 starts and stops a take around the checks.
 // Optional FOCUS_NEAR/FOCUS_FAR are normalized x,y points on placed contrast targets.
 // Optical sharpness and crossing-subject retention require inspecting the saved video.
@@ -31,13 +31,13 @@ const wait = async (ms: number): Promise<void> => {
 }
 
 async function main(): Promise<void> {
-  const { MaestroD } = require(required('MAESTRO_D_CLIENT_ROOT'))
+  const { Mason } = require(required('MASON_CLI_ROOT'))
   const platform = required('FOCUS_PLATFORM')
   assert(platform === 'ios' || platform === 'android')
   const dir = required('ARTIFACT_DIR')
   await mkdir(dir, { recursive: true })
-  const m = await MaestroD.attach({
-    name: required('MAESTRO_D'),
+  const m = await Mason.attach({
+    name: required('MASON_DAEMON'),
     device: required('FOCUS_DEVICE'),
     platform,
     appId: required('FOCUS_APP'),

@@ -190,7 +190,7 @@ export async function withUserIdsBrowser<T>(
       'browser-cleanup.log',
       `$ launch ${device}: exclusive browser lock acquired`
     )
-    daemon = await maestro(process.env.MAESTRO_D ?? 'userIds')
+    daemon = await maestro(process.env.MASON_DAEMON ?? 'userIds')
     session = await browserSession(
       daemon,
       device,

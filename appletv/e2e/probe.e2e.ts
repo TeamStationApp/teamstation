@@ -13,7 +13,7 @@ async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
     TV_ARTIFACTS: artifacts,
-    MAESTRO_D_CLIENT_ROOT: clientRoot,
+    MASON_CLI_ROOT: clientRoot,
     TV_METRO_URL: metro,
     TV_PROBE_FILE: video
   } = process.env
@@ -34,11 +34,11 @@ async function main(): Promise<void> {
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const urls = [0, 1, 2, 3].map(i => `${origin}/clock.mp4?angle=${i}`)
-  const { MaestroD } = createRequire(path.join(clientRoot, 'package.json'))(
+  const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )
-  const daemon = await MaestroD.connect({
-    name: process.env.MAESTRO_D ?? 'appleTvNative'
+  const daemon = await Mason.connect({
+    name: process.env.MASON_DAEMON ?? 'appleTvNative'
   })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
   async function clocks(): Promise<number[]> {

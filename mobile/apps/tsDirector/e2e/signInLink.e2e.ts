@@ -17,7 +17,7 @@ import { maestroBin, maestroClient, type MaestroDevice } from '../../../test/mae
  *
  * Then:
  *
- *   MAESTRO_D=sign-in-link-director \
+ *   MASON_DAEMON=sign-in-link-director \
  *   DIRECTOR_DEVICE_UDID=<udid> \
  *   TS_E2E_EMAIL=<an address whose mail the command below can read> \
  *   SEAT_MAIL_LINK=<command: `newest <email>` prints the newest sign-in mail's id,
@@ -48,16 +48,10 @@ type Device = MaestroDevice & { shot: (name: string) => Promise<void> }
 /** Director on the named device, through this run's own daemon, as an iOS app. */
 async function attach(daemon: string, device: string): Promise<Device> {
   const bin = maestroBin()
-  console.log(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
-  const { MaestroD } = maestroClient()
-  const connection = await MaestroD.connect({ name: daemon, bin })
-  const teamId = process.env.MAESTRO_D_TEAM_ID
-  const m = await connection.attach({
-    device,
-    platform: 'ios',
-    appId: APP_ID,
-    ...(teamId != null && teamId !== '' ? { teamId } : {})
-  })
+  console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+  const { Mason } = maestroClient()
+  const connection = await Mason.connect({ name: daemon, bin })
+  const m = await connection.attach({ device, platform: 'ios', appId: APP_ID })
   const dir = required('E2E_ARTIFACT_DIR')
   mkdirSync(dir, { recursive: true })
   const shot = async (name: string): Promise<void> => {
@@ -81,7 +75,7 @@ async function visible(
 
 async function main(): Promise<void> {
   const email = required('TS_E2E_EMAIL')
-  const m = await attach(required('MAESTRO_D'), required('DIRECTOR_DEVICE_UDID'))
+  const m = await attach(required('MASON_DAEMON'), required('DIRECTOR_DEVICE_UDID'))
   try {
     await m.launchApp({ appId: APP_ID, stopApp: true, arguments: { uiTest: true } })
     if (await visible(m, 'start-directing', 30000)) await m.tapOn({ id: 'start-directing' })

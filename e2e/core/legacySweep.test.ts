@@ -1,8 +1,159 @@
-import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import type { spawnSync } from 'node:child_process'
 
-import { endedSweep } from './legacySweep'
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import {
+  type DaemonDeps,
+  daemonEnv,
+  daemonPid,
+  endedSweep,
+  masonBin,
+  restartDaemon
+} from './legacySweep'
 import { HarnessError } from './result'
+
+const UNSET =
+  'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+
+interface Call {
+  args: string[]
+  env?: NodeJS.ProcessEnv
+}
+
+/** A `mason` that answers `daemon status` from `statuses` in turn. */
+function fakeMason(options: {
+  statuses: Array<{ status: number; stdout: string }>
+  start?: { status: number; stderr: string }
+  alive?: (pid: number) => boolean
+}): { deps: DaemonDeps; calls: Call[]; kills: Array<[number, unknown]> } {
+  const calls: Call[] = []
+  const kills: Array<[number, unknown]> = []
+  const statuses = [...options.statuses]
+  const fake = (
+    _bin: string,
+    args: readonly string[],
+    spawnOptions?: { env?: NodeJS.ProcessEnv }
+  ): { status: number; stdout: string; stderr: string } => {
+    calls.push({ args: [...args], env: spawnOptions?.env })
+    if (args[1] === 'status') {
+      const next = statuses.shift() ?? { status: 3, stdout: '' }
+      return { ...next, stderr: '' }
+    }
+    if (args[1] === 'start') {
+      return { stdout: '', ...(options.start ?? { status: 0, stderr: '' }) }
+    }
+    return { status: 0, stdout: '', stderr: '' }
+  }
+  return {
+    deps: {
+      spawnSync: fake as unknown as typeof spawnSync,
+      kill: (pid, signal) => {
+        kills.push([pid, signal])
+        if (signal === 0 && options.alive?.(pid) !== true) {
+          throw new Error('ESRCH')
+        }
+        return true
+      }
+    },
+    calls,
+    kills
+  }
+}
+
+describe('the legacy sweep on Mason', function () {
+  let original: NodeJS.ProcessEnv
+  beforeEach(function () {
+    original = process.env
+    process.env = { ...original }
+  })
+  afterEach(function () {
+    process.env = original
+  })
+
+  it('takes the binary from MASON_CLI_BIN, and refuses to run without it', function () {
+    process.env.MASON_CLI_BIN = '/runner/mason/bin/mason'
+    expect(masonBin()).equals('/runner/mason/bin/mason')
+    for (const unset of [undefined, '']) {
+      if (unset == null) delete process.env.MASON_CLI_BIN
+      else process.env.MASON_CLI_BIN = unset
+      process.env.PATH = '/usr/local/bin'
+      expect(() => masonBin()).throws(UNSET)
+    }
+  })
+
+  it("reads a running daemon's pid from `mason daemon status`", function () {
+    const { deps, calls } = fakeMason({
+      statuses: [
+        {
+          status: 0,
+          stdout: 'daemon "web" running (pid 4242, socket /tmp/web.sock)\n'
+        },
+        { status: 3, stdout: '' }
+      ]
+    })
+    expect(daemonPid('mason', 'web', deps)).equals(4242)
+    expect(daemonPid('mason', 'web', deps)).equals(undefined)
+    expect(calls.map(call => call.args)).deep.equals([
+      ['daemon', 'status', '--daemon', 'web'],
+      ['daemon', 'status', '--daemon', 'web']
+    ])
+  })
+
+  it('stops a running daemon, kills it if it outlives the stop, and starts it with the daemon home', function () {
+    process.env.MASON_DAEMON_HOME = '/runner/mason/daemon'
+    const { deps, calls, kills } = fakeMason({
+      statuses: [{ status: 0, stdout: 'running (pid 77, socket s)' }],
+      alive: pid => pid === 77
+    })
+    restartDaemon('mason', 'ios', deps)
+    expect(calls.map(call => call.args)).deep.equals([
+      ['daemon', 'status', '--daemon', 'ios'],
+      ['daemon', 'stop', '--daemon', 'ios'],
+      ['daemon', 'start', '--daemon', 'ios', '--idle-timeout', '0']
+    ])
+    expect(kills).deep.equals([
+      [77, 0],
+      [77, 'SIGKILL']
+    ])
+    const env = calls[2].env ?? {}
+    expect(env.MASON_DAEMON_HOME).equals('/runner/mason/daemon')
+    expect(
+      Object.keys(env).filter(key => key.includes('RUNNER_HOME'))
+    ).deep.equals([])
+  })
+
+  it('leaves a daemon that the stop ended, and starts one that was not running', function () {
+    const stopped = fakeMason({
+      statuses: [{ status: 0, stdout: 'running (pid 78, socket s)' }]
+    })
+    restartDaemon('mason', 'android', stopped.deps)
+    expect(stopped.kills).deep.equals([[78, 0]])
+    const idle = fakeMason({ statuses: [{ status: 3, stdout: '' }] })
+    restartDaemon('mason', 'android', idle.deps)
+    expect(idle.calls.map(call => call.args[1])).deep.equals([
+      'status',
+      'start'
+    ])
+    expect(idle.kills).deep.equals([])
+  })
+
+  it('names the daemon when it will not start', function () {
+    const { deps } = fakeMason({
+      statuses: [],
+      start: { status: 1, stderr: 'no socket' }
+    })
+    expect(() => {
+      restartDaemon('mason', 'web-1', deps)
+    }).throws('mason daemon start web-1 failed: no socket')
+  })
+
+  it('starts a daemon in this environment', function () {
+    process.env.MASON_DAEMON_HOME = '/scratch/home'
+    expect(daemonEnv().MASON_DAEMON_HOME).equals('/scratch/home')
+    expect(daemonEnv()).not.equals(process.env)
+  })
+})
 
 describe('a sweep on an attached stack whose forward ends mid-sweep', function () {
   const why =

@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 /**
- * What the replay's end-to-end scenarios share: the maestro-d client, a
+ * What the replay's end-to-end scenarios share: the Mason client, a
  * session for a seeded account, and where the artifacts go.
  *
- *   MAESTRO_D               the daemon's name
- *   MAESTRO_D_CLIENT_ROOT   the maestro-d npm package directory
+ *   MASON_DAEMON               the daemon's name
+ *   MASON_CLI_ROOT   the @edge.app/mason-cli package directory
  *   REPLAY_API              the API, e.g. http://127.0.0.1:9150/api/v1
  *   REPLAY_WEB_URL          the web app, e.g. http://127.0.0.1:8150
  *   REPLAY_SERVER_LOG       the API's log, where sign-in codes are written
@@ -63,11 +63,11 @@ export function required(key: string): string {
 }
 
 export async function connect(): Promise<Daemon> {
-  const clientRoot = required('MAESTRO_D_CLIENT_ROOT')
-  const { MaestroD } = createRequire(join(resolve(clientRoot), 'package.json'))(
-    'maestro-d'
-  ) as { MaestroD: Client }
-  return await MaestroD.connect({ name: required('MAESTRO_D') })
+  const clientRoot = required('MASON_CLI_ROOT')
+  const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
+    '@edge.app/mason-cli'
+  ) as { Mason: Client }
+  return await Mason.connect({ name: required('MASON_DAEMON') })
 }
 
 /** A Chromium page at a phone's size, or another size when given. */
@@ -78,7 +78,7 @@ export async function attachWeb(
   name = 'web'
 ): Promise<Device> {
   return await daemon.attach({
-    device: `${required('MAESTRO_D')}-${name}-${windowSize}`,
+    device: `${required('MASON_DAEMON')}-${name}-${windowSize}`,
     platform: 'web',
     appId: required('REPLAY_WEB_URL'),
     extra: { browser: 'chromium', windowSize },

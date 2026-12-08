@@ -47,23 +47,23 @@ function containsRow(tree: Node, row: Array<string | number>): boolean {
 async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
-    MAESTRO_D_CLIENT_ROOT: root,
+    MASON_CLI_ROOT: root,
     TV_METRO_URL: metro
   } = process.env
   assert(
     device !== undefined &&
       root !== undefined &&
       metro !== undefined &&
-      process.env.MAESTRO_D !== undefined &&
-      process.env.MAESTRO_D_WEB !== undefined
+      process.env.MASON_DAEMON !== undefined &&
+      process.env.MASON_DAEMON_WEB !== undefined
   )
   assert.equal(process.env.TV_CAPTURE_MODE, 'none')
-  const { MaestroD } = createRequire(path.join(root, 'package.json'))(
+  const { Mason } = createRequire(path.join(root, 'package.json'))(
     './dist/cjs/index.js'
   )
   const h = await tvFixture({ scored: true, webRoot: path.resolve('dist') })
-  const daemon = await MaestroD.connect({ name: process.env.MAESTRO_D })
-  const webDaemon = await MaestroD.connect({ name: process.env.MAESTRO_D_WEB })
+  const daemon = await Mason.connect({ name: process.env.MASON_DAEMON })
+  const webDaemon = await Mason.connect({ name: process.env.MASON_DAEMON_WEB })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
   let browser: any
   const client = new TeamStationClient({
@@ -243,7 +243,7 @@ async function main(): Promise<void> {
   try {
     const first = await publish(actions.slice(0, 1))
     browser = await webDaemon.attach({
-      device: `${process.env.MAESTRO_D_WEB}-replay`,
+      device: `${process.env.MASON_DAEMON_WEB}-replay`,
       platform: 'web',
       appId: h.origin,
       extra: { browser: 'chromium', windowSize: '1280x900' },

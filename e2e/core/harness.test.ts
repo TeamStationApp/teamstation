@@ -371,7 +371,9 @@ describe('the harness entry', function () {
     for (const line of source.split('\n')) {
       if (line.includes("from './maestro'")) expect(line).match(/^import type /)
     }
-    expect(source).not.match(/require\(['"]maestro-d['"]\)|from 'maestro-d'/)
+    expect(source).not.match(
+      /require\(['"]@edge\.app\/mason-cli['"]\)|from '@edge\.app\/mason-cli'/
+    )
     expect(source).not.match(/connectDaemon|maestroClient\(|hubDaemon/)
     expect(source).contains("import type { MaestroDevice } from './maestro'")
   })

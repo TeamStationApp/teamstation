@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { BlockedError } from './result'
 import type { LocalSettings } from './settings'
 
-/** The part of the maestro-d client the framework uses. */
+/** The part of the Mason client the framework uses. */
 export interface MaestroDevice {
   [command: string]: any
   screenshot: () => Promise<Uint8Array>
@@ -23,35 +22,43 @@ export interface MaestroDaemon {
   shutdown: () => Promise<unknown>
 }
 
+const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+
+/** `@edge.app/mason-cli`'s directory: MASON_CLI_ROOT, else the settings', required. */
 function clientRoot(settings: LocalSettings): string {
-  return resolve(
-    settings.maestroClientRoot ??
-      join(homedir(), 'git', 'maestro-d', 'npm', 'maestro-d')
-  )
+  const root = process.env.MASON_CLI_ROOT ?? settings.maestroClientRoot
+  if (root == null || root === '') {
+    throw new BlockedError(`MASON_CLI_ROOT is not set: ${UNDER_RUNNER}`)
+  }
+  return resolve(root)
 }
 
-export function maestroBin(settings: LocalSettings): string {
-  return (
-    settings.maestroBin ?? join(homedir(), '.maestro-d', 'bin', 'maestro-d')
-  )
+/** The `mason` binary: MASON_CLI_BIN, required; never `mason` from PATH. */
+export function maestroBin(): string {
+  const bin = process.env.MASON_CLI_BIN
+  if (bin == null || bin === '') {
+    throw new BlockedError(`MASON_CLI_BIN is not set: ${UNDER_RUNNER}`)
+  }
+  return bin
 }
 
 /**
- * The client from its checkout, so TeamStation takes no dependency on it. A missing
- * build blocks the run and says how to make one.
+ * The Mason client, `@edge.app/mason-cli`, from its package directory, so
+ * TeamStation takes no dependency on it. A directory without the built client
+ * blocks the run.
  */
 export function maestroClient(settings: LocalSettings): {
-  MaestroD: {
+  Mason: {
     connect: (options: Record<string, unknown>) => Promise<MaestroDaemon>
   }
 } {
   const root = clientRoot(settings)
   if (!existsSync(join(root, 'dist', 'cjs', 'index.js'))) {
     throw new BlockedError(
-      `maestro-d client is not built at ${root}: run \`npm run build\` there`
+      `no built @edge.app/mason-cli client at ${root}: ${UNDER_RUNNER}`
     )
   }
-  return createRequire(join(root, 'package.json'))('maestro-d')
+  return createRequire(join(root, 'package.json'))('@edge.app/mason-cli')
 }
 
 /** The part of a hub client the framework uses (maestro-d `docs/daemon/js.md`). */
@@ -157,7 +164,7 @@ export function routingDaemon(
 }
 
 /**
- * One daemon per run, with `maestro-d ps` logged first so a holder is
+ * One daemon per run, with `mason daemon ps` logged first so a holder is
  * visible. With `maestroHub` set, a `<udid>@<hub>` device goes through the
  * hub instead, through which nothing is spawned here.
  */
@@ -174,11 +181,10 @@ export async function connectDaemon(
     if (!existsSync(tokenFile)) {
       throw new BlockedError(`maestro-d hub token is not at ${tokenFile}`)
     }
-    // The client still packs and uploads files with the local binary.
-    const bin = maestroBin(settings)
-    if (existsSync(bin)) process.env.MAESTRO_D_BIN = bin
-    const { MaestroD } = maestroClient(settings)
-    const hub = (await MaestroD.connect({
+    // The client still packs and uploads files with the local binary, which
+    // it finds as MASON_CLI_BIN.
+    const { Mason } = maestroClient(settings)
+    const hub = (await Mason.connect({
       hub: address,
       token: readFileSync(tokenFile, 'utf8').trim()
     })) as unknown as MaestroHubClient
@@ -190,22 +196,20 @@ async function connectLocal(
   settings: LocalSettings,
   name: string
 ): Promise<MaestroDaemon> {
-  const bin = maestroBin(settings)
+  const bin = maestroBin()
   if (!existsSync(bin)) {
-    throw new BlockedError(`maestro-d binary is not at ${bin}`)
-  }
-  process.env.MAESTRO_D_BIN = bin
-  if (settings.maestroHome != null) {
-    process.env.MAESTRO_RUNNER_HOME = settings.maestroHome
+    throw new BlockedError(`mason binary is not at ${bin} (MASON_CLI_BIN)`)
   }
   // To stderr: `run` and `detect` print their result as JSON on stdout.
-  console.error(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
-  const { MaestroD } = maestroClient(settings)
-  const daemon = await MaestroD.connect({ name, bin })
-  if (process.env.MAESTRO_D_HUB == null) return daemon
+  console.error(
+    execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim()
+  )
+  const { Mason } = maestroClient(settings)
+  const daemon = await Mason.connect({ name, bin })
+  if (process.env.MASON_URL == null) return daemon
   if (daemon.hub !== true || daemon.close == null) {
     throw new BlockedError(
-      'The configured maestro-d client must support hub leases'
+      'The configured Mason client must support hub leases'
     )
   }
   // The caller already leased this device. Run directories belong to this

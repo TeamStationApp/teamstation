@@ -42,27 +42,29 @@ export function navigationDaemonName(label: string): string {
 }
 export async function maestro(name: string): Promise<MaestroDaemon> {
   const settings = loadSettings()
-  const entry = process.env.TS_MAESTRO_D_CLIENT ?? settings.maestroClientRoot
-  const bin = process.env.MAESTRO_D_BIN ?? settings.maestroBin
-  if (entry == null || bin == null)
-    throw new Error('Configure the maestro-d client and binary for this run')
-  const { MaestroD } = createRequire(resolve('package.json'))(entry)
+  const entry = process.env.MASON_CLI_ROOT ?? settings.maestroClientRoot
+  const bin = process.env.MASON_CLI_BIN
+  if (entry == null || entry === '' || bin == null || bin === '')
+    throw new Error(
+      `${entry == null || entry === '' ? 'MASON_CLI_ROOT' : 'MASON_CLI_BIN'} is not set: run under the devops runner (npm run e2e -- run | exec)`
+    )
+  const { Mason } = createRequire(resolve('package.json'))(entry)
   let localInfo: MaestroDaemon['info']
   const daemon = routingDaemon(
     async () => {
       const config = settings.maestroHub
-      const address = process.env.MAESTRO_D_HUB ?? config?.address
+      const address = process.env.MASON_URL ?? config?.address
       if (address == null || address === '')
-        throw new Error('A hub device needs a maestro-d hub address')
+        throw new Error('A hub device needs a Mason hub address')
       const token =
-        process.env.MAESTRO_D_TOKEN ??
+        process.env.MASON_API_KEY ??
         (config == null
           ? ''
           : (await readFile(config.tokenFile, 'utf8')).trim())
       if (token === '')
-        throw new Error('A hub device needs a maestro-d client token')
-      const teamId = process.env.MAESTRO_TEAM_ID ?? config?.teamId
-      const hub = await MaestroD.connect({ hub: address, token, bin })
+        throw new Error('A hub device needs a Mason client token')
+      const teamId = config?.teamId
+      const hub = await Mason.connect({ hub: address, token, bin })
       return hubDaemon(
         {
           lease: async options => await hub.lease({ ...options, holder: name }),
@@ -72,22 +74,15 @@ export async function maestro(name: string): Promise<MaestroDaemon> {
       )
     },
     async () => {
-      execFileSync(bin, ['ps'], { stdio: 'ignore' })
-      // connect() selects the transport synchronously. An explicitly local
-      // browser or simulator must use its own named Unix socket even during
-      // a mixed run whose hub was specified in the environment.
-      const hub = process.env.MAESTRO_D_HUB
-      try {
-        delete process.env.MAESTRO_D_HUB
-        return MaestroD.connect({ name, bin, idleTimeout: 0 }).then(
-          (local: MaestroDaemon) => {
-            localInfo = local.info
-            return local
-          }
-        )
-      } finally {
-        if (hub != null) process.env.MAESTRO_D_HUB = hub
-      }
+      execFileSync(bin, ['daemon', 'ps'], { stdio: 'ignore' })
+      // An explicitly local browser or simulator uses its own named Unix
+      // socket even during a mixed run whose hub the environment names.
+      return Mason.connect({ name, bin, idleTimeout: 0, hub: false }).then(
+        (local: MaestroDaemon) => {
+          localInfo = local.info
+          return local
+        }
+      )
     }
   )
   // The JS client loaded above supplies these legacy flow commands.

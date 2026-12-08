@@ -4,8 +4,8 @@
 // client, on an iPhone or an Android phone, with the bench radar beside it.
 //
 //   TS_STREAM_IOS_UDID=<iPhone> | TS_STREAM_ANDROID_SERIAL=<Android phone> \
-//   MAESTRO_D=<this agent's daemon> \
-//   MAESTRO_D_CLIENT_ROOT=<maestro-d npm package> [MAESTRO_D_BIN=<binary>] \
+//   MASON_DAEMON=<this agent's daemon> \
+//   MASON_CLI_ROOT=<@edge.app/mason-cli package> [MASON_CLI_BIN=<binary>] \
 //   [TS_STREAM_TEAM_ID=<WebDriverAgent signing team, for an iPhone>] \
 //   TS_STREAM_API=http://<LAN address>:<port>/api/v1 \
 //   TS_STREAM_WEB=http://<LAN address>:<web port> \
@@ -81,8 +81,8 @@ assert(
 )
 const device = (iosDevice ?? androidDevice)!
 const platform: 'ios' | 'android' = iosDevice != null ? 'ios' : 'android'
-const daemonName = required('MAESTRO_D')
-const clientRoot = required('MAESTRO_D_CLIENT_ROOT')
+const daemonName = required('MASON_DAEMON')
+const clientRoot = required('MASON_CLI_ROOT')
 const api = required('TS_STREAM_API').replace(/\/$/, '')
 const web = required('TS_STREAM_WEB').replace(/\/$/, '')
 const serverLog = required('TS_STREAM_SERVER_LOG')
@@ -143,12 +143,12 @@ async function signInLink(): Promise<string> {
 
 async function main(): Promise<void> {
   const requireClient = createRequire(path.join(clientRoot, 'package.json'))
-  const { MaestroD } = requireClient('./dist/cjs/index.js') as {
-    MaestroD: {
+  const { Mason } = requireClient('./dist/cjs/index.js') as {
+    Mason: {
       connect: (options: { name: string; spawn: boolean }) => Promise<Daemon>
     }
   }
-  const daemon = await MaestroD.connect({ name: daemonName, spawn: true })
+  const daemon = await Mason.connect({ name: daemonName, spawn: true })
   const m = await daemon.attach({
     device,
     platform,

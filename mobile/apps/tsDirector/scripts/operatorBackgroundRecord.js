@@ -3,16 +3,16 @@
 // control-server keep-alive probe, then return to Director and stop.
 //
 // Invoked by run-maestro.js instead of handing operator-background-record.yaml to
-// maestro-d as a single file, because the keep-alive assert has to run while
+// mason as a single file, because the keep-alive assert has to run while
 // another app is in front.
 
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
-const os = require('node:os')
 const path = require('node:path')
 
 const ROOT = path.resolve(__dirname, '..')
-const RUNNER = path.join(os.homedir(), '.maestro-d', 'bin', 'maestro-d')
+/** The `mason` binary the devops runner hands over; never one from PATH. */
+const RUNNER = process.env.MASON_CLI_BIN
 /** The team that signs this app: its clientConfig.json's, checked by scripts/clientConfig.mjs; empty when there is none. */
 function clientTeam() {
   const result = spawnSync(
@@ -50,8 +50,11 @@ function main() {
   const output = outputIndex >= 0 ? args[outputIndex + 1] : path.join(ROOT, 'maestro', 'reports')
   const useSimulator = args.includes('--sim')
 
+  if (RUNNER == null || RUNNER === '') {
+    fail('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
+  }
   if (!fs.existsSync(RUNNER)) {
-    fail(`maestro-d not found at ${RUNNER}`)
+    fail(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)
   }
 
   const common = [

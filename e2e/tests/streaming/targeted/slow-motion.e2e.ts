@@ -186,8 +186,14 @@ export async function release(ctx: E2eContext): Promise<void> {
         const file = ctx.artifact(
           `${platform}-${kind}-${duration}-${tap ? 'tap' : 'resume'}.mp4`
         )
+        const bin = process.env.MASON_CLI_BIN
+        if (bin == null || bin === '') {
+          throw new Error(
+            'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+          )
+        }
         const capture = spawn(
-          process.env.MAESTRO_D_BIN ?? 'maestro-d',
+          bin,
           ['stream', '--device', udid, '--fps', '60', '-o', file],
           { stdio: ['ignore', 'ignore', 'inherit'] }
         )

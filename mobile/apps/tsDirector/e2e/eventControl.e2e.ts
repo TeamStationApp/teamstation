@@ -35,8 +35,7 @@ import { flatten, type HierarchyNode, maestroBin, maestroClient, type MaestroDev
  * What reaches each game's scoreboard is read with `tools/eventControl/
  * recorder.ts`, so a reading counts only when the seat says it arrived.
  *
- *   MAESTRO_D                 this run's maestro-d daemon
- *   MAESTRO_D_TEAM_ID         WebDriverAgent signing team (iOS devices)
+ *   MASON_DAEMON                 this run's maestro-d daemon
  *   DIRECTOR_DEVICE_UDID      the iPad (hardware UDID)
  *   DIRECTOR_CONTROL_URL      http://<iPad address>:8765
  *   SEAT_URL                  https://<seat host>
@@ -123,16 +122,10 @@ async function device(id: string, platform: 'ios' | 'android', appId: string): P
   if (known != null) return known
   if (daemon == null) {
     const bin = maestroBin()
-    console.log(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
-    daemon = await maestroClient().MaestroD.connect({ name: required('MAESTRO_D'), bin })
+    console.log(execFileSync(bin, ['daemon', 'ps'], { encoding: 'utf8' }).trim())
+    daemon = await maestroClient().Mason.connect({ name: required('MASON_DAEMON'), bin })
   }
-  const teamId = process.env.MAESTRO_D_TEAM_ID ?? ''
-  const m = (await daemon.attach({
-    device: id,
-    platform,
-    appId,
-    ...(platform === 'ios' && teamId !== '' ? { teamId } : {})
-  })) as Device
+  const m = (await daemon.attach({ device: id, platform, appId })) as Device
   held.set(`${id}/${appId}`, m)
   return m
 }

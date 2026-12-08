@@ -3,7 +3,7 @@
  * `-sentryTest crash`, then plainly so the SDK sends the crash it saved. Whether the events
  * arrived is checked against Sentry.
  *
- *   MAESTRO_D=<daemon> MAESTRO_D_CLIENT_ROOT=<maestro-d npm package>
+ *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason-cli package>
  *   DIRECTOR_DEVICE_UDID or DIRECTOR_SIMULATOR_UDID=<iPad> [DIRECTOR_APP=<.app to install>]
  *   node -r sucrase/register mobile/apps/tsDirector/e2e/sentry.e2e.ts
  *
@@ -26,9 +26,9 @@ const pause = async (ms: number): Promise<void> => {
 }
 
 async function main(): Promise<void> {
-  const requireClient = createRequire(path.join(required('MAESTRO_D_CLIENT_ROOT'), 'package.json'))
-  const { MaestroD } = requireClient('./dist/cjs/index.js')
-  const daemon = await MaestroD.connect({ name: required('MAESTRO_D') })
+  const requireClient = createRequire(path.join(required('MASON_CLI_ROOT'), 'package.json'))
+  const { Mason } = requireClient('./dist/cjs/index.js')
+  const daemon = await Mason.connect({ name: required('MASON_DAEMON') })
   const m = await daemon.attach({
     device: process.env.DIRECTOR_DEVICE_UDID ?? required('DIRECTOR_SIMULATOR_UDID'),
     platform: 'ios',

@@ -25,7 +25,7 @@ Use a Maestro D build with explicit tvOS simulator support. Attach the app to th
 
 ```sh
 export TV_METRO_URL='http://127.0.0.1:8081/index.bundle?platform=ios&dev=true&minify=false'
-# Also set TV_ARTIFACTS and MAESTRO_D_CLIENT_ROOT to task-owned paths.
+# Also set TV_ARTIFACTS and MASON_CLI_ROOT to task-owned paths.
 node -r sucrase/register appletv/e2e/auth.e2e.ts
 ```
 

@@ -13,7 +13,7 @@ import { appLinkHost, mailedLink, newestMail, otherServersLink } from '../../../
  *
  * Then:
  *
- *   MAESTRO_D=sign-in-link-cameraman \
+ *   MASON_DAEMON=sign-in-link-cameraman \
  *   CAMERAMAN_DEVICE_UDID=<udid> \
  *   TS_E2E_EMAIL=<an address whose mail the command below can read> \
  *   SEAT_MAIL_LINK=<command: `newest <email>` prints the newest sign-in mail's id,
@@ -38,7 +38,7 @@ function required(key: string): string {
 async function main(): Promise<void> {
   const email = required('TS_E2E_EMAIL')
   const m = await attach({
-    daemon: required('MAESTRO_D'),
+    daemon: required('MASON_DAEMON'),
     device: process.env.CAMERAMAN_DEVICE_UDID,
     appId: APP_ID
   })

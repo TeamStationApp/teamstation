@@ -39,17 +39,17 @@ export async function verifyOAuthWeb(options: {
   authorizeUrl: string
   waitForCallback: () => Promise<URL>
 }): Promise<URL> {
-  const clientRoot = process.env.MAESTRO_D_CLIENT_ROOT
+  const clientRoot = process.env.MASON_CLI_ROOT
   const artifacts = process.env.TS_BUILDS_ARTIFACT_DIR
-  const name = process.env.MAESTRO_D
+  const name = process.env.MASON_DAEMON
   assert(
     clientRoot != null && artifacts != null && name != null,
     'Set the maestro-d client, owned daemon and artifact directory'
   )
-  const { MaestroD } = require(path.join(clientRoot, 'dist/cjs/index.js')) as {
-    MaestroD: { connect: (options: object) => Promise<Daemon> }
+  const { Mason } = require(path.join(clientRoot, 'dist/cjs/index.js')) as {
+    Mason: { connect: (options: object) => Promise<Daemon> }
   }
-  const daemon = await MaestroD.connect({ name })
+  const daemon = await Mason.connect({ name })
   try {
     const device = await daemon.attach({
       device: 'web-builds-approval',
