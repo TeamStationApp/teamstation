@@ -9,7 +9,8 @@ import type { Migration } from '../runner'
  * `notification_events.metadata`, `schedule_previews`). Historical JSON
  * (`audit_log.before`/`after`, the idempotency replays, Tess's messages and
  * analytics) stays as written. Ids keep their `sea_` prefix. A Tess change
- * still pending names 1.x paths, so it is expired; `down` leaves it expired.
+ * still pending that names a 1.x path, key or kind is expired; one that says
+ * season only as a time of year stays pending; `down` leaves the expired ones.
  * The chat triggers it drops and makes again keep the firing mode each had.
  * `up` fails if any season-named object is left.
  */
@@ -206,8 +207,18 @@ update schedule_previews set input = replace(replace(input::text, '"seasons":', 
 update schedule_previews set options = replace(options::text, '"seasonId":', '"divisionId":')::jsonb where options::text ilike '%season%';
 update schedule_previews set edits = replace(edits::text, '"seasonId":', '"divisionId":')::jsonb where edits::text ilike '%season%';
 
--- A Tess change still waiting for its Confirm names 1.x paths and fields.
-update tess_changes set status = 'expired' where status = 'pending' and (path ilike '%season%' or body::text ilike '%season%');
+-- A Tess change still waiting for its Confirm that names a 1.x shape, as
+-- legacySeasons reads one: a season path, a query key or sort naming a
+-- season, a JSON key naming one, or a kind or type of 'season'. A season of
+-- the year in a name or a note is not one.
+update tess_changes set status = 'expired' where status = 'pending' and (
+  path ~ '^/(seasons|(groups|me/groups|me/follows|manage)/season)(/|[?]|$)'
+  or path ~ '/umpire-season-priority(/|[?]|$)'
+  or path ~ '[?&][A-Za-z]*[Ss]eason[A-Za-z]*='
+  or path ~ '[?&]sort=-?season(Priority)?(&|$)'
+  or body::text ~ '"[A-Za-z]*[Ss]eason[A-Za-z]*":'
+  or body::text ~ '"([Kk]ind|[Tt]ype|[A-Za-z]*Kind|[A-Za-z]*Type)": "season"'
+);
 
 alter table chat_conversations add constraint chat_conversations_kind_check CHECK ((kind = ANY (ARRAY['teamStaff'::text, 'teamMembers'::text, 'teamFans'::text, 'divisionStaff'::text, 'divisionAllStaff'::text, 'divisionAnnouncements'::text, 'leagueOrg'::text, 'leagueUmpires'::text, 'dm'::text])));
 alter table chat_conversations add constraint chat_conversations_scope_of_kind CHECK (

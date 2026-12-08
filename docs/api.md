@@ -37,7 +37,7 @@ The same holds for people: the players a roster manager may add to a team are
 account (switched on, with an email) though it plays for no team. That search
 reaches people the asker has no tie to, so it answers only what the result
 card draws (a short name, a picture,
-hands and the teams they play for this division), lists strangers only once
+hands and the teams they play for this season), lists strangers only once
 three letters of a name are typed, and answers once: a bare array of at most
 100 rows, with no cursor and no further pages (see **Lists with no pages**
 below). A search keeps anybody any one typed word finds, so each row found by

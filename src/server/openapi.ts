@@ -12564,7 +12564,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'Tap the link on a laptop while TS Director is still waiting, and ' +
             'this is how the iPad finds out: it polls with a secret only it ' +
-            'holds. `deviceName` asks for a session that lasts a division and ' +
+            'holds. `deviceName` asks for a session that lasts a season and ' +
             'is named, which is what a Director wants and a browser does not.',
           requestBody: {
             required: true,

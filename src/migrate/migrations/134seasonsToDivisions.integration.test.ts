@@ -76,6 +76,7 @@ const TESS_NAMES_PATH = '00000000-0000-4000-8000-000000000001'
 const TESS_NAMES_BODY = '00000000-0000-4000-8000-000000000002'
 const TESS_OTHER = '00000000-0000-4000-8000-000000000003'
 const TESS_DONE = '00000000-0000-4000-8000-000000000004'
+const TESS_TIME_SPAN = '00000000-0000-4000-8000-000000000005'
 const EVENT = '00000000-0000-4000-8000-000000000005'
 const TROUT_EMAIL = 'trout@example.com'
 
@@ -864,13 +865,15 @@ describe('134: seasons become divisions', function () {
       ]
     )
     // Tess's changes: two still waiting that name the old paths or fields,
-    // one waiting that names neither, and one done long ago.
+    // two waiting that name neither (one says season only as a time of
+    // year), and one done long ago.
     await run(
       `insert into tess_changes (id, user_id, method, path, body, summary, status, expires_at) values
         ($1, $5, 'PUT', '/groups/season/' || $6, '{"name": "Spring Season 2027"}', 'Rename Spring Season', 'pending', $7),
         ($2, $5, 'PUT', '/teams/' || $8, '{"seasonId": "sea_spring"}', 'Move Demo Owls', 'pending', $7),
         ($3, $5, 'PUT', '/groups/team/' || $8, '{"name": "Demo Owls 2027"}', 'Rename Demo Owls', 'pending', $7),
-        ($4, $5, 'POST', '/seasons', '{"name": "Demo Fall", "leagueId": "lea_demo_a"}', 'Add Demo Fall', 'done', $7)`,
+        ($4, $5, 'POST', '/seasons', '{"name": "Demo Fall", "leagueId": "lea_demo_a"}', 'Add Demo Fall', 'done', $7),
+        ($9, $5, 'PUT', '/groups/team/' || $8, '{"name": "Fall Season Owls", "note": "Until the end of season"}', 'Rename Demo Owls for the fall season', 'pending', $7)`,
       [
         TESS_NAMES_PATH,
         TESS_NAMES_BODY,
@@ -879,7 +882,8 @@ describe('134: seasons become divisions', function () {
         ruth,
         SPRING,
         new Date(now + 1800000),
-        OWLS
+        OWLS,
+        TESS_TIME_SPAN
       ]
     )
     await run(
@@ -1035,14 +1039,15 @@ describe('134: seasons become divisions', function () {
       .and.not.match(/season/i)
   })
 
-  it('expires a pending Tess change that names the old paths or fields', async () => {
+  it('expires a pending Tess change that names the old paths or fields, and keeps one that says season only as a time of year', async () => {
     expect(
       await rows('select id, status from tess_changes order by id')
     ).deep.equals([
       { id: TESS_NAMES_PATH, status: 'expired' },
       { id: TESS_NAMES_BODY, status: 'expired' },
       { id: TESS_OTHER, status: 'pending' },
-      { id: TESS_DONE, status: 'done' }
+      { id: TESS_DONE, status: 'done' },
+      { id: TESS_TIME_SPAN, status: 'pending' }
     ])
   })
 

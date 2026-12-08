@@ -638,7 +638,7 @@ export function playerRoutes(
         /**
          * Plays of theirs that no recording covers. Counted rather than shown:
          * `no highlights` and `no camera was there` are different answers, and
-         * a child who played all division reads the first as being left out.
+         * a child who played all season reads the first as being left out.
          */
         withoutVideo: seen - out.length
       })

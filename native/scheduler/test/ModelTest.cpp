@@ -623,7 +623,7 @@ TEST_CASE("required matchups: the most placed, each once, and the cause of the r
   CHECK(held.settlement.slots[0] == nullptr);
   CHECK(cause(held.settlement, 0, GameKind::Required) == "manager");
 
-  // A team busy all division: no column at all, no single rule to blame.
+  // A team busy all season: no column at all, no single rule to blame.
   Run busy = run;
   busy.bookings = {{"", {"tem_hawks"}, false, fixtures::at("2027-02-01T00:00:00Z"),
                     fixtures::at("2027-08-01T00:00:00Z")}};

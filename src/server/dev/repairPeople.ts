@@ -27,7 +27,7 @@ import { serverConfig } from '../serverConfig'
  *    also puts back together rows that were separated too eagerly — the rows
  *    that clash with nobody become one person again.
  * 2. **A surname that closed.** The row with the most history is the one that
- *    survives, and the row a scorer used all division is usually the bare first
+ *    survives, and the row a scorer used all season is usually the bare first
  *    name — so `Carson Kelly` became `Carson` on eight children at once. The
  *    survivor takes the fullest name its group holds.
  * 3. **Two team rows for one person.** A merge moves memberships onto the
