@@ -6,8 +6,13 @@ import { after, afterEach, before, describe, it } from 'mocha'
 
 import { stackControl } from '../../core/harness'
 import type { StackControl } from '../../core/spec'
+import { HOLD_CAP_MS } from '../../faults/requestRules'
 import { startFaultServer } from '../../faults/server'
-import { type ChatFaultRelay, chatFaultRelay } from './chatFaultRelay'
+import {
+  type ChatFaultRelay,
+  chatFaultRelay,
+  UNTIL_CLEAR
+} from './chatFaultRelay'
 
 /**
  * The chat fault relay against a fault server started here, in front of a
@@ -176,6 +181,31 @@ describe('the chat fault relay on a fault server', function () {
     for (const row of rows)
       expect(Number.isNaN(Date.parse(row.stackAt))).equals(false)
     expect((await control.call('GET', 'rules')).rules).deep.equals([])
+  })
+
+  it('holds an until-clear send for the fault server’s cap, and forwards it only at the clear', async function () {
+    const r = relay()
+    await r.control(['holder', 'pending-success', 'barrier', UNTIL_CLEAR])
+    const [rule] = (await control.call('GET', 'rules')).rules
+    expect([rule.action, rule.holdMs]).deep.equals([
+      'hold-then-release',
+      HOLD_CAP_MS
+    ])
+    const held = chat('tok-holder', 'POST', MESSAGES)
+    await until('the send is held', async () => await r.held('barrier'))
+    await r.control(['clear'])
+    expect(await held).deep.equals({
+      status: 200,
+      body: { from: 'api', path: MESSAGES }
+    })
+    expect(
+      (await r.audit()).map(({ stackAt: _at, ...row }) => row).at(-1)
+    ).deep.equals({
+      gateId: 'barrier',
+      remaining: 0,
+      event: 'delay-released',
+      outcome: 'forwarded'
+    })
   })
 
   it('fails one send with 503, then lets the next through', async function () {
