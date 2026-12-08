@@ -5,7 +5,9 @@
  * directory. `ConversationAccess` answers the scenarios' fixture actions
  * with what the stack has: setup statements, providers, the fault server's
  * request rules and recording (`fault`, `clear-fault` and `snapshot`, through
- * `fixtureProxy`) and, in the browser, the page's own media requests.
+ * `fixtureProxy`) and, in the browser, the page's own media requests. Asked
+ * for `historyStress`, it also writes E11's cold multi-page history and its
+ * empty room.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -94,6 +96,12 @@ function markerPhoto(path: string): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+/** What a run writes beyond the history every scenario shares. */
+export interface ConversationRunOptions {
+  /** E11's cold multi-page history and its empty room, about 640 encrypted operations. */
+  historyStress?: boolean
+}
+
 /**
  * Seeds the world and writes its history, then answers the scenarios'
  * fixture for `surface`. Each scenario has its own run, so nothing here is
@@ -103,7 +111,8 @@ export async function conversationRun(
   ctx: HarnessContext,
   surface: Chat2Surface,
   appId: string,
-  physical: boolean
+  physical: boolean,
+  options: ConversationRunOptions = {}
 ): Promise<ConversationRun> {
   const world = await ctx.fixture('conversation')
   const control = ctx.stack.control
@@ -386,6 +395,11 @@ export async function conversationRun(
         reads.find(read => read.userId === account('viewer').userId)?.seq ?? 0
       )
     }
+    const stress =
+      options.historyStress === true
+        ? await writeHistoryStress(viewer, holder, account, post, photo)
+        : undefined
+    if (stress != null) cursors.set(stress.room, stress.history.readCursor)
     const actors: Chat2Fixture['actors'] = {}
     for (const key of Object.keys(ACTORS)) {
       const person = account(key)
@@ -449,6 +463,19 @@ export async function conversationRun(
         readOnly: await listed(viewer, ids.readOnly),
         attention: await listed(viewer, ids.attention),
         switch: await listed(sender, ids.switch),
+        ...(stress == null
+          ? {}
+          : {
+              attentionStress: await listed(viewer, stress.room),
+              // The title is a placeholder no surface shows: an empty DM may
+              // not be listed yet, so it is not read from the list. Find
+              // this room by its id, never by its title.
+              attentionEmpty: {
+                id: stress.empty,
+                title: 'Empty attention',
+                identityLabel: 'Empty attention'
+              }
+            }),
         // The former member lists it no longer; it is titled with their name.
         former: {
           id: ids.former,
@@ -465,6 +492,7 @@ export async function conversationRun(
         oldest: message(oldest)
       },
       members,
+      ...(stress == null ? {} : { historyStress: stress.history }),
       files: {
         synthetic: true,
         photo,
@@ -625,5 +653,153 @@ export async function conversationRun(
     }
   } finally {
     if (!built) for (const handle of open) handle.close()
+  }
+}
+
+type Post = (
+  who: ConversationPeer,
+  conversation: string,
+  body: string,
+  options?: Parameters<ChatEngine['sendText']>[2]
+) => Promise<Message>
+
+/**
+ * Loads `messageId` into the actor's view of the room, which a reaction,
+ * quote, edit or delete needs: a first open reads only the newest page.
+ */
+async function ensureLoaded(
+  who: ConversationPeer,
+  room: string,
+  messageId: string
+): Promise<void> {
+  const has = (view: { messages: ReadonlyArray<{ id: string }> }): boolean =>
+    view.messages.some(row => row.id === messageId)
+  let view = await who.engine.open(room)
+  if (!has(view)) {
+    await who.engine.refresh()
+    view = await who.engine.open(room)
+  }
+  while (!has(view) && view.hasEarlier)
+    view = await who.engine.loadEarlier(room)
+  assert(has(view), 'A message must be loaded before its actor acts on it')
+}
+
+/**
+ * E11's cold multi-page history, written by the people's own engines. The
+ * viewer's DM with the holder (`Ec`) and the peer holds the viewer's own
+ * original; 199 neutral posts, the 19th a photo, the last the pinned reader
+ * anchor; 20 unread spacers; the holder's 200 reactions to the original (a
+ * page of operations only), 220 mentions of the viewer and a reply to the
+ * original; then a long neutral tail. The viewer has read up to the anchor.
+ * The holder's empty DM with the viewer and the switcher is E11's empty
+ * room. The holder names the viewer and the switcher through the Beacon
+ * Bitterns, and the viewer names the holder there and the peer through the
+ * Harbor Herons.
+ */
+async function writeHistoryStress(
+  viewer: ConversationPeer,
+  holder: ConversationPeer,
+  account: (key: string) => { userId: string },
+  post: Post,
+  photo: string
+): Promise<{
+  room: string
+  empty: string
+  history: NonNullable<Chat2Fixture['historyStress']>
+}> {
+  const message = ({ view: _view, ...rest }: Message): Chat2Message => rest
+  const viewerId = account('viewer').userId
+  const room = (
+    await viewer.client.createDm([account('Ec').userId, account('peer').userId])
+  ).id
+  const ownOriginal = await post(
+    viewer,
+    room,
+    'An own original outside the cold page.'
+  )
+  let hidden: Message | undefined
+  let anchor: Message | undefined
+  for (let index = 2; index <= 200; index++) {
+    if (index === 20) {
+      const body = 'A hidden historical image'
+      await viewer.engine.open(room)
+      const view = await viewer.engine.attach(
+        room,
+        [
+          {
+            bytes: readFileSync(photo),
+            contentType: 'image/png',
+            fileName: 'Synthetic hidden tiles.png'
+          }
+        ],
+        body
+      )
+      assert(view?.seq != null, 'The hidden photo post must be sent')
+      hidden = {
+        id: view.id,
+        seq: view.seq,
+        body,
+        authorId: view.senderUserId,
+        view
+      }
+      anchor = hidden
+    } else anchor = await post(viewer, room, `Own neutral history ${index}.`)
+  }
+  assert(hidden != null && anchor != null)
+  const attachmentId = hidden.view.attachments[0]?.id
+  assert(attachmentId != null, 'The hidden photo post must hold its file')
+  await viewer.client.pinChatMessage(room, anchor.id, true)
+  for (let index = 0; index < 20; index++)
+    await post(viewer, room, `Own unread spacer ${index}.`)
+  // Added and taken back in turn: a full page of operations only.
+  await ensureLoaded(holder, room, ownOriginal.id)
+  for (let index = 0; index < 200; index++)
+    await holder.engine.react(room, ownOriginal.id, '👍', index % 2 === 1)
+  const targets: string[] = []
+  for (let index = 0; index < 220; index++)
+    targets.push(
+      (
+        await post(holder, room, `Unread mention ${index + 1}.`, {
+          mentions: [viewerId]
+        })
+      ).id
+    )
+  await ensureLoaded(holder, room, ownOriginal.id)
+  const firstUnreadReply = await post(
+    holder,
+    room,
+    'An unread reply to the old own original.',
+    { quoteId: ownOriginal.id }
+  )
+  const neutralTail = await post(
+    viewer,
+    room,
+    'Keep the reader here while earlier attention is verified. '.repeat(60)
+  )
+  await viewer.client.markChatRead(room, anchor.seq)
+  const empty = (
+    await holder.client.createDm([viewerId, account('switcher').userId])
+  ).id
+  return {
+    room,
+    empty,
+    history: {
+      viewer: 'viewer',
+      sender: 'Ec',
+      readCursor: anchor.seq,
+      ownOriginal: message(ownOriginal),
+      firstUnreadReply: message(firstUnreadReply),
+      readerAnchor: message(anchor),
+      neutralTail: message(neutralTail),
+      expectedCount: 221,
+      hiddenFile: {
+        message: message(hidden),
+        attachmentId,
+        objectPath: `/api/v1/chat/attachments/${attachmentId}`
+      },
+      targetIds: [...targets, firstUnreadReply.id],
+      operationsOnlyBefore: 0,
+      emptyBefore: 0
+    }
   }
 }
