@@ -672,43 +672,150 @@ describe('the run limit', function () {
       ])
     })
 
-    it('makes no force out after it, so the run stands', function () {
+    describe('on a fielder’s choice, once its calls are all made', function () {
+      /** A call on the relay short to second: safe, or out at `putout`. */
+      const relayCall = (choiceCall: {
+        runner: number
+        to: number
+        putout?: number
+      }): ScoringAction => ({
+        type: 'fieldingPlay',
+        fielders: [14, 13],
+        locations: [
+          { x: 1, z: 2 },
+          { x: 3, z: 4 }
+        ],
+        choiceCall: { ...choiceCall, location: { x: 3, z: 4 } }
+      })
       const choice: ScoringAction[] = [
         { type: 'ballInPlay', contact: 'swing', fielder: 14 },
-        { type: 'result', eventType: 'fielders_choice' },
-        {
-          type: 'fieldingPlay',
-          fielders: [14, 13],
-          locations: [
-            { x: 1, z: 2 },
-            { x: 3, z: 4 }
-          ],
-          choiceCall: { runner: 5, to: 4, location: { x: 0, z: 0 } }
-        },
-        {
-          type: 'fieldingPlay',
-          fielders: [14, 13],
-          locations: [
-            { x: 1, z: 2 },
-            { x: 3, z: 4 }
-          ],
-          choiceCall: { runner: 7, to: 2, putout: 1, location: { x: 3, z: 4 } }
-        },
-        { type: 'runnerMovement', runner: 1, to: '1B' }
+        { type: 'result', eventType: 'fielders_choice' }
       ]
-      const twoOut = [...LOADED_FOUR_IN, ...K, ...K]
-      const limited = after(gameUnder(RUN_LIMIT), ...twoOut, ...choice)
-      const play = currentPlay(limited)
-      expect(runs(limited)).equals(5)
-      expect(outs(limited)).equals(3)
-      expect(play.source.teamstation.outsAdded).equals(1)
-      expect(rows(play)).deep.equals([[5, 3, 4, false, true]])
-      const baseball = after(game(), ...twoOut, ...choice)
-      expect(runs(baseball)).equals(4)
-      expect(outs(baseball)).equals(3)
-      expect(
-        rows(currentPlay(baseball)).filter(([, , , out]) => out)
-      ).deep.equals([[7, 1, 2, true, false]])
+      /** With the bases loaded: the runner from third safe at home. */
+      const home = relayCall({ runner: 5, to: 4 })
+      /** The runner from first forced out at second. */
+      const forced = relayCall({ runner: 7, to: 2, putout: 1 })
+
+      /** The play under the limit and in baseball, which must agree. */
+      function bothWays(actions: ScoringAction[]): GamePlay {
+        const limited = after(gameUnder(RUN_LIMIT), ...actions)
+        const baseball = after(game(), ...actions)
+        const play = currentPlay(limited)
+        expect(runs(limited)).equals(4)
+        expect(runs(baseball)).equals(4)
+        expect(outs(limited)).equals(3)
+        expect(play.count.outs).equals(3)
+        expect(play.source.teamstation).not.have.property('halfEndedBy')
+        expect(play.source.teamstation).not.have.property('outsAdded')
+        expect(halfRuns(limited)).equals(4)
+        expect(runLimitReached(limited)).equals(false)
+        expect(rows(play)).deep.equals(rows(currentPlay(baseball)))
+        return play
+      }
+
+      it('lets a forced third out take the run back, in either order', function () {
+        const twoOut = [...LOADED_FOUR_IN, ...K, ...K]
+        const batter: ScoringAction = {
+          type: 'runnerMovement',
+          runner: 1,
+          to: '1B'
+        }
+        // The scoring controls send a confirmed putout again on its relay.
+        const resent: ScoringAction = {
+          type: 'runnerMovement',
+          runner: 7,
+          to: '2B',
+          out: true,
+          fieldingRoute: [
+            { id: 14, point: { x: 1, z: 2 } },
+            { id: 13, point: { x: 3, z: 4 } }
+          ]
+        }
+        for (const calls of [
+          [home, forced, batter],
+          [forced, home, batter],
+          [home, forced, resent]
+        ]) {
+          const play = bothWays([...twoOut, ...choice, ...calls])
+          expect(
+            rows(play).filter(([, , , out]) => out),
+            JSON.stringify(calls)
+          ).deep.equals([[7, 1, 2, true, false]])
+          expect(rows(play).some(([, , , , scored]) => scored)).equals(false)
+          const start = gameUnder(RUN_LIMIT)
+          const scored = score(start, [...twoOut, ...choice, ...calls, close])
+          const stored = scored.plays.at(-1)!
+          expect(stored.count?.outs).equals(3)
+          expect(stored.result.awayScore).equals(4)
+          expect(detailOf(stored)).not.have.property('halfEndedBy')
+          const again = replayed(start, RUN_LIMIT, scored)
+          expect(again.liveData.linescore.isTopInning).equals(false)
+          expect(runs(again)).equals(4)
+        }
+      })
+
+      it('lets the batter’s out at first on a double play take it back, in either order', function () {
+        const oneOut = [...LOADED_FOUR_IN, ...K]
+        const batterOut: ScoringAction = {
+          type: 'runnerMovement',
+          runner: 9,
+          to: '1B',
+          out: true,
+          fielders: [13, 12]
+        }
+        for (const calls of [
+          [home, forced, batterOut],
+          [forced, batterOut, home]
+        ]) {
+          const play = bothWays([...oneOut, ...choice, ...calls])
+          expect(
+            rows(play).filter(([, , , out]) => out),
+            JSON.stringify(calls)
+          ).deep.equals([
+            [7, 1, 2, true, false],
+            [9, 0, 1, true, false]
+          ])
+        }
+      })
+
+      it('ends the half at a run they really score, and scores no runner past it', function () {
+        const second = relayCall({ runner: 6, to: 4 })
+        const batter: ScoringAction = {
+          type: 'runnerMovement',
+          runner: 8,
+          to: '1B'
+        }
+        for (const calls of [
+          [home, second, forced],
+          [forced, home, second]
+        ]) {
+          const ended = after(
+            gameUnder(RUN_LIMIT),
+            ...LOADED_FOUR_IN,
+            ...choice,
+            ...calls,
+            batter,
+            close
+          )
+          const play = lastFiled(ended)
+          const order = JSON.stringify(calls)
+          expect(runs(ended), order).equals(5)
+          expect(rows(play).filter(([, , , , scored]) => scored)).deep.equals([
+            [5, 3, 4, false, true]
+          ])
+          expect(rows(play).filter(([id]) => id === 6)).deep.equals([])
+          // The force at second is the half's first out, and stands.
+          expect(rows(play).filter(([, , , out]) => out)).deep.equals([
+            [7, 1, 2, true, false]
+          ])
+          expect(play.count.outs).equals(3)
+          expect(play.source.teamstation.halfEndedBy).equals('runLimit')
+          expect(play.source.teamstation.outsAdded).equals(2)
+          expect(ended.liveData.linescore.isTopInning).equals(false)
+          expect(outs(ended)).equals(0)
+          expect(halfRuns(ended)).equals(0)
+        }
+      })
     })
 
     it('takes the end back with the run that reached it', function () {
