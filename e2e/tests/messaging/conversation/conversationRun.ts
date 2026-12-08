@@ -40,10 +40,6 @@ export interface Check {
   apiOnly?: true
 }
 
-/** E11's checks wait for the stress history the fixture does not write yet. */
-const NO_STRESS_HISTORY =
-  'E11 needs its cold multi-page history, which the conversation fixture does not write yet'
-
 const IDENTITY_BASELINE =
   'needs the identity compatibility baseline the private chat2 fixture carried: '
 
@@ -177,32 +173,27 @@ export const CHECKS: Record<string, Check> = {
   'cold-workspace-deferred-original': {
     method: 'E11',
     check:
-      'E11 real cold workspace, deferred old-original request and completed classification',
-    blocked: NO_STRESS_HISTORY
+      'E11 real cold workspace, deferred old-original request and completed classification'
   },
   'edit-and-delete-reduce-count': {
     method: 'E11',
     check:
-      'E11 visible edit/delete reduce complete count; failed original discovery remains retryable',
-    blocked: NO_STRESS_HISTORY
+      'E11 visible edit/delete reduce complete count; failed original discovery remains retryable'
   },
   'back-cancels-unresolved-verification': {
     method: 'E11',
     check:
-      'E11 Back cancels unresolved verification without consuming unseen; empty history terminates',
-    blocked: NO_STRESS_HISTORY
+      'E11 Back cancels unresolved verification without consuming unseen; empty history terminates'
   },
   'empty-older-page-keeps-reader': {
     method: 'E11',
     check:
-      'E11 injected terminal empty older page preserves actual reader compensation',
-    blocked: NO_STRESS_HISTORY
+      'E11 injected terminal empty older page preserves actual reader compensation'
   },
   'account-switch-clears-reader': {
     method: 'E11',
     check:
-      'E11 real public account switch clears old reader, draft and attention',
-    blocked: NO_STRESS_HISTORY
+      'E11 real public account switch clears old reader, draft and attention'
   },
   'legacy-identity-and-history': {
     method: 'I1',
@@ -281,7 +272,9 @@ export function checkScenario(
       ctx,
       surface,
       appId,
-      phone == null ? false : await isPhysical(phone)
+      phone == null ? false : await isPhysical(phone),
+      // Only E11 pays for its cold multi-page history.
+      { historyStress: check.method === 'E11' }
     )
     // Every resource opened is closed, each even when an earlier step threw:
     // the engines though the UI never opened, the session though the
