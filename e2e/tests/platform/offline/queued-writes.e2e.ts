@@ -212,6 +212,15 @@ export default offlineSpec({
     'With the network dropped, pitches, swaps, Add Existing and Create Player are kept and queued, and reach the server once, in order',
   fixtures: ['offline-cache', 'coach-game'],
   minutes: 20,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'swap-offline': ['network-shaping'],
+    'add-existing-offline': ['network-shaping'],
+    'drain-in-order': ['network-shaping'],
+    'create-player-offline': ['network-shaping'],
+    'create-team-offline': ['network-shaping'],
+    'drain-once': ['network-shaping']
+  },
   scenarios: {
     'swap-offline': async ctx => {
       await offlineWorld(ctx)

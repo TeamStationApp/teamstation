@@ -245,6 +245,10 @@ export default defineHarness({
   faults: ['api-500', 'api-hang'],
   manual: false,
   sendsNoMail: true,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'offline-schedule': ['network-shaping']
+  },
   scenarios: {
     'offline-schedule': offlineSchedule
   }

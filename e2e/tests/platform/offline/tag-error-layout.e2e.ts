@@ -54,6 +54,10 @@ export default offlineSpec({
     'src/app/scoring/ScoringSheet.tsx'
   ],
   minutes: 8,
+  // The scenarios that shape the phone's link through Mason (phoneNetwork).
+  scenarioNeeds: {
+    'error-keeps-save': ['network-shaping']
+  },
   scenarios: {
     'error-keeps-save': async ctx => {
       await offlineWorld(ctx)
