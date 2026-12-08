@@ -1,4 +1,10 @@
-import { mkdtempSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,7 +16,9 @@ import {
   checkStackId,
   forgetStack,
   listStacks,
+  MIN_HANDLE_VERSION,
   parseHandle,
+  readHandleFile,
   readStack,
   stackHandleFor
 } from './attach'
@@ -160,6 +168,42 @@ describe('attached stacks', function () {
     forgetStack(dir, HANDLE.id)
     expect(listStacks(dir)).deep.equals([])
     expect(readdirSync(dir)).deep.equals([])
+  })
+
+  it('reads the handle file a runner hands over, and registers nothing', function () {
+    const { dir, handle } = scratch()
+    const file = handle(HANDLE)
+    const entry = readHandleFile(file)
+    expect(entry).deep.equals({
+      id: HANDLE.id,
+      origin: 'https://e2e-01.example.test',
+      handle: HANDLE,
+      handleFile: file
+    })
+    expect(existsSync(dir)).equals(false)
+    expect(listStacks(dir)).deep.equals([])
+  })
+
+  it('refuses a handle file that is missing, malformed or older than version 4, naming it', function () {
+    const { dir, handle } = scratch()
+    expect(MIN_HANDLE_VERSION).equals(4)
+    const absent = join(dir, 'absent.json')
+    const missing = thrown(() => readHandleFile(absent))
+    expect(missing).instanceOf(HarnessError)
+    expect(missing.message).equals(`No handle ${absent}`)
+    const old = handle({ ...HANDLE, version: 3 })
+    const older = thrown(() => readHandleFile(old))
+    expect(older).instanceOf(HarnessError)
+    expect(older.message).equals(
+      `${old} is a version 3 stack handle; the runner writes 4 or later`
+    )
+    expect(thrown(() => readHandleFile(handle('{not json'))).message).includes(
+      'not JSON'
+    )
+    // parseHandle keeps its own floor of 1, for attachStack.
+    expect(
+      parseHandle(JSON.stringify({ ...HANDLE, version: 1 }), 'h').version
+    ).equals(1)
   })
 
   it('calls a malformed or missing handle a harness error', function () {
