@@ -6331,7 +6331,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             "refused with 409 and `details: { stale: true, reason: 'rulesChanged', " +
             'rules }`, `rules` being the locked rules, and writes nothing; one ' +
             'that differs only in its preset id, exhibition flag, choices or ' +
-            'divisions, or carries no `rules`, is accepted. ' +
+            'divisions, or carries no `rules`, is accepted. A person\u2019s ' +
+            'post whose x-teamstation-protocol is 8 or above, though, ' +
+            'carries the rules it was folded with, so one that carries none ' +
+            'was folded as Baseball: to a game whose rules do not fold like ' +
+            'Baseball (its locked rules, else what it resolves to) it is ' +
+            'refused the same way, `rules` being those, and writes and locks ' +
+            'nothing. API keys and machine actors post as before. ' +
             'A person\u2019s request whose x-teamstation-protocol is below 8, for a game whose rules do not fold like Baseball (its locked rules, else what it resolves to), receives 503 with reason updateRequired; API keys and machine actors are exempt.' +
             ' ' +
             'The stats builder counts batting and pitching lines from these ' +
@@ -6455,7 +6461,11 @@ export function openApiDocument(version: string): OpenApiDocument {
                         'anything scored locks them; a later post whose rules ' +
                         'fold otherwise is refused 409 with `details.reason` ' +
                         "'rulesChanged' and `details.rules`, the locked rules. " +
-                        'Rules that do not read are ignored, as a post without them.'
+                        'Rules that do not read are ignored, as a post without them. ' +
+                        'A person\u2019s app at protocol 8 or above sends them ' +
+                        'with every post: its post without them is refused ' +
+                        'the same way on a game whose rules do not fold like ' +
+                        'Baseball.'
                     },
                     scoringMutation: scoringMutationSchema,
                     scoringHistory: {

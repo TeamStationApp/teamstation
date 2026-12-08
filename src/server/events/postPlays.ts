@@ -2,8 +2,14 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
-import { badRequest, conflict, notFound } from '../../common/errors'
+import {
+  badRequest,
+  conflict,
+  type HttpError,
+  notFound
+} from '../../common/errors'
 import { withPreviousTagIdentities } from '../../common/eventTags'
+import type { GameRulesForGame } from '../../common/gameRules/forGame'
 import type {
   PlayEdit,
   PlayEditsData,
@@ -48,6 +54,7 @@ import type { ValkeyCache } from '../cache/valkeyCache'
 import { lockGameTeams } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database, EventsTable } from '../db/database'
+import { rulesUnlikeBaseball } from '../gameRules/gate'
 import {
   lockGameRules,
   releaseGameRules,
@@ -234,6 +241,13 @@ export interface PostOptions {
    * route sets it for a body asking `replaceFinal`, and nothing else does.
    */
   replaceFinal?: boolean
+  /**
+   * The sender posts the rules it folded with on each save of plays: a
+   * person's app at protocol 8 or above (`rulesApp`), as the route tells.
+   * Its post with no rules was folded as Baseball, on a detail read before
+   * Game Rules. API keys, machines and the server's own writes post as before.
+   */
+  postsRules?: boolean
 }
 
 /** The refusal of a post made against the game before its last reset. */
@@ -241,6 +255,10 @@ export const RESET_SINCE_READ = 'This game was reset since it was read'
 
 /** The refusal of a post folded under other rules than the game's locked ones. */
 export const RULES_CHANGED = "This game's rules changed since it was opened"
+
+/** The refusal of a post folded otherwise than `rules`, the game's. */
+const rulesRefusal = (rules: GameRulesForGame): HttpError =>
+  conflict(RULES_CHANGED, { stale: true, reason: 'rulesChanged', rules })
 
 /**
  * Writes a checked post to a game: the plays, the half's outs on each half's
@@ -257,7 +275,10 @@ export const RULES_CHANGED = "This game's rules changed since it was opened"
  * rules: the ones it was folded with when it carries readable ones, else
  * what the game resolves to. A later post whose rules fold otherwise is
  * refused as stale (`reason: 'rulesChanged'`) with the locked rules, before
- * any write; one that leaves nothing scored releases them.
+ * any write; one that leaves nothing scored releases them. A post with no
+ * rules from a sender that posts its rules (`postsRules`) was folded as
+ * Baseball: on a game whose rules, locked or resolved, fold otherwise it is
+ * refused the same way with those rules, and nothing is written or locked.
  *
  * A live post that leaves more than the pregame lineups names the plays it
  * wrote as the public reads them too, in the same pass as its answer, and the
@@ -696,11 +717,16 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       body.rules != null &&
       rulesChanged(locked, body.rules)
     )
-      throw conflict(RULES_CHANGED, {
-        stale: true,
-        reason: 'rulesChanged',
-        rules: locked
-      })
+      throw rulesRefusal(locked)
+    // An app that posts its rules and posted none folded this post as
+    // Baseball, on a detail read before Game Rules. On a game whose rules
+    // (locked, else resolved) fold otherwise it would store Baseball-folded
+    // plays under them: refused with them instead, so its sender folds again
+    // under them, and nothing is written or locked.
+    if (body.rules == null && options.postsRules === true) {
+      const rules = await rulesUnlikeBaseball(trx, gameId, locked)
+      if (rules != null) throw rulesRefusal(rules)
+    }
     const scored = storesScoring(next.plays, next.currentPlay)
     if (locked == null && scored)
       await lockGameRules(trx, gameId, body.rules ?? null, game)

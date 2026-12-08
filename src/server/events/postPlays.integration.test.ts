@@ -18,6 +18,7 @@ import {
   rulesForGame
 } from '../../common/gameRules/forGame'
 import { type PresetId, PRESETS } from '../../common/gameRules/presets'
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -36,6 +37,7 @@ import {
   setupOf,
   type Side
 } from '../../common/scoring/state'
+import { foldsLikeBaseball } from '../../common/servedGameRules'
 import { teamsOfRow } from '../../common/teamLists'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -84,6 +86,11 @@ const SCORER: Actor = {
   isAdmin: true,
   scopes: []
 }
+/** The scorer through an API key he made, as a kit or an import posts. */
+const KEYED: Actor = {
+  ...SCORER,
+  apiKey: { id: 'uak_rules_lock', permissions: new Set(['gameEvents:write']) }
+}
 
 /** A preset's rules on both sides of a game, with no pair or divisions. */
 const presetGame = (presetId: PresetId): GameRulesForGame =>
@@ -120,6 +127,8 @@ describe('the rules a game locks at its first pitch', function () {
   let base = ''
   /** The rules the next save carries; null for none. */
   let posting: GameRulesForGame | null = null
+  /** Whether the routes are called through the scorer's API key. */
+  let keyed = false
   /** Every post of plays the sessions made, with its answer. */
   let posts: Array<{
     body: Record<string, unknown>
@@ -250,7 +259,7 @@ describe('the rules a game locks at its first pitch', function () {
     const app = express()
     app.use(jsonBody)
     app.use((req, _res, next) => {
-      req.actor = SCORER
+      req.actor = keyed ? KEYED : SCORER
       next()
     })
     app.use('/api/v1', eventRoutes(db))
@@ -272,6 +281,7 @@ describe('the rules a game locks at its first pitch', function () {
 
   afterEach(() => {
     posting = null
+    keyed = false
     posts = []
   })
 
@@ -677,14 +687,108 @@ describe('the rules a game locks at its first pitch', function () {
     first.close()
   })
 
-  it('locks what the game resolves to for a post with no rules', async function () {
+  it('locks what the game resolves to for an API key’s post with no rules', async function () {
     await newGame('gam_rules_none', DIVISION_A)
     const resolved = await resolvedRulesForGame(db, 'gam_rules_none')
     const session = await open('gam_rules_none', { rules: resolved })
     posting = null
+    keyed = true
     await accepted(session, firstPitch)
     expect((await lockOf('gam_rules_none')).rules).deep.equals(resolved)
     session.close()
+  })
+
+  it('refuses a person’s post with no rules at protocol 8 to a game that does not fold like Baseball, unlocked or locked, with its rules, and takes it on a Baseball game and from an API key', async function () {
+    // A session opened on a detail read before Game Rules folds as Baseball
+    // and posts no rules.
+    const unruled = async (
+      id: string,
+      actions: (session: ScoringSession) => ScoringAction[]
+    ): Promise<{ refusal: Record<string, unknown> }> => {
+      posts = []
+      posting = null
+      const session = await open(id)
+      await score(session, actions)
+      expect(session.problem).not.equals(null)
+      session.close()
+      expect(posts).not.have.length(0)
+      for (const post of posts) {
+        expect(post.status, JSON.stringify(post.answer)).equals(409)
+        expect(post.body).not.to.have.property('rules')
+        expect(post.headers[PROTOCOL_HEADER]).equals(
+          String(GAME_SOCKET_PROTOCOL)
+        )
+      }
+      expect(posts[0].answer).deep.include({
+        code: 'conflict',
+        message: RULES_CHANGED
+      })
+      return { refusal: posts[0].answer }
+    }
+    await newGame('gam_rules_unruled', DIVISION_A)
+    try {
+      // Unlocked: refused with what the game resolves to, and nothing is
+      // written or locked.
+      const resolved = await resolvedRulesForGame(db, 'gam_rules_unruled')
+      expect(foldsLikeBaseball(resolved)).equals(false)
+      const before = await row('gam_rules_unruled')
+      const first = await unruled('gam_rules_unruled', firstPitch)
+      expect(first.refusal.details).deep.equals({
+        stale: true,
+        reason: 'rulesChanged',
+        rules: JSON.parse(JSON.stringify(resolved))
+      })
+      await unlocked('gam_rules_unruled')
+      expect(await row('gam_rules_unruled')).deep.equals(before)
+      expect(await eventsOf('gam_rules_unruled')).deep.equals([])
+
+      // An API key's post with no rules is taken, as before, and locks what
+      // the game resolves to.
+      posts = []
+      keyed = true
+      const kit = await open('gam_rules_unruled')
+      await accepted(kit, firstPitch)
+      kit.close()
+      keyed = false
+      const locked = await lockOf('gam_rules_unruled')
+      expect(locked.rules).deep.equals(resolved)
+
+      // Locked: the division moves on, and the post is refused with the
+      // locked rules, not the new resolution; the lock and plays stay.
+      await setDivision(DIVISION_A, 'ipride.C')
+      expect(
+        (await resolvedRulesForGame(db, 'gam_rules_unruled')).homeRunLimit
+      ).not.deep.equals(resolved.homeRunLimit)
+      const held = {
+        game: await row('gam_rules_unruled'),
+        events: await eventsOf('gam_rules_unruled')
+      }
+      const later = await unruled('gam_rules_unruled', () => [ball])
+      expect(later.refusal.details).deep.equals({
+        stale: true,
+        reason: 'rulesChanged',
+        rules: JSON.parse(JSON.stringify(locked.rules))
+      })
+      expect(await row('gam_rules_unruled')).deep.equals(held.game)
+      expect(await eventsOf('gam_rules_unruled')).deep.equals(held.events)
+      expect(await lockOf('gam_rules_unruled')).deep.equals(locked)
+    } finally {
+      await setDivision(DIVISION_A, 'ipride.A')
+    }
+
+    // A Baseball game takes the same post, and locks Baseball.
+    await newGame('gam_rules_unruled_plain', DIVISION_X)
+    posts = []
+    posting = null
+    const plain = await open('gam_rules_unruled_plain')
+    await accepted(plain, firstPitch)
+    plain.close()
+    expect(posts.every(post => !('rules' in post.body))).equals(true)
+    const baseball = await lockOf('gam_rules_unruled_plain')
+    expect(baseball.rules).deep.equals(
+      await resolvedRulesForGame(db, 'gam_rules_unruled_plain')
+    )
+    expect(foldsLikeBaseball(baseball.rules!)).equals(true)
   })
 
   it('locks an outside scorer’s game and converts its records with the locked rules', async function () {
@@ -831,6 +935,7 @@ describe('the rules a game locks at its first pitch', function () {
       const opened = await resolvedRulesForGame(db, refolded)
       expect(opened.rules.fielders).equals(10)
       const setup = tenASide(opened)
+      posting = opened
       // The first is walked and taken a ball from; SF fields nothing.
       const walking = await open(refolded, { rules: opened, setup })
       await accepted(walking, session => [
@@ -907,7 +1012,7 @@ describe('the rules a game locks at its first pitch', function () {
   it('clears the lock with a reset, and the next first pitch locks again', async function () {
     await newGame('gam_rules_reset', DIVISION_A)
     const session = await open('gam_rules_reset', { rules: IPRIDE_A })
-    posting = null
+    posting = await resolvedRulesForGame(db, 'gam_rules_reset')
     await accepted(session, firstPitch)
     session.close()
     expect((await lockOf('gam_rules_reset')).rules).not.equals(null)
@@ -921,7 +1026,11 @@ describe('the rules a game locks at its first pitch', function () {
     expect(reset.status, JSON.stringify(reset.body)).equals(200)
     expect(reset.body.generation).equals(game.play_generation + 1)
     await unlocked('gam_rules_reset')
-    const again = await open('gam_rules_reset', { swapped: true })
+    posting = await resolvedRulesForGame(db, 'gam_rules_reset')
+    const again = await open('gam_rules_reset', {
+      swapped: true,
+      rules: posting
+    })
     await accepted(again, firstPitch)
     again.close()
     const relocked = await lockOf('gam_rules_reset')
@@ -933,7 +1042,7 @@ describe('the rules a game locks at its first pitch', function () {
   it('releases the lock when the first pitch is taken back, so a swap carries none and the next pitch locks the new sides', async function () {
     await newGame('gam_rules_back', DIVISION_A)
     const session = await open('gam_rules_back', { rules: IPRIDE_A })
-    posting = null
+    posting = await resolvedRulesForGame(db, 'gam_rules_back')
     await accepted(session, firstPitch)
     const first = await lockOf('gam_rules_back')
     expect(first.rules?.homeRunLimit).deep.equals({ home: 5, away: 1 })
@@ -965,6 +1074,7 @@ describe('the rules a game locks at its first pitch', function () {
     })
 
     const again = await open('gam_rules_back', { swapped: true, rules: served })
+    posting = served ?? null
     await accepted(again, firstPitch)
     again.close()
     const relocked = await lockOf('gam_rules_back')

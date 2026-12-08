@@ -11,7 +11,10 @@ import { Pool } from 'pg'
 import WebSocket from 'ws'
 
 import { asPostedEdits } from '../../common/api'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import {
   GAME_SOCKET_PROTOCOL,
   type GameSocketReply,
@@ -34,6 +37,7 @@ import { hashToken } from '../auth/tokens'
 import type { ChangeFeed, FeedChannel, FeedHandlers } from '../changeFeed/feed'
 import { FEED_APPLICATION_NAME, PostgresFeed } from '../changeFeed/postgresFeed'
 import { type Database, makeDatabase } from '../db/database'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
@@ -218,8 +222,11 @@ describe('the game socket (U14)', function () {
     return await listener.next(frame => 'id' in frame && frame.id === id, from)
   }
 
-  /** The events route, as the scoring screen's store, posting as the scorer. */
-  const storeOf = (gameId: string): EventStore => ({
+  /**
+   * The events route, as the scoring screen's store, posting as the scorer:
+   * with `rules`, the rules the game was served with, as the app posts them.
+   */
+  const storeOf = (gameId: string, rules?: GameRulesForGame): EventStore => ({
     load: async () => {
       const response = await fetch(`${base}/games/${gameId}/events`, {
         headers: {
@@ -255,7 +262,8 @@ describe('the game socket (U14)', function () {
           remove: change.remove,
           ...(change.currentPlay === undefined
             ? {}
-            : { currentPlay: change.currentPlay })
+            : { currentPlay: change.currentPlay }),
+          ...(rules === undefined ? {} : { rules })
         })
       })
       const answer: unknown = await response.json()
@@ -1291,12 +1299,14 @@ describe('the game socket (U14)', function () {
         gameId: string,
         listeners: Listener[]
       ): Promise<number[]> {
-        const scoring = await ScoringSession.open(storeOf(gameId), gameId, {
-          gamePk: gameId,
-          teams: RULES_TEAMS,
-          setup: rulesSetup,
-          rules: BASEBALL_GAME_RULES
-        })
+        // As the app scores it: folded with the rules the game serves, which
+        // each save carries.
+        const rules = await loadGameRules(db!, gameId)
+        const scoring = await ScoringSession.open(
+          storeOf(gameId, rules),
+          gameId,
+          { gamePk: gameId, teams: RULES_TEAMS, setup: rulesSetup, rules }
+        )
         const pitch = async (action: ScoringAction): Promise<number[]> => {
           const from = listeners.map(listener => listener.frames.length)
           expect(scoring.apply(action).problems).deep.equals([])

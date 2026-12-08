@@ -9926,6 +9926,39 @@ describe('the phone outbox', function () {
           expect(r.p.rows()).deep.equals([])
         })
 
+      it('is rebuilt under the rules a refusal names, from Baseball, when it went as queued and the game folds otherwise now', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        // The phone's copy of the game folds like Baseball, so the save
+        // goes as it was queued; the game has taken iPride C since, and the
+        // server refuses a save with no rules with them.
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          BASEBALL_GAME_RULES
+        )
+        await r.save({ log: kept })
+        const [key] = r.keys()
+        r.answers.push(rulesChanged(IPRIDE_C))
+        await r.go()
+        // Played again under Baseball, which it was folded with, and under
+        // the game's rules, which score it alike.
+        expect(asked).deep.equals([BASEBALL_GAME_RULES, IPRIDE_C])
+        const sent = r.events()
+        expect(sent).length(2)
+        expect(sent[0].body).not.to.have.property('rules')
+        expect(sent[1].key).not.equals(key)
+        expect(sent[1].body).deep.include({
+          rules: IPRIDE_C,
+          currentPlay: play(3)
+        })
+        expect(at(sent[1])).deep.equals([0, 1, 2])
+        expect(r.p.rows()).deep.equals([])
+      })
+
       it('tries the read of its rules again later when the server cannot be read', async function () {
         const asked: Array<GameRulesForGame | undefined> = []
         const r = await rig(

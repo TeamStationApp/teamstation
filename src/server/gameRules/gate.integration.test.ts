@@ -228,14 +228,35 @@ describe('the rules gate for an app that does not know the rules', function () {
     expect((await read(`/games/${baseball}/events`, 7)).status).equals(200)
   })
 
-  it('refuses a person’s first pitch below 8 before any write, so nothing locks, and takes it at 8', async () => {
+  it('refuses a person’s first pitch below 8 before any write, so nothing locks, refuses it at 8 without rules, and takes it at 8 with the game’s', async () => {
     const body = await firstPitchBody(ipride, context)
     const before = await lockOf(ipride)
     expect(before.locked_rules).equals(null)
     await updateRequired(await post(ipride, body, 7))
     expect(await lockOf(ipride)).deep.equals(before)
 
-    const taken = await post(ipride, body, GAME_SOCKET_PROTOCOL)
+    // At 8 the app posts the rules it folded with: one that posts none
+    // folded as Baseball, and is refused with the game's rules to fold again
+    // under, before any write.
+    const served = await loadGameRules(db, ipride)
+    const unruled = await post(ipride, body, GAME_SOCKET_PROTOCOL)
+    const refusal = (await unruled.json()) as Record<string, unknown>
+    expect(unruled.status, JSON.stringify(refusal)).equals(409)
+    expect(refusal).deep.include({
+      code: 'conflict',
+      details: {
+        stale: true,
+        reason: 'rulesChanged',
+        rules: JSON.parse(JSON.stringify(served))
+      }
+    })
+    expect(await lockOf(ipride)).deep.equals(before)
+
+    const taken = await post(
+      ipride,
+      { ...body, rules: served },
+      GAME_SOCKET_PROTOCOL
+    )
     expect(taken.status, JSON.stringify(await taken.json())).equals(200)
     const locked = await lockOf(ipride)
     expect(locked.locked_at).not.equals(null)
@@ -289,7 +310,10 @@ describe('the rules gate for an app that does not know the rules', function () {
     })
     const pitched = await post(
       scored,
-      await firstPitchBody(scored, leagueContext),
+      {
+        ...(await firstPitchBody(scored, leagueContext)),
+        rules: await loadGameRules(db, scored)
+      },
       GAME_SOCKET_PROTOCOL,
       leagueScorer.token
     )

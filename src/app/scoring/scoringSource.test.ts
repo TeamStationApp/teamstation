@@ -755,6 +755,45 @@ describe('the server scoring source and the game’s rules', function () {
     expect(session.pending).equals(0)
   })
 
+  it('takes the refusal of a save with no rules, from a detail served without them, as one of rules: re-reads the game, folds with its rules and posts them', async function () {
+    // The phone's stored detail is from before Game Rules: no rules, so the
+    // session folds as Baseball and its saves carry none. The game is
+    // iPride C now, and the server refuses such a save with its rules.
+    let detail = game
+    const { fake, saved } = ruled(() => detail)
+    const session = await new ServerScoringSource(fake).open(
+      game,
+      away10,
+      home10
+    )
+    expect(session.state.gameData.rules).deep.equals(BASEBALL_GAME_RULES)
+    detail = { ...game, rules: iprideC }
+    const save = fake.saveGameEvents.bind(fake)
+    let refused = 0
+    fake.saveGameEvents = async (gameId, change, handoff) => {
+      if (change.rules === undefined) {
+        refused++
+        saved.push(change)
+        throw new HttpError(
+          'conflict',
+          "This game's rules changed since it was opened",
+          { stale: true, reason: 'rulesChanged', rules: iprideC }
+        )
+      }
+      return await save(gameId, change, handoff)
+    }
+    expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
+    await session.flush()
+    expect(refused).greaterThan(0)
+    expect(saved[0]).not.to.have.property('rules')
+    expect(saved.at(-1)?.rules).deep.equals(iprideC)
+    expect(session.state.gameData.rules).deep.equals(iprideC)
+    // The pitch is kept, played again on the re-read game.
+    expect(session.actions).deep.equals([{ type: 'pitch', call: 'B' }])
+    expect(session.problem).equals(null)
+    expect(session.pending).equals(0)
+  })
+
   it('rebuilds a queued log under the rules it is given, else the copy’s, and posts none when neither has any', async function () {
     // The server's copy holds a ball, scored on this build.
     const server = memoryStore()

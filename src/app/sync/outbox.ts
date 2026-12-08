@@ -4599,10 +4599,11 @@ export class Outbox {
    * held, for the scorer to see. Otherwise the chain's saves with other rules
    * give way to the last of them, which carries the rebuilt game, the locked
    * rules and a new key, in its place in the queue, and the game is read
-   * again so the next session opens on its rules. A refusal for rules that
-   * fold as the save's do is not this, and is held. Answers whether it
-   * rebuilt the chain; a read that fails for want of the signal, a sign-in
-   * or an update throws, as a send would.
+   * again so the next session opens on its rules. A save that posted no
+   * rules was folded as Baseball, and is rebuilt as one that posted it. A
+   * refusal for rules that fold as the save's do is not this, and is held.
+   * Answers whether it rebuilt the chain; a read that fails for want of the
+   * signal, a sign-in or an update throws, as a send would.
    */
   private async recoverRules(
     store: DocumentStore,
@@ -4613,7 +4614,9 @@ export class Outbox {
   ): Promise<boolean> {
     const rebuild = this.options.rebuildEvents
     if (call.kind !== 'events' || rules == null || rebuild == null) return false
-    const posted = asGameRulesForGame((sent as Json | null)?.rules)
+    const given = (sent as Json | null)?.rules
+    const posted =
+      given === undefined ? BASEBALL_GAME_RULES : asGameRulesForGame(given)
     if (posted == null || foldsAlike(posted, rules)) return false
     const log = await this.newestLog(store, row.chain)
     if (log == null) return false

@@ -65,7 +65,11 @@ import { requireVisibleGame } from '../events/requireVisibleGame'
 import { namedScoringAuthorship } from '../events/scoringAuthorship'
 import { storedLineupsDigest } from '../events/teamLineups'
 import { playForWire } from '../events/wireRecords'
-import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
+import {
+  needsRulesUpdate,
+  RULES_UPDATE_MESSAGE,
+  rulesApp
+} from '../gameRules/gate'
 import { swapOrReset } from '../games/resetSwap'
 import { gameSwapEffect } from '../games/swapEffect'
 import { requireActor } from '../middleware/withAuth'
@@ -422,7 +426,11 @@ export function eventRoutes(
               answer: edits ? 'edits' : 'all',
               listFullNamesFor: readerOf(actor),
               cache: options.cache,
-              replaceFinal: body.replaceFinal === true
+              replaceFinal: body.replaceFinal === true,
+              // Its save with no rules was folded as Baseball, on a detail
+              // read before Game Rules: refused on a game that folds
+              // otherwise, with the game's rules to fold again under.
+              postsRules: rulesApp(actor, Number(req.header(PROTOCOL_HEADER)))
             }
           )
           wrote = response.superseded !== true
