@@ -34,6 +34,7 @@ import {
   recentPickerPhoto,
   tapImportedPhoto
 } from '../../../rigs/chat2Maestro'
+import { nativeHistoryRecovery } from '../native-recovery/nativeHistoryRecovery'
 import { nativeRecoveryPermissions } from '../native-recovery/recoveryPermissions'
 import { nativeWorld, prepareNativeScene } from './nativeChatScenes'
 
@@ -212,9 +213,6 @@ export interface NativeRunOptions {
   unlinkedCheck?: boolean
 }
 
-const RECOVERY_UNPORTED =
-  'the native history-recovery modes are not yet ported onto the chat fault relay'
-
 export const DOCUMENT_MISSING =
   'needs a document over the 100 MB attachment limit in the phone’s Files (Downloads), placed before the run: the harness cannot put a file on a hub device, and the legacy run used one staged by hand'
 
@@ -224,13 +222,18 @@ export const UPGRADE_MISSING =
 /** Modes whose document must already be on the phone (DOCUMENT_MISSING). */
 const DOCUMENT_MODES = new Set<NativeMode>(['picker-document-large'])
 
-/** The send-fault modes, which fault the coach's requests through the chat fault relay. */
+/**
+ * The send-fault and history-recovery modes, which fault the coach's
+ * requests through the chat fault relay.
+ */
 const RELAY_MODES = new Set<NativeMode>([
   'fault-pending-send',
   'fault-send',
   'fault-page',
   'fault-empty',
-  'fault-cancel'
+  'fault-cancel',
+  'recovery-draft',
+  'recovery-retry'
 ])
 const UI_LINK_MODES = new Set<NativeMode>([
   'locked-link',
@@ -263,8 +266,6 @@ async function runMode(
   options: NativeRunOptions,
   checks: string[]
 ): Promise<void> {
-  if (mode === 'recovery-draft' || mode === 'recovery-retry')
-    throw new BlockedError(RECOVERY_UNPORTED)
   // `fault-send` stopped before its fault makes no relay.
   const relayed =
     RELAY_MODES.has(mode) &&
@@ -1046,7 +1047,9 @@ async function runMode(
             conversationId:
               mode === 'fault-pending-send'
                 ? need(scene.pending, 'pending').conversationId
-                : need(scene.deep, 'deep').conversationId
+                : mode === 'recovery-draft' || mode === 'recovery-retry'
+                  ? need(scene.recovery, 'recovery').conversationId
+                  : need(scene.deep, 'deep').conversationId
           }
         })
       : undefined
@@ -1694,6 +1697,68 @@ async function runMode(
       })
       pass(
         'native recovery preserves unlinked, read-only, closed and removed gates'
+      )
+      return
+    }
+    if (mode === 'recovery-draft' || mode === 'recovery-retry') {
+      stage = 'native-history-recovery'
+      const input = need(scene.recovery, 'recovery')
+      // The phone is now the coach's only chat device making requests.
+      await world.away('Hc')
+      results.historyRecovery = await nativeHistoryRecovery({
+        input,
+        faults,
+        actor: platform,
+        holder: {
+          back: async () => {
+            // The holder's own device, with the keys it kept: running, it
+            // fills the waiting history grants itself.
+            const returning = await world.provider(input.holder)
+            await until(
+              'The returning holder must read the current note',
+              async () => {
+                await returning.engine.refresh()
+                const view = await returning.engine.open(input.conversationId)
+                return view.messages.some(
+                  message =>
+                    message.id === input.current.id &&
+                    message.body === input.current.body
+                )
+                  ? true
+                  : undefined
+              }
+            )
+          },
+          away: async () => {
+            await world.away(input.holder)
+          }
+        },
+        artifact: name => ctx.artifact(name),
+        platform,
+        actorUserId: fixture.actor.userId,
+        conversationId: fixture.conversationId,
+        api,
+        device: m,
+        open,
+        reveal: async id => {
+          await revealMessage(fixture.conversationId, id)
+        },
+        composerValue: async () => await composerValue(m),
+        stop: async () => {
+          await m.stopApp({ appId })
+        },
+        restart: async () => {
+          await m.launchApp({
+            appId,
+            ...(platform === 'ios'
+              ? { environment: { TS_DECLARED_AGE_LOWER: '18' } }
+              : {})
+          })
+          await m.assertVisible({ text: 'Chat', timeout: 60000 })
+        }
+      })
+      pass(
+        'native historical recovery preserves current composition and retained messages'
       )
       return
     }
