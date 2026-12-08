@@ -16,6 +16,7 @@ import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  buildPlatformOf,
   CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
@@ -34,9 +35,10 @@ import {
 } from './harness'
 import type { ServerError } from './invariants'
 import { Budget } from './judge'
+import type { MachineRemote } from './machine'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
-import type { RunResult } from './result'
+import { BlockedError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
@@ -48,6 +50,7 @@ import {
   type HarnessSpec,
   type StackControl
 } from './spec'
+import { requireStreamingHandle } from './streamingStack'
 import { needProblems } from './validate'
 
 /** The runner's tools, as a version-2 handoff names them. */
@@ -333,8 +336,8 @@ describe('the harness entry', function () {
     expect(handedLive()).equals(undefined)
   })
 
-  it('reads version 2: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
-    expect(HARNESS_VERSION).equals(2)
+  it('reads version 3: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
+    expect(HARNESS_VERSION).equals(3)
     const calls: string[] = []
     const live = { maestro: fakeClient(calls) }
     // An earlier scenario's note is not this one's.
@@ -377,7 +380,7 @@ describe('the harness entry', function () {
     )
     expect(old.status).equals('harness-error')
     expect(old.reason).equals(
-      'the handoff is version 1; this harness reads version 2'
+      'the handoff is version 1; this harness reads version 3'
     )
     expect(old.shortfalls).deep.equals([])
   })
@@ -1452,6 +1455,242 @@ describe('the harness entry', function () {
     ])
   })
 
+  /** A version-`version` pool stack handle file, as the devops runner writes it. */
+  const handleFile = (version = 4): string => {
+    const file = join(scratch, `handle-${n++}.json`)
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version,
+        id: 'stack-a',
+        name: 'stack-a',
+        origin: 'https://stack.example.test/',
+        api: 'https://stack.example.test/api/v1',
+        machine: 'tm-abcdefghij',
+        serverLog: '/srv/api.log',
+        hlsRoot: '/srv/hls',
+        databaseUrl: 'postgres://e2e:secret@127.0.0.1:5432/stack'
+      })
+    )
+    return file
+  }
+  /** Machines whose forwards answer 40123, recording each call; `ended` says whether and why a forward ended. */
+  const machines = (
+    ended: () => string | undefined = () => undefined
+  ): {
+    remoteFor: (machine: string) => MachineRemote
+    calls: string[]
+  } => {
+    const calls: string[] = []
+    const remoteFor = (machine: string): MachineRemote =>
+      ({
+        machine,
+        forward: async (port: number) => {
+          calls.push(`forward ${machine} ${port}`)
+          return {
+            port: 40123,
+            ended,
+            close: async () => {
+              calls.push('close')
+            }
+          }
+        }
+      }) as unknown as MachineRemote
+    return { remoteFor, calls }
+  }
+  const withHandle = (file: string): Partial<Handoff> => ({
+    stack: {
+      kind: 'isolated',
+      origin: 'https://stack.example.test',
+      services: [],
+      handle: file
+    }
+  })
+
+  it('opens the handed stack for the scenario as ctx.stack.attached, its database on the forward, and closes it after', async function () {
+    const { remoteFor, calls } = machines()
+    const file = handleFile()
+    let attached: any
+    const result = await runScenario(
+      specWith(async ctx => {
+        attached = ctx.stack.attached
+        calls.push('scenario')
+      }),
+      'go',
+      handoff(withHandle(file)),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached.id).equals('stack-a')
+    expect(attached.machine).equals('tm-abcdefghij')
+    expect(new URL(attached.databaseUrl).port).equals('40123')
+    expect(new URL(attached.databaseUrl).hostname).equals('127.0.0.1')
+    // The streaming rigs find all they reach the stack through.
+    expect(requireStreamingHandle(attached).hlsRoot).equals('/srv/hls')
+    expect(calls).deep.equals([
+      'forward tm-abcdefghij 5432',
+      'scenario',
+      'close'
+    ])
+    // The handle file is the runner's: the run leaves it as it was.
+    expect(JSON.parse(readFileSync(file, 'utf8')).databaseUrl).equals(
+      'postgres://e2e:secret@127.0.0.1:5432/stack'
+    )
+  })
+
+  it('closes the forward when the scenario throws or is blocked', async function () {
+    for (const [thrown, status] of [
+      [new Error('the app broke'), 'failed'],
+      [new BlockedError('no picture'), 'blocked']
+    ] as const) {
+      const { remoteFor, calls } = machines()
+      const result = await runScenario(
+        specWith(async () => {
+          throw thrown
+        }),
+        'go',
+        handoff(withHandle(handleFile())),
+        { maestro: fakeClient([]) },
+        { ...deps, remoteFor }
+      )
+      expect(result.status).equals(status)
+      expect(calls).deep.equals(['forward tm-abcdefghij 5432', 'close'])
+    }
+  })
+
+  it('fails as the harness a scenario whose forward ended for good, and keeps a pass', async function () {
+    const why = 'mason ssh exited 255'
+    const failing = machines(() => why)
+    const failed = await runScenario(
+      specWith(async () => {
+        throw new Error('connection refused')
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(failed.status).equals('harness-error')
+    expect(failed.reason).equals(`forward to tm-abcdefghij ended: ${why}`)
+    expect(failing.calls).contains('close')
+
+    const checked = machines(() => why)
+    const unchecked = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: checked.remoteFor }
+    )
+    expect(unchecked.status).equals('passed')
+  })
+
+  it('leaves ctx.stack.attached unset without a handle, and opens nothing', async function () {
+    const { remoteFor, calls } = machines()
+    let attached: unknown = 'unread'
+    const result = await runScenario(
+      specWith(async ctx => {
+        attached = ctx.stack.attached
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached).equals(undefined)
+    expect(calls).deep.equals([])
+  })
+
+  it('is a harness error for a handle file that is missing or older than version 4, naming it, before any device', async function () {
+    const missing = join(scratch, 'no-such-handle.json')
+    const old = handleFile(3)
+    for (const [file, reason] of [
+      [missing, `No handle ${missing}`],
+      [old, `${old} is a version 3 stack handle; the runner writes 4 or later`]
+    ]) {
+      const calls: string[] = []
+      const { remoteFor, calls: opened } = machines()
+      const result = await runScenario(
+        specWith(async () => undefined),
+        'go',
+        handoff(withHandle(file)),
+        { maestro: fakeClient(calls) },
+        { ...deps, remoteFor }
+      )
+      expect(result.status).equals('harness-error')
+      expect(result.reason).equals(reason)
+      expect(calls).deep.equals([])
+      expect(opened).deep.equals([])
+    }
+  })
+
+  it('refuses a version-2 handoff', async function () {
+    expect(HARNESS_VERSION).equals(3)
+    const result = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      handoff({ version: 2 }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('harness-error')
+    expect(result.reason).equals(
+      'the handoff is version 2; this harness reads version 3'
+    )
+  })
+
+  it("launches a TV role's teamstation-tvos app, and an iPhone's and an Android phone's as before", async function () {
+    const calls: string[] = []
+    const result = await runScenario(
+      specWith(async () => undefined, {
+        surfaces: {
+          'ios-app': {
+            devices: [
+              { role: 'phone', needs: ['ios-phone'], hardware: 'required' },
+              {
+                role: 'android',
+                needs: ['android-phone'],
+                hardware: 'required'
+              },
+              { role: 'tv', needs: ['apple-tv'], hardware: 'required' }
+            ]
+          }
+        },
+        apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tvos']
+      }),
+      'go',
+      handoff({
+        devices: {
+          phone: { id: 'PHONE@node-a', deviceClass: 'ios-phone', real: true },
+          android: {
+            id: 'PIXEL@node-a',
+            deviceClass: 'android-phone',
+            real: true
+          },
+          tv: { id: 'TV@node-a', deviceClass: 'apple-tv', real: true }
+        },
+        apps: {
+          'teamstation-ios': 'app.example.ios',
+          'teamstation-android': 'app.example.android',
+          'teamstation-tvos': 'app.example.tv'
+        }
+      }),
+      { maestro: fakeClient(calls) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(calls.filter(call => call.startsWith('attach'))).deep.equals([
+      'attach PHONE@node-a app.example.ios',
+      'attach PIXEL@node-a app.example.android',
+      'attach TV@node-a app.example.tv'
+    ])
+    expect(buildPlatformOf('apple-tv')).equals('tvos')
+    expect(buildPlatformOf('ipad')).equals('ios')
+    expect(buildPlatformOf('android-tablet')).equals('android')
+  })
+
   it('names the platforms it attaches by', function () {
     expect(platformOf('ipad')).equals('ios')
     expect(platformOf('android-tablet')).equals('android')
@@ -1460,6 +1699,41 @@ describe('the harness entry', function () {
 })
 
 describe('the needs vocabulary', function () {
+  it('takes stream-publisher and rtmp-bench as pool services, and tv-picture and memory-profiling as real-only features', function () {
+    const spec = specWith(async () => undefined, {
+      stack: 'none',
+      services: ['stream-publisher', 'rtmp-bench'],
+      surfaces: {
+        'ios-app': {
+          devices: [
+            {
+              role: 'tv',
+              needs: ['apple-tv', 'tv-picture'],
+              simulator: 'allowed'
+            },
+            {
+              role: 'phone',
+              needs: ['ios-phone', 'memory-profiling'],
+              simulator: 'allowed'
+            }
+          ]
+        }
+      }
+    })
+    const needs = normalizedNeeds(spec)
+    expect(needs.stack).equals('isolated')
+    expect(needs.services).deep.equals(['stream-publisher', 'rtmp-bench'])
+    expect(
+      needs.surfaces['ios-app']!.devices.map(role => role.simulator)
+    ).deep.equals(['never', 'never'])
+    expect(
+      needProblems({
+        surfaces: {},
+        services: ['stream-publisher', 'rtmp-bench']
+      })
+    ).deep.equals([])
+  })
+
   it('maps an old spec, stack none with tess-model, to isolated with real-model', function () {
     // real-model.integration.ts as it was before M4 converted it.
     const spec = {

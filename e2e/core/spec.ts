@@ -63,7 +63,11 @@ export const SERVICES = [
   'google-maps',
   'reverse-proxy',
   'oauth-provider',
-  'log-collector'
+  'log-collector',
+  // The stack's publisher machine and its synthetic cameras.
+  'stream-publisher',
+  // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
+  'rtmp-bench'
 ] as const
 
 /** The names specs used before `SERVICES`, valid until M4 converts them. */
