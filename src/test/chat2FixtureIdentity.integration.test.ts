@@ -330,7 +330,6 @@ describe('committed chat harness and application provenance', () => {
       'src/test/chat2FixtureIdentity.integration.test.ts',
       'src/app/chat/engine/dmTitle.test.ts',
       'scripts/chat-history-recovery-fixtures.ts',
-      'scripts/chat-history-recovery-relay.ts',
       'src/test/fixtures/anything.json',
       'scripts/socket.e2e.ts'
     ])
