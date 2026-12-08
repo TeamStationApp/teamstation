@@ -3,10 +3,9 @@
  * world's people and chats, and the history its chat engines write as
  * providers. Each person's chat keys are this run's own, under its run
  * directory. `ConversationAccess` answers the scenarios' fixture actions
- * with what the stack has: setup statements, providers and, in the
- * browser, the page's own media requests. What only the private chat2
- * fixture proxy did (a one-shot fault on one viewer's requests, the
- * history and socket metadata it recorded) is a `BlockedError` naming it.
+ * with what the stack has: setup statements, providers, the fault server's
+ * request rules and recording (`fault`, `clear-fault` and `snapshot`, through
+ * `fixtureProxy`) and, in the browser, the page's own media requests.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -42,17 +41,12 @@ import type {
   Chat2Surface
 } from '../../../fixtures/chat2Fixture'
 import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
+import { fixtureProxy } from '../../../rigs/chat/fixtureProxy'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
 import type {
   ConversationAccess,
   ConversationPeer
 } from './conversationScenarios'
-
-/** What the private chat2 fixture proxy did and a pool stack does not. */
-export const NO_FIXTURE_PROXY =
-  'needs a recording fault proxy in front of the stack API: a one-shot fail, ' +
-  'defer or empty of one viewer’s send, preferences or history request to ' +
-  'one conversation, and the history-page and socket metadata it recorded'
 
 /** The fixture's people by the keys the scenarios name them with. */
 const ACTORS: Record<string, string> = {
@@ -487,9 +481,13 @@ export async function conversationRun(
       matrix: []
     } as unknown as Chat2Fixture
 
-    // The page's own media requests, for `snapshot` `media` in the browser.
-    const media: Array<Record<string, unknown>> = []
-    let observing = false
+    // The fault server's rules and recording, with the page's own media
+    // requests in the browser, for `fault`, `clear-fault` and `snapshot`.
+    const proxy = fixtureProxy(
+      control,
+      Date.now,
+      f.actors[f.viewers[surface]].userId
+    )
     const claims = new Set<string>()
     const answer = async (
       _f: Chat2Fixture,
@@ -497,20 +495,10 @@ export async function conversationRun(
       detail: Record<string, unknown> = {}
     ): Promise<Record<string, unknown>> => {
       switch (action) {
-        case 'clear-fault':
-          return { ok: true, cleared: true }
-        case 'snapshot':
-          if (detail.kind === 'media' && observing)
-            return {
-              ok: true,
-              events: media.filter(
-                event => Number(event.event) > Number(detail.afterEvent ?? 0)
-              ),
-              lastEvent: media.length
-            }
-          throw new BlockedError(NO_FIXTURE_PROXY)
         case 'fault':
-          throw new BlockedError(NO_FIXTURE_PROXY)
+        case 'clear-fault':
+        case 'snapshot':
+          return await proxy.answer(action, detail)
         case 'restore-attention': {
           const conversation = String(detail.conversationId)
           const cursor = cursors.get(conversation)
@@ -605,7 +593,7 @@ export async function conversationRun(
         }
         default:
           throw new BlockedError(
-            `the chat2 fixture action ${action} has no stack equivalent: ${NO_FIXTURE_PROXY}`
+            `the chat2 fixture action ${action} has no stack equivalent`
           )
       }
     }
@@ -624,17 +612,11 @@ export async function conversationRun(
       f,
       access,
       observe: page => {
-        observing = true
         const app = new URL(origin).host
         page.on('request', (request: HTTPRequest) => {
           const url = new URL(request.url())
           if (!url.protocol.startsWith('http') || url.host === app) return
-          media.push({
-            event: media.length + 1,
-            type: 'media-request',
-            method: request.method(),
-            at: new Date().toISOString()
-          })
+          proxy.pageRequest({ method: request.method(), path: url.pathname })
         })
       },
       close: () => {
