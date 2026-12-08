@@ -858,6 +858,44 @@ describe("the fault proxy's recording", function () {
     }
   }).timeout(10000)
 
+  it('records a failed person lookup with the request it was for', async function () {
+    const api = await upstream()
+    const recording = new ChatRecording()
+    const proxy = await startFaultProxy({
+      target: `http://127.0.0.1:${api.port}`,
+      recording
+    })
+    try {
+      const reply = await fetch(`${proxy.url}${HISTORY}?limit=2`, {
+        headers: { authorization: 'Bearer not-a-token' }
+      })
+      expect(await reply.text()).equals(PAGE)
+      expect(
+        recording
+          .events({ conversation: 'cnv_1', type: 'person-lookup-failed' })
+          .events.map(event => {
+            const { at: _at, ...rest } = event
+            return rest
+          })
+      ).deep.equals([
+        {
+          event: 1,
+          actorId: null,
+          conversationId: 'cnv_1',
+          type: 'person-lookup-failed',
+          status: 401,
+          reason: 'status 401',
+          class: 'history',
+          method: 'GET',
+          path: HISTORY
+        }
+      ])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  }).timeout(10000)
+
   it('asks the API for a full history page even when the client asks conditionally', async function () {
     const api = await upstream()
     const recording = new ChatRecording()
