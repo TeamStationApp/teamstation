@@ -894,12 +894,19 @@ export class Chat2UI {
     }
   }
 
-  /** Starts a real new app workspace, preserving ordinary device keys and login. */
-  async coldOpen(path: string, beforeLaunch?: () => void): Promise<void> {
+  /**
+   * Starts a real new app workspace, preserving ordinary device keys and
+   * login. `beforeLaunch` runs, and is awaited, while no app runs: on a
+   * phone between stopping and launching it, in the browser on `about:blank`.
+   */
+  async coldOpen(
+    path: string,
+    beforeLaunch?: () => void | Promise<void>
+  ): Promise<void> {
     const at = new Date().toISOString()
     if (this.native) {
       await this.device.stopApp({ appId: this.fixture.appId })
-      beforeLaunch?.()
+      await beforeLaunch?.()
       await this.device.launchApp({
         appId: this.fixture.appId,
         ...(this.surface === 'ios'
@@ -910,7 +917,7 @@ export class Chat2UI {
     } else {
       // Full navigation through Maestro destroys the previous JS workspace.
       await this.device.openLink({ link: 'about:blank' })
-      beforeLaunch?.()
+      await beforeLaunch?.()
       await this.device.openLink({
         link: this.fixture.webUrl.replace(/\/$/, '') + path
       })
