@@ -15,12 +15,24 @@ export interface PersonLookupFailure {
   reason: string
 }
 
+/** The request a lookup was asked for: the first one, when several share it. */
+export interface PersonLookupAsker {
+  class: string
+  method: string
+  /** Without its query. */
+  path: string
+  conversation: string | null
+}
+
 export interface PersonLookupOptions {
   /** The API, as the proxy's target. */
   target: string
   now?: () => number
-  /** Told of each lookup that named no person, once per question asked. */
-  onFailure?: (failure: PersonLookupFailure) => void
+  /**
+   * Told of each lookup that named no person, once per question asked, with
+   * the request that asked it (the first, when several share the question).
+   */
+  onFailure?: (failure: PersonLookupFailure, asker?: PersonLookupAsker) => void
 }
 
 /**
@@ -45,7 +57,10 @@ export class PersonLookup {
     this.onFailure = options.onFailure
   }
 
-  async person(headers: IncomingHttpHeaders): Promise<string | null> {
+  async person(
+    headers: IncomingHttpHeaders,
+    asker?: PersonLookupAsker
+  ): Promise<string | null> {
     const authorization = headers.authorization
     const cookie = headers.cookie
     const credential = sessionToken(authorization, cookie)
@@ -60,7 +75,7 @@ export class PersonLookup {
       this.asking.delete(key)
       if (answer.person == null) {
         this.cache.delete(key)
-        this.onFailure?.(answer.failure)
+        this.onFailure?.(answer.failure, asker)
       } else this.cache.set(key, { person: answer.person, at: this.now() })
       return answer.person
     })

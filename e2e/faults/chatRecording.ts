@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Duplex } from 'node:stream'
 
-import type { PersonLookupFailure } from './requestPerson'
+import type { PersonLookupAsker, PersonLookupFailure } from './requestPerson'
 import type { RuleAction, RuleEvent } from './requestRules'
 import { FrameDecoder } from './socketFrames'
 
@@ -74,7 +74,13 @@ export type RecordingEvent = EventBase &
         injected: boolean
       }
     | { type: 'media-request'; method: string; path: string }
-    | ({ type: 'person-lookup-failed' } & PersonLookupFailure)
+    | ({
+        type: 'person-lookup-failed'
+        /** The request the lookup was for (the first, when several shared it). */
+        class?: string
+        method?: string
+        path?: string
+      } & PersonLookupFailure)
   )
 
 export type RecordingEventType = RecordingEvent['type']
@@ -280,14 +286,26 @@ export class ChatRecording {
     })
   }
 
-  /** Records a request whose session the API named no person for. */
-  personLookupFailed(failure: PersonLookupFailure): void {
+  /**
+   * Records a request whose session the API named no person for, with the
+   * request's class, method, path and conversation when the caller names it.
+   */
+  personLookupFailed(
+    failure: PersonLookupFailure,
+    asker?: PersonLookupAsker
+  ): void {
     this.add({
       at: this.now(),
       actorId: null,
+      ...(asker?.conversation == null
+        ? {}
+        : { conversationId: asker.conversation }),
       type: 'person-lookup-failed',
       status: failure.status,
-      reason: failure.reason
+      reason: failure.reason,
+      ...(asker == null
+        ? {}
+        : { class: asker.class, method: asker.method, path: asker.path })
     })
   }
 

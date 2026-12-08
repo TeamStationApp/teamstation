@@ -87,7 +87,7 @@ describe('who a request is', function () {
     const failures: unknown[] = []
     const persons = new PersonLookup({
       target,
-      onFailure: failure => failures.push(failure)
+      onFailure: (failure, asker) => failures.push([failure, asker])
     })
     const a = { authorization: 'Bearer tok_a' }
     expect(
@@ -100,11 +100,24 @@ describe('who a request is', function () {
     ).deep.equals(['usr_a', 'usr_a', 'usr_a', 'usr_b'])
     expect(asked).length(2)
     const stale = { authorization: 'Bearer stale' }
+    const first = {
+      class: 'history',
+      method: 'GET',
+      path: '/api/v1/chat/conversations/cnv_1/messages',
+      conversation: 'cnv_1'
+    }
+    const second = { ...first, class: 'send', method: 'POST' }
     expect(
-      await Promise.all([persons.person(stale), persons.person(stale)])
+      await Promise.all([
+        persons.person(stale, first),
+        persons.person(stale, second)
+      ])
     ).deep.equals([null, null])
     expect(asked).length(3)
-    expect(failures).deep.equals([{ status: 401, reason: 'status 401' }])
+    // A shared question is told with the request that asked it first.
+    expect(failures).deep.equals([
+      [{ status: 401, reason: 'status 401' }, first]
+    ])
     // A refusal is not remembered: the next request asks again.
     expect(await persons.person(stale)).equals(null)
     expect(asked).length(4)
