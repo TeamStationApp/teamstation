@@ -6,7 +6,9 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
+import { divisionStandings } from '../../common/divisionStandings'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import { crossDivisionWorld } from '../../test/crossDivisionWorld'
 import {
   ANSWER_GAMES,
   answersDivision,
@@ -233,5 +235,30 @@ describe('division teams and standings without the division game rows', function
       for (const row of standingsRead)
         expect(row.rows, row.text).at.most(finals)
     }
+  })
+
+  it('counts a game between teams of two divisions only in the standings of the division it is filed in', async () => {
+    const world = await crossDivisionWorld(f.h.db, 'standings')
+    const { games, teams } = world
+    await f.h.db
+      .updateTable('games')
+      .set({ status: 'final', home_score: 5, away_score: 3 })
+      .where('id', '=', games.cbInB)
+      .execute()
+    const results = async (divisionId: string): Promise<string[]> =>
+      (await divisionResults(f.h.db, divisionId)).map(game => game.id)
+    expect(await results(world.c)).not.include(games.cbInB)
+    expect(await results(world.b)).deep.equals([games.cbInB])
+    const played = async (
+      divisionId: string,
+      teamId: string
+    ): Promise<number | undefined> =>
+      divisionStandings(
+        (await divisionParticipants(f.h.db, divisionId)).teams,
+        await divisionResults(f.h.db, divisionId)
+      ).find(row => row.teamId === teamId)?.played
+    // b1 won it at home, in B's table; C's table has no game of c1's.
+    expect(await played(world.b, teams.b1)).equals(1)
+    expect(await played(world.c, teams.c1)).equals(0)
   })
 })
