@@ -295,13 +295,14 @@ export const SEGMENT = {
 /**
  * The original recipient Ha and the first holder Hs enroll; Ha makes a
  * direct conversation with Hs, Hk and `extra` through the authorized API and
- * sends the first segment's message through the composer, which Hs reads.
- * Every message and recovery observation after this goes through the
- * application's own screens.
+ * sends the first segment's message, then each of `older`, through the
+ * composer, and Hs reads the last one sent. Every message and recovery
+ * observation after this goes through the application's own screens.
  */
 export async function firstSegment(
   r: Recovery,
-  extra: string[] = []
+  extra: string[] = [],
+  older: string[] = []
 ): Promise<{
   client: TeamStationClient
   dm: { id: string }
@@ -319,8 +320,9 @@ export async function firstSegment(
   ])
   await r.open(old, dm.id)
   await r.send(old, SEGMENT.first)
+  for (const text of older) await r.send(old, text)
   await r.open(holderOne, dm.id)
-  await r.message(holderOne, SEGMENT.first)
+  await r.message(holderOne, older.at(-1) ?? SEGMENT.first)
   return { client, dm, old, holderOne }
 }
 
