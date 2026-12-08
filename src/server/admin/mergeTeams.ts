@@ -13,6 +13,7 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
+import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
 import { freeLabel, namesOnSide } from '../groups/noticePolicy'
@@ -437,10 +438,12 @@ export async function mergeTeams(
     // Its Game Rules likewise, whatever its Playing Time Rules: with none of
     // its own it takes the other team's, so the unlocked games moved to it
     // keep resolving the team level they had. Locked games keep theirs.
-    await sql`update teams target set game_rules = source.game_rules
+    const tookGameRules = await sql<{ id: string }>`update teams target
+      set game_rules = source.game_rules
       from teams source
       where target.id = ${intoTeamId} and source.id = ${fromTeamId}
-        and target.game_rules is null`.execute(trx)
+        and target.game_rules is null and source.game_rules is not null
+      returning target.id`.execute(trx)
     // A player add is the team's: its rejection undoes it there, and the
     // team's next add reads what became of the last.
     // Unless the other team had the person anyway, on any row of theirs, in
@@ -797,6 +800,16 @@ export async function mergeTeams(
     noteScopeChange(trx, { teamId: fromTeamId })
     noteScopeChange(trx, { teamId: intoTeamId })
     for (const game of movedGames) noteScopeChange(trx, { gameId: game.id })
+    // The survivor's own games not locked yet resolve the Game Rules it took
+    // now: their screens, and the copies phones keep of them, read them
+    // again, as a team's rules write tells them. Its team scope alone does
+    // not.
+    if (tookGameRules.rows.length > 0)
+      await noteUnlockedGamesBelow(
+        trx,
+        { kind: 'team', id: intoTeamId },
+        new Date()
+      )
     // The games moved name their players by the survivor now, and its
     // privacy may be the stricter one: the viewers of every game in progress
     // that it plays read their plays again.
