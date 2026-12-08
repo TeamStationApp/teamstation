@@ -236,6 +236,49 @@ describe('the chat recording', function () {
     ])
   })
 
+  it('records the request a failed lookup was for, so a conversation read shows it', function () {
+    const { recording } = recordingAt()
+    recording.personLookupFailed(
+      { status: 401, reason: 'status 401' },
+      {
+        class: 'history',
+        method: 'GET',
+        path: '/api/v1/chat/conversations/cnv_1/messages',
+        conversation: 'cnv_1'
+      }
+    )
+    recording.personLookupFailed(
+      { status: null, reason: 'timeout' },
+      {
+        class: 'attachment',
+        method: 'GET',
+        path: '/api/v1/chat/attachments/a1',
+        conversation: null
+      }
+    )
+    const { events } = recording.events({ conversation: 'cnv_1' })
+    expect(events.map(({ at: _, ...event }: any) => event)).deep.equals([
+      {
+        event: 1,
+        actorId: null,
+        conversationId: 'cnv_1',
+        type: 'person-lookup-failed',
+        status: 401,
+        reason: 'status 401',
+        class: 'history',
+        method: 'GET',
+        path: '/api/v1/chat/conversations/cnv_1/messages'
+      }
+    ])
+    // A person filter leaves it out: the lookup named nobody.
+    expect(
+      recording.events({ person: 'usr_a', conversation: 'cnv_1' }).events
+    ).deep.equals([])
+    expect('conversationId' in recording.events({ after: 1 }).events[0]).equals(
+      false
+    )
+  })
+
   it('records a history page as id, seq and kind, with empty, operationsOnly and injected', function () {
     const { recording } = recordingAt()
     page(
