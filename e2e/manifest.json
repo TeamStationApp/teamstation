@@ -15717,7 +15717,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15728,7 +15729,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15779,7 +15781,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15790,7 +15793,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15841,7 +15845,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15852,7 +15857,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15903,7 +15909,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15914,7 +15921,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15965,7 +15973,8 @@
             {
               "role": "phone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
@@ -15976,7 +15985,8 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "appearance"
               ],
               "simulator": "allowed"
             }
