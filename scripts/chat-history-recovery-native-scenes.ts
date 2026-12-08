@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 
 import type { MessageView } from '../src/app/chat/engine/apply'
 import type { ChatEngine } from '../src/app/chat/engine/engine'
@@ -38,7 +38,6 @@ export interface NativeSceneInput {
   group: { id: string; replyId: string; replyBody: string }
   /** The actor's DM with a second person. */
   other: { id: string }
-  relay?: { endpoint: string; token: string; audit: string }
 }
 
 export interface NativeScene {
@@ -288,7 +287,6 @@ export async function prepareNativeScene(
     env.CHAT_UI_NATIVE_DEEP_FIXTURE = join(out, 'deep-fixture.json')
   }
 
-  let faulted: string | undefined
   if (branch === 'fault-pending-send') {
     const context = await send(
       'A',
@@ -310,30 +308,8 @@ export async function prepareNativeScene(
       newerText: 'Newer draft'
     })
     env.CHAT_UI_NATIVE_PENDING_FIXTURE = join(out, 'pending-fixture.json')
-    faulted = input.other.id
   } else if (branch.startsWith('fault-')) {
     assert(deep != null)
-    faulted = deep.conversationId as string
-  }
-  if (faulted != null) {
-    const relay = input.relay
-    assert(relay != null, 'A fault scene requires the owned relay')
-    privateJson(join(out, 'control.json'), {
-      disposable: true,
-      endpoint: relay.endpoint,
-      token: relay.token,
-      actors: {
-        [input.platform]: {
-          userId: people.Hc.userId,
-          conversationId: faulted
-        }
-      }
-    })
-    env.CHAT_RECOVERY_CONTROL_FILE = join(out, 'control.json')
-    env.CHAT_UI_NATIVE_FAULT_CONTROL = resolve(
-      'scripts/chat-history-recovery-control.cjs'
-    )
-    env.CHAT_UI_NATIVE_FAULT_AUDIT = relay.audit
   }
 
   // The runner finds and holds the message by its whole text.
