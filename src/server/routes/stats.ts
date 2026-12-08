@@ -18,6 +18,7 @@ import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
+import { listedIn, statDivision } from '../seasons/crossDivision'
 import {
   battingLines,
   battingRates,
@@ -84,7 +85,8 @@ export function statsRoutes(
 
       // A player's own figures are always theirs to see, and their
       // guardian's, from every team they have played for; anyone else's are
-      // visible only for the teams the reader can already see.
+      // visible only for the teams the reader can already see, or the
+      // division the game is filed in.
       const ownFigures =
         person.userIds.includes(actor.userId) ||
         (await guardsPerson(db, scopes, actor.userId, person))
@@ -94,16 +96,21 @@ export function statsRoutes(
           : all.filter(
               row =>
                 (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-                (row.divisionId != null &&
-                  scopes.divisionIds.has(row.divisionId))
+                (row.gameDivisionId != null &&
+                  scopes.divisionIds.has(row.gameDivisionId))
             )
       if (visible.length === 0 && all.length > 0 && !ownFigures) {
         throw notFound()
       }
 
+      // A line is in the division it counts in. Asked with a team as well,
+      // that team's lines from games filed in the division are in it too, as
+      // the box score asks for its game's division and the side's team.
       const chosen = visible.filter(
         row =>
-          (divisionId == null || row.divisionId === divisionId) &&
+          (divisionId == null ||
+            row.divisionId === divisionId ||
+            (teamId != null && row.gameDivisionId === divisionId)) &&
           (teamId == null || row.teamId === teamId) &&
           (year == null || yearOf(row.startAt) === year)
       )
@@ -327,7 +334,10 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          'games.division_id as divisionId',
+          // The division the play counts in, as its team's line does, and
+          // the one its game is filed in, which decides who may see it.
+          statDivision(sql.ref('event_players.team_id')).as('divisionId'),
+          'games.division_id as gameDivisionId',
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
           'event_players.role as role'
@@ -340,7 +350,13 @@ export function statsRoutes(
 
       const divisionId = req.query.divisionId
       if (typeof divisionId === 'string' && divisionId !== '') {
-        query = query.where('games.division_id', '=', divisionId)
+        query = query
+          .where(listedIn([divisionId]))
+          .where(
+            statDivision(sql.ref('event_players.team_id')),
+            '=',
+            divisionId
+          )
       }
       const eventType = req.query.eventType
       if (typeof eventType === 'string' && eventType !== '') {
@@ -370,7 +386,8 @@ export function statsRoutes(
           scopes.isAdmin ||
           ownPlays ||
           (row.teamId != null && scopes.teamIds.has(row.teamId)) ||
-          (row.divisionId != null && scopes.divisionIds.has(row.divisionId))
+          (row.gameDivisionId != null &&
+            scopes.divisionIds.has(row.gameDivisionId))
       )
 
       res.json(

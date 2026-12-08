@@ -11,16 +11,22 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { visibleScopes } from '../access'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
+import { publicGames } from '../groups/publicSummary'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
-import { divisionRoutes } from './divisions'
+import { divisionRoutes, scheduleOf, schedulePage } from './divisions'
 
 /**
  * `GET /divisions`: the divisions a caller may see, with what is in each, and
@@ -483,5 +489,165 @@ describe('GET /divisions', function () {
       })
     }
     expect((await list(null, `?team=${herons}`)).status).equals(401)
+  })
+
+  describe('the schedule of a division whose teams play another division of its season', function () {
+    let world: CrossDivisionWorld
+    const cMember = mintUserId(id =>
+      Object.values(people).some(person => person.userId === id)
+    )
+    const media: MediaContext = {
+      mediaRoot: '/tmp',
+      ffmpegPath: 'ffmpeg',
+      mediaSecret: 'secret',
+      publicUrl: 'http://127.0.0.1',
+      space: {
+        endpoint: 'https://media.example.test',
+        region: 'test',
+        bucket: 'synthetic-images',
+        accessKeyId: '00000000000000000000',
+        secretAccessKey: '0000000000000000000000000000000000000000',
+        pathStyle: true
+      }
+    }
+    const the = (): Kysely<Database> => {
+      if (db == null) throw new Error('no database')
+      return db
+    }
+    /** The ids `scheduleOf` lists for `divisionIds`, of the world's games. */
+    const listed = async (
+      divisionIds: string[],
+      more: Parameters<typeof scheduleOf>[2] = {}
+    ): Promise<string[]> =>
+      (await scheduleOf(the(), media, { ...more, divisionIds }))
+        .map(row => row.id)
+        .filter(id => Object.values(world.games).includes(id))
+
+    before(async function () {
+      world = await crossDivisionWorld(the(), 'schedule')
+      await insertFixtureUsers(the(), {
+        id: cMember.userId,
+        legacyId: cMember.legacyId,
+        display_name: 'C Member'
+      })
+      await the()
+        .insertInto('division_members')
+        .values({
+          id: makeId('divisionMember'),
+          user_id: userIdOfGumbo(cMember.userId),
+          division_id: world.c,
+          joined_at: new Date()
+        })
+        .execute()
+    })
+
+    it('lists its teams’ games filed in another division of its season, and not another season’s', async function () {
+      const { games } = world
+      expect(await listed([world.c])).to.have.members([
+        games.cbInB,
+        games.bcInC,
+        games.cxInC
+      ])
+      expect(await listed([world.b])).to.have.members([
+        games.cbInB,
+        games.bcInC,
+        games.bbInB
+      ])
+      expect(await listed([world.l])).deep.equals([games.lInL])
+      const page = await schedulePage(
+        the(),
+        media,
+        { divisionIds: [world.c] },
+        {
+          limit: 20,
+          around: false,
+          whole: {
+            untilInclusive: false,
+            order: 'desc',
+            upcoming: false,
+            past: false,
+            future: false,
+            omitCancelled: false,
+            played: false
+          }
+        }
+      )
+      expect(page.counts?.total).equals(3)
+    })
+
+    it('stops listing a game of a team that left the division', async function () {
+      const { games, teams } = world
+      await the()
+        .updateTable('division_teams')
+        .set({ active: false })
+        .where('division_id', '=', world.c)
+        .where('team_id', '=', teams.c1)
+        .execute()
+      try {
+        expect(await listed([world.c])).not.include(games.cbInB)
+      } finally {
+        await the()
+          .updateTable('division_teams')
+          .set({ active: true })
+          .where('division_id', '=', world.c)
+          .where('team_id', '=', teams.c1)
+          .execute()
+      }
+    })
+
+    it('shows it to a member of the division after the ownership cutover only through a team the division is parent of', async function () {
+      const { games, teams } = world
+      const held = await the()
+        .selectFrom('system_settings')
+        .select('value')
+        .where('key', '=', 'creation.hierarchyReady')
+        .executeTakeFirst()
+      await the()
+        .insertInto('system_settings')
+        .values({ key: 'creation.hierarchyReady', value: true })
+        .onConflict(oc => oc.column('key').doUpdateSet({ value: true }))
+        .execute()
+      const asMember = async (): Promise<string[]> =>
+        await listed([world.c], {
+          visible: await visibleScopes(
+            the(),
+            userIdOfGumbo(cMember.userId),
+            false
+          )
+        })
+      try {
+        expect(await asMember()).include(games.cbInB)
+        // c1 only competes in C now: its game filed in B is no longer the
+        // member's to see, though the signed-out page lists it.
+        await the()
+          .deleteFrom('division_team_parents')
+          .where('division_id', '=', world.c)
+          .where('team_id', '=', teams.c1)
+          .execute()
+        expect(await asMember()).to.have.members([games.bcInC, games.cxInC])
+        expect(
+          (await publicGames(the(), { kind: 'division', id: world.c })).map(
+            game => game.id
+          )
+        ).include(games.cbInB)
+      } finally {
+        await the()
+          .insertInto('division_team_parents')
+          .values({ division_id: world.c, team_id: teams.c1 })
+          .onConflict(oc => oc.doNothing())
+          .execute()
+        if (held == null)
+          await the()
+            .deleteFrom('system_settings')
+            .where('key', '=', 'creation.hierarchyReady')
+            .execute()
+        else
+          await the()
+            .updateTable('system_settings')
+            .set({ value: held.value })
+            .where('key', '=', 'creation.hierarchyReady')
+            .execute()
+      }
+    })
   })
 })

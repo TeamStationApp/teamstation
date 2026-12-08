@@ -6,6 +6,7 @@ import { survivorsOf } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import { withdrawnKey, withdrawnPlayers } from '../games/withdrawn'
+import { listedIn, statDivision } from '../seasons/crossDivision'
 import { DEFAULT_ERA_INNINGS, type StatRow } from '../stats'
 
 /**
@@ -24,6 +25,10 @@ export interface StatRowFilter {
   /** Every id one person has had — see `admin/people.ts`. */
   userIds?: string[]
   teamId?: string
+  /**
+   * The lines that count in this division (`statDivision`). With `teamId`,
+   * also that team's lines from games filed in it.
+   */
   divisionId?: string
   /** The calendar year the game was played in. */
   year?: number
@@ -61,8 +66,15 @@ export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
 
 export interface StatRowWithGame extends StatRow {
   gameId: string
+  /**
+   * The division the line counts in (`statDivision`): its team's, which is
+   * not always the one its game is filed in.
+   */
   divisionId: string | null
+  /** The division the game is filed in. */
+  gameDivisionId: string | null
   startAt: Date | string | null
+  /** The name and year of the division the line counts in. */
   divisionName: string | null
   divisionYear: number | null
   teamName: string | null
@@ -83,8 +95,20 @@ export async function statRows(
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
     .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'game_player_stats.gumbo_id')
     .innerJoin('users', 'users.id', 'gumbo_ids.user_id')
+    // The game's own division and league, for the innings its ERA divides
+    // by: the game was played under them.
     .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
+    // The division the line counts in, worked out once a line.
+    .leftJoinLateral(
+      db
+        .selectNoFrom(
+          statDivision(sql.ref('game_player_stats.team_id')).as('id')
+        )
+        .as('line_division'),
+      join => join.onTrue()
+    )
+    .leftJoin('divisions as counted', 'counted.id', 'line_division.id')
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
     .select([
       'game_player_stats.extra as extra',
@@ -118,10 +142,11 @@ export async function statRows(
       'game_player_stats.pitch_k as pitchK',
       'game_player_stats.pitch_r as pitchR',
       'game_player_stats.pitch_er as pitchEr',
-      'games.division_id as divisionId',
+      'line_division.id as divisionId',
+      'games.division_id as gameDivisionId',
       'games.start_at as startAt',
-      'divisions.name as divisionName',
-      'divisions.year as divisionYear',
+      'counted.name as divisionName',
+      'counted.year as divisionYear',
       'teams.name as teamName',
       'users.first_name as firstName',
       'users.last_name as lastName',
@@ -150,7 +175,22 @@ export async function statRows(
     query = query.where('game_player_stats.team_id', '=', filter.teamId)
   }
   if (filter.divisionId != null) {
-    query = query.where('games.division_id', '=', filter.divisionId)
+    const divisionId = filter.divisionId
+    // The games the division can count, by indexed columns; then the lines
+    // that count in it. A filter that also names a team keeps that team's
+    // lines from games filed in the division, as it did before a game
+    // counted in each team's own division: a box score hands its game's
+    // division to a player's page with the team.
+    query = query
+      .where(listedIn([divisionId]))
+      .where(eb =>
+        filter.teamId == null
+          ? eb('line_division.id', '=', divisionId)
+          : eb.or([
+              eb('line_division.id', '=', divisionId),
+              eb('games.division_id', '=', divisionId)
+            ])
+      )
   }
   if (filter.year != null) {
     query = query
