@@ -4,6 +4,7 @@ import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
+import { crossDivisionWorld } from '../../test/crossDivisionWorld'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import { publicGames } from '../groups/publicSummary'
 import {
@@ -725,6 +726,35 @@ describe('division reader projections and privacy', function () {
       (await get('/events')).find((row: any) => row.id === played)
         .pendingApproval
     ).equals(false)
+  })
+
+  it('lists a division’s teams’ games filed in another division of its season on its public page, signed out', async () => {
+    const world = await crossDivisionWorld(f.h.db, 'readers')
+    const { games } = world
+    const response = await f.h.request(
+      'GET',
+      `/divisions/${world.c}/games?public=1&paged=1&limit=20`,
+      undefined,
+      null
+    )
+    expect(response.status).equals(200)
+    const listed = (
+      (await response.json()) as { items: Array<{ id: string }> }
+    ).items.map(game => game.id)
+    expect(listed).to.have.members([games.cbInB, games.bcInC, games.cxInC])
+    expect(listed).not.include(games.cdInD)
+    const detail = await f.h.request(
+      'GET',
+      `/divisions/${world.c}`,
+      undefined,
+      null
+    )
+    expect(detail.status).equals(200)
+    const { games: shown } = (await detail.json()) as {
+      games: Array<{ id: string }>
+    }
+    expect(shown.map(game => game.id)).include(games.cbInB)
+    expect(shown.map(game => game.id)).not.include(games.cdInD)
   })
 })
 
