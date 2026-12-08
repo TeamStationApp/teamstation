@@ -449,8 +449,8 @@ export class CachingClient extends TeamStationClient {
         }),
       token: () => this.token,
       // A re-read is the server's copy, never the phone's pending one.
-      read: async path => {
-        await this.serverRead(path)
+      read: async (path, signal) => {
+        await this.serverRead(path, signal)
       },
       // The game and its rosters from the phone's copy; its plays from the
       // server, past this client, which answers the phone's copy while a save
@@ -1144,14 +1144,20 @@ export class CachingClient extends TeamStationClient {
   /**
    * The outbox's read: always the server, whatever the phone holds. The
    * answer is recorded as the server's (`storeServer`), beside a body a
-   * queued write still holds, and returned.
+   * queued write still holds, and returned. `signal` aborts it.
    */
-  async serverRead(path: string): Promise<unknown> {
+  async serverRead(path: string, signal?: AbortSignal): Promise<unknown> {
     const opened = this.owned
     const key = documentKeyOf(path)
     let raw: unknown
     try {
-      raw = await super.request('GET', path, asRaw)
+      raw = await super.request(
+        'GET',
+        path,
+        asRaw,
+        undefined,
+        signal == null ? undefined : { signal }
+      )
     } catch (error: unknown) {
       if (isGone(error) && opened != null && key != null)
         await this.forgetIn(opened.store, key)

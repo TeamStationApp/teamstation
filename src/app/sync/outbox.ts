@@ -600,9 +600,10 @@ export interface OutboxOptions {
   owns?: () => boolean
   /**
    * Reads `path` from the server into its document: what a discard or a
-   * reused key dropped comes back from there. Throws when it does not.
+   * reused key dropped comes back from there. Throws when it does not;
+   * `signal` aborts it, as `giveUp`'s deadline does.
    */
-  read?: (path: string) => Promise<void>
+  read?: (path: string, signal?: AbortSignal) => Promise<void>
   /**
    * Whether a save of a game's plays a build of fold `foldVersion` queued may go as
    * it was queued: whether that build folded the game as this one does
@@ -4016,22 +4017,31 @@ export class Outbox {
       run = [{ ...row, body: text }]
     }
     // The game's rules, where the phone knows them: as this drain read them,
-    // else as its copy of the game holds them. A save with none for a game
-    // whose rules do not fold like Baseball was folded as Baseball.
-    const gameRules =
-      call.kind !== 'events'
-        ? undefined
-        : rulesRead.has(call.gameId)
+    // else as its copy of the game holds them; null where the server served
+    // none. Looked up once, and only for a save with none, which was folded
+    // as Baseball: a pick whose saves all name theirs reads no game.
+    let known: { rules: GameRulesForGame | null | undefined } | undefined
+    const rulesOfGame = async (): Promise<
+      GameRulesForGame | null | undefined
+    > => {
+      if (call.kind !== 'events') return undefined
+      known ??= {
+        rules: rulesRead.has(call.gameId)
           ? rulesRead.get(call.gameId)
           : (asGameRulesForGame(
               parsed((await tx.read(gameKey(call.gameId)))?.body ?? '{}').rules
             ) ?? undefined)
+      }
+      return known.rules
+    }
     /** Whether the game's rules are known to fold like Baseball, or the server served none. */
-    const baseballLike =
-      gameRules === null || (gameRules != null && foldsLikeBaseball(gameRules))
+    const baseballLike = (
+      rules: GameRulesForGame | null | undefined
+    ): boolean => rules === null || (rules != null && foldsLikeBaseball(rules))
     const ruleless = call.kind === 'events' && head.rules === undefined
+    const gameRules = ruleless ? await rulesOfGame() : undefined
     const rulesUnread = ruleless && gameRules === undefined
-    const unruled = ruleless && gameRules != null && !baseballLike
+    const unruled = ruleless && gameRules != null && !baseballLike(gameRules)
     // A head an older build folded is judged on its own first: its runs go
     // again once it is this build's, and none of them waits in flight on it.
     const older =
@@ -4060,6 +4070,18 @@ export class Outbox {
       !this.unmerged.has(row.chain)
     ) {
       const lineupsBase = parsed(text).lineupsBase
+      // The rules a save was folded with: its own, or, where it names none,
+      // Baseball, for a game known to fold like it; null where it cannot be
+      // told. The server takes a run's last rules for every play in it.
+      const foldedWith = async (
+        body: Json
+      ): Promise<GameRulesForGame | null> =>
+        body.rules !== undefined
+          ? asGameRulesForGame(body.rules)
+          : baseballLike(await rulesOfGame())
+            ? BASEBALL_GAME_RULES
+            : null
+      const headFold = await foldedWith(head)
       for (const next of rows) {
         if (next.chain !== row.chain || next.seq <= row.seq) continue
         const previous = parsed(run[run.length - 1].body)
@@ -4072,9 +4094,6 @@ export class Outbox {
           next.path !== row.path ||
           callOfRow(next).kind !== 'events' ||
           next.foldVersion !== FOLD_VERSION ||
-          // A save with no rules goes with others only where the game is
-          // known to fold like Baseball.
-          (body.rules === undefined && !baseballLike) ||
           next.lineupRecovery != null ||
           body.generation !== head.generation ||
           own == null ||
@@ -4090,6 +4109,12 @@ export class Outbox {
           ) ||
           next.dependsOn.some(id => byId.has(id) || unmade(id))
         )
+          break
+        // A save folded otherwise than the head goes after it, on its own,
+        // as one with no rules does where the game is not known to fold
+        // like Baseball.
+        const fold = await foldedWith(body)
+        if (fold == null || headFold == null || !foldsAlike(fold, headFold))
           break
         const prepared = JSON.stringify(
           await this.prepared(tx, callOfRow(next), body)
@@ -4253,14 +4278,21 @@ export class Outbox {
         const read = this.chainRead(row)
         let failed: Outcome | undefined
         try {
-          const answer = await this.options.readCanonical?.(
-            call.gameId,
+          // The game alone, into the phone's copy of it: a later drain finds
+          // its rules there, and reads nothing.
+          await this.options.read?.(
+            `/games/${encodeURIComponent(call.gameId)}`,
             read.signal
           )
+          // As the server served them, should a queued write hold the copy.
           // None served is Baseball: the save goes as it was queued.
           rulesRead.set(
             call.gameId,
-            asGameRulesForGame((answer?.game as Json | null | undefined)?.rules)
+            asGameRulesForGame(
+              parsed(
+                serverBodyOf(await store.read(gameKey(call.gameId))) ?? '{}'
+              ).rules
+            )
           )
         } catch (error: unknown) {
           if (read.signal.aborted) {

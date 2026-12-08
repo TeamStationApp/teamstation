@@ -9137,11 +9137,13 @@ describe('the phone outbox', function () {
      * A phone holding the game as the server served it (`cached`, with no
      * rules when null), whose saves are queued with no signal. Once
      * `go` brings the signal back, each post of plays takes the next of
-     * `answers`, and is taken when none is left.
+     * `answers`, and is taken when none is left. `wrap` stands between
+     * the client and its file, when given.
      */
     async function rig(
       outbox: Pick<OutboxOptions, 'rebuildEvents' | 'olderSave'> = {},
-      cached: unknown = IPRIDE_C
+      cached: unknown = IPRIDE_C,
+      wrap?: (store: DocumentStore) => DocumentStore
     ): Promise<{
       p: ReturnType<typeof phone>
       answers: Answer[]
@@ -9186,7 +9188,7 @@ describe('the phone outbox', function () {
             return { body: lineupsDoc('D1') }
           return answers.shift() ?? { body: eventsDoc('g1', 'D0') }
         },
-        undefined,
+        wrap,
         outbox
       )
       await p.client.game('g1')
@@ -9550,6 +9552,70 @@ describe('the phone outbox', function () {
       expect((merged.body as SaveChange).rules).deep.equals(last)
     })
 
+    for (const [what, cached, later] of [
+      ['rules that fold otherwise', IPRIDE_C, IPRIDE_A],
+      [
+        'no rules, folded as Baseball, after rules that do not fold like it',
+        BASEBALL_GAME_RULES,
+        undefined
+      ]
+    ] as const)
+      it(`never sends as one a save and one queued after it under ${what} (2.harness-review.1)`, async function () {
+        const r = await rig({}, cached)
+        await r.save({ rules: IPRIDE_C, scoringMutation: mutation(1) })
+        await r.save({
+          plays: [play(2)],
+          ...(later == null ? {} : { rules: later }),
+          scoringBase: mutation(1),
+          scoringMutation: mutation(2)
+        })
+        const [k1, k2] = r.keys()
+        await r.go()
+        const sent = r.events()
+        expect(sent.map(call => call.key)).deep.equals([k1, k2])
+        expect(at(sent[0])).deep.equals([1])
+        expect((sent[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(at(sent[1])).include(2)
+        if (later == null) expect(sent[1].body).not.has.property('rules')
+        else expect((sent[1].body as SaveChange).rules).deep.equals(later)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+    for (const [named, copies] of [
+      [true, 0],
+      [false, 1]
+    ] as const)
+      it(`reads the phone’s copy of the game ${copies === 0 ? 'not at all to send saves that name their rules' : 'once to send saves that name none'} (2.harness-review.3)`, async function () {
+        let read = 0
+        const r = await rig({}, BASEBALL_GAME_RULES, store => ({
+          ...store,
+          atomically: async work =>
+            await store.atomically(
+              async tx =>
+                await work({
+                  ...tx,
+                  read: async key => {
+                    if (key === gameKey('g1')) read++
+                    return await tx.read(key)
+                  }
+                })
+            )
+        }))
+        const rules = named ? { rules: IPRIDE_C } : {}
+        await r.save({ ...rules, scoringMutation: mutation(1) })
+        await r.save({
+          plays: [play(2)],
+          ...rules,
+          scoringBase: mutation(1),
+          scoringMutation: mutation(2)
+        })
+        read = 0
+        await r.go()
+        expect(r.events()).length(1)
+        expect(at(r.events()[0])).deep.equals([1, 2])
+        expect(read).equals(copies)
+      })
+
     it('writes the swapped game with no rules, on the phone and in its answer', async function () {
       const r = await rig()
       const { swapped } = await r.p.client.queueSwap('g1', 'swap')
@@ -9764,6 +9830,39 @@ describe('the phone outbox', function () {
           r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
         ).include('/games/g1')
         expect(asked).deep.equals([IPRIDE_C])
+        expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
+        expect(r.p.rows()).deep.equals([])
+      })
+
+      it('reads only the game for its rules, into the phone’s copy, where a later drain finds them (2.harness-review.2)', async function () {
+        const asked: Array<GameRulesForGame | undefined> = []
+        const r = await rig(
+          {
+            rebuildEvents: async (_gameId, _log, _signal, rules) => {
+              asked.push(rules)
+              return rebuiltUnder(rules)
+            }
+          },
+          null
+        )
+        const gets = (): string[] =>
+          r.p.sent.filter(call => call.method === 'GET').map(call => call.path)
+        await r.save({ log: kept })
+        r.reads['/games/g1'] = detailWith(IPRIDE_C)
+        await r.go()
+        expect(gets()).deep.equals(['/games/g1'])
+        expect(
+          JSON.parse(String(r.p.document(gameKey('g1'))?.body)).rules
+        ).deep.equals(IPRIDE_C)
+        // Queued again with no signal, and sent by the next drain.
+        r.answers.push('offline')
+        await r.save({ plays: [play(2)], log: longer })
+        expect(r.p.rows()).length(1)
+        r.p.sent.splice(0)
+        await r.go()
+        expect(gets()).deep.equals([])
+        expect(asked).deep.equals([IPRIDE_C, IPRIDE_C])
+        expect(r.events()).length(1)
         expect((r.events()[0].body as SaveChange).rules).deep.equals(IPRIDE_C)
         expect(r.p.rows()).deep.equals([])
       })
