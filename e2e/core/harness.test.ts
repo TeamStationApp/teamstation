@@ -6,7 +6,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
@@ -21,7 +21,6 @@ import {
   handoffProblem,
   HARNESS_VERSION,
   holdScenarioFetch,
-  hubId,
   type MaestroClient,
   mapService,
   normalizedNeeds,
@@ -35,8 +34,12 @@ import {
 } from './harness'
 import type { ServerError } from './invariants'
 import { Budget } from './judge'
+import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import type { RunResult } from './result'
+import { runEnv } from './runScope'
+import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
+import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
 import { signedInMark } from './signIn'
 import {
   defineE2e,
@@ -46,6 +49,13 @@ import {
   type StackControl
 } from './spec'
 import { needProblems } from './validate'
+
+/** The runner's tools, as a version-2 handoff names them. */
+const TOOLS = {
+  ffmpeg: '/runner/ffmpeg',
+  ffprobe: '/runner/ffprobe',
+  tesseract: '/runner/tesseract'
+}
 
 /** A device as the maestro-d client hands it back, recording every call. */
 function fakeDevice(
@@ -142,11 +152,11 @@ describe('the harness entry', function () {
   let n = 0
   const handoff = (overrides: Partial<Handoff> = {}): Handoff => ({
     version: HARNESS_VERSION,
-    hub: 'hub-a:7001',
+    target: 'https://mason.example.test',
     surface: 'ios-app',
     devices: {
-      coach: { id: 'PHONE-A', deviceClass: 'ios-phone', real: true },
-      player: { id: 'PHONE-B@hub-b', deviceClass: 'ios-phone', real: false }
+      coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true },
+      player: { id: 'PHONE-B@node-b', deviceClass: 'ios-phone', real: false }
     },
     apps: { 'teamstation-ios': 'app.example.ios' },
     stack: {
@@ -157,6 +167,8 @@ describe('the harness entry', function () {
     secrets: {},
     aiBudgetUsd: 1,
     runDir: join(scratch, `run-${n++}`),
+    tools: TOOLS,
+    settings: { mailbox: 'e2e@example.test', judgeBudgetUsd: 1 },
     ...overrides
   })
   const deps = { ref: 'abc1234' }
@@ -170,7 +182,7 @@ describe('the harness entry', function () {
 
   it('is a harness error for a handoff of another version, and writes result.json', async function () {
     const calls: string[] = []
-    const given = handoff({ version: 2 })
+    const given = handoff({ version: 1 })
     const result = await runScenario(
       specWith(async () => undefined),
       'go',
@@ -179,7 +191,7 @@ describe('the harness entry', function () {
       deps
     )
     expect(result.status).equals('harness-error')
-    expect(result.reason).contains('version 2')
+    expect(result.reason).contains('version 1')
     expect(calls).deep.equals([])
     const written = JSON.parse(
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
@@ -233,13 +245,150 @@ describe('the harness entry', function () {
     expect(handoffProblem(manual, handoff())).contains('manual')
   })
 
+  it("keeps two scenarios at once in one process apart, as a sweep's Mac pass runs them: each reads its own handover, secrets, client, environment and shortfalls", async function () {
+    const before = { ...process.env }
+    // Each run's handover file, as the runner writes it into its run directory.
+    const handover = (name: string, secret: string): string => {
+      const file = join(scratch, `handover-${name}.json`)
+      writeFileSync(
+        file,
+        JSON.stringify({
+          target: name === 'a' ? 'https://mason.example.test' : '',
+          tools: TOOLS,
+          settings: { mailbox: `${name}@example.test` },
+          secrets: { jev: secret }
+        })
+      )
+      return file
+    }
+    const envOf = (
+      name: string,
+      file: string
+    ): Record<string, string | null> => ({
+      TS_E2E_HANDOVER: file,
+      MASON_DAEMON: `e2e-run-${name}`,
+      MASON_CLI_BIN: `/runner/${name}/mason`,
+      ...(name === 'a'
+        ? { MASON_URL: 'https://mason.example.test', MASON_API_KEY: 'key-a' }
+        : { MASON_URL: null, MASON_API_KEY: null })
+    })
+    // Both scenarios are running before either reads anything.
+    let arrived = 0
+    let bothIn = (): void => undefined
+    const together = new Promise<void>(resolve => (bothIn = resolve))
+    const seen: Record<string, unknown> = {}
+    const scenarioFor = (name: string, gap: Shortfall) => async () => {
+      if (++arrived === 2) bothIn()
+      await together
+      noteShortfall(gap)
+      const env = runEnv()
+      seen[name] = {
+        settings: loadSettings(),
+        live: handedLive(),
+        daemon: env.MASON_DAEMON,
+        key: env.MASON_API_KEY ?? 'unset',
+        bin: requireMasonBin()
+      }
+    }
+    const lives = {
+      a: { maestro: fakeClient([]), env: envOf('a', handover('a', 'jev-a')) },
+      b: { maestro: fakeClient([]), env: envOf('b', handover('b', 'jev-b')) }
+    }
+    const [a, b] = await Promise.all(
+      (['a', 'b'] as const).map(
+        async name =>
+          await runScenario(
+            specWith(
+              scenarioFor(name, name === 'a' ? SHORTFALL.gog : SHORTFALL.swift)
+            ),
+            'go',
+            handoff(),
+            lives[name],
+            deps
+          )
+      )
+    )
+    expect([a.status, b.status]).deep.equals(['passed', 'passed'])
+    expect(seen.a).deep.include({
+      live: lives.a,
+      daemon: 'e2e-run-a',
+      key: 'key-a',
+      bin: '/runner/a/mason'
+    })
+    expect(seen.b).deep.include({
+      live: lives.b,
+      daemon: 'e2e-run-b',
+      key: 'unset',
+      bin: '/runner/b/mason'
+    })
+    const settingsOf = (name: 'a' | 'b'): HandedSettings =>
+      (seen[name] as { settings: HandedSettings }).settings
+    expect(settingsOf('a').secrets).deep.equals({ jev: 'jev-a' })
+    expect(settingsOf('b').secrets).deep.equals({ jev: 'jev-b' })
+    expect(settingsOf('b').mailbox).equals('b@example.test')
+    expect(a.shortfalls).deep.equals([SHORTFALL.gog])
+    expect(b.shortfalls).deep.equals([SHORTFALL.swift])
+    // Nothing of either run reached the process.
+    expect(process.env).deep.equals(before)
+    expect(handedLive()).equals(undefined)
+  })
+
+  it('reads version 2: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
+    expect(HARNESS_VERSION).equals(2)
+    const calls: string[] = []
+    const live = { maestro: fakeClient(calls) }
+    // An earlier scenario's note is not this one's.
+    noteShortfall(SHORTFALL.swift)
+    let during: unknown
+    const given = handoff()
+    const result = await runScenario(
+      specWith(async ctx => {
+        during = handedLive()
+        noteShortfall(SHORTFALL.gog)
+        noteShortfall(SHORTFALL.gog)
+        noteShortfall(SHORTFALL.seatCommand)
+        expect(ctx.device('coach')).equals('PHONE-A@node-a')
+      }),
+      'go',
+      given,
+      live,
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(during).equals(live)
+    expect(handedLive()).equals(undefined)
+    expect(result.shortfalls).deep.equals([
+      SHORTFALL.gog,
+      SHORTFALL.seatCommand
+    ])
+    const written = JSON.parse(
+      readFileSync(join(given.runDir, 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.shortfalls).deep.equals([
+      SHORTFALL.gog,
+      SHORTFALL.seatCommand
+    ])
+    const old = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      { ...handoff(), version: 1 },
+      live,
+      deps
+    )
+    expect(old.status).equals('harness-error')
+    expect(old.reason).equals(
+      'the handoff is version 1; this harness reads version 2'
+    )
+    expect(old.shortfalls).deep.equals([])
+  })
+
   it('attaches the devices by id in role order and detaches them when the scenario throws', async function () {
     const calls: string[] = []
     const result = await runScenario(
       specWith(async ctx => {
-        expect(ctx.device('coach')).equals('PHONE-A@hub-a:7001')
-        expect(ctx.device('player')).equals('PHONE-B@hub-b')
-        expect(ctx.attached('player').name).equals('PHONE-B@hub-b')
+        expect(ctx.device('coach')).equals('PHONE-A@node-a')
+        expect(ctx.device('player')).equals('PHONE-B@node-b')
+        expect(ctx.attached('player').name).equals('PHONE-B@node-b')
         expect(ctx.app('teamstation-ios')).equals('app.example.ios')
         const again = await ctx.attach('coach', { appId: 'app.example.ios' })
         expect(again).equals(ctx.attached('coach'))
@@ -253,14 +402,14 @@ describe('the harness entry', function () {
     expect(result.status).equals('failed')
     expect(result.failureKind).equals('crash')
     expect(calls.filter(call => !call.startsWith('setStatusBar'))).deep.equals([
-      'attach PHONE-A@hub-a:7001 app.example.ios',
-      'attach PHONE-B@hub-b app.example.ios',
-      'detach PHONE-B@hub-b',
-      'detach PHONE-A@hub-a:7001'
+      'attach PHONE-A@node-a app.example.ios',
+      'attach PHONE-B@node-b app.example.ios',
+      'detach PHONE-B@node-b',
+      'detach PHONE-A@node-a'
     ])
     // Only the simulator gets the demo status bar.
-    expect(calls).contains('setStatusBar PHONE-B@hub-b demo')
-    expect(calls).not.contains('setStatusBar PHONE-A@hub-a:7001 demo')
+    expect(calls).contains('setStatusBar PHONE-B@node-b demo')
+    expect(calls).not.contains('setStatusBar PHONE-A@node-a demo')
   })
 
   it('checks the handoff against the needs of the scenario it runs', async function () {
@@ -313,7 +462,7 @@ describe('the harness entry', function () {
       handoff({
         devices: {
           coach: {
-            id: 'PHONE-A',
+            id: 'PHONE-A@node-a',
             deviceClass: 'ios-phone',
             real: true,
             cloud: true
@@ -368,14 +517,16 @@ describe('the harness entry', function () {
       expect(call).to.match(/^(attach|detach|setStatusBar|assertVisible) /)
     }
     const source = readFileSync(join(__dirname, 'harness.ts'), 'utf8')
+    // Types only: nothing that connects.
     for (const line of source.split('\n')) {
-      if (line.includes("from './maestro'")) expect(line).match(/^import type /)
+      if (line.includes("from './maestro'"))
+        expect(line).equals("import type { MaestroDevice } from './maestro'")
     }
     expect(source).not.match(
       /require\(['"]@edge\.app\/mason-cli['"]\)|from '@edge\.app\/mason-cli'/
     )
     expect(source).not.match(/connectDaemon|maestroClient\(|hubDaemon/)
-    expect(source).contains("import type { MaestroDevice } from './maestro'")
+    expect(source).not.match(/handedClient|devicesUrl/)
   })
 
   it('raises the limits before a scenario, and only notes a stack that cannot', async function () {
@@ -659,7 +810,7 @@ describe('the harness entry', function () {
       { maestro: fakeClient(calls) },
       deps
     )
-    expect(calls).contains('stopApp PHONE-A@hub-a:7001 app.example.ios')
+    expect(calls).contains('stopApp PHONE-A@node-a app.example.ios')
   })
 
   it('reads a dump world account, and throws for a role the world lacks', async function () {
@@ -1186,7 +1337,7 @@ describe('the harness entry', function () {
       handoff({
         surface: 'web-safari-ios',
         devices: {
-          coach: { id: 'PHONE-A', deviceClass: 'ios-phone', real: true }
+          coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true }
         }
       }),
       { maestro: fakeClient([]) },
@@ -1301,9 +1452,7 @@ describe('the harness entry', function () {
     ])
   })
 
-  it('names the ids and platforms it attaches by', function () {
-    expect(hubId('X', 'h:1')).equals('X@h:1')
-    expect(hubId('X@other', 'h:1')).equals('X@other')
+  it('names the platforms it attaches by', function () {
     expect(platformOf('ipad')).equals('ios')
     expect(platformOf('android-tablet')).equals('android')
     expect(platformOf('web')).equals(undefined)
@@ -1326,7 +1475,7 @@ describe('the needs vocabulary', function () {
     )[0] as keyof typeof needs.surfaces
     const given: Handoff = {
       version: HARNESS_VERSION,
-      hub: 'h',
+      target: 'https://mason.example.test',
       surface,
       devices: Object.fromEntries(
         (needs.surfaces[surface]?.devices ?? []).map(role => [
@@ -1339,7 +1488,9 @@ describe('the needs vocabulary', function () {
       stack: { kind: 'isolated', origin: 'o', services: ['real-model'] },
       secrets: Object.fromEntries(needs.secrets.map(name => [name, 'v'])),
       aiBudgetUsd: 0,
-      runDir: '/nowhere'
+      runDir: '/nowhere',
+      tools: TOOLS,
+      settings: {}
     }
     expect(handoffProblem(needs, given)).equals(undefined)
   })
@@ -1692,6 +1843,13 @@ describe('compare: ai checkpoints', function () {
 
   it('compares the golden of a checkpoint with golden and no compare, and nothing for one with neither', async function () {
     const goldensDir = join(scratch, 'goldens')
+    // The first checkpoint's golden is in the directory; the third's is not.
+    const golden = join(
+      goldensDir,
+      'a/b/c#d/with-golden/ios-app@ios-device.png'
+    )
+    mkdirSync(dirname(golden), { recursive: true })
+    writeFileSync(golden, 'golden')
     const shots: unknown[] = []
     const d: any = {
       hierarchy: async () => ({ text: 'Home' }),
@@ -1723,6 +1881,7 @@ describe('compare: ai checkpoints', function () {
     expect(shots.length).equals(2)
     expect(run.records[0].visual?.verdict).equals('pass')
     expect(run.records[1].visual).equals(undefined)
+    expect(run.records[2].visual?.verdict).equals('unbaselined')
     expect((shots[0] as { path: string }).path).equals(
       join(goldensDir, 'a/b/c#d/with-golden/ios-app@ios-device.png')
     )

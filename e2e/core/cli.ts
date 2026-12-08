@@ -1,31 +1,18 @@
-import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-import { PNG } from 'pngjs'
-
 import { migrations } from '../../src/migrate/migrations'
 import {
   attachStack,
-  baselineFile,
-  forgetStack,
   listStacks,
   readStack,
   type StackEntry,
   stackHandleFor,
-  STACKS,
-  writeStackEntry
+  STACKS
 } from './attach'
-import {
-  addToCorpus,
-  type CorpusItem,
-  logItem,
-  readCorpus,
-  scoreJudge,
-  screenItems
-} from './corpus'
 import { mergeCoverage } from './coverage'
 import { detectFault } from './detect'
 import {
@@ -34,17 +21,7 @@ import {
   withOpenStack
 } from './dropletStack'
 import { makeDump } from './dumps'
-import { requireStore } from './goldens'
 import { normalizedNeeds } from './harness'
-import {
-  Budget,
-  createMessage,
-  HAIKU,
-  haikuJudge,
-  type JudgeInput,
-  readJudgeBar,
-  writeJudgeBar
-} from './judge'
 import { type DetectRow, ledgerPath, readLedger } from './ledger'
 import { readLegacy } from './legacy'
 import { type MachineRemote, machineRemote } from './machine'
@@ -62,10 +39,9 @@ import { BlockedError, HarnessError } from './result'
 import { runScenario } from './run'
 import { buildScorecard } from './scorecard'
 import { selectScenarios } from './select'
-import { loadSettings, type LocalSettings, readSecret } from './settings'
+import { loadSettings } from './settings'
 import type { StackHandle } from './spec'
 import { trackedFiles, validate } from './validate'
-import { openWebSession } from './web'
 
 /** `--retries`: a whole number, 0 or more. */
 function retryCount(value: string): number {
@@ -76,54 +52,20 @@ function retryCount(value: string): number {
 }
 
 /**
- * Runs the stack provider (`stackProvider` in the local settings) with
- * `args`, passing its progress through to stderr, and answers what it
- * printed. A provider that fails is a harness error carrying its last words.
+ * A command that ran the stack provider, the dropped `stackProvider`
+ * setting: blocked, naming the devops runner's own command.
  */
-export async function runProvider(
-  settings: LocalSettings,
-  args: string[],
-  spawnFn: typeof spawn = spawn
-): Promise<string[]> {
-  const command = settings.stackProvider?.command
-  if (command == null || command.length === 0) {
-    throw new BlockedError(
-      'no stack provider: set stackProvider.command in the local settings'
-    )
-  }
-  const child = spawnFn(command[0], [...command.slice(1), ...args], {
-    stdio: ['ignore', 'pipe', 'pipe']
-  })
-  let out = ''
-  let err = ''
-  child.stdout?.on('data', (bytes: Buffer) => {
-    out += String(bytes)
-    process.stderr.write(bytes)
-  })
-  child.stderr?.on('data', (bytes: Buffer) => {
-    err += String(bytes)
-    process.stderr.write(bytes)
-  })
-  const code = await new Promise<number | null>((resolve, reject) => {
-    child.once('error', reject)
-    child.once('close', resolve)
-  })
-  const lines = out.split('\n').filter(Boolean)
-  if (code !== 0) {
-    throw new HarnessError(
-      `the stack provider failed (${args[0]}): ${[...lines, ...err.split('\n')].filter(Boolean).slice(-5).join(' | ')}`
-    )
-  }
-  return lines
+function devopsStack(command: 'up' | 'down' | 'prune'): never {
+  throw new BlockedError(
+    `stack ${command} runs through teamstation-devops: npm run e2e -- stack ${command}`
+  )
 }
 
-/** The handle path `up` prints on its last `handle: <path>` line. */
-export function handleOf(lines: string[]): string {
-  const line = [...lines].reverse().find(row => row.startsWith('handle: '))
-  if (line == null) {
-    throw new HarnessError('the stack provider printed no handle')
-  }
-  return line.slice('handle: '.length).trim()
+/** A golden-store or judge-corpus command: blocked, naming the devops runner's. */
+function devopsGoldens(command: string, devops: string): never {
+  throw new BlockedError(
+    `${command}: the golden store is gone; run through teamstation-devops: npm run e2e -- ${devops}`
+  )
 }
 
 function stackState(id: string): StackEntry {
@@ -150,32 +92,6 @@ export function needsOf(target: string, root = ROOT): unknown {
     : buildManifest(root).scenarios.find(row => row.spec === target)?.file
   if (file == null) throw new Error(`No spec "${target}"`)
   return { file, ...normalizedNeeds(loadSpec(file, root)) }
-}
-
-/** A capture with the app's failure screen over it, drawn by a real browser. */
-async function renderErrorDialog(
-  settings: LocalSettings,
-  runDir: string,
-  capture: Buffer
-): Promise<Buffer> {
-  const { width, height } = PNG.sync.read(capture)
-  const page = join(runDir, 'error-dialog.html')
-  writeFileSync(
-    page,
-    `<!doctype html><body style="margin:0;font-family:sans-serif">
-<img src="data:image/png;base64,${capture.toString('base64')}" style="display:block">
-<div style="position:fixed;inset:20% 10%;background:#fff;border:1px solid #888;padding:24px;text-align:center">
-<h2>Something went wrong</h2><p>The app hit a problem drawing this screen.</p><button>Reload</button>
-</div></body>`
-  )
-  const session = await openWebSession(settings, runDir, { width, height })
-  try {
-    await session.m.openLink({ link: `file://${page}` })
-    await session.m.assertVisible({ text: 'Something went wrong' })
-    return Buffer.from(await session.m.screenshot())
-  } finally {
-    await session.close()
-  }
 }
 
 /** The prefix of the only specs TeamStation's own `run`, `stack`, `prepare` and `detect` still run. */
@@ -223,6 +139,7 @@ const OPTIONS = {
   device: { type: 'string', multiple: true },
   package: { type: 'string' },
   'run-dir': { type: 'string' },
+  'goldens-dir': { type: 'string' },
   checkpoint: { type: 'string' },
   judge: { type: 'string' },
   'browser-coverage': { type: 'string' },
@@ -378,67 +295,12 @@ export async function main(
 
     case 'stack': {
       refuseOutsideStreaming('stack', values.for)
-      if (subcommand === 'up') {
-        // A droplet of its own, from the provider's pool, attached once it is up.
-        const ref = values.ref ?? 'develop'
-        const lines = await runProvider(settings, [
-          'up',
-          '--ref',
-          ref,
-          ...(values.name == null ? [] : ['--name', values.name])
-        ])
-        const entry = attachStack(STACKS, handleOf(lines))
-        const mailbox = settings.mailbox
-        if (mailbox != null) {
-          const baseline = await withOpenStack(
-            entry,
-            async opened =>
-              await seedOnStack(
-                requireDropletHandle(
-                  opened.handle ?? {
-                    version: 0,
-                    id: entry.id,
-                    origin: entry.origin
-                  }
-                ),
-                'baseline',
-                mailbox
-              ),
-            opening
-          )
-          const file = baselineFile(STACKS, entry.id)
-          writeFileSync(file, JSON.stringify(baseline), { mode: 0o600 })
-          entry.baselineManifest = file
-          writeStackEntry(
-            STACKS,
-            join(STACKS, `${entry.id}.json`),
-            JSON.stringify(entry, null, 2)
-          )
-        }
-        print(entry)
-        return 0
-      }
-      if (subcommand === 'down') {
-        const id = positionals[2]
-        if (id == null) throw new Error('stack down wants <id>')
-        readStack(STACKS, id)
-        await runProvider(settings, ['down', id])
-        forgetStack(STACKS, id)
-        print({ id, down: true })
-        return 0
-      }
-      if (subcommand === 'prune') {
-        // The provider removes what runs left; the registry forgets stacks whose handle went with them.
-        await runProvider(settings, ['reap'])
-        const forgotten = listStacks(STACKS)
-          .filter(
-            entry => entry.handleFile == null || !existsSync(entry.handleFile)
-          )
-          .map(entry => entry.id)
-        for (const id of forgotten) forgetStack(STACKS, id)
-        print({ forgotten })
-        return 0
-      }
+      if (
+        subcommand === 'up' ||
+        subcommand === 'down' ||
+        subcommand === 'prune'
+      )
+        devopsStack(subcommand)
       if (subcommand === 'attach') {
         const file = positionals[2]
         if (file == null) throw new Error('stack attach wants <handle.json>')
@@ -462,10 +324,10 @@ export async function main(
         device: values.device[0],
         packagePath: values.package
       }
-      if (preparesOnHub(settings, prepare.device))
+      if (preparesOnHub(prepare.device))
         await prepareAppOnHub(
           prepare,
-          await connectDaemon(settings, `prepare-${process.pid}`)
+          await connectDaemon(`prepare-${process.pid}`)
         )
       else prepareApp(prepare)
       print({ prepared: values.app })
@@ -489,6 +351,9 @@ export async function main(
           seat: values.seat,
           stack,
           runDir: values['run-dir'],
+          ...(values['goldens-dir'] == null
+            ? {}
+            : { goldensDir: values['goldens-dir'] }),
           retries: values.retries == null ? 0 : retryCount(values.retries),
           concurrent: values.concurrent,
           browserCoverage: values['browser-coverage'],
@@ -537,7 +402,7 @@ export async function main(
               runDir: values['run-dir'],
               settings
             },
-            ledgerPath(settings, values.ledger)
+            ledgerPath(values.ledger)
           )
       )
       print({ ...outcome.row, runDir: outcome.runDir })
@@ -545,105 +410,18 @@ export async function main(
     }
 
     case 'scorecard': {
-      const rows = readLedger(ledgerPath(settings, values.ledger)).filter(
+      const rows = readLedger(ledgerPath(values.ledger)).filter(
         (row): row is DetectRow => row.kind === 'detect'
       )
       print(buildScorecard(rows))
       return 0
     }
 
-    case 'judge-eval': {
-      if (values.judge !== 'haiku') {
-        throw new Error('judge-eval wants --judge haiku')
-      }
-      const store = requireStore(settings.goldenStore)
-      const corpus = readCorpus(store)
-      if (corpus.items.length === 0) {
-        throw new BlockedError(
-          'the corpus is empty: run `e2e judge-corpus add`'
-        )
-      }
-      const apiKey = readSecret(settings, 'anthropic')
-      const judge = haikuJudge({
-        messages: { create: async body => await createMessage(apiKey, body) }
-      })
-      const read = (item: CorpusItem): JudgeInput =>
-        item.file.endsWith('.txt')
-          ? { kind: 'text', text: readFileSync(join(store, item.file), 'utf8') }
-          : { kind: 'image', png: readFileSync(join(store, item.file)) }
-      const score = await scoreJudge(
-        judge,
-        corpus,
-        read,
-        new Budget(
-          values['budget-usd'] == null ? 2 : Number(values['budget-usd'])
-        )
-      )
-      const bar = readJudgeBar(ROOT)
-      bar.judges[judge.id] = {
-        passed: score.passed,
-        recall: score.recall,
-        falseFailures: score.falseFailures,
-        model: HAIKU.model,
-        date: new Date().toISOString().slice(0, 10)
-      }
-      writeJudgeBar(ROOT, bar)
-      print(score)
-      return score.passed ? 0 : 1
-    }
+    case 'judge-eval':
+      return devopsGoldens('judge-eval', 'judge-eval')
 
-    case 'judge-corpus': {
-      const store = requireStore(settings.goldenStore)
-      if (subcommand === 'add') {
-        const runDir = positionals[2]
-        if (
-          runDir == null ||
-          values.checkpoint == null ||
-          values.question == null ||
-          values['false-question'] == null
-        ) {
-          throw new Error(
-            'judge-corpus add wants <run-dir> --checkpoint --question --false-question'
-          )
-        }
-        const capture = readFileSync(
-          join(runDir, 'captures', `${values.checkpoint}.png`)
-        )
-        const dialog = await renderErrorDialog(settings, runDir, capture)
-        print({
-          added: addToCorpus(
-            store,
-            screenItems(
-              capture,
-              values.question,
-              values['false-question'],
-              dialog
-            )
-          )
-        })
-        return 0
-      }
-      if (subcommand === 'add-log') {
-        const file = positionals[2]
-        const expected = values.expected
-        if (
-          file == null ||
-          values.question == null ||
-          (expected !== 'pass' && expected !== 'fail')
-        ) {
-          throw new Error(
-            'judge-corpus add-log wants <file> --question --expected pass|fail'
-          )
-        }
-        print({
-          added: addToCorpus(store, [
-            logItem(readFileSync(file, 'utf8'), expected, values.question)
-          ])
-        })
-        return 0
-      }
-      throw new Error('judge-corpus wants add or add-log')
-    }
+    case 'judge-corpus':
+      return devopsGoldens('judge-corpus', 'goldens …')
 
     default:
       throw new Error(`Unknown command "${command}"`)

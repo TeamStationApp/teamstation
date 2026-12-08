@@ -3,18 +3,18 @@ import type { spawnSync } from 'node:child_process'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { requireMailbox } from './fixtures'
 import {
   type DaemonDeps,
-  daemonEnv,
   daemonPid,
   endedSweep,
-  masonBin,
   restartDaemon
 } from './legacySweep'
-import { HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
+import { inRun } from './runScope'
+import { loadSettings, requireMasonBin, UNDER_RUNNER } from './settings'
 
-const UNSET =
-  'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
+const UNSET = `MASON_CLI_BIN is not set: ${UNDER_RUNNER}`
 
 interface Call {
   args: string[]
@@ -73,12 +73,12 @@ describe('the legacy sweep on Mason', function () {
 
   it('takes the binary from MASON_CLI_BIN, and refuses to run without it', function () {
     process.env.MASON_CLI_BIN = '/runner/mason/bin/mason'
-    expect(masonBin()).equals('/runner/mason/bin/mason')
+    expect(requireMasonBin()).equals('/runner/mason/bin/mason')
     for (const unset of [undefined, '']) {
       if (unset == null) delete process.env.MASON_CLI_BIN
       else process.env.MASON_CLI_BIN = unset
       process.env.PATH = '/usr/local/bin'
-      expect(() => masonBin()).throws(UNSET)
+      expect(() => requireMasonBin()).throws(BlockedError, UNSET)
     }
   })
 
@@ -148,10 +148,25 @@ describe('the legacy sweep on Mason', function () {
     }).throws('mason daemon start web-1 failed: no socket')
   })
 
-  it('starts a daemon in this environment', function () {
-    process.env.MASON_DAEMON_HOME = '/scratch/home'
-    expect(daemonEnv().MASON_DAEMON_HOME).equals('/scratch/home')
-    expect(daemonEnv()).not.equals(process.env)
+  it("starts a daemon in the run's environment, with its MASON_DAEMON_HOME", function () {
+    const { deps, calls } = fakeMason({ statuses: [] })
+    inRun({ env: { MASON_DAEMON_HOME: '/runner/run-1/home' } }, () => {
+      restartDaemon('mason', 'web-1', deps)
+    })
+    expect(calls[1].env?.MASON_DAEMON_HOME).equals('/runner/run-1/home')
+    expect(process.env.MASON_DAEMON_HOME).not.equals('/runner/run-1/home')
+  })
+
+  it('reads the mailbox from the handover, never a local.json, and is Blocked without one', function () {
+    expect(requireMailbox({ mailbox: 'e2e@example.test' })).equals(
+      'e2e@example.test'
+    )
+    process.env.E2E_LOCAL_SETTINGS = '/stray/local.json'
+    delete process.env.TS_E2E_HANDOVER
+    expect(() => requireMailbox(loadSettings())).throws(
+      BlockedError,
+      'no test mailbox: the handed settings have no mailbox'
+    )
   })
 })
 

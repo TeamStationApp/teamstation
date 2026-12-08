@@ -418,8 +418,6 @@ export async function startLegacyStack(
 
   async function bringUp(): Promise<LegacyStack> {
     const dictationConfig = join(scratch, 'dictation.json')
-    const anthropicFile = join(scratch, 'anthropic.json')
-    const localSettings = join(scratch, 'local.json')
     // The keys the scripts read themselves, in the files they read them from.
     const keys = Object.fromEntries(
       Object.entries({ anthropic, speech, googlePlaces: placesKey() }).filter(
@@ -432,11 +430,6 @@ export async function startLegacyStack(
           apiKey: speech,
           ...(anthropic === '' ? {} : { anthropic: { apiKey: anthropic } })
         }
-      })
-      writePrivate(anthropicFile, keys)
-      writePrivate(localSettings, {
-        ...loadSettings(),
-        secretsFile: anthropicFile
       })
     }
     const placesFile = join(scratch, 'googlePlaces.json')
@@ -603,7 +596,6 @@ export async function startLegacyStack(
     if (Object.keys(keys).length > 0) {
       env.TS_DICTATION_CONFIG = dictationConfig
       env.TS_TESS_CONFIG = dictationConfig
-      env.E2E_LOCAL_SETTINGS = localSettings
     }
 
     return {

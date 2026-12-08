@@ -5,7 +5,6 @@ import { promisify } from 'node:util'
 
 import { attachDevice, connectDaemon, isHubDevice } from '../../core/maestro'
 import { iosIsSimulator } from '../../core/prepare'
-import { loadSettings } from '../../core/settings'
 
 /**
  * Points a device's develop app at a server for its next fresh launch, by
@@ -235,23 +234,21 @@ export function parseSetServerArgs(argv: string[]): {
 export interface SetServerCliDeps {
   connect: typeof connectDaemon
   attach: typeof attachDevice
-  settings: typeof loadSettings
   isSimulator: typeof iosIsSimulator
   point: typeof setServer
   log: (line: string) => void
 }
 
 /**
- * The command line: a phone through maestro-d (a hub's, for an
- * `<udid>@<hub>` id), the TV through devicectl. The daemon is shut down,
- * or a hub's leases ended, however the pointing goes.
+ * The command line: a phone through Mason (the handed target's, for an
+ * `<udid>@<node>` id), the TV through devicectl. The daemon is shut down,
+ * or the target's leases ended, however the pointing goes.
  */
 export async function runSetServerCli(
   argv: string[],
   deps: SetServerCliDeps = {
     connect: connectDaemon,
     attach: attachDevice,
-    settings: loadSettings,
     isSimulator: iosIsSimulator,
     point: setServer,
     log: line => {
@@ -263,7 +260,7 @@ export async function runSetServerCli(
   if (args.platform === 'tvos') {
     await deps.point(args)
   } else {
-    const daemon = await deps.connect(deps.settings(), args.daemon)
+    const daemon = await deps.connect(args.daemon)
     try {
       const device = (await deps.attach(
         daemon,

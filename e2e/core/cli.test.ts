@@ -8,35 +8,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { attachStack, forgetStack, STACKS } from './attach'
-import { handleOf, main, needsOf, passed, runProvider } from './cli'
+import { main, needsOf, passed } from './cli'
 import type { MachineRemote } from './machine'
 import { buildManifest } from './manifest'
 import { BlockedError, HarnessError } from './result'
-
-/** A provider that prints `out` and exits with `code`, recording how it was run. */
-function provider(
-  out: string,
-  code: number
-): { spawnFn: any; ran: Array<{ file: string; args: string[] }> } {
-  const ran: Array<{ file: string; args: string[] }> = []
-  const spawnFn = (file: string, args: string[]): any => {
-    ran.push({ file, args })
-    const child: any = new EventEmitter()
-    child.stdout = new PassThrough()
-    child.stderr = new PassThrough()
-    setImmediate(() => {
-      child.stdout.end(out)
-      child.stderr.end()
-      setImmediate(() => child.emit('close', code))
-    })
-    return child
-  }
-  return { spawnFn, ran }
-}
-
-const SETTINGS = {
-  stackProvider: { command: ['npm', 'run', '-s', 'e2e-stack', '--'] }
-}
 
 async function failure(run: () => Promise<unknown>): Promise<unknown> {
   try {
@@ -47,41 +22,40 @@ async function failure(run: () => Promise<unknown>): Promise<unknown> {
   throw new Error('expected a failure')
 }
 
-describe('the stack provider', function () {
-  it('runs the local settings’ command with the arguments, and answers what it printed', async function () {
-    const { spawnFn, ran } = provider(
-      'e2e-stack-1: teamstation develop\nhandle: /stacks/e2e-stack-1.json\n',
-      0
-    )
-    const lines = await runProvider(
-      SETTINGS,
-      ['up', '--ref', 'develop'],
-      spawnFn
-    )
-    expect(ran).deep.equals([
-      {
-        file: 'npm',
-        args: ['run', '-s', 'e2e-stack', '--', 'up', '--ref', 'develop']
-      }
-    ])
-    expect(handleOf(lines)).equals('/stacks/e2e-stack-1.json')
+describe('the commands that moved to teamstation-devops', function () {
+  it('blocks stack up, down and prune, naming the runner’s own command; attach and list stay', async function () {
+    for (const sub of ['up', 'down', 'prune']) {
+      const error = await failure(
+        async () =>
+          await main([
+            'stack',
+            sub,
+            'x',
+            '--for',
+            'streaming/basic/four-synthetic#scrub'
+          ])
+      )
+      expect(error).instanceOf(BlockedError)
+      expect(String(error)).contains(
+        `stack ${sub} runs through teamstation-devops: npm run e2e -- stack ${sub}`
+      )
+    }
+    expect(
+      String(await failure(async () => await main(['stack', 'attach'])))
+    ).contains('stack attach wants <handle.json>')
   })
 
-  it('is blocked with no provider, and a harness error when it fails or names no handle', async function () {
-    expect(
-      await failure(async () => await runProvider({}, ['reap']))
-    ).instanceOf(BlockedError)
-    const failed = await failure(
-      async () =>
-        await runProvider(
-          SETTINGS,
-          ['up'],
-          provider('every name of the pool (16) is held\n', 1).spawnFn
-        )
+  it('blocks judge-eval and judge-corpus, which read the golden store', async function () {
+    const evalError = await failure(
+      async () => await main(['judge-eval', '--judge', 'haiku'])
     )
-    expect(failed).instanceOf(HarnessError)
-    expect(String(failed)).includes('every name of the pool (16) is held')
-    expect(() => handleOf(['up failed'])).to.throw('printed no handle')
+    expect(evalError).instanceOf(BlockedError)
+    expect(String(evalError)).contains('npm run e2e -- judge-eval')
+    const corpus = await failure(
+      async () => await main(['judge-corpus', 'add'])
+    )
+    expect(corpus).instanceOf(BlockedError)
+    expect(String(corpus)).contains('npm run e2e -- goldens')
   })
 })
 
@@ -296,6 +270,19 @@ describe('the commands narrowed to the streaming freeze', function () {
       async () => await main(['run', 'streaming/basic/four-synthetic#scrub'])
     )
     expect(String(error)).contains('run wants <scenario-id> --surface <s>')
+    // --goldens-dir is an option run knows (parseArgs is strict).
+    const withGoldens = await failure(
+      async () =>
+        await main([
+          'run',
+          'streaming/basic/four-synthetic#scrub',
+          '--goldens-dir',
+          '/runs/goldens'
+        ])
+    )
+    expect(String(withGoldens)).contains(
+      'run wants <scenario-id> --surface <s>'
+    )
     const prepare = await failure(
       async () =>
         await main(['prepare', '--for', 'streaming/basic/four-synthetic#scrub'])

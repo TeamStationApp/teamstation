@@ -67,19 +67,21 @@ describe('the chat recovery producer under Mason', function () {
     process.env = original
   })
 
-  it("hands the producer the settings' Mason client root, and none without one", async function () {
+  it('hands the producer the Mason client root the runner handed over, and none without one', async function () {
     const cwd = standInCheckout()
-    const settings = join(cwd, 'local.json')
-    process.env.E2E_LOCAL_SETTINGS = settings
+    // A stray local.json is never read.
+    const stray = join(cwd, 'local.json')
     writeFileSync(
-      settings,
-      JSON.stringify({ maestroClientRoot: '/runner/mason-cli' })
+      stray,
+      JSON.stringify({ maestroClientRoot: '/stray/mason-cli' })
     )
+    process.env.E2E_LOCAL_SETTINGS = stray
+    process.env.MASON_CLI_ROOT = '/runner/mason-cli'
     const name = `mason-${process.pid}-${Date.now()}`
     expect(
       await chatFixtureEnv(cwd, name, { runner: 'web', scenario: 'one' }, stack)
     ).deep.equals({ CHAT_ROOT: '/runner/mason-cli' })
-    writeFileSync(settings, JSON.stringify({}))
+    delete process.env.MASON_CLI_ROOT
     expect(
       await chatFixtureEnv(
         cwd,
@@ -92,7 +94,6 @@ describe('the chat recovery producer under Mason', function () {
 
   it("says only that the producer failed, with its error file's first line", async function () {
     const cwd = standInCheckout()
-    process.env.E2E_LOCAL_SETTINGS = join(cwd, 'none.json')
     const error = await chatFixtureEnv(
       cwd,
       `mason-fail-${process.pid}-${Date.now()}`,

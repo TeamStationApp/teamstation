@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 
@@ -116,7 +116,7 @@ export async function refuseRealAccounts(
 export const REVOKE_SESSIONS =
   "update auth_sessions set revoked_at = now() where revoked_at is null and device_name is distinct from 'Apple TV'"
 
-/** The bench pieces only this Mac knows, from the local settings' `soak` block. */
+/** The bench pieces only this Mac knows: the handed settings' `soak` block (the `soak` testing secret). */
 export interface SoakSettings {
   tvRemote: { command: string[]; env: Record<string, string> }
   ndiCapture: { command: string[] }
@@ -148,7 +148,7 @@ export function soakSettings(raw: unknown): SoakSettings {
   ].filter(Boolean)
   if (missing.length > 0) {
     throw new BlockedError(
-      `the local settings' soak block has no ${missing.join(', ')}`
+      `the handed settings' soak block has no ${missing.join(', ')}: the soak testing secret`
     )
   }
   return {
@@ -173,15 +173,9 @@ export function soakSettings(raw: unknown): SoakSettings {
   }
 }
 
-export function localSoak(): unknown {
-  const file =
-    process.env.E2E_LOCAL_SETTINGS ??
-    join(homedir(), '.config/teamstation-e2e/local.json')
-  try {
-    return (JSON.parse(readFileSync(file, 'utf8')) as { soak?: unknown }).soak
-  } catch {
-    return undefined
-  }
+/** The soak block the devops runner handed over, when the run fetched the `soak` testing secret. */
+export function handedSoak(): unknown {
+  return loadSettings().soak
 }
 
 /** Where each surface opens the soak's game. */
@@ -290,7 +284,7 @@ export const realWorldDeps: WorldDeps = {
   sessionToken,
   signInToken,
   mailbox: () => loadSettings().mailbox ?? undefined,
-  settings: localSoak,
+  settings: handedSoak,
   sleep: async ms => {
     await new Promise(resolve => setTimeout(resolve, ms))
   }
@@ -319,7 +313,8 @@ export async function seedStreamingWorld(
   const handle = requireStreamingHandle(ctx.stack.attached)
   const settings = soakSettings(deps.settings())
   const mailbox = deps.mailbox()
-  if (mailbox == null) throw new BlockedError('local settings name no mailbox')
+  if (mailbox == null)
+    throw new BlockedError('the handed settings name no mailbox')
 
   const world = (await deps.runOnStack({
     cwd,

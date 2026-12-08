@@ -18,6 +18,7 @@ import { readStack, STACKS } from './attach'
 import { chatFixtureEnv } from './chatFixture'
 import { daemonNames } from './daemons'
 import { openStack } from './dropletStack'
+import { requireMailbox } from './fixtures'
 import {
   harnessDisabled,
   harnessRuns,
@@ -47,7 +48,8 @@ import {
 import { auditListeners, describeListeners } from './listeners'
 import { BlockedError, HarnessError } from './result'
 import { type LegacyRun, runLegacy } from './runLegacy'
-import { loadSettings } from './settings'
+import { runEnv } from './runScope'
+import { loadSettings, requireMasonBin } from './settings'
 import { disabledFor, type StreamingFixture, streamingKnown } from './streaming'
 import {
   attachedLegacyStack,
@@ -188,21 +190,6 @@ const realDeps: DaemonDeps = {
   kill: (pid, signal) => process.kill(pid, signal)
 }
 
-/**
- * The `mason` binary: MASON_CLI_BIN, which the devops runner sets. Never a
- * home-directory install or `mason` from PATH (on a Mason node that is the
- * node's own binary).
- */
-export function masonBin(): string {
-  const bin = process.env.MASON_CLI_BIN
-  if (bin == null || bin === '') {
-    throw new Error(
-      'MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)'
-    )
-  }
-  return bin
-}
-
 /** The pid `mason daemon status` reports for `name`; none when it is not running. */
 export function daemonPid(
   bin: string,
@@ -216,11 +203,6 @@ export function daemonPid(
   if (status.status !== 0) return undefined
   const match = /pid (\d+)/.exec(String(status.stdout))
   return match == null ? undefined : Number(match[1])
-}
-
-/** The environment a daemon starts in: this one, with its MASON_DAEMON_HOME. */
-export function daemonEnv(): NodeJS.ProcessEnv {
-  return { ...process.env }
 }
 
 /** Stops `name` however it is stuck, then starts it fresh. */
@@ -244,7 +226,8 @@ export function restartDaemon(
   const started = deps.spawnSync(
     bin,
     ['daemon', 'start', '--daemon', name, '--idle-timeout', '0'],
-    { encoding: 'utf8', timeout: 60_000, env: daemonEnv() }
+    // The run's environment, which holds the runner's MASON_DAEMON_HOME.
+    { encoding: 'utf8', timeout: 60_000, env: runEnv() }
   )
   if (started.status !== 0) {
     throw new Error(
@@ -328,7 +311,7 @@ async function main(): Promise<void> {
         )
   const files = continuingAfter(listed, file => tableRecipe(cwd, file))
   const defaultTimeout = Number(process.env.LEGACY_TIMEOUT_MS ?? 20 * 60 * 1000)
-  const bin = masonBin()
+  const bin = requireMasonBin()
   let stack: LegacyStack
   let fixture: StreamingFixture | undefined
   // The attached stack's database, forwarded for the sweep and closed after it.
@@ -364,8 +347,7 @@ async function main(): Promise<void> {
       const handle = requireStreamingHandle(
         opened.entry.handle ?? attached.handle
       )
-      const mailbox = loadSettings().mailbox
-      if (mailbox == null) throw new Error('local settings name no mailbox')
+      const mailbox = requireMailbox(loadSettings())
       const artifacts = join(stackArtifacts(), 'attached', stackId)
       fixture = await seedStreamingFixture(
         cwd,

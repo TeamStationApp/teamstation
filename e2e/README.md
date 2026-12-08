@@ -1,6 +1,6 @@
 # The end-to-end suite
 
-A test here holds three things only: the app navigation, as maestro-d commands on the devices it is handed; the scenario's declared needs; and its expected results. Where it runs is not its business. The runner lives in teamstation-devops, which imports a test file, procures what its spec declares (a pool stack, hub devices, this machine's browser, the app build), and calls `runScenario` in `core/harness.ts` with what it got:
+A test here holds three things only: the app navigation, as Mason commands on the devices it is handed; the scenario's declared needs; and its expected results. Where it runs is not its business. The runner lives in teamstation-devops, which imports a test file, procures what its spec declares (a pool stack, devices on a Mason target, this machine's browser on a local `mason daemon`, the app build), and calls `runScenario` in `core/harness.ts` with what it got:
 
 ```sh
 # in teamstation-devops
@@ -9,7 +9,14 @@ npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2
   --app teamstation-ios=<app id> --app teamstation-android=<app id> --secrets-file <file>
 ```
 
-Its flags, exit codes, secrets and goldens are in devops's `src/e2e/README.md`. This repository's own command line keeps the authoring commands:
+Its flags, exit codes, secrets and goldens are in devops's `src/e2e/README.md`. TeamStation's own tools that need what the runner hands over (`npm run test.models`, the legacy sweep) run under its `exec`:
+
+```sh
+# in teamstation-devops
+npm run e2e -- exec --secret-names anthropic -- npm --prefix <this checkout> run test.models
+```
+
+This repository's own command line keeps the authoring commands:
 
 ```sh
 npm run -s e2e -- list [--category c] [--surface s] [--json]
@@ -23,7 +30,17 @@ npm run -s e2e -- scorecard [--ledger <path>]
 npm run -s e2e -- coverage-merge <dir> --out <file>
 ```
 
-`run`, `stack`, `prepare` and `detect` still run the streaming specs (`tests/streaming/`) the old way, until streaming adopts `runScenario`. Given any other scenario (for `stack` and `prepare`, `--for <scenario>`), each exits 3 naming the devops command.
+`run`, `stack`, `prepare` and `detect` still run the streaming specs (`tests/streaming/`) the old way, until streaming adopts `runScenario`. Given any other scenario (for `stack` and `prepare`, `--for <scenario>`), each exits 3 naming the devops command. `run --goldens-dir <dir>` compares its golden checkpoints against `<dir>/<goldenKey>.png`; without it every golden checkpoint is `unbaselined`. `stack up`, `stack down` and `stack prune` are devops's own (`npm run e2e -- stack up|down|prune`) and exit 2 here; `stack attach` and `stack list` stay. `judge-eval` and `judge-corpus` exit 2 naming devops's `npm run e2e -- judge-eval` and `goldens` commands.
+
+## What the runner hands over
+
+Nothing here reads a settings or secrets file of its own: there is no `~/.config/teamstation-e2e/local.json`, `E2E_LOCAL_SETTINGS` or secrets file. The devops runner hands everything over, for the scenario it runs and for every process it or `exec` starts, and puts the previous environment back after:
+
+- **The handoff** (`Handoff` in `core/harness.ts`, version 2, `HARNESS_VERSION`): `target`, the Mason target's origin (`''` with no device role, never its key); `devices`, each by its qualified id `<udid>@<node>`, with `deviceClass`, `real`, `cloud` and `webcamCrop`; `apps`, `browser`, `stack`, the declared `secrets`, `fault`, `aiBudgetUsd`, `goldensDir`, `runDir`; `tools`, the paths of the runner's `ffmpeg`, `ffprobe` and `tesseract`; and `settings`, the handed settings below. `runScenario` runs each scenario as one run (`core/runScope.ts` `inRun`): its live clients, its environment (`live.env`: the handover file, the Mason client's paths and daemon, the tools, the target; read with `runEnv()`, never set in the process's) and its shortfalls are that run's alone, so a sweep's concurrent scenarios in one process never see each other's. A rig's `connectDaemon` or `rigs/refinementsMaestro.ts`'s `maestro` attaches a leased device through the runner's own client.
+- **The handover** (`TS_E2E_HANDOVER`, `<runDir>/handover.json`, mode 0600), read by `loadSettings()` in `core/settings.ts`: `target`, `tools`, `settings` (`mailbox`, `seats`, `seatCommand`, `seatManifest`, `judgeBudgetUsd`, `gogEnvFile`, `webcam: { url }`, `soak`) and `secrets`, the testing secrets TeamStation reads itself (the spec's declared ones, `anthropic`, `speech`, `googlePlaces`, `directorTake`). `readSecret(settings, name)` reads one; a missing one is Blocked: `secret "<name>" was not handed over: run under the devops runner (npm run e2e -- run | exec)`. `soak` is the `soak` testing secret, which every streaming scenario needs.
+- **The environment** (in `live.env` for an in-process run, read through `runEnv()`; a child process the run starts is given it; `npm run e2e -- exec` sets it in the one command's environment): `MASON_CLI_ROOT` (the runner's packed `@edge.app/mason-cli`, loaded by `handedClient()`), `MASON_CLI_BIN` (the pinned `mason` binary, never one from `PATH`; `requireMasonBin()`, as `requireMasonRoot()` reads `MASON_CLI_ROOT`), `MASON_DAEMON_HOME` (the runner's own daemon home, never `~/.mason/daemon`), `MASON_DAEMON` (the run's local daemon), `TS_E2E_FFMPEG`, `TS_E2E_FFPROBE` and `TS_E2E_TESSERACT` (the runner's tools, read only by `core/tools.ts` `toolPath`, for `video.ts` and `judge.ts`), and, only when the run resolved a target, `MASON_URL` and `MASON_API_KEY`. `connectDaemon` reaches a qualified id through `Mason.connect({ url: <MASON_URL>/api/v2/test-devices, token: MASON_API_KEY })` and a browser or simulator through `Mason.connect({ daemon, hub: false })`; without them it is Blocked. `TS_FFMPEG` keeps its one meaning, the pinned FFmpeg the stack server uses: the runner never sets it, and a caller's value reaches every process unchanged.
+
+A scenario that runs a tool Mason does not give it notes it (`core/shortfalls.ts`): `gog` (`mail.ts`), the seat command (`seatLog.ts`, `fixtures.ts`) and `swift` (`video.ts`). `result.json` carries them as `shortfalls`, and the runner reports them in its **Mason shortfalls** section.
 
 ## Writing a spec
 
@@ -61,7 +78,7 @@ It also rejects, outside the streaming freeze, the old vocabulary (`hardware`, `
 
 ## The streaming freeze
 
-Streaming is owned elsewhere, so nothing it reaches changes. `streamingFreeze.json` records the freeze's roots (`tests/streaming/**`, `rigs/streaming/**`, the streaming legacy modules in `legacy.json`, and `core/run.ts`, `core/legacySweep.ts`, `core/runLegacy.ts`) beside the files their imports reach, with those files' own tests; `validate --strict` fails when it differs from what the roots compute, and `npm run -s e2e -- freeze` rewrites it. A file in it is never moved or deleted; a shared one changes only by addition. The lint and the native-tool scan skip exactly the files it names.
+Streaming is owned elsewhere, so nothing it reaches changes. `streamingFreeze.json` records the freeze's roots (`tests/streaming/**`, `rigs/streaming/**`, the streaming legacy modules in `legacy.json`, and `core/run.ts`, `core/legacySweep.ts`, `core/runLegacy.ts`) beside the files their imports reach, with those files' own tests; `validate --strict` fails when it differs from what the roots compute, and `npm run -s e2e -- freeze` rewrites it. A file in it is never moved or deleted; a shared one changes only by addition. The Mason port (W1, W6, W7) changed members in place under those rules: Mason's names and CLI words, the handed client, settings, secrets and tool paths in place of local ones, and the golden store's removal, with no change to what a streaming scenario drives, checks or records; W10 B7 lifts the freeze. The lint and the native-tool scan skip exactly the files it names.
 
 ## Checkpoints and goldens
 
@@ -69,12 +86,12 @@ Streaming is owned elsewhere, so nothing it reaches changes. `streamingFreeze.js
 
 1. Invariants, with no opt-out: error text, an empty hierarchy, a blank frame, browser console errors, the app leaving the foreground, and API 5xx. A check the surface cannot make records `not-available`, never a pass.
 2. `expect`, maestro-d selectors that must be on screen, or not with `absent: true`, and `readBack`, which throws when what was shown was not saved. `readJson` and `eventually` in `core/readback.ts` help.
-3. `golden`, compared against the image the runner fetched for the checkpoint's pin, `goldens/<suite>/<goldenKey>.sha256`. `mask` leaves elements out. Above the default 0.1%, `maxDifferingPercent` needs a `reason`, and lint rejects anything above 1%. A checkpoint with no pin is `unbaselined` (exit 4). The images live on the testing Space, which only the devops runner reads and writes (`run --accept-goldens`); review a golden change as the pin diff, with the before and after the runner writes.
+3. `golden`, compared against the image the runner fetched for the checkpoint's pin, `goldens/<suite>/<goldenKey>.sha256`, as `<goldensDir>/<goldenKey>.png`. `mask` leaves elements out. Above the default 0.1%, `maxDifferingPercent` needs a `reason`, and lint rejects anything above 1%. A checkpoint with no golden in the directory is `unbaselined` (exit 4), whatever the device answers; a run handed no directory compares against its own empty `<runDir>/goldens`, so each of its golden checkpoints is. The images live on the testing Space, which only the devops runner reads and writes (`run --accept-goldens`); review a golden change as the pin diff, with the before and after the runner writes.
 4. `compare: 'ai'` with a `prompt`, a plain statement of what a golden cannot pin (a video frame, live data), which maestro-d's `assertWithAI` answers where the screenshot is taken. `pass` passes; `unsure` is `needs-review`; a `fail` fails the run only once the waterfall has reached the bar in `goldens/judge-bar.json`, and is `needs-review` below it.
 
 The first two stop the scenario. A golden mismatch fails the run at the end, so one run shows every screen that moved.
 
-`judge-eval --judge haiku` and `judge-corpus` score and label the frozen Haiku judge the streaming specs still use, from saved run directories; the waterfall's bar is scored by devops's `judge-eval`.
+The golden store is gone: devops's `npm run e2e -- judge-eval` scores the judges, and its `goldens` commands keep the goldens and the judge corpus.
 
 ## Proving a test catches failures
 

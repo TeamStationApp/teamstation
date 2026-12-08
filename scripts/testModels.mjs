@@ -6,8 +6,10 @@
 // runs the dictation interpreter files and Tess's cases with the commands
 // their headers give. The key comes from TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
-// `anthropic` secret of the end-to-end settings (`readSecret`), written into
-// such a file, mode 0600, for the run and removed after. With neither, each
+// `anthropic` testing secret the devops runner hands over (run it as
+// `npm run e2e -- exec --secret-names anthropic -- npm run test.models` from
+// teamstation-devops), written into such a file, mode 0600, for the run and
+// removed after. With neither, each
 // file is reported skipped, never passed, and the run exits 2. A file that
 // fails is run once more; one that passes then is reported `passed-on-retry`.
 import { spawnSync } from 'node:child_process'
@@ -18,7 +20,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const MOCHA = [
@@ -90,7 +92,7 @@ export function runModels(env, secret, run = spawnSync) {
       code: 2,
       lines: MODEL_TESTS.map(
         test =>
-          `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG or the anthropic secret`
+          `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG, or run under the devops runner's exec with the anthropic testing secret`
       )
     }
   }
@@ -124,18 +126,14 @@ export function runModels(env, secret, run = spawnSync) {
 }
 
 /**
- * The `anthropic` secret of the end-to-end settings (`e2e/core/settings.ts`:
- * E2E_LOCAL_SETTINGS or ~/.config/teamstation-e2e/local.json, whose
- * `secretsFile` holds it), or null.
+ * The `anthropic` testing secret the devops runner handed over: the
+ * `secrets` of the file TS_E2E_HANDOVER names (`e2e/core/settings.ts`), or
+ * null. No settings file of its own is read.
  */
 export function settingsSecret(env = process.env) {
-  const settings =
-    env.E2E_LOCAL_SETTINGS ??
-    join(homedir(), '.config', 'teamstation-e2e', 'local.json')
-  if (!existsSync(settings)) return null
-  const { secretsFile } = JSON.parse(readFileSync(settings, 'utf8'))
-  if (secretsFile == null || !existsSync(secretsFile)) return null
-  const value = JSON.parse(readFileSync(secretsFile, 'utf8')).anthropic
+  const handover = env.TS_E2E_HANDOVER
+  if (handover == null || handover === '' || !existsSync(handover)) return null
+  const value = JSON.parse(readFileSync(handover, 'utf8')).secrets?.anthropic
   return typeof value === 'string' && value !== '' ? value : null
 }
 

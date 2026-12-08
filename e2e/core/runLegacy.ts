@@ -125,26 +125,21 @@ function artifactEnv(
   return env
 }
 
+/**
+ * The client and binary the devops runner handed over, from the
+ * environment only (MASON_CLI_ROOT, MASON_CLI_BIN): no settings file.
+ */
 export function readSettings(env: NodeJS.ProcessEnv): {
   maestroClientRoot?: string
   maestroBin?: string
 } {
-  if (env.MASON_CLI_ROOT != null || env.MASON_CLI_BIN != null) {
-    return {
-      maestroClientRoot: env.MASON_CLI_ROOT,
-      maestroBin: env.MASON_CLI_BIN
-    }
-  }
-  try {
-    const raw = JSON.parse(
-      readFileSync(
-        join(homedir(), '.config/teamstation-e2e/local.json'),
-        'utf8'
-      )
-    ) as { maestroClientRoot?: string }
-    return { maestroClientRoot: raw.maestroClientRoot }
-  } catch {
-    return {}
+  return {
+    ...(env.MASON_CLI_ROOT == null || env.MASON_CLI_ROOT === ''
+      ? {}
+      : { maestroClientRoot: env.MASON_CLI_ROOT }),
+    ...(env.MASON_CLI_BIN == null || env.MASON_CLI_BIN === ''
+      ? {}
+      : { maestroBin: env.MASON_CLI_BIN })
   }
 }
 
