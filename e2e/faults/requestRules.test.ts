@@ -297,6 +297,8 @@ describe('a rule', function () {
         rule: 'r1',
         class: 'history-page',
         action: 'empty',
+        method: 'GET',
+        path: '/api/v1/chat/conversations/cnv_1/messages',
         person: 'usr_a',
         conversation: 'cnv_1',
         query: { before: 412, after: 3, limit: 50, order: 'old', id: '123' }
@@ -307,6 +309,8 @@ describe('a rule', function () {
         rule: 'r1',
         class: 'history',
         action: 'empty',
+        method: 'GET',
+        path: '/api/v1/chat/conversations/cnv_1/messages',
         person: null,
         conversation: 'cnv_1',
         query: {}
@@ -369,14 +373,15 @@ describe('a rule', function () {
             event.type === 'rule-settled' && [
               event.rule,
               event.by,
-              event.outcome
+              event.outcome,
+              event.status
             ]
         )
     ).deep.equals([
-      ['r1', 'release', 'forwarded'],
-      ['r2', 'hold', 'forwarded'],
-      ['r3', 'hold', 'failed'],
-      ['r3', 'release', 'failed']
+      ['r1', 'release', 'forwarded', null],
+      ['r2', 'hold', 'forwarded', null],
+      ['r3', 'hold', 'failed', 502],
+      ['r3', 'release', 'failed', 502]
     ])
   })
 
