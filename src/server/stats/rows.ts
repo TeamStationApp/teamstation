@@ -1,4 +1,4 @@
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
 import { visibleGamesWhere, type VisibleScopes } from '../access'
@@ -6,6 +6,13 @@ import { survivorsOf } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import { withdrawnKey, withdrawnPlayers } from '../games/withdrawn'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { DEFAULT_ERA_INNINGS, type StatRow } from '../stats'
 
 /**
@@ -24,6 +31,10 @@ export interface StatRowFilter {
   /** Every id one person has had — see `admin/people.ts`. */
   userIds?: string[]
   teamId?: string
+  /**
+   * The lines that count in this division (`statDivision`). With `teamId`,
+   * also that team's lines from games filed in it.
+   */
   divisionId?: string
   /** The calendar year the game was played in. */
   year?: number
@@ -31,6 +42,12 @@ export interface StatRowFilter {
   playedBy?: Date
   /** Any game either of these teams played, for a one-off with no division. */
   teamIds?: string[]
+  /**
+   * The caller reads no row's division (a sum by person): each row then names
+   * its game's division, and the divisions lines count in are not read. Not
+   * with `divisionId`, which filters by them.
+   */
+  noCountedDivision?: boolean
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -61,8 +78,15 @@ export function playerFilterOf(query: Record<string, unknown>): PlayerFilter {
 
 export interface StatRowWithGame extends StatRow {
   gameId: string
+  /**
+   * The division the line counts in (`statDivision`): its team's, which is
+   * not always the one its game is filed in.
+   */
   divisionId: string | null
+  /** The division the game is filed in. */
+  gameDivisionId: string | null
   startAt: Date | string | null
+  /** The name and year of the division the line counts in. */
   divisionName: string | null
   divisionYear: number | null
   teamName: string | null
@@ -78,13 +102,57 @@ export async function statRows(
   db: Kysely<Database>,
   filter: StatRowFilter
 ): Promise<StatRowWithGame[]> {
+  const lineDivision = countedDivision('line_member')
+  const people =
+    filter.userIds ?? (filter.userId == null ? null : [filter.userId])
+  // The set is narrowed to the teams the read can meet: a person's read the
+  // teams they have lines for; a read of some teams' games (`teamIds`, any
+  // game either played) every team of those games; one game's read its two
+  // teams.
+  const teamIds = filter.teamIds
+  const gameId = filter.gameId
+  const elsewhere =
+    filter.noCountedDivision === true
+      ? []
+      : await elsewhereDivisions(db, {
+          divisionId: filter.divisionId,
+          gameId,
+          teamId: filter.teamId,
+          teamsOf:
+            people != null
+              ? sql`select distinct person_line.team_id from game_player_stats person_line
+            join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_line.gumbo_id
+           where person_gumbo.user_id = any(${people}::text[])
+             and person_line.team_id is not null`
+              : teamIds != null
+                ? sql`select team_game.home_team_id from games team_game
+               where team_game.home_team_id = any(${teamIds}::text[])
+                  or team_game.away_team_id = any(${teamIds}::text[])
+              union
+              select team_game.away_team_id from games team_game
+               where team_game.home_team_id = any(${teamIds}::text[])
+                  or team_game.away_team_id = any(${teamIds}::text[])`
+                : gameId != null
+                  ? sql`select unnest(array[one_game.home_team_id, one_game.away_team_id])
+                from games one_game where one_game.id = ${gameId}`
+                  : null
+        })
   let query = db
     .selectFrom('game_player_stats')
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
     .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'game_player_stats.gumbo_id')
     .innerJoin('users', 'users.id', 'gumbo_ids.user_id')
+    // The game's own division and league, for the innings its ERA divides
+    // by: the game was played under them.
     .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
+    // The division the line counts in (`statDivisionJoin`), worked out once
+    // for the read.
+    .leftJoin(statDivisionJoin(elsewhere, 'line_member'), join =>
+      join.on(
+        statDivisionOn('line_member', sql.ref('game_player_stats.team_id'))
+      )
+    )
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
     .select([
       'game_player_stats.extra as extra',
@@ -118,10 +186,15 @@ export async function statRows(
       'game_player_stats.pitch_k as pitchK',
       'game_player_stats.pitch_r as pitchR',
       'game_player_stats.pitch_er as pitchEr',
-      'games.division_id as divisionId',
+      lineDivision.as('divisionId'),
+      'games.division_id as gameDivisionId',
       'games.start_at as startAt',
-      'divisions.name as divisionName',
-      'divisions.year as divisionYear',
+      // Not null wherever there is a row: the team's division's, else the
+      // game's.
+      eb =>
+        eb.fn.coalesce('line_member.name', 'divisions.name').as('divisionName'),
+      eb =>
+        eb.fn.coalesce('line_member.year', 'divisions.year').as('divisionYear'),
       'teams.name as teamName',
       'users.first_name as firstName',
       'users.last_name as lastName',
@@ -150,7 +223,19 @@ export async function statRows(
     query = query.where('game_player_stats.team_id', '=', filter.teamId)
   }
   if (filter.divisionId != null) {
-    query = query.where('games.division_id', '=', filter.divisionId)
+    const divisionId = filter.divisionId
+    // The games the division can count, by indexed columns; then the lines
+    // that count in it. A filter that also names a team keeps that team's
+    // lines from games filed in the division, as it did before a game
+    // counted in each team's own division: a box score hands its game's
+    // division to a player's page with the team.
+    query = query
+      .where(await listedInDivision(db, divisionId))
+      .where(
+        filter.teamId == null
+          ? sql<SqlBool>`${lineDivision} = ${divisionId}`
+          : sql<SqlBool>`(${lineDivision} = ${divisionId} or games.division_id = ${divisionId})`
+      )
   }
   if (filter.year != null) {
     query = query

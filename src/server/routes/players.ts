@@ -60,6 +60,12 @@ import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { maySeeAge } from '../people/guardians'
 import { gumboIdsOfUsers } from '../scoring/gumboIds'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { playerFilterOf } from '../stats/rows'
@@ -361,9 +367,10 @@ export function playerRoutes(
       // A team filter is the team they played for, as on their stats: a play
       // whose credit names another team of theirs is that team's, even in a
       // game against this one. A credit with no team leaves it to the game.
+      // The teams are kept for the division filter, which asks the same.
+      const creditedTeams = new Map<string, Array<string | null>>()
       const eventIds = [...creditsByEvent]
-        .filter(([, credits]) => {
-          if (filter.teamId == null) return true
+        .filter(([eventId, credits]) => {
           const teams = new Set(
             credits
               .filter(
@@ -374,6 +381,8 @@ export function playerRoutes(
               .map(outcome => outcome.teamId)
           )
           teams.delete(null)
+          creditedTeams.set(eventId, teams.size === 0 ? [null] : [...teams])
+          if (filter.teamId == null) return true
           return teams.size === 0 || teams.has(filter.teamId)
         })
         .map(([eventId]) => eventId)
@@ -404,7 +413,37 @@ export function playerRoutes(
       // unfiltered one and `nextBefore` pages through the filtered plays.
       const { divisionId, teamId, year } = filter
       if (divisionId != null) {
-        plays = plays.where('games.division_id', '=', divisionId)
+        // A play counts where a line of a team its credits name counts
+        // (`statDivision`), and in its game's division when they name none.
+        // With a team as well, the team's plays in games filed in the
+        // division are in it too, as on their stats.
+        const credited = eventIds.flatMap(eventId =>
+          (creditedTeams.get(eventId) ?? [null]).map(team => ({
+            eventId,
+            team
+          }))
+        )
+        // Worked out once, as one set over every credited play, not for
+        // each play of each batch the page reads.
+        const counting = await sql<{ id: string }>`
+          select distinct credit.event_id as id
+          from unnest(${credited.map(each => each.eventId)}::text[],
+                      ${credited.map(each => each.team)}::text[])
+            as credit(event_id, team_id)
+          join events on events.id = credit.event_id
+          join games on games.id = events."gameId"
+          left join ${statDivisionJoin(
+            await elsewhereDivisions(db, { divisionId }),
+            'credit_member'
+          )}
+            on ${statDivisionOn('credit_member', sql.ref('credit.team_id'))}
+          where ${countedDivision('credit_member')} = ${divisionId}`.execute(db)
+        const counts = sql<boolean>`events.id = any(${counting.rows.map(row => row.id)}::text[])`
+        plays = plays.where(
+          teamId == null
+            ? counts
+            : sql<boolean>`(${counts} or games.division_id = ${divisionId})`
+        )
       }
       if (teamId != null) {
         plays = plays.where(eb =>
