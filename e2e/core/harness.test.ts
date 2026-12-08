@@ -152,7 +152,6 @@ describe('the harness entry', function () {
   let n = 0
   const handoff = (overrides: Partial<Handoff> = {}): Handoff => ({
     version: HARNESS_VERSION,
-    target: 'https://mason.example.test',
     surface: 'ios-app',
     devices: {
       coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true },
@@ -167,8 +166,6 @@ describe('the harness entry', function () {
     secrets: {},
     aiBudgetUsd: 1,
     runDir: join(scratch, `run-${n++}`),
-    tools: TOOLS,
-    settings: { mailbox: 'e2e@example.test', judgeBudgetUsd: 1 },
     ...overrides
   })
   const deps = { ref: 'abc1234' }
@@ -1475,7 +1472,6 @@ describe('the needs vocabulary', function () {
     )[0] as keyof typeof needs.surfaces
     const given: Handoff = {
       version: HARNESS_VERSION,
-      target: 'https://mason.example.test',
       surface,
       devices: Object.fromEntries(
         (needs.surfaces[surface]?.devices ?? []).map(role => [
@@ -1488,9 +1484,7 @@ describe('the needs vocabulary', function () {
       stack: { kind: 'isolated', origin: 'o', services: ['real-model'] },
       secrets: Object.fromEntries(needs.secrets.map(name => [name, 'v'])),
       aiBudgetUsd: 0,
-      runDir: '/nowhere',
-      tools: TOOLS,
-      settings: {}
+      runDir: '/nowhere'
     }
     expect(handoffProblem(needs, given)).equals(undefined)
   })

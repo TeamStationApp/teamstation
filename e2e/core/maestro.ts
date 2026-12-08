@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
 import { BlockedError } from './result'
-import { currentRun, runEnv } from './runScope'
+import { currentRun, runVars } from './runScope'
 import { requireMasonBin, UNDER_RUNNER } from './settings'
 
 /** The part of the Mason client the framework uses. */
@@ -56,7 +56,7 @@ export function handedLive(): HandedLive | undefined {
  * from the package directory the runner names (`MASON_CLI_ROOT`), so
  * TeamStation takes no dependency on it. Blocked without either.
  */
-export function handedClient(env = runEnv()): MasonModule {
+export function handedClient(env = runVars()): MasonModule {
   const handed = handedLive()
   if (handed?.Mason != null) return { Mason: handed.Mason }
   const root = env.MASON_CLI_ROOT
@@ -198,7 +198,7 @@ export interface ConnectOptions {
  * without both variables.
  */
 async function openTarget(options: ConnectOptions): Promise<MaestroDaemon> {
-  const env = options.env ?? runEnv()
+  const env = options.env ?? runVars()
   const live = handedLive()?.maestro
   if (live != null) {
     return {
@@ -241,7 +241,7 @@ async function openLocal(
   name: string,
   options: ConnectOptions
 ): Promise<MaestroDaemon> {
-  const env = options.env ?? runEnv()
+  const env = options.env ?? runVars()
   const bin = requireMasonBin(env)
   const { Mason } = handedClient(env)
   const daemon = await Mason.connect({

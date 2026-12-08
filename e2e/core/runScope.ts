@@ -36,9 +36,34 @@ export function currentRun(): RunScope | undefined {
 }
 
 /**
- * The environment a run's code reads, and hands the processes it starts:
- * this process's, with the run's variables over it (a `null` one taken
- * away). Outside a run, this process's own.
+ * One variable as this run sees it: the run's own (undefined when the run
+ * unsets it), else this process's. A lookup, not a copy: for reading a
+ * variable, where runEnv() is for handing a child its whole environment.
+ */
+export function runVar(name: string): string | undefined {
+  const own = currentRun()?.env
+  if (own != null && Object.hasOwn(own, name)) return own[name] ?? undefined
+  return process.env[name]
+}
+
+/**
+ * The run's variables read one by one through runVar, as an environment
+ * a reader indexes by name (`env.MASON_URL`). It lists nothing and copies
+ * nothing: to start a child process, hand it runEnv().
+ */
+export function runVars(): NodeJS.ProcessEnv {
+  const vars: NodeJS.ProcessEnv = {}
+  return new Proxy(vars, {
+    get: (_target, name) =>
+      typeof name === 'string' ? runVar(name) : undefined
+  })
+}
+
+/**
+ * The environment a run's code hands the processes it starts: this
+ * process's, with the run's variables over it (a `null` one taken away).
+ * Outside a run, this process's own. Copied on each call: to read one
+ * variable, use runVar.
  */
 export function runEnv(): NodeJS.ProcessEnv {
   const run = currentRun()

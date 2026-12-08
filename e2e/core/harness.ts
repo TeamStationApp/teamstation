@@ -48,7 +48,7 @@ import {
 } from './result'
 import { inRun } from './runScope'
 import { scenarioSurfaces } from './scenarioNeeds'
-import type { HandedSettings, HandedTools } from './settings'
+import { loadSettings } from './settings'
 import { takeShortfalls } from './shortfalls'
 import { signInOnAnySurface } from './signIn'
 import type {
@@ -77,10 +77,14 @@ import { goldensOf } from './visual'
  */
 export const HARNESS_VERSION = 2
 
+/**
+ * What the runner hands one run. Its `target`, `tools` and `settings`, which
+ * the runner also writes, are not read here: the target and the tools come
+ * through the run's environment (MASON_URL, TS_E2E_*), the settings from
+ * handover.json (`settings.ts` loadSettings), one channel each.
+ */
 export interface Handoff {
   version: number
-  /** The Mason target's origin, never its key; `''` when the run has no device role. */
-  target: string
   /** The surface the scenario runs on. */
   surface: Surface
   devices: Record<
@@ -91,7 +95,12 @@ export interface Handoff {
       real: boolean
       /** A phone the runner leased in the cloud (AWS Device Farm); its `runner.cloud`. */
       cloud?: boolean
-      /** Where the device's screen sits in the bench camera's frame, from Mason's listing. */
+      /**
+       * Where the device's screen sits in the bench camera's frame: the
+       * crop Mason lists as the device's capability, for a `bench-webcam`
+       * role (the runner blocks one whose device lists none). A webcam rig
+       * reads it here, not from a settings file.
+       */
       webcamCrop?: Record<string, unknown>
     }
   >
@@ -118,10 +127,6 @@ export interface Handoff {
   /** The goldens the runner fetched, `<goldensDir>/<goldenKey>.png`. */
   goldensDir?: string
   runDir: string
-  /** The runner's ffmpeg, ffprobe and tesseract, by path. */
-  tools: HandedTools
-  /** The settings the runner hands over (handover.json's). */
-  settings: HandedSettings
 }
 
 /** The runner's connected Mason client: a device it leased is attached by its qualified id. */
@@ -786,7 +791,8 @@ async function runScenarioInRun(
       surface,
       runDir,
       root,
-      settings: handoff.settings ?? {},
+      // The one source of the handed settings: handover.json, as every rig reads it (loadSettings).
+      settings: loadSettings(),
       serverErrors: async () => await control?.serverLog(attemptStarted),
       // A spec that is not exclusive shares its stack with the sweep's other
       // scenarios: their 5xx count against it only when they name its world.

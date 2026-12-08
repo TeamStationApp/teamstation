@@ -1,4 +1,4 @@
-import { runEnv } from './runScope'
+import { runVars } from './runScope'
 
 /**
  * The media tools the devops runner hands over by path: `TS_E2E_FFMPEG`,
@@ -15,7 +15,7 @@ const HANDED: Record<Tool, string> = {
 }
 
 /** This run's handed path of `tool`, else its bare name. */
-export function toolPath(tool: Tool, env = runEnv()): string {
+export function toolPath(tool: Tool, env = runVars()): string {
   const path = env[HANDED[tool]]
   return path == null || path === '' ? tool : path
 }

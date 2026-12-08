@@ -50,6 +50,7 @@ import { BlockedError, HarnessError } from './result'
 import { type LegacyRun, runLegacy } from './runLegacy'
 import { runEnv } from './runScope'
 import { loadSettings, requireMasonBin } from './settings'
+import { SHORTFALLS_FILE_ENV, SHORTFALLS_SUFFIX } from './shortfalls'
 import { disabledFor, type StreamingFixture, streamingKnown } from './streaming'
 import {
   attachedLegacyStack,
@@ -298,6 +299,9 @@ async function main(): Promise<void> {
   if (results == null) {
     throw new Error('usage: legacySweep [--stack <id>] <results> [path…]')
   }
+  // The Mason shortfalls of the sweep and of every process it starts (`e2e run`, a legacy script), one JSON row a
+  // line beside the results, which the runner brings back with them.
+  process.env[SHORTFALLS_FILE_ENV] = `${results}${SHORTFALLS_SUFFIX}`
   const cwd = process.cwd()
   const listed =
     given.length > 0

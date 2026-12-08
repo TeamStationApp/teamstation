@@ -90,8 +90,7 @@ describe('the handed settings', function () {
       gogEnvFile: '/runs/1/gog-keyring.env',
       webcam: { url: 'rtsps://camera/x' },
       soak: { tvJoinSteps: ['a'] },
-      tools,
-      target: 'https://mason.example.test',
+      // The file's target and tools are not read: they come through the run's environment.
       secrets: { anthropic: 'sk-test' }
     })
     writeFileSync(file, JSON.stringify({}))

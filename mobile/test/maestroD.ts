@@ -6,10 +6,12 @@
  * (that package's directory); the binary it spawns the daemon from is
  * MASON_CLI_BIN. Both are required: the devops runner sets them
  * (`npm run e2e -- run | exec`), and nothing falls back to `mason` on PATH.
- * The client's docs are in Mason's engine/docs/daemon/.
+ * The client's docs are in Mason's engine/docs/daemon/. MASON_TEAM_ID is the
+ * team that signs WebDriverAgent on a physical iOS device attached to this
+ * machine's own daemon.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
@@ -57,12 +59,54 @@ export interface AttachedDevice extends MaestroDevice {
 /** The Mason client package, `@edge.app/mason-cli`, from MASON_CLI_ROOT. */
 export function maestroClient(): {
   Mason: {
-    connect: (options: { name: string; spawn?: boolean; bin?: string }) => Promise<{
+    connect: (options: {
+      name: string
+      spawn?: boolean
+      bin?: string
+    }) => Promise<{
       attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
     }>
   }
 } {
-  return createRequire(join(resolve(requireMasonRoot()), 'package.json'))('@edge.app/mason-cli')
+  return createRequire(join(resolve(requireMasonRoot()), 'package.json'))(
+    '@edge.app/mason-cli'
+  )
+}
+
+/**
+ * The team that signs WebDriverAgent on a physical iPhone or iPad attached
+ * to this machine's own daemon (USB): MASON_TEAM_ID, else `appleTeamId` in
+ * the app's gitignored `clientConfig` when one is named; undefined when
+ * neither has one. A device on a Mason target is signed by its master, and
+ * gets none.
+ */
+export function wdaTeamId(
+  clientConfig?: string,
+  env: NodeJS.ProcessEnv = process.env
+): string | undefined {
+  const given = env.MASON_TEAM_ID
+  if (given != null && given !== '') return given
+  if (clientConfig == null) return undefined
+  try {
+    const { appleTeamId } = JSON.parse(readFileSync(clientConfig, 'utf8')) as {
+      appleTeamId?: string
+    }
+    return appleTeamId == null || appleTeamId === '' ? undefined : appleTeamId
+  } catch {
+    return undefined
+  }
+}
+
+/** The attach options a local daemon's iOS device needs: its WDA team, when one is known (wdaTeamId). */
+export function localSigning(
+  device: string,
+  clientConfig?: string,
+  env: NodeJS.ProcessEnv = process.env
+): { teamId?: string } {
+  // A Mason target's own `<udid>@<node>` device: its master signs WebDriverAgent.
+  if (device.includes('@')) return {}
+  const teamId = wdaTeamId(clientConfig, env)
+  return teamId == null ? {} : { teamId }
 }
 
 /** The `mason` binary: MASON_CLI_BIN, required. */
@@ -99,17 +143,30 @@ export async function attach(options: {
   const { Mason } = maestroClient()
   const connection = await Mason.connect({ name: daemon, bin })
   // A physical iPad or iPhone is attached by its hardware UDID (00008132-…),
-  // not the CoreDevice identifier `devicectl list devices` prints.
-  const handle = await connection.attach({ device, appId })
+  // not the CoreDevice identifier `devicectl list devices` prints, and signs
+  // WebDriverAgent with the team MASON_TEAM_ID names.
+  const handle = await connection.attach({
+    device,
+    appId,
+    ...localSigning(device)
+  })
 
   const artifactDir =
     options.artifactDir ??
     process.env.E2E_ARTIFACT_DIR ??
-    join('/tmp', 'maestroD', daemon, new Date().toISOString().replace(/[:.]/g, '-'))
+    join(
+      '/tmp',
+      'maestroD',
+      daemon,
+      new Date().toISOString().replace(/[:.]/g, '-')
+    )
   mkdirSync(artifactDir, { recursive: true })
   let serial = 0
   const shot = async (name: string): Promise<string> => {
-    const path = join(artifactDir, `${String(++serial).padStart(2, '0')}-${name}.png`)
+    const path = join(
+      artifactDir,
+      `${String(++serial).padStart(2, '0')}-${name}.png`
+    )
     writeFileSync(path, await handle.screenshot())
     console.log(`screenshot ${path}`)
     return path

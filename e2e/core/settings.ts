@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import { BlockedError } from './result'
-import { runEnv } from './runScope'
+import { runVars } from './runScope'
 
 /**
  * What the devops runner hands over beside the handoff, in the file
@@ -15,13 +15,6 @@ import { runEnv } from './runScope'
  */
 export interface SeatSettings {
   origin: string
-}
-
-/** The runner's tools, by path: never looked up on PATH. */
-export interface HandedTools {
-  ffmpeg: string
-  ffprobe: string
-  tesseract: string
 }
 
 export interface HandedSettings {
@@ -37,11 +30,7 @@ export interface HandedSettings {
   webcam?: { url: string }
   /** The bench's soak block: the `soak` testing secret, parsed. */
   soak?: unknown
-  /** The runner's tools. */
-  tools?: HandedTools
-  /** The Mason target's origin, `''` when the run resolved none. */
-  target?: string
-  /** The testing secrets TeamStation reads itself, by name. */
+  /** The testing secrets the spec declares, by name. */
   secrets?: Record<string, string>
 }
 
@@ -54,9 +43,9 @@ export const UNDER_RUNNER =
 
 /**
  * A variable the devops runner sets for this run (`runScope.ts`
- * `runEnv()`); Blocked, naming it, outside the runner.
+ * `runVar`); Blocked, naming it, outside the runner.
  */
-export function requireHanded(name: string, env = runEnv()): string {
+export function requireHanded(name: string, env = runVars()): string {
   const value = env[name]
   if (value == null || value === '') {
     throw new BlockedError(`${name} is not set: ${UNDER_RUNNER}`)
@@ -65,17 +54,17 @@ export function requireHanded(name: string, env = runEnv()): string {
 }
 
 /** The `mason` binary the runner handed (MASON_CLI_BIN): never `mason` from PATH. */
-export function requireMasonBin(env = runEnv()): string {
+export function requireMasonBin(env = runVars()): string {
   return requireHanded('MASON_CLI_BIN', env)
 }
 
 /** The `@edge.app/mason-cli` package directory the runner handed (MASON_CLI_ROOT). */
-export function requireMasonRoot(env = runEnv()): string {
+export function requireMasonRoot(env = runVars()): string {
   return requireHanded('MASON_CLI_ROOT', env)
 }
 
 /** The handover file the runner named for this run, or undefined outside it. */
-export function handoverPath(env = runEnv()): string | undefined {
+export function handoverPath(env = runVars()): string | undefined {
   const file = env[HANDOVER_ENV]
   return file == null || file === '' ? undefined : file
 }
@@ -87,9 +76,13 @@ export function expandHome(value: unknown, home = homedir()): unknown {
     : value
 }
 
+/**
+ * handover.json as TeamStation reads it: its settings and secrets. Its
+ * `target` and `tools` are not read: the target comes as MASON_URL, the
+ * tools' paths through the run's environment (`tools.ts`), the one channel
+ * each.
+ */
 interface HandoverFile {
-  target?: string
-  tools?: HandedTools
   settings?: Record<string, unknown>
   secrets?: Record<string, string>
 }
@@ -109,8 +102,6 @@ export function loadSettings(path = handoverPath()): HandedSettings {
   ) as HandedSettings
   return {
     ...settings,
-    ...(raw.tools == null ? {} : { tools: raw.tools }),
-    ...(raw.target == null ? {} : { target: raw.target }),
     ...(raw.secrets == null ? {} : { secrets: raw.secrets })
   }
 }

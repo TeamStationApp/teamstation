@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -5,7 +9,15 @@ import { runSeatFixture } from './fixtures'
 import { gogRunner } from './mail'
 import { inRun } from './runScope'
 import { seatServerErrors } from './seatLog'
-import { noteShortfall, SHORTFALL, takeShortfalls } from './shortfalls'
+import {
+  appendShortfalls,
+  noteShortfall,
+  readShortfalls,
+  SHORTFALL,
+  SHORTFALLS_FILE_ENV,
+  SHORTFALLS_SUFFIX,
+  takeShortfalls
+} from './shortfalls'
 import { screenshotText } from './video'
 
 /** Runs `work`, which fails once it reaches a tool this test has not got. */
@@ -36,6 +48,38 @@ describe('the Mason shortfalls a scenario meets', function () {
       ])
       expect(takeShortfalls()).deep.equals([])
     })
+  })
+
+  it('outside a run, goes to the file TS_E2E_SHORTFALLS names, which reads back once per step and tool', function () {
+    const file = join(
+      mkdtempSync(join(tmpdir(), 'e2e-shortfalls-')),
+      `results.txt${SHORTFALLS_SUFFIX}`
+    )
+    expect(readShortfalls(file)).deep.equals([])
+    const before = process.env[SHORTFALLS_FILE_ENV]
+    process.env[SHORTFALLS_FILE_ENV] = file
+    try {
+      noteShortfall(SHORTFALL.gog)
+      noteShortfall(SHORTFALL.gog)
+      // A run's own (an `e2e run` the sweep started) are appended once it has them.
+      inRun({}, () => {
+        noteShortfall(SHORTFALL.swift)
+        appendShortfalls(takeShortfalls())
+      })
+      appendShortfalls([])
+      expect(readShortfalls(file)).deep.equals([SHORTFALL.gog, SHORTFALL.swift])
+      // A run that unsets it writes nowhere.
+      inRun({ env: { [SHORTFALLS_FILE_ENV]: null } }, () => {
+        appendShortfalls([SHORTFALL.seatCommand])
+      })
+      expect(readShortfalls(file)).deep.equals([SHORTFALL.gog, SHORTFALL.swift])
+    } finally {
+      if (before == null) delete process.env.TS_E2E_SHORTFALLS
+      else process.env.TS_E2E_SHORTFALLS = before
+    }
+    // Without the variable, nothing is written anywhere.
+    noteShortfall(SHORTFALL.seatCommand)
+    expect(readShortfalls(file)).deep.equals([SHORTFALL.gog, SHORTFALL.swift])
   })
 
   it('is noted where mail.ts runs gog, seatLog.ts and fixtures.ts the seat command, and video.ts swift', function () {

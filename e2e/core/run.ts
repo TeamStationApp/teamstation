@@ -42,6 +42,7 @@ import {
 } from './result'
 import { seatServerErrors } from './seatLog'
 import { type HandedSettings, hasSecret, readSecret } from './settings'
+import { appendShortfalls, takeShortfalls } from './shortfalls'
 import {
   type E2eContext,
   SEAT_ONLY_SERVICES,
@@ -209,6 +210,10 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
   let failureKind: RunResult['failureKind']
   let serverErrors: ServerError[] = []
   const finish = (status: Status, reason?: string): RunOutcome => {
+    // What the scenario noted (mail's gog, a seat's command, swift), in the run scope the CLI opened: in
+    // result.json, and in the file a legacy sweep names for them (TS_E2E_SHORTFALLS).
+    const noted = takeShortfalls()
+    appendShortfalls(noted)
     const result: RunResult = {
       scenario: options.id,
       surface: options.surface,
@@ -227,7 +232,8 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       ...(checkpoints == null || checkpoints.unattributed.length === 0
         ? {}
         : { unattributedServerErrors: checkpoints.unattributed }),
-      ...(attempts > 1 ? { attempts } : {})
+      ...(attempts > 1 ? { attempts } : {}),
+      ...(noted.length === 0 ? {} : { shortfalls: noted })
     }
     writeResult(runDir, result)
     return { result, exitCode: exitCodeFor(status), runDir }

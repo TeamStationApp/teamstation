@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import path from 'node:path'
 
-import { flatten, maestroBin, maestroClient } from '../../../test/maestroD'
+import {
+  flatten,
+  localSigning,
+  maestroBin,
+  maestroClient
+} from '../../../test/maestroD'
 
 /**
  * Director names its camera when it claims a TeamStation event.
@@ -211,10 +217,12 @@ async function main(): Promise<void> {
 
   const { Mason } = maestroClient()
   const connection = await Mason.connect({ name: daemon, spawn: false, bin })
+  // The team that signs Director: MASON_TEAM_ID, else its gitignored clientConfig.json.
   const attached = await connection.attach({
     device,
     platform: 'ios',
-    appId: APP_ID
+    appId: APP_ID,
+    ...localSigning(device, path.join(__dirname, '..', 'clientConfig.json'))
   })
   const m = attached as unknown as Device
   try {

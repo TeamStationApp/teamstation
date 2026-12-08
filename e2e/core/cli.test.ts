@@ -466,6 +466,40 @@ describe('the commands on an attached stack', function () {
     )
   })
 
+  it('keeps a dump that finished, though its forward ended after it', async function () {
+    await withAttached({ version: 4, machine: 'tm-abcdefgh23' }, async id => {
+      const why = 'forward to tm-abcdefgh23 ended: relay gone'
+      const { remoteFor, calls } = machines(() => why)
+      const printed: string[] = []
+      const log = console.log
+      console.log = (line: string) => printed.push(line)
+      let code: number
+      try {
+        code = await main(['dump', 'team-with-roster', '--stack', id], {
+          remoteFor,
+          makeDump: async () => ({
+            dump: '/d.dump',
+            accounts: '/a.json',
+            bytes: 9
+          })
+        })
+      } finally {
+        console.log = log
+      }
+      expect(code).equals(0)
+      expect(JSON.parse(printed.join('\n'))).deep.equals({
+        dump: '/d.dump',
+        accounts: '/a.json',
+        bytes: 9
+      })
+      expect(calls).deep.equals([
+        'remote tm-abcdefgh23',
+        'forward 5432',
+        'close'
+      ])
+    })
+  })
+
   it('fails a run or detect that did not pass as the harness when its forward ended, and keeps a pass', async function () {
     expect(passed({ exitCode: 0 })).equals(true)
     expect(passed({ exitCode: 1 })).equals(false)

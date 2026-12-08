@@ -6,23 +6,21 @@ import { join } from 'node:path'
 
 import { STACKS } from './attach'
 import { HarnessError } from './result'
+import { runEnv } from './runScope'
+import { requireMasonBin } from './settings'
 import { freePort } from './stack'
 
 /**
  * A stack's Mason test machine, reached through Mason's SSH relay by its id
  * alone: `mason ssh`, `mason scp` and `mason ssh --forward`, as root. The
  * target and key are `mason`'s own (`MASON_TARGET`, or `MASON_URL` with
- * `MASON_API_KEY`), from the environment the runner hands the harness.
+ * `MASON_API_KEY`), from the environment the runner hands this run
+ * (`runScope.ts` runEnv), and `mason` is the binary it hands
+ * (`MASON_CLI_BIN`): Blocked without it, never `mason` on the PATH.
  */
 
 /** A Mason test machine's id, as `mason machine create` prints it. */
 export const MACHINE_ID = /^tm-[a-z2-7]{10}$/
-
-/** The `mason` client: `MASON_CLI_BIN` when the caller sets it, else `mason` on the PATH. */
-export function masonBin(env: NodeJS.ProcessEnv = process.env): string {
-  const bin = env.MASON_CLI_BIN
-  return bin == null || bin === '' ? 'mason' : bin
-}
 
 export interface Ran {
   code: number
@@ -217,8 +215,10 @@ export function machineRemote(
     throw new HarnessError(`${machine} is not a Mason test machine id`)
   }
   const spawn: Spawn = deps.spawn ?? spawnChild
-  const mason = deps.mason ?? masonBin(deps.env ?? process.env)
-  const env = { ...process.env, ...deps.env }
+  // The run's environment (runScope.ts): the target and key the runner handed this run, never another run's or the
+  // shell's, and the pinned binary it handed (MASON_CLI_BIN), never `mason` on the PATH.
+  const env = deps.env == null ? runEnv() : { ...runEnv(), ...deps.env }
+  const mason = deps.mason ?? requireMasonBin(env)
   const probeMs = deps.probeMs ?? 200
   const settleMs = deps.settleMs ?? 300
   const stopMs = deps.stopMs ?? 5000

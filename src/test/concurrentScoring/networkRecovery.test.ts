@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -149,9 +149,13 @@ describe('networkRecovery', function () {
 
   it('names a failed evidence write after the phones were cleared as that, not as a failed clear', async function () {
     const { rig, calls } = fakeRig({
-      // Once both phones are cleared the first time, the evidence file can no longer be written.
+      // Once both phones are cleared the first time, the evidence file can no longer be written: a directory takes
+      // its path (the file moved aside), which no write passes, root's included, as a read-only mode would.
       afterReset: (dir, resets) => {
-        if (resets === 2) chmodSync(join(dir, 'network-recovery.json'), 0o444)
+        if (resets !== 2) return
+        const evidence = join(dir, 'network-recovery.json')
+        renameSync(evidence, `${evidence}.before`)
+        mkdirSync(evidence)
       }
     })
     const thrown = await rejection(networkRecovery(rig, 0))

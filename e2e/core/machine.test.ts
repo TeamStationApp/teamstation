@@ -19,11 +19,11 @@ import {
   MACHINE_ID,
   type MachineDeps,
   machineRemote,
-  masonBin,
   openForwardPorts,
   sshConfigFile
 } from './machine'
-import { HarnessError } from './result'
+import { BlockedError, HarnessError } from './result'
+import { inRun } from './runScope'
 
 const MACHINE = 'tm-abcdefgh23'
 
@@ -192,12 +192,7 @@ describe("a stack's Mason machine", function () {
     }
   })
 
-  it('runs mason from MASON_CLI_BIN, else from the PATH', async function () {
-    expect(masonBin({ MASON_CLI_BIN: '/opt/mason/bin/mason' })).equals(
-      '/opt/mason/bin/mason'
-    )
-    expect(masonBin({ MASON_CLI_BIN: '' })).equals('mason')
-    expect(masonBin({})).equals('mason')
+  it("runs the mason the run was handed (MASON_CLI_BIN) with the run's target, never the PATH's or the shell's", async function () {
     const { deps, spawned } = fakes(answering(''))
     const ran = machineRemote(MACHINE, {
       spawn: deps.spawn,
@@ -211,6 +206,29 @@ describe("a stack's Mason machine", function () {
     expect(env.MASON_TARGET).equals('example-target')
     expect(env.PATH).equals(process.env.PATH)
     expect((await ran).code).equals(0)
+    // Inside a run, the run's own variables: its target and key, a variable it unsets taken away.
+    const inside = fakes(answering(''))
+    await inRun(
+      {
+        env: {
+          MASON_CLI_BIN: '/run/bin/mason',
+          MASON_URL: 'https://mason.example',
+          MASON_API_KEY: 'run-key',
+          MASON_TARGET: null
+        }
+      },
+      async () =>
+        await machineRemote(MACHINE, { spawn: inside.deps.spawn }).ssh('true')
+    )
+    expect(inside.spawned[0].command).equals('/run/bin/mason')
+    const runEnvSeen = inside.spawned[0].options.env as NodeJS.ProcessEnv
+    expect(runEnvSeen.MASON_URL).equals('https://mason.example')
+    expect(runEnvSeen.MASON_API_KEY).equals('run-key')
+    expect('MASON_TARGET' in runEnvSeen).equals(false)
+    // No binary handed: Blocked, naming it, rather than PATH's mason.
+    expect(() =>
+      inRun({ env: { MASON_CLI_BIN: null } }, () => machineRemote(MACHINE))
+    ).throws(BlockedError, 'MASON_CLI_BIN is not set')
   })
 
   it('runs a command through mason ssh, its stdin given and its exit code kept', async function () {

@@ -37,6 +37,7 @@ import { computeFreeze, FREEZE_FILE, renderFreeze } from './modules'
 import { prepareApp, prepareAppOnHub, preparesOnHub } from './prepare'
 import { BlockedError, HarnessError } from './result'
 import { runScenario } from './run'
+import { inRun } from './runScope'
 import { buildScorecard } from './scorecard'
 import { selectScenarios } from './select'
 import { loadSettings } from './settings'
@@ -164,17 +165,25 @@ export const passed = (outcome: { exitCode: number }): boolean =>
 
 export async function main(
   argv: string[],
-  deps: { remoteFor?: (machine: string) => MachineRemote } = {}
+  deps: {
+    remoteFor?: (machine: string) => MachineRemote
+    /** The dump's maker: `dumps.ts` makeDump. */
+    makeDump?: typeof makeDump
+  } = {}
 ): Promise<number> {
   // A stack's database is reached through a forward the command opens once and closes when it ends.
   const opening = { remoteFor: deps.remoteFor ?? machineRemote }
+  // A run or detect is one run (runScope.ts): what its scenario notes (gog, a seat's command, swift) goes in its
+  // result.json, and to the file a legacy sweep names for them (TS_E2E_SHORTFALLS).
   const withStack = async <T extends { exitCode: number }>(
     id: string | undefined,
     fn: (entry: StackEntry | undefined) => Promise<T>
   ): Promise<T> =>
-    id == null
-      ? await fn(undefined)
-      : await withOpenStack(stackState(id), fn, { ...opening, keep: passed })
+    await inRun({}, async () =>
+      id == null
+        ? await fn(undefined)
+        : await withOpenStack(stackState(id), fn, { ...opening, keep: passed })
+    )
   const { values, positionals } = parseArgs({
     args: argv,
     options: OPTIONS,
@@ -238,7 +247,7 @@ export async function main(
             opened.handle ?? { version: 0, id: entry.id, origin: entry.origin }
           )
           print(
-            await makeDump({
+            await (deps.makeDump ?? makeDump)({
               root: ROOT,
               world,
               databaseUrl: handle.databaseUrl,
@@ -249,7 +258,8 @@ export async function main(
             })
           )
         },
-        opening
+        // A dump that finished and printed stands, though the forward ends after it.
+        { ...opening, keep: () => true }
       )
       return 0
     }

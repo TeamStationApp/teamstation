@@ -1,4 +1,6 @@
-import { currentRun } from './runScope'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+
+import { currentRun, runVar } from './runScope'
 
 /**
  * The Mason shortfalls a scenario met while it ran: each tool it ran that
@@ -15,15 +17,49 @@ export interface Shortfall {
 }
 
 /**
+ * The file a process outside a run appends its shortfalls to, one JSON row
+ * a line: the legacy sweep names one (its results file's
+ * `.shortfalls`) for itself and every process it starts.
+ */
+export const SHORTFALLS_FILE_ENV = 'TS_E2E_SHORTFALLS'
+
+/** The legacy sweep's shortfalls file: its results file's name with this added. */
+export const SHORTFALLS_SUFFIX = '.shortfalls'
+
+/**
  * Notes a shortfall once per step and tool, for the run that is going
- * (`runScope.ts`): outside a run nothing collects it.
+ * (`runScope.ts`); outside a run, to the file TS_E2E_SHORTFALLS names
+ * (readShortfalls dedupes it), else nowhere.
  */
 export function noteShortfall(row: Shortfall): void {
   const noted = currentRun()?.shortfalls
-  if (noted == null) return
+  if (noted == null) {
+    appendShortfalls([row])
+    return
+  }
   if (noted.some(seen => seen.step === row.step && seen.tool === row.tool))
     return
   noted.push(row)
+}
+
+/** Appends `rows` to the file TS_E2E_SHORTFALLS names, when it names one. */
+export function appendShortfalls(rows: Shortfall[]): void {
+  const file = runVar(SHORTFALLS_FILE_ENV)
+  if (file == null || file === '' || rows.length === 0) return
+  appendFileSync(file, rows.map(row => `${JSON.stringify(row)}\n`).join(''))
+}
+
+/** The rows a shortfalls file holds, once per step and tool; none when it is absent. */
+export function readShortfalls(file: string): Shortfall[] {
+  if (!existsSync(file)) return []
+  const rows: Shortfall[] = []
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (line.trim() === '') continue
+    const row = JSON.parse(line) as Shortfall
+    if (!rows.some(seen => seen.step === row.step && seen.tool === row.tool))
+      rows.push(row)
+  }
+  return rows
 }
 
 /** The shortfalls this run noted since the last `takeShortfalls`, and clears them. */
