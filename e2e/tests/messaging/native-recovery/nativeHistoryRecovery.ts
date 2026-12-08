@@ -307,14 +307,18 @@ export async function nativeHistoryRecovery(options: {
       (await api.chatEpochs(input.conversationId)).epochs,
       epochs
     )
-    return {
-      scenario: input.scenario,
-      platform: options.platform,
-      realReturningHolder: true,
-      historyIndependentOfSending: true,
-      epochsUnchanged: true
-    }
-  } finally {
-    await faults.control(['clear'])
+  } catch (error) {
+    // The body's own failure is the one reported; the harness deletes any
+    // rule this clear could not.
+    await faults.control(['clear']).catch(() => undefined)
+    throw error
+  }
+  await faults.control(['clear'])
+  return {
+    scenario: input.scenario,
+    platform: options.platform,
+    realReturningHolder: true,
+    historyIndependentOfSending: true,
+    epochsUnchanged: true
   }
 }
