@@ -10,6 +10,8 @@ import type { Duplex } from 'node:stream'
 
 import { sendReply, upstreamFailed } from '../core/forward'
 import type { ServerError } from '../core/invariants'
+import { PersonLookup } from './requestPerson'
+import type { RequestRules } from './requestRules'
 import type { ScoringOutage } from './scoringOutage'
 
 /**
@@ -43,6 +45,13 @@ export interface FaultProxyOptions {
    * (`watchLoggedRequest`).
    */
   logRequest?: (row: LoggedRequest) => void
+  /**
+   * Request rules (`requestRules.ts`), asked about each request after the
+   * gates and before the delay, and about each socket upgrade; none by default.
+   */
+  rules?: RequestRules
+  /** Who a request is, for a rule that names a person; one asking `target` by default. */
+  persons?: PersonLookup
 }
 
 /** A route whose every request is a line of the fault server's log. */
@@ -182,6 +191,11 @@ export async function startFaultProxy(
   const open = new Set<Duplex>()
   /** The app's side of each upgraded connection, by the path it asked for. */
   const upgraded = new Map<Duplex, string>()
+  const rules = options.rules
+  const persons =
+    rules == null
+      ? undefined
+      : (options.persons ?? new PersonLookup({ target: options.target }))
 
   const inject = (req: IncomingMessage): void => {
     injections.push({
@@ -274,19 +288,67 @@ export async function startFaultProxy(
     options.onRequest?.(req.method ?? 'GET', path)
     if (
       options.gate?.(req, res, () => {
-        handle(req, res, path)
+        applyRules(req, res, () => {
+          handle(req, res, path)
+        })
       }) === true
     )
       return
-    const ms = options.delay?.(path) ?? 0
-    if (ms > 0) {
-      setTimeout(() => {
-        handle(req, res, path)
-      }, ms)
+    applyRules(req, res, () => {
+      const ms = options.delay?.(path) ?? 0
+      if (ms > 0) {
+        setTimeout(() => {
+          handle(req, res, path)
+        }, ms)
+        return
+      }
+      handle(req, res, path)
+    })
+  })
+
+  /**
+   * Finds who a request is when a rule needs it, then lets a claimed rule
+   * act on it; `next` takes any request no rule claims, and a held one its
+   * rule forwards. A request whose client closes while it is looked up is
+   * left alone.
+   */
+  function applyRules(
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: () => void
+  ): void {
+    const request = rules?.classOf(req.method ?? 'GET', req.url ?? '/')
+    if (rules == null || request == null || request.class === 'socket') {
+      next()
       return
     }
-    handle(req, res, path)
-  })
+    const candidates = rules.candidates(request)
+    if (candidates.length === 0) {
+      next()
+      return
+    }
+    const claim = (person: string | null): void => {
+      const rule = rules.claim(request, person)
+      if (rule == null) next()
+      else rules.act(rule, request, person, req, res, next)
+    }
+    if (!candidates.some(rule => rule.person != null)) {
+      claim(null)
+      return
+    }
+    let gone = false
+    res.once('close', () => {
+      gone = true
+    })
+    persons!
+      .person(req.headers)
+      .then(person => {
+        if (!gone) claim(person)
+      })
+      .catch(() => {
+        res.destroy()
+      })
+  }
 
   function handle(
     req: IncomingMessage,
@@ -339,12 +401,67 @@ export async function startFaultProxy(
       socket.destroy()
       return
     }
+    const request = rules?.classOf(req.method ?? 'GET', req.url ?? '/')
+    const candidates =
+      request?.class === 'socket' ? rules!.candidates(request) : []
+    if (candidates.length === 0) {
+      pipeUpstream(req, socket, [head])
+      return
+    }
+    // A client gone before the upstream is piped must not throw.
+    socket.on('error', () => socket.destroy())
+    const claim = (person: string | null, sent: Buffer[]): void => {
+      const rule = rules!.claim(request!, person)
+      if (rule == null) pipeUpstream(req, socket, sent)
+      else rules!.refuseUpgrade(rule, socket)
+    }
+    if (!candidates.some(rule => rule.person != null)) {
+      claim(null, [head])
+      return
+    }
+    // What the client sends while it is looked up is kept for the upstream,
+    // and reading it is how a client that closes meanwhile is seen.
+    const sent = [head]
+    let gone = false
+    const keep = (chunk: Buffer): void => {
+      sent.push(chunk)
+    }
+    const left = (): void => {
+      gone = true
+    }
+    socket.on('data', keep)
+    socket.once('end', left)
+    socket.once('close', left)
+    persons!
+      .person(req.headers)
+      .then(person => {
+        socket.off('data', keep)
+        socket.off('end', left)
+        socket.off('close', left)
+        socket.pause()
+        if (gone || socket.destroyed) {
+          socket.destroy()
+          return
+        }
+        claim(person, sent)
+      })
+      .catch(() => {
+        socket.destroy()
+      })
+  })
+
+  /** Connects an upgrade to the upstream, sending it `sent` first, and pipes the two. */
+  function pipeUpstream(
+    req: IncomingMessage,
+    socket: Duplex,
+    sent: Buffer[]
+  ): void {
     const upstream = connect(Number(target.port), target.hostname, () => {
       const lines = Object.entries(req.headers)
         .map(([name, value]) => `${name}: ${String(value)}`)
         .join('\r\n')
       upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${lines}\r\n\r\n`)
-      upstream.write(head)
+      for (const chunk of sent) upstream.write(chunk)
       upstream.pipe(socket)
       socket.pipe(upstream)
     })
@@ -357,7 +474,7 @@ export async function startFaultProxy(
     socket.on('close', () => upstream.destroy())
     upstream.on('error', () => socket.destroy())
     socket.on('error', () => upstream.destroy())
-  })
+  }
 
   const host = options.host ?? '127.0.0.1'
   await new Promise<void>((resolve, reject) => {
