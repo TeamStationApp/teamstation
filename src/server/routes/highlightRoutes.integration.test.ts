@@ -14,6 +14,10 @@ import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
+import {
+  type CrossDivisionWorld,
+  crossDivisionWorld
+} from '../../test/crossDivisionWorld'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { hashToken } from '../auth/tokens'
@@ -424,6 +428,98 @@ describe('the highlight routes', function () {
         nextBefore: null,
         withoutVideo: 0
       })
+    })
+  })
+
+  describe('in a game between teams of two divisions', function () {
+    // Gus plays for c1 of division C, in the C-vs-B game filed in B.
+    const gus = mintUserId(id =>
+      [admin, ada, bea, cal, bee, dee, eve, fay].some(
+        made => made.userId === id
+      )
+    )
+    let world: CrossDivisionWorld
+    const guss = async (query: string): Promise<string[]> => {
+      const answer = await get(
+        `/players/${userIdOfGumbo(gus.userId)}/highlights${query}`
+      )
+      expect(answer.status).equals(200)
+      return eventIdsOf(answer.body)
+    }
+
+    before(async function () {
+      const the = db!
+      world = await crossDivisionWorld(the, 'hl')
+      const start = world.startAt.cbInB
+      await insertFixtureUsers(the, {
+        id: gus.userId,
+        legacyId: gus.legacyId,
+        display_name: 'Gus Cross'
+      })
+      await the
+        .insertInto('videos')
+        .values({
+          id: makeId('video'),
+          game_id: world.games.cbInB,
+          kind: 'program',
+          title: 'B One vs C One',
+          storage: 'spaces',
+          status: 'ready',
+          start_at: start,
+          duration_sec: 7200
+        })
+        .execute()
+      // One play credited to him on c1, one on no team.
+      const plays: Array<[string, number, string | null]> = [
+        ['evt_xd_c1', 10, world.teams.c1],
+        ['evt_xd_none', 20, null]
+      ]
+      for (const [id, minutes, teamId] of plays)
+        await the
+          .insertInto('events')
+          .values({
+            id,
+            gameId: world.games.cbInB,
+            startTime: minutesIn(minutes, start),
+            battingTeamId: world.teams.c1,
+            gumbo: {
+              about: {
+                atBatIndex: minutes,
+                inning: 1,
+                halfInning: 'top',
+                isScoringPlay: false,
+                startTime: minutesIn(minutes, start)
+              },
+              result: { eventType: 'single', awayScore: 0, homeScore: 0 },
+              credits: [
+                {
+                  eventType: 'single',
+                  label: 'Single: Gus C',
+                  teamId,
+                  creditUserId: gus.userId,
+                  credit: { name: 'Gus C', role: 'batter', position: null },
+                  head: 'Single'
+                }
+              ]
+            }
+          })
+          .execute()
+    })
+
+    it('lists a play credited to his team under the division his team counts it in', async function () {
+      expect(await guss(`?divisionId=${world.c}`)).deep.equals(['evt_xd_c1'])
+      expect(await guss(`?divisionId=${world.b}`)).not.include('evt_xd_c1')
+    })
+
+    it('lists a play credited to no team under the division its game is filed in', async function () {
+      expect(await guss(`?divisionId=${world.b}`)).deep.equals(['evt_xd_none'])
+      expect(await guss(`?divisionId=${world.c}`)).not.include('evt_xd_none')
+    })
+
+    it('keeps his team’s play from a game filed in the division a filter names with the team', async function () {
+      expect(
+        await guss(`?divisionId=${world.b}&teamId=${world.teams.c1}`)
+      ).include('evt_xd_c1')
     })
   })
 
