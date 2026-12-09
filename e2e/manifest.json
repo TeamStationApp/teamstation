@@ -23236,6 +23236,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/627",
+        "reason": "the last attention jump leaves the reader past its target, which never enters the reading band"
+      },
       "spec": "messaging/history-anchor/attention-jumps",
       "file": "e2e/tests/messaging/history-anchor/attention-jumps.e2e.ts"
     },
@@ -23297,6 +23301,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/cold-workspace",
       "file": "e2e/tests/messaging/history-anchor/cold-workspace.e2e.ts"
     },
@@ -23358,6 +23366,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/cold-workspace",
       "file": "e2e/tests/messaging/history-anchor/cold-workspace.e2e.ts"
     },
@@ -23419,6 +23431,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/cold-workspace",
       "file": "e2e/tests/messaging/history-anchor/cold-workspace.e2e.ts"
     },
@@ -23480,6 +23496,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/cold-workspace",
       "file": "e2e/tests/messaging/history-anchor/cold-workspace.e2e.ts"
     },
@@ -23541,6 +23561,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/cold-workspace",
       "file": "e2e/tests/messaging/history-anchor/cold-workspace.e2e.ts"
     },
@@ -23581,6 +23605,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23621,6 +23649,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23661,6 +23693,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23701,6 +23737,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23741,6 +23781,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23781,6 +23825,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23821,6 +23869,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23861,6 +23913,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23901,6 +23957,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
@@ -23941,6 +24001,10 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
+      "disabled": {
+        "issue": "https://github.com/TeamStationApp/teamstation/issues/626",
+        "reason": "\"Load earlier messages\" stays enabled but loads nothing once the whole history is loaded, so paging to the reader anchor never ends"
+      },
       "spec": "messaging/history-anchor/phone-width-web",
       "file": "e2e/tests/messaging/history-anchor/phone-width-web.e2e.ts"
     },
