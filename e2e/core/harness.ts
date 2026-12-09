@@ -124,7 +124,8 @@ export interface Handoff {
     pagesOrigin?: string
     /**
      * The path of the pool stack's handle file the runner holds, never its
-     * contents: opened for the scenario as `ctx.stack.attached`.
+     * contents: opened for the scenario as `ctx.stack.attached` when its spec
+     * needs one of `HANDLE_SERVICES`.
      */
     handle?: string
   }
@@ -188,6 +189,13 @@ export const POOL_SERVICES = [
   // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
   'rtmp-bench'
 ]
+
+/**
+ * The pool services reached through the stack's handle: a spec that needs one
+ * gets the handed stack opened as `ctx.stack.attached`; any other opens
+ * nothing, whatever the runner hands over.
+ */
+export const HANDLE_SERVICES = ['stream-publisher', 'rtmp-bench']
 
 /** The old service names, read through the mapping table until M4 converts them. */
 const SERVICE_MAP: Record<string, string | null> = {
@@ -725,7 +733,8 @@ async function runScenarioInRun(
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
   // The pool stack the runner handed over, its database forwarded here for
-  // the scenario's whole run (as `withOpenStack` does), closed in `finally`.
+  // the scenario's whole run (as `withOpenStack` does), closed in `finally`:
+  // only for a spec that needs a service the handle carries.
   let opened: OpenedStack | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
@@ -739,7 +748,10 @@ async function runScenarioInRun(
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
-    if (handoff.stack.handle != null) {
+    if (
+      handoff.stack.handle != null &&
+      needs.services.some(service => HANDLE_SERVICES.includes(service))
+    ) {
       opened = await openStack(
         readHandleFile(handoff.stack.handle),
         deps.remoteFor == null ? {} : { remoteFor: deps.remoteFor }
@@ -1140,10 +1152,11 @@ async function runScenarioInRun(
       throw failure
     }
     const verdict = statusFromCheckpoints(running.records)
-    // A forward that ended for good may be why a check failed: the harness's.
-    const ended = opened?.ended()
-    if (ended != null && verdict.status !== 'passed') {
-      throw new HarnessError(ended)
+    // A forward that ended for good, or dropped and restarted, may be why a
+    // check failed: the harness's, as `withOpenStack` judges it.
+    const dropped = opened?.dropped()
+    if (dropped != null && verdict.status !== 'passed') {
+      throw new HarnessError(dropped)
     }
     if (verdict.status !== 'passed')
       return finish(verdict.status, verdict.reason)
