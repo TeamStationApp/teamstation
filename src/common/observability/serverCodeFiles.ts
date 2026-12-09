@@ -115,6 +115,8 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/headCoachSeason.js',
   'server/dev/fixtures/homeCards.js',
   'server/dev/fixtures/homeLiveGame.js',
+  'server/dev/fixtures/identityFullWidth.js',
+  'server/dev/fixtures/identityFullWidthData.js',
   'server/dev/fixtures/leaguePair.js',
   'server/dev/fixtures/longLists.js',
   'server/dev/fixtures/mapVenue.js',
