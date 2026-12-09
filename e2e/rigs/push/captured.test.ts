@@ -7,7 +7,8 @@ import {
   type CapturedPush,
   capturedPushes,
   pushBody,
-  pushesTo
+  pushesTo,
+  pushMessage
 } from './captured'
 
 /** A context whose stack's control answers `push` with `reply`, keeping each `since`. */
@@ -90,5 +91,28 @@ describe('the captured pushes', function () {
     expect(pushesTo(all, 'a').map(row => row.at)).deep.equals([1, 3])
     expect(pushesTo(all, 'c')).deep.equals([])
     expect(pushesTo(all, all[0].to)).deep.equals([])
+  })
+
+  it("answers an APNs push's message, not its payload, which is the app's body", function () {
+    const aps = { alert: { body: 'You have a new message' } }
+    const body = { aps, t: 'chat', c: 'x' }
+    const message = {
+      platform: 'ios',
+      pushType: 'alert',
+      priority: 10,
+      payload: body
+    }
+    const apns = { ...push('a', body), via: 'apns', message }
+    expect(pushMessage(apns)).deep.equals(message)
+    expect(pushMessage(apns).payload.aps.alert.body).equals(
+      'You have a new message'
+    )
+    expect(pushBody(apns)).deep.equals(body)
+  })
+
+  it('answers an empty message when the capture kept none', function () {
+    expect(pushMessage(push('a', '{}'))).deep.equals({})
+    expect(pushMessage({ message: 'text' })).deep.equals({})
+    expect(pushMessage({ message: null })).deep.equals({})
   })
 })
