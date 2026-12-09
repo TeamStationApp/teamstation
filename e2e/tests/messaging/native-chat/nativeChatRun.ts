@@ -12,10 +12,11 @@ import { copyFileSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 
 import { PNG } from 'pngjs'
 
-import type {
-  ChatConversation,
-  ChatMessage,
-  TeamStationClient
+import {
+  type ChatConversation,
+  type ChatMessage,
+  REQUEST_DEADLINE_MS,
+  type TeamStationClient
 } from '../../../../src/common/api'
 import { chatRowText, nativeRowInList } from '../../../../src/test/chatRows'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
@@ -25,7 +26,8 @@ import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
 import {
   type ChatFaultRelay,
   chatFaultRelay,
-  type RelayAudit
+  type RelayAudit,
+  UNTIL_CLEAR
 } from '../../../rigs/chat/chatFaultRelay'
 import type { ChatLinkFixture } from '../../../rigs/chat/messageLinkFixture'
 import { chatAppKind, chatLinkUi } from '../../../rigs/chat/messageLinkUi'
@@ -2308,11 +2310,11 @@ async function runMode(
           new Set(outcomes).size === outcomes.length,
         'Explicit unique pending outcomes required'
       )
-      const pendingDelay: number = 15000
-      assert(
-        pendingDelay === 15000 || pendingDelay === 30000,
-        'Supported externally controlled native pending test delay required'
-      )
+      // Held until the newer draft is verified, then released by the relay's
+      // clear: B's round trip and the newer draft take from seconds to most
+      // of a minute on a phone driven through Mason, which types key by key
+      // on Android.
+      const pendingDelay = UNTIL_CLEAR
       results.pendingTestMethod = {
         delayMs: pendingDelay,
         outcomes,
@@ -2506,7 +2508,7 @@ async function runMode(
           platform,
           `pending-${outcome}`,
           gateId,
-          String(pendingDelay)
+          pendingDelay
         ])
         const milestones: Array<{ action: string; at: number }> = []
         results.pendingMilestones = milestones
@@ -2615,6 +2617,9 @@ async function runMode(
           'Remount and newer draft must occur before the original request completes'
         )
         await photo(`pending-${outcome}-remounted-newer-draft`)
+        // Settles the held send by its rule: forwarded for success, failed for
+        // failure.
+        await faults.control(['clear'])
         const release = await until(
           'Delayed send release must be audited',
           async () =>
@@ -3197,7 +3202,11 @@ async function runMode(
       const quote = strings(flatten(reply)).find(isQuoteJump)
       assert(quote != null)
       const gateId = `native-${platform}-cancel-${Date.now()}`
-      await faults.control([platform, 'delay', gateId, '15000'])
+      // Held through the drag and the anchor read, and released before the
+      // app gives the page up as offline: a longer hold ends with the app
+      // closing the request, never with the page's release.
+      const cancelDelay = REQUEST_DEADLINE_MS - 2000
+      await faults.control([platform, 'delay', gateId, String(cancelDelay)])
       await tapRowQuote(m, `chat-message-${deep.replyId}`)
       const centerX = Math.round(reply.bounds.x + reply.bounds.width * 0.6)
       const centerY = Math.round(reply.bounds.y + reply.bounds.height * 0.5)
@@ -3238,11 +3247,11 @@ async function runMode(
         gateId,
         dragDoneAt,
         anchorAt,
-        delayMs: 15000,
+        delayMs: cancelDelay,
         anchorId: anchor.id,
         before: anchor.bounds
       }
-      const untilResponse = Date.now() + 16000
+      const untilResponse = Date.now() + cancelDelay + 1000
       while (Date.now() < untilResponse)
         await new Promise(resolve => setTimeout(resolve, 250))
       const after = flatten(await m.hierarchy())
