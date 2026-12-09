@@ -74,6 +74,7 @@ import {
   type StandIns,
   startStandIns
 } from './standIns'
+import { StreamInjector } from './streamFaults'
 import { stackTestPatternLive } from './testPatternLive'
 
 /**
@@ -87,13 +88,19 @@ import { stackTestPatternLive } from './testPatternLive'
  *
  * It forwards everything to the API, recording each 5xx, and breaks the
  * matched routes while a fault is set. Its control routes, under /__e2e/,
- * need the stack's token as a bearer, except the health check:
+ * need the stack's token as a bearer, except the health check and the
+ * stream route:
  *
  *   GET  /__e2e/health                    no token: { ok, services }, the
  *                                         services it supplies (`mail-capture`,
  *                                         `push-capture`) when they are wired
+ *   GET  /__e2e/stream/<n>                no token: a map or segment a media
+ *                                         playlist rewritten under a stream fault
+ *                                         named (`streamFaults.ts`); a player
+ *                                         cannot send the token
  *   GET  /__e2e/fault                     { fault }
- *   PUT  /__e2e/fault  { fault | null }   a proxy fault from the catalogue, or none
+ *   PUT  /__e2e/fault  { fault | null }   a proxy or stream fault from the
+ *                                         catalogue, or none
  *   GET  /__e2e/errors?since=<ms>         { errors } newer than `since`
  *   GET  /__e2e/injections?since=<ms>     { injections } newer than `since`
  *   GET  /__e2e/api-log?since=<ms>        { lines: [{ at, text }] } the API's log
@@ -148,9 +155,9 @@ import { stackTestPatternLive } from './testPatternLive'
  */
 const CONTROL = '/__e2e/'
 
-/** The catalogue's faults this server can apply: the proxy's. */
-export const PROXY_FAULTS = Object.entries(FAULTS)
-  .filter(([, fault]) => fault.how === 'proxy')
+/** The catalogue's faults this server can apply: the proxy's and the stream faults. */
+export const SERVER_FAULTS = Object.entries(FAULTS)
+  .filter(([, fault]) => fault.how === 'proxy' || fault.how === 'stream')
   .map(([name]) => name)
 
 function json(res: ServerResponse, status: number, body: unknown): void {
@@ -700,7 +707,8 @@ export function controlRoutes(
   valkey?: ValkeyReader,
   rules?: RequestRules,
   recording?: ChatRecording,
-  logs?: CollectorLink
+  logs?: CollectorLink,
+  stream?: StreamInjector
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -715,6 +723,11 @@ export function controlRoutes(
       json(res, 200, { ok: true, services: capturedServices(captures) })
       return true
     }
+    const streamed = /^stream\/(\d+)$/.exec(route)
+    if (stream != null && streamed != null && req.method === 'GET') {
+      stream.serve(req, res, Number(streamed[1]))
+      return true
+    }
     if (!authorized(req, token)) {
       json(res, 401, { error: 'the stack token is needed' })
       return true
@@ -727,10 +740,10 @@ export function controlRoutes(
         const fault = (body as { fault?: unknown } | null)?.fault
         if (
           fault !== null &&
-          (typeof fault !== 'string' || !PROXY_FAULTS.includes(fault))
+          (typeof fault !== 'string' || !SERVER_FAULTS.includes(fault))
         ) {
           json(res, 400, {
-            error: `fault is null or one of ${PROXY_FAULTS.join(', ')}`
+            error: `fault is null or one of ${SERVER_FAULTS.join(', ')}`
           })
           return
         }
@@ -942,6 +955,13 @@ export async function startFaultServer(
       console.error(`OpenSearch stand-in: not listening: ${String(error)}`)
     }
   }
+  const stream = new StreamInjector({
+    target: options.target,
+    injections: () => current().injections,
+    log: line => {
+      ;(options.log ?? console.log)(line)
+    }
+  })
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -964,10 +984,12 @@ export async function startFaultServer(
       options.valkey,
       rules,
       recording,
-      options.logs == null ? undefined : collectorLink(options.logs)
+      options.logs == null ? undefined : collectorLink(options.logs),
+      stream
     ),
     rules,
     recording,
+    stream,
     ...(standIns == null
       ? {}
       : {

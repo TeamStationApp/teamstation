@@ -63,6 +63,7 @@ import {
 } from './spec'
 import { requireStreamingHandle } from './streamingStack'
 import { needProblems } from './validate'
+import { VideoCheckError } from './video'
 
 /** The runner's tools, as a version-2 handoff names them. */
 const TOOLS = {
@@ -1175,6 +1176,90 @@ describe('the harness entry', function () {
     expect(result.status).equals('blocked')
     expect(result.reason).contains('no control routes')
     expect(result.detect?.caught).equals(false)
+  })
+
+  it('sets a stream fault through the stack control, clears it after, and blocks it without control', async function () {
+    const faults: unknown[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      if (url.endsWith('/fault'))
+        faults.push(JSON.parse(String(init.body)).fault)
+      if (url.includes('/errors')) {
+        return new Response(JSON.stringify({ errors: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const withControl = (): Handoff =>
+      handoff({
+        fault: 'frozen-video',
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      })
+    const set = await runScenario(
+      specWith(async () => {
+        expect(faults).deep.equals(['frozen-video'])
+        throw new VideoCheckError('page A: frozen')
+      }),
+      'go',
+      withControl(),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(faults).deep.equals(['frozen-video', null])
+    expect(set.status).equals('failed')
+    expect(set.failureKind).equals('assertion')
+    expect(set.failureLayer).equals('video')
+    expect(set.detect).deep.include({
+      fault: 'frozen-video',
+      caught: true,
+      caughtBy: 'video',
+      expectedLayer: true
+    })
+
+    const blocked = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      handoff({ fault: 'no-audio' }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(blocked.status).equals('blocked')
+    expect(blocked.reason).equals(
+      'no-audio needs a stack with a fault server, and this one has no control routes'
+    )
+  })
+
+  it('records a VideoCheckError at video, and an ordinary assertion at no layer', async function () {
+    const failWith = async (error: Error): Promise<RunResult> =>
+      await runScenario(
+        specWith(async () => {
+          throw error
+        }),
+        'go',
+        handoff(),
+        { maestro: fakeClient([]) },
+        deps
+      )
+    const video = await failWith(
+      new VideoCheckError('page A: no audio decoded')
+    )
+    expect([video.failureKind, video.failureLayer]).deep.equals([
+      'assertion',
+      'video'
+    ])
+    const plain = new Error('expected 1 to equal 2')
+    plain.name = 'AssertionError'
+    const assertion = await failWith(plain)
+    expect(assertion.failureKind).equals('assertion')
+    expect(assertion.failureLayer).equals(undefined)
+    const crash = await failWith(new Error('picture: no picture in 10ms'))
+    expect([crash.failureKind, crash.failureLayer]).deep.equals([
+      'crash',
+      undefined
+    ])
   })
 
   it('applies app-crash as maestro-d stopApp on the attached device', async function () {

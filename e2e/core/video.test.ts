@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { runInNewContext } from 'node:vm'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
@@ -23,16 +24,27 @@ import {
   encode,
   frames,
   framesText,
+  isVideoCheckError,
   lastFramesText,
+  MEDIA_COUNTERS_SCRIPT,
+  type MediaCounters,
+  mediaProblems,
   OCR_SCRIPT,
+  PICTURE_STATE_SCRIPT,
+  type PictureState,
   recordScreen,
   type RunTool,
   SCREEN_STREAM_GAP,
   SCREEN_STREAM_STOP_MS,
   splitFrames,
   streamScreen,
+  untilPicture,
+  untilPlayed,
+  videoCheck,
+  VideoCheckError,
   videoSeconds,
   videoSize,
+  type WaitClock,
   whileStreaming
 } from './video'
 
@@ -861,5 +873,267 @@ describe('the video layer: a screen streamed through Mason', function () {
       `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps did not finish its file within 5 ms of being stopped, and was killed`
     )
     expect(SCREEN_STREAM_STOP_MS).equals(60_000)
+  })
+})
+
+describe('the media checks', function () {
+  const playing = (
+    frames: number,
+    audioBytes: number,
+    currentTime = 0,
+    paused = false
+  ): MediaCounters => ({
+    frames,
+    audioBytes,
+    currentTime,
+    paused,
+    muted: false
+  })
+
+  /** A clock that moves only when the wait sleeps. */
+  const fakeClock = (): WaitClock & { t: number } => {
+    const clock = {
+      t: 0,
+      now: () => clock.t,
+      sleep: async (ms: number) => {
+        clock.t += ms
+      }
+    }
+    return clock
+  }
+  const rejection = async (wait: Promise<unknown>): Promise<Error> => {
+    try {
+      await wait
+    } catch (error) {
+      return error as Error
+    }
+    throw new Error('it resolved')
+  }
+
+  it('reads frames and decoded audio between two readings of a playing element', function () {
+    expect(
+      mediaProblems(playing(10, 100), playing(40, 900), { expectAudio: true })
+    ).deep.equals([])
+    expect(
+      mediaProblems(playing(10, 100), playing(10, 900), { expectAudio: true })
+    ).deep.equals(['frozen'])
+    expect(
+      mediaProblems(playing(10, 100), playing(40, 100), { expectAudio: true })
+    ).deep.equals(['no audio decoded'])
+    expect(mediaProblems(playing(10, 100), playing(40, 100))).deep.equals([])
+    expect(
+      mediaProblems(playing(10, 100), playing(10, 100, 0, true), {
+        expectAudio: true
+      })
+    ).deep.equals([])
+  })
+
+  it('throws a VideoCheckError naming the problems, and nothing with none', function () {
+    expect(() => {
+      videoCheck([], 'page A')
+    }).not.to.throw()
+    let thrown: unknown
+    try {
+      videoCheck(['frozen', 'no audio decoded'], 'page A')
+    } catch (error) {
+      thrown = error
+    }
+    expect(thrown).instanceOf(VideoCheckError)
+    expect((thrown as Error).name).equals('VideoCheckError')
+    expect((thrown as Error).message).equals('page A: frozen, no audio decoded')
+    const copy = new Error('from another copy')
+    copy.name = 'VideoCheckError'
+    expect(isVideoCheckError(copy)).equals(true)
+    expect(isVideoCheckError(new Error('x'))).equals(false)
+    expect(isVideoCheckError('VideoCheckError')).equals(false)
+  })
+
+  it('page scripts read the element and answer null without one', function () {
+    for (const script of [MEDIA_COUNTERS_SCRIPT, PICTURE_STATE_SCRIPT]) {
+      const run = (video: unknown): unknown =>
+        runInNewContext(script, { document: { querySelector: () => video } })
+      expect(run(null)).equals(null)
+    }
+    const element = {
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: 12 }),
+      webkitAudioDecodedByteCount: 300,
+      currentTime: 2.5,
+      paused: false,
+      muted: true,
+      readyState: 4,
+      videoWidth: 320,
+      networkState: 2,
+      buffered: {
+        length: 2,
+        start: (i: number) => [0, 4][i],
+        end: (i: number) => [2, 5][i]
+      }
+    }
+    const read = (script: string): unknown =>
+      runInNewContext(script, { document: { querySelector: () => element } })
+    expect(read(MEDIA_COUNTERS_SCRIPT)).deep.equals({
+      frames: 12,
+      audioBytes: 300,
+      currentTime: 2.5,
+      paused: false,
+      muted: true
+    })
+    expect(read(PICTURE_STATE_SCRIPT)).deep.equals({
+      readyState: 4,
+      videoWidth: 320,
+      networkState: 2,
+      buffered: 3
+    })
+  })
+
+  describe('untilPicture', function () {
+    const state = (
+      readyState: number,
+      networkState = 2,
+      videoWidth = 320
+    ): PictureState => ({
+      readyState,
+      videoWidth,
+      networkState,
+      buffered: 0
+    })
+
+    it('resolves once a frame is ready', async function () {
+      const clock = fakeClock()
+      const readings = [null, state(1), state(1, 2, 0), state(2)]
+      const got = await untilPicture(
+        'page A',
+        async () => readings.shift() ?? null,
+        10_000,
+        clock
+      )
+      expect(got).deep.equals(state(2))
+      expect(clock.t).equals(1500)
+    })
+
+    it('throws a VideoCheckError with the last readings for an element held at HAVE_METADATA with a source', async function () {
+      const error = await rejection(
+        untilPicture('page A', async () => state(1), 3000, fakeClock())
+      )
+      expect(error).instanceOf(VideoCheckError)
+      expect(error.message).contains('page A: picture never started in 3000ms')
+      expect(error.message).contains('"readyState":1')
+    })
+
+    it('throws an ordinary Error with no element, or one that never had a source', async function () {
+      const none = await rejection(
+        untilPicture('page A', async () => null, 1000, fakeClock())
+      )
+      expect(isVideoCheckError(none)).equals(false)
+      expect(none.message).equals(
+        'page A: no picture in 1000ms: no video element'
+      )
+      const empty = await rejection(
+        untilPicture('page A', async () => state(0, 0), 1000, fakeClock())
+      )
+      expect(isVideoCheckError(empty)).equals(false)
+      expect(empty.message).contains('the element never had a source')
+    })
+  })
+
+  describe('untilPlayed', function () {
+    const options = { seconds: 4, spanMs: 12_000, targetMs: 6000, ms: 30_000 }
+    /** Readings every 500 ms of the fake clock, from `at(t)`. */
+    const reader =
+      (clock: { t: number }, at: (t: number) => MediaCounters) => async () =>
+        at(clock.t)
+
+    it('resolves only after both the seconds of play and the span', async function () {
+      const clock = fakeClock()
+      const last = await untilPlayed(
+        'page A',
+        reader(clock, t => playing(t / 33, t * 10, t / 1000)),
+        { ...options, expectAudio: true },
+        clock
+      )
+      // Four seconds played at 4 s, but the span needs 12 s.
+      expect(clock.t).equals(12_000)
+      expect(last.currentTime).equals(12)
+    })
+
+    it('throws a VideoCheckError when the closing check finds no audio', async function () {
+      const clock = fakeClock()
+      const error = await rejection(
+        untilPlayed(
+          'page A',
+          reader(clock, t => playing(t / 33, 0, t / 1000)),
+          { ...options, expectAudio: true },
+          clock
+        )
+      )
+      expect(error).instanceOf(VideoCheckError)
+      expect(error.message).equals('page A: no audio decoded')
+    })
+
+    it('throws frozen once frames stop for a target duration while not paused, before the timeout', async function () {
+      const clock = fakeClock()
+      const error = await rejection(
+        untilPlayed(
+          'page A',
+          reader(clock, t =>
+            playing(Math.min(t, 2000) / 33, t, Math.min(t, 2000) / 1000)
+          ),
+          options,
+          clock
+        )
+      )
+      expect(error).instanceOf(VideoCheckError)
+      expect(error.message).contains('page A: frozen for 6000ms')
+      expect(clock.t).equals(8000)
+    })
+
+    it('throws a VideoCheckError on a timeout over a stalled window', async function () {
+      const clock = fakeClock()
+      // Frames decode and the clock creeps, but no sound comes after the first second.
+      const error = await rejection(
+        untilPlayed(
+          'page A',
+          reader(clock, t => playing(t / 33, Math.min(t, 1000), t / 100_000)),
+          { ...options, seconds: 1, spanMs: 0, expectAudio: true },
+          clock
+        )
+      )
+      expect(error).instanceOf(VideoCheckError)
+      expect(error.message).equals('page A: no audio decoded')
+      expect(clock.t).equals(30_000)
+    })
+
+    it('throws an ordinary Error on a timeout while paused', async function () {
+      const clock = fakeClock()
+      const error = await rejection(
+        untilPlayed(
+          'page A',
+          reader(clock, () => playing(5, 5, 1, true)),
+          options,
+          clock
+        )
+      )
+      expect(isVideoCheckError(error)).equals(false)
+      expect(error.message).equals(
+        'page A: played 0.0s of 4s in 30000ms (paused: true)'
+      )
+    })
+
+    it('refuses a timeout under spanMs + 2 × targetMs', async function () {
+      let reads = 0
+      const error = await rejection(
+        untilPlayed(
+          'page A',
+          async () => {
+            reads++
+            return playing(0, 0)
+          },
+          { ...options, ms: 23_999 },
+          fakeClock()
+        )
+      )
+      expect(error.message).contains('under spanMs + 2 × targetMs (24000ms)')
+      expect(reads).equals(0)
+    })
   })
 })
