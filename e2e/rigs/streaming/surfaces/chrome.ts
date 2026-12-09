@@ -1,4 +1,5 @@
 import type { MaestroDevice } from '../../../core/maestro'
+import { BlockedError } from '../../../core/result'
 import { readClock, type TileClock } from '../clockReader'
 import type { ProbeTile } from '../soakRecords'
 import { playerBlock } from './hierarchy'
@@ -120,6 +121,88 @@ export const FRAME_SCRIPT = `(() => {
     return { angle: el.getAttribute('aria-label').replace(/ angle$/, ''), frame }
   }))
 })()`
+
+/** The codec the cameras' recordings are in, as the page's MediaSource is asked about it. */
+export const HEVC_TYPE = 'video/mp4; codecs="hvc1.1.6.L120.90"'
+
+/** The reason's prefix for a Chrome that cannot decode the cameras' HEVC. */
+export const BROWSER_HEVC_GAP = 'mason-gap:browser-hevc'
+
+/** How long a join waits for the bar or a tile's first decoded frame. */
+export const JOIN_WAIT_MS = 60_000
+const JOIN_POLL_MS = 2000
+
+/**
+ * Runs in the page: whether its MediaSource takes the cameras' HEVC (null
+ * with no MediaSource), and each tile video's MediaError code (null without one).
+ */
+export const PLAYBACK_SCRIPT = `(() => {
+  const videos = [...document.querySelectorAll('video')]
+  const centreIn = (r, t) => {
+    const x = r.left + r.width / 2, y = r.top + r.height / 2
+    return x >= t.left && x <= t.right && y >= t.top && y <= t.bottom
+  }
+  const ms = typeof MediaSource === 'undefined' ? null : MediaSource
+  return JSON.stringify({
+    hevc: ms && ms.isTypeSupported ? ms.isTypeSupported('${HEVC_TYPE}') : null,
+    tiles: [...document.querySelectorAll('[aria-label$=" angle"]')].map(el => {
+      const t = el.getBoundingClientRect()
+      const v = el.querySelector('video') || videos.find(v => centreIn(v.getBoundingClientRect(), t)) || null
+      return {
+        angle: el.getAttribute('aria-label').replace(/ angle$/, ''),
+        video: !!v,
+        error: v && v.error ? v.error.code : null
+      }
+    })
+  })
+})()`
+
+export interface PlaybackRead {
+  hevc: boolean | null
+  tiles: Array<{ angle: string; video: boolean; error: number | null }>
+  /** Why the page could not be asked, when it could not. */
+  unread?: string
+}
+
+/** A page the player can be driven on: the bar is up, or a tile has decoded a frame. */
+export function playing(read: PageRead): boolean {
+  return (
+    read.bar != null ||
+    read.tiles.some(
+      tile => (tile.frames ?? 0) > 0 || (tile.readyState ?? 0) >= 2
+    )
+  )
+}
+
+/**
+ * Why a joined page never played: each tile's notice and its video's error,
+ * and whether the page's MediaSource takes HEVC. A Chrome that does not is a
+ * Mason gap, `mason-gap:browser-hevc`; otherwise it names what it saw.
+ */
+export function notPlayingReason(
+  read: PageRead,
+  playback: PlaybackRead
+): string {
+  const tiles = read.tiles.map(tile => {
+    const video = playback.tiles.find(v => v.angle === tile.angle)
+    const error =
+      video?.video !== true
+        ? 'no video'
+        : video.error == null
+          ? 'no video error'
+          : `video error ${video.error}`
+    return `${tile.angle}: ${tile.notice == null ? 'no notice' : `"${tile.notice}"`}, ${error}`
+  })
+  let hevc = String(playback.hevc)
+  if (playback.unread != null) hevc = `unasked (${playback.unread})`
+  else if (playback.hevc == null) hevc = 'unanswered (no MediaSource)'
+  const reason = [
+    `chrome: no picture and no bar on the page ${JOIN_WAIT_MS / 1000} s after joining`,
+    `MediaSource.isTypeSupported('${HEVC_TYPE}') ${hevc}`,
+    tiles.length === 0 ? 'no tiles' : `tiles: ${tiles.join('; ')}`
+  ].join('; ')
+  return playback.hevc === false ? `${BROWSER_HEVC_GAP}: ${reason}` : reason
+}
 
 /** The clocks in the frames FRAME_SCRIPT returned. */
 export function clocksFromFrames(raw: unknown): TileClock[] {
@@ -298,9 +381,35 @@ export class ChromeSurface implements SoakSurfaceDriver {
     await tapIfShown(this.device, { text: LABELS.watch }, 5000)
   }
 
+  /**
+   * Opens the game's multi-angle player and waits for it to play: the bar,
+   * which the player shows only once the grid has a timeline, or a tile's
+   * first decoded frame. A page that shows neither within JOIN_WAIT_MS is
+   * Blocked, with what it showed (notPlayingReason).
+   */
   async join(): Promise<void> {
     await this.device.openLink({ link: this.options.gameUrl })
     await this.openAngles()
+    let read = await this.read()
+    for (
+      let waited = 0;
+      !playing(read) && waited < JOIN_WAIT_MS;
+      waited += JOIN_POLL_MS
+    ) {
+      await this.sleep(JOIN_POLL_MS)
+      read = await this.read()
+    }
+    if (playing(read)) return
+    let playback: PlaybackRead
+    try {
+      const raw = await this.options.page.evaluate(PLAYBACK_SCRIPT)
+      playback = (
+        typeof raw === 'string' ? JSON.parse(raw) : raw
+      ) as PlaybackRead
+    } catch (error) {
+      playback = { hevc: null, tiles: [], unread: (error as Error).message }
+    }
+    throw new BlockedError(notPlayingReason(read, playback))
   }
 
   async cut(angle: string): Promise<void> {
