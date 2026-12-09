@@ -46,6 +46,7 @@ import { signedInMark } from './signIn'
 import {
   defineE2e,
   defineHarness,
+  disabledScenario,
   type E2eSpec,
   type HarnessSpec,
   type StackControl
@@ -198,6 +199,73 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.status).equals('harness-error')
+  })
+
+  it('never runs a disabled scenario: warns naming its issue and reports it blocked as disabled', async function () {
+    const calls: string[] = []
+    let ran = false
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => {
+      warned.push(line)
+    }
+    const given = handoff()
+    let result: RunResult
+    try {
+      result = await runScenario(
+        specWith(
+          async () => {
+            ran = true
+          },
+          {
+            disabled: {
+              go: {
+                issue:
+                  'https://github.com/TeamStationApp/teamstation/issues/626',
+                reason: 'Load earlier stays inert'
+              }
+            }
+          }
+        ),
+        'go',
+        given,
+        { maestro: fakeClient(calls) },
+        deps
+      )
+    } finally {
+      console.warn = warn
+    }
+    expect(ran).equals(false)
+    expect(calls).deep.equals([])
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'disabled: known app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626): Load earlier stays inert'
+    )
+    expect(warned).deep.equals([
+      'WARNING disabled: platform/harness/fake#go — app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626)'
+    ])
+    const written = JSON.parse(
+      readFileSync(join(given.runDir, 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.status).equals('blocked')
+    expect(written.reason).contains('known app bug #626')
+  })
+
+  it('names a disabled scenario by its URL when the issue is not a GitHub issue link, and leaves the others alone', function () {
+    const said: string[] = []
+    const spec = {
+      id: 'a/b/c',
+      disabled: { off: { issue: 'https://example.test/bug', reason: 'r' } }
+    }
+    expect(disabledScenario(spec, 'on', line => said.push(line))).equals(
+      undefined
+    )
+    expect(disabledScenario(spec, 'off', line => said.push(line))).equals(
+      'disabled: known app bug https://example.test/bug (https://example.test/bug): r'
+    )
+    expect(said).deep.equals([
+      'WARNING disabled: a/b/c#off — app bug https://example.test/bug (https://example.test/bug)'
+    ])
   })
 
   it('blocks on a missing role, app, service or secret, naming it', async function () {

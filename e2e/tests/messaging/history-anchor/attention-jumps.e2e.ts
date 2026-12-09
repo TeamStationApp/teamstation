@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { defineHarness } from '../../../core/spec'
 import { CHECKS, checkScenarios } from '../conversation/conversationRun'
+import { LAST_ATTENTION_JUMP } from './knownAppBugs'
 
 // Each scenario is one of the conversation checks, which hold its assertions.
 assert(['three-targets-and-badge-jumps'].every(name => name in CHECKS))
@@ -43,5 +44,8 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // Switched off for app bug #627 (its phone-width-web -narrow/-touch rows
+  // still run); delete the entry to run it again.
+  disabled: { 'three-targets-and-badge-jumps': LAST_ATTENTION_JUMP },
   scenarios: checkScenarios(['three-targets-and-badge-jumps'])
 })

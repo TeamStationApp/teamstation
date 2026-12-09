@@ -44,6 +44,7 @@ import { seatServerErrors } from './seatLog'
 import { type HandedSettings, hasSecret, readSecret } from './settings'
 import { appendShortfalls, takeShortfalls } from './shortfalls'
 import {
+  disabledScenario,
   type E2eContext,
   SEAT_ONLY_SERVICES,
   type StackHandle,
@@ -262,6 +263,11 @@ export async function runScenario(options: RunOptions): Promise<RunOutcome> {
       throw new BlockedError(`${spec.id} does not run on ${options.surface}`)
     }
     if (spec.manual) throw new BlockedError('manual: a person must act')
+    const off = disabledScenario(
+      spec,
+      entry.id.slice(entry.id.indexOf('#') + 1)
+    )
+    if (off != null) throw new BlockedError(off)
     for (const secret of spec.secrets) readSecret(options.settings, secret)
     const devices = options.devices ?? {}
     for (const need of needs.devices) {
