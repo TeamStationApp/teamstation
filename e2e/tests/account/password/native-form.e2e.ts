@@ -1,4 +1,6 @@
 import { expect } from 'chai'
+import { writeFileSync } from 'fs'
+import { join } from 'path'
 
 import { retryWhileBusy } from '../../../core/busyRetry'
 import { launchAppFresh, onCloudPhone } from '../../../core/cloudPhone'
@@ -9,11 +11,13 @@ import {
   type HarnessContext,
   type StackControl
 } from '../../../core/spec'
+import { framesText, recordScreen } from '../../../core/video'
 import {
   appLink,
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
 
 /**
  * The password form on Account in the TeamStation app on iOS and Android
@@ -35,9 +39,19 @@ import {
  */
 const cloudAndroid = new WeakSet<object>()
 
+/**
+ * Taps the field reading `label` once it is in the tree and clear of the
+ * floating tab bar: a tap on a field under the bar opened the Schedule tab
+ * instead, or landed under the system bar (the Android phones, triage 1–4).
+ */
+async function focusField(m: any, label: string): Promise<void> {
+  await m.scrollUntilVisible({ element: { text: label }, direction: 'DOWN' })
+  await tapAboveTabBar(m, label)
+}
+
 /** Clears a field by its label, types `value`, and puts the keyboard away. */
 async function fill(m: any, label: string, value: string): Promise<void> {
-  await m.tapOn({ text: label })
+  await focusField(m, label)
   await m.eraseText({ characters: 100 })
   await m.inputText({ text: value })
   if (cloudAndroid.has(m)) {
@@ -58,10 +72,12 @@ function controlOf(ctx: HarnessContext): StackControl {
 
 /**
  * The app signed in as the world's player, an account with no password yet
- * (as the benchmark's was), on Account with its password form open.
+ * (as the benchmark's was), on Account with its password form open; with
+ * `open: false`, on Account with "Set password" in view, not yet tapped.
  */
 async function openPasswordForm(
-  ctx: HarnessContext
+  ctx: HarnessContext,
+  { open = true }: { open?: boolean } = {}
 ): Promise<{ m: any; player: FixtureAccount }> {
   const control = controlOf(ctx)
   const world = await ctx.fixture('team-with-roster')
@@ -82,7 +98,7 @@ async function openPasswordForm(
     element: { text: 'Set password' },
     direction: 'DOWN'
   })
-  await m.tapOn({ text: 'Set password' })
+  if (open) await m.tapOn({ text: 'Set password' })
   return { m, player }
 }
 
@@ -115,7 +131,7 @@ async function signsInWith(
 
 /** Puts `value` in a field by pasting it, which needs the device's clipboard. */
 async function paste(m: any, label: string, value: string): Promise<void> {
-  await m.tapOn({ text: label })
+  await focusField(m, label)
   await m.eraseText({ characters: 100 })
   try {
     await m.setClipboard({ text: value })
@@ -260,29 +276,41 @@ export default defineHarness({
       await unicodeRow(ctx, 'Argon2 parity: e\u0301', 'pasted')
     },
     'preparing-while-typing': async ctx => {
-      // The form calibrates the device's costs as it opens: the line shows
-      // until that ends, a few seconds on a phone. A cloud phone's every read
-      // is a round trip to AWS, which can outlast the line, so there a miss
-      // is blocked with the round trip it measured.
-      const { m } = await openPasswordForm(ctx)
-      try {
-        await ctx.checkpoint('preparing', {
-          expect: [
-            {
-              text: 'Preparing password security… You can keep typing.',
-              timeout: 3000
-            }
-          ]
-        })
-      } catch (error) {
-        if (!onCloudPhone(m)) throw error
-        const started = Date.now()
-        await m.hierarchy()
-        const seconds = ((Date.now() - started) / 1000).toFixed(1)
-        throw new BlockedError(
-          `physical phone only: the calibration line outlives no cloud read (one read of this phone's screen took ${seconds} s)`
+      // The form calibrates the device's costs as it opens (local work, no
+      // request): the line shows until that ends, a few seconds on a phone,
+      // which can be less than one read of the screen. So the screen is
+      // recorded from the tap on "Set password" through the first keys in
+      // "New password", and the line is read from the recording's frames.
+      const { m } = await openPasswordForm(ctx, { open: false })
+      const recording = await recordScreen(
+        m,
+        ctx.runDir,
+        'preparing',
+        async () => {
+          await m.tapOn({ text: 'Set password' })
+          await focusField(m, 'New password')
+          await m.inputText({ text: 'Exam' })
+        }
+      )
+      const frames = framesText(
+        recording.file,
+        join(ctx.runDir, 'scratch'),
+        0,
+        10
+      )
+      const seen = frames.find(frame =>
+        frame.lines.some(line => line.includes('Preparing password security'))
+      )
+      if (seen == null)
+        throw new Error(
+          `No frame of the first 10 s of preparing.mp4 (${frames.length} read, 4 a second) shows "Preparing password security"`
         )
-      }
+      const said = `"Preparing password security" read at ${seen.atSec.toFixed(2)} s of preparing.mp4`
+      writeFileSync(ctx.artifact('preparing.txt'), `${said}\n`)
+      console.log(said)
+      await ctx.checkpoint('preparing', {
+        expect: [{ text: 'New password' }, { text: 'Confirm new password' }]
+      })
     },
     'failed-preparation': async () => {
       throw new BlockedError(
