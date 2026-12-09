@@ -64,6 +64,7 @@ import type {
   WatchedDevice,
   WebSession
 } from './spec'
+import { disabledReason, disabledScenario } from './spec'
 import { goldensOf } from './visual'
 
 /**
@@ -210,6 +211,8 @@ export interface NormalizedNeeds {
   scenarios: string[]
   /** Scenario → the features it adds to every device role (`E2eSpec.scenarioNeeds`). */
   scenarioNeeds: Record<string, string[]>
+  /** Scenario → why it is switched off (`E2eSpec.disabled`): a runner procures nothing for it. */
+  disabled: Record<string, string>
   manual: boolean
   exclusive: boolean
   minutes: number
@@ -285,6 +288,12 @@ export function normalizedNeeds(
       Object.entries(spec.scenarioNeeds ?? {}).map(([name, features]) => [
         name,
         [...features]
+      ])
+    ),
+    disabled: Object.fromEntries(
+      Object.entries(spec.disabled ?? {}).map(([name, off]) => [
+        name,
+        disabledReason(off)
       ])
     ),
     manual: spec.manual,
@@ -763,6 +772,8 @@ async function runScenarioInRun(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
+    const off = disabledScenario(spec, scenario)
+    if (off != null) throw new BlockedError(off)
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)

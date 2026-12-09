@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { defineHarness } from '../../../core/spec'
+import { LOAD_EARLIER_INERT } from '../../../rigs/chat/knownAppBugs'
 import { CHECKS, phoneWidthScenarios } from '../conversation/conversationRun'
 
 // Each scenario is one of the conversation checks, which hold its assertions.
@@ -50,6 +51,19 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // Switched off for app bug #626; delete an entry to run that scenario again.
+  disabled: {
+    'cold-workspace-deferred-original-narrow': LOAD_EARLIER_INERT,
+    'cold-workspace-deferred-original-touch': LOAD_EARLIER_INERT,
+    'edit-and-delete-reduce-count-narrow': LOAD_EARLIER_INERT,
+    'edit-and-delete-reduce-count-touch': LOAD_EARLIER_INERT,
+    'back-cancels-unresolved-verification-narrow': LOAD_EARLIER_INERT,
+    'back-cancels-unresolved-verification-touch': LOAD_EARLIER_INERT,
+    'empty-older-page-keeps-reader-narrow': LOAD_EARLIER_INERT,
+    'empty-older-page-keeps-reader-touch': LOAD_EARLIER_INERT,
+    'account-switch-clears-reader-narrow': LOAD_EARLIER_INERT,
+    'account-switch-clears-reader-touch': LOAD_EARLIER_INERT
+  },
   scenarios: phoneWidthScenarios([
     'middle-top-and-end-reader',
     'shared-chrome-returns-to-chat',

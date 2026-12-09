@@ -219,6 +219,44 @@ describe('run, with a golden checkpoint', function () {
     expect(result.reason).includes('needs a stack')
   })
 
+  it('never runs a disabled scenario, warning and blocking it as a known app bug', async function () {
+    const root = goldenRoot([])
+    const file = join(root, 'e2e', 'tests', 'area', 'feature', 'thing.e2e.ts')
+    writeFileSync(
+      file,
+      readFileSync(file, 'utf8').replace(
+        '  manual: false,',
+        "  manual: false,\n  disabled: { main: { issue: 'https://github.com/TeamStationApp/teamstation/issues/9', reason: 'inert' } },"
+      )
+    )
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => {
+      warned.push(line)
+    }
+    try {
+      const { result } = await runScenario({
+        id: 'area/feature/thing#main',
+        surface: 'web-chromium',
+        settings: {},
+        root,
+        runDir: join(root, 'run')
+      })
+      expect(result.status).equals('blocked')
+      expect(result.reason).equals(
+        'disabled: known app bug #9 (https://github.com/TeamStationApp/teamstation/issues/9): inert'
+      )
+    } finally {
+      console.warn = warn
+    }
+    expect(warned).deep.equals([
+      'WARNING disabled: area/feature/thing#main — app bug #9 (https://github.com/TeamStationApp/teamstation/issues/9)'
+    ])
+    expect(
+      existsSync(join(root, 'e2e', 'tests', 'area', 'feature', 'tries'))
+    ).equals(false)
+  })
+
   it('sets a proxy fault on the stack it runs on, and clears it after', async function () {
     const root = goldenRoot([1], '{ golden: {} }', 'isolated')
     const set: Array<string | null> = []

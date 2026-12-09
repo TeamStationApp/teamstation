@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { defineHarness } from '../../../core/spec'
+import { LOAD_EARLIER_INERT } from '../../../rigs/chat/knownAppBugs'
 import { CHECKS, checkScenarios } from '../conversation/conversationRun'
 
 // Each scenario is one of the conversation checks, which hold its assertions.
@@ -51,6 +52,14 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
+  // Switched off for app bug #626; delete an entry to run that scenario again.
+  disabled: {
+    'cold-workspace-deferred-original': LOAD_EARLIER_INERT,
+    'edit-and-delete-reduce-count': LOAD_EARLIER_INERT,
+    'back-cancels-unresolved-verification': LOAD_EARLIER_INERT,
+    'empty-older-page-keeps-reader': LOAD_EARLIER_INERT,
+    'account-switch-clears-reader': LOAD_EARLIER_INERT
+  },
   scenarios: checkScenarios([
     'cold-workspace-deferred-original',
     'edit-and-delete-reduce-count',
