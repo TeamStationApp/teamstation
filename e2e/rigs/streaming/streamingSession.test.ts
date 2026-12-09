@@ -368,22 +368,25 @@ describe('the device kit', function () {
 
   it('attaches a device again when its driver dies, and says so', async function () {
     const { dir } = context()
-    let attaches = 0
+    const opened: string[] = []
     let fails = 1
+    const session = (how: string) => async (role: string) => {
+      opened.push(`${how} ${role}`)
+      return awaitable(
+        fakeDevice({
+          state: () => {
+            if (fails-- > 0) throw new Error('read: connection reset by peer')
+            return { foregroundApp: DEVELOP_APP }
+          }
+        }).device
+      )
+    }
     const ctx = {
       artifact: (name: string) => join(dir, name),
       device: (role: string) => `id-${role}`,
-      attach: async () => {
-        attaches++
-        return awaitable(
-          fakeDevice({
-            state: () => {
-              if (fails-- > 0) throw new Error('read: connection reset by peer')
-              return { foregroundApp: DEVELOP_APP }
-            }
-          }).device
-        )
-      }
+      attach: session('attach'),
+      // The harness's `attach` answers the session it holds: a new one comes from `reattach`.
+      reattach: session('reattach')
     } as unknown as E2eContext
     const lines: string[] = []
     const kit = deviceKit(ctx, {
@@ -395,7 +398,7 @@ describe('the device kit', function () {
     })
     const device = await kit.attachIos('iphone')
     expect(await device.state()).deep.equals({ foregroundApp: DEVELOP_APP })
-    expect(attaches).equals(2)
+    expect(opened).deep.equals(['attach iphone', 'reattach iphone'])
     expect(lines).deep.equals(['iphone: driver lost in state; attached again'])
     const recovery = JSON.parse(
       readFileSync(join(dir, 'recoveries.jsonl'), 'utf8')
