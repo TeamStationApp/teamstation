@@ -1,3 +1,4 @@
+import { masonCannot } from '../../../core/masonCannot'
 import { BlockedError } from '../../../core/result'
 import type { SoakSampler } from '../soakRun'
 import type { MemorySample } from './sample'
@@ -30,17 +31,12 @@ interface SamplerAnswer {
   samples?: Array<{ atMs?: unknown; value?: unknown }>
 }
 
-function unsupported(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code
-  return code === 'UNSUPPORTED' || /\bUNSUPPORTED\b/.test(String(error))
-}
-
 /** Runs one sampler command, turning "cannot sample" into a block. */
 async function command<T>(role: string, send: () => Promise<T>): Promise<T> {
   try {
     return await send()
   } catch (error) {
-    if (unsupported(error)) {
+    if (masonCannot(error, { commands: ['startSampler', 'stopSampler'] })) {
       throw new BlockedError(
         `${MEMORY_GAP}: Mason cannot sample ${role}'s memory (${String(error)})`
       )

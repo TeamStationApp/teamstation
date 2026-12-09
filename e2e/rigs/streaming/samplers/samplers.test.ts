@@ -138,6 +138,30 @@ describe('the Mason memory sampler', function () {
     expect(error).not.instanceOf(BlockedError)
     expect((error as Error).message).equals('session lost')
   })
+
+  it('is Blocked on the same wordings as the gesture path: an unknown command, a client without the sampler', async function () {
+    const unknown = device(
+      () => ({}),
+      () => {
+        throw new Error('unknown command: startSampler')
+      }
+    )
+    const asked = await masonMemorySampler('tv', unknown.m, 'app.example.tv')
+      .start!().catch((error: unknown) => error)
+    expect(asked).instanceOf(BlockedError)
+    expect((asked as Error).message).match(/^mason-gap:memory-profiling: /)
+    // A Mason client that has no sampler method at all.
+    const bare = {
+      stopSampler: async () => ({})
+    } as unknown as Parameters<typeof masonMemorySampler>[1]
+    const missing = await masonMemorySampler(
+      'ipad',
+      bare,
+      'app.example.develop'
+    ).start!().catch((error: unknown) => error)
+    expect(missing).instanceOf(BlockedError)
+    expect((missing as Error).message).contains('is not a function')
+  })
 })
 
 describe('the Chrome sampler', function () {
