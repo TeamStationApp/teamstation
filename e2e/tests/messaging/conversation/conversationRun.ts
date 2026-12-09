@@ -208,9 +208,13 @@ export const CHECKS: Record<string, Check> = {
   'legacy-identity-and-history': {
     method: 'I1',
     check: 'I1 preserved installed legacy identity and encrypted history',
+    // The stack can serve the pinned baseline web build
+    // (`ctx.stack.builds`), but I1 also reads a legacy (gumbo-id) viewer,
+    // whom the conversation world does not make, and the descriptor of what
+    // that build wrote.
     blocked:
       IDENTITY_BASELINE +
-      'an app or browser profile holding a chat identity and encrypted history written by an earlier build'
+      'a legacy (gumbo-id) viewer in the conversation world, and the descriptor of the chat identity and encrypted history (a text and a reply with numeric mentions, and a photo) its browser profile wrote on the pinned baseline build'
   },
   'full-width-account-key-rotation': {
     method: 'I2',
@@ -273,6 +277,12 @@ export function checkScenario(
     const native = surface === 'ios' || surface === 'android'
     if (check.method === 'variants' && native)
       throw new BlockedError(NO_SETTINGS_RECIPE)
+    // I3 opens the chat crypto bench, which a web bundle holds only when
+    // built with TS_CHAT_BENCH=1: the stack's own commit so built, and served.
+    if (check.method === 'I3' && !native) {
+      await ctx.stack.builds.build('bench', { webEnv: { TS_CHAT_BENCH: '1' } })
+      await ctx.stack.builds.serve({ web: 'bench' })
+    }
     const phone = native ? ctx.attached('phone') : undefined
     const appId = native
       ? ctx.app(surface === 'ios' ? 'teamstation-ios' : 'teamstation-android')

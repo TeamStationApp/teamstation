@@ -1,0 +1,10 @@
+{
+  "chat-history-before-recovery": {
+    "sha": "e1886c106eb9d147c534c3d146b802fade0637e4",
+    "reason": "the develop commit just before chat history recovery merged (its first commit, c9a12033d, came in with fa0c78d13): a web build and API with no history recovery"
+  },
+  "native-upgrade-baseline": {
+    "sha": "036a132501ff821fc5fcfe4cf53ec92a48b965bf",
+    "reason": "the oldest develop app a stack can point: the first develop commit holding 195fa8361 (a Mason build names its host; the app takes teamstation-develop://server?origin=)"
+  }
+}
