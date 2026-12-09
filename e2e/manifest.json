@@ -75357,42 +75357,51 @@
             {
               "role": "iphone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "tv",
               "needs": [
-                "apple-tv"
+                "apple-tv",
+                "tv-picture",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "safari",
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
-        "teamstation-tv"
+        "teamstation-tvos"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75424,58 +75433,71 @@
             {
               "role": "publisherA",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "camera",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "publisherB",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "camera",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "iphone",
               "needs": [
                 "ios-phone",
-                "safari"
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
-                "ipad"
+                "ipad",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "tv",
               "needs": [
                 "apple-tv",
-                "ndi-output"
+                "tv-picture",
+                "memory-profiling"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher",
+        "rtmp-bench"
       ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
-        "teamstation-tv"
+        "teamstation-tvos"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75506,33 +75528,37 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
                 "ipad"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75562,33 +75588,37 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
                 "ipad"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75618,33 +75648,37 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
                 "ipad"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75675,33 +75709,37 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
                 "ipad"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75734,20 +75772,21 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
-      ],
+      "apps": [],
       "secrets": [],
       "costUsd": 0,
       "minutes": 35,
@@ -75770,18 +75809,19 @@
       "exclusive": true,
       "surfaces": {
         "web-chromium": {
-          "devices": []
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
-      ],
+      "apps": [],
       "secrets": [],
       "costUsd": 0,
       "minutes": 6,
@@ -75812,33 +75852,37 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
                 "ipad"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75870,20 +75914,21 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
-      "apps": [
-        "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
-      ],
+      "apps": [],
       "secrets": [],
       "costUsd": 0,
       "minutes": 32,
@@ -75910,35 +75955,42 @@
             {
               "role": "iphone",
               "needs": [
-                "ios-phone"
+                "ios-phone",
+                "network-shaping"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
-                "android-phone"
+                "android-phone",
+                "network-shaping"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "ipad",
               "needs": [
-                "ipad"
+                "ipad",
+                "network-shaping"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -75963,7 +76015,9 @@
         "ios/patches/react-native-video-grid-transport.patch"
       ],
       "stack": "isolated",
-      "fixtures": [],
+      "fixtures": [
+        "player-layouts"
+      ],
       "exclusive": true,
       "surfaces": {
         "ios-app": {
@@ -75973,7 +76027,7 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
           ]
         },
@@ -75984,21 +76038,19 @@
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
           ]
         }
       },
-      "services": [
-        "api"
-      ],
+      "services": [],
       "apps": [
-        "teamstation-ios",
-        "teamstation-android"
+        "teamstation-hold-ios",
+        "teamstation-hold-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 25,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -76028,40 +76080,46 @@
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "android",
               "needs": [
                 "android-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "tv",
               "needs": [
-                "apple-tv"
+                "apple-tv",
+                "tv-picture"
               ],
-              "hardware": "required"
+              "simulator": "never"
             },
             {
               "role": "safari",
               "needs": [
                 "ios-phone"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
         "teamstation-ios",
         "teamstation-android",
-        "teamstation-tv"
+        "teamstation-tvos"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -76090,21 +76148,25 @@
             {
               "role": "tv",
               "needs": [
-                "apple-tv"
+                "apple-tv",
+                "tv-picture"
               ],
-              "hardware": "required"
+              "simulator": "never"
             }
-          ]
+          ],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "video"
+            ]
+          }
         }
       },
       "services": [
-        "web",
-        "api"
+        "stream-publisher"
       ],
       "apps": [
-        "teamstation-ios",
-        "teamstation-android",
-        "teamstation-tv"
+        "teamstation-tvos"
       ],
       "secrets": [],
       "costUsd": 0,
