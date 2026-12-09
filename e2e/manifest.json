@@ -16290,7 +16290,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "conversation"
+        "conversation",
+        "identity-full-width"
       ],
       "exclusive": true,
       "surfaces": {
@@ -16354,7 +16355,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "conversation"
+        "conversation",
+        "identity-full-width"
       ],
       "exclusive": true,
       "surfaces": {
@@ -16418,7 +16420,8 @@
       ],
       "stack": "isolated",
       "fixtures": [
-        "conversation"
+        "conversation",
+        "identity-full-width"
       ],
       "exclusive": true,
       "surfaces": {
