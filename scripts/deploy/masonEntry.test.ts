@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import {
   appIdOf,
   applyDevelopIdentity,
+  applyHoldInputStrip,
   buildIconFixtureIos,
   buildIos,
   buildTv,
@@ -37,6 +38,8 @@ import {
   extraSeatDomains,
   GOOGLE_SERVICES,
   GOOGLE_SERVICES_SECRET,
+  HOLD_INPUT_STRIP_PARAM,
+  HOLD_VARIANT,
   ICON_FIXTURE_ABI,
   ICON_FIXTURE_APP,
   ICON_FIXTURE_DIR,
@@ -472,13 +475,19 @@ describe('TeamStation pipeline Masonfile', () => {
     assert.deepEqual(workflows.build?.options, {
       params: {
         seat: SEAT_PARAM,
-        chatBench: CHAT_BENCH_PARAM
+        chatBench: CHAT_BENCH_PARAM,
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM
       }
     })
     assert.deepEqual(CHAT_BENCH_PARAM, {
       type: 'choice',
       choices: ['false', 'true'],
       default: 'false'
+    })
+    // The hold build is asked for, never made by default.
+    assert.deepEqual(HOLD_INPUT_STRIP_PARAM, {
+      type: 'boolean',
+      default: false
     })
     // A seat, production, or a host name: the master checks only the shape,
     // any valid DNS name of two or more lower-case labels. The build stages
@@ -651,8 +660,14 @@ describe('TeamStation pipeline Masonfile', () => {
           return ['android/app/build/outputs/apk/release/app-release.apk']
         }
       },
-      async publish(options: { platform: string; path: string }) {
-        commands.push(`publish:${options.platform}:${options.path}`)
+      async publish(options: {
+        platform: string
+        path: string
+        variant?: string
+      }) {
+        commands.push(
+          `publish:${options.platform}:${options.path}${options.variant == null ? '' : `:${options.variant}`}`
+        )
       },
       apple: {
         async archive(options: {
@@ -714,10 +729,11 @@ describe('TeamStation pipeline Masonfile', () => {
       /TS_NSE_ENTITLEMENTS=TeamStationNotifications\.entitlements/
     )
     assert.match(log, /cargo:.*\.mason\/tools\/rust\/1\.98\.0\/cargo/)
-    assert.match(log, /publish:ios:build\/TeamStation\.ipa/)
+    // A run without holdInputStrip publishes the default variant.
+    assert.match(log, /^publish:ios:build\/TeamStation\.ipa$/m)
     assert.match(
       log,
-      /publish:android:android\/app\/build\/outputs\/apk\/release\/app-release\.apk/
+      /^publish:android:android\/app\/build\/outputs\/apk\/release\/app-release\.apk$/m
     )
     assert.equal(log.includes('CODE_SIGNING_ALLOWED'), false)
     assert.match(log, /cargo install cargo-ndk/)
@@ -819,12 +835,13 @@ describe('TeamStation pipeline Masonfile', () => {
       run: {
         branch: 'paul/example',
         commit: '89abcdef0123456789abcdef0123456789abcdef',
-        params: { seat: '3' }
+        params: { seat: '3', holdInputStrip: true }
       },
       async sh(
         command: string,
         options?: { env?: { TS_API_BASE_URL?: string } }
       ) {
+        if (command.includes('holdRelease/install.mjs')) apis.push('hold-strip')
         if (options?.env?.TS_API_BASE_URL != null)
           apis.push(`gradle:${options.env.TS_API_BASE_URL}`)
         if (command.includes('com.google.android.geo.API_KEY'))
@@ -841,8 +858,8 @@ describe('TeamStation pipeline Masonfile', () => {
       artifacts: {
         async save() {}
       },
-      async publish(options: { app: string }) {
-        published.push(options.app)
+      async publish(options: { app: string; variant?: string }) {
+        published.push(`${options.app}:${options.variant ?? ''}`)
       },
       apple: {
         async archive(options: { env?: { TS_API_BASE_URL?: string } }) {
@@ -870,14 +887,22 @@ describe('TeamStation pipeline Masonfile', () => {
       await buildIos(stage)
       await compileAndroid(stage)
       assert.deepEqual(secretFiles, [GOOGLE_SERVICES_SECRET])
+      // The hold build's strip goes in before each native build.
       assert.deepEqual(apis, [
+        'hold-strip',
         'xcode:https://develop3.teamstation.app/api/v1',
         'stash:ios-adhoc',
+        'hold-strip',
         'gradle:https://develop3.teamstation.app/api/v1',
         'maps-key-check',
         'stash:android-release'
       ])
-      assert.deepEqual(published, [DEVELOP_APP, DEVELOP_APP, DEVELOP_APP])
+      // A hold run publishes no default-variant build: only HOLD_VARIANT.
+      assert.deepEqual(published, [
+        DEVELOP_APP,
+        `${DEVELOP_APP}:${HOLD_VARIANT}`,
+        DEVELOP_APP
+      ])
       assert.match(
         readFileSync(path.join(workspace, 'android/app/build.gradle'), 'utf8'),
         /applicationId "app\.teamstation\.develop"/
@@ -1184,11 +1209,12 @@ describe('TeamStation pipeline Masonfile', () => {
   it('signs a Play bundle only for the stable app, after the APK is out', async () => {
     const androidRun = (
       branch: string,
-      bundles: string[]
+      bundles: string[],
+      holdInputStrip = false
     ): { ctx: Parameters<typeof signAndroid>[0]; commands: string[] } => {
       const commands: string[] = []
       const ctx = {
-        run: { branch, params: { seat: 'production' } },
+        run: { branch, params: { seat: 'production', holdInputStrip } },
         async sh(command: string) {
           commands.push(command)
           return { code: 0, stdout: '', stderr: '' }
@@ -1207,8 +1233,10 @@ describe('TeamStation pipeline Masonfile', () => {
             return ['android/app/build/outputs/apk/release/app-release.apk']
           }
         },
-        async publish(options: { app: string }) {
-          commands.push(`publish:${options.app}`)
+        async publish(options: { app: string; variant?: string }) {
+          commands.push(
+            `publish:${options.app}${options.variant == null ? '' : `:${options.variant}`}`
+          )
         }
       }
       return { ctx, commands }
@@ -1219,6 +1247,14 @@ describe('TeamStation pipeline Masonfile', () => {
     assert.deepEqual(develop.commands.slice(1), [
       'save:android-apk',
       `publish:${DEVELOP_APP}`
+    ])
+
+    // A hold run's APK is the HOLD_VARIANT build, never the default variant.
+    const hold = androidRun('develop', [], true)
+    await signAndroid(hold.ctx)
+    assert.deepEqual(hold.commands.slice(1), [
+      'save:android-apk',
+      `publish:${DEVELOP_APP}:${HOLD_VARIANT}`
     ])
 
     const missing = androidRun('master', [])
@@ -1605,6 +1641,33 @@ describe('TeamStation pipeline Masonfile', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('draws the hold input strip only into a develop build that asks for it', async () => {
+    const commands: string[] = []
+    const ctx = (
+      params?: Record<string, string | boolean>
+    ): Parameters<typeof applyHoldInputStrip>[0] => ({
+      run: params == null ? {} : { params },
+      async sh(command: string) {
+        commands.push(command)
+        return { code: 0, stdout: '', stderr: '' }
+      }
+    })
+    await applyHoldInputStrip(ctx(), DEVELOP_APP)
+    await applyHoldInputStrip(ctx({ holdInputStrip: false }), DEVELOP_APP)
+    await applyHoldInputStrip(ctx({ holdInputStrip: false }), STABLE_APP)
+    assert.deepEqual(commands, [])
+    await applyHoldInputStrip(
+      ctx({ seat: '3', holdInputStrip: true }),
+      DEVELOP_APP
+    )
+    assert.deepEqual(commands, ['node scripts/e2e/holdRelease/install.mjs .'])
+    await assert.rejects(
+      applyHoldInputStrip(ctx({ holdInputStrip: true }), STABLE_APP),
+      /holdInputStrip makes a test build of app\.teamstation\.develop, never app\.teamstation\.app/
+    )
+    assert.equal(commands.length, 1)
   })
 
   it('installs dependencies through a pinned Aikido Safe Chain, never plain npm', async () => {

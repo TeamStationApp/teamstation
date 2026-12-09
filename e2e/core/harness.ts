@@ -1019,6 +1019,8 @@ async function runScenarioInRun(
     const worlds: FixtureManifest[] = []
     const targets: CheckpointTarget[] = []
     const byRole = new Map<string, CheckpointTarget>()
+    // How each role's device was attached, for `ctx.reattach` to attach it again.
+    const attachedWith = new Map<string, Record<string, unknown>>()
     const watch = (device: any, info: WatchedDevice): CheckpointTarget => {
       const target = { device, consoleSeen: 0, ...info }
       targets.push(target)
@@ -1038,11 +1040,13 @@ async function runScenarioInRun(
         buildPlatformOf(given.deviceClass)
       )
       const appId = kind == null ? undefined : handoff.apps[kind]
-      const device = await live.maestro.attach({
+      const attachOptions = {
         device: given.id,
         ...(platform == null ? {} : { platform }),
         ...(appId == null ? {} : { appId })
-      })
+      }
+      attachedWith.set(role.role, attachOptions)
+      const device = await live.maestro.attach(attachOptions)
       detaches.unshift(async () => {
         await device.detach()
       })
@@ -1359,6 +1363,30 @@ async function runScenarioInRun(
         targets.splice(targets.indexOf(target), 1)
         targets.push(target)
         return target.device
+      },
+      reattach: async (role, options) => {
+        const target = byRole.get(role)
+        const first = attachedWith.get(role)
+        if (target == null || first == null) {
+          throw new HarnessError(
+            `role "${role}" has no device: the spec does not list it on ${surface}`
+          )
+        }
+        if (typeof options.appId === 'string') target.appId = options.appId
+        // A new session on the same device; the old one is the caller's to
+        // have detached, and is detached again (harmlessly) at the end.
+        const device = await live.maestro.attach({
+          ...first,
+          ...(target.appId == null ? {} : { appId: target.appId })
+        })
+        detaches.unshift(async () => {
+          await device.detach()
+        })
+        if (onCloud(handoff.devices[role])) markCloudPhone(device)
+        target.device = device
+        targets.splice(targets.indexOf(target), 1)
+        targets.push(target)
+        return device
       },
       mobileBrowser: async (role, url) =>
         await openMobileBrowser(
