@@ -40,9 +40,6 @@ export interface Check {
   apiOnly?: true
 }
 
-const IDENTITY_BASELINE =
-  'needs the identity compatibility baseline the private chat2 fixture carried: '
-
 /** Every check of the chat2 suite, by the scenario name it runs as. */
 export const CHECKS: Record<string, Check> = {
   'list-identity-and-reachability': {
@@ -206,21 +203,18 @@ export const CHECKS: Record<string, Check> = {
   'legacy-identity-and-history': {
     method: 'I1',
     check: 'I1 preserved installed legacy identity and encrypted history',
-    // The stack can serve the pinned baseline web build
-    // (`ctx.stack.builds`), but I1 also reads a legacy (gumbo-id) viewer,
-    // whom the conversation world does not make, and the descriptor of what
-    // that build wrote.
+    // Parked on 2026-12-09. The stack can serve the pinned baseline web build
+    // (`ctx.stack.builds`), and the identity-full-width world makes a legacy
+    // (gumbo-id) account, but I1 reads two inputs nothing makes yet.
     blocked:
-      IDENTITY_BASELINE +
-      'a legacy (gumbo-id) viewer in the conversation world, and the descriptor of the chat identity and encrypted history (a text and a reply with numeric mentions, and a photo) its browser profile wrote on the pinned baseline build'
+      'parked: I1 needs a browser profile written by the baseline build for a legacy (gumbo-id) viewer, and a description of what that build wrote there (its chat identity and encrypted history: a text, a reply with numeric mentions, and a photo); neither exists yet'
   },
   'full-width-account-key-rotation': {
     method: 'I2',
+    // The identity-full-width world's fresh viewer and legacy peer, laid
+    // over the conversation fixture by `conversationRun`.
     check:
-      'I2 full-width account with mixed replies, mentions, files and linked-device rotation',
-    blocked:
-      IDENTITY_BASELINE +
-      'its full-width actors with mixed legacy replies, mentions and files, and the I2 target mode'
+      'I2 full-width account with mixed replies, mentions, files and linked-device rotation'
   },
   'isolated-platform-persistence': {
     method: 'I3',
@@ -294,7 +288,8 @@ export function checkScenario(
       ctx,
       surface,
       appId,
-      phone == null ? false : await isPhysical(phone)
+      phone == null ? false : await isPhysical(phone),
+      check.method
     )
     // Every resource opened is closed, each even when an earlier step threw:
     // the engines though the UI never opened, the session though the
