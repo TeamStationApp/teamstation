@@ -964,3 +964,215 @@ export function joinAudio(
     rmdirSync(dir)
   }
 }
+
+/**
+ * A picture or sound check that failed, reading the player: what turns a run
+ * red at the `video` layer (`detectRow.ts`). A plain timeout is never one.
+ */
+export class VideoCheckError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'VideoCheckError'
+  }
+}
+
+/** Whether `error` is a `VideoCheckError`, from this module or another copy of it. */
+export function isVideoCheckError(error: unknown): boolean {
+  return (
+    error instanceof VideoCheckError ||
+    (error instanceof Error && error.name === 'VideoCheckError')
+  )
+}
+
+/** A `<video>` element's progress, as `MEDIA_COUNTERS_SCRIPT` reads it. */
+export interface MediaCounters {
+  /** `getVideoPlaybackQuality().totalVideoFrames`. */
+  frames: number
+  /** `webkitAudioDecodedByteCount`. */
+  audioBytes: number
+  currentTime: number
+  paused: boolean
+  muted: boolean
+}
+
+/** A page script answering the page's `<video>`'s `MediaCounters`, or null with none. */
+export const MEDIA_COUNTERS_SCRIPT = `(() => {
+  const video = document.querySelector('video')
+  if (video == null) return null
+  const quality = video.getVideoPlaybackQuality?.()
+  return {
+    frames: quality?.totalVideoFrames ?? 0,
+    audioBytes: video.webkitAudioDecodedByteCount ?? 0,
+    currentTime: video.currentTime,
+    paused: video.paused,
+    muted: video.muted
+  }
+})()`
+
+/**
+ * What is wrong between two readings of a playing element: `frozen` when no
+ * frame was decoded, `no audio decoded` when sound was expected and the
+ * decoded audio did not grow. A paused element has no problem.
+ */
+export function mediaProblems(
+  before: MediaCounters,
+  after: MediaCounters,
+  options: { expectAudio?: boolean } = {}
+): string[] {
+  if (after.paused) return []
+  const problems: string[] = []
+  if (after.frames <= before.frames) problems.push('frozen')
+  if (options.expectAudio === true && after.audioBytes <= before.audioBytes)
+    problems.push('no audio decoded')
+  return problems
+}
+
+/** Throws a `VideoCheckError` naming `what` and the problems, when there are any. */
+export function videoCheck(problems: string[], what: string): void {
+  if (problems.length > 0)
+    throw new VideoCheckError(`${what}: ${problems.join(', ')}`)
+}
+
+/** A `<video>` element's start, as `PICTURE_STATE_SCRIPT` reads it. */
+export interface PictureState {
+  readyState: number
+  videoWidth: number
+  networkState: number
+  /** Seconds buffered, over every range. */
+  buffered: number
+}
+
+/** A page script answering the page's `<video>`'s `PictureState`, or null with none. */
+export const PICTURE_STATE_SCRIPT = `(() => {
+  const video = document.querySelector('video')
+  if (video == null) return null
+  let buffered = 0
+  for (let i = 0; i < video.buffered.length; i++)
+    buffered += video.buffered.end(i) - video.buffered.start(i)
+  return {
+    readyState: video.readyState,
+    videoWidth: video.videoWidth,
+    networkState: video.networkState,
+    buffered
+  }
+})()`
+
+/** The clock the waits poll on; tests pass their own. */
+export interface WaitClock {
+  now: () => number
+  sleep: (ms: number) => Promise<void>
+}
+
+const REAL_CLOCK: WaitClock = {
+  now: () => Date.now(),
+  sleep: async ms => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  }
+}
+
+/** How often the waits read the page. */
+export const MEDIA_POLL_MS = 500
+
+/** `HTMLMediaElement.NETWORK_EMPTY`: the element has no source. */
+const NETWORK_EMPTY = 0
+
+/**
+ * Waits for the picture to start (`readyState >= 2` with a width). On timeout
+ * an element that had a source throws `VideoCheckError` (`picture never
+ * started`, with its last readings); no element, or one that never had a
+ * source, throws an ordinary `Error`: a page that never reached its player is
+ * not a picture failure.
+ */
+export async function untilPicture(
+  what: string,
+  read: () => Promise<PictureState | null>,
+  ms: number,
+  clock: WaitClock = REAL_CLOCK
+): Promise<PictureState> {
+  const start = clock.now()
+  let last: PictureState | null = null
+  let hadSource = false
+  for (;;) {
+    last = await read()
+    if (last != null && last.networkState !== NETWORK_EMPTY) hadSource = true
+    if (last != null && last.readyState >= 2 && last.videoWidth > 0) return last
+    if (clock.now() - start >= ms) break
+    await clock.sleep(MEDIA_POLL_MS)
+  }
+  if (hadSource)
+    throw new VideoCheckError(
+      `${what}: picture never started in ${ms}ms (last readings ${JSON.stringify(last)})`
+    )
+  throw new Error(
+    `${what}: no picture in ${ms}ms: ${last == null ? 'no video element' : 'the element never had a source'}`
+  )
+}
+
+export interface PlayedOptions {
+  /** How far `currentTime` must advance. */
+  seconds: number
+  /** How long the check must span, at least. */
+  spanMs: number
+  /** The playlist's target duration: frames stopping this long is `frozen`. */
+  targetMs: number
+  expectAudio?: boolean
+  /** The timeout, 30 s by default, at least `spanMs + 2 × targetMs`. */
+  ms?: number
+}
+
+/**
+ * Waits for a started picture to play `seconds` over at least `spanMs`, then
+ * checks the whole wait (`videoCheck(mediaProblems(first, last))`). Frames
+ * that stop for `targetMs` while not paused throw `VideoCheckError`
+ * (`frozen`) at once. On timeout the last full window is checked first, so a
+ * stalled picture is a `VideoCheckError`; only when it finds no problem (a
+ * paused element, or a clock that stands while frames decode) is it an
+ * ordinary `Error`.
+ */
+export async function untilPlayed(
+  what: string,
+  read: () => Promise<MediaCounters>,
+  options: PlayedOptions,
+  clock: WaitClock = REAL_CLOCK
+): Promise<MediaCounters> {
+  const { seconds, spanMs, targetMs, expectAudio = false } = options
+  const ms = options.ms ?? 30_000
+  if (ms < spanMs + 2 * targetMs)
+    throw new Error(
+      `${what}: a ${ms}ms timeout is under spanMs + 2 × targetMs (${spanMs + 2 * targetMs}ms)`
+    )
+  const start = clock.now()
+  const first = await read()
+  const readings: Array<{ at: number; counters: MediaCounters }> = [
+    { at: start, counters: first }
+  ]
+  /** The latest reading at least `targetMs` before `at`. */
+  const windowStart = (at: number): MediaCounters | undefined =>
+    readings.findLast(row => row.at <= at - targetMs)?.counters
+  let last = first
+  while (clock.now() - start < ms) {
+    await clock.sleep(MEDIA_POLL_MS)
+    last = await read()
+    const at = clock.now()
+    readings.push({ at, counters: last })
+    const from = windowStart(at)
+    if (from != null && !last.paused && last.frames <= from.frames)
+      throw new VideoCheckError(
+        `${what}: frozen for ${targetMs}ms (from ${JSON.stringify(from)} to ${JSON.stringify(last)})`
+      )
+    if (
+      last.currentTime - first.currentTime >= seconds &&
+      at - start >= spanMs
+    ) {
+      videoCheck(mediaProblems(first, last, { expectAudio }), what)
+      return last
+    }
+  }
+  videoCheck(
+    mediaProblems(windowStart(clock.now()) ?? first, last, { expectAudio }),
+    what
+  )
+  throw new Error(
+    `${what}: played ${(last.currentTime - first.currentTime).toFixed(1)}s of ${seconds}s in ${ms}ms (paused: ${last.paused})`
+  )
+}
