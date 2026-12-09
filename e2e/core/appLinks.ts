@@ -37,7 +37,12 @@ export function appLinksOf(appId: string): AppLinks | undefined {
   const build = BUILDS.find(run => appIdOf(run) === appId)
   if (build == null) return undefined
   const { TS_APP_ORIGIN } = seatEnvironment({
-    run: { branch: build.branch, commit: '', params: { seat: build.seat } }
+    run: { branch: build.branch, commit: '', params: { seat: build.seat } },
+    // The builds here name production, a numbered seat or a site host,
+    // none of which reads a Mason secret.
+    secret: name => {
+      throw new Error(`no Mason secret ${name} outside a Mason stage`)
+    }
   })
   const schemes =
     appId === DEVELOP_APP
@@ -51,8 +56,8 @@ export function appLinksOf(appId: string): AppLinks | undefined {
   }
 }
 
-/** The phone platform a surface's app runs on, if it has one. */
-function platformOfSurface(surface: Surface): string | undefined {
+/** The phone platform a surface's app runs on, if it has one (`harness.ts` appsFor's too). */
+export function platformOfSurface(surface: Surface): string | undefined {
   if (surface === 'ios-app' || surface === 'web-safari-ios') return 'ios'
   if (surface === 'android-app' || surface === 'web-chrome-android')
     return 'android'
