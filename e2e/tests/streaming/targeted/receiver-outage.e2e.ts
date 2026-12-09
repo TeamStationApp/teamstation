@@ -15,6 +15,8 @@ export default defineTargeted({
   minutes: 25,
   covers: ['e2e/rigs/streaming/**', 'src/app/player/**'],
   steps: receiverOutage,
+  // Mason drops and clears each watcher phone's own link.
+  scenarioNeeds: ['network-shaping'],
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])
   }

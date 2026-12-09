@@ -24,6 +24,17 @@ import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
 // at https://develop.teamstation.app. Only a master build of production goes
 // to TestFlight and to Google Play.
 //
+// `holdInputStrip`, off by default, makes the slow-motion test's hold build:
+// scripts/e2e/holdRelease/install.mjs draws every touch into a strip on
+// screen before the native build, so a recording shows each finger down and
+// up. Only a develop build takes it; a stable one refuses it, so it never
+// reaches TestFlight or Google Play. Its builds publish under the
+// `holdInputStrip` variant, never the default one other test runs install.
+// The slow-motion spec names such a build by the app kinds
+// `teamstation-hold-ios` / `teamstation-hold-android`; until
+// teamstation-devops's runner can ask Mason for a build made with a parameter,
+// it Blocks those kinds `mason-gap:test-build-variant`.
+//
 // `master` publishes `app.teamstation.app`. Any other branch, and any build
 // aimed at a development seat, publishes `app.teamstation.develop` under the
 // name TeamStation Develop, so it installs beside the stable app. The source
@@ -44,6 +55,17 @@ export const SEAT_PARAM = {
     '^(production|[1-8]|[a-z0-9-]+(\\.[a-z0-9-]+)*\\.teamstation\\.app)$',
   default: 'production'
 } as const
+/** Whether the build draws the slow-motion test's touch strip: off unless asked. */
+export const HOLD_INPUT_STRIP_PARAM = {
+  type: 'boolean',
+  default: false
+} as const
+/**
+ * The variant a `holdInputStrip` run publishes its phone builds under, so a
+ * lookup of the default variant (every other test run's) never installs the
+ * instrumented hold build.
+ */
+export const HOLD_VARIANT = 'holdInputStrip'
 export const TV_APP = 'app.teamstation.tv'
 export const DEVELOP_APP = 'app.teamstation.develop'
 export const DEVELOP_DISPLAY_NAME = 'TeamStation Develop'
@@ -241,6 +263,35 @@ export function applyTvDevelopScheme(root: string): void {
   )
 }
 
+/**
+ * Draws the slow-motion test's touch strip into the checkout before its
+ * native build, when the run asks for `holdInputStrip`. A develop build
+ * only: a stable build that asks is refused, before anything is built.
+ */
+export async function applyHoldInputStrip(
+  ctx: Pick<Stage, 'sh'> & {
+    run?: { params?: Readonly<Record<string, unknown>> }
+  },
+  app: string
+): Promise<void> {
+  if (ctx.run?.params?.holdInputStrip !== true) return
+  if (app !== DEVELOP_APP) {
+    throw new Error(
+      `holdInputStrip makes a test build of ${DEVELOP_APP}, never ${app}`
+    )
+  }
+  await ctx.sh('node scripts/e2e/holdRelease/install.mjs .')
+}
+
+/** The publish variant of a phone build: HOLD_VARIANT for a hold build, else the default. */
+export function holdVariant(ctx: {
+  run?: { params?: Readonly<Record<string, unknown>> }
+}): { variant?: string } {
+  return ctx.run?.params?.holdInputStrip === true
+    ? { variant: HOLD_VARIANT }
+    : {}
+}
+
 export function setup(m: Setup): void {
   m.apiVersion(1)
   const app = appIdOf({
@@ -252,7 +303,8 @@ export function setup(m: Setup): void {
     'build',
     {
       params: {
-        seat: SEAT_PARAM
+        seat: SEAT_PARAM,
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM
       }
     },
     w => {
@@ -659,6 +711,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
   if (app === DEVELOP_APP) applyDevelopIdentity(developRoot(ctx))
+  await applyHoldInputStrip(ctx, app)
   // The ExpoModulesJSI slice is a nested xcodebuild with a clean environment,
   // so the archive setting below does not apply to it.
   await ctx.sh('node scripts/deploy/patchExpoModulesJsi.mjs')
@@ -694,7 +747,12 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await ctx.stash('ios-adhoc', relativeIpa(ctx, archived.ipa))
   await ctx.artifacts.save('ios-ipa', archived.ipa)
   await ctx.artifacts.save('ios-dsym', archived.dsyms)
-  await ctx.publish({ app, platform: 'ios', path: archived.ipa })
+  await ctx.publish({
+    app,
+    platform: 'ios',
+    path: archived.ipa,
+    ...holdVariant(ctx)
+  })
 }
 
 function relativeIpa(ctx: Stage, file: string): string {
@@ -890,6 +948,7 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
   if (app === DEVELOP_APP) applyDevelopIdentity(developRoot(ctx))
+  await applyHoldInputStrip(ctx, app)
   copyGoogleServices(
     ctx.workspace ?? process.cwd(),
     ctx.secretFile(GOOGLE_SERVICES_SECRET)
@@ -965,7 +1024,12 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (apk == null) throw new Error('No release APK was signed')
   const app = runApp(ctx)
   await ctx.artifacts.save('android-apk', apk)
-  await ctx.publish({ app, platform: 'android', path: apk })
+  await ctx.publish({
+    app,
+    platform: 'android',
+    path: apk,
+    ...holdVariant(ctx)
+  })
   if (app !== STABLE_APP) return
   await ctx.sh(signAabScript(path.dirname(AAB_GLOB)), {
     env: releaseSigningEnv(ctx)
