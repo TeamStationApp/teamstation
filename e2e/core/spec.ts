@@ -85,6 +85,50 @@ export interface Quarantine {
   scenarios?: string[]
 }
 
+/**
+ * A scenario switched off for a known app bug: it never runs, and every run
+ * of it warns and finishes blocked, naming the issue, so it is never a pass
+ * and never silently gone. Re-enabling it is deleting its entry.
+ */
+export interface Disabled {
+  /** The app bug's GitHub issue URL (`…/issues/<n>`). */
+  issue: string
+  reason: string
+}
+
+/** `#626` from an issue URL, else the URL itself. */
+function issueLabel(issue: string): string {
+  const number = /\/issues\/(\d+)\/?$/.exec(issue)?.[1]
+  return number == null ? issue : '#' + number
+}
+
+/** The warning every run of a disabled scenario prints. */
+export function disabledWarning(row: string, off: Disabled): string {
+  return `WARNING disabled: ${row} — app bug ${issueLabel(off.issue)} (${off.issue})`
+}
+
+/** A disabled scenario's blocked reason, as result.json and a sweep report it. */
+export function disabledReason(off: Disabled): string {
+  return `disabled: known app bug ${issueLabel(off.issue)} (${off.issue}): ${off.reason}`
+}
+
+/**
+ * When `scenario` of `spec` is disabled: prints its warning and answers its
+ * blocked reason, for the caller to finish the run with.
+ */
+export function disabledScenario(
+  spec: { id: string; disabled?: Record<string, Disabled> },
+  scenario: string,
+  warn: (line: string) => void = line => {
+    console.warn(line)
+  }
+): string | undefined {
+  const off = spec.disabled?.[scenario]
+  if (off == null) return undefined
+  warn(disabledWarning(spec.id + '#' + scenario, off))
+  return disabledReason(off)
+}
+
 /** What a scenario is given. Later layers add to this, never the environment. */
 export interface E2eContext {
   scenarioId: string
@@ -388,6 +432,8 @@ export interface E2eSpec {
   /** Marks a scenario that sends no mail, so it may use `example.test` addresses. */
   sendsNoMail?: boolean
   quarantine?: Quarantine
+  /** Scenario name → the known app bug it is switched off for (`Disabled`). */
+  disabled?: Record<string, Disabled>
   scenarios: Record<string, Scenario>
   /**
    * Scenario name → features (`FEATURES` in `e2e/core/capabilities.ts`)

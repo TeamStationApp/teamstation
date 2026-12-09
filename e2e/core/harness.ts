@@ -64,6 +64,7 @@ import type {
   WatchedDevice,
   WebSession
 } from './spec'
+import { disabledScenario } from './spec'
 import { goldensOf } from './visual'
 
 /**
@@ -763,6 +764,8 @@ async function runScenarioInRun(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
+    const off = disabledScenario(spec, scenario)
+    if (off != null) throw new BlockedError(off)
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
