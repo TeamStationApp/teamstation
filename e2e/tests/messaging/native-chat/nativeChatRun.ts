@@ -12,10 +12,11 @@ import { copyFileSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 
 import { PNG } from 'pngjs'
 
-import type {
-  ChatConversation,
-  ChatMessage,
-  TeamStationClient
+import {
+  type ChatConversation,
+  type ChatMessage,
+  REQUEST_DEADLINE_MS,
+  type TeamStationClient
 } from '../../../../src/common/api'
 import { chatRowText, nativeRowInList } from '../../../../src/test/chatRows'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
@@ -3199,9 +3200,10 @@ async function runMode(
       const quote = strings(flatten(reply)).find(isQuoteJump)
       assert(quote != null)
       const gateId = `native-${platform}-cancel-${Date.now()}`
-      // Held through the quote tap, the drag and the anchor read on a phone
-      // driven through Mason.
-      const cancelDelay = 30000
+      // Held through the drag and the anchor read, and released before the
+      // app gives the page up as offline: a longer hold ends with the app
+      // closing the request, never with the page's release.
+      const cancelDelay = REQUEST_DEADLINE_MS - 2000
       await faults.control([platform, 'delay', gateId, String(cancelDelay)])
       await tapRowQuote(m, `chat-message-${deep.replyId}`)
       const centerX = Math.round(reply.bounds.x + reply.bounds.width * 0.6)
