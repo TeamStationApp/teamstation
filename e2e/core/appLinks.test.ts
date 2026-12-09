@@ -8,7 +8,12 @@ import {
   seatEnvironment,
   STABLE_APP
 } from '../../Masonfile'
-import { type AppLinkRun, appLinksFor, appLinksOf } from './appLinks'
+import {
+  type AppLinkRun,
+  appLinksFor,
+  appLinksOf,
+  noMasonSecret
+} from './appLinks'
 import { BlockedError, HarnessError } from './result'
 
 const DEVELOP = {
@@ -60,10 +65,21 @@ describe('ctx.appLinks', function () {
     expect(appLinksOf('app.example.ios')).equals(undefined)
   })
 
+  it('refuses a Mason secret, naming it, since no phone build here reads one', function () {
+    expect(() => noMasonSecret('TS_SEAT_TOKEN')).throws(
+      'no Mason secret TS_SEAT_TOKEN outside a Mason stage'
+    )
+  })
+
   it('gives every build Mason makes the origin its archive was built with, whichever seat it talks to', function () {
     for (const branch of ['master', 'develop', 'paul/x']) {
       for (const seat of ['production', '3', 'e2e-03.teamstation.app']) {
-        const ctx = { run: { branch, commit: 'c', params: { seat } } }
+        const ctx = {
+          run: { branch, commit: 'c', params: { seat } },
+          secret: (name: string): string => {
+            throw new Error(`no secret ${name}`)
+          }
+        }
         const links = appLinksOf(appIdOf({ branch, seat }))
         expect(links?.origin, `${branch} ${seat}`).equals(
           seatEnvironment(ctx).TS_APP_ORIGIN

@@ -425,7 +425,30 @@ export interface HarnessContext extends E2eContext {
    * `e2e/core/appLinks.ts`.
    */
   appLinks: (role?: string) => AppLinks
+  /**
+   * Installs the second kind the spec's `installs` names for `role` over
+   * the first, keeping its data, then points it at the stack again without
+   * clearing its state: the runner's installer, which refuses a second
+   * build not numbered above the first. Blocks when the runner gave no
+   * installer (a scenario `installs` does not name, or an older runner).
+   */
+  installApp: (role: string, kind: string) => Promise<InstalledApp>
 }
+
+/** What `ctx.installApp` installed: the app id and the Mason build. */
+export interface InstalledApp {
+  appId: string
+  build: { id: string; version: string; buildNumber: string }
+}
+
+/**
+ * A scenario's installs, by role: the kinds (without the platform suffix,
+ * which the runner adds) it installs on that role's device. The first is
+ * installed before the scenario starts, in place of the spec's own kind for
+ * that platform; the second, when named, is what `ctx.installApp` installs
+ * over it.
+ */
+export type ScenarioInstalls = Record<string, [string] | [string, string]>
 
 /** A browser permission `ctx.browserPermission` sets, by its CDP descriptor name. */
 export type BrowserPermission = 'notifications'
@@ -456,6 +479,8 @@ export type HarnessScenario = (ctx: HarnessContext) => Promise<void>
 
 export interface HarnessSpec extends Omit<E2eSpec, 'scenarios'> {
   scenarios: Record<string, HarnessScenario>
+  /** Scenario → its installs by role (`ScenarioInstalls`); the runner reads it. */
+  installs?: Record<string, ScenarioInstalls>
 }
 
 /** Whether a scenario is running under `runScenario`, given the caller's app ids. */

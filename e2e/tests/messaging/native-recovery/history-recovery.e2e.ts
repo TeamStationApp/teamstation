@@ -30,6 +30,16 @@ export default defineHarness({
   },
   services: [],
   apps: ['teamstation-ios', 'teamstation-android'],
+  // The upgrade rows start on native-upgrade-baseline's develop app (the
+  // oldest a stack can point at, e2e/baselines.json), which the runner has
+  // Mason build; the second kind is what ctx.installApp puts over it, its
+  // data kept.
+  installs: {
+    'upgrade-baseline-recorded': { phone: ['teamstation-baseline'] },
+    'upgrade-keeps-history-and-safety-words': {
+      phone: ['teamstation-baseline', 'teamstation']
+    }
+  },
   secrets: [],
   costUsd: 0,
   minutes: 10,

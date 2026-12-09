@@ -107,7 +107,7 @@
     "stats-tables-seed": "node -r sucrase/register src/server/dev/statsTablesSeed.ts",
     "tess.source-index": "node -r sucrase/register src/server/tess/sourceIndex/cli.ts",
     "tess.sitemap": "node -r sucrase/register src/server/tess/sitemapCli.ts",
-    "test": "node scripts/schedulerBuild.mjs node && node scripts/chatCryptoBuild.mjs node wasm && node scripts/checkScoringLayering.mjs && node scripts/run-unit-tests.mjs",
+    "test": "node scripts/schedulerBuild.mjs node && node scripts/chatCryptoBuild.mjs node wasm && node scripts/checkScoringLayering.mjs && node --test src/buildTestOptIns.test.mjs scripts/buttonIconsBuild.test.mjs && node scripts/run-unit-tests.mjs",
     "test.integration": "node scripts/schedulerBuild.mjs node && node scripts/chatCryptoBuild.mjs node wasm && node src/migrate/requirePostgres18.js && node scripts/run-unit-tests.mjs --tier integration",
     "test.native": "node scripts/schedulerBuild.mjs test",
     "test.models": "node scripts/testModels.mjs",
