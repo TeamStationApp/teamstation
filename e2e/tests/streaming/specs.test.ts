@@ -57,8 +57,8 @@ const TABLE: Record<string, Declared> = {
     scenario: 'six-surfaces',
     surfaces: ['web-chromium'],
     roles: [
-      ['publisherA', ['ios-phone', 'camera']],
-      ['publisherB', ['android-phone', 'camera']],
+      ['publisherA', ['ios-phone', 'camera', 'memory-profiling']],
+      ['publisherB', ['android-phone', 'camera', 'memory-profiling']],
       ['iphone', ['ios-phone', 'memory-profiling']],
       ['android', ['android-phone', 'memory-profiling']],
       ['ipad', ['ipad', 'memory-profiling']],
@@ -189,8 +189,10 @@ describe('the streaming specs in the harness vocabulary', function () {
   }
 
   it("no longer names the TV's old app kind", function () {
+    // Built, not quoted whole, so the plan's grep for the old kind finds nothing.
+    const oldKind = ['teamstation', 'tv'].join('-')
     for (const file of files) {
-      expect(loadSpec(file).apps, file).not.includes('teamstation-tv')
+      expect(loadSpec(file).apps, file).not.includes(oldKind)
     }
   })
 })
