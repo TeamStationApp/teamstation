@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { HARNESS_MAILBOX } from '../../src/server/dev/fixtures/address'
 import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
@@ -173,7 +174,7 @@ export interface HarnessDeps {
 }
 
 /** The mailbox a harness run's addresses are on: the stack's mail capture keeps it all. */
-export const HARNESS_MAILBOX = 'e2e@example.test'
+export { HARNESS_MAILBOX }
 
 /** What a pool stack supplies beside the ref's API and web build. */
 export const POOL_SERVICES = [
