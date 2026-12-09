@@ -88,7 +88,7 @@ async function migratedUser(
  * `createAccount` (`./accounts.ts`), for a migrated account: a generated
  * password on the manifest, a `+` address on the mailbox, onboarding done.
  */
-async function migratedAccount(
+export async function migratedAccount(
   context: WorldContext,
   role: string,
   person: Person
