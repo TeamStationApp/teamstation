@@ -9,7 +9,7 @@ import {
 import { measure } from '../../../../scripts/e2e/holdRelease/measure'
 import { LIVE_DELAY_SEC } from '../../../../src/app/player/liveDelay'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { streamScreen } from '../../../core/video'
+import { streamScreen, whileStreaming } from '../../../core/video'
 import { appLink, openInApp, setServer } from '../../../rigs/app/setServer'
 import {
   holdThenTap,
@@ -165,7 +165,9 @@ export async function release(ctx: HarnessContext): Promise<void> {
           `${platform}-${kind}-${duration}-${tap ? 'tap' : 'resume'}.mp4`
         )
         const capture = streamScreen(udid, file, { fps: SLOW_MOTION_FPS })
-        try {
+        // A failed assertion or gesture stays the trial's error, never the
+        // stream's Blocked stop.
+        await whileStreaming(capture, async () => {
           // Layout alone does not prove the live source has caught up. Read
           // each real camera clock across two consecutive ordinary intervals.
           // All setup and hierarchy calls finish before either measured input.
@@ -240,9 +242,7 @@ export async function release(ctx: HarnessContext): Promise<void> {
           )
           // Let the transient controls clear the bottom camera's media clock.
           await sleep(5500)
-        } finally {
-          await capture.stop()
-        }
+        })
         const frames = await samples(file, screen, tiles)
         try {
           const result = measure(

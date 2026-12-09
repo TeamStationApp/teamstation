@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
@@ -31,7 +32,8 @@ import {
   splitFrames,
   streamScreen,
   videoSeconds,
-  videoSize
+  videoSize,
+  whileStreaming
 } from './video'
 
 /** A stand-in for spawned FFmpeg: what it was asked, and what it prints. */
@@ -644,6 +646,72 @@ function fakeStream(behaviour: { ignore?: string[] } = {}): {
 }
 
 describe('the video layer: a screen streamed through Mason', function () {
+  it("keeps a failed trial's own error over the stream's Blocked stop, and throws the stop's only when the trial passed", async function () {
+    const blocked = new BlockedError(
+      `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps ended early (exit 2)`
+    )
+    const said: string[] = []
+    let stops = 0
+    const ending = {
+      stop: async () => {
+        stops++
+        throw blocked
+      }
+    }
+    // The cameras did not advance, and the stream also ended in the abort.
+    const failure = new assert.AssertionError({
+      message: 'both visible cameras must be advancing'
+    })
+    const thrown = await whileStreaming(
+      ending,
+      async () => {
+        throw failure
+      },
+      line => said.push(line)
+    ).then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+    expect(thrown).equals(failure)
+    expect(stops).equals(1)
+    expect(said).deep.equals([
+      `the screen stream also failed to stop, after the body failed: ${blocked.message}`
+    ])
+
+    // A gesture that failed with a stream that stopped cleanly: its error.
+    const gesture = new Error('holdThenTap: the hold was not delivered')
+    let clean = 0
+    const stopping = {
+      stop: async () => {
+        clean++
+      }
+    }
+    const lost = await whileStreaming(stopping, async () => {
+      throw gesture
+    }).then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+    expect(lost).equals(gesture)
+    expect(clean).equals(1)
+
+    // A trial that passed: the stream's Blocked stop is the error.
+    const passed = await whileStreaming(
+      ending,
+      async () => 'measured',
+      line => said.push(line)
+    ).then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+    expect(passed).equals(blocked)
+    expect(said).length(1)
+
+    // And with both clean, the body's value.
+    expect(await whileStreaming(stopping, async () => 7)).equals(7)
+    expect(clean).equals(2)
+  })
+
   const options = (spawnTool: any): Parameters<typeof streamScreen>[2] => ({
     fps: 60,
     spawnTool,
