@@ -14027,7 +14027,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14037,11 +14037,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -14067,7 +14069,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14077,11 +14079,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -14107,7 +14111,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14117,11 +14121,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -14147,7 +14153,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14157,11 +14163,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -14187,7 +14195,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14197,11 +14205,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -14227,7 +14237,7 @@
       "fixtures": [
         "age-gate"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -14237,11 +14247,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 6,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -15008,7 +15020,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -15024,7 +15038,7 @@
         "src/app/chat/engine/**",
         "src/common/chatCrypto/**"
       ],
-      "minutes": 12,
+      "minutes": 13,
       "spec": "messaging/chat-history/history-reads-the-same",
       "file": "e2e/tests/messaging/chat-history/history-reads-the-same.e2e.ts"
     },
@@ -15044,7 +15058,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -15060,7 +15076,7 @@
         "src/app/chat/engine/**",
         "src/common/chatCrypto/**"
       ],
-      "minutes": 12,
+      "minutes": 13,
       "spec": "messaging/chat-history/history-reads-the-same",
       "file": "e2e/tests/messaging/chat-history/history-reads-the-same.e2e.ts"
     },
@@ -16268,7 +16284,7 @@
       "fixtures": [
         "conversation"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -16300,14 +16316,16 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -16330,7 +16348,7 @@
       "fixtures": [
         "conversation"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -16362,14 +16380,16 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -16392,7 +16412,7 @@
       "fixtures": [
         "conversation"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -16424,14 +16444,16 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [
         "teamstation-ios",
         "teamstation-android"
       ],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24510,7 +24532,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24520,11 +24542,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24550,7 +24574,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24560,11 +24584,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24590,7 +24616,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24600,11 +24626,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24630,7 +24658,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24640,11 +24668,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 11,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24671,7 +24701,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24681,11 +24711,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24712,7 +24744,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24722,11 +24754,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24753,7 +24787,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24763,11 +24797,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24794,7 +24830,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24804,11 +24840,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24835,7 +24873,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24845,11 +24883,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24876,7 +24916,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24886,11 +24926,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -24917,7 +24959,7 @@
       "fixtures": [
         "chat-recovery"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -24927,11 +24969,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 10,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -44070,7 +44114,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44085,11 +44129,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 13,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -44109,7 +44155,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44124,11 +44170,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 13,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -44148,7 +44196,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44163,11 +44211,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 12,
+      "minutes": 13,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -44191,7 +44241,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44206,7 +44256,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -44234,7 +44286,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44249,7 +44301,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -44277,7 +44331,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44292,7 +44346,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -44320,7 +44376,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44335,7 +44391,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -44363,7 +44421,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44378,7 +44436,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,
@@ -44406,7 +44466,7 @@
       "fixtures": [
         "scoring-game"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -44421,7 +44481,9 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "stack-builds"
+      ],
       "apps": [],
       "secrets": [],
       "costUsd": 0,

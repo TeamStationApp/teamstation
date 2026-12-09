@@ -63,7 +63,12 @@ export const SERVICES = [
   'google-maps',
   'reverse-proxy',
   'oauth-provider',
-  'log-collector'
+  'log-collector',
+  // Other web and API builds made and served on the stack (`ctx.stack.builds`);
+  // only an `exclusive` spec may declare it.
+  'stack-builds',
+  // Apple push from the stack, with the caller's `apns` key.
+  'real-push'
 ] as const
 
 /** The names specs used before `SERVICES`, valid until M4 converts them. */
@@ -300,9 +305,57 @@ export interface StackControl {
   ) => Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>
 }
 
+/** What a build on the stack is made from (`POST builds`). */
+export interface StackBuildRequest {
+  /** A branch, tag or full commit of the public repository; the stack's own commit by default. */
+  ref?: string
+  /** Instead of `ref`: the merge base of the stack's commit with `origin/<branch>`. */
+  mergeBaseWith?: string
+  /** The web build's test opt-ins (`src/buildTestOptIns.mjs`). */
+  webEnv?: Record<string, string>
+  /** Whether the API is built too, so it can be served. */
+  api?: boolean
+}
+
+/** A build's state on the stack (`GET builds/<name>`): its log is the last 40 lines. */
+export interface StackBuild {
+  state: 'building' | 'ready' | 'failed'
+  sha: string | null
+  log: string[]
+}
+
+/**
+ * What the stack serves (`POST serve`): a build's name or `current` (the
+ * stack's own) for the web build and the API, and serverConfig.json keys over
+ * the stack's for the API served.
+ */
+export interface StackServe {
+  web?: string
+  api?: string
+  config?: Record<string, unknown>
+}
+
+/**
+ * Other web and API builds of TeamStation, made and served on the stack
+ * (the `stack-builds` service), while the database, the origin and every
+ * browser's storage stay. `build` answers once the build is ready; `serve`
+ * switches to it; `restore` serves the stack's own again, and the harness
+ * calls it after any scenario that served something else.
+ */
+export interface StackBuilds {
+  build: (name: string, request?: StackBuildRequest) => Promise<StackBuild>
+  serve: (serve: StackServe) => Promise<unknown>
+  restore: () => Promise<void>
+}
+
 /** A stack under the harness: a handle with the control routes, when it has them. */
 export interface HarnessStackHandle extends StackHandle {
   control?: StackControl
+  /**
+   * The stack's builds. Reading it blocks the scenario when the stack does
+   * not supply `stack-builds`.
+   */
+  readonly builds: StackBuilds
   /** The stack's second origin, for pages outside the app. */
   pagesOrigin?: string
 }
