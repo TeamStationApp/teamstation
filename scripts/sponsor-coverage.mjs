@@ -18,8 +18,8 @@
 // crypto builds. Any failing suite fails the run, so it is also the work's
 // test command. A changed file no suite loaded fails.
 //
-// `--browser <coverage.json>` merges an end-to-end run's browser counters
-// (from `npm run e2e -- coverage-merge`) into the unit counters, and the
+// `--browser <coverage.json>`, the path of an istanbul coverage map of an
+// end-to-end run's browser, merges its counters into the unit counters, and the
 // combined counters must then also reach 95%, per file and in total.
 // `--native` runs the phones' own gate, `scripts/sponsor-coverage-native.mjs`.
 //

@@ -14,9 +14,9 @@ describe('select', function () {
   it('runs every scenario for a change to the harness, its faults, shared rigs or fixture worlds', function () {
     expect(streaming.length).greaterThan(0)
     for (const file of [
-      'e2e/core/run.ts',
+      'e2e/core/harness.ts',
       'e2e/faults/proxy.ts',
-      'e2e/rigs/browserCoverage.ts',
+      'e2e/rigs/mobileWeb.ts',
       'src/server/dev/fixtures/streaming.ts'
     ]) {
       expect(ids([file]), file).deep.equals(all)

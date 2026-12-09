@@ -6,15 +6,7 @@ import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
 import { noInfraProblems } from './lint'
-import {
-  computeFreeze,
-  freezeProblems,
-  importClosure,
-  importsOf,
-  legacyOnlyRigs,
-  readFreeze,
-  renderFreeze
-} from './modules'
+import { importClosure, importsOf, legacyOnlyRigs } from './modules'
 import { askProblems, infraProblems, oldVocabularyProblems } from './validate'
 
 const SPEC = 'e2e/tests/a/b/c.e2e.ts'
@@ -155,7 +147,7 @@ describe('the ask rule', function () {
   })
 })
 
-describe('the old vocabulary outside the freeze', function () {
+describe('the old vocabulary', function () {
   it('names hardware, a seat stack, old services and a role without simulator', function () {
     expect(
       oldVocabularyProblems({
@@ -195,7 +187,7 @@ describe('the old vocabulary outside the freeze', function () {
   })
 })
 
-describe('the import graph, the freeze and the rigs the lint waits on', function () {
+describe('the import graph and the rigs the lint waits on', function () {
   const root = mkdtempSync(join(tmpdir(), 'e2e-graph-'))
   after(function () {
     rmSync(root, { recursive: true, force: true })
@@ -204,21 +196,18 @@ describe('the import graph, the freeze and the rigs the lint waits on', function
     mkdirSync(dirname(join(root, file)), { recursive: true })
     writeFileSync(join(root, file), text)
   }
-  write('e2e/core/run.ts', "import { x } from './shared'\n")
   write('e2e/core/shared.ts', 'export const x = 1\n')
   write('e2e/core/shared.test.ts', "import { x } from './shared'\n")
-  write('e2e/core/legacySweep.ts', '')
-  write('e2e/core/runLegacy.ts', '')
   write(
     'e2e/tests/streaming/a/b.e2e.ts',
     "import '../../../rigs/streaming/r'\n"
   )
-  write('e2e/rigs/streaming/r.ts', "export * from '../frozenRig'\n")
-  write('e2e/rigs/streaming/r.test.ts', '')
-  write('e2e/rigs/frozenRig.ts', "import { createServer } from 'node:http'\n")
+  write('e2e/rigs/streaming/r.ts', "export * from '../sharedRig'\n")
+  write('e2e/rigs/streaming/r.test.ts', "import { tmpdir } from 'node:os'\n")
+  write('e2e/rigs/sharedRig.ts', "import { createServer } from 'node:http'\n")
   write(
     'src/app/stream/old.e2e.ts',
-    "import '../../../e2e/rigs/frozenRig'\nimport '../screen'\n"
+    "import '../../../e2e/rigs/sharedRig'\nimport '../screen'\n"
   )
   write('src/app/screen.ts', '')
   write(
@@ -240,15 +229,12 @@ describe('the import graph, the freeze and the rigs the lint waits on', function
     }
   }
   const tracked = [
-    'e2e/core/run.ts',
     'e2e/core/shared.ts',
     'e2e/core/shared.test.ts',
-    'e2e/core/legacySweep.ts',
-    'e2e/core/runLegacy.ts',
     'e2e/tests/streaming/a/b.e2e.ts',
     'e2e/rigs/streaming/r.ts',
     'e2e/rigs/streaming/r.test.ts',
-    'e2e/rigs/frozenRig.ts',
+    'e2e/rigs/sharedRig.ts',
     'src/app/stream/old.e2e.ts',
     'src/app/screen.ts',
     'src/app/chat/old.e2e.ts',
@@ -267,68 +253,27 @@ describe('the import graph, the freeze and the rigs the lint waits on', function
     expect(
       [...importClosure(['src/app/stream/old.e2e.ts'], root)].sort()
     ).deep.equals([
-      'e2e/rigs/frozenRig.ts',
+      'e2e/rigs/sharedRig.ts',
       'src/app/screen.ts',
       'src/app/stream/old.e2e.ts'
     ])
   })
 
-  it('computes the freeze from its roots: test-side files and their tests, not app code', function () {
-    const freeze = computeFreeze(tracked, list, root)
-    expect(freeze.roots.runners).deep.equals([
-      'e2e/core/run.ts',
-      'e2e/core/legacySweep.ts',
-      'e2e/core/runLegacy.ts'
-    ])
-    expect(freeze.files).deep.equals([
-      'e2e/core/legacySweep.ts',
-      'e2e/core/run.ts',
-      'e2e/core/runLegacy.ts',
-      'e2e/core/shared.test.ts',
-      'e2e/core/shared.ts',
-      'e2e/rigs/frozenRig.ts',
-      'e2e/rigs/streaming/r.test.ts',
-      'e2e/rigs/streaming/r.ts',
-      'e2e/tests/streaming/a/b.e2e.ts',
-      'src/app/stream/old.e2e.ts'
-    ])
-  })
-
-  it('fails a missing or stale committed freeze, and passes a fresh one', function () {
-    expect(freezeProblems(tracked, list, root)).deep.equals([
-      'e2e/streamingFreeze.json is missing: run `e2e freeze`'
-    ])
-    const freeze = computeFreeze(tracked, list, root)
-    write(
-      'e2e/streamingFreeze.json',
-      renderFreeze({
-        ...freeze,
-        files: [...freeze.files.slice(1), 'e2e/old.ts']
-      })
-    )
-    expect(freezeProblems(tracked, list, root)).deep.equals([
-      'e2e/streamingFreeze.json differs from its roots (+e2e/core/legacySweep.ts, -e2e/old.ts): run `e2e freeze`'
-    ])
-    write('e2e/streamingFreeze.json', renderFreeze(freeze))
-    expect(freezeProblems(tracked, list, root)).deep.equals([])
-    expect(readFreeze(root)?.files).deep.equals(freeze.files)
-  })
-
-  it('skips a rig only a legacy module reaches, the freeze and unit tests, and reads the rest', function () {
-    const frozen = new Set(computeFreeze(tracked, list, root).files)
+  it('skips a rig only a legacy module reaches and unit tests, and reads the rest, streaming ones included', function () {
     const waiting = legacyOnlyRigs(tracked, list, root)
     expect([...waiting]).deep.equals(['e2e/rigs/legacyRig.ts'])
-    expect(infraProblems(root, tracked, frozen, waiting)).deep.equals([
+    expect(infraProblems(root, tracked, waiting)).deep.equals([
+      'e2e/rigs/sharedRig.ts: no-infra: line 1: imports http',
       'e2e/rigs/orphan.ts: no-infra: line 1: reads process.env'
     ])
   })
 
   it('reads the same rig once a spec imports it', function () {
     write('e2e/tests/x/y/z.e2e.ts', "import '../../../rigs/legacyRig'\n")
-    const frozen = new Set(computeFreeze(tracked, list, root).files)
     const waiting = legacyOnlyRigs(tracked, list, root)
     expect([...waiting]).deep.equals([])
-    expect(infraProblems(root, tracked, frozen, waiting)).deep.equals([
+    expect(infraProblems(root, tracked, waiting)).deep.equals([
+      'e2e/rigs/sharedRig.ts: no-infra: line 1: imports http',
       'e2e/rigs/legacyRig.ts: no-infra: line 1: imports child_process',
       'e2e/rigs/orphan.ts: no-infra: line 1: reads process.env'
     ])

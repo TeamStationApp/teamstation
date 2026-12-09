@@ -96,11 +96,15 @@ export async function openFullGameScoring(
     )
   if (score === true) {
     await app.m.tapOn({ text: '^Score$' })
-    await app.m.tapOn({
-      text: '^Full game scoring$',
-      optional: true,
-      timeout: 5000
-    })
+    // Full game scoring is tapped when Score shows it within 5 s; otherwise
+    // Score opened scoring itself.
+    const menu = await app.m
+      .assertVisible({ text: '^Full game scoring$', timeout: 5000 })
+      .then(
+        () => true,
+        () => false
+      )
+    if (menu === true) await app.m.tapOn({ text: '^Full game scoring$' })
   } else {
     await app.m.openLink({ link: appLink(`games/${gameId}/score`) })
   }

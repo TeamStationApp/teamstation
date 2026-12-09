@@ -594,7 +594,7 @@ describe('recording the live sessions', function () {
 })
 
 describe('the streaming rigs', function () {
-  it('pass no-infra and the lint, the freeze aside: every device action is a call on a leased Mason device', function () {
+  it('pass no-infra and the lint: every device action is a call on a leased Mason device', function () {
     const files = (
       readdirSync(join(ROOT, 'e2e/rigs/streaming'), {
         recursive: true
@@ -605,10 +605,9 @@ describe('the streaming rigs', function () {
     expect(files).includes('e2e/rigs/streaming/streamingSession.ts')
     const problems = files.flatMap(file => {
       const text = readFileSync(join(ROOT, file), 'utf8')
-      return [
-        ...noInfraProblems(file, text),
-        ...lintFile(file, text, { frozen: false })
-      ].map(problem => `${problem.file}: ${problem.rule}: ${problem.detail}`)
+      return [...noInfraProblems(file, text), ...lintFile(file, text)].map(
+        problem => `${problem.file}: ${problem.rule}: ${problem.detail}`
+      )
     })
     expect(problems).deep.equals([])
   })

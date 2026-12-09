@@ -66,8 +66,8 @@
  * - `teamPlayer` [legacy 104 on the roster]: a player on Demo Hawks.
  *
  * The two differ only in what the scenario does with the stack's picture store:
- * the stack publishes the sports catalog when it starts (`e2e/core/stack.ts`), and
- * a world has only the database, so `group-review`'s empty store is the scenario's
+ * the stack publishes the sports catalog when it starts, and a world has only
+ * the database, so `group-review`'s empty store is the scenario's
  * own (maestro-d `mockNetwork` answering `/pictures` 503) while
  * `group-review-catalog` reads the published one.
  */
