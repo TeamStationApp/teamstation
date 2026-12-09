@@ -26,7 +26,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['conversation'],
-  exclusive: false,
+  // I3 serves the bench web build on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': {
       devices: [],
@@ -41,11 +42,12 @@ export default defineHarness({
       ]
     }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,
-  minutes: 10,
+  // A cold stack build may take BUILD_TIMEOUT_MS (25 min); the sweep's ceiling, 3 × minutes, covers it and the scenario.
+  minutes: 12,
   guards: [],
   faults: [],
   manual: false,
