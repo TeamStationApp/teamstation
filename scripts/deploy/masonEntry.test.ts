@@ -18,12 +18,15 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import {
   appIdOf,
   applyDevelopIdentity,
+  buildIconFixtureIos,
   buildIos,
   buildTv,
   bundleIdsOf,
   CAMERAMAN_APP,
   CAMERAMAN_DEVELOP_APP,
+  CHAT_BENCH_PARAM,
   compileAndroid,
+  compileIconFixtureAndroid,
   copyGoogleServices,
   DEVELOP_APP,
   DIRECTOR_APP,
@@ -32,6 +35,9 @@ import {
   DISTRIBUTOR_DEVELOP_APP,
   GOOGLE_SERVICES,
   GOOGLE_SERVICES_SECRET,
+  ICON_FIXTURE_ABI,
+  ICON_FIXTURE_APP,
+  ICON_FIXTURE_DIR,
   MAPS_KEY_CHECK,
   PLAY_PUBLISHER_SECRET,
   PLAY_TRACK,
@@ -44,6 +50,7 @@ import {
   releasePlayTesting,
   releaseToPlayTrack,
   releaseTv,
+  SEAT_HOST,
   SEAT_PARAM,
   seatEnvironment,
   serverLogDsn,
@@ -51,6 +58,8 @@ import {
   signAabScript,
   signAndroid,
   signApkScript,
+  signIconFixtureAndroid,
+  SIMULATOR_VARIANT,
   STABLE_APP,
   TV_APP
 } from '../../Masonfile'
@@ -344,7 +353,8 @@ describe('TeamStation pipeline Masonfile', () => {
             CAMERAMAN_APP,
             CAMERAMAN_DEVELOP_APP,
             DISTRIBUTOR_APP,
-            DISTRIBUTOR_DEVELOP_APP
+            DISTRIBUTOR_DEVELOP_APP,
+            ICON_FIXTURE_APP
           ].includes(key)
         )
         assert.equal(options?.format, 'YYMMDDCC')
@@ -417,24 +427,53 @@ describe('TeamStation pipeline Masonfile', () => {
       'tvos',
       'director',
       'cameraman',
-      'distributor'
+      'distributor',
+      'iconFixture'
     ])
     assert.deepEqual(workflows.build?.options, {
       params: {
-        seat: SEAT_PARAM
+        seat: SEAT_PARAM,
+        chatBench: CHAT_BENCH_PARAM
       }
     })
-    // A seat, production, or a host name: an end-to-end stack's.
+    assert.deepEqual(CHAT_BENCH_PARAM, {
+      type: 'choice',
+      choices: ['false', 'true'],
+      default: 'false'
+    })
+    // A seat, production, or a host name: an end-to-end stack's, any valid
+    // DNS name of two or more lower-case labels.
     const pattern = new RegExp(SEAT_PARAM.pattern)
-    for (const seat of ['production', '1', '8', 'e2e-03.teamstation.app']) {
+    for (const seat of [
+      'production',
+      '1',
+      '8',
+      'stack.example.test',
+      'stack-07.example.test',
+      'a.b'
+    ]) {
       assert.match(seat, pattern)
+      if (seat.includes('.')) assert.match(seat, SEAT_HOST)
     }
+    // Never a scheme, port, path, upper case, one label, an empty or
+    // dash-edged label, a trailing dot or a numeric top label.
     for (const seat of [
       '9',
-      'evil.example.com',
-      'e2e-03.teamstation.app.evil.test'
+      '',
+      'localhost',
+      'Stack.example.test',
+      'https://stack.example.test',
+      'stack.example.test:443',
+      'stack.example.test/api',
+      'stack..example.test',
+      '-stack.example.test',
+      'stack-.example.test',
+      'stack.example.test.',
+      '192.0.2.7',
+      ' stack.example.test'
     ]) {
       assert.doesNotMatch(seat, pattern)
+      assert.doesNotMatch(seat, SEAT_HOST)
     }
     assert.equal(android[0]?.name, 'compile')
     assert.equal(android[0]?.on.type, 'do-linux')
@@ -1194,19 +1233,37 @@ describe('TeamStation pipeline Masonfile', () => {
       seatEnvironment({
         run: {
           branch: 'paul/example',
-          params: { seat: 'e2e-03.teamstation.app' }
+          params: { seat: 'stack-03.example.test' }
         }
       }),
       {
-        TS_API_BASE_URL: 'https://e2e-03.teamstation.app/api/v1',
+        TS_API_BASE_URL: 'https://stack-03.example.test/api/v1',
         TS_APP_ORIGIN: 'https://develop.teamstation.app',
-        TS_SENTRY_DSN: 'https://develop@e2e-03.teamstation.app/101'
+        TS_SENTRY_DSN: 'https://develop@stack-03.example.test/101'
       }
     )
-    assert.throws(
-      () => seated({ seat: 'evil.example.com' }),
-      /Unknown seat evil\.example\.com/
+    // A stack's host on any domain, as the e2e runner passes it.
+    assert.deepEqual(
+      seatEnvironment({
+        run: {
+          branch: 'paul/example',
+          params: { seat: 'stack-07.example.test' }
+        }
+      }),
+      {
+        TS_API_BASE_URL: 'https://stack-07.example.test/api/v1',
+        TS_APP_ORIGIN: 'https://develop.teamstation.app',
+        TS_SENTRY_DSN: 'https://develop@stack-07.example.test/101'
+      }
     )
+    for (const seat of [
+      'localhost',
+      'https://stack.example.test',
+      'stack.example.test:443',
+      'Stack.example.test'
+    ]) {
+      assert.throws(() => seated({ seat }), /Unknown seat/)
+    }
     assert.throws(() => seated({ seat: '9' }), /Unknown seat 9/)
     assert.throws(() => seated({ seat: 3 }), /Unknown seat 3/)
   })
@@ -1284,7 +1341,8 @@ describe('TeamStation pipeline Masonfile', () => {
       TV_APP,
       DIRECTOR_DEVELOP_APP,
       CAMERAMAN_DEVELOP_APP,
-      DISTRIBUTOR_DEVELOP_APP
+      DISTRIBUTOR_DEVELOP_APP,
+      ICON_FIXTURE_APP
     ])
   })
 
@@ -1516,6 +1574,7 @@ describe('TeamStation pipeline Masonfile', () => {
   it('re-signs the stashed IPA for the App Store and uploads it', async () => {
     const commands: string[] = []
     await releaseIos({
+      run: { branch: 'master', params: { seat: 'production' } },
       async unstash(name: string) {
         commands.push(`unstash:${name}`)
       },
@@ -1599,6 +1658,7 @@ describe('TeamStation pipeline Masonfile', () => {
   it('stops when the stashed iOS build has no IPA', async () => {
     await assert.rejects(async () => {
       await releaseIos({
+        run: { branch: 'master', params: { seat: 'production' } },
         async unstash() {},
         fs: {
           async glob() {
@@ -1607,6 +1667,355 @@ describe('TeamStation pipeline Masonfile', () => {
         }
       })
     }, /No ad hoc IPA was stashed/)
+  })
+})
+
+describe('the chat bench parameter', () => {
+  const run = (
+    params?: Record<string, string>
+  ): {
+    run: { branch: string; commit: string; params?: Record<string, string> }
+  } => ({
+    run: { branch: 'paul/example', commit: 'abc', params }
+  })
+
+  it('leaves the environment unchanged by default, and adds TS_CHAT_BENCH for true', () => {
+    const plain = seatEnvironment(run({ seat: 'stack-03.example.test' }))
+    assert.equal('TS_CHAT_BENCH' in plain, false)
+    assert.deepEqual(
+      seatEnvironment(
+        run({ seat: 'stack-03.example.test', chatBench: 'false' })
+      ),
+      plain
+    )
+    assert.deepEqual(seatEnvironment(run()), seatEnvironment(run({})))
+    assert.equal('TS_CHAT_BENCH' in seatEnvironment(run()), false)
+    assert.deepEqual(
+      seatEnvironment(
+        run({ seat: 'stack-03.example.test', chatBench: 'true' })
+      ),
+      { ...plain, TS_CHAT_BENCH: '1' }
+    )
+    assert.equal(seatEnvironment(run({ chatBench: 'true' })).TS_CHAT_BENCH, '1')
+  })
+
+  it('refuses a bench build on master, before its build or release stages publish', async () => {
+    const onMaster = (
+      branch: string | undefined,
+      params: Record<string, string>
+    ): {
+      run: { branch: string | undefined; params: Record<string, string> }
+    } => ({
+      run: { branch, params }
+    })
+    for (const branch of ['master', '', undefined]) {
+      for (const seat of ['production', '3', 'stack-07.example.test']) {
+        assert.throws(
+          () => seatEnvironment(onMaster(branch, { seat, chatBench: 'true' })),
+          /never made on master/
+        )
+      }
+      assert.equal(
+        'TS_CHAT_BENCH' in
+          seatEnvironment(onMaster(branch, { seat: 'production' })),
+        false
+      )
+    }
+    const unstashed: string[] = []
+    const release = {
+      run: {
+        branch: 'master',
+        commit: 'abc',
+        params: { seat: 'production', chatBench: 'true' }
+      },
+      async unstash(name: string) {
+        unstashed.push(name)
+      }
+    }
+    await assert.rejects(releaseIos(release as never), /never made on master/)
+    await assert.rejects(
+      releasePlayTesting(release as never),
+      /never made on master/
+    )
+    assert.deepEqual(unstashed, [])
+  })
+
+  it('reaches the iOS archive and the Android compile', async () => {
+    const seen: string[] = []
+    const ctx = {
+      run: {
+        branch: 'paul/example',
+        commit: '0123456789abcdef0123456789abcdef01234567',
+        params: { seat: 'production', chatBench: 'true' }
+      },
+      workspace: mkdtempSync(path.join(tmpdir(), 'bench-app-')),
+      async sh(_command: string, options?: { env?: Record<string, string> }) {
+        if (options?.env?.TS_CHAT_BENCH != null)
+          seen.push(`sh:${options.env.TS_CHAT_BENCH}`)
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      getBuildNumber: () => '26120801',
+      secret: () => '',
+      secretFile: () => '',
+      async stash() {},
+      async unstash() {},
+      artifacts: { async save() {} },
+      fs: { glob: async () => [] },
+      async publish() {},
+      apple: {
+        async archive(options: { env?: Record<string, string> }) {
+          seen.push(`archive:${options.env?.TS_CHAT_BENCH ?? ''}`)
+          return { archive: 'a', ipa: 'b.ipa', dsyms: 'c' }
+        }
+      }
+    }
+    try {
+      for (const [file, text] of Object.entries({
+        'android/app/build.gradle': 'applicationId "app.teamstation.app"\n',
+        'android/app/src/main/res/values/strings.xml':
+          '<string name="app_name">TeamStation</string>\n',
+        'ios/TeamStation.xcodeproj/project.pbxproj':
+          'TS_APP_BUNDLE_ID = app.teamstation.app;\nPRODUCT_NAME = TeamStation;\n',
+        'ios/TeamStation/Info.plist':
+          '<key>CFBundleDisplayName</key>\n\t<string>TeamStation</string>\n<key>CFBundleURLName</key>\n\t\t\t<string>app.teamstation.app</string>\n\t\t\t<array>\n\t\t\t\t<string>teamstation</string>\n\t\t\t</array>\n',
+        'android/app/src/main/AndroidManifest.xml':
+          '            <data android:scheme="teamstation" />\n',
+        'package.json': readFileSync('package.json', 'utf8')
+      })) {
+        mkdirSync(path.dirname(path.join(ctx.workspace, file)), {
+          recursive: true
+        })
+        writeFileSync(path.join(ctx.workspace, file), text)
+      }
+      await buildIos(ctx as never)
+      await compileAndroid(ctx as never)
+    } finally {
+      rmSync(ctx.workspace, { recursive: true, force: true })
+    }
+    assert.ok(seen.includes('archive:1'))
+    assert.ok(seen.includes('sh:1'))
+  })
+})
+
+describe('request-only icon fixture workflow', () => {
+  it('builds iOS on Nomac with the ad hoc profile, and Android compiled then signed', () => {
+    const workflows: Record<string, unknown> = {}
+    const numbered: string[] = []
+    setup({
+      branch: 'paul/example',
+      apiVersion() {},
+      buildNumber(key) {
+        numbered.push(key)
+      },
+      parallel() {
+        assert.fail('the fixture stages belong to its workflow')
+      },
+      workflow(name, options, declare) {
+        if (name !== 'iconFixture') return
+        const stages: Record<string, unknown> = { options }
+        declare({
+          stage() {
+            assert.fail('the fixture stages are one parallel group')
+          },
+          parallel(groupName, members, groupOptions) {
+            assert.equal(groupName, 'build')
+            assert.equal(groupOptions?.failFast, false)
+            Object.assign(stages, members)
+          }
+        })
+        workflows[name] = stages
+      }
+    })
+    assert.ok(numbered.includes(ICON_FIXTURE_APP))
+    const fixture = workflows.iconFixture as {
+      options: unknown
+      ios: Array<{
+        name: string
+        on: { type: string }
+        apple: { distribution: string; app: string; bundleIds?: string[] }
+        publishes?: string[]
+        buildNumbers?: string[]
+      }>
+      android: Array<{
+        name: string
+        on: { type: string; labels?: readonly string[] }
+        publishes?: string[]
+        buildNumbers?: string[]
+        secrets?: string[]
+      }>
+    }
+    assert.deepEqual(fixture.options, { triggers: [{ request: true }] })
+    assert.deepEqual(
+      fixture.ios.map(stage => stage.name),
+      ['fixture']
+    )
+    assert.equal(fixture.ios[0].on.type, 'nomac')
+    assert.deepEqual(fixture.ios[0].apple, {
+      distribution: 'adHoc',
+      app: ICON_FIXTURE_APP,
+      bundleIds: bundleIdsOf(ICON_FIXTURE_APP)
+    })
+    assert.deepEqual(fixture.ios[0].publishes, [ICON_FIXTURE_APP])
+    assert.deepEqual(fixture.ios[0].buildNumbers, [ICON_FIXTURE_APP])
+    assert.deepEqual(
+      fixture.android.map(stage => stage.name),
+      ['compile', 'sign']
+    )
+    assert.equal(fixture.android[0].on.type, 'do-linux')
+    assert.equal(fixture.android[0].publishes, undefined)
+    assert.deepEqual(fixture.android[0].buildNumbers, [ICON_FIXTURE_APP])
+    assert.deepEqual(fixture.android[1].on.labels, ['android-signing'])
+    assert.deepEqual(fixture.android[1].publishes, [ICON_FIXTURE_APP])
+    assert.deepEqual(fixture.android[1].secrets, [
+      RELEASE_KEYSTORE_SECRET,
+      RELEASE_PASSWORD_SECRET
+    ])
+  })
+
+  /** A stage context recording each command, its environment and each publish. */
+  function fixtureStage(platform: 'ios' | 'android'): {
+    ctx: unknown
+    log: string[]
+    published: Array<{ path: string; platform: string; variant?: string }>
+  } {
+    const log: string[] = []
+    const published: Array<{
+      path: string
+      platform: string
+      variant?: string
+    }> = []
+    const ctx = {
+      run: { branch: 'paul/example', commit: 'abc', params: {} },
+      async sh(command: string, options?: { env?: Record<string, string> }) {
+        log.push(command)
+        const env = options?.env ?? {}
+        for (const name of [
+          'TS_ICON_FIXTURE_DIR',
+          'TS_ICON_ANDROID_ABI',
+          'TS_ICON_VERSION',
+          'TS_ICON_BUILD_NUMBER',
+          'TS_KEYSTORE'
+        ])
+          if (env[name] != null) log.push(`  ${name}=${env[name]}`)
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      getBuildNumber(key: string) {
+        assert.equal(key, ICON_FIXTURE_APP)
+        return '26120801'
+      },
+      secret: () => 'store-password',
+      secretFile: () => '/private/secret-1',
+      async stash(name: string, paths: string[]) {
+        log.push(`stash:${name}:${paths.join(',')}`)
+      },
+      async unstash(name: string) {
+        log.push(`unstash:${name}`)
+      },
+      artifacts: {
+        async save(name: string) {
+          log.push(`save:${name}`)
+        }
+      },
+      async publish(options: {
+        app: string
+        platform: string
+        path: string
+        variant?: string
+      }) {
+        assert.equal(options.app, ICON_FIXTURE_APP)
+        assert.equal(options.platform, platform)
+        published.push({
+          path: options.path,
+          platform: options.platform,
+          ...(options.variant == null ? {} : { variant: options.variant })
+        })
+      },
+      apple: {
+        async resign(options: {
+          path: string
+          version?: string
+          buildNumber?: string
+        }) {
+          log.push(
+            `resign:${options.path}:${options.version ?? ''}:${options.buildNumber ?? ''}`
+          )
+          return { ipa: 'signed/IconFixture.ipa' }
+        }
+      }
+    }
+    return { ctx, log, published }
+  }
+
+  it('publishes the signed .ipa as the default variant and the simulator zip as variant simulator, under one number', async () => {
+    const { ctx, log, published } = fixtureStage('ios')
+    await buildIconFixtureIos(ctx as never)
+    const version = JSON.parse(readFileSync('package.json', 'utf8')).version
+    const text = log.join('\n')
+    assert.match(text, /node scripts\/deploy\/patchExpoModulesJsi\.mjs/)
+    assert.match(text, /pod install/)
+    const simulator = log.indexOf(
+      'node scripts/build-button-icons-native.mjs ios principal'
+    )
+    const device = log.indexOf(
+      'node scripts/build-button-icons-native.mjs ios principal device'
+    )
+    assert.ok(simulator >= 0 && device > simulator)
+    assert.deepEqual(log.slice(simulator + 1, simulator + 4), [
+      `  TS_ICON_FIXTURE_DIR=${ICON_FIXTURE_DIR}/simulator`,
+      `  TS_ICON_VERSION=${version}`,
+      '  TS_ICON_BUILD_NUMBER=26120801'
+    ])
+    assert.equal(
+      log[device + 1],
+      `  TS_ICON_FIXTURE_DIR=${ICON_FIXTURE_DIR}/device`
+    )
+    assert.ok(
+      log.includes(
+        `resign:${ICON_FIXTURE_DIR}/device/IconFixture.ipa:${version}:26120801`
+      )
+    )
+    assert.ok(
+      log.includes(
+        `ditto -c -k --keepParent ${ICON_FIXTURE_DIR}/simulator/Build/Products/Release-iphonesimulator/TeamStation.app ${ICON_FIXTURE_DIR}/simulator/IconFixture.app.zip`
+      )
+    )
+    assert.ok(log.includes('save:icon-fixture-ipa'))
+    assert.deepEqual(published, [
+      { path: 'signed/IconFixture.ipa', platform: 'ios' },
+      {
+        path: `${ICON_FIXTURE_DIR}/simulator/IconFixture.app.zip`,
+        platform: 'ios',
+        variant: SIMULATOR_VARIANT
+      }
+    ])
+    assert.equal(SIMULATOR_VARIANT, 'simulator')
+  })
+
+  it('compiles the arm64 fixture APK, numbered, then signs it with the release key and publishes it', async () => {
+    const { ctx, log, published } = fixtureStage('android')
+    await compileIconFixtureAndroid(ctx as never)
+    await signIconFixtureAndroid(ctx as never)
+    const version = JSON.parse(readFileSync('package.json', 'utf8')).version
+    const apk = `${ICON_FIXTURE_DIR}/android/app-iconFixture.apk`
+    const build = log.indexOf(
+      'node scripts/build-button-icons-native.mjs android principal'
+    )
+    assert.ok(build >= 0)
+    assert.ok(log.indexOf('cargo install cargo-ndk') < build)
+    assert.ok(log.some(line => line.startsWith('test -f app/debug.keystore')))
+    assert.deepEqual(log.slice(build + 1, build + 5), [
+      `  TS_ICON_FIXTURE_DIR=${ICON_FIXTURE_DIR}/android`,
+      `  TS_ICON_ANDROID_ABI=${ICON_FIXTURE_ABI}`,
+      `  TS_ICON_VERSION=${version}`,
+      '  TS_ICON_BUILD_NUMBER=26120801'
+    ])
+    assert.equal(ICON_FIXTURE_ABI, 'arm64-v8a')
+    assert.ok(log.includes(`stash:icon-fixture-android:${apk}`))
+    const sign = log.indexOf(signApkScript(`${ICON_FIXTURE_DIR}/android`))
+    assert.ok(log.indexOf('unstash:icon-fixture-android') < sign)
+    assert.equal(log[sign + 1], '  TS_KEYSTORE=/private/secret-1')
+    assert.ok(log.includes('save:icon-fixture-apk'))
+    assert.deepEqual(published, [{ path: apk, platform: 'android' }])
   })
 })
 
@@ -1628,7 +2037,8 @@ describe('request-only Apple TV workflow', () => {
           if (
             name === 'director' ||
             name === 'cameraman' ||
-            name === 'distributor'
+            name === 'distributor' ||
+            name === 'iconFixture'
           ) {
             assert.deepEqual(options.triggers, [{ request: true }])
             return
