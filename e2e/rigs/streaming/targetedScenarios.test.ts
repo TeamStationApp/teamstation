@@ -626,6 +626,20 @@ describe("the owner's camera panel scenario", function () {
     ).equals('SynthC · Ended')
     expect(run(['SynthA · Live', 'x'.repeat(300) + 'SynthC'])).equals(null)
   })
+
+  it('reads the panel row, not the bare label or the angle chip, when the row has a stream status line', function () {
+    const run = (texts: string[]): unknown =>
+      runInNewContext(panelRowScript('SynthC'), {
+        document: {
+          querySelectorAll: () => texts.map(innerText => ({ innerText }))
+        }
+      })
+    const row =
+      'SynthC\nUsing RTMP URL\nEnded\nDelete\n0:01\nStream status\nthe stream was ended'
+    expect(
+      run(['SynthC', 'SynthA\nSynthB\nSynthC\nAll angles', 'SynthC', row])
+    ).equals(row)
+  })
 })
 
 describe('the TV scenario', function () {
