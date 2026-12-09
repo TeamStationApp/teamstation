@@ -62,7 +62,10 @@ describe('the commands that moved to teamstation-devops', function () {
     expect(unknownCommand('run')).equals(
       'Unknown command "run": TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
     )
-    expect(unknownCommand(undefined)).contains('Unknown command ""')
+    // With no command, the kept commands are listed before the devops runner's.
+    expect(unknownCommand(undefined)).equals(
+      'usage: npm run -s e2e -- manifest | list | needs | dump | validate | select | scorecard | judge-eval | judge-corpus (e2e/README.md). TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+    )
   })
 
   it('still reads a kept command’s options strictly', async function () {
