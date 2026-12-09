@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { navTabId } from '../../../../src/app/components/tabBarModel'
 import { lstrings } from '../../../../src/app/locales/strings'
+import { GENERIC_WAKE_BODY } from '../../../../src/common/push'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -10,6 +11,15 @@ import {
   type WheelNode,
   wheelValue
 } from '../../../rigs/iosWheel'
+import {
+  bodyOf,
+  messageOf,
+  nextPush,
+  registerStandIn,
+  stampNow,
+  wakeFor
+} from '../../../rigs/push/phonePush'
+import { chatClientFor, clientFor } from '../../../rigs/push/pushWorld'
 import {
   ageGateFixture,
   ageOf,
@@ -146,19 +156,52 @@ async function adultNoModal(ctx: HarnessContext): Promise<void> {
   assert.equal(apple.ageSource, 'apple')
 }
 
+/** Why the wake row stops short of the phone, until Mason can read an iOS notification. */
+const NOTIFICATION_READ_GAP =
+  'mason-gap:notification-read: the server sent the generic wake, and push-capture recorded it; Mason cannot read a notification on an iPhone (openNotifications is Android only), and real-push, which would send it to Apple, is not declared while it cannot'
+
 /**
  * S12's wake: the iOS message the server sends for a DM to somebody with no
- * age is a generic wake (`generic`, no `env`, the body "You have a new
- * message" and no title), and an iPhone signed in as the administrator, who
- * let the app notify in Account, shows it as a notification. The legacy run
- * delivered the logged payload to a simulator by hand; the harness has no
- * way to deliver an APNs payload to a device.
+ * age is a generic wake (`generic`, the alert body "You have a new message",
+ * no title and no sender's name). The administrator, who has an age, writes
+ * to the coach, who has none, on an iPhone registration the push capture
+ * stands in for; the capture must hold that wake. An iPhone would then show
+ * it as a notification, which Mason cannot read yet: the row is Blocked
+ * there (`NOTIFICATION_READ_GAP`).
  */
 async function wakeNotification(ctx: HarnessContext): Promise<void> {
-  await ageGateFixture(ctx)
-  throw new BlockedError(
-    'needs a way to deliver an APNs payload to the leased iPhone: maestro-d has no push command, and push-capture keeps what the server sends instead of passing it to Apple'
-  )
+  const world = await ageGateFixture(ctx)
+  const coach = world.person('coach')
+  const since = Date.now()
+  const registration = await registerStandIn(await clientFor(ctx, coach), 'ios')
+  const { client, engine } = await chatClientFor(ctx, world.person('admin'))
+  try {
+    const dm = await client.createDm([coach.userId])
+    await engine.open(dm.id)
+    await engine.sendText(dm.id, `Wake check ${stampNow()}`)
+    const push = await nextPush(
+      ctx,
+      since,
+      registration,
+      'the generic wake of a DM to somebody with no age',
+      wakeFor(dm.id)
+    )
+    const wake = bodyOf(push) as ReturnType<typeof bodyOf> & {
+      generic?: boolean
+    }
+    assert.equal(wake.generic, true)
+    assert.equal(wake.dm, true)
+    assert.equal(wake.title, null)
+    assert.equal(wake.from, 'Someone')
+    assert.equal(
+      (messageOf(push).payload as { aps?: { alert?: { body?: string } } })?.aps
+        ?.alert?.body,
+      GENERIC_WAKE_BODY
+    )
+  } finally {
+    engine.stop()
+  }
+  throw new BlockedError(NOTIFICATION_READ_GAP)
 }
 
 export default defineHarness({
@@ -184,7 +227,8 @@ export default defineHarness({
       devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
     }
   },
-  services: [],
+  // wake-notification reads the stack's push capture (/__e2e/push).
+  services: ['push-capture'],
   apps: ['teamstation-ios'],
   secrets: [],
   costUsd: 0,
