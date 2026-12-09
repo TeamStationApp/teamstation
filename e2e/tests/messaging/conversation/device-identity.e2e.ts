@@ -26,7 +26,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['conversation'],
-  exclusive: false,
+  // I3 serves the bench web build on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': {
       devices: [],
@@ -41,7 +42,7 @@ export default defineHarness({
       ]
     }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: ['teamstation-ios', 'teamstation-android'],
   secrets: [],
   costUsd: 0,

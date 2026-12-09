@@ -4,7 +4,6 @@ import { lstrings } from '../../../../src/app/locales/strings'
 import { boardAt } from '../../../../src/app/player/scoreboardOverlay/boardAt'
 import type { BoardStep } from '../../../../src/common/api'
 import { wallAt } from '../../../../src/common/wallTimeline'
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   angleTiles,
@@ -282,11 +281,30 @@ async function everyAngle(ctx: HarnessContext): Promise<void> {
   done()
 }
 
-/** The before picture was taken on the base build of the web app beside this one. */
-async function beforePicture(): Promise<void> {
-  throw new BlockedError(
-    'the before picture needs the base build of the web app served beside the stack’s own, and a stack serves one ref'
-  )
+/**
+ * The picture 1 takes, `before` on the branch's merge base with develop and
+ * `after` on its own build, both served at the stack's origin over the same
+ * recording: the programme at 402x874, at `t0 + SHOT_SEC`.
+ */
+async function beforePicture(ctx: HarnessContext): Promise<void> {
+  const { check, done } = checks()
+  const builds = ctx.stack.builds
+  await builds.build('base', { mergeBaseWith: 'develop' })
+  const g = await record(ctx, check)
+  const take = async (when: 'before' | 'after'): Promise<void> => {
+    const { m } = await boardBrowser(ctx, g.stack, '402x874')
+    await m.openLink({
+      link: `${g.stack.origin}/games/${g.gameG}?video=${g.programme}`
+    })
+    await until(m, PICTURE_READY, `the programme showed a picture ${when}`)
+    await seekReads(m, g.timeline, g.steps, [g.t0 + SHOT_SEC * 1000])
+    await picture(m, ctx.artifact(`phone-player-${when}.png`))
+  }
+  await builds.serve({ web: 'base' })
+  await take('before')
+  await builds.serve({ web: 'current' })
+  await take('after')
+  done()
 }
 
 export default defineHarness({
@@ -297,7 +315,8 @@ export default defineHarness({
   covers: ['src/app/player/scoreboardOverlay/**', 'src/app/player/multiCam/**'],
   stack: 'isolated',
   fixtures: ['scoring-game'],
-  exclusive: false,
+  // The before picture serves another web build on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': {
       devices: [],
@@ -305,7 +324,7 @@ export default defineHarness({
       browser: { role: 'browser', needs: ['video'], codecs: ['hevc'] }
     }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: [],
   secrets: [],
   costUsd: 0,

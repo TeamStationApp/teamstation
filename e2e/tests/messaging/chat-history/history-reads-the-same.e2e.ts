@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
+import { baseline } from '../../../core/baselines'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -286,10 +287,14 @@ async function writeHistory(
 }
 
 /**
- * The history the run's people wrote reads the same on every device when
- * it is read again after the API restarts: `record`, then `compare`.
+ * The history the run's people wrote reads the same on every device when it
+ * is read again after `between`: recorded, then compared, and the last
+ * reader's chat that holds the checkpoint's message opened for it.
  */
-async function readsTheSameAgain(ctx: HarnessContext): Promise<void> {
+async function readsTheSameAfter(
+  ctx: HarnessContext,
+  between: () => Promise<void>
+): Promise<void> {
   const world = await chatWorld(ctx)
   await withDevices(ctx, world, 'history', async devices => {
     const readers = await writeHistory(devices, world)
@@ -299,12 +304,7 @@ async function readsTheSameAgain(ctx: HarnessContext): Promise<void> {
       ctx.artifact('history.json'),
       JSON.stringify(recorded, null, 2)
     )
-    const control = ctx.stack.control
-    if (control == null)
-      throw new BlockedError(
-        'needs the stack’s control route to restart its API'
-      )
-    await control.restartApi()
+    await between()
     const again = await settledHistory(devices, readers, log)
     const changed = differences(recorded, again)
     writeFileSync(ctx.artifact('history.log'), log.join('\n') + '\n')
@@ -340,11 +340,40 @@ async function readsTheSameAgain(ctx: HarnessContext): Promise<void> {
   })
 }
 
+/** Read again after the stack's API restarts. */
+async function readsTheSameAgain(ctx: HarnessContext): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError('needs the stack’s control route to restart its API')
+  await readsTheSameAfter(ctx, async () => {
+    await control.restartApi()
+  })
+}
+
+/**
+ * Written on another build, read on this one: the pinned baseline's web
+ * build and API, made on the stack and served while the history is
+ * written, then the stack's own, with the same database and browsers.
+ */
+async function madeByOneBuild(ctx: HarnessContext): Promise<void> {
+  const builds = ctx.stack.builds
+  await builds.build('other', {
+    ref: baseline('chat-history-before-recovery'),
+    api: true
+  })
+  await builds.serve({ web: 'other', api: 'other' })
+  await readsTheSameAfter(ctx, async () => {
+    await builds.serve({ web: 'current', api: 'current' })
+  })
+}
+
 export default defineHarness({
   ...BROWSER_CHAT_SPEC,
   id: 'messaging/chat-history/history-reads-the-same',
-  // It restarts the stack's API, which no other scenario may share.
+  // It restarts the stack's API, and serves another build on the stack
+  // (`stack-builds`), which no other scenario may share.
   exclusive: true,
+  services: ['stack-builds'],
   title:
     'Every chat a person can read reads the same, word for word and safety number for safety number, when read again',
   covers: [
@@ -356,11 +385,7 @@ export default defineHarness({
   minutes: 12,
   scenarios: {
     'every-chat-reads-the-same-after-a-restart': readsTheSameAgain,
-    'history-made-by-one-build-opens-on-another': async () => {
-      // The legacy check recorded on one build and compared on the next.
-      throw new BlockedError(
-        'needs a stack whose API and web build move to a second ref between recording the history and comparing it; a pool stack serves one ref'
-      )
-    }
+    // The legacy check recorded on one build and compared on the next.
+    'history-made-by-one-build-opens-on-another': madeByOneBuild
   }
 })

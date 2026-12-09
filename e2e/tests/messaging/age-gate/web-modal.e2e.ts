@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 
 import { navTabId } from '../../../../src/app/components/tabBarModel'
 import type { FixtureAccount } from '../../../../src/server/dev/fixtures/accounts'
-import { BlockedError } from '../../../core/result'
 import { signInOnAnySurface } from '../../../core/signIn'
 import {
   defineHarness,
@@ -17,6 +16,7 @@ import {
   enter,
   locked,
   notNow,
+  ok,
   save,
   sheet,
   shot,
@@ -198,16 +198,25 @@ async function messageAsksFirst(ctx: HarnessContext): Promise<void> {
 }
 
 /**
- * The web app reads Apple's answer from a stand-in its bundle defines only
- * on a development serve (`TS_DECLARED_AGE_LOWER` and `_UPPER` in
- * `src/build.mjs`); a pool stack's web build defines it empty.
+ * A web build of the stack's own commit with the stand-in for Apple's age
+ * answer (`TS_DECLARED_AGE_LOWER` and `_UPPER`, which a production build
+ * defines empty; `src/buildTestOptIns.mjs`), made on the stack and served
+ * at its origin.
  */
-function standInServe(lower: string, upper?: string): never {
-  throw new BlockedError(
-    `needs a stack web build served with TS_DECLARED_AGE_LOWER=${lower}` +
-      (upper == null ? '' : ` and TS_DECLARED_AGE_UPPER=${upper}`) +
-      ': a pool stack’s web build defines the stand-in empty'
-  )
+async function standInServe(
+  ctx: HarnessContext,
+  lower: string,
+  upper?: string
+): Promise<void> {
+  const name = upper == null ? `age-${lower}` : `age-${lower}-${upper}`
+  await ctx.stack.builds.build(name, {
+    webEnv: {
+      TS_DECLARED_AGE_STANDIN: '1',
+      TS_DECLARED_AGE_LOWER: lower,
+      ...(upper == null ? {} : { TS_DECLARED_AGE_UPPER: upper })
+    }
+  })
+  await ctx.stack.builds.serve({ web: name })
 }
 
 /**
@@ -215,8 +224,27 @@ function standInServe(lower: string, upper?: string): never {
  * the account reads `apple`.
  */
 async function appleAdult(ctx: HarnessContext): Promise<void> {
-  await ageGateFixture(ctx)
-  standInServe('18')
+  const world = await ageGateFixture(ctx)
+  await standInServe(ctx, '18')
+  const w = await webSignIn(ctx, world.person('parent'))
+  await chatTab(w)
+  await w.m.assertNotVisible({ ...sheet, timeout: 10000 })
+  await w.m.assertNotVisible({ ...locked, timeout: 30000 })
+  await notNow(w.m)
+  await shot(ctx, w.m, 'web-apple-adult-no-modal.png')
+  const given = await age(w)
+  assert.equal(given.band, 'adult')
+  assert.equal(given.isAdult, true)
+  assert.equal(given.ageSource, 'apple')
+}
+
+/** This month's year and month `years` ago, as the modal's fields take them. */
+function yearsAgo(years: number): { year: string; month: string } {
+  const now = new Date()
+  return {
+    year: String(now.getFullYear() - years),
+    month: String(now.getMonth() + 1)
+  }
 }
 
 /**
@@ -225,8 +253,34 @@ async function appleAdult(ctx: HarnessContext): Promise<void> {
  * `apple`.
  */
 async function appleMinor(ctx: HarnessContext): Promise<void> {
-  await ageGateFixture(ctx)
-  standInServe('13', '15')
+  const world = await ageGateFixture(ctx)
+  await standInServe(ctx, '13', '15')
+  const w = await webSignIn(ctx, world.person('parent'))
+  await chatTab(w)
+  await w.m.assertVisible({ ...sheet, timeout: 20000 })
+  await w.m.assertVisible({ text: 'Your Age' })
+  await w.m.assertNotVisible({ ...agree, timeout: 2000 })
+  await shot(ctx, w.m, 'web-apple-minor.png')
+  step('Enter Birth Year and Month')
+  await w.m.tapOn(enter)
+  await w.m.assertVisible({ id: 'chat-age-year', timeout: 10000 })
+  const seventeen = yearsAgo(17)
+  await typeField(w, 'chat-age-year', seventeen.year)
+  await typeField(w, 'chat-age-month', seventeen.month)
+  assert.equal(await saveOn(w), false, 'a 17-year-old’s year is refused')
+  const fourteen = yearsAgo(14)
+  await typeField(w, 'chat-age-year', fourteen.year)
+  await typeField(w, 'chat-age-month', fourteen.month)
+  assert.equal(await saveOn(w), true, 'a 14-year-old’s year is taken')
+  step('Save')
+  await w.m.tapOn(save)
+  await w.m.assertNotVisible({ ...sheet, timeout: 20000 })
+  await w.m.assertNotVisible({ ...locked, timeout: 30000 })
+  await notNow(w.m)
+  const given = await age(w)
+  assert.equal(given.band, 'minor')
+  assert.equal(given.birthYear, Number(fourteen.year))
+  assert.equal(given.ageSource, 'apple')
 }
 
 /**
@@ -234,8 +288,22 @@ async function appleMinor(ctx: HarnessContext): Promise<void> {
  * notice, with no 18 or older; OK returns to Home.
  */
 async function appleUnder13(ctx: HarnessContext): Promise<void> {
-  await ageGateFixture(ctx)
-  standInServe('12')
+  const world = await ageGateFixture(ctx)
+  await standInServe(ctx, '12')
+  const w = await webSignIn(ctx, world.person('fan'))
+  await w.m.assertVisible({
+    css: `[data-testid="${navTabId('chat')}"]`,
+    timeout: 20000
+  })
+  await chatTab(w)
+  await w.m.assertVisible({ ...sheet, timeout: 20000 })
+  await w.m.assertVisible({ text: 'Chat Is for Ages 13 and Up' })
+  await w.m.assertNotVisible({ ...agree, timeout: 2000 })
+  await shot(ctx, w.m, 'web-under13-notice.png')
+  step('OK')
+  await w.m.tapOn(ok)
+  await w.m.assertNotVisible({ ...sheet, timeout: 10000 })
+  assert.equal(await address(w), '/', 'OK returns to Home')
 }
 
 export default defineHarness({
@@ -255,14 +323,15 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['age-gate'],
-  exclusive: false,
+  // The Apple scenarios serve a stand-in web build on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': {
       devices: [],
       browser: { role: 'browser', needs: [] }
     }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: [],
   secrets: [],
   costUsd: 0,

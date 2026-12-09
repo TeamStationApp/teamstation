@@ -6422,8 +6422,9 @@ export class Scenarios {
           await this.ui.device.stopApp({ appId: this.ui.fixture.appId })
         // The bench route exists only in a phone build made with
         // TS_CHAT_BENCH=1, as crypto-bench requires, and in a web bundle
-        // served by `src/build.mjs --serve`; a stack's production web bundle,
-        // like any other build, opens Home.
+        // built with TS_CHAT_BENCH=1 (the stack's bench build, which
+        // conversationRun serves) or served by `src/build.mjs --serve`; any
+        // other build opens Home.
         await this.ui.open('/dev/chat-bench')
         if (
           !(await this.ui.visible(
