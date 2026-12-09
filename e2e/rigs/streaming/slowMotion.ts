@@ -103,7 +103,10 @@ export async function holdThenTap(
   try {
     result = await device.run(holdSteps(platform, trial))
   } catch (error) {
-    if (platform === 'ios' && masonCannot(error)) {
+    if (
+      platform === 'ios' &&
+      masonCannot(error, { commands: ['holdAndTap'] })
+    ) {
       throw new BlockedError(
         `${HOLD_TAP_GAP}: Mason cannot hold and then tap on the iPhone in one command (${String(error)})`
       )
