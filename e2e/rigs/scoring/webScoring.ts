@@ -535,10 +535,6 @@ export class Scoring {
     logos?: 'valid' | 'broken',
     uiAnimations = false
   ): Promise<Opened> {
-    if (logos != null)
-      throw new BlockedError(
-        "team logos are files on the stack's Space: the scoring-field world stores none to show or to break"
-      )
     if (uiAnimations)
       throw new BlockedError(
         'the scoring-field world has no live video for the game page to show'
@@ -550,6 +546,26 @@ export class Scoring {
     const { ctx } = this
     const world = await ctx.fixture('scoring-field')
     this.world = world
+    if (logos != null) {
+      // The pair of logos the world kept for this case, on the game's teams.
+      const pair = logos === 'valid' ? 'Valid' : 'Broken'
+      const away = world.ids[`logo${pair}Away`]
+      const home = world.ids[`logo${pair}Home`]
+      if (world.ids.pictures !== 'stored' || away == null || home == null)
+        throw new BlockedError(
+          world.ids.picturesFailure == null
+            ? "team logos are files on the stack's Space: the scoring-field world stores none to show or to break"
+            : `team logos are files on the stack's Space, and the stack's Space refused the scoring-field world's logos: ${world.ids.picturesFailure}`
+        )
+      await this.sql('update teams set logo_path = $1 where id = $2', [
+        away,
+        world.ids.awayTeam
+      ])
+      await this.sql('update teams set logo_path = $1 where id = $2', [
+        home,
+        world.ids.homeTeam
+      ])
+    }
     if (failedRoster)
       await this.refuse(rosterOutage([world.ids.awayTeam, world.ids.homeTeam]))
     this.token = undefined
