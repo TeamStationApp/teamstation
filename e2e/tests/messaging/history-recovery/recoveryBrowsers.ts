@@ -5,10 +5,28 @@ import { TeamStationClient } from '../../../../src/common/api'
 import type { FixtureAccount } from '../../../../src/server/dev/fixtures/accounts'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
 import type { MaestroDevice } from '../../../core/maestro'
+import { BlockedError } from '../../../core/result'
 import { signedInMark } from '../../../core/signIn'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
 import { scriptLiteral } from '../../../rigs/pageScript'
+
+/**
+ * Why a scenario that serves the pinned `chat-history-before-recovery`
+ * build beside the stack's own is parked (2026-12-09).
+ */
+export const BASELINE_PREDATES_CHAT_AGE =
+  'setup-gap:baseline-predates-chat-age: the chat-history-before-recovery baseline, like every commit before chat history recovery, predates the chat-age change, so its web build shows a Before You Chat sheet that cannot be passed and its API reads columns that no longer exist; it needs an age stand-in route served beside a baseline build'
+
+/**
+ * Parks a scenario that serves a baseline build: called first, before any
+ * build is requested, it blocks with BASELINE_PREDATES_CHAT_AGE. The
+ * scenario's code after it is what runs once a baseline build can be
+ * served beside an age stand-in route, when this call is removed.
+ */
+export function parkedBeforeChatAge(): void {
+  throw new BlockedError(BASELINE_PREDATES_CHAT_AGE)
+}
 
 /** One browser profile: a person's own key store, kept for the whole scenario. */
 export interface Profile {
