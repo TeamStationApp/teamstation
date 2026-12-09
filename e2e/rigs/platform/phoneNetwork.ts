@@ -1,3 +1,4 @@
+import { masonCannot } from '../../core/masonCannot'
 import { BlockedError } from '../../core/result'
 
 /**
@@ -39,20 +40,17 @@ export const STALL_MS = 30000
 /** The reason's prefix for a phone Mason cannot shape. */
 export const SHAPING_GAP = 'mason-gap:network-shaping'
 
-function unsupported(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code
-  return (
-    code === 'UNSUPPORTED' ||
-    String(error).includes('no traffic shaper is configured')
-  )
-}
-
 /** Runs one Mason shaping command, turning "cannot shape" into a block. */
 async function command(send: () => Promise<unknown>): Promise<void> {
   try {
     await send()
   } catch (error) {
-    if (unsupported(error))
+    if (
+      masonCannot(error, {
+        commands: ['setTrafficShape', 'resetTrafficShape'],
+        also: [/no traffic shaper is configured/]
+      })
+    )
       throw new BlockedError(
         `${SHAPING_GAP}: Mason has no traffic shaping for this phone (${String(error)})`
       )

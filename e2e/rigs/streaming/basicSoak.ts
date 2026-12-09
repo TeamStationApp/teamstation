@@ -1,5 +1,5 @@
-import { cpus, loadavg } from 'node:os'
-
+import { type Machine, THIS_MACHINE } from '../../core/localExec'
+import { runEnv } from '../../core/runScope'
 import {
   analyseFrames,
   FRAME_DRAIN_SCRIPT,
@@ -78,17 +78,6 @@ export interface BasicOptions {
   frameLog?: boolean
 }
 
-/** The machine running the soak: its one-minute load average, and how many cores it has. */
-export interface Machine {
-  load: () => number
-  cores: number
-}
-
-const THIS_MACHINE: Machine = {
-  load: () => loadavg()[0],
-  cores: cpus().length
-}
-
 /** How often this machine's load is read. */
 export const LOAD_EVERY_MS = 30_000
 
@@ -106,7 +95,7 @@ export const BASIC_WATCHERS: WatcherRole[] = [
  * use them all.
  */
 export function watchersFromEnv(
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined> = runEnv()
 ): WatcherRole[] | undefined {
   const asked = env.BASIC_WATCHERS?.split(',')
     .map(role => role.trim())

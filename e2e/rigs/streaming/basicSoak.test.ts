@@ -159,12 +159,11 @@ function fakeSession(): {
     clockBase: () => undefined,
     streamId: label => label,
     look,
-    seekTo: async () => null,
+    seekTo: async () => ({ landed: null, reached: false }),
     sleep: async ms => {
       clock.t += ms
     },
     now,
-    shapedIps: {},
     memory: [sampler],
     writeArtifact: (name, text) => {
       written.set(name, text)

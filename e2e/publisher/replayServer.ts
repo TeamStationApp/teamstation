@@ -24,7 +24,7 @@ import {
  * again at its end. Nothing is encoded here, so a droplet of any size keeps
  * up.
  *
- *   node -r sucrase/register e2e/rigs/streaming/replayServer.ts \
+ *   node -r sucrase/register e2e/publisher/replayServer.ts \
  *     --fixtures <dir of <label>.flv> --token-file <file> [--port 9400] [--host 127.0.0.1]
  *
  * Its routes, each but health needing the token as a bearer:

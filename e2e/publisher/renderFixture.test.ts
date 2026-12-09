@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { readClock } from './clockReader'
+import { readClock } from '../rigs/streaming/clockReader'
+import {
+  FPS,
+  HEIGHT,
+  renderFrame,
+  WIDTH
+} from '../rigs/streaming/syntheticFrames'
 import {
   fixtureArgs,
   main,
@@ -9,7 +15,6 @@ import {
   type Pipe,
   renderFixture
 } from './renderFixture'
-import { FPS, HEIGHT, renderFrame, WIDTH } from './syntheticFrames'
 
 /** A pipe that holds back now and then, as a busy ffmpeg does. */
 function pipe(): Pipe & { chunks: Buffer[]; ended: boolean } {
