@@ -347,6 +347,10 @@ export async function soakParts(
       },
       samplers: [
         masonMemorySampler('publisherA', publisherA, DEVELOP_APP),
+        // The develop app alone: Mason samples one app per device by its id,
+        // so Safari's WebContent over the Safari windows, which the xctrace
+        // sampler also counted, is not sampled (GAP memory-profiling-webcontent;
+        // a deviation in the run handoff).
         masonMemorySampler('iphone', iphone, DEVELOP_APP),
         masonMemorySampler('ipad', ipad, DEVELOP_APP),
         tvMemory,
