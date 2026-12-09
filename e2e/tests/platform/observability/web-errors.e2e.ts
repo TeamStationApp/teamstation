@@ -11,7 +11,7 @@ import {
 } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
-  ABOUT_GOLDEN,
+  ABOUT_WEB_GOLDEN,
   openAbout,
   SEND_TEST_ERROR
 } from '../../../rigs/platform/aboutTeamStation'
@@ -97,7 +97,7 @@ export default defineHarness({
       // Before the error: the page's console is clean up to here.
       await ctx.checkpoint('about-sheet', {
         expect: [{ text: SEND_TEST_ERROR }],
-        golden: ABOUT_GOLDEN
+        golden: ABOUT_WEB_GOLDEN
       })
       const from = since()
       await web.m.tapOn({ text: SEND_TEST_ERROR })
