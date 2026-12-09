@@ -459,6 +459,13 @@ function rig(
         },
         launchApp: async ({ appId, stopApp }) => {
           log.push(`tv launchApp ${appId} ${String(stopApp)}`)
+        },
+        startSampler: async ({ appId }) => {
+          log.push(`tv startSampler ${appId}`)
+        },
+        stopSampler: async () => {
+          log.push('tv stopSampler')
+          return { samples: [] }
         }
       })
     }),
@@ -626,9 +633,11 @@ describe('running a targeted scenario', function () {
     await runTargeted(
       r.ctx,
       '/repo',
-      { ...ALL, watchers: ['chrome', 'iphone', 'android'], memory: true },
+      { ...ALL, watchers: ['chrome', 'iphone', 'android', 'tv'], memory: true },
       async session => {
         names = (session.memory ?? []).map(sampler => sampler.name)
+        // The TV's sampler runs on the TV attached through Mason, for TeamStation TV.
+        await session.memory!.find(s => s.name === 'tv-memory')!.start!()
         // Chrome's sampler reads through the browser's and the page's DevTools sessions.
         const chrome = session.memory!.find(s => s.name === 'chrome')!
         expect(await chrome.sample!(T0)).deep.equals([])
@@ -641,8 +650,10 @@ describe('running a targeted scenario', function () {
       'chrome',
       'iphone-memory',
       'android-memory',
+      'tv-memory',
       'stack'
     ])
+    expect(r.log).includes('tv startSampler app.teamstation.tv')
     expect(readFileSync(join(r.dir, 'note.txt'), 'utf8')).equals('hello')
     expect(r.log).includes('browser cdp SystemInfo.getProcessInfo')
     expect(r.log).includes('cdp Performance.getMetrics')
@@ -662,7 +673,7 @@ describe('running a targeted scenario', function () {
     )
   })
 
-  it('samples a leased iPad through Mason, and leaves out Chrome without its sessions and a watcher with no device', async function () {
+  it('samples a leased iPad through Mason, and leaves out Chrome without its sessions and a watcher with no device, the TV included', async function () {
     const ipad = fakeDevice()
     const samplers = memorySamplers(
       { handle: JSON.parse('{"machine": "tm-abcdefghij"}') },
