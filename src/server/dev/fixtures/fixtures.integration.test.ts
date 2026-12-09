@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
 import { buildSchedule } from '../../../common/scheduler/engine'
+import { gumboOfUserId, userIdOfGumbo } from '../../../common/userId'
 import { migrations } from '../../../migrate/migrations'
 import { migrateUp } from '../../../migrate/runner'
 import {
@@ -35,6 +36,7 @@ import {
 } from './cli'
 import { runCoachGame } from './coachGame'
 import { runConversation } from './conversation'
+import { runIdentityFullWidth } from './identityFullWidth'
 import { DATED_DAYS, runMessaging, runMessagingDated } from './messaging'
 import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
@@ -1195,6 +1197,50 @@ describe('fixture worlds', function () {
     expect(refused.ids.picturesFailure).equals(
       'the Space answered 403 AccessDenied'
     )
+  })
+
+  it('identity-full-width gives a full-width viewer with no scoring id and a migrated peer one group', async function () {
+    const world = await runIdentityFullWidth({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    expect(world.world).equals('identity-full-width')
+    expect(world.identity).deep.equals({
+      fullWidthActors: ['fullWidth'],
+      legacyActors: ['legacyPeer'],
+      i2Target: 'new-empty'
+    })
+    const { fullWidth, legacyPeer } = world.accounts
+    const gumbos = await the()
+      .selectFrom('gumbo_ids')
+      .select(['user_id', 'gumbo_id'])
+      .where('user_id', 'in', [fullWidth.userId, legacyPeer.userId] as never)
+      .execute()
+    // The viewer is minted at or above 2^53, and no scoring id is its.
+    expect(gumboOfUserId(fullWidth.userId)).equals(null)
+    expect(gumbos.map(row => row.user_id)).deep.equals([legacyPeer.userId])
+    // The peer's id is its scoring id's.
+    expect(legacyPeer.userId).equals(userIdOfGumbo(Number(gumbos[0].gumbo_id)))
+    const members = await the()
+      .selectFrom('chat_members')
+      .select('user_id')
+      .where('conversation_id', '=', world.ids.group)
+      .execute()
+    expect(members.map(row => row.user_id).sort()).deep.equals(
+      [fullWidth.userId, legacyPeer.userId].sort()
+    )
+    for (const account of [fullWidth, legacyPeer]) {
+      const user = await the()
+        .selectFrom('users')
+        .innerJoin('user_emails', 'user_emails.user_id', 'users.id')
+        .select(['users.is_adult', 'users.login_enabled', 'user_emails.email'])
+        .where('users.id', '=', account.userId as never)
+        .executeTakeFirstOrThrow()
+      expect(user.is_adult, account.role).equals(true)
+      expect(user.login_enabled, account.role).equals(true)
+      expect(user.email, account.role).equals(account.email)
+    }
   })
 
   it('scoring-field keeps a valid and a broken pair of logos, and gives the teams neither', async function () {
