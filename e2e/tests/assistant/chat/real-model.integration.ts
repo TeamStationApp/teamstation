@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { TeamStationClient, type TessMessage } from '../../../../src/common/api'
 import { passwordBytes } from '../../../../src/common/passwordProtocol'
 import { nativeArgon } from '../../../../src/server/auth/passwords'
+import { QUERYING, READING_API } from '../../../../src/server/tess/stepLabels'
 import {
   defineHarness,
   type HarnessContext,
@@ -32,11 +33,16 @@ interface Turn {
   wrote: boolean
 }
 
-/** A tool call is a step; reading the API is "Reading: …" (`stepLabels.ts`). */
+/**
+ * A tool call is a step. Reading the API is `api_get` ("Reading the API" or
+ * "Reading: …") or `graphql_query` ("Querying TeamStation"), which her
+ * prompt sends a team's games with their scores to (`stepLabels.ts`).
+ */
 const toolsUsed = (turn: Turn): string[] => turn.steps
 const readsTheApi = (turn: Turn): boolean =>
   turn.steps.some(
-    step => step === 'Reading the API' || step.startsWith('Reading: ')
+    step =>
+      step === READING_API || step.startsWith('Reading: ') || step === QUERYING
   )
 
 /**
@@ -144,7 +150,10 @@ const CASES: Record<string, Case> = {
   },
   'stats-question-reads-the-api': {
     text: 'How many runs has Demo Hawks scored in its games this season?',
-    check: turn => (readsTheApi(turn) ? null : 'api_get was not called')
+    check: turn =>
+      readsTheApi(turn)
+        ? null
+        : `neither api_get nor graphql_query was called (steps: ${JSON.stringify(toolsUsed(turn))})`
   },
   'chart-request-draws-a-chart-or-table': {
     text: 'Chart our runs per game.',
