@@ -88,6 +88,8 @@ declare module '@mason/types' {
       app: string
       platform: string
       path: string
+      /** A named variant of the run's build; omitted, the default variant. */
+      variant?: string
       version?: string
       buildNumber?: string
     }) => Promise<void>
