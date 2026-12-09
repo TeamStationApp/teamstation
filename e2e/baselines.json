@@ -1,0 +1,14 @@
+{
+  "chat-history-before-recovery": {
+    "sha": "e1886c106eb9d147c534c3d146b802fade0637e4",
+    "reason": "the develop commit just before chat history recovery merged (its first commit, c9a12033d, came in with fa0c78d13): a web build and API with no history recovery"
+  },
+  "native-upgrade-baseline": {
+    "sha": "edea4e5f77a47429a725abbc68d81f0653e01a3f",
+    "reason": "a recent develop app that Mason builds (its build installs through Aikido Safe Chain) and that can point at a stack (it holds 195fa8361: a Mason build names its host, the app takes teamstation-develop://server?origin=); the upgrade rows install it, then the branch's build over it"
+  },
+  "board-overlay-before": {
+    "sha": "3a50bc7f850359dd6bff8157dad3b30a9005efbf",
+    "reason": "the develop commit just before the board overlay merged (src/app/player/scoreboardOverlay, from 37670f61d, came in with 1333b629e): a web build whose players draw no board, for the before pictures, since a branch's merge base with develop already draws it"
+  }
+}

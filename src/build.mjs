@@ -20,6 +20,7 @@ import {
   withIntegrity
 } from './buildCsp.mjs'
 import { buildIosAppBanner } from './buildIosAppBanner.mjs'
+import { testDefines } from './buildTestOptIns.mjs'
 import { workerOutDir, workerUrl } from './buildWorker.mjs'
 import { ASSET_LOADER } from './esbuildLoaders.mjs'
 
@@ -283,20 +284,10 @@ const options = {
       integrityOf(schedulerWasmBytes)
     ),
     TS_FIELD_PREVIEW: process.env.TS_FIELD_PREVIEW === '1' ? 'true' : 'false',
-    // A dev-server stand-in for Apple's age-range answer. Production and a
-    // serve that was not given a finite integer define `''`, which the app
-    // reads as "this platform did not ask". Metro does not inline this name.
-    TS_DECLARED_AGE_LOWER: JSON.stringify(
-      serve && /^-?\d+$/.test(process.env.TS_DECLARED_AGE_LOWER ?? '')
-        ? process.env.TS_DECLARED_AGE_LOWER
-        : ''
-    ),
-    // Its upper bound, for an answer of 13 to 15 or 16 to 17; the same rule.
-    TS_DECLARED_AGE_UPPER: JSON.stringify(
-      serve && /^-?\d+$/.test(process.env.TS_DECLARED_AGE_UPPER ?? '')
-        ? process.env.TS_DECLARED_AGE_UPPER
-        : ''
-    ),
+    // The test opt-ins: a stand-in for Apple's age-range answer and the web
+    // chat bench. Production defines each `''`, which the app reads as off.
+    // Metro does not inline these names.
+    ...testDefines(process.env, serve),
     // Where the app reports crashes; empty reports nothing (src/app/sentry.ts).
     'process.env.TS_SENTRY_DSN': JSON.stringify(
       process.env.TS_SENTRY_DSN ?? ''

@@ -19,6 +19,7 @@ import {
   wallAt,
   type WallTimeline
 } from '../../src/common/wallTimeline'
+import { BlockedError } from '../core/result'
 import type { HarnessContext, WebSession } from '../core/spec'
 import {
   markerGeometry,
@@ -700,4 +701,17 @@ export async function readFrames(m: any, nearMs: number): Promise<Frame[]> {
     at,
     mediaSec
   }))
+}
+
+export const BASELINE_PREDATES_USER_IDS =
+  "setup-gap:baseline-predates-user-ids: the board-overlay-before baseline, like every develop commit before the board overlay merged, predates canonical user ids, so its web build cannot read the signed-in user from today's API and shows the sign-in screen; it needs a baseline served beside an API that answers in the old id form"
+
+/**
+ * Parks a before-picture scenario: called first, before any build is
+ * requested, it blocks with BASELINE_PREDATES_USER_IDS. The scenario's code
+ * after it is what runs once an old build can be served beside an API that
+ * answers in the old id form, when this call is removed.
+ */
+export function parkedBeforeUserIds(): void {
+  throw new BlockedError(BASELINE_PREDATES_USER_IDS)
 }

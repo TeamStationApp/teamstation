@@ -9,6 +9,7 @@ import { WebSocketServer } from 'ws'
 import {
   angleTiles,
   ask,
+  BASELINE_PREDATES_USER_IDS,
   boardBrowser,
   boardInStep,
   type BoardStack,
@@ -26,6 +27,7 @@ import {
   mediaAt,
   nameTexts,
   overrides,
+  parkedBeforeUserIds,
   pause,
   picture,
   pitch,
@@ -92,6 +94,17 @@ function stackOf(overrides: Partial<BoardStack> = {}): BoardStack {
     ...overrides
   }
 }
+
+describe('the parked before pictures', function () {
+  it('block with the baseline-predates-user-ids reason before anything runs', function () {
+    expect(() => {
+      parkedBeforeUserIds()
+    }).to.throw(BASELINE_PREDATES_USER_IDS)
+    expect(BASELINE_PREDATES_USER_IDS).to.match(
+      /^setup-gap:baseline-predates-user-ids: /
+    )
+  })
+})
 
 describe('the board overlay rig', function () {
   afterEach(function () {
