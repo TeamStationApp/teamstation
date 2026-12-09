@@ -1,6 +1,11 @@
 import { expect } from 'chai'
 
-import { pairSoakTv, signInSoakSurface } from './soakPassword'
+import {
+  AUTOFILL_SAVE_NO,
+  dismissAutofillSave,
+  pairSoakTv,
+  signInSoakSurface
+} from './soakPassword'
 import { fakeDevice } from './surfaces/fakes.test'
 
 describe('pairing the soak TV from the fixture owner’s app', function () {
@@ -51,18 +56,24 @@ describe('signing in on an Android phone', function () {
   const account = { email: 'viewer@example.test', password: 'test-only-value' }
   function form(focusPassword: boolean): ReturnType<typeof fakeDevice> {
     let focus = -1
+    let submitted = false
     return fakeDevice({
       hierarchy: () => ({
-        children: [0, 1].map(index => ({
-          type: 'EditText',
-          bounds: { x: 0, y: index * 100, width: 80, height: 40 },
-          focused: index === focus
-        }))
+        children: [
+          ...[0, 1].map(index => ({
+            type: 'EditText',
+            bounds: { x: 0, y: index * 100, width: 80, height: 40 },
+            focused: index === focus
+          })),
+          // Android's save sheet, once the form is sent.
+          ...(submitted ? [{ type: 'Button', id: AUTOFILL_SAVE_NO }] : [])
+        ]
       }),
       tapOn: (value: unknown) => {
         const point = (value as { point?: string }).point
         if (point === '40,20') focus = 0
         if (point === '40,120' && focusPassword) focus = 1
+        if ((value as { text?: string }).text === '^Sign in$') submitted = true
       }
     })
   }
@@ -81,10 +92,36 @@ describe('signing in on an Android phone', function () {
     const taps = calls.filter(([command]) => command === 'tapOn')
     expect(taps.slice(-2)).deep.equals([
       ['tapOn', { text: '^Sign in$', traits: 'button' }],
-      [
-        'tapOn',
-        { id: 'android:id/autofill_save_no', optional: true, timeout: 8000 }
-      ]
+      ['tapOn', { id: 'android:id/autofill_save_no' }]
+    ])
+  })
+
+  it("taps Android's save sheet only when the hierarchy shows it", async function () {
+    const slept: number[] = []
+    const sleep = async (ms: number): Promise<void> => {
+      slept.push(ms)
+    }
+    let looks = 0
+    const late = fakeDevice({
+      hierarchy: () => ({
+        children: ++looks < 3 ? [] : [{ type: 'Button', id: AUTOFILL_SAVE_NO }]
+      })
+    })
+    expect(await dismissAutofillSave(late.device, 4, sleep)).equals(true)
+    expect(late.calls.map(([name]) => name)).deep.equals([
+      'hierarchy',
+      'hierarchy',
+      'hierarchy',
+      'tapOn'
+    ])
+    expect(slept).deep.equals([2000, 2000])
+    const none = fakeDevice({ hierarchy: () => ({ children: [] }) })
+    expect(await dismissAutofillSave(none.device, 4, sleep)).equals(false)
+    expect(none.calls.map(([name]) => name)).deep.equals([
+      'hierarchy',
+      'hierarchy',
+      'hierarchy',
+      'hierarchy'
     ])
   })
 

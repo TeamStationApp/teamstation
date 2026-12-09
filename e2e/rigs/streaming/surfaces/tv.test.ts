@@ -1,13 +1,18 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { fixture, noSleep, png } from './fakes.test'
+import { BlockedError, HarnessError } from '../../../core/result'
+import { awaitable, fakeDevice, fixture, noSleep, png } from './fakes.test'
 import { readScreen } from './hierarchy'
 import {
-  ndiCapture,
+  masonTvCapture,
+  masonTvRemote,
   parseTvDump,
-  remoteHelper,
+  type TvDevice,
+  tvDumpText,
+  type TvElement,
   tvHierarchy,
+  type TvNode,
   TvSurface
 } from './tv'
 
@@ -146,7 +151,7 @@ describe('the TV surface', function () {
     ])
   })
 
-  it('probes tiles from two NDI captures and the dump', async function () {
+  it('probes tiles from two of its pictures and the dump', async function () {
     const { surface } = tv()
     const probe = await surface.probe()
     expect(probe.tiles).deep.equals([
@@ -318,52 +323,139 @@ describe('the TV surface', function () {
     expect(noBar.runs[1]).length(10)
   })
 
-  it('runs the remote helper and the NDI capture as commands', async function () {
-    const execs: Array<[string, string[], Record<string, unknown>]> = []
-    const exec = async (
-      command: string,
-      args: string[],
-      options: { env?: Record<string, string | undefined> }
-    ): Promise<{ stdout: string }> => {
-      execs.push([command, args, options])
-      return { stdout: 'dumped' }
-    }
-    const remote = remoteHelper(
-      {
-        command: ['python3', '/opt/tv/remote.py'],
-        env: { TV_DEVICE_UDID: 'example-device-udid' }
-      },
-      exec
-    )
-    expect(await remote(['select', 'dump'])).equals('dumped')
-    expect(execs[0][0]).equals('python3')
-    expect(execs[0][1]).deep.equals(['/opt/tv/remote.py', 'select', 'dump'])
-    expect((execs[0][2].env as Record<string, string>).TV_DEVICE_UDID).equals(
-      'example-device-udid'
-    )
-    const logged = remoteHelper(
-      { command: ['python3', '/opt/tv/remote.py'], env: {} },
-      async () => ({
-        stdout:
-          '{"project": "/t/p", "log": "/t/p/remote.log"}\nRemote command completed.\n'
-      }),
-      path => `log of ${path}`
-    )
-    expect(await logged(['dump'])).equals('log of /t/p/remote.log')
-    const frame = new Uint8Array([9])
-    const capture = ndiCapture(
-      { command: ['ndi-capture', '--out', '{out}'], out: '/tmp/frame.png' },
-      exec,
-      path => {
-        expect(path).equals('/tmp/frame.png')
-        return frame
+  it('presses, launches, waits and reads the leased TV, one device call per step', async function () {
+    const { device, calls } = fakeDevice({
+      hierarchy: () => ({
+        type: 'Application',
+        text: 'TeamStation TV',
+        children: [{ type: 'Button', text: 'Sign out', focused: true }]
+      })
+    })
+    const slept: number[] = []
+    const remote = masonTvRemote(
+      awaitable(device) as unknown as TvDevice,
+      async ms => {
+        slept.push(ms)
       }
     )
-    expect(await capture()).equals(frame)
-    expect(execs[1]).deep.equals([
-      'ndi-capture',
-      ['--out', '/tmp/frame.png'],
-      {}
+    const shown = await remote([
+      ...['up', 'down', 'left', 'right', 'select', 'menu', 'playpause', 'home'],
+      'app:app.example.tv',
+      'wait:0.5',
+      'dump'
+    ])
+    expect(calls).deep.equals([
+      ['pressKey', { key: 'up' }],
+      ['pressKey', { key: 'down' }],
+      ['pressKey', { key: 'left' }],
+      ['pressKey', { key: 'right' }],
+      ['pressKey', { key: 'select' }],
+      ['pressKey', { key: 'menu' }],
+      ['pressKey', { key: 'playPause' }],
+      ['pressKey', { key: 'home' }],
+      ['launchApp', { appId: 'app.example.tv', stopApp: false }],
+      ['hierarchy', undefined]
+    ])
+    expect(slept).deep.equals([500])
+    expect(parseTvDump(shown)).deep.equals([
+      {
+        type: 'Application',
+        bounds: null,
+        identifier: null,
+        label: 'TeamStation TV',
+        value: null,
+        focused: false
+      },
+      {
+        type: 'Button',
+        bounds: null,
+        identifier: null,
+        label: 'Sign out',
+        value: null,
+        focused: true
+      }
+    ])
+    // Without a dump it answers nothing; an unknown step is refused, naming it.
+    expect(await remote(['select'])).equals('')
+    for (const step of ['swipe', 'toString', 'app:', 'wait:soon']) {
+      const refused = await remote([step]).catch((error: unknown) => error)
+      expect(refused).instanceOf(HarnessError)
+      expect((refused as Error).message).equals(`tv: no remote step "${step}"`)
+    }
+  })
+
+  it("renders Mason's hierarchy as the dump parseTvDump reads back", function () {
+    const elements = parseTvDump(DUMP)
+    const node = (element: TvElement): TvNode => ({
+      type: element.type,
+      ...(element.identifier == null ? {} : { id: element.identifier }),
+      ...(element.label == null ? {} : { text: element.label }),
+      ...(element.value == null ? {} : { value: element.value }),
+      ...(element.bounds == null ? {} : { bounds: element.bounds }),
+      ...(element.focused ? { focused: true } : {})
+    })
+    const [app, ...rest] = elements
+    const text = tvDumpText({ ...node(app), children: rest.map(node) })
+    expect(parseTvDump(text)).deep.equals(elements)
+    expect(text.split('\n')[1]).match(/^ {2}Window/)
+    // A line break in a label stays on its line; an unnamed type reads as Other.
+    expect(
+      parseTvDump(tvDumpText({ text: "two\nlines, 'quoted'" }))
+    ).deep.equals([
+      {
+        type: 'Other',
+        bounds: null,
+        identifier: null,
+        label: "two lines, 'quoted'",
+        value: null,
+        focused: false
+      }
+    ])
+    expect(tvDumpText(null)).equals('')
+  })
+
+  it("saves the leased TV's picture, and blocks a look Mason gives no picture for", async function () {
+    const picture = png(4, 4)
+    const written: Array<[string, Uint8Array]> = []
+    const write = (file: string, data: Uint8Array): void => {
+      written.push([file, data])
+    }
+    const { device } = fakeDevice({ screenshot: () => picture })
+    const capture = masonTvCapture(
+      awaitable(device) as unknown as TvDevice,
+      '/run/tv-picture.png',
+      write
+    )
+    expect(await capture()).equals(picture)
+    expect(written).deep.equals([['/run/tv-picture.png', picture]])
+    const none = fakeDevice({ screenshot: () => new Uint8Array() })
+    const blind = masonTvCapture(
+      awaitable(none.device) as unknown as TvDevice,
+      '/run/tv-picture.png',
+      write
+    )
+    const refused = await blind().catch((error: unknown) => error)
+    expect(refused).instanceOf(BlockedError)
+    expect((refused as Error).message).equals(
+      'mason-gap:tv-picture: Mason gave no picture of the TV'
+    )
+    expect(written).length(1)
+    const surface = new TvSurface({
+      remote: async () => DUMP,
+      capture: blind,
+      bundleId: 'app.example.tv',
+      appName: 'TeamStation TV',
+      joinSteps: [],
+      sleep: noSleep
+    })
+    const look = await surface.probe()
+    expect(look.reason).equals(
+      'tv: no picture: mason-gap:tv-picture: Mason gave no picture of the TV'
+    )
+    expect(look.tiles!.map(tile => tile.advancing)).deep.equals([
+      null,
+      null,
+      null
     ])
   })
 
