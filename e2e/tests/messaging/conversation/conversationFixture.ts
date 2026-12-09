@@ -32,6 +32,11 @@ import {
 import { personInitialsOf } from '../../../../src/app/components/initials'
 import { TeamStationClient } from '../../../../src/common/api'
 import { asUserId } from '../../../../src/common/userId'
+import {
+  type IdentityFullWidthManifest,
+  TARGET_BODY as I2_TARGET_BODY,
+  WORLD as IDENTITY_WORLD
+} from '../../../../src/server/dev/fixtures/identityFullWidthData'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
@@ -43,11 +48,21 @@ import type {
   Chat2Surface
 } from '../../../fixtures/chat2Fixture'
 import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
+import {
+  chatKeyFile,
+  I2_ACTORS,
+  i2Actor,
+  i2Fixture,
+  type I2Provider
+} from '../../../rigs/chat/identityFullWidth'
 import { stackFetch } from '../../../rigs/chat/stackFetch'
 import type {
   ConversationAccess,
   ConversationPeer
 } from './conversationScenarios'
+
+/** The conversation world's name, whose people the scenarios run as. */
+const CONVERSATION_WORLD = 'conversation'
 
 /** What the private chat2 fixture proxy did and a pool stack does not. */
 export const NO_FIXTURE_PROXY =
@@ -108,31 +123,34 @@ function markerPhoto(path: string): string {
 /**
  * Seeds the world and writes its history, then answers the scenarios'
  * fixture for `surface`. Each scenario has its own run, so nothing here is
- * shared with another.
+ * shared with another. For `method` I2 it also seeds the
+ * `identity-full-width` world and lays its viewer and legacy peer over the
+ * fixture (`i2Fixture`); every other method sees the conversation world's.
  */
 export async function conversationRun(
   ctx: HarnessContext,
   surface: Chat2Surface,
   appId: string,
-  physical: boolean
+  physical: boolean,
+  method?: string
 ): Promise<ConversationRun> {
-  const world = await ctx.fixture('conversation')
+  const world = await ctx.fixture(CONVERSATION_WORLD)
   const control = ctx.stack.control
   if (control == null)
     throw new BlockedError('this stack has no control routes for its database')
   const origin = ctx.stack.origin.replace(/\/$/, '')
   const keysDir = join(ctx.runDir, 'chat-keys')
   mkdirSync(keysDir, { recursive: true, mode: 0o700 })
-  const account = (key: string): (typeof world.accounts)[string] => {
+  type Person = (typeof world.accounts)[string]
+  const account = (key: string): Person => {
     const found = world.accounts[ACTORS[key] ?? key]
     assert(found != null, `the conversation world has no ${key}`)
     return found
   }
-  const signedIn = async (
-    key: string,
+  const signIn = async (
+    person: Person,
     signal?: AbortSignal
   ): Promise<TeamStationClient> => {
-    const person = account(key)
     const client = new TeamStationClient({
       baseUrl: origin + '/api/v1',
       // A busy stack can answer later than the app's 10 s offline deadline.
@@ -164,14 +182,17 @@ export async function conversationRun(
     )
     return client
   }
-  const open: ConversationPeer[] = []
-  const peer = async (
+  const signedIn = async (
     key: string,
     signal?: AbortSignal
+  ): Promise<TeamStationClient> => await signIn(account(key), signal)
+  const open: ConversationPeer[] = []
+  const enrol = async (
+    person: Person,
+    keyFile: string,
+    signal?: AbortSignal
   ): Promise<ConversationPeer> => {
-    const person = account(key)
-    const keyFile = join(keysDir, (ACTORS[key] ?? key) + '.json')
-    const client = await signedIn(key, signal)
+    const client = await signIn(person, signal)
     const kept: { identity?: string } = {}
     const store: ChatKeyStore = {
       exists: async () => existsSync(keyFile),
@@ -234,6 +255,22 @@ export async function conversationRun(
     open.push(handle)
     return handle
   }
+  const peer = async (
+    key: string,
+    signal?: AbortSignal
+  ): Promise<ConversationPeer> =>
+    await enrol(
+      account(key),
+      chatKeyFile(keysDir, CONVERSATION_WORLD, ACTORS[key] ?? key),
+      signal
+    )
+  // I2's own pair, over the identity-full-width world once it is seeded.
+  let i2:
+    | {
+        account: (key: string) => Person
+        peer: (key: string, signal?: AbortSignal) => Promise<ConversationPeer>
+      }
+    | undefined
 
   // A failure while the history is written stops the engines already open.
   let built = false
@@ -364,7 +401,7 @@ export async function conversationRun(
     const listed = async (
       who: ConversationPeer,
       id: string
-    ): Promise<{ id: string; title: string; identityLabel: string }> => {
+    ): Promise<Conversation & { identityLabel: string }> => {
       const row = (await who.client.chatConversations()).find(c => c.id === id)
       assert(row != null, 'The person must list the conversation')
       const title =
@@ -373,18 +410,21 @@ export async function conversationRun(
           : (row.scopeName ?? row.title ?? '')
       return { id, title, identityLabel: title }
     }
+    const memberOf = (
+      member: (typeof view.members)[number]
+    ): NonNullable<Chat2Fixture['members']>[number] => ({
+      userId: asUserId(member.userId),
+      name: member.shortName,
+      role: member.label,
+      search: member.shortName
+    })
     const members = [...view.members]
       .sort(
         (a, b) =>
           Number(b.shortName.startsWith('Jordan')) -
           Number(a.shortName.startsWith('Jordan'))
       )
-      .map(member => ({
-        userId: asUserId(member.userId),
-        name: member.shortName,
-        role: member.label,
-        search: member.shortName
-      }))
+      .map(memberOf)
     const viewerName =
       view.members.find(member => member.userId === account('viewer').userId)
         ?.shortName ?? account('viewer').displayName
@@ -445,7 +485,7 @@ export async function conversationRun(
       driver: 'devicelab',
       physical
     }
-    const f = {
+    let f = {
       schema: 1,
       synthetic: true,
       disposable: true,
@@ -522,6 +562,57 @@ export async function conversationRun(
       cleanupServices: false,
       matrix: []
     } as unknown as Chat2Fixture
+
+    // I2: the identity-full-width world's viewer, enrolled as its own
+    // provider before the browser links, and its legacy peer, who writes
+    // the target. Each keeps its keys under the world's own directory, so
+    // no file is a conversation person's.
+    if (method === 'I2') {
+      const identity = (await ctx.fixture(
+        IDENTITY_WORLD
+      )) as IdentityFullWidthManifest
+      mkdirSync(join(keysDir, IDENTITY_WORLD), { recursive: true, mode: 0o700 })
+      const i2Account = (key: string): Person => {
+        const name = i2Actor('I2', key)
+        const found = name == null ? undefined : identity.accounts[name]
+        assert(found != null, `the ${IDENTITY_WORLD} world has no ${key}`)
+        return found
+      }
+      const i2KeyFile = (key: string): string =>
+        chatKeyFile(keysDir, IDENTITY_WORLD, I2_ACTORS[key])
+      i2 = {
+        account: i2Account,
+        peer: async (key, signal) =>
+          await enrol(i2Account(key), i2KeyFile(key), signal)
+      }
+      const providers: Record<string, I2Provider> = {}
+      const enrolled: Record<string, ConversationPeer> = {}
+      // The viewer first, so the peer's target is granted to it.
+      for (const key of ['viewer', 'legacyPeer']) {
+        const handle = await i2.peer(key)
+        const keyFile = i2KeyFile(key)
+        const sessionFile = keyFile.replace(/\.json$/, '.session.json')
+        writeFileSync(
+          sessionFile,
+          JSON.stringify({ token: handle.client.token }),
+          { mode: 0o600 }
+        )
+        providers[key] = { keyFile, sessionFile }
+        enrolled[key] = handle
+      }
+      const i2Group = identity.ids.group
+      const i2Target = await post(enrolled.legacyPeer, i2Group, I2_TARGET_BODY)
+      const i2View = await enrolled.viewer.engine.open(i2Group)
+      f = i2Fixture(f, identity, {
+        viewer: providers.viewer,
+        peer: providers.legacyPeer,
+        target: message(i2Target),
+        members: i2View.members.map(memberOf),
+        group: await listed(enrolled.viewer, i2Group)
+      })
+      // The scenario opens its own engines on these keys.
+      for (const handle of Object.values(enrolled)) handle.close()
+    }
 
     // The page's own media requests, for `snapshot` `media` in the browser.
     const media: Array<Record<string, unknown>> = []
@@ -645,9 +736,23 @@ export async function conversationRun(
           )
       }
     }
+    // I2's actors are the identity world's; every other key, and every key
+    // of another method, the conversation world's.
+    const i2Of = (key: string): typeof i2 =>
+      method != null && i2Actor(method, key) != null ? i2 : undefined
     const access: ConversationAccess = {
-      peer: async (_f, key, signal) => await peer(key, signal),
-      client: async (_f, key, signal) => await signedIn(key, signal),
+      peer: async (_f, key, signal) => {
+        const pair = i2Of(key)
+        return pair == null
+          ? await peer(key, signal)
+          : await pair.peer(key, signal)
+      },
+      client: async (_f, key, signal) => {
+        const pair = i2Of(key)
+        return pair == null
+          ? await signedIn(key, signal)
+          : await signIn(pair.account(key), signal)
+      },
       control: answer,
       // The legacy guard kept captures from being lost before an account
       // switch; the harness keeps each run's own pictures.
