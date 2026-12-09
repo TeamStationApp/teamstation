@@ -1474,9 +1474,13 @@ describe('the harness entry', function () {
     )
     return file
   }
-  /** Machines whose forwards answer 40123, recording each call; `ended` says whether and why a forward ended. */
+  /**
+   * Machines whose forwards answer 40123, recording each call; `ended` says
+   * whether and why a forward ended, `dropped` why the relay last dropped it.
+   */
   const machines = (
-    ended: () => string | undefined = () => undefined
+    ended: () => string | undefined = () => undefined,
+    dropped: () => string | undefined = () => undefined
   ): {
     remoteFor: (machine: string) => MachineRemote
     calls: string[]
@@ -1490,6 +1494,7 @@ describe('the harness entry', function () {
           return {
             port: 40123,
             ended,
+            dropped,
             close: async () => {
               calls.push('close')
             }
@@ -1502,17 +1507,20 @@ describe('the harness entry', function () {
     stack: {
       kind: 'isolated',
       origin: 'https://stack.example.test',
-      services: [],
+      services: ['stream-publisher'],
       handle: file
     }
   })
+  /** A spec that needs the stack's publisher, so the handed stack is opened for it. */
+  const streamingSpec = (scenario: (ctx: any) => Promise<void>): E2eSpec =>
+    specWith(scenario, { services: ['stream-publisher'] })
 
   it('opens the handed stack for the scenario as ctx.stack.attached, its database on the forward, and closes it after', async function () {
     const { remoteFor, calls } = machines()
     const file = handleFile()
     let attached: any
     const result = await runScenario(
-      specWith(async ctx => {
+      streamingSpec(async ctx => {
         attached = ctx.stack.attached
         calls.push('scenario')
       }),
@@ -1546,7 +1554,7 @@ describe('the harness entry', function () {
     ] as const) {
       const { remoteFor, calls } = machines()
       const result = await runScenario(
-        specWith(async () => {
+        streamingSpec(async () => {
           throw thrown
         }),
         'go',
@@ -1563,7 +1571,7 @@ describe('the harness entry', function () {
     const why = 'mason ssh exited 255'
     const failing = machines(() => why)
     const failed = await runScenario(
-      specWith(async () => {
+      streamingSpec(async () => {
         throw new Error('connection refused')
       }),
       'go',
@@ -1577,7 +1585,7 @@ describe('the harness entry', function () {
 
     const checked = machines(() => why)
     const unchecked = await runScenario(
-      specWith(async () => undefined),
+      streamingSpec(async () => undefined),
       'go',
       handoff(withHandle(handleFile())),
       { maestro: fakeClient([]) },
@@ -1586,7 +1594,44 @@ describe('the harness entry', function () {
     expect(unchecked.status).equals('passed')
   })
 
-  it('leaves ctx.stack.attached unset without a handle, and opens nothing', async function () {
+  it('fails as the harness a failing scenario whose forward dropped and restarted, and keeps a pass', async function () {
+    const why = 'the relay closed the channel'
+    const failing = machines(undefined, () => why)
+    const failed = await runScenario(
+      streamingSpec(async ctx => {
+        await ctx.checkpoint('home', { expect: [{ text: 'Home' }] })
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      {
+        maestro: fakeClient([], {
+          assertVisible: async () => {
+            const error = new Error('Element not found: Home')
+            error.name = 'MaestroError'
+            throw error
+          }
+        })
+      },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(failed.status).equals('harness-error')
+    expect(failed.reason).equals(
+      `forward to tm-abcdefghij dropped and restarted: ${why}`
+    )
+    expect(failing.calls).contains('close')
+
+    const kept = machines(undefined, () => why)
+    const passed = await runScenario(
+      streamingSpec(async () => undefined),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: kept.remoteFor }
+    )
+    expect(passed.status).equals('passed')
+  })
+
+  it('opens nothing for a spec that needs no stream-publisher or rtmp-bench, though a handle is handed', async function () {
     const { remoteFor, calls } = machines()
     let attached: unknown = 'unread'
     const result = await runScenario(
@@ -1594,7 +1639,30 @@ describe('the harness entry', function () {
         attached = ctx.stack.attached
       }),
       'go',
-      handoff(),
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached).equals(undefined)
+    expect(calls).deep.equals([])
+  })
+
+  it('leaves ctx.stack.attached unset without a handle, and opens nothing', async function () {
+    const { remoteFor, calls } = machines()
+    let attached: unknown = 'unread'
+    const result = await runScenario(
+      streamingSpec(async ctx => {
+        attached = ctx.stack.attached
+      }),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: ['stream-publisher']
+        }
+      }),
       { maestro: fakeClient([]) },
       { ...deps, remoteFor }
     )
@@ -1613,7 +1681,7 @@ describe('the harness entry', function () {
       const calls: string[] = []
       const { remoteFor, calls: opened } = machines()
       const result = await runScenario(
-        specWith(async () => undefined),
+        streamingSpec(async () => undefined),
         'go',
         handoff(withHandle(file)),
         { maestro: fakeClient(calls) },
