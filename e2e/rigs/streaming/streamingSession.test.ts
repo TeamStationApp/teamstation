@@ -231,6 +231,15 @@ describe('opening a streaming world', function () {
       client(['qa+soak-owner@example.test']) as never,
       'qa@example.test'
     )
+    // The runner's baseline accounts (harness mailbox) and a restored dump's pass.
+    await refuseRealAccounts(
+      client([
+        'qa+soak-owner@example.test',
+        'e2e+admin@example.test',
+        'dumps+coach@example.test'
+      ]) as never,
+      'qa@example.test'
+    )
     expect(
       await rejection(
         refuseRealAccounts(
@@ -243,6 +252,7 @@ describe('opening a streaming world', function () {
       )
     ).instanceOf(HarnessError)
     expect(seen).deep.equals([
+      'select email from user_emails',
       'select email from user_emails',
       'select email from user_emails'
     ])
