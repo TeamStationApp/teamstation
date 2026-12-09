@@ -2308,7 +2308,9 @@ async function runMode(
           new Set(outcomes).size === outcomes.length,
         'Explicit unique pending outcomes required'
       )
-      const pendingDelay: number = 15000
+      // Held long enough for the remount, B's round trip and the newer draft
+      // on a phone driven through Mason, which takes about 19 s.
+      const pendingDelay: number = 30000
       assert(
         pendingDelay === 15000 || pendingDelay === 30000,
         'Supported externally controlled native pending test delay required'
@@ -3197,7 +3199,10 @@ async function runMode(
       const quote = strings(flatten(reply)).find(isQuoteJump)
       assert(quote != null)
       const gateId = `native-${platform}-cancel-${Date.now()}`
-      await faults.control([platform, 'delay', gateId, '15000'])
+      // Held through the quote tap, the drag and the anchor read on a phone
+      // driven through Mason.
+      const cancelDelay = 30000
+      await faults.control([platform, 'delay', gateId, String(cancelDelay)])
       await tapRowQuote(m, `chat-message-${deep.replyId}`)
       const centerX = Math.round(reply.bounds.x + reply.bounds.width * 0.6)
       const centerY = Math.round(reply.bounds.y + reply.bounds.height * 0.5)
@@ -3238,11 +3243,11 @@ async function runMode(
         gateId,
         dragDoneAt,
         anchorAt,
-        delayMs: 15000,
+        delayMs: cancelDelay,
         anchorId: anchor.id,
         before: anchor.bounds
       }
-      const untilResponse = Date.now() + 16000
+      const untilResponse = Date.now() + cancelDelay + 1000
       while (Date.now() < untilResponse)
         await new Promise(resolve => setTimeout(resolve, 250))
       const after = flatten(await m.hierarchy())
