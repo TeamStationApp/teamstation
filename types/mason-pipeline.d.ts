@@ -116,7 +116,8 @@ declare module '@mason/types' {
   }
   export interface StageOptions {
     name?: string
-    on: NodeSelector
+    /** One selector, or a list tried in order when no connected node matches. */
+    on: NodeSelector | readonly NodeSelector[]
     tools?: Record<string, unknown>
     timeout?: string
     publishes?: string[]
