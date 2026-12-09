@@ -849,22 +849,35 @@ describe('running a targeted scenario', function () {
       await session.sleep(10 * 60_000)
       const target = T0 + 5 * 60_000
       r.landings.push(target + 8000, target + 3000, target + 500)
-      expect(await session.seekTo(tv, target)).equals(target + 500)
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 500,
+        reached: true
+      })
       expect(r.scrubs).length(3)
       expect(r.scrubs[0]).closeTo(5 / 11, 0.001)
       expect(r.scrubs[1]).lessThan(r.scrubs[0])
       expect(r.scrubs[2]).lessThan(r.scrubs[1])
       r.scrubs.length = 0
       r.landings.push(target + 1000)
-      expect(await session.seekTo(tv, target)).equals(target + 1000)
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 1000,
+        reached: true
+      })
       expect(r.scrubs).length(1)
       r.scrubs.length = 0
       r.landings.push(target + 9000, target + 9000, target + 9000)
-      expect(await session.seekTo(tv, target)).equals(target + 9000)
+      // Three tries and never within two seconds: it says it did not get there.
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 9000,
+        reached: false
+      })
       expect(r.scrubs).length(3)
       r.scrubs.length = 0
       r.clocks.fail = true
-      expect(await session.seekTo(tv, T0 + 99 * 60_000)).equals(null)
+      expect(await session.seekTo(tv, T0 + 99 * 60_000)).deep.equals({
+        landed: null,
+        reached: false
+      })
       expect(r.scrubs).deep.equals([1])
     })
   })

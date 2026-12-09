@@ -159,7 +159,7 @@ function fakeSession(): {
     clockBase: () => undefined,
     streamId: label => label,
     look,
-    seekTo: async () => null,
+    seekTo: async () => ({ landed: null, reached: false }),
     sleep: async ms => {
       clock.t += ms
     },

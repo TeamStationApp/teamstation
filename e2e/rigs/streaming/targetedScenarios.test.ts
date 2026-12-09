@@ -218,6 +218,8 @@ export function session(
   watchers: Array<ReturnType<typeof watcher>>,
   options: {
     noClocksOnSeek?: boolean
+    /** Every seek stays where the bar was, as a touch on a hidden scrub line does. */
+    seekMissed?: boolean
   } = {}
 ): Fake {
   const dir = mkdtempSync(join(tmpdir(), 'targeted-scenarios-'))
@@ -277,11 +279,18 @@ export function session(
     look: async w => byWatcher.get(w)!.look(),
     seekTo: async (w, targetMs) => {
       const head = byWatcher.get(w)!.head
+      if (options.seekMissed === true) {
+        return { landed: shown(head, now()), reached: false }
+      }
       const landed = Math.min(Math.max(targetMs, T0), now())
       head.anchor = landed
       head.anchorAt = now()
       if (head.paused) head.frozen = landed
-      return options.noClocksOnSeek === true ? null : landed
+      const read = options.noClocksOnSeek === true ? null : landed
+      return {
+        landed: read,
+        reached: read != null && Math.abs(read - targetMs) < 2000
+      }
     },
     sleep,
     now
@@ -332,14 +341,32 @@ describe('the gap-seek scenario', function () {
     ])
   })
 
-  it('says where a seek landed when the clocks could not be read', async function () {
+  it('blocks the look in the hole when the seek landed unread', async function () {
     const world = makeWorld(THREE)
     const fake = session(world, [watcher(world, 'chrome')], {
       noClocksOnSeek: true
     })
     await gapSeek.run(fake.session)
-    expect(fake.steps[0].observed).match(/^landed unread;/)
-    expect(fake.steps[0].verdict).equals('failed')
+    expect(fake.steps[0].observed).match(
+      /^the seek did not reach the hole: landed unread;/
+    )
+    expect(fake.steps[0].verdict).equals('blocked')
+  })
+
+  it('blocks the look in the hole, never fails it, when the seek stayed where the bar was', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone')], {
+      seekMissed: true
+    })
+    await gapSeek.run(fake.session)
+    expect(verdictsOf(fake.steps)[0]).deep.equals([
+      'iphone',
+      'gap-seek-paused-in-hole',
+      'blocked'
+    ])
+    expect(fake.steps[0].observed).match(
+      /^the seek did not reach the hole: landed \d\d:\d\d:\d\d\.\d{3};/
+    )
   })
 
   it('blocks a look whose clocks could not be read, and fails one without the hole', async function () {
@@ -381,7 +408,7 @@ describe('the angle-ends scenario', function () {
     expect(fake.steps[1].observed).match(/^landed 0 s from the middle;/)
   })
 
-  it('fails a watcher that says catching up, and one whose seek is unread', async function () {
+  it('fails a watcher that says catching up, and blocks the seek it never read', async function () {
     const world = makeWorld(THREE)
     const fake = session(world, [watcher(world, 'iphone', ['catchingUp'])], {
       noClocksOnSeek: true
@@ -389,10 +416,12 @@ describe('the angle-ends scenario', function () {
     await angleEnds.run(fake.session)
     expect(verdictsOf(fake.steps)).deep.equals([
       ['iphone', 'angle-ends', 'failed'],
-      ['iphone', 'finished-game-seek', 'failed']
+      ['iphone', 'finished-game-seek', 'blocked']
     ])
     expect(fake.steps[0].observed).match(/^said catching up; /)
-    expect(fake.steps[1].observed).match(/^landed unread;/)
+    expect(fake.steps[1].observed).match(
+      /^the seek did not reach the middle: landed unread;/
+    )
   })
 
   it('fails a watcher whose ended camera is simply gone, and one with no player', async function () {
@@ -420,6 +449,23 @@ describe('the publisher-outage scenario', function () {
       ['chrome', 'publisher-outage-rewound-after', 'passed']
     ])
     expect(world.publisherCalls).deep.equals(['cut SynthA 45', 'cut SynthA 45'])
+  })
+
+  it('blocks the rewound rejoin of a watcher whose rewind never got there', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'chrome')], {
+      seekMissed: true
+    })
+    await publisherOutage.run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['chrome', 'publisher-outage-live-during', 'passed'],
+      ['chrome', 'publisher-outage-live-after', 'passed'],
+      ['chrome', 'publisher-outage-rewound-during', 'passed'],
+      ['chrome', 'publisher-outage-rewound-after', 'blocked']
+    ])
+    expect(fake.steps[3].observed).match(
+      /^the seek did not reach a minute behind live: /
+    )
   })
 
   it('fails a watcher whose camera that is out is simply gone', async function () {
