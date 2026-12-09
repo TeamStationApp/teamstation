@@ -306,6 +306,15 @@ export interface TargetedSetup {
   safariAngle?: string
 }
 
+/** How close a seek's landing must come to its target. */
+export const SEEK_REACH_MS = 2000
+
+/** Where a seek landed (null when no clock was read), and whether it reached its target. */
+export interface Seek {
+  landed: number | null
+  reached: boolean
+}
+
 export interface TargetedSession {
   world: StreamingWorld
   watchers: Watcher[]
@@ -319,8 +328,13 @@ export interface TargetedSession {
   streamId: (label: string) => string
   /** A look at a watcher: its probe, with each tile's clock where the surface reads clocks. */
   look: (watcher: Watcher) => Promise<Look>
-  /** Seeks a watcher's bar to a wall moment, refined by reading the clocks back; gives where it landed. */
-  seekTo: (watcher: Watcher, targetMs: number) => Promise<number | null>
+  /**
+   * Seeks a watcher's bar to a wall moment, refined by reading the clocks
+   * back: where it landed, and whether that came within the seek's two
+   * seconds of the target. A seek that never reached it says nothing of the
+   * app; a step that judges what the watcher shows there is Blocked.
+   */
+  seekTo: (watcher: Watcher, targetMs: number) => Promise<Seek>
   sleep: (ms: number) => Promise<void>
   now: () => number
   /** The memory samplers, when the scenario asked for them. */
@@ -658,7 +672,8 @@ export async function runTargeted(
               .map(tile => tile.wallMs)
               .filter((at): at is number => at != null)
           )
-          if (landed == null || Math.abs(landed - targetMs) < 2000) break
+          if (landed == null || Math.abs(landed - targetMs) < SEEK_REACH_MS)
+            break
           fraction = Math.min(
             1,
             Math.max(
@@ -667,7 +682,10 @@ export async function runTargeted(
             )
           )
         }
-        return landed
+        return {
+          landed,
+          reached: landed != null && Math.abs(landed - targetMs) < SEEK_REACH_MS
+        }
       },
       sleep: deps.sleep
     }

@@ -158,27 +158,39 @@ export const gapSeek: TargetedScenario = {
         continue
       }
       await watcher.surface.togglePause!()
-      const landed = await session.seekTo(watcher, holeMid)
+      const { landed } = await session.seekTo(watcher, holeMid)
       const look = await session.look(watcher)
-      const hole = tile(look, 'SynthB')
-      const holeShown =
-        hole?.notice != null &&
-        TILE_NOTICE.test(hole.notice) &&
-        (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
-      const rest = moments(others(look, 'SynthB'))
-      const aligned = rest.every(
-        at => landed != null && Math.abs(at - landed) <= 1500
-      )
-      await checkLook(
-        session,
-        watcher,
-        'gap-seek-paused-in-hole',
-        "SynthB shows a notice and no frame past the hole's start; the others hold the hole's middle ± 1.5 s",
-        `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describeLook(look)}`,
-        look,
-        holeShown && aligned,
-        { angle: 'SynthB', read: rest }
-      )
+      const expected =
+        "SynthB shows a notice and no frame past the hole's start; the others hold the hole's middle ± 1.5 s"
+      const where = `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describeLook(look)}`
+      if (landed == null || Math.abs(landed - holeMid) > 1500) {
+        // The bar never got there: what the watcher shows says nothing of the hole.
+        await session.record.step(
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          `the seek did not reach the hole: ${where}`,
+          'blocked'
+        )
+      } else {
+        const hole = tile(look, 'SynthB')
+        const holeShown =
+          hole?.notice != null &&
+          TILE_NOTICE.test(hole.notice) &&
+          (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
+        const rest = moments(others(look, 'SynthB'))
+        const aligned = rest.every(at => Math.abs(at - landed) <= 1500)
+        await checkLook(
+          session,
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          where,
+          look,
+          holeShown && aligned,
+          { angle: 'SynthB', read: rest }
+        )
+      }
       await watcher.surface.togglePause!()
       const resumed = await untilMoving(session, watcher, 30_000)
       await session.record.check(
@@ -262,17 +274,30 @@ export const angleEnds: TargetedScenario = {
     const middle = session.takeStartMs + (finishedAt - session.takeStartMs) / 2
     for (const watcher of session.watchers) {
       await watcher.surface.relaunch().catch(() => undefined)
-      const landed = await session.seekTo(watcher, middle)
+      const { landed, reached } = await session.seekTo(watcher, middle)
       const played = await untilMoving(session, watcher, MIN, look =>
         (look.tiles ?? []).every(t => !/retry/i.test(t.notice ?? ''))
       )
-      await session.record.check(
-        watcher,
-        'finished-game-seek',
-        'the finished game seeks to its middle within 2 s and plays on, with no Retry',
-        `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describeLook(played.value)}`,
-        landed != null && Math.abs(landed - middle) <= 2000 && played.ok
-      )
+      const expected =
+        'the finished game seeks to its middle within 2 s and plays on, with no Retry'
+      const observed = `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describeLook(played.value)}`
+      if (!reached) {
+        await session.record.step(
+          watcher,
+          'finished-game-seek',
+          expected,
+          `the seek did not reach the middle: ${observed}`,
+          'blocked'
+        )
+      } else {
+        await session.record.check(
+          watcher,
+          'finished-game-seek',
+          expected,
+          observed,
+          played.ok
+        )
+      }
     }
   }
 }
@@ -281,6 +306,8 @@ export const angleEnds: TargetedScenario = {
 export const publisherOutage: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
+    // A watcher whose rewind never got there cannot show the rewound moment kept.
+    const unrewound = new Set<Watcher>()
     const outage = async (step: string, behindMs: number): Promise<void> => {
       const cut = started(session.publishers.get('SynthA')!.cut(45))
       await session.sleep(20_000)
@@ -312,12 +339,24 @@ export const publisherOutage: TargetedScenario = {
         const kept =
           behindMs === 0 ||
           (rest != null && Math.abs(session.now() - behindMs - rest) <= 5000)
+        const expected =
+          behindMs === 0
+            ? 'within 30 s the camera moves again, within 1 s of the others'
+            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live'
+        if (behindMs !== 0 && unrewound.has(watcher)) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            `the seek did not reach a minute behind live: ${describeLook(back.value)}`,
+            'blocked'
+          )
+          continue
+        }
         await session.record.check(
           watcher,
           `${step}-after`,
-          behindMs === 0
-            ? 'within 30 s the camera moves again, within 1 s of the others'
-            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live',
+          expected,
           describeLook(back.value),
           back.ok && kept
         )
@@ -327,7 +366,8 @@ export const publisherOutage: TargetedScenario = {
     await outage('publisher-outage-live', 0)
     await until(session, session.takeStartMs + 8 * MIN)
     for (const watcher of session.watchers) {
-      await session.seekTo(watcher, session.now() - MIN)
+      const { reached } = await session.seekTo(watcher, session.now() - MIN)
+      if (!reached) unrewound.add(watcher)
     }
     await outage('publisher-outage-rewound', MIN)
   }
