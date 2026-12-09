@@ -53,10 +53,10 @@ function tapAt(point: Point): Record<string, unknown> {
 
 /**
  * The steps for one trial. iOS: Mason's atomic hold-and-tap, one command
- * that puts the finger down, holds, lifts and taps with no settle between
- * (A9). Android: a stationary swipe, whose endpoints coincide so the finger
- * stays in the same zone for the whole duration, a thirty-second hold
- * included, then the tap.
+ * that puts the finger down, holds, lifts and taps with no settle between,
+ * since a settle is the delay the trial measures. Android: a stationary
+ * swipe, whose endpoints coincide so the finger stays in the same zone for
+ * the whole duration, a thirty-second hold included, then the tap.
  */
 export function holdSteps(
   platform: 'ios' | 'android',
