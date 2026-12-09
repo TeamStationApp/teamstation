@@ -63,6 +63,23 @@ export interface FaultProxyOptions {
   recording?: ChatRecording
   /** Who a request is, for a rule or the recording; one asking `target` by default. */
   persons?: PersonLookup
+  /**
+   * The stream injector (`streamFaults.ts`), described by shape so this file
+   * imports nothing for it. It is offered each matched GET while a fault is
+   * set, with the path without its query and a `record` that adds a path to
+   * `injections`, and answers true when it took the request: it decides which
+   * faults are its own. It is told of every fault change.
+   */
+  stream?: {
+    answer: (
+      req: IncomingMessage,
+      res: ServerResponse,
+      path: string,
+      fault: string,
+      record: (path: string) => void
+    ) => boolean
+    setFault: (fault: string | null) => void
+  }
 }
 
 /** The largest history reply the recording reads; a longer one streams through unrecorded. */
@@ -256,6 +273,10 @@ export async function startFaultProxy(
       status,
       ...(cause == null ? {} : { cause })
     })
+  }
+  /** Records the path it is given as an injection, for the stream injector. */
+  const recordInjection = (path: string): void => {
+    injections.push({ at: Date.now(), fault: fault ?? '', path })
   }
 
   const forward = (
@@ -451,6 +472,13 @@ export async function startFaultProxy(
     path: string
   ): void {
     const matched = match.test(path)
+    if (
+      matched &&
+      fault != null &&
+      req.method === 'GET' &&
+      options.stream?.answer(req, res, path, fault, recordInjection) === true
+    )
+      return
     if (matched && fault === 'api-500') {
       inject(req)
       record(req, 500)
@@ -594,6 +622,7 @@ export async function startFaultProxy(
     fault: () => fault,
     setFault: next => {
       fault = next
+      options.stream?.setFault(next)
       // A socket open when socket-drop is set is dropped then, as every one
       // asked for after it is refused.
       if (next === 'socket-drop')
