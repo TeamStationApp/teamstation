@@ -167,6 +167,9 @@ within one point, at default and large sizes. It derives target geometry from
 a separate capture with artwork hidden and rejects ink outside those bounds. Build it with
 `TS_ICON_FIXTURE_DIR=<output> node scripts/build-button-icons-native.mjs ios gallery`
 (or `android gallery`); use `principal` for the navigation, hero and scoring-control fixture.
+A third argument, `device`, builds `ios principal` for a phone instead: an unsigned
+`.ipa` of the fixture app id, which Mason's request-only `iconFixture` workflow signs
+with its ad hoc profile and publishes beside the simulator app (variant `simulator`).
 The broader screen-fixture gallery is web-only. iOS requires
 installed pods and builds a simulator app with bundle ID
 `app.teamstation.app.icons` and display name `Icon Fixture`; Android requires the SDK and uses

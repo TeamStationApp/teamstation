@@ -15,10 +15,19 @@ import { newAppError, since } from '../../../rigs/platform/logCollector'
  * fatal app error once the app starts again, with the build's version, `D`
  * first and none of the test error's words; Android's native crash carries
  * its class, RuntimeException. The relaunched app is whole: the About sheet
- * opens again.
+ * opens again. The app is the develop build Mason made for this stack
+ * (`teamstation-stack-*`), whose log DSN is the stack's.
  */
 
 const PHONE_APP = 'TS'
+/**
+ * The develop app built for this run's stack (`seat` its host), so its
+ * crashes report to the stack's own collector: the runner has Mason make it.
+ */
+const STACK_APPS = {
+  'ios-app': 'teamstation-stack-ios',
+  'android-app': 'teamstation-stack-android'
+} as const
 /** How long a crash the SDK saved takes to be sent and stored after the relaunch. */
 const STORED_MS = 60_000
 
@@ -52,7 +61,7 @@ export default defineHarness({
     }
   },
   services: ['log-collector'],
-  apps: ['teamstation-ios', 'teamstation-android'],
+  apps: [STACK_APPS['ios-app'], STACK_APPS['android-app']],
   secrets: [],
   costUsd: 0,
   minutes: 6,
@@ -67,7 +76,7 @@ export default defineHarness({
       }
       await ctx.fixture('observability-funnel')
       const appId = ctx.app(
-        ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
+        STACK_APPS[ctx.surface === 'ios-app' ? 'ios-app' : 'android-app']
       )
       const m = await ctx.attach('phone', { appId })
       await ctx.signIn('admin')
