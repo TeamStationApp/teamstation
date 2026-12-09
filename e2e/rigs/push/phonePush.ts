@@ -11,7 +11,8 @@ import {
   type CapturedPush,
   capturedPushes,
   pushBody,
-  pushesTo
+  pushesTo,
+  pushMessage
 } from './captured'
 import {
   pause,
@@ -497,12 +498,8 @@ export const bodyOf = (push: CapturedPush): PushBody =>
  * The message the server handed its sender, as the push capture took it:
  * FCM's carries `priority`, APNs's `pushType`, `priority` and `payload`.
  */
-export function messageOf(push: CapturedPush): Record<string, any> {
-  const { payload } = push
-  return typeof payload === 'object' && payload != null
-    ? (payload as Record<string, any>)
-    : {}
-}
+export const messageOf = (push: CapturedPush): Record<string, any> =>
+  pushMessage(push)
 
 /** The captured pushes to `to` since `since` that `match` accepts. */
 export async function pushesMatching(

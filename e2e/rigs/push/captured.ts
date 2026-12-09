@@ -12,7 +12,14 @@ export interface CapturedPush {
   registrationId: string
   /** What the app reads from it: `chat:<conversation>` or `event:<id>`. */
   tag?: string
+  /** What the app reads: the APNs body, or the JSON an FCM or Web Push message carries. */
   payload: unknown
+  /**
+   * The message as the server built it for its sender
+   * (`e2e/faults/pushCapture.ts`): APNs's carries `pushType`, `priority` and
+   * `payload`, FCM's `priority` and `data`.
+   */
+  message?: unknown
 }
 
 /**
@@ -58,6 +65,20 @@ export function pushBody(
     return read(object.payload) ?? read(object.data)
   }
   return read(push.payload) ?? {}
+}
+
+/**
+ * The message the server handed its sender for `push`, as an object (empty
+ * when the capture kept none). Not its `payload`, which for APNs is already
+ * the body the app reads.
+ */
+export function pushMessage(
+  push: Pick<CapturedPush, 'message'>
+): Record<string, any> {
+  const { message } = push
+  return typeof message === 'object' && message != null
+    ? (message as Record<string, any>)
+    : {}
 }
 
 /**
