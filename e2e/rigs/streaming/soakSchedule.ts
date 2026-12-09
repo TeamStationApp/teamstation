@@ -1,3 +1,5 @@
+import { runEnv } from '../../core/runScope'
+
 /**
  * The soak's timeline, as data. A seeded function makes it, so every run with the same
  * seed and length has the same events at the same seconds. Events sit in slots, one
@@ -529,7 +531,7 @@ export function soakSchedule(options: ScheduleOptions = {}): SoakSchedule {
 
 /** `SOAK_MINUTES` from the environment, if it is set to a number. */
 export function minutesFromEnv(
-  env: Record<string, string | undefined>
+  env: Record<string, string | undefined> = runEnv()
 ): number | undefined {
   const raw = env.SOAK_MINUTES
   if (raw == null || raw.trim() === '') return undefined

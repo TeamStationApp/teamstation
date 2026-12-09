@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 
-import { receiverOutage } from '../../../rigs/streaming/targetedScenarios'
+import { receiverOutage } from '../../../rigs/streaming/receiverOutage'
 import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
 
 /**
@@ -14,7 +14,7 @@ export default defineTargeted({
     'A watcher whose own network is out for three minutes plays again within 30 s, and keeps a pause and a rewind across the outage',
   minutes: 25,
   covers: ['e2e/rigs/streaming/**', 'src/app/player/**'],
-  steps: receiverOutage(),
+  steps: receiverOutage,
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])
   }

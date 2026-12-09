@@ -1,5 +1,4 @@
-import { readFileSync } from 'node:fs'
-
+import { BlockedError, HarnessError } from '../../../core/result'
 import { type HierarchyNode, readScreen } from './hierarchy'
 import { decodePng, type Rect, regionAdvancing } from './regions'
 import {
@@ -12,11 +11,13 @@ import {
 } from './surface'
 
 /**
- * The Apple TV app. Its remote is an XCUIRemote helper command, whose path
- * and environment come from the local settings; it takes steps such as `select`,
- * `left`, `wait:2`, `app:<bundle>` and `dump`. What the TV shows is read from the
- * helper's accessibility dump and from two NDI captures a moment apart. The remote only
- * clicks, so a slow-motion hold is the transport's rewind and fast-forward.
+ * The Apple TV app, on the TV leased through Mason. Its remote takes steps
+ * such as `select`, `left`, `wait:2`, `app:<bundle>` and `dump`, each one a
+ * call on the attached device (`masonTvRemote`). What the TV shows is read
+ * from its hierarchy, rendered as the one-element-per-line dump
+ * `parseTvDump` reads, and from two of its pictures a moment apart
+ * (`masonTvCapture`). The remote only clicks, so a slow-motion hold is the
+ * transport's rewind and fast-forward.
  */
 
 export type TvRemote = (steps: string[]) => Promise<string>
@@ -36,7 +37,7 @@ const LINE =
 
 function quoted(rest: string, key: string): string | null {
   const match = new RegExp(`${key}: '((?:[^'\\\\]|\\\\.)*)'`).exec(rest)
-  return match == null ? null : match[1].replace(/\\'/g, "'")
+  return match == null ? null : match[1].replace(/\\(.)/g, '$1')
 }
 
 /** Parses XCUIElement's debug description, one element per line. */
@@ -332,52 +333,123 @@ export class TvSurface implements SoakSurfaceDriver {
   }
 }
 
-export type ExecFile = (
-  command: string,
-  args: string[],
-  options: { env?: Record<string, string | undefined> }
-) => Promise<{ stdout: string }>
+/** The slice of the attached Mason TV the remote and the capture use. */
+export interface TvDevice {
+  pressKey: (options: { key: string }) => Promise<unknown>
+  launchApp: (options: { appId: string; stopApp?: boolean }) => Promise<unknown>
+  stopApp: (options: { appId: string }) => Promise<unknown>
+  hierarchy: () => Promise<unknown>
+  screenshot: () => Promise<Uint8Array>
+}
+
+/** The Siri Remote's buttons a step may name, and the key Mason presses for each. */
+export const TV_BUTTONS: ReadonlyMap<string, string> = new Map([
+  ['up', 'up'],
+  ['down', 'down'],
+  ['left', 'left'],
+  ['right', 'right'],
+  ['select', 'select'],
+  ['menu', 'menu'],
+  ['playpause', 'playPause'],
+  ['home', 'home']
+])
+
+/** A node of Mason's hierarchy, with the value a dump line may carry. */
+export type TvNode = HierarchyNode & { value?: string }
+
+function dumpWord(text: string): string {
+  // Backslashes first, so a quote's escape is never read as an escaped backslash.
+  return text
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+}
 
 /**
- * The remote helper as a command, with the TV's id and signing team in its
- * environment. The helper prints `{"project", "log"}` and writes what `dump`
- * shows to that log, never to stdout, so the log is what this answers; a
- * helper that names no log answers its stdout.
+ * Mason's hierarchy as XCUIElement's debug description, one element per
+ * line, indented by depth: what `parseTvDump` reads (type, frame,
+ * identifier, label, value, focus).
  */
-export function remoteHelper(
-  helper: { command: string[]; env: Record<string, string> },
-  exec: ExecFile,
-  readLog: (path: string) => string = path => readFileSync(path, 'utf8')
+export function tvDumpText(root: unknown): string {
+  const lines: string[] = []
+  const visit = (node: TvNode, depth: number): void => {
+    const named = (node.type ?? '')
+      .replace(/[^\w ]/g, '')
+      .replace(/^[^A-Za-z]+/, '')
+    const type = named === '' ? 'Other' : named
+    const parts = [
+      `${'  '.repeat(depth)}${type}`,
+      `0x${lines.length.toString(16)}`
+    ]
+    const b = node.bounds
+    if (b != null) {
+      parts.push(
+        `{{${b.x.toFixed(1)}, ${b.y.toFixed(1)}}, {${b.width.toFixed(1)}, ${b.height.toFixed(1)}}}`
+      )
+    }
+    if (node.id != null && node.id !== '')
+      parts.push(`identifier: '${dumpWord(node.id)}'`)
+    if (node.text != null && node.text !== '')
+      parts.push(`label: '${dumpWord(node.text)}'`)
+    if (node.value != null && node.value !== '')
+      parts.push(`value: ${node.value.replace(/[,\r\n]/g, ' ')}`)
+    if (node.focused === true) parts.push('Focused')
+    lines.push(parts.join(', '))
+    for (const child of node.children ?? []) visit(child, depth + 1)
+  }
+  if (root != null && typeof root === 'object') visit(root, 0)
+  return lines.join('\n')
+}
+
+/**
+ * The remote as calls on the attached Mason TV, one per step, in order: a
+ * button is a remote press, `app:<id>` brings that app to the front (launched
+ * if it is not running, never restarted), `wait:<s>` sleeps, and `dump`
+ * reads the hierarchy as `tvDumpText`. It answers what its dumps showed.
+ * An unknown step is a harness error naming it.
+ */
+export function masonTvRemote(
+  device: TvDevice | Promise<TvDevice>,
+  sleep: Sleep = realSleep
 ): TvRemote {
   return async steps => {
-    const [command, ...args] = helper.command
-    const { stdout } = await exec(command, [...args, ...steps], {
-      env: { ...process.env, ...helper.env }
-    })
-    const first = stdout.split('\n')[0] ?? ''
-    try {
-      const named = JSON.parse(first) as { log?: unknown }
-      if (typeof named.log === 'string') return readLog(named.log)
-    } catch {
-      // Not the helper's JSON line: the command printed its answer itself.
+    const m = await device
+    const shown: string[] = []
+    for (const step of steps) {
+      const key = TV_BUTTONS.get(step)
+      const wait = /^wait:(\d+(?:\.\d+)?)$/.exec(step)
+      if (key != null) await m.pressKey({ key })
+      else if (step.startsWith('app:') && step.length > 4)
+        await m.launchApp({ appId: step.slice(4), stopApp: false })
+      else if (wait != null) await sleep(Number(wait[1]) * 1000)
+      else if (step === 'dump') shown.push(tvDumpText(await m.hierarchy()))
+      else throw new HarnessError(`tv: no remote step "${step}"`)
     }
-    return stdout
+    return shown.join('\n')
   }
 }
 
-/** An NDI capture as a command that writes one PNG frame to `out`. */
-export function ndiCapture(
-  capture: { command: string[]; out: string },
-  exec: ExecFile,
-  readFile: (path: string) => Uint8Array
+/** The reason's prefix for a TV whose picture Mason does not give. */
+export const TV_PICTURE_GAP = 'mason-gap:tv-picture'
+
+/**
+ * The TV's picture through Mason, saved to `out` in the run directory. No
+ * picture is Blocked `mason-gap:tv-picture`; the probe makes that one look's
+ * motion unknown, never the run's.
+ */
+export function masonTvCapture(
+  device: TvDevice | Promise<TvDevice>,
+  out: string,
+  write: (file: string, data: Uint8Array) => void
 ): TvCapture {
   return async () => {
-    const [command, ...args] = capture.command
-    await exec(
-      command,
-      args.map(arg => arg.replace('{out}', capture.out)),
-      {}
-    )
-    return readFile(capture.out)
+    const picture = await (await device).screenshot()
+    if (picture == null || picture.length === 0) {
+      throw new BlockedError(
+        `${TV_PICTURE_GAP}: Mason gave no picture of the TV`
+      )
+    }
+    write(out, picture)
+    return picture
   }
 }

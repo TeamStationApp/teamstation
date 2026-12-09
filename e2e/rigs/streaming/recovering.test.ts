@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import type { MaestroDevice } from '../../core/maestro'
 import { driverLost, recoveringDevice, type Recovery } from './recovering'
+import { masonMemorySampler, type MemoryDevice } from './samplers/masonMemory'
 
 const RESET =
   'Get "http://localhost:9058/session/27AD/source": read tcp [::1]:60541->[::1]:9058: read: connection reset by peer (DEVICE_ERROR)'
@@ -184,5 +185,258 @@ describe('a recovering device', function () {
     release()
     expect(await slow).equals('b')
     expect(log.filter(line => line === 'first.detach')).length(1)
+  })
+
+  describe('a memory sampler across a reattach', function () {
+    const NOT_RUNNING = new Error('no memory sampler is running')
+
+    /** A session that keeps samplers as maestro-d does: closing it drops them. */
+    function session(
+      name: string,
+      log: string[],
+      answers: {
+        hierarchy?: Array<string | Error>
+        samples?: Array<{ atMs: number; value: number }>
+        stopError?: Error
+        startError?: Error
+      }
+    ): MaestroDevice {
+      let sampling = false
+      const calls: Record<string, (...args: any[]) => Promise<unknown>> = {
+        detach: async () => {
+          sampling = false
+        },
+        hierarchy: async () => {
+          const next = answers.hierarchy?.shift() ?? 'tree'
+          if (next instanceof Error) throw next
+          return next
+        },
+        startSampler: async () => {
+          if (answers.startError != null) throw answers.startError
+          sampling = true
+          return { data: { started: true } }
+        },
+        stopSampler: async () => {
+          if (answers.stopError != null) throw answers.stopError
+          if (!sampling) throw NOT_RUNNING
+          sampling = false
+          return { data: { samples: answers.samples ?? [] } }
+        }
+      }
+      return new Proxy<MaestroDevice>(Object.create(null), {
+        get(_target, method: string) {
+          if (method === 'then') return undefined
+          return async (...args: unknown[]) => {
+            log.push(`${name}.${method}`)
+            return await calls[method](...args)
+          }
+        }
+      })
+    }
+
+    it("hands in the old session's samples, restarts the sampler, and keeps both", async function () {
+      const log: string[] = []
+      const devices = [
+        session('first', log, {
+          hierarchy: [new Error(RESET)],
+          samples: [
+            { atMs: 0, value: 100 },
+            { atMs: 10_000, value: 110 }
+          ]
+        }),
+        session('second', log, {
+          samples: [
+            { atMs: 0, value: 120 },
+            { atMs: 10_000, value: 130 }
+          ]
+        })
+      ]
+      let clock = 1000
+      const recoveries: Recovery[] = []
+      const device = await recoveringDevice({
+        role: 'iphone',
+        attach: async () => devices.shift()!,
+        onRecovery: recovery => recoveries.push(recovery),
+        now: () => clock
+      })
+      const sampler = masonMemorySampler(
+        'iphone',
+        device as unknown as MemoryDevice,
+        'app.example.develop',
+        () => clock
+      )
+      await sampler.start!()
+      clock = 21_000
+      expect(await device.hierarchy()).equals('tree')
+      clock = 41_000
+      const samples = (await sampler.stop!())!
+      expect(samples.map(s => [s.atMs, s.bytes])).deep.equals([
+        [1000, 100],
+        [11_000, 110],
+        [21_000, 120],
+        [31_000, 130]
+      ])
+      expect(log).deep.equals([
+        'first.startSampler',
+        'first.hierarchy',
+        'first.stopSampler',
+        'first.detach',
+        'second.startSampler',
+        'second.hierarchy',
+        'second.stopSampler'
+      ])
+      expect(recoveries[0].samplers).deep.equals({
+        memory: 'kept 2 samples; restarted'
+      })
+    })
+
+    it('judges the window after the reattach when the old session cannot hand its samples in', async function () {
+      const devices = [
+        session('first', [], {
+          hierarchy: [new Error(RESET)],
+          stopError: new Error(RESET)
+        }),
+        session('second', [], { samples: [{ atMs: 5000, value: 120 }] })
+      ]
+      let clock = 0
+      const recoveries: Recovery[] = []
+      const device = await recoveringDevice({
+        role: 'ipad',
+        attach: async () => devices.shift()!,
+        onRecovery: recovery => recoveries.push(recovery),
+        now: () => clock
+      })
+      const sampler = masonMemorySampler(
+        'ipad',
+        device as unknown as MemoryDevice,
+        'app.example.develop',
+        () => clock
+      )
+      await sampler.start!()
+      clock = 60_000
+      await device.hierarchy()
+      clock = 90_000
+      const samples = (await sampler.stop!())!
+      expect(samples.map(s => [s.atMs, s.bytes])).deep.equals([[65_000, 120]])
+      expect(recoveries[0].samplers?.memory).equals(
+        `samples since the last start lost: ${RESET}; restarted`
+      )
+    })
+
+    it('restarts the sampler when the stop itself loses the driver', async function () {
+      const log: string[] = []
+      const devices = [
+        session('first', log, {
+          stopError: new Error(RESET)
+        }),
+        session('second', log, { samples: [{ atMs: 0, value: 7 }] })
+      ]
+      let clock = 0
+      const device = await recoveringDevice({
+        role: 'android',
+        attach: async () => devices.shift()!,
+        now: () => clock
+      })
+      const sampler = masonMemorySampler(
+        'android',
+        device as unknown as MemoryDevice,
+        'app.example.develop',
+        () => clock
+      )
+      await sampler.start!()
+      clock = 30_000
+      expect((await sampler.stop!())!.map(s => [s.atMs, s.bytes])).deep.equals([
+        [30_000, 7]
+      ])
+      expect(log).deep.equals([
+        'first.startSampler',
+        'first.stopSampler',
+        'first.stopSampler',
+        'first.detach',
+        'second.startSampler',
+        'second.stopSampler'
+      ])
+    })
+
+    it('fails the stop when the sampler could not be restarted and nothing was kept', async function () {
+      const devices = [
+        session('first', [], {
+          hierarchy: [new Error(RESET)],
+          stopError: new Error(RESET)
+        }),
+        session('second', [], { startError: new Error('WDA not ready') })
+      ]
+      const recoveries: Recovery[] = []
+      const device = await recoveringDevice({
+        role: 'iphone',
+        attach: async () => devices.shift()!,
+        onRecovery: recovery => recoveries.push(recovery)
+      })
+      const sampler = masonMemorySampler(
+        'iphone',
+        device as unknown as MemoryDevice,
+        'app.example.develop'
+      )
+      await sampler.start!()
+      await device.hierarchy()
+      expect(
+        await sampler.stop!().then(
+          () => '',
+          (e: unknown) => (e as Error).message
+        )
+      ).equals('the memory sampler was lost in a reattach: WDA not ready')
+      expect(recoveries[0].samplers?.memory).equals(
+        `samples since the last start lost: ${RESET}; not restarted: WDA not ready`
+      )
+    })
+
+    it('keeps the samples handed in when the device does not come back', async function () {
+      let attaches = 0
+      const recoveries: Recovery[] = []
+      const device = await recoveringDevice({
+        role: 'iphone',
+        sleep: async () => undefined,
+        now: () => 0,
+        attach: async () => {
+          if (attaches++ > 0) throw new Error('no WebDriverAgent')
+          return session('only', [], {
+            hierarchy: [new Error(RESET)],
+            samples: [{ atMs: 0, value: 50 }]
+          })
+        },
+        onRecovery: recovery => recoveries.push(recovery)
+      })
+      const sampler = masonMemorySampler(
+        'iphone',
+        device as unknown as MemoryDevice,
+        'app.example.develop',
+        () => 0
+      )
+      await sampler.start!()
+      await device.hierarchy().catch(() => undefined)
+      expect((await sampler.stop!())!.map(s => s.bytes)).deep.equals([50])
+      expect(recoveries[0].samplers?.memory).equals(
+        'kept 1 samples; not restarted'
+      )
+    })
+
+    it('passes a sampler never carried across a reattach straight through', async function () {
+      const device = await recoveringDevice({
+        role: 'tv',
+        attach: async () =>
+          session('only', [], { samples: [{ atMs: 0, value: 1 }] })
+      })
+      await device.startSampler({ kind: 'memory' })
+      expect(await device.stopSampler({ kind: 'memory' })).deep.equals({
+        data: { samples: [{ atMs: 0, value: 1 }] }
+      })
+      // Never started through this device: the session's own error.
+      expect(
+        await device.stopSampler({ kind: 'memory' }).then(
+          () => '',
+          (e: unknown) => (e as Error).message
+        )
+      ).equals('no memory sampler is running')
+    })
   })
 })

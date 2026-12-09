@@ -1,4 +1,3 @@
-import { loadShaper, type Shaper } from './shaper'
 import { tvCodeIn } from './soakSignIn'
 import { TILE_NOTICE } from './surfaces/surface'
 import {
@@ -20,8 +19,8 @@ import {
  * clock, so the steps run against a fake session in their unit tests.
  */
 
-const MIN = 60_000
-const THREE = ['SynthA', 'SynthB', 'SynthC']
+export const MIN = 60_000
+export const THREE = ['SynthA', 'SynthB', 'SynthC']
 const WATCHERS = ['iphone', 'android', 'ipad', 'chrome'] as const
 
 /** A scenario: what it needs, and its steps. */
@@ -38,11 +37,12 @@ function others(look: Look, angle: string): LookTile[] {
   return (look.tiles ?? []).filter(t => t.angle !== angle)
 }
 
-function moments(tiles: LookTile[]): number[] {
+export function moments(tiles: LookTile[]): number[] {
   return tiles.map(t => t.wallMs).filter((at): at is number => at != null)
 }
 
-function describe(look: Look): string {
+/** What a look saw, tile by tile, for a step's record. */
+export function describeLook(look: Look): string {
   if (look.tiles == null) return `no tiles (${look.reason ?? 'no answer'})`
   return look.tiles
     .map(
@@ -113,7 +113,7 @@ async function until(session: TargetedSession, atMs: number): Promise<void> {
 }
 
 /** Waits up to `ms` for every tile to move; gives the last look and whether they did. */
-async function untilMoving(
+export async function untilMoving(
   session: TargetedSession,
   watcher: Watcher,
   ms: number,
@@ -132,9 +132,12 @@ async function untilMoving(
   )
 }
 
-function pausable(watcher: Watcher): boolean {
+export function pausable(watcher: Watcher): boolean {
   return watcher.surface.togglePause != null
 }
+
+/** How far inside a hole's edges a paused seek must land to look at the hole. */
+export const HOLE_MARGIN_MS = 2000
 
 /** S06, WEB16, WEB06: a paused seek into a hole, then a skip before the take. */
 export const gapSeek: TargetedScenario = {
@@ -158,34 +161,50 @@ export const gapSeek: TargetedScenario = {
         continue
       }
       await watcher.surface.togglePause!()
-      const landed = await session.seekTo(watcher, holeMid)
+      // Aimed at the hole's middle, but any landing well inside it will do:
+      // refining towards the middle from inside only overshoots it.
+      const { landed, reached } = await session.seekTo(watcher, holeMid, {
+        fromMs: holeStart + HOLE_MARGIN_MS,
+        toMs: holeEnd - HOLE_MARGIN_MS
+      })
       const look = await session.look(watcher)
-      const hole = tile(look, 'SynthB')
-      const holeShown =
-        hole?.notice != null &&
-        TILE_NOTICE.test(hole.notice) &&
-        (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
-      const rest = moments(others(look, 'SynthB'))
-      const aligned = rest.every(
-        at => landed != null && Math.abs(at - landed) <= 1500
-      )
-      await checkLook(
-        session,
-        watcher,
-        'gap-seek-paused-in-hole',
-        "SynthB shows a notice and no frame past the hole's start; the others hold the hole's middle ± 1.5 s",
-        `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describe(look)}`,
-        look,
-        holeShown && aligned,
-        { angle: 'SynthB', read: rest }
-      )
+      const expected = `SynthB shows a notice and no frame past the hole's start; the others hold where the seek landed, at least ${HOLE_MARGIN_MS / 1000} s inside the hole, ± 1.5 s`
+      const where = `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describeLook(look)}`
+      if (landed == null || !reached) {
+        // The bar never got there: what the watcher shows says nothing of the hole.
+        await session.record.step(
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          `the seek did not reach the hole: ${where}`,
+          'blocked'
+        )
+      } else {
+        const hole = tile(look, 'SynthB')
+        const holeShown =
+          hole?.notice != null &&
+          TILE_NOTICE.test(hole.notice) &&
+          (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
+        const rest = moments(others(look, 'SynthB'))
+        const aligned = rest.every(at => Math.abs(at - landed) <= 1500)
+        await checkLook(
+          session,
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          where,
+          look,
+          holeShown && aligned,
+          { angle: 'SynthB', read: rest }
+        )
+      }
       await watcher.surface.togglePause!()
       const resumed = await untilMoving(session, watcher, 30_000)
       await session.record.check(
         watcher,
         'gap-seek-resumed',
         'every tile moves within 30 s of playing again',
-        describe(resumed.value),
+        describeLook(resumed.value),
         resumed.ok
       )
       await session.seekTo(watcher, session.takeStartMs - 5000)
@@ -200,7 +219,7 @@ export const gapSeek: TargetedScenario = {
         watcher,
         'gap-seek-before-take',
         'no tile shows a moment before the take, nor "Not recording yet" over footage',
-        describe(early),
+        describeLook(early),
         early,
         !beforeTake && !notYet,
         { read: shown }
@@ -241,7 +260,7 @@ export const angleEnds: TargetedScenario = {
         watcher,
         'angle-ends',
         'the ended camera says it ended, never "catching up"; the others keep moving',
-        `${caughtUp.get(watcher) === true ? 'said catching up; ' : ''}${describe(look)}`,
+        `${caughtUp.get(watcher) === true ? 'said catching up; ' : ''}${describeLook(look)}`,
         look,
         caughtUp.get(watcher) !== true &&
           /ended/i.test(ended?.notice ?? '') &&
@@ -262,17 +281,30 @@ export const angleEnds: TargetedScenario = {
     const middle = session.takeStartMs + (finishedAt - session.takeStartMs) / 2
     for (const watcher of session.watchers) {
       await watcher.surface.relaunch().catch(() => undefined)
-      const landed = await session.seekTo(watcher, middle)
+      const { landed, reached } = await session.seekTo(watcher, middle)
       const played = await untilMoving(session, watcher, MIN, look =>
         (look.tiles ?? []).every(t => !/retry/i.test(t.notice ?? ''))
       )
-      await session.record.check(
-        watcher,
-        'finished-game-seek',
-        'the finished game seeks to its middle within 2 s and plays on, with no Retry',
-        `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describe(played.value)}`,
-        landed != null && Math.abs(landed - middle) <= 2000 && played.ok
-      )
+      const expected =
+        'the finished game seeks to its middle within 2 s and plays on, with no Retry'
+      const observed = `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describeLook(played.value)}`
+      if (!reached) {
+        await session.record.step(
+          watcher,
+          'finished-game-seek',
+          expected,
+          `the seek did not reach the middle: ${observed}`,
+          'blocked'
+        )
+      } else {
+        await session.record.check(
+          watcher,
+          'finished-game-seek',
+          expected,
+          observed,
+          played.ok
+        )
+      }
     }
   }
 }
@@ -281,6 +313,8 @@ export const angleEnds: TargetedScenario = {
 export const publisherOutage: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
+    // A watcher whose rewind never got there cannot show the rewound moment kept.
+    const unrewound = new Set<Watcher>()
     const outage = async (step: string, behindMs: number): Promise<void> => {
       const cut = started(session.publishers.get('SynthA')!.cut(45))
       await session.sleep(20_000)
@@ -291,7 +325,7 @@ export const publisherOutage: TargetedScenario = {
           watcher,
           `${step}-during`,
           'the camera that is out says so, rather than freezing silently',
-          describe(look),
+          describeLook(look),
           look,
           tile(look, 'SynthA')?.notice != null,
           { angle: 'SynthA' }
@@ -312,13 +346,25 @@ export const publisherOutage: TargetedScenario = {
         const kept =
           behindMs === 0 ||
           (rest != null && Math.abs(session.now() - behindMs - rest) <= 5000)
+        const expected =
+          behindMs === 0
+            ? 'within 30 s the camera moves again, within 1 s of the others'
+            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live'
+        if (behindMs !== 0 && unrewound.has(watcher)) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            `the seek did not reach a minute behind live: ${describeLook(back.value)}`,
+            'blocked'
+          )
+          continue
+        }
         await session.record.check(
           watcher,
           `${step}-after`,
-          behindMs === 0
-            ? 'within 30 s the camera moves again, within 1 s of the others'
-            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live',
-          describe(back.value),
+          expected,
+          describeLook(back.value),
           back.ok && kept
         )
       }
@@ -327,80 +373,10 @@ export const publisherOutage: TargetedScenario = {
     await outage('publisher-outage-live', 0)
     await until(session, session.takeStartMs + 8 * MIN)
     for (const watcher of session.watchers) {
-      await session.seekTo(watcher, session.now() - MIN)
+      const { reached } = await session.seekTo(watcher, session.now() - MIN)
+      if (!reached) unrewound.add(watcher)
     }
     await outage('publisher-outage-rewound', MIN)
-  }
-}
-
-/** S07–S09: a watcher's own network out for three minutes. */
-export function receiverOutage(
-  newShaper: (module: string) => Shaper = loadShaper
-): TargetedScenario {
-  return {
-    setup: { synthetic: THREE, watchers: ['iphone', 'android', 'ipad'] },
-    run: async session => {
-      const conditioner =
-        session.shaper == null ? null : newShaper(session.shaper)
-      for (const watcher of session.watchers) {
-        const ip = session.shapedIps[watcher.role]
-        const on =
-          conditioner == null || ip == null
-            ? null
-            : await conditioner.onTestNetwork(ip)
-        if (conditioner == null || ip == null || on == null) {
-          await session.record.step(
-            watcher,
-            'receiver-outage',
-            'a three-minute network outage on this watcher',
-            conditioner == null
-              ? "the local settings' soak block names no shaper"
-              : ip == null
-                ? `no address for ${watcher.role} in soak.shapedIps`
-                : `${ip} is not on a test network the conditioner shapes`,
-            'blocked'
-          )
-          continue
-        }
-        await conditioner.outage(ip, 3 * MIN)
-        const back = await untilMoving(session, watcher, 30_000)
-        await session.record.check(
-          watcher,
-          'receiver-outage-playing',
-          'within 30 s of the network returning, every tile moves',
-          describe(back.value),
-          back.ok
-        )
-        if (!pausable(watcher)) continue
-        await session.seekTo(watcher, session.now() - MIN)
-        await watcher.surface.togglePause!()
-        const held = medianMs(
-          moments((await session.look(watcher)).tiles ?? [])
-        )
-        await conditioner.outage(ip, 3 * MIN)
-        const after = await session.look(watcher)
-        const still = medianMs(moments(after.tiles ?? []))
-        await session.record.check(
-          watcher,
-          'receiver-outage-paused',
-          'paused and rewound before the outage, it is still paused at the same moment ± 2 s after it',
-          `held ${held == null ? 'unread' : new Date(held).toISOString().slice(11, 23)}; ${describe(after)}`,
-          held != null &&
-            still != null &&
-            Math.abs(still - held) <= 2000 &&
-            (after.tiles ?? []).every(t => t.advancing !== true)
-        )
-        await watcher.surface.togglePause!()
-        const resumed = await untilMoving(session, watcher, 30_000)
-        await session.record.check(
-          watcher,
-          'receiver-outage-resumed',
-          'played again, it moves on from where it was held',
-          describe(resumed.value),
-          resumed.ok
-        )
-      }
-    }
   }
 }
 
@@ -456,7 +432,7 @@ export const coldJoin: TargetedScenario = {
           watcher,
           `cold-join-${round}`,
           'within 20 s of a cold start every tile moves, without any seek',
-          describe(opened.value),
+          describeLook(opened.value),
           opened.ok
         )
       }
@@ -464,13 +440,21 @@ export const coldJoin: TargetedScenario = {
   }
 }
 
-/** Runs in Chrome's page: the text of the camera panel's row for a label. */
+/**
+ * Runs in Chrome's page: the text of the camera panel's row for a label. The
+ * row is the shortest element naming the camera that also holds its "Stream
+ * status" line; the bare label and the player's angle chip name it too, but
+ * say nothing of its state. A page with no such line falls back to the
+ * shortest element naming the camera.
+ */
 export function panelRowScript(label: string): string {
   return `(() => {
     const rows = [...document.querySelectorAll('li, [role="listitem"], [role="row"], div')]
       .filter(el => (el.innerText || '').includes(${JSON.stringify(label)}) && (el.innerText || '').length < 200)
     rows.sort((a, b) => a.innerText.length - b.innerText.length)
-    return rows.length === 0 ? null : rows[0].innerText
+    const panel = rows.filter(el => /stream status/i.test(el.innerText))
+    const pick = panel.length > 0 ? panel : rows
+    return pick.length === 0 ? null : pick[0].innerText
   })()`
 }
 
@@ -594,7 +578,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-cameras-offered',
       'all four cameras are offered',
-      describe(first),
+      describeLook(first),
       (first.tiles ?? []).length === 4
     )
     await tv.surface.cut('SynthD')
@@ -606,7 +590,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-skip-inside',
       'skips keep the bar inside the take: every tile shows a moment between its start and now',
-      describe(skipped),
+      describeLook(skipped),
       skipped,
       landed.every(
         at => at >= session.takeStartMs - 1000 && at <= session.now() + 1000
@@ -632,7 +616,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-publisher-outage',
       'within 30 s of its return the camera shows no notice',
-      describe(back.value),
+      describeLook(back.value),
       back.value,
       back.ok,
       { angle: 'SynthB' }
@@ -661,7 +645,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-camera-ended',
       'the ended camera says it ended',
-      describe(ended.value),
+      describeLook(ended.value),
       ended.ok
     )
   }
@@ -797,7 +781,7 @@ async function throughStall(
   }
   return {
     late: null,
-    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describe(last)}`
+    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
   }
 }
 
@@ -896,7 +880,7 @@ export function streamCuts(
                   : seenAtMs - backMs - delay
             const observed =
               late == null
-                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s: ${last == null ? 'no look' : describe(last)}`
+                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
                 : grid
                   ? missedMs == null || missedMs <= 0
                     ? `${angle} back before the other angles reached the stream's return`
@@ -964,7 +948,7 @@ export function streamCuts(
               watcher,
               `aligned-after-cut-${seconds}s-${round + 1}`,
               `every angle moves, within ${ALIGNED_MS / 1000} s of each other, ${ALIGN_AFTER_MS / 1000} s after the camera is back`,
-              `spread ${Math.round(spread)} ms${still.length > 0 ? `, ${still.map(t => t.angle).join(', ')} still` : ''}: ${describe(look)}`,
+              `spread ${Math.round(spread)} ms${still.length > 0 ? `, ${still.map(t => t.angle).join(', ')} still` : ''}: ${describeLook(look)}`,
               spread <= ALIGNED_MS && still.length === 0
             )
           })

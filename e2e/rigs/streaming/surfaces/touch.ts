@@ -48,6 +48,8 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
   protected readonly device: MaestroDevice
   protected readonly sleep: Sleep
   private lastBar: number | null = null
+  /** The scrub line's bounds as last seen, while it showed. */
+  private barBounds: Rect | null = null
   private shots = 0
   private notes: string[] = []
   private block: Rect | null = null
@@ -164,15 +166,17 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
   }
 
   async scrub(fraction: number): Promise<void> {
-    // The scrub line shows on a touch in its row; the bar's own bounds are
-    // then known, and otherwise the grid's bottom row is the line.
-    const { block } = await this.player()
+    // The scrub line shows on a touch in its row and hides 2 s later
+    // (BAR_HIDE_MS in src/app/player/multiCam/useMultiCam.ts); a touch while
+    // it is hidden only brings it back. A hierarchy read can take longer
+    // than that on iOS, so where the bar is comes from before the reveal
+    // (this read, else the bar as last seen, else the grid's bottom row),
+    // and the swipe follows the reveal at once.
+    const { read, block } = await this.player()
     const row = this.gridPoint(block, 0, 3)
-    await this.device.tapOnPoint(row)
-    await this.sleep(300)
-    const read = readScreen(await this.hierarchy())
+    if (read.bar != null) this.barBounds = read.bar.bounds
     const screen = read.screen ?? block
-    const bounds = read.bar?.bounds ?? {
+    const bounds = this.barBounds ?? {
       x: block.x,
       y: row.y - 12,
       width: block.width,
@@ -194,6 +198,8 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
           )
         )
       )
+    await this.device.tapOnPoint(row)
+    await this.sleep(300)
     await this.device.swipe({
       startX: at(from),
       startY: y,
@@ -202,6 +208,13 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
       duration: 800
     })
     this.lastBar = to
+    // The bar shows now, for the next scrub to find without a read in between.
+    try {
+      const after = readScreen(await this.hierarchy())
+      if (after.bar != null) this.barBounds = after.bar.bounds
+    } catch {
+      // The swipe is done; only the cached bar goes unrefreshed.
+    }
   }
 
   async rapidScrub(fractions: number[], intervalMs = 1000): Promise<void> {

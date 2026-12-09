@@ -29,8 +29,6 @@ export interface HandedSettings {
   gogEnvFile?: string
   /** The bench camera's stream: the `webcam` testing secret. */
   webcam?: { url: string }
-  /** The bench's soak block: the `soak` testing secret, parsed. */
-  soak?: unknown
   /** The testing secrets the spec declares, by name. */
   secrets?: Record<string, string>
 }
