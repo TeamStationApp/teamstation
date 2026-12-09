@@ -16,13 +16,16 @@ import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  appsFor,
   CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
   holdScenarioFetch,
+  installWith,
   type MaestroClient,
   mapService,
+  NO_INSTALLER,
   NO_STACK_BUILDS,
   normalizedNeeds,
   platformOf,
@@ -39,7 +42,7 @@ import { Budget } from './judge'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
-import type { RunResult } from './result'
+import { BlockedError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
@@ -49,6 +52,7 @@ import {
   defineHarness,
   type E2eSpec,
   type HarnessSpec,
+  type InstalledApp,
   type StackControl
 } from './spec'
 import { needProblems } from './validate'
@@ -245,6 +249,165 @@ describe('the harness entry', function () {
       specWith(async () => undefined, { manual: true })
     )
     expect(handoffProblem(manual, handoff())).contains('manual')
+  })
+
+  it("checks only the app kinds of the run's surface and roles, and every kind with no suffix", function () {
+    const kinds = [
+      'button-icons-fixture-ios',
+      'button-icons-fixture-android',
+      'fixture-page'
+    ]
+    expect(appsFor(kinds, 'ios-app')).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'android-app')).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-chromium')).deep.equals(['fixture-page'])
+    expect(appsFor(kinds, 'web-chromium', ['android', undefined])).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-safari-ios', ['ios'])).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+
+    const needs = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'ios-app': {
+            devices: [{ role: 'coach', needs: ['ios-phone'] }]
+          },
+          'android-app': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    // An ios-app run given only the iOS kind and the unsuffixed one passes.
+    const ios = handoff({
+      devices: {
+        coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true }
+      },
+      apps: {
+        'button-icons-fixture-ios': 'app.teamstation.app.icons',
+        'fixture-page': 'page'
+      }
+    })
+    expect(handoffProblem(needs, ios)).equals(undefined)
+    // The unsuffixed kind is still required.
+    expect(
+      handoffProblem(needs, {
+        ...ios,
+        apps: { 'button-icons-fixture-ios': 'app.teamstation.app.icons' }
+      })
+    ).equals('no app id for fixture-page')
+    // On android-app, the Android kind is the one required.
+    expect(handoffProblem(needs, { ...ios, surface: 'android-app' })).equals(
+      'no app id for button-icons-fixture-android'
+    )
+    // A web surface with a phone role needs that phone's kind.
+    const web = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'web-chromium': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    expect(
+      handoffProblem(web, {
+        ...ios,
+        surface: 'web-chromium',
+        devices: {
+          coach: {
+            id: 'PIXEL@node-a',
+            deviceClass: 'android-phone',
+            real: true
+          }
+        },
+        browser: { daemon: 'http://127.0.0.1:1', placement: 'mac' }
+      })
+    ).equals('no app id for button-icons-fixture-android')
+  })
+
+  it("installs a scenario's second kind through the runner's installer, and blocks without one", async function () {
+    const installed: InstalledApp = {
+      appId: 'app.teamstation.develop',
+      build: { id: 'bld_2', version: '1.2.0', buildNumber: '26120802' }
+    }
+    const asked: string[] = []
+    const installer = async (
+      role: string,
+      kind: string
+    ): Promise<InstalledApp> => {
+      asked.push(`${role} ${kind}`)
+      return installed
+    }
+    expect(await installWith(installer, 'phone', 'teamstation')).equals(
+      installed
+    )
+    expect(asked).deep.equals(['phone teamstation'])
+    let refused: unknown
+    try {
+      await installWith(undefined, 'phone', 'teamstation')
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).instanceOf(BlockedError)
+    expect((refused as Error).message).equals(NO_INSTALLER)
+
+    // Under runScenario: the role attaches the first install's app, and
+    // ctx.installApp reaches the installer `live` holds.
+    const calls: string[] = []
+    const spec: HarnessSpec = {
+      ...specWith(async () => undefined),
+      apps: ['teamstation-ios'],
+      installs: {
+        go: { coach: ['teamstation-baseline', 'teamstation'] }
+      },
+      scenarios: {
+        go: async ctx => {
+          const got = await ctx.installApp('coach', 'teamstation')
+          expect(got).equals(installed)
+        },
+        bare: async ctx => {
+          await ctx.installApp('coach', 'teamstation')
+        }
+      }
+    }
+    const apps = {
+      'teamstation-ios': 'app.teamstation.develop',
+      'teamstation-baseline-ios': 'app.teamstation.baseline'
+    }
+    const result = await runScenario(
+      spec,
+      'go',
+      handoff({ apps }),
+      { maestro: fakeClient(calls), installer },
+      deps
+    )
+    expect(result.status, result.reason).equals('passed')
+    expect(asked).deep.equals(['phone teamstation', 'coach teamstation'])
+    // The coach's first install is the baseline; the player has no installs.
+    expect(calls).to.include('attach PHONE-A@node-a app.teamstation.baseline')
+    expect(calls).to.include('attach PHONE-B@node-b app.teamstation.develop')
+
+    const bare = await runScenario(
+      spec,
+      'bare',
+      handoff({ apps }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(bare.status).equals('blocked')
+    expect(bare.reason).equals(NO_INSTALLER)
   })
 
   it("keeps two scenarios at once in one process apart, as a sweep's Mac pass runs them: each reads its own handover, secrets, client, environment and shortfalls", async function () {

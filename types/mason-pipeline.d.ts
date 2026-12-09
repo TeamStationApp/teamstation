@@ -90,6 +90,11 @@ declare module '@mason/types' {
       path: string
       version?: string
       buildNumber?: string
+      /**
+       * Names one file of the build (an iPhone Simulator app's zip, a split
+       * APK); the file published without one is the default variant.
+       */
+      variant?: string
     }) => Promise<void>
     apple: {
       archive: (options: ArchiveOptions) => Promise<ArchiveResult>

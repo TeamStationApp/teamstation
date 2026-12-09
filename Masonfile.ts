@@ -2,7 +2,7 @@ import { createSign } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
+import type { ChoiceParam, Setup, Stage, WorkflowBuilder } from '@mason/types'
 
 // TeamStation for iOS on the Nomac pool and for Android on the DigitalOcean
 // Linux pool. The iOS archive signs an ad hoc build with the master's Apple
@@ -43,7 +43,22 @@ export const SEAT_PARAM = {
     '^(production|[1-8]|[a-z0-9-]+(\\.[a-z0-9-]+)*\\.teamstation\\.app)$',
   default: 'production'
 } as const
+/**
+ * `true` builds the chat crypto bench into the app (`TS_CHAT_BENCH=1`, the
+ * `/dev/chat-bench` screen); `false`, the default, leaves the build as it was.
+ */
+export const CHAT_BENCH_PARAM: ChoiceParam = {
+  type: 'choice',
+  choices: ['false', 'true'],
+  default: 'false'
+}
 export const TV_APP = 'app.teamstation.tv'
+/**
+ * The button-icon principal fixture app (`src/test/buttonIcons.native.tsx`),
+ * which the request-only iconFixture workflow publishes for the end-to-end
+ * runner (`scripts/build-button-icons-native.mjs`).
+ */
+export const ICON_FIXTURE_APP = 'app.teamstation.app.icons'
 export const DEVELOP_APP = 'app.teamstation.develop'
 export const DEVELOP_DISPLAY_NAME = 'TeamStation Develop'
 export const DIRECTOR_APP = 'app.teamstation.director'
@@ -242,7 +257,8 @@ export function setup(m: Setup): void {
     'build',
     {
       params: {
-        seat: SEAT_PARAM
+        seat: SEAT_PARAM,
+        chatBench: CHAT_BENCH_PARAM
       }
     },
     w => {
@@ -404,6 +420,15 @@ export function setup(m: Setup): void {
       })
     }
   )
+  m.buildNumber(ICON_FIXTURE_APP, {
+    format: 'YYMMDDCC',
+    timeZone: 'America/Los_Angeles'
+  })
+  // Request-only: the end-to-end runner asks for it when a scenario needs
+  // the fixture app (button-icons-fixture-ios, -android).
+  m.workflow('iconFixture', { triggers: [{ request: true }] }, w => {
+    iconFixtureStages(w)
+  })
 }
 
 function buildStages(w: WorkflowBuilder, app: string): void {
@@ -506,6 +531,83 @@ function buildStages(w: WorkflowBuilder, app: string): void {
 }
 
 /**
+ * The icon fixture's builds, on the nodes `build`'s use: iOS builds the
+ * simulator app and an unsigned device app with the fixture script, signs
+ * the device app with the ad hoc profile, and publishes it as the default
+ * variant beside the simulator app zipped as variant `simulator`, both under
+ * the run's number; Android compiles the fixture APK, and the signing node
+ * signs it with the release key and publishes it.
+ */
+function iconFixtureStages(w: WorkflowBuilder): void {
+  w.parallel(
+    'build',
+    {
+      ios: [
+        {
+          name: 'fixture',
+          on: IOS,
+          tools: {
+            node: '24',
+            xcode: NOMAC_XCODE,
+            cocoapods: '1.16.2',
+            rust: '1.98.0'
+          },
+          timeout: '6h',
+          apple: {
+            distribution: 'adHoc',
+            app: ICON_FIXTURE_APP,
+            bundleIds: bundleIdsOf(ICON_FIXTURE_APP)
+          },
+          publishes: [ICON_FIXTURE_APP],
+          buildNumbers: [ICON_FIXTURE_APP],
+          cache: [{ key: 'npm', paths: ['~/.npm'] }],
+          run: buildIconFixtureIos
+        }
+      ],
+      android: [
+        {
+          name: 'compile',
+          on: ANDROID,
+          tools: {
+            node: '24',
+            java: '17',
+            rust: '1.98.0',
+            apt: ['build-essential'],
+            android: [
+              'platforms;android-37.0',
+              'build-tools;37.0.0',
+              'ndk;27.1.12297006',
+              'cmake;3.22.1'
+            ],
+            androidLicenses: 'accept'
+          },
+          timeout: '6h',
+          buildNumbers: [ICON_FIXTURE_APP],
+          cache: [{ key: 'npm', paths: ['~/.npm'] }],
+          run: compileIconFixtureAndroid
+        },
+        {
+          name: 'sign',
+          on: SIGN,
+          tools: {
+            node: '24',
+            java: '17',
+            android: ['build-tools;37.0.0'],
+            androidLicenses: 'accept'
+          },
+          timeout: '1h',
+          publishes: [ICON_FIXTURE_APP],
+          buildNumbers: [ICON_FIXTURE_APP],
+          secrets: [...RELEASE_SIGNING_SECRETS],
+          run: signIconFixtureAndroid
+        }
+      ]
+    },
+    { failFast: false }
+  )
+}
+
+/**
  * The environment that points the app at this run's server. Babel inlines
  * `TS_API_BASE_URL` into the bundle (`src/app/native/config.ts`). A master
  * build explicitly names production. Any
@@ -517,6 +619,14 @@ function buildStages(w: WorkflowBuilder, app: string): void {
 export function seatEnvironment(
   ctx: Pick<Stage, 'run'>
 ): Record<string, string> {
+  const environment = serverEnvironment(ctx)
+  // A bench build (`chatBench` true) carries the chat crypto bench; Babel
+  // inlines the flag (babel.config.js). The default leaves it out.
+  if (ctx.run.params?.chatBench === 'true') environment.TS_CHAT_BENCH = '1'
+  return environment
+}
+
+function serverEnvironment(ctx: Pick<Stage, 'run'>): Record<string, string> {
   const seat = ctx.run.params?.seat ?? 'production'
   const branch = ctx.run.branch
   if (seat === 'production') {
@@ -888,6 +998,28 @@ function releaseSigningEnv(ctx: Stage): Record<string, string> {
   }
 }
 
+/**
+ * Makes the debug keystore the release build type signs with first (the
+ * sign stage signs again with the release key), unless it is there.
+ */
+const DEBUG_KEYSTORE = [
+  'test -f app/debug.keystore || keytool -genkeypair',
+  '-keystore app/debug.keystore -alias androiddebugkey',
+  '-keyalg RSA -keysize 2048 -validity 10000',
+  '-storepass android -keypass android',
+  "-dname 'CN=Android Debug,O=Android,C=US'"
+].join(' ')
+
+/** The environment that puts the stage's Rust toolchain first. */
+function rustEnvironment(): Record<string, string> {
+  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
+  return {
+    CARGO_HOME: `${rustRoot}/cargo`,
+    RUSTUP_HOME: `${rustRoot}/rustup`,
+    PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`
+  }
+}
+
 export async function compileAndroid(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
@@ -898,22 +1030,8 @@ export async function compileAndroid(ctx: Stage): Promise<void> {
   )
   const build = ctx.getBuildNumber(app)
   const version = appVersion(ctx)
-  await ctx.sh(
-    [
-      'test -f app/debug.keystore || keytool -genkeypair',
-      '-keystore app/debug.keystore -alias androiddebugkey',
-      '-keyalg RSA -keysize 2048 -validity 10000',
-      '-storepass android -keypass android',
-      "-dname 'CN=Android Debug,O=Android,C=US'"
-    ].join(' '),
-    { cwd: 'android' }
-  )
-  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
-  const rustEnv = {
-    CARGO_HOME: `${rustRoot}/cargo`,
-    RUSTUP_HOME: `${rustRoot}/rustup`,
-    PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`
-  }
+  await ctx.sh(DEBUG_KEYSTORE, { cwd: 'android' })
+  const rustEnv = rustEnvironment()
   await ctx.sh('cargo install cargo-ndk', { env: rustEnv })
   const gradleEnv = {
     ...rustEnv,
@@ -977,6 +1095,102 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (bundle == null) throw new Error('No release bundle was signed')
   await ctx.artifacts.save('android-aab', bundle)
   await ctx.stash(PLAY_BUNDLE_STASH, [bundle])
+}
+
+/** Where the icon fixture's builds are made, inside the workspace. */
+export const ICON_FIXTURE_DIR = 'build/icon-fixture'
+const ICON_FIXTURE_SCRIPT = 'node scripts/build-button-icons-native.mjs'
+const ICON_FIXTURE_APK = `${ICON_FIXTURE_DIR}/android/app-iconFixture.apk`
+const ICON_FIXTURE_STASH = 'icon-fixture-android'
+/** The variant an iOS simulator app is published as, beside the device build. */
+export const SIMULATOR_VARIANT = 'simulator'
+/**
+ * The ABI the fixture APK is built for: every Android phone in the device
+ * mesh and every emulator on an Apple silicon Mac runs arm64.
+ */
+export const ICON_FIXTURE_ABI = 'arm64-v8a'
+
+/**
+ * The icon fixture for iOS, numbered as the run: the principal fixture's
+ * simulator app, zipped and published as variant `simulator`, and its
+ * device app, signed here with the ad hoc profile and published as the
+ * default variant.
+ */
+export async function buildIconFixtureIos(ctx: Stage): Promise<void> {
+  await install(ctx)
+  // The ExpoModulesJSI slice is a nested xcodebuild, as in buildIos.
+  await ctx.sh('node scripts/deploy/patchExpoModulesJsi.mjs')
+  await ctx.sh('pod install', { cwd: 'ios' })
+  const build = ctx.getBuildNumber(ICON_FIXTURE_APP)
+  const version = appVersion(ctx)
+  const numbered = {
+    ...rustEnvironment(),
+    TS_ICON_VERSION: version,
+    TS_ICON_BUILD_NUMBER: build
+  }
+  const simulator = `${ICON_FIXTURE_DIR}/simulator`
+  const device = `${ICON_FIXTURE_DIR}/device`
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} ios principal`, {
+    env: { ...numbered, TS_ICON_FIXTURE_DIR: simulator }
+  })
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} ios principal device`, {
+    env: { ...numbered, TS_ICON_FIXTURE_DIR: device }
+  })
+  const signed = await ctx.apple.resign({
+    path: workspacePath(ctx, `${device}/IconFixture.ipa`),
+    version,
+    buildNumber: build
+  })
+  const zip = `${simulator}/IconFixture.app.zip`
+  await ctx.sh(
+    `ditto -c -k --keepParent ${simulator}/Build/Products/Release-iphonesimulator/TeamStation.app ${zip}`
+  )
+  await ctx.artifacts.save('icon-fixture-ipa', signed.ipa)
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'ios',
+    path: signed.ipa
+  })
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'ios',
+    path: workspacePath(ctx, zip),
+    variant: SIMULATOR_VARIANT
+  })
+}
+
+/** The icon fixture's APK for Android, numbered as the run, stashed for the sign stage. */
+export async function compileIconFixtureAndroid(ctx: Stage): Promise<void> {
+  await install(ctx)
+  const build = ctx.getBuildNumber(ICON_FIXTURE_APP)
+  const version = appVersion(ctx)
+  await ctx.sh(DEBUG_KEYSTORE, { cwd: 'android' })
+  const rust = rustEnvironment()
+  await ctx.sh('cargo install cargo-ndk', { env: rust })
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} android principal`, {
+    env: {
+      ...rust,
+      TS_ICON_FIXTURE_DIR: path.dirname(ICON_FIXTURE_APK),
+      TS_ICON_ANDROID_ABI: ICON_FIXTURE_ABI,
+      TS_ICON_VERSION: version,
+      TS_ICON_BUILD_NUMBER: build
+    }
+  })
+  await ctx.stash(ICON_FIXTURE_STASH, [ICON_FIXTURE_APK])
+}
+
+/** Signs the icon fixture's APK with the release key and publishes it. */
+export async function signIconFixtureAndroid(ctx: Stage): Promise<void> {
+  await ctx.unstash(ICON_FIXTURE_STASH)
+  await ctx.sh(signApkScript(path.dirname(ICON_FIXTURE_APK)), {
+    env: releaseSigningEnv(ctx)
+  })
+  await ctx.artifacts.save('icon-fixture-apk', ICON_FIXTURE_APK)
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'android',
+    path: ICON_FIXTURE_APK
+  })
 }
 
 /**

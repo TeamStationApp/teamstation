@@ -207,6 +207,13 @@ export interface NativeRunOptions {
   unlinkedCheck?: boolean
 }
 
+/** What an upgrade must keep, read from the phone and the API. */
+interface IntactSnapshot {
+  words: string[]
+  messages: Awaited<ReturnType<TeamStationClient['chatMessages']>>
+  epochs: Awaited<ReturnType<TeamStationClient['chatEpochs']>>['epochs']
+}
+
 /** The relay the fault modes drove, which no stack has. */
 interface NativeFaults {
   control: (args: string[]) => Promise<void>
@@ -218,9 +225,6 @@ export const RELAY_MISSING =
 
 export const DOCUMENT_MISSING =
   'needs a document over the 100 MB attachment limit in the phone’s Files (Downloads), placed before the run: the harness cannot put a file on a hub device, and the legacy run used one staged by hand'
-
-export const UPGRADE_MISSING =
-  'needs the app installed twice on one phone: a baseline build recorded first, then the changed build installed over it with its data kept; the harness hands a scenario one app build, already installed'
 
 /** Modes whose document must already be on the phone (DOCUMENT_MISSING). */
 const DOCUMENT_MODES = new Set<NativeMode>(['picker-document-large'])
@@ -270,8 +274,6 @@ async function runMode(
     !(mode === 'fault-send' && options.untilFault === true)
   )
     throw new BlockedError(RELAY_MISSING)
-  if (mode === 'intact-record' || mode === 'intact-compare')
-    throw new BlockedError(UPGRADE_MISSING)
   if (DOCUMENT_MODES.has(mode)) throw new BlockedError(DOCUMENT_MISSING)
   assert(
     ctx.surface === 'ios-app' || ctx.surface === 'android-app',
@@ -1621,6 +1623,133 @@ async function runMode(
         ...((results.currentMessageMoreReceipts as object[] | undefined) ?? []),
         { messageId, childOf: rowId, namedNativeControl: true, at: Date.now() }
       ]
+    }
+    if (mode === 'intact-record' || mode === 'intact-compare') {
+      // The retained history on the build the runner installed first (the
+      // spec's installs: native-upgrade-baseline's develop app), recorded;
+      // for intact-compare, the changed build installed over it with its
+      // data kept (ctx.installApp), then the same history after the upgrade
+      // and after a restart.
+      stage = 'retained-history-application-upgrade'
+      const intact = need(scene.intact, 'intact')
+      const id = intact.conversationId
+      const snapshot = async (label: string): Promise<IntactSnapshot> => {
+        await scopedOpen(id, intact.posts[0].body)
+        for (const post of intact.posts) {
+          await revealMessage(id, post.id)
+          await m.assertVisible({ text: post.body, timeout: 30000 })
+        }
+        await revealMessage(id, intact.attachment.messageId)
+        await until(
+          'Retained encrypted image must render an actual native image',
+          async () =>
+            flatten(await m.hierarchy()).some(
+              node =>
+                node.type?.includes('Image') === true &&
+                (node.label === intact.attachment.fileName ||
+                  node.text === intact.attachment.fileName) &&
+                node.bounds != null &&
+                node.bounds.width > 0 &&
+                node.bounds.height > 0
+            )
+              ? true
+              : undefined
+        )
+        await photo(`intact-history-${label}`)
+        await m.openLink({ link: `${PHONE_SCHEME}://chat/${id}/members` })
+        const safetyLabel = await until(
+          'The real member safety action must be available',
+          async () => {
+            const labels = strings(flatten(await m.hierarchy()))
+            if (
+              platform === 'ios' &&
+              labels.includes('Open in “TeamStation”?')
+            ) {
+              await tapVisibleControl(m, 'Open')
+              return undefined
+            }
+            return labels.find(label => label.startsWith('Safety words with '))
+          }
+        )
+        await m.tapOn({ text: safetyLabel })
+        const words = await until(
+          'All sixteen safety words must be rendered',
+          async () => {
+            const groups = flatten(await m.hierarchy())
+              .filter(
+                node => node.id?.startsWith('chat-safety-group-') === true
+              )
+              .sort(
+                (a, b) =>
+                  Number(a.id!.split('-').at(-1)) -
+                  Number(b.id!.split('-').at(-1))
+              )
+              .map(node => node.text ?? node.label ?? node.value ?? '')
+            return groups.length === 16 &&
+              groups.every(word => word !== '' && word !== '—')
+              ? groups
+              : undefined
+          }
+        )
+        await photo(`intact-safety-${label}`)
+        return {
+          words,
+          messages: await api.chatMessages(id),
+          epochs: (await api.chatEpochs(id, 0)).epochs
+        }
+      }
+      const before = await snapshot('before')
+      assert.equal(before.epochs.length, 1)
+      assert.equal(before.epochs[0].chainBreak, false)
+      assert.deepEqual(
+        intact.posts.map(post =>
+          before.messages.some(message => message.id === post.id)
+        ),
+        intact.posts.map(() => true),
+        'Every retained post must be in the recorded history'
+      )
+      writeFileSync(
+        ctx.artifact(`${platform}-intact-record.json`),
+        JSON.stringify(
+          { platform, conversationId: id, snapshot: before },
+          null,
+          2
+        )
+      )
+      if (mode === 'intact-record') {
+        pass(
+          'baseline retained messages, native image and safety words recorded before upgrade'
+        )
+        return
+      }
+      const installed = await ctx.installApp('phone', 'teamstation')
+      results.intactInstall = installed
+      assert.deepEqual(
+        await snapshot('upgraded'),
+        before,
+        'The upgraded app must show the recorded history'
+      )
+      await m.stopApp({ appId: installed.appId })
+      await m.launchApp({ appId: installed.appId })
+      await m.assertVisible({ text: 'Chat', timeout: 60000 })
+      assert.deepEqual(
+        await snapshot('restarted'),
+        before,
+        'The restarted app must show the recorded history'
+      )
+      results.intactUpgrade = {
+        platform,
+        build: installed.build,
+        messagesUnchanged: true,
+        nativeImageRendered: true,
+        safetyWordsUnchanged: true,
+        restartReadable: true,
+        freshBoundaries: 0
+      }
+      pass(
+        'upgraded retained device and restart preserve exact messages, native image and safety words without a fresh boundary'
+      )
+      return
     }
     if (mode === 'recovery-permissions') {
       stage = 'native-recovery-permissions'
