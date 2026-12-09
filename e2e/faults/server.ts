@@ -34,6 +34,11 @@ import {
   startSmtpCapture
 } from './mailCapture'
 import {
+  type OpenSearchStandIn,
+  readStandInConfig,
+  startOpenSearchStandIn
+} from './openSearchStandIn'
+import {
   isPagesRequest,
   type PageScript,
   PagesStandIn,
@@ -108,6 +113,11 @@ import { stackTestPatternLive } from './testPatternLive'
  *                                         newest last (`mailCapture.ts`)
  *   GET  /__e2e/push?since=<ms>           { pushes } the server sent
  *                                         (`pushCapture.ts`)
+ *   GET  /__e2e/logs/collector            { origin, project } where the stack's
+ *                                         builds send their logs and crashes
+ *   POST /__e2e/logs/search  { query }    { rows } the stack's log collector
+ *                                         stored (`collectorLink`); both 404
+ *                                         on a stack with no collector
  *
  * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
  * events and tags, and the app's analytics POSTs) is a line of its log, its
@@ -505,6 +515,149 @@ function valkeyRoute(
   )
 }
 
+/** What the stack's log collector's config.json says the fault server needs. */
+export interface CollectorConfig {
+  /** The stack's origin, which the collector takes rows from and its builds send to. */
+  origin: string
+  project: string
+  /** The collector's own search route, on loopback, and the token it reads with. */
+  searchUrl: string
+  readToken: string
+}
+
+/**
+ * The stack's log collector (`log-collector`), read through its config
+ * (`config.json`, `LogServerConfig`, in the collector's directory) each time
+ * it is asked, so a collector set up after the fault server started is found.
+ */
+export interface CollectorLink {
+  /** The collector's config, or none when the stack has no collector. */
+  config: () => CollectorConfig | undefined
+  /** The stored rows the collector's `/search` answers for `query`. */
+  search: (config: CollectorConfig, query: unknown) => Promise<unknown[]>
+}
+
+/** The collector whose config.json is in `dir` (`/srv/e2e/logs` on a stack). */
+export function collectorLink(
+  dir: string,
+  fetchFn: typeof fetch = fetch
+): CollectorLink {
+  const file = join(dir, 'config.json')
+  return {
+    config: () => {
+      if (!existsSync(file)) return undefined
+      let raw: {
+        host?: unknown
+        port?: unknown
+        origins?: unknown
+        projects?: unknown
+        readToken?: unknown
+      }
+      try {
+        raw = JSON.parse(readFileSync(file, 'utf8'))
+      } catch (error) {
+        // Never the parser's message: it quotes the text, which holds secrets.
+        throw new Error(
+          `${file} is not readable JSON (${(error as NodeJS.ErrnoException).code ?? 'a syntax error'})`
+        )
+      }
+      const origin: unknown = Array.isArray(raw.origins)
+        ? raw.origins[0]
+        : undefined
+      // The web builds' project (app TS web, as a seat's 102), else the first.
+      const projects = Object.entries(
+        (raw.projects ?? {}) as Record<string, { app?: unknown }>
+      )
+      const project = (projects.find(([, p]) => p?.app === 'TS web') ??
+        projects[0])?.[0]
+      if (
+        typeof raw.host !== 'string' ||
+        typeof raw.port !== 'number' ||
+        !Number.isInteger(raw.port) ||
+        typeof origin !== 'string' ||
+        project == null ||
+        typeof raw.readToken !== 'string'
+      ) {
+        // Never the file's text: it holds the read token and the store's password.
+        throw new Error(
+          `${file} names no host, port, origin, project or read token`
+        )
+      }
+      return {
+        origin,
+        project,
+        searchUrl: `http://${raw.host}:${raw.port}/search`,
+        readToken: raw.readToken
+      }
+    },
+    search: async (config, query) => {
+      const reply = await fetchFn(config.searchUrl, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.readToken}`,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify(query),
+        signal: AbortSignal.timeout(10_000)
+      })
+      const text = await reply.text()
+      if (!reply.ok) {
+        throw new Error(
+          `the log collector answered its search with ${reply.status}: ${text.slice(0, 200)}`
+        )
+      }
+      const hits = (JSON.parse(text) as { hits?: { hits?: unknown } }).hits
+        ?.hits
+      if (!Array.isArray(hits)) {
+        throw new Error('the log collector’s search answered no hits')
+      }
+      return hits.map(hit => (hit as { _source?: unknown })._source)
+    }
+  }
+}
+
+/** GET /__e2e/logs/collector and POST /__e2e/logs/search, or 404 with no collector. */
+function logsRoute(
+  route: 'logs/collector' | 'logs/search',
+  req: IncomingMessage,
+  res: ServerResponse,
+  logs: CollectorLink | undefined
+): void {
+  let config: CollectorConfig | undefined
+  try {
+    config = logs?.config()
+  } catch (error) {
+    req.resume()
+    json(res, 503, {
+      error: `the log collector's config cannot be read: ${error instanceof Error ? error.message : String(error)}`
+    })
+    return
+  }
+  if (logs == null || config == null) {
+    req.resume()
+    json(res, 404, { error: 'this stack has no log collector' })
+    return
+  }
+  if (route === 'logs/collector') {
+    req.resume()
+    json(res, 200, { origin: config.origin, project: config.project })
+    return
+  }
+  const found = config
+  withJson(req, res, body => {
+    logs.search(found, body).then(
+      rows => {
+        json(res, 200, { rows })
+      },
+      (error: unknown) => {
+        json(res, 502, {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    )
+  })
+}
+
 /** The /__e2e/ routes, for `startFaultProxy`'s `control`. */
 export function controlRoutes(
   proxy: () => FaultProxy,
@@ -517,7 +670,8 @@ export function controlRoutes(
   remux?: RemuxHandler,
   apiLog?: ApiLogTail,
   captures?: Captures,
-  valkey?: ValkeyReader
+  valkey?: ValkeyReader,
+  logs?: CollectorLink
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -566,6 +720,11 @@ export function controlRoutes(
       captureRoute(route, res, captures, url, since)
     } else if (route === 'valkey' && req.method === 'GET') {
       valkeyRoute(res, url, valkey)
+    } else if (
+      (route === 'logs/collector' && req.method === 'GET') ||
+      (route === 'logs/search' && req.method === 'POST')
+    ) {
+      logsRoute(route, req, res, logs)
     } else if (route === 'seed' && req.method === 'POST') {
       seedRoute(req, res, seed)
     } else if (
@@ -651,6 +810,13 @@ export interface FaultServerOptions {
    */
   pushLog?: string
   /**
+   * The stack's log collector's directory (`/srv/e2e/logs`): when its
+   * `search.json` is there the fault server runs the collector's OpenSearch
+   * stand-in (`openSearchStandIn.ts`), and the `logs` routes read its
+   * `config.json`. Without it, or with neither file, both routes answer 404.
+   */
+  logs?: string
+  /**
    * The fault server's own log, its standard output by default: one line
    * for each request to a logged route (`requestLogLine`), so how often the
    * scoring outbox sent an edit, a play's tags changed or the app sent
@@ -671,6 +837,8 @@ export async function startFaultServer(
   captures: Captures
   /** The mail capture's port, when it listens. */
   mailPort?: number
+  /** The log collector's OpenSearch stand-in, when it listens. */
+  search?: OpenSearchStandIn
   close: () => Promise<void>
 }> {
   if (options.token.length < 32) throw new Error('the stack token is too short')
@@ -717,6 +885,18 @@ export async function startFaultServer(
     }
   }
   if (options.pushLog != null) captures.push = new PushCapture(options.pushLog)
+  // The collector's store, which the collector calls as it starts, after this server.
+  let search: OpenSearchStandIn | undefined
+  const searchConfig =
+    options.logs == null ? undefined : join(options.logs, 'search.json')
+  if (searchConfig != null && existsSync(searchConfig)) {
+    try {
+      search = await startOpenSearchStandIn(readStandInConfig(searchConfig))
+    } catch (error) {
+      // The rest of the fault server still serves; the collector will not start.
+      console.error(`OpenSearch stand-in: not listening: ${String(error)}`)
+    }
+  }
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
@@ -736,7 +916,8 @@ export async function startFaultServer(
       options.remux?.(pages),
       apiLog,
       captures,
-      options.valkey
+      options.valkey,
+      options.logs == null ? undefined : collectorLink(options.logs)
     ),
     ...(standIns == null
       ? {}
@@ -772,7 +953,9 @@ export async function startFaultServer(
     pages,
     captures,
     ...(smtp == null ? {} : { mailPort: smtp.port }),
+    ...(search == null ? {} : { search }),
     close: async () => {
+      await search?.close()
       apiLog?.close()
       captures.push?.close()
       await smtp?.close()
@@ -858,9 +1041,11 @@ export function valkeyFromConfig(checkout: string): { valkey?: ValkeyReader } {
  * that database from the checkout the server runs from (`--checkout`, by
  * default the working directory). The API's log is `--api-log`, by default
  * `log/api.log` beside the checkout, where a pool stack's API unit appends
- * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`). The mail and
- * push captures are whatever the checkout's `serverConfig.json` sends to
- * (`capturesFromConfig`).
+ * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`). The log
+ * collector's directory is `--logs`, by default `logs` beside the checkout
+ * (`/srv/e2e/logs`), where log-collector's deploy writes its configs. The
+ * mail and push captures are whatever the checkout's `serverConfig.json`
+ * sends to (`capturesFromConfig`).
  */
 export function parseFaultServerArgs(
   argv: string[],
@@ -877,7 +1062,8 @@ export function parseFaultServerArgs(
         '--places',
         '--token-file',
         '--checkout',
-        '--api-log'
+        '--api-log',
+        '--logs'
       ].includes(flag) ||
       argv[i + 1] == null
     ) {
@@ -901,6 +1087,7 @@ export function parseFaultServerArgs(
       : { places: hostPort(values['--places'], '--places') }),
     token: readFileSync(values['--token-file'], 'utf8').trim(),
     apiLog: values['--api-log'] ?? join(checkout, '..', 'log', 'api.log'),
+    logs: values['--logs'] ?? join(checkout, '..', 'logs'),
     ...valkeyFromConfig(checkout),
     ...(database == null
       ? {}
