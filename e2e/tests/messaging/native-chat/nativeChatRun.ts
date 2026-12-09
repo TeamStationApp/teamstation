@@ -26,7 +26,8 @@ import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
 import {
   type ChatFaultRelay,
   chatFaultRelay,
-  type RelayAudit
+  type RelayAudit,
+  UNTIL_CLEAR
 } from '../../../rigs/chat/chatFaultRelay'
 import type { ChatLinkFixture } from '../../../rigs/chat/messageLinkFixture'
 import { chatAppKind, chatLinkUi } from '../../../rigs/chat/messageLinkUi'
@@ -2309,13 +2310,11 @@ async function runMode(
           new Set(outcomes).size === outcomes.length,
         'Explicit unique pending outcomes required'
       )
-      // Held long enough for the remount, B's round trip and the newer draft
-      // on a phone driven through Mason, which takes about 19 s.
-      const pendingDelay: number = 30000
-      assert(
-        pendingDelay === 15000 || pendingDelay === 30000,
-        'Supported externally controlled native pending test delay required'
-      )
+      // Held until the newer draft is verified, then released by the relay's
+      // clear: B's round trip and the newer draft take from seconds to most
+      // of a minute on a phone driven through Mason, which types key by key
+      // on Android.
+      const pendingDelay = UNTIL_CLEAR
       results.pendingTestMethod = {
         delayMs: pendingDelay,
         outcomes,
@@ -2509,7 +2508,7 @@ async function runMode(
           platform,
           `pending-${outcome}`,
           gateId,
-          String(pendingDelay)
+          pendingDelay
         ])
         const milestones: Array<{ action: string; at: number }> = []
         results.pendingMilestones = milestones
@@ -2618,6 +2617,9 @@ async function runMode(
           'Remount and newer draft must occur before the original request completes'
         )
         await photo(`pending-${outcome}-remounted-newer-draft`)
+        // Settles the held send by its rule: forwarded for success, failed for
+        // failure.
+        await faults.control(['clear'])
         const release = await until(
           'Delayed send release must be audited',
           async () =>
