@@ -42,6 +42,8 @@ export interface StreamingHandle extends AttachedHandle {
   databaseUrl: string
   /** The publisher droplet that sends the synthetic cameras, and its token. */
   publisher?: { url: string; token: string }
+  /** The bench's address the stack's RTMP ingest is open to (`rtmp-bench`), for a phone that publishes. */
+  rtmpBench?: { address: string }
 }
 
 export function requireStreamingHandle(
