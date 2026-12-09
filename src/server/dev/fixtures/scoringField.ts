@@ -6,6 +6,12 @@ import {
   type FixtureManifest,
   type WorldContext
 } from './accounts'
+import type { SpaceKeeper } from './stackSpace'
+import {
+  stackPictureKeeper,
+  storeWorldPictures,
+  type WorldPicture
+} from './worldPictures'
 
 /** The away side: a switch-hitting pitcher who wears 00, then Player 2 … 9. */
 const AWAY = [
@@ -23,9 +29,17 @@ const HOME = Array.from({ length: 9 }, (_, i) => `Player ${i + 1}`)
  * scorer who keeps score for both teams. `away1` … `away9` and `home1` …
  * `home9` are the players' gumbo ids in batting order, `awayUser1` … the
  * user ids.
+ *
+ * Neither team has a logo. Two pairs of logos are kept for a test to give
+ * them (`logoValidAway`, `logoValidHome`, `logoBrokenAway`,
+ * `logoBrokenHome`: each a `logo_path`): the valid pair stored in the stack's
+ * Space, the broken pair naming objects it does not hold. `pictures` is
+ * `stored`, or `none` where the stack has no Space (`keepPicture` null),
+ * and then there are no logo paths.
  */
 export async function runScoringField(
-  context: WorldContext
+  context: WorldContext,
+  options: { keepPicture?: SpaceKeeper | null } = {}
 ): Promise<FixtureManifest> {
   const world = 'scoring-field'
   const scorer = await createAccount(context, world, 'scorer', {
@@ -66,5 +80,25 @@ export async function runScoringField(
     }
     return found
   })
+  const logo = (
+    state: WorldPicture['state'],
+    initials: string,
+    colour: string
+  ): WorldPicture => ({ state, initials, colour })
+  const stored = await storeWorldPictures({
+    keep:
+      options.keepPicture === undefined
+        ? await stackPictureKeeper()
+        : options.keepPicture,
+    teams: {
+      logoValidAway: logo('valid', 'OW', '#294c78'),
+      logoValidHome: logo('valid', 'HA', '#b74242'),
+      logoBrokenAway: logo('broken', 'OW', '#294c78'),
+      logoBrokenHome: logo('broken', 'HA', '#b74242')
+    }
+  })
+  ids.pictures = stored.pictures
+  for (const [name, path] of Object.entries(stored.teams))
+    if (path != null) ids[name] = path
   return { world, nonce: context.nonce, accounts: { scorer }, ids }
 }

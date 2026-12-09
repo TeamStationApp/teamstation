@@ -206,6 +206,7 @@ function fixture(
     control?: boolean
     fault?: boolean
     value?: string
+    world?: typeof WORLD
   } = {}
 ): Fixture {
   const calls: Call[] = []
@@ -250,7 +251,7 @@ function fixture(
             }
           })
     },
-    fixture: async () => WORLD,
+    fixture: async () => options.world ?? WORLD,
     browser: async () => ({
       m,
       page,
@@ -523,11 +524,68 @@ describe('webScoring', function () {
     expect(f.refusals).deep.equals([outage, null, outage, null])
   })
 
-  it('blocks what the stack cannot be: logos, live video, no database', async function () {
+  it('gives the game’s teams the pair of logos the manifest names', async function () {
+    const world = {
+      ...WORLD,
+      ids: {
+        ...WORLD.ids,
+        pictures: 'stored',
+        logoValidAway: 'images/team/va',
+        logoValidHome: 'images/team/vh',
+        logoBrokenAway: 'images/team/ba',
+        logoBrokenHome: 'images/team/bh'
+      }
+    }
+    const f = fixture({ world })
+    api({ '/auth/me': {} })
+    const update = 'update teams set logo_path = $1 where id = $2'
+    await within(f, async () => {
+      for (const [logos, away, home] of [
+        ['valid', 'images/team/va', 'images/team/vh'],
+        ['broken', 'images/team/ba', 'images/team/bh']
+      ] as const) {
+        f.sql.length = 0
+        await open('/games/g1/score', false, false, false, 'right', true, logos)
+        expect(f.sql.filter(([text]) => text === update)).deep.equals([
+          [update, [away, 'tea_away']],
+          [update, [home, 'tea_home']]
+        ])
+      }
+      // With no logos asked for, the teams keep none.
+      f.sql.length = 0
+      await open('/games/g1/score')
+      expect(f.sql.filter(([text]) => text === update)).deep.equals([])
+    })
+  })
+
+  it('blocks a world whose stack keeps no logos', async function () {
+    const f = fixture({
+      world: { ...WORLD, ids: { ...WORLD.ids, pictures: 'none' } }
+    })
+    await within(f, async () => {
+      const error = await open(
+        '/games/g1',
+        false,
+        false,
+        false,
+        'switch',
+        false,
+        'broken'
+      ).catch((caught: unknown) => caught)
+      expect(error).instanceOf(BlockedError)
+      expect((error as Error).message).includes(
+        'the scoring-field world stores none to show or to break'
+      )
+    })
+    expect(
+      f.sql.filter(([text]) => text.startsWith('update teams set logo_path'))
+    ).deep.equals([])
+  })
+
+  it('blocks what the stack cannot be: live video, no database', async function () {
     const f = fixture()
     await within(f, async () => {
       for (const args of [
-        [false, false, false, 'switch', false, 'valid'],
         [false, false, false, 'switch', false, undefined, true]
       ] as const) {
         const error = await (open as any)('/games/g1', ...args).catch(
