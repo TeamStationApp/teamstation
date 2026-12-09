@@ -174,6 +174,35 @@ describe('the soak fixture', function () {
     expect(destroyed()).equals(true)
   })
 
+  it("seeds beside a handed stack's baseline accounts on the harness mailbox, and still refuses a real address", async function () {
+    const baseline = [
+      'e2e+baseline-admin-n0@example.test',
+      'e2e+baseline-member-n0@example.test'
+    ]
+    const handed = fakeDb(baseline)
+    const manifest = await runSoakFixture({
+      databaseUrl: 'postgres://soak@db.example.test/soak',
+      mailbox: 'qa@example.test',
+      sessionSecret: 'secret',
+      live: LIVE,
+      makeDatabase: () => handed.db,
+      deps: fakeDeps().deps
+    })
+    expect(manifest).not.equals(undefined)
+    expect(handed.destroyed()).equals(true)
+    const mixed = fakeDb([...baseline, 'someone@gmail.com'])
+    const failure = await runSoakFixture({
+      databaseUrl: 'postgres://soak@db.example.test/soak',
+      mailbox: 'qa@example.test',
+      sessionSecret: 'secret',
+      live: LIVE,
+      makeDatabase: () => mixed.db,
+      deps: fakeDeps().deps
+    }).catch((error: unknown) => error)
+    expect(String(failure)).includes('1 address(es) are not test addresses')
+    expect(mixed.rows).deep.equals([])
+  })
+
   it('runs against the database a URL names, and lets go of it after', async function () {
     const { db, destroyed } = fakeDb()
     const urls: string[] = []
