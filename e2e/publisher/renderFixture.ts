@@ -8,13 +8,13 @@ import {
   SAMPLE_RATE,
   samplesForFrame,
   WIDTH
-} from './syntheticFrames'
+} from '../rigs/streaming/syntheticFrames'
 
 /**
  * Renders one synthetic camera's fixture: `minutes` of its frames and tone,
  * encoded as HEVC and AAC in FLV, for a publisher to replay later:
  *
- *   node -r sucrase/register e2e/rigs/streaming/renderFixture.ts \
+ *   node -r sucrase/register e2e/publisher/renderFixture.ts \
  *     --label SynthA --minutes 30 --out SynthA.flv --ffmpeg <ffmpeg>
  *
  * Its clock counts from the fixture's start, 00:00:00.000, so a reading is

@@ -1,18 +1,17 @@
-import { type ChildProcess, spawn } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { rmSync, writeFileSync } from 'node:fs'
 
+import { localExec } from '../../core/localExec'
 import { type MachineRemote, machineRemote } from '../../core/machine'
+import { BlockedError } from '../../core/result'
+import { runEnv } from '../../core/runScope'
 import type { E2eContext } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
 import { DropletPublisher, requirePublisher } from './dropletPublisher'
 import { PhonePublisher } from './phonePublisher'
-import { sampleMeminfo } from './samplers/adbMeminfo'
 import { sampleChrome } from './samplers/chromeProcess'
 import { sampleDroplet } from './samplers/droplet'
+import { masonMemorySampler } from './samplers/masonMemory'
 import type { Exec } from './samplers/sample'
-import { exportTrace, recordArgs, samplesFromExport } from './samplers/xctrace'
 import { pairSoakTv, signInSoakSurface } from './soakPassword'
 import type { MemorySample } from './soakRecords'
 import type { SoakParts, SoakSampler } from './soakRun'
@@ -22,12 +21,13 @@ import {
   DEVELOP_APP,
   type DeviceKit,
   deviceKit,
-  exec,
+  type LeasedTv,
   recordSessions,
   rtmpUrl,
   seedStreamingWorld,
   shellQuote,
   SIGN_IN_AS,
+  TV_APP,
   tvKit
 } from './streamingSession'
 import { ChromeSurface } from './surfaces/chrome'
@@ -46,13 +46,14 @@ export {
   SIGN_IN_AS,
   soakAccounts,
   soakServerConfig,
-  type SoakSettings,
-  soakSettings,
-  TV_APP
+  TV_APP,
+  TV_JOIN_STEPS
 } from './streamingSession'
 
 /** A separately installed Android test build can declare its own link scheme. */
-export function soakAndroidApp(env: NodeJS.ProcessEnv): {
+export function soakAndroidApp(
+  env: Record<string, string | undefined> = runEnv()
+): {
   id: string
   scheme: string
 } {
@@ -65,153 +66,6 @@ export function soakAndroidApp(env: NodeJS.ProcessEnv): {
     throw new Error('Invalid Android soak application id or link scheme')
   }
   return { id, scheme }
-}
-
-export const APP_PROCESS = 'TeamStation Develop'
-export const TV_PROCESS = 'TeamStationTV'
-
-/**
- * One device's Activity Monitor recording, read when the run ends. It records
- * every process, so it can start before the app does; the app's rows are
- * picked by name afterwards.
- */
-export function xctraceSampler(
-  options: {
-    name: string
-    udid: string
-    dir: string
-    webContentDuring?: () => Array<[number, number]>
-    /** How long one recording runs before the next takes over. */
-    pieceMs?: number
-    /** How long a recording has to save once told to stop. */
-    stopMs?: number
-    /** The app's process, exactly as Activity Monitor names it. */
-    appName?: string
-  },
-  deps: {
-    spawn: (command: string, args: string[]) => ChildProcess
-    exec: Exec
-    now: () => number
-  } = {
-    spawn: (command, args) => spawn(command, args, { stdio: 'ignore' }),
-    exec,
-    now: Date.now
-  }
-): SoakSampler {
-  // An all-process recording exports some 60 MB every twenty minutes, so the
-  // run is recorded in pieces, each read when it ends.
-  const pieceMs = options.pieceMs ?? 15 * 60_000
-  let piece = 0
-  let child: ChildProcess | undefined
-  /** How the recording ended: its exit code, or why it could not run. */
-  let exited: Promise<string> | undefined
-  let ended = false
-  let startMs = 0
-  const begin = (): void => {
-    piece++
-    startMs = deps.now()
-    const output = join(options.dir, `${options.name}-${piece}.trace`)
-    const [command, ...args] = [
-      'xcrun',
-      ...recordArgs({ udid: options.udid, output })
-    ]
-    const started = deps.spawn(command, args)
-    child = started
-    ended = false
-    // Settled by either event: an xcrun that could not start may never exit.
-    exited = new Promise(resolve => {
-      started.once('exit', code => {
-        ended = true
-        resolve(String(code))
-      })
-      started.once('error', (error: Error) => {
-        ended = true
-        resolve(error.message)
-      })
-    })
-  }
-  const read = async (trace: string, from: number): Promise<MemorySample[]> =>
-    samplesFromExport(await exportTrace(deps.exec, trace), {
-      device: options.name,
-      appName: options.appName ?? APP_PROCESS,
-      traceStartMs: from,
-      ...(options.webContentDuring == null
-        ? {}
-        : { webContent: { during: options.webContentDuring() } })
-    })
-  const finish = async (): Promise<MemorySample[]> => {
-    if (child == null || exited == null) return []
-    const from = startMs
-    const trace = join(options.dir, `${options.name}-${piece}.trace`)
-    if (ended) {
-      // What it recorded before it ended is read all the same.
-      child = undefined
-      const why = await exited
-      try {
-        return await read(trace, from)
-      } catch (error) {
-        throw new Error(
-          `${options.name}: the Activity Monitor recording ended early (${why}), and what it recorded could not be read: ${(error as Error).message}`
-        )
-      }
-    }
-    child.kill('SIGINT')
-    // A recording saves on SIGINT; one that has not after a minute is stuck
-    // (the TV's has hung at full CPU), and its piece is lost.
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const stopped = await Promise.race([
-      exited.then(() => true),
-      new Promise<boolean>(resolve => {
-        timer = setTimeout(() => {
-          resolve(false)
-        }, options.stopMs ?? 60_000)
-      })
-    ])
-    clearTimeout(timer)
-    if (!stopped) {
-      child.kill('SIGKILL')
-      child = undefined
-      throw new Error(
-        `${options.name}: the Activity Monitor recording would not stop`
-      )
-    }
-    child = undefined
-    return await read(trace, from)
-  }
-  return {
-    name: `${options.name}-xctrace`,
-    start: async () => {
-      mkdirSync(options.dir, { recursive: true })
-      begin()
-    },
-    sample: async now => {
-      if (child == null || now - startMs < pieceMs) return []
-      try {
-        return await finish()
-      } finally {
-        // A piece lost to a stuck stop is one piece: the next one starts anyway.
-        begin()
-      }
-    },
-    stop: finish
-  }
-}
-
-export function adbSampler(
-  name: string,
-  serial: string,
-  appId = DEVELOP_APP
-): SoakSampler {
-  return {
-    name: `${name}-meminfo`,
-    sample: async now =>
-      await sampleMeminfo(exec, {
-        device: name,
-        serial,
-        package: appId,
-        now: () => now
-      })
-  }
 }
 
 /**
@@ -280,10 +134,31 @@ export function chromeSampler(
         browser: async (method: string) =>
           await browserCdp.send(method as never),
         page: async (method: string) => await pageCdp.send(method as never),
-        exec,
+        exec: localExec,
         now: () => now
       })
   }
+}
+
+/**
+ * The stack's RTMP ingest open to the bench (`rtmp-bench`), which the
+ * phone publishers send to: without it the soak is Blocked before any
+ * device is attached.
+ */
+export function requireRtmpBench(handle: StreamingHandle): {
+  address: string
+} {
+  const bench = handle.rtmpBench
+  if (
+    bench == null ||
+    typeof bench.address !== 'string' ||
+    bench.address === ''
+  ) {
+    throw new BlockedError(
+      'the stack has no rtmp-bench: the phones cannot publish to it'
+    )
+  }
+  return bench
 }
 
 export interface SoakRunInputs {
@@ -304,11 +179,14 @@ export interface SoakPartsDeps {
   openWorld: (
     options: Parameters<typeof seedStreamingWorld>[0]
   ) => Promise<SoakWorld>
-  deviceKit: (ctx: E2eContext, settings: SoakWorld['settings']) => DeviceKit
-  tvKit: (
-    ctx: E2eContext,
-    settings: SoakWorld['settings']
-  ) => { tv: SoakSurfaceDriver; remote: TvRemote; signOut: () => Promise<void> }
+  deviceKit: (ctx: E2eContext) => DeviceKit
+  tvKit: (ctx: E2eContext) => {
+    tv: SoakSurfaceDriver
+    remote: TvRemote
+    signOut: () => Promise<void>
+    /** The leased TV, attached once. */
+    device: () => Promise<LeasedTv>
+  }
   signInTv: typeof pairSoakTv
   signIn: typeof signInSoakSurface
   recordSessions: (world: SoakWorld, file: string) => Promise<void>
@@ -317,10 +195,9 @@ export interface SoakPartsDeps {
 export const realSoakPartsDeps: SoakPartsDeps = {
   openWorld: async options =>
     await seedStreamingWorld({ ...options, freshAccounts: true }),
-  deviceKit: (ctx, settings) =>
-    deviceKit(ctx, settings, undefined, soakAndroidApp(process.env)),
-  tvKit: (ctx, settings) => {
-    const kit = tvKit(ctx, settings)
+  deviceKit: ctx => deviceKit(ctx, undefined, soakAndroidApp()),
+  tvKit: ctx => {
+    const kit = tvKit(ctx)
     return {
       ...kit,
       signOut: async () => {
@@ -341,17 +218,16 @@ export async function soakParts(
 ): Promise<{ parts: SoakParts; cleanup: () => Promise<void> }> {
   const { ctx, schedule, cwd } = inputs
   const opened = await deps.openWorld({ ctx, cwd })
-  const urlFile = join(tmpdir(), `soak-rtmp-${process.pid}`)
+  const urlFile = ctx.artifact('soak-rtmp')
   let closeWeb: (() => Promise<void>) | undefined
   try {
-    const { handle, settings, world, links } = opened
-    const androidId = soakAndroidApp(process.env).id
-    // Before any device: a stack with no publisher droplet has no cameras.
+    const { handle, world, links } = opened
+    const androidId = soakAndroidApp().id
+    // Before any device: a stack with no publisher droplet has no cameras,
+    // and one whose RTMP is not open to the bench takes no phone's camera.
     const publisher = requirePublisher(handle)
-    const { attachIos, attachAndroid, openIn, saveShot } = deps.deviceKit(
-      ctx,
-      settings
-    )
+    requireRtmpBench(handle)
+    const { attachIos, attachAndroid, openIn, saveShot } = deps.deviceKit(ctx)
 
     const publisherA = await attachIos('publisherA')
     const publisherB = await attachAndroid('publisherB')
@@ -383,7 +259,7 @@ export async function soakParts(
     await iphone.openLink({ link: signInUrl })
     await deps.signIn(iphone, world.accounts[SIGN_IN_AS['iphone-safari']])
 
-    const { tv, remote, signOut } = deps.tvKit(ctx, settings)
+    const { tv, remote, signOut, device: tvDevice } = deps.tvKit(ctx)
     await deps.signInTv(remote, signOut, publisherA, async () => {
       await openIn('publisherA', 'ios')('teamstation-develop://account/tv')
     })
@@ -404,21 +280,6 @@ export async function soakParts(
       saveShot
     })
     const phone = new IphoneSurface({ device: iphone, app, safari })
-    const safariWindows: Array<[number, number]> = []
-    const iphoneFront = {
-      get surface() {
-        return phone.surface
-      },
-      switchTo: async (to: 'app' | 'safari') => {
-        const switched = await phone.switchTo(to)
-        if (to === 'safari') safariWindows.push([Date.now(), Infinity])
-        else {
-          const open = safariWindows.at(-1)
-          if (open != null) open[1] = Date.now()
-        }
-        return switched
-      }
-    }
 
     const synthetic = world.streams.find(stream => stream.label === 'Synthetic')
     if (synthetic == null)
@@ -428,7 +289,7 @@ export async function soakParts(
     const page = web.page
     const browserCdp = await page.browser().target().createCDPSession()
     const pageCdp = await page.createCDPSession()
-    const traces = ctx.artifact('traces')
+    const tvMemory = masonMemorySampler('tv', await tvDevice(), TV_APP)
 
     const parts: SoakParts = {
       schedule,
@@ -462,7 +323,7 @@ export async function soakParts(
           gameUrl: links.web
         })
       },
-      iphone: iphoneFront,
+      iphone: phone,
       publishers: {
         publisherA: new PhonePublisher({
           device: publisherA,
@@ -485,45 +346,16 @@ export async function soakParts(
         })
       },
       samplers: [
-        xctraceSampler({
-          name: 'publisherA',
-          udid: ctx.device('publisherA'),
-          dir: traces
-        }),
-        xctraceSampler({
-          name: 'iphone',
-          udid: ctx.device('iphone'),
-          dir: traces,
-          webContentDuring: () =>
-            safariWindows.map(([from, to]) => [
-              from,
-              Number.isFinite(to) ? to : Date.now()
-            ])
-        }),
-        xctraceSampler({
-          name: 'ipad',
-          udid: ctx.device('ipad'),
-          dir: traces,
-          // Its all-process recording takes minutes to save; the sampling runs
-          // beside the schedule, so the wait costs only the gap until the next piece.
-          stopMs: 10 * 60_000
-        }),
-        // The TV's all-process recording has hung at full CPU and ignored
-        // SIGINT in every run so far, holding the run's end for up to 40 min,
-        // and never gave a sample: SOAK_TV_MEMORY=off leaves it out.
-        ...(process.env.SOAK_TV_MEMORY === 'off'
-          ? []
-          : [
-              xctraceSampler({
-                name: 'tv',
-                udid: ctx.device('tv'),
-                dir: traces,
-                stopMs: 10 * 60_000,
-                appName: TV_PROCESS
-              })
-            ]),
-        adbSampler('publisherB', ctx.device('publisherB'), androidId),
-        adbSampler('android', ctx.device('android'), androidId),
+        masonMemorySampler('publisherA', publisherA, DEVELOP_APP),
+        // The develop app alone: Mason samples one app per device by its id,
+        // so Safari's WebContent over the Safari windows, which the xctrace
+        // sampler also counted, is not sampled until Mason can sample a
+        // process by name.
+        masonMemorySampler('iphone', iphone, DEVELOP_APP),
+        masonMemorySampler('ipad', ipad, DEVELOP_APP),
+        tvMemory,
+        masonMemorySampler('publisherB', publisherB, androidId),
+        masonMemorySampler('android', android, androidId),
         chromeSampler(browserCdp, pageCdp),
         dropletSampler(handle)
       ],
@@ -531,7 +363,7 @@ export async function soakParts(
         stack: handle.id,
         origin: handle.origin,
         ...(handle.ref == null ? {} : { serverRef: handle.ref }),
-        build: process.env.SOAK_BUILD ?? null,
+        build: runEnv().SOAK_BUILD ?? null,
         schedule: { seed: schedule.seed, layout: schedule.layout }
       }
     }

@@ -215,6 +215,88 @@ describe('the native app surface', function () {
     })
   })
 
+  it('swipes within the scrub line’s 2 s of the reveal, with no hierarchy read between, however slow a read is', async function () {
+    // A slow iOS hierarchy read: three seconds on this fake clock, longer
+    // than the line stays up after the touch that reveals it.
+    let t = 0
+    const at: Array<[string, number]> = []
+    const withoutBar: HierarchyNode = {
+      ...native,
+      children: native.children!.filter(
+        node => !(node.text ?? '').startsWith('Position in the game')
+      )
+    }
+    let reads = 0
+    const { device, calls } = fakeDevice({
+      hierarchy: () => {
+        t += 3000
+        at.push(['hierarchy', t])
+        // The first scrub sees the bar; by the second it has hidden again.
+        return reads++ < 2 ? native : withoutBar
+      },
+      tapOnPoint: () => {
+        at.push(['tapOnPoint', t])
+        return { status: 'passed' }
+      },
+      swipe: () => {
+        at.push(['swipe', t])
+        return { status: 'passed' }
+      }
+    })
+    const surface = new NativeAppSurface({
+      name: 'ipad',
+      device,
+      appId: 'app.example.develop',
+      gameLink: 'https://app.example.test/games/game_0000',
+      sleep: async ms => {
+        t += ms
+      }
+    })
+    await surface.scrub(0.9)
+    await surface.scrub(0.2)
+    const between = (from: number): Array<[string, number]> => {
+      const tap = at.findIndex(
+        (entry, i) => i >= from && entry[0] === 'tapOnPoint'
+      )
+      const swipe = at.findIndex((entry, i) => i > tap && entry[0] === 'swipe')
+      expect(at.slice(tap + 1, swipe).map(entry => entry[0])).deep.equals([])
+      expect(at[swipe][1] - at[tap][1]).lessThan(2000)
+      return at.slice(swipe + 1)
+    }
+    const rest = between(0)
+    between(at.length - rest.length)
+    // The second scrub, with the bar hidden at its first read, swipes along
+    // the bar as the read after the first swipe saw it, not the grid's row.
+    const swipes = calls
+      .filter(call => call[0] === 'swipe')
+      .map(call => call[1] as Record<string, number>)
+    expect(swipes.map(swipe => swipe.startY)).deep.equals([732, 732])
+    expect(swipes[1].startX).equals(swipes[0].endX)
+  })
+
+  it('scrubs along the grid’s bottom row when no read has seen the bar, and survives a read that fails after the swipe', async function () {
+    const noBar: HierarchyNode = {
+      ...native,
+      children: native.children!.filter(
+        node => !(node.text ?? '').startsWith('Position in the game')
+      )
+    }
+    let reads = 0
+    const { surface, calls } = appSurface({
+      hierarchy: () => {
+        if (reads++ === 1) throw new Error('hierarchy timed out')
+        return noBar
+      }
+    })
+    await surface.scrub(0.5)
+    const swipe = calls.find(call => call[0] === 'swipe')![1] as Record<
+      string,
+      number
+    >
+    // The block's bottom row: 3.5 quarters down its 700 points.
+    expect(swipe.startY).equals(613)
+  })
+
   it('scrubs five times a second apart, skips by the ten-second squares and holds for slow motion', async function () {
     const { surface, calls } = appSurface()
     await surface.rapidScrub([0.1, 0.2, 0.3, 0.4, 0.5])

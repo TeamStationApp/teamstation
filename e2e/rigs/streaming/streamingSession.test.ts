@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -6,6 +6,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import type { Client } from 'pg'
 
+import { lintFile, noInfraProblems } from '../../core/lint'
+import { ROOT } from '../../core/manifest'
 import { BlockedError, HarnessError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import type { StreamingHandle } from '../../core/streamingStack'
@@ -14,21 +16,18 @@ import type { SignInStack } from './soakSignIn'
 import {
   DEVELOP_APP,
   deviceKit,
-  handedSoak,
   openWorld,
-  realWorldDeps,
   recordSessions,
   refuseRealAccounts,
   REVOKE_SESSIONS,
   signInTv,
-  type SoakSettings,
-  soakSettings,
   TV_APP,
+  TV_JOIN_STEPS,
   tvKit,
   TvSignInError,
   type WorldDeps
 } from './streamingSession'
-import { awaitable, fakeDevice, fixture, png } from './surfaces/fakes.test'
+import { awaitable, fakeDevice, png } from './surfaces/fakes.test'
 
 const HANDLE: StreamingHandle = {
   version: 4,
@@ -41,12 +40,6 @@ const HANDLE: StreamingHandle = {
   databaseUrl: 'postgres://u:p@db.example.test/ts?sslmode=require',
   rtmp: 'rtmp://203.0.113.7:1935',
   serverConfig: { sessionSecret: 's', live: { rtmpPort: 1935 } }
-}
-
-const SETTINGS: SoakSettings = {
-  tvRemote: { command: ['python3', 'remote.py'], env: { TEAM: 't' } },
-  ndiCapture: { command: ['ndi', '--out', '{out}'] },
-  tvJoinSteps: ['select']
 }
 
 const MANIFEST = {
@@ -129,7 +122,6 @@ function worldDeps(overrides: Partial<WorldDeps> = {}): {
       return `tok-${email}`
     },
     mailbox: () => 'bench@example.test',
-    settings: () => SETTINGS,
     sleep: async () => {},
     ...overrides
   }
@@ -158,8 +150,11 @@ describe('opening a streaming world', function () {
       script: string
       args: string[]
       config: unknown
+      scratch: string
     }
     expect(seed.cwd).equals('/repo')
+    // Its scratch is the run directory's, never the machine's temp directory.
+    expect(seed.scratch).equals(join(dir, 'soak-fixture'))
     expect(seed.script).equals('e2e/rigs/streaming/soakFixture.ts')
     expect(seed.args).deep.equals([
       '--json',
@@ -236,6 +231,15 @@ describe('opening a streaming world', function () {
       client(['qa+soak-owner@example.test']) as never,
       'qa@example.test'
     )
+    // The runner's baseline accounts (harness mailbox) and a restored dump's pass.
+    await refuseRealAccounts(
+      client([
+        'qa+soak-owner@example.test',
+        'e2e+admin@example.test',
+        'dumps+coach@example.test'
+      ]) as never,
+      'qa@example.test'
+    )
     expect(
       await rejection(
         refuseRealAccounts(
@@ -248,6 +252,7 @@ describe('opening a streaming world', function () {
       )
     ).instanceOf(HarnessError)
     expect(seen).deep.equals([
+      'select email from user_emails',
       'select email from user_emails',
       'select email from user_emails'
     ])
@@ -278,56 +283,10 @@ describe('opening a streaming world', function () {
   })
 })
 
-describe('the handed soak settings', function () {
-  it('reads the soak block from the handover, never a local.json, or nothing', function () {
-    const before = {
-      handover: process.env.TS_E2E_HANDOVER,
-      local: process.env.E2E_LOCAL_SETTINGS
-    }
-    const { dir } = context()
-    const stray = join(dir, 'local.json')
-    writeFileSync(stray, JSON.stringify({ soak: { ffmpeg: 'stray' } }))
-    const file = join(dir, 'handover.json')
-    writeFileSync(
-      file,
-      JSON.stringify({ target: '', settings: { soak: { ffmpeg: 'f' } } })
-    )
-    try {
-      process.env.E2E_LOCAL_SETTINGS = stray
-      process.env.TS_E2E_HANDOVER = file
-      expect(handedSoak()).deep.equals({ ffmpeg: 'f' })
-      expect(realWorldDeps.settings()).deep.equals({ ffmpeg: 'f' })
-      delete process.env.TS_E2E_HANDOVER
-      expect(handedSoak()).equals(undefined)
-      const missing = (() => {
-        try {
-          soakSettings(handedSoak())
-        } catch (error) {
-          return error as Error
-        }
-        throw new Error('expected a BlockedError')
-      })()
-      expect(missing).instanceOf(BlockedError)
-      expect(missing.message).equals(
-        "the handed settings' soak block has no tvRemote.command, ndiCapture.command, tvJoinSteps: the soak testing secret"
-      )
-    } finally {
-      for (const [name, value] of [
-        ['TS_E2E_HANDOVER', before.handover],
-        ['E2E_LOCAL_SETTINGS', before.local]
-      ] as const) {
-        if (value == null) Reflect.deleteProperty(process.env, name)
-        else process.env[name] = value
-      }
-    }
-  })
-})
-
 describe('the device kit', function () {
   it('attaches the develop app on iOS and Android', async function () {
     const { ctx, attached } = context()
-    const kit = deviceKit(ctx, SETTINGS, {
-      run: async () => undefined,
+    const kit = deviceKit(ctx, {
       write: () => {},
       log: () => {},
       settleMs: 0
@@ -351,67 +310,57 @@ describe('the device kit', function () {
     const { device, calls } = fakeDevice()
     ctx.device = () => 'phone@hub'
     ctx.attach = async () => awaitable(device)
-    const kit = deviceKit(ctx, SETTINGS, {
-      run: async () => {
-        throw new Error('Unexpected host device command')
-      },
+    const kit = deviceKit(ctx, {
       write: () => {},
       log: () => {},
-      settleMs: 0
+      settleMs: 0,
+      sleep: async () => {}
     })
     await kit.attachIos('iphone')
     await kit.openIn('iphone', 'ios')('teamstation://games/test?tab=watch')
-    expect(calls).deep.include([
+    // The link goes through the leased device, and iOS's Open is tapped only when shown.
+    expect(calls.map(([name]) => name)).deep.equals([
+      'stopApp',
+      'openLink',
+      'hierarchy'
+    ])
+    expect(calls[1]).deep.equals([
       'openLink',
       { link: 'teamstation-develop://games/test?tab=watch' }
     ])
   })
 
-  it('hands a link to the develop app alone on each platform, and saves screenshots', async function () {
+  it('refuses a device that is not a Mason lease, naming its role, and saves screenshots', async function () {
     const { ctx, dir } = context()
-    const ran: Array<[string, string[]]> = []
     const written: Array<[string, Uint8Array]> = []
-    const kit = deviceKit(ctx, SETTINGS, {
-      run: async (command, args) => {
-        ran.push([command, args])
-      },
+    const kit = deviceKit(ctx, {
       write: (file, data) => {
         written.push([file, data])
       },
       log: () => {},
       settleMs: 0
     })
-    await kit.openIn('iphone', 'ios')('teamstation://games/g1')
-    await kit.openIn('android', 'android')('teamstation://games/g1')
-    expect(ran).deep.equals([
-      [
-        'xcrun',
-        [
-          'devicectl',
-          'device',
-          'process',
-          'launch',
-          '--device',
-          'id-iphone',
-          '--payload-url',
-          'teamstation://games/g1',
-          DEVELOP_APP
-        ]
-      ],
-      [
-        'adb',
-        [
-          '-s',
-          'id-android',
-          'shell',
-          `am start -W -a android.intent.action.VIEW -d 'teamstation://games/g1' ${DEVELOP_APP}`
-        ]
-      ]
-    ])
-    await kit.openIn('android', 'android')("teamstation://x?a='; reboot; '")
-    expect(ran.at(-1)![1][3]).equals(
-      `am start -W -a android.intent.action.VIEW -d 'teamstation://x?a='\\''; reboot; '\\''' ${DEVELOP_APP}`
+    for (const [role, platform] of [
+      ['iphone', 'ios'],
+      ['android', 'android']
+    ] as const) {
+      const refused = await rejection(
+        kit.openIn(role, platform)('teamstation://games/g1')
+      )
+      expect(refused).instanceOf(HarnessError)
+      expect(refused.message).equals(
+        `${role}: id-${role} is not a device leased through Mason, and only a leased device is driven`
+      )
+    }
+    const leased = context().ctx
+    leased.device = () => 'phone@hub'
+    const unattached = await rejection(
+      deviceKit(leased, { write: () => {}, log: () => {}, settleMs: 0 }).openIn(
+        'iphone',
+        'ios'
+      )('teamstation://games/g1')
     )
+    expect(unattached.message).equals('Attach iphone before opening its app')
     const shot = png(2, 2)
     expect(kit.saveShot('join-iphone.png', shot)).equals('join-iphone.png')
     expect(written).deep.equals([[join(dir, 'join-iphone.png'), shot]])
@@ -437,8 +386,7 @@ describe('the device kit', function () {
       }
     } as unknown as E2eContext
     const lines: string[] = []
-    const kit = deviceKit(ctx, SETTINGS, {
-      run: async () => undefined,
+    const kit = deviceKit(ctx, {
       write: () => {},
       log: line => {
         lines.push(line)
@@ -457,63 +405,83 @@ describe('the device kit', function () {
 })
 
 describe("the TV's kit", function () {
-  it('restarts the leased TV with its pairing intact for each live join', async function () {
+  it('restarts the leased TV with its pairing intact for each live join, attached once', async function () {
     const { ctx } = context()
     const { device, calls } = fakeDevice()
-    const attaches: string[] = []
-    ctx.attach = async role => {
-      attaches.push(role)
+    const attaches: Array<[string, Record<string, unknown>]> = []
+    ctx.attach = async (role, options) => {
+      attaches.push([role, options])
       return awaitable(device)
     }
-    const { tv } = tvKit(
-      ctx,
-      { ...SETTINGS, tvJoinSteps: ['watchLive'] },
-      async () => ({ stdout: '' })
-    )
+    expect(TV_JOIN_STEPS).deep.equals(['watchLive'])
+    const { tv } = tvKit(ctx, { write: () => {}, sleep: async () => {} })
     for (let i = 0; i < 2; i++) {
       expect(
         await tv.join().catch((error: unknown) => (error as Error).message)
       ).equals('tv: refreshed home did not show Watch Live')
     }
-    expect(attaches).deep.equals(['tv'])
+    expect(attaches).deep.equals([
+      ['tv', { platform: 'ios', appId: TV_APP, noAppInstall: true }]
+    ])
     const restart = [
       ['stopApp', { appId: TV_APP }],
       ['launchApp', { appId: TV_APP, stopApp: false }]
     ]
-    expect(calls).deep.equals([...restart, ...restart])
+    const looks = calls.filter(([name]) => name !== 'hierarchy')
+    expect(looks.slice(0, 2)).deep.equals(restart)
   })
 
-  it('drives the remote with the TV named, and captures its picture over NDI', async function () {
+  it('presses the leased TV, reads its hierarchy, and saves its picture to the run directory', async function () {
     const { ctx, dir } = context()
-    const calls: Array<{
-      command: string
-      args: string[]
-      env?: Record<string, string | undefined>
-    }> = []
-    const { tv, remote } = tvKit(
-      ctx,
-      SETTINGS,
-      async (command, args, options) => {
-        calls.push({ command, args, env: options.env })
-        if (command === 'ndi') {
-          writeFileSync(args[1], png(1920, 1080))
-          return { stdout: '' }
-        }
-        return { stdout: fixture('tvDump.txt') }
+    const picture = png(1920, 1080)
+    const { device, calls } = fakeDevice({
+      hierarchy: () => ({
+        type: 'Application',
+        text: 'TeamStation TV',
+        children: [
+          {
+            type: 'Button',
+            id: 'tv-sign-out',
+            text: 'Sign out',
+            bounds: { x: 1680, y: 26, width: 164, height: 64 }
+          }
+        ]
+      }),
+      screenshot: () => picture
+    })
+    ctx.attach = async () => awaitable(device)
+    const written: Array<[string, Uint8Array]> = []
+    const kit = tvKit(ctx, {
+      write: (file, data) => {
+        written.push([file, data])
       }
-    )
-    expect(await remote(['dump'])).equals(fixture('tvDump.txt'))
-    expect(calls[0].command).equals('python3')
-    expect(calls[0].args).deep.equals(['remote.py', 'dump'])
-    expect(calls[0].env).includes({ TEAM: 't', TV_DEVICE_UDID: 'id-tv' })
-    const probe = await tv.probe()
-    expect(probe.tiles).not.equals(null)
-    expect(
-      calls.filter(call => call.command === 'ndi').map(call => call.args)
-    ).deep.equals([
-      ['--out', join(dir, 'tv-ndi.png')],
-      ['--out', join(dir, 'tv-ndi.png')]
+    })
+    const shown = await kit.remote(['select', 'dump'])
+    expect(shown).contains("identifier: 'tv-sign-out', label: 'Sign out'")
+    expect(calls.slice(0, 2)).deep.equals([
+      ['pressKey', { key: 'select' }],
+      ['hierarchy', undefined]
     ])
+    expect(await kit.capture()).equals(picture)
+    expect(written).deep.equals([[join(dir, 'tv-picture.png'), picture]])
+    expect(await kit.device()).equals(await kit.device())
+  })
+
+  it('attaches the TV again after an attach that failed', async function () {
+    const { ctx } = context()
+    const { device } = fakeDevice({})
+    let attaches = 0
+    ctx.attach = async () => {
+      attaches++
+      if (attaches === 1) throw new Error('the relay dropped the attach')
+      return awaitable(device)
+    }
+    const kit = tvKit(ctx, { write: () => {} })
+    expect((await rejection(kit.device())).message).equals(
+      'the relay dropped the attach'
+    )
+    expect(await kit.device()).equals(await kit.device())
+    expect(attaches).equals(2)
   })
 })
 
@@ -619,5 +587,26 @@ describe('recording the live sessions', function () {
       },
       { account: 'other', device: null, userAgent: null, createdAt: 't3' }
     ])
+  })
+})
+
+describe('the streaming rigs', function () {
+  it('pass no-infra and the lint, the freeze aside: every device action is a call on a leased Mason device', function () {
+    const files = (
+      readdirSync(join(ROOT, 'e2e/rigs/streaming'), {
+        recursive: true
+      }) as string[]
+    )
+      .map(file => `e2e/rigs/streaming/${file}`)
+      .filter(file => /\.tsx?$/.test(file) && !/\.test\.tsx?$/.test(file))
+    expect(files).includes('e2e/rigs/streaming/streamingSession.ts')
+    const problems = files.flatMap(file => {
+      const text = readFileSync(join(ROOT, file), 'utf8')
+      return [
+        ...noInfraProblems(file, text),
+        ...lintFile(file, text, { frozen: false })
+      ].map(problem => `${problem.file}: ${problem.rule}: ${problem.detail}`)
+    })
+    expect(problems).deep.equals([])
   })
 })
