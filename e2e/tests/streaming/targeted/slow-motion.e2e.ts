@@ -71,6 +71,7 @@ export async function release(ctx: E2eContext): Promise<void> {
     launchApp: options => device.launchApp(options),
     tapOn: options => device.tapOn(options),
     assertVisible: options => device.assertVisible(options),
+    hierarchy: () => device.hierarchy(),
     openLink: ({ link }) =>
       device.openLink({
         link: link.replace(/^teamstation-develop:/, scheme + ':')

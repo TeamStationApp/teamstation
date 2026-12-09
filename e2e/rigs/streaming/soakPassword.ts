@@ -52,12 +52,34 @@ export async function signInSoakSurface(
   }
   await device.tapOn({ text: '^Sign in$', traits: 'button' })
   // Android's system save sheet can cover a successful sign-in on the Pixel.
-  await device.tapOn({
-    id: 'android:id/autofill_save_no',
-    optional: true,
-    timeout: 8000
-  })
+  await dismissAutofillSave(device)
   await device.assertVisible({ text: home, timeout: 20000 })
+}
+
+/** Android's "save password?" sheet's decline button. */
+export const AUTOFILL_SAVE_NO = 'android:id/autofill_save_no'
+
+/**
+ * Declines Android's save sheet when it is shown: the hierarchy is read for
+ * up to `looks` looks, a moment apart, and the sheet's button tapped only
+ * once it is there. A sign-in that shows no sheet goes on without it.
+ */
+export async function dismissAutofillSave(
+  device: MaestroDevice,
+  looks = 4,
+  sleep: (ms: number) => Promise<void> = realSleep
+): Promise<boolean> {
+  for (let look = 0; look < looks; look++) {
+    if (look > 0) await sleep(2000)
+    const shown = flatten((await device.hierarchy()) as HierarchyNode).some(
+      node => node.id === AUTOFILL_SAVE_NO
+    )
+    if (shown) {
+      await device.tapOn({ id: AUTOFILL_SAVE_NO })
+      return true
+    }
+  }
+  return false
 }
 
 /** The owner enters the leased TV's displayed code on the normal pairing screen. */

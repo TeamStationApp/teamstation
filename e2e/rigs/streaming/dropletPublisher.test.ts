@@ -120,6 +120,63 @@ describe('a camera on the publisher droplet', function () {
     )
   })
 
+  it('asks the droplet after a cut that timed out, and takes a camera live again as the cut done', async function () {
+    const timedOut = (
+      states: Array<string | Error>
+    ): {
+      camera: DropletPublisher
+      calls: string[]
+    } => {
+      const calls: string[] = []
+      const fetchFn = (async (url: string, init: RequestInit) => {
+        calls.push(`${String(init.method)} ${url}`)
+        if (init.method === 'POST') {
+          throw new DOMException(
+            'The operation was aborted due to timeout',
+            'TimeoutError'
+          )
+        }
+        const state = states.shift()
+        if (state instanceof Error) throw state
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            publishers: [
+              { label: 'SynthA', state: 'live' },
+              ...(state == null ? [] : [{ label: 'SynthB', state }])
+            ]
+          })
+        }
+      }) as unknown as typeof fetch
+      return {
+        camera: new DropletPublisher(
+          { publisher: ROUTE, label: 'SynthB', urlFile: urlFile() },
+          fetchFn
+        ),
+        calls
+      }
+    }
+    const live = timedOut(['live'])
+    await live.camera.cut(64)
+    expect(live.calls).deep.equals([
+      'POST https://pub.example.test/__e2e/publishers/SynthB/cut',
+      'GET https://pub.example.test/__e2e/publishers'
+    ])
+    const failure = async (camera: DropletPublisher): Promise<string> =>
+      await camera.cut(64).then(
+        () => '',
+        (error: unknown) => (error as Error).message
+      )
+    expect(await failure(timedOut(['refused']).camera)).equals(
+      'the publisher droplet did not answer the 64 s cut of SynthB in time, and has it refused'
+    )
+    expect(await failure(timedOut([]).camera)).match(/has it not listed$/)
+    expect(
+      await failure(timedOut([new Error('connection reset')]).camera)
+    ).match(/has it unknown \(connection reset\)$/)
+  })
+
   it('needs a stack with a publisher droplet', function () {
     const handle = {
       id: 'e2e-stack-1',
