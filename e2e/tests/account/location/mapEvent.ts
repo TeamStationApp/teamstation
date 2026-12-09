@@ -157,7 +157,7 @@ async function tapToFocus(m: any, css: string): Promise<boolean> {
 
 /**
  * Empties a field by its label and types `value`, as the old module's fill
- * did (`e2e/rigs/refinementsMaestro.ts`): tap the field, tap its Clear
+ * did (`src/test/refinementsMaestro.ts`): tap the field, tap its Clear
  * button when it holds something, tap the field again, type. The field is
  * brought to the middle of its scroller first, as a person scrolls to it:
  * one at the foot of a phone's form sits under the floating tab bar.

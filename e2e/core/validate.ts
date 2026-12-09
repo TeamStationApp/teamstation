@@ -19,14 +19,11 @@ import {
   testFiles
 } from './manifest'
 import {
-  computeFreeze,
   filesReaching,
-  freezeProblems,
   isUnitTest,
   legacyOnlyRigs,
   moduleOf,
-  moduleProblems,
-  readFreeze
+  moduleProblems
 } from './modules'
 import { scenarioNeedsProblems } from './scenarioNeeds'
 import { type E2eSpec, OLD_SERVICES, SERVICES, specProblems } from './spec'
@@ -41,9 +38,8 @@ export interface ValidationReport extends LegacyReport {
 const NO_INFRA_FILE = /^e2e\/(?:tests|rigs)\/.*\.(?:tsx?|[cm]?js|swift)$/
 
 /**
- * A spec outside the streaming freeze in the old vocabulary: `hardware`, a
- * `seat` stack, an old service name, or a role that does not say whether a
- * simulator may stand in.
+ * A spec in the old vocabulary: `hardware`, a `seat` stack, an old service
+ * name, or a role that does not say whether a simulator may stand in.
  */
 export function oldVocabularyProblems(
   spec: Pick<E2eSpec, 'stack' | 'services' | 'surfaces'>
@@ -75,20 +71,19 @@ export function oldVocabularyProblems(
 }
 
 /**
- * `no-infra` and `no-ask` over every test and rig source file, less the
- * streaming freeze, the rigs waiting on their legacy category, and mocha
- * unit tests, which run on no runner.
+ * `no-infra` and `no-ask` over every test and rig source file, less the rigs
+ * waiting on their legacy category, and mocha unit tests, which run on no
+ * runner.
  */
 export function infraProblems(
   root: string,
   tracked: string[],
-  frozen: ReadonlySet<string>,
   waiting: ReadonlySet<string>
 ): string[] {
   const problems: string[] = []
   for (const file of tracked) {
     if (!NO_INFRA_FILE.test(file) || isUnitTest(file)) continue
-    if (frozen.has(file) || waiting.has(file)) continue
+    if (waiting.has(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
     for (const problem of noInfraProblems(file, text)) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
@@ -117,8 +112,7 @@ function declaresShaping(
 }
 
 /**
- * A spec outside the streaming freeze that reaches the phone-network helper
- * and declares `network-shaping` on no role and no scenario: the runner
+ * A spec that reaches the phone-network helper and declares `network-shaping` on no role and no scenario: the runner
  * would place its shaped scenarios on a phone Mason cannot shape. The specs
  * that reach it come from one walk over their shared imports
  * (`filesReaching`), not one closure per spec.
@@ -134,14 +128,12 @@ function declaresShaping(
 export function shapingProblems(
   root: string,
   files: string[],
-  frozen: ReadonlySet<string>,
   load: (file: string) => Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'> = file =>
     loadSpec(file, root)
 ): string[] {
   const problems: string[] = []
-  const live = files.filter(file => !frozen.has(file))
-  const reaching = filesReaching(PHONE_NETWORK, live, root)
-  for (const file of live) {
+  const reaching = filesReaching(PHONE_NETWORK, files, root)
+  for (const file of files) {
     if (!reaching.has(file)) continue
     if (declaresShaping(load(file))) continue
     problems.push(
@@ -233,21 +225,15 @@ export function validate(
     problems.push('e2e/manifest.json is stale: run `e2e manifest`')
   }
   const legacyList = readLegacy(root)
-  const frozen = new Set(
-    strict
-      ? (readFreeze(root) ?? computeFreeze(tracked, legacyList, root)).files
-      : []
-  )
   const waiting = strict
     ? legacyOnlyRigs(tracked, legacyList, root)
     : new Set<string>()
   for (const file of testFiles(root)) {
     const spec = loadSpec(file, root)
-    const outside = strict && !frozen.has(file)
     for (const problem of [
       ...specProblems(spec),
       ...needProblems(spec),
-      ...(outside ? [...oldVocabularyProblems(spec), ...gpuProblems(spec)] : [])
+      ...(strict ? [...oldVocabularyProblems(spec), ...gpuProblems(spec)] : [])
     ]) {
       problems.push(`${file}: ${problem}`)
     }
@@ -265,17 +251,16 @@ export function validate(
     if (waiting.has(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
     // `no-module-state` reads under --strict only, as the other conversion
-    // rules do, and never inside the freeze.
+    // rules do.
     for (const problem of lintFile(file, text, {
-      frozen: !strict || frozen.has(file)
+      moduleState: strict
     })) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
     }
   }
   if (strict) {
-    problems.push(...infraProblems(root, tracked, frozen, waiting))
-    problems.push(...freezeProblems(tracked, legacyList, root))
-    problems.push(...shapingProblems(root, testFiles(root), frozen))
+    problems.push(...infraProblems(root, tracked, waiting))
+    problems.push(...shapingProblems(root, testFiles(root)))
   }
   problems.push(
     ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? []),

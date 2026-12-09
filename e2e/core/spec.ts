@@ -22,8 +22,8 @@ export interface DeviceNeed {
   role: string
   needs: string[]
   /**
-   * The old word for `simulator`, which only specs in the streaming freeze
-   * still use; `validate --strict` rejects it anywhere else.
+   * The old word for `simulator`; `validate --strict` rejects it in every
+   * spec.
    */
   hardware?: Hardware
   /**
