@@ -467,11 +467,19 @@ export function tvKit(
     })
   let attached: Promise<LeasedTv> | undefined
   const device = async (): Promise<LeasedTv> => {
-    attached ??= ctx.attach('tv', {
-      platform: 'ios',
-      appId: TV_APP,
-      noAppInstall: true
-    }) as unknown as Promise<LeasedTv>
+    if (attached == null) {
+      const attaching = ctx.attach('tv', {
+        platform: 'ios',
+        appId: TV_APP,
+        noAppInstall: true
+      }) as unknown as Promise<LeasedTv>
+      attached = attaching
+      // An attach that failed (a relay blip, a TV still booting) is tried
+      // again by the next call, never handed out again.
+      attaching.catch(() => {
+        if (attached === attaching) attached = undefined
+      })
+    }
     return await attached
   }
   const lazy: TvDevice = {

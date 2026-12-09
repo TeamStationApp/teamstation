@@ -456,6 +456,23 @@ describe("the TV's kit", function () {
     expect(written).deep.equals([[join(dir, 'tv-picture.png'), picture]])
     expect(await kit.device()).equals(await kit.device())
   })
+
+  it('attaches the TV again after an attach that failed', async function () {
+    const { ctx } = context()
+    const { device } = fakeDevice({})
+    let attaches = 0
+    ctx.attach = async () => {
+      attaches++
+      if (attaches === 1) throw new Error('the relay dropped the attach')
+      return awaitable(device)
+    }
+    const kit = tvKit(ctx, { write: () => {} })
+    expect((await rejection(kit.device())).message).equals(
+      'the relay dropped the attach'
+    )
+    expect(await kit.device()).equals(await kit.device())
+    expect(attaches).equals(2)
+  })
 })
 
 describe('signing the TV in', function () {
