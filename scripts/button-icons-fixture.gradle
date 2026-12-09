@@ -1,4 +1,6 @@
 // A separate variant keeps fixture installs and APKs apart from the normal app.
+// A Mason icon-fixture run numbers it: TS_ICON_BUILD_NUMBER is its versionCode,
+// TS_ICON_VERSION its versionName; a local build leaves both as checked in.
 gradle.beforeProject { project ->
     project.plugins.withId('com.android.application') {
         project.androidComponents.finalizeDsl { android ->
@@ -8,6 +10,10 @@ gradle.beforeProject { project ->
                 matchingFallbacks = ['release']
                 manifestPlaceholders['usesCleartextTraffic'] = 'false'
             }
+            def buildNumber = System.getenv('TS_ICON_BUILD_NUMBER')
+            if (buildNumber) android.defaultConfig.versionCode = Integer.parseInt(buildNumber)
+            def version = System.getenv('TS_ICON_VERSION')
+            if (version) android.defaultConfig.versionName = version
         }
     }
 }

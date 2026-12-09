@@ -1,31 +1,32 @@
 import assert from 'node:assert/strict'
 
-import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
-import { chatAppKind } from '../../../rigs/chat/messageLinkUi'
 import { flattenPublicHierarchy } from '../../../rigs/chat2Maestro'
 import { platformOf, shot } from './phoneChat'
 
+/** The bench build's app kind: the develop app built with `chatBench` true (TS_CHAT_BENCH=1). */
+const BENCH_APPS = {
+  ios: 'teamstation-bench-ios',
+  android: 'teamstation-bench-android'
+} as const
+
 /**
- * The chat crypto bench on a phone (`ChatBenchScreen`): opened straight onto
- * from a stopped app, it must show `done` and `vectors ok` (the native core
- * reproduces every frozen vector), and the native core must seal and open
- * at 100 MB/s or more. The screenshot is the record.
+ * The chat crypto bench on a phone (`ChatBenchScreen`), in the bench build
+ * the runner had Mason make (`teamstation-bench-*`, Masonfile.ts's
+ * `chatBench`): opened straight onto from a stopped app, it must show
+ * `done` and `vectors ok` (the native core reproduces every frozen vector),
+ * and the native core must seal and open at 100 MB/s or more. The
+ * screenshot is the record.
  */
 async function nativeCore(ctx: HarnessContext): Promise<void> {
   const m = ctx.attached('phone')
-  const appId = ctx.app(chatAppKind(platformOf(ctx)))
+  const appId = ctx.app(BENCH_APPS[platformOf(ctx)])
   // Stopped, then opened by its link: a cold start straight onto the bench,
   // so the app never draws Home or asks any server who is signed in.
   await openInApp(m, appId, appLink('/dev/chat-bench'))
-  try {
-    await m.assertVisible({ text: 'Chat crypto bench', timeout: 30_000 })
-  } catch {
-    throw new BlockedError(
-      'needs an app build made with TS_CHAT_BENCH=1: the caller’s build has no /dev/chat-bench'
-    )
-  }
+  // The bench build always has the screen: its absence is the build's fault.
+  await m.assertVisible({ text: 'Chat crypto bench', timeout: 30_000 })
   // 20 MiB both ways and 1,000 wraps take seconds on a phone's JavaScript
   // engine; give it minutes before calling it hung.
   await m.assertVisible({ text: 'done', timeout: 300_000 })
@@ -73,7 +74,7 @@ export default defineHarness({
     }
   },
   services: [],
-  apps: ['teamstation-ios', 'teamstation-android'],
+  apps: [BENCH_APPS.ios, BENCH_APPS.android],
   secrets: [],
   costUsd: 0,
   minutes: 6,

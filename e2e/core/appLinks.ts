@@ -51,8 +51,8 @@ export function appLinksOf(appId: string): AppLinks | undefined {
   }
 }
 
-/** The phone platform a surface's app runs on, if it has one. */
-function platformOfSurface(surface: Surface): string | undefined {
+/** The phone platform a surface's app runs on, if it has one (`harness.ts` appsFor's too). */
+export function platformOfSurface(surface: Surface): string | undefined {
   if (surface === 'ios-app' || surface === 'web-safari-ios') return 'ios'
   if (surface === 'android-app' || surface === 'web-chrome-android')
     return 'android'
