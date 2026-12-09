@@ -2,7 +2,11 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 
 import { Client } from 'pg'
 
-import { isTestAddress } from '../../../src/server/dev/fixtures/address'
+import {
+  DUMP_WORLD_MAILBOX,
+  HARNESS_MAILBOX,
+  isTestAddress
+} from '../../../src/server/dev/fixtures/address'
 import { isHubDevice, type MaestroDevice } from '../../core/maestro'
 import { BlockedError, HarnessError } from '../../core/result'
 import { loadSettings } from '../../core/settings'
@@ -92,9 +96,11 @@ export function soakAccounts(world: Pick<SoakFixtureManifest, 'accounts'>): {
  * account `SIGN_IN_AS` gives it.
  */
 /**
- * Refuses a database holding anybody's address but the test mailbox's: the
+ * Refuses a database holding anybody's address but the test mailboxes': the
  * soak signs every session out, and that must only ever be a throwaway
- * stack's. Read from the database, since a handle file can name any.
+ * stack's. Read from the database, since a handle file can name any. A
+ * handed stack already holds the runner's baseline accounts on the harness
+ * mailbox (and a restored dump's on its own); those are tests' too.
  */
 export async function refuseRealAccounts(
   client: Pick<Client, 'query'>,
@@ -103,7 +109,12 @@ export async function refuseRealAccounts(
   const { rows } = await client.query<{ email: string }>(
     'select email from user_emails'
   )
-  const real = rows.filter(row => !isTestAddress(mailbox, row.email))
+  const real = rows.filter(
+    row =>
+      ![mailbox, HARNESS_MAILBOX, DUMP_WORLD_MAILBOX].some(box =>
+        isTestAddress(box, row.email)
+      )
+  )
   if (real.length > 0) {
     throw new HarnessError(
       `the attached stack's database holds ${real.length} address(es) that are not test addresses`
