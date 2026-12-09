@@ -74,7 +74,6 @@ import type { Role } from '../../../common/roles'
 import { createGroup } from '../../groups/createGroup'
 import type { MediaContext } from '../../media/mediaContext'
 import { posterSecond } from '../../media/posters'
-import type { SpaceSettings } from '../../media/spacesHls'
 import { stillKey, stillSecond } from '../../media/stills'
 import { highlightSettings } from '../../settings'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
@@ -85,6 +84,9 @@ import {
   type Person,
   type WorldContext
 } from './accounts'
+import { stackSpaceKeeper } from './stackSpace'
+
+export { stackSpace } from './stackSpace'
 
 const WORLD = 'guardians'
 
@@ -694,51 +696,4 @@ export async function runGuardians(
   ids.stillsKept = String(kept)
 
   return { world: WORLD, nonce, accounts, ids }
-}
-
-/**
- * The server config of the checkout this file is in: on a pool stack, the
- * one the stack's API runs on, which names the stack's own Space.
- */
-const CHECKOUT_CONFIG = resolve(__dirname, '../../../../serverConfig.json')
-
-/** Puts stills in the stack's Space, if it has one. */
-async function stackSpaceKeeper(): Promise<StillKeeper | null> {
-  const { serverConfig } = await import('../../serverConfig')
-  const space = await stackSpace(serverConfig.space, CHECKOUT_CONFIG)
-  if (space == null) return null
-  const { putObject } = await import('../../media/images')
-  return async (key, body) => {
-    await putObject({ space, key, body, contentType: 'image/jpeg' })
-  }
-}
-
-/**
- * The Space the stills go in: `configured`, the one this process's server
- * config names, when it has a bucket and keys; else the one the server config
- * at `checkoutConfig` names; else null. A seed on a pool stack runs from a
- * scratch directory whose config names only the database (the fault server's
- * seed route writes it), while the stack's API runs on its checkout's own
- * config, where its Space is. Nothing about that config is logged: it holds
- * the Space's secret key.
- */
-export async function stackSpace(
-  configured: SpaceSettings,
-  checkoutConfig: string
-): Promise<SpaceSettings | null> {
-  const { spaceConfigured } = await import('../../media/spacesHls')
-  if (spaceConfigured(configured)) return configured
-  let space: SpaceSettings
-  try {
-    const { asServerConfig } = await import('../../serverConfigSchema')
-    const text = await readFile(checkoutConfig, 'utf8')
-    // The Space alone, with the schema's defaults for what it leaves out.
-    space = asServerConfig({
-      space: (JSON.parse(text) as { space?: unknown }).space
-    }).space
-  } catch {
-    // No such file, or not a config: its contents stay out of the error.
-    return null
-  }
-  return spaceConfigured(space) ? space : null
 }
