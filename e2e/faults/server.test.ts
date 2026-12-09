@@ -29,7 +29,7 @@ import {
   fixtureSeeder,
   hostPort,
   parseFaultServerArgs,
-  PROXY_FAULTS,
+  SERVER_FAULTS,
   startFaultServer
 } from './server'
 import { encodeFrame } from './socketFrames'
@@ -325,12 +325,44 @@ describe('the fault server', function () {
   })
 
   it('refuses a fault it cannot apply, and a body that is not JSON', async function () {
-    expect(PROXY_FAULTS).includes('api-500').and.not.includes('app-crash')
+    expect(SERVER_FAULTS).includes('api-500').and.not.includes('app-crash')
     expect(
       (await control('PUT', 'fault', { fault: 'app-crash' })).status
     ).equals(400)
     expect((await control('PUT', 'fault', '{not json')).status).equals(400)
     expect((await control('GET', 'fault')).body).deep.equals({ fault: null })
+  })
+
+  it('applies the stream faults, refuses an unknown name, and answers the stream route with no token', async function () {
+    expect(SERVER_FAULTS).includes('frozen-video').and.includes('no-audio')
+    for (const fault of ['frozen-video', 'no-audio']) {
+      expect(await control('PUT', 'fault', { fault })).deep.equals({
+        status: 200,
+        body: { fault }
+      })
+    }
+    // A JSON route under a stream fault is the API's own.
+    expect(await (await fetch(`${base}/api/v1/teams`)).json()).deep.equals({
+      teams: []
+    })
+    expect(
+      (await control('PUT', 'fault', { fault: 'no-such-fault' })).status
+    ).equals(400)
+    // The stream route needs no token: an index no playlist named is a 404.
+    const stream = await fetch(`${base}/__e2e/stream/0`)
+    expect([stream.status, await stream.text()]).deep.equals([
+      404,
+      'no stream source 0\n'
+    ])
+    // Every other control route, and a stream route that is not an index, still does.
+    expect((await control('GET', 'stream/x', undefined, null)).status).equals(
+      401
+    )
+    expect((await control('GET', 'stream', undefined, null)).status).equals(401)
+    expect((await control('GET', 'injections', undefined, null)).status).equals(
+      401
+    )
+    expect((await control('PUT', 'fault', { fault: null })).status).equals(200)
   })
 
   it('lets go of the requests api-hang held once it is cleared', async function () {

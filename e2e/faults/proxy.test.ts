@@ -1106,3 +1106,103 @@ describe("the fault proxy's recording", function () {
     }
   }).timeout(10000)
 })
+
+describe('the fault proxy’s stream hook', function () {
+  const startApi = async (): Promise<{ url: string; close: () => void }> => {
+    const api = createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end('{"name":"Hawks"}')
+    })
+    await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+    const { port } = api.address() as AddressInfo
+    return { url: `http://127.0.0.1:${port}`, close: () => api.close() }
+  }
+  const body = async (url: string): Promise<[number, string]> => {
+    const reply = await fetch(url)
+    return [reply.status, await reply.text()]
+  }
+
+  it('offers a matched GET under a fault to the hook, which records through recordInjection and keeps the request', async function () {
+    const api = await startApi()
+    const asked: Array<{ path: string; fault: string }> = []
+    const told: Array<string | null> = []
+    const proxy = await startFaultProxy({
+      target: api.url,
+      stream: {
+        answer: (_req, res, path, fault, record) => {
+          asked.push({ path, fault })
+          if (!path.endsWith('.m3u8')) return false
+          record(path)
+          res.end('#EXTM3U\n')
+          return true
+        },
+        setFault: next => told.push(next)
+      }
+    })
+    try {
+      // No fault set: the hook is never asked.
+      expect(
+        await body(`${proxy.url}/api/v1/videos/v/hls/index.m3u8?t=tok`)
+      ).deep.equals([200, '{"name":"Hawks"}'])
+      expect(asked).deep.equals([])
+      proxy.setFault('frozen-video')
+      expect(told).deep.equals(['frozen-video'])
+      expect(
+        await body(`${proxy.url}/api/v1/videos/v/hls/index.m3u8?t=tok`)
+      ).deep.equals([200, '#EXTM3U\n'])
+      expect(asked).deep.equals([
+        { path: '/api/v1/videos/v/hls/index.m3u8', fault: 'frozen-video' }
+      ])
+      expect(proxy.injections.map(row => [row.fault, row.path])).deep.equals([
+        ['frozen-video', '/api/v1/videos/v/hls/index.m3u8']
+      ])
+      expect(proxy.errors).deep.equals([])
+      // A POST is never offered.
+      await fetch(`${proxy.url}/api/v1/videos/v/hls/index.m3u8`, {
+        method: 'POST'
+      })
+      expect(asked.length).equals(1)
+      proxy.setFault(null)
+      expect(told).deep.equals(['frozen-video', null])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  })
+
+  it('leaves a proxy fault to act as before when the hook declines it', async function () {
+    const api = await startApi()
+    let asked = 0
+    const proxy = await startFaultProxy({
+      target: api.url,
+      stream: {
+        answer: () => {
+          asked++
+          return false
+        },
+        setFault: () => undefined
+      }
+    })
+    try {
+      proxy.setFault('api-500')
+      expect(await body(`${proxy.url}/api/v1/teams`)).deep.equals([
+        500,
+        '{"error":"injected"}'
+      ])
+      proxy.setFault('wrong-data')
+      expect(await body(`${proxy.url}/api/v1/teams`)).deep.equals([
+        200,
+        '{"name":"Corrupted"}'
+      ])
+      expect(asked).equals(2)
+      expect(proxy.injections.map(row => row.fault)).deep.equals([
+        'api-500',
+        'wrong-data'
+      ])
+      expect(proxy.errors.map(row => row.status)).deep.equals([500])
+    } finally {
+      await proxy.close()
+      api.close()
+    }
+  })
+})

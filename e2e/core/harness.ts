@@ -75,6 +75,7 @@ import type {
   WebSession
 } from './spec'
 import { disabledReason, disabledScenario } from './spec'
+import { isVideoCheckError } from './video'
 import { goldensOf } from './visual'
 
 /**
@@ -916,6 +917,7 @@ async function runScenarioInRun(
   let checkpoints: Checkpoints | undefined
   let deviceClass: string | undefined
   let failureKind: RunResult['failureKind']
+  let failureLayer: RunResult['failureLayer']
   let serverErrors: ServerError[] = []
   const id = `${spec.id}#${scenario}`
   const finish = (status: Status, reason?: string): RunResult => {
@@ -933,6 +935,7 @@ async function runScenarioInRun(
       target: { kind: handoff.stack?.kind ?? 'none' },
       ...(handoff.fault == null ? {} : { fault: handoff.fault }),
       ...(failureKind == null ? {} : { failureKind }),
+      ...(failureLayer == null ? {} : { failureLayer }),
       ...(serverErrors.length === 0 ? {} : { serverErrors }),
       checkpoints: records,
       ...(checkpoints == null || checkpoints.unattributed.length === 0
@@ -1128,7 +1131,9 @@ async function runScenarioInRun(
           })
     }
 
-    if (handoff.fault != null && FAULTS[handoff.fault]?.how === 'proxy') {
+    // The fault server applies the proxy's faults and the stream faults alike.
+    const how = handoff.fault == null ? undefined : FAULTS[handoff.fault]?.how
+    if (handoff.fault != null && (how === 'proxy' || how === 'stream')) {
       if (control == null) {
         throw new BlockedError(
           `${handoff.fault} needs a stack with a fault server, and this one has no control routes`
@@ -1424,7 +1429,10 @@ async function runScenarioInRun(
     }
     if (failure != null) {
       await keepEvidence(targets, runDir)
-      failureKind = isAssertion(failure) ? 'assertion' : 'crash'
+      // A picture or sound check that failed is a check, caught at `video`.
+      if (isVideoCheckError(failure)) failureLayer = 'video'
+      failureKind =
+        failureLayer === 'video' || isAssertion(failure) ? 'assertion' : 'crash'
       serverErrors =
         (await control?.serverLog(attemptStarted).catch(() => [])) ?? []
       throw failure
