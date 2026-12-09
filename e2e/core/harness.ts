@@ -64,6 +64,7 @@ import type {
   WatchedDevice,
   WebSession
 } from './spec'
+import { disabledReason, disabledScenario } from './spec'
 import { goldensOf } from './visual'
 
 /**
@@ -210,6 +211,8 @@ export interface NormalizedNeeds {
   scenarios: string[]
   /** Scenario → the features it adds to every device role (`E2eSpec.scenarioNeeds`). */
   scenarioNeeds: Record<string, string[]>
+  /** Scenario → why it is switched off (`E2eSpec.disabled`): a runner procures nothing for it. */
+  disabled: Record<string, string>
   manual: boolean
   exclusive: boolean
   minutes: number
@@ -287,6 +290,12 @@ export function normalizedNeeds(
         [...features]
       ])
     ),
+    disabled: Object.fromEntries(
+      Object.entries(spec.disabled ?? {}).map(([name, off]) => [
+        name,
+        disabledReason(off)
+      ])
+    ),
     manual: spec.manual,
     exclusive: spec.exclusive,
     minutes: spec.minutes,
@@ -345,6 +354,59 @@ export function exclusiveFaults(
       throw new HarnessError(
         `${spec.id}: setFault needs \`exclusive: true\`: a fault applies to the whole stack, and the sweep runs other scenarios beside a spec that is not exclusive`
       )
+    }
+  }
+}
+
+/**
+ * The stack's control, keeping the id of each request rule a run installs
+ * through it (`PUT rules`) until the run deletes it (`DELETE rules/<id>`).
+ * `clearRules` deletes the ones still kept, so a run that dies before its own
+ * clear leaves none on the stack; it never touches a rule another run
+ * installed, and counts a 404 (the rule, or the route, gone) as cleared.
+ */
+export function keptRules(control: StackControl): {
+  control: StackControl
+  clearRules: () => Promise<void>
+} {
+  const kept = new Set<string>()
+  const ruleRoute = /^rules\/([^/]+)$/
+  return {
+    control: {
+      ...control,
+      call: async (method, route, body) => {
+        const reply = await control.call(method, route, body)
+        // The route as the control sends it: no leading slash (the control
+        // strips them), and without its query.
+        const path = route.replace(/^\/+/, '').replace(/[?#].*$/, '')
+        const id: unknown = reply?.rule?.id
+        if (method === 'PUT' && path === 'rules' && typeof id === 'string')
+          kept.add(id)
+        const one = ruleRoute.exec(path)
+        if (method === 'DELETE' && one != null) kept.delete(one[1])
+        if (method === 'DELETE' && path === 'rules') kept.clear()
+        return reply
+      }
+    },
+    clearRules: async () => {
+      let failure: { error: unknown } | undefined
+      for (const id of [...kept]) {
+        const route = `rules/${id}`
+        try {
+          await control.call('DELETE', route)
+          kept.delete(id)
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            error.message.startsWith(
+              `the stack's control answered DELETE ${route} with 404`
+            )
+          )
+            kept.delete(id)
+          else failure ??= { error }
+        }
+      }
+      if (failure != null) throw failure.error
     }
   }
 }
@@ -700,6 +762,7 @@ async function runScenarioInRun(
   const sessions: WebSession[] = []
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
+  let clearRules: (() => Promise<void>) | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -709,6 +772,8 @@ async function runScenarioInRun(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
+    const off = disabledScenario(spec, scenario)
+    if (off != null) throw new BlockedError(off)
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
     if (problem != null) throw new BlockedError(problem)
@@ -722,10 +787,14 @@ async function runScenarioInRun(
       }
     }
     const fetchFn = deps.fetchFn ?? fetch
-    const control =
+    const rulesKept =
       handoff.stack.control == null
         ? undefined
-        : quietDuringRestarts(stackControl(handoff.stack.control, fetchFn))
+        : keptRules(
+            quietDuringRestarts(stackControl(handoff.stack.control, fetchFn))
+          )
+    clearRules = rulesKept?.clearRules
+    const control = rulesKept?.control
     // A sweep signs a stack's world accounts in over and over, a few scenarios at
     // once, for hours: production's sign-in limits would lock them. Each scenario
     // starts with every limit raised; one that tests a limit sets its own scale,
@@ -1125,9 +1194,13 @@ async function runScenarioInRun(
     for (const detach of detaches.splice(0)) {
       await detach().catch(() => undefined)
     }
-    // Cleared whatever happened, so the stack's next run finds no fault set.
+    // Cleared whatever happened, so the stack's next run finds no fault set,
+    // and none of the request rules this run installed.
     await faultSet?.setFault(null).catch((error: unknown) => {
       console.error(`could not clear the stack's fault: ${String(error)}`)
+    })
+    await clearRules?.().catch((error: unknown) => {
+      console.error(`could not clear the run's request rules: ${String(error)}`)
     })
   }
 }

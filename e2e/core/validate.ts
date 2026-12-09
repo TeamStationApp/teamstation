@@ -205,9 +205,14 @@ export function needProblems(
   spec: {
     surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
     services: string[]
-  } & Partial<Pick<E2eSpec, 'scenarios' | 'scenarioNeeds'>>
+  } & Partial<Pick<E2eSpec, 'scenarios' | 'scenarioNeeds' | 'disabled'>>
 ): string[] {
   const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
+  // A misspelt entry would leave its scenario running.
+  for (const name of Object.keys(spec.disabled ?? {})) {
+    if (!(name in (spec.scenarios ?? {})))
+      problems.push(`disabled: "${name}" names no scenario`)
+  }
   const known: readonly string[] = [...SERVICES, ...OLD_SERVICES]
   for (const service of spec.services) {
     if (!known.includes(service)) problems.push(`unknown service "${service}"`)

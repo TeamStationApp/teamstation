@@ -66,6 +66,7 @@ describe('needs --json', function () {
       [
         'apps',
         'costUsd',
+        'disabled',
         'exclusive',
         'faults',
         'file',
@@ -88,6 +89,7 @@ describe('needs --json', function () {
       fixtures: ['coach-season-dump'],
       scenarios: ['coach-sees-team'],
       scenarioNeeds: {},
+      disabled: {},
       surfaces: {
         'web-chromium': {
           devices: [],
@@ -119,6 +121,24 @@ describe('needs --json', function () {
 
 describe('the declared scenario needs on the real tree', function () {
   this.timeout(60000)
+
+  it('carry a disabled scenario’s own entry on its row alone', function () {
+    const rows = buildManifest().scenarios
+    const off = rows.filter(row => row.disabled != null)
+    expect(off.map(row => row.id)).to.include.members([
+      'messaging/history-anchor/attention-jumps#three-targets-and-badge-jumps',
+      'messaging/history-anchor/cold-workspace#empty-older-page-keeps-reader',
+      'messaging/history-anchor/phone-width-web#empty-older-page-keeps-reader-narrow'
+    ])
+    const enabled = rows.find(
+      row =>
+        row.id ===
+        'messaging/history-anchor/phone-width-web#three-targets-and-badge-jumps-narrow'
+    )
+    expect(enabled).to.not.have.property('disabled')
+    for (const row of off)
+      expect(row.disabled!.issue).to.match(/\/issues\/\d+$/)
+  })
 
   it('fold the shaped and appearance scenarios’ features into their rows alone', function () {
     const rows = new Map(

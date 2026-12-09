@@ -10,6 +10,14 @@ import type { Duplex } from 'node:stream'
 
 import { sendReply, upstreamFailed } from '../core/forward'
 import type { ServerError } from '../core/invariants'
+import type { ChatRecording } from './chatRecording'
+import { PersonLookup } from './requestPerson'
+import {
+  type ClassedRequest,
+  REQUEST_CLASSES,
+  requestClass,
+  type RequestRules
+} from './requestRules'
 import type { ScoringOutage } from './scoringOutage'
 
 /**
@@ -43,6 +51,30 @@ export interface FaultProxyOptions {
    * (`watchLoggedRequest`).
    */
   logRequest?: (row: LoggedRequest) => void
+  /**
+   * Request rules (`requestRules.ts`), asked about each request after the
+   * gates and before the delay, and about each socket upgrade; none by default.
+   */
+  rules?: RequestRules
+  /**
+   * The recording (`chatRecording.ts`): told of each history page answered,
+   * each attachment asked for and each socket piped; none by default.
+   */
+  recording?: ChatRecording
+  /** Who a request is, for a rule or the recording; one asking `target` by default. */
+  persons?: PersonLookup
+}
+
+/** The largest history reply the recording reads; a longer one streams through unrecorded. */
+export const MAX_RECORDED_REPLY_BYTES = 2 * 1024 * 1024
+
+/** The classes the recording records every request of, so needs the person of. */
+const RECORDED_CLASSES = new Set(['history', 'history-page', 'attachment'])
+
+/** A history request whose reply the recording reads. */
+interface HistoryTap {
+  request: ClassedRequest
+  person: string | null
 }
 
 /** A route whose every request is a line of the fault server's log. */
@@ -182,6 +214,28 @@ export async function startFaultProxy(
   const open = new Set<Duplex>()
   /** The app's side of each upgraded connection, by the path it asked for. */
   const upgraded = new Map<Duplex, string>()
+  const rules = options.rules
+  const recording = options.recording
+  const persons =
+    rules == null && recording == null
+      ? undefined
+      : (options.persons ??
+        new PersonLookup({
+          target: options.target,
+          // A lookup that named nobody is why a person's rule missed a
+          // request: the recording keeps it for the spec to name.
+          onFailure: (failure, asker) => {
+            recording?.personLookupFailed(failure, asker)
+          }
+        }))
+  const classOf = (req: IncomingMessage): ClassedRequest | null =>
+    rules != null
+      ? rules.classOf(req.method ?? 'GET', req.url ?? '/')
+      : recording != null
+        ? requestClass(req.method ?? 'GET', req.url ?? '/', REQUEST_CLASSES)
+        : null
+  /** The history requests whose replies are recorded, until they are forwarded. */
+  const taps = new WeakMap<IncomingMessage, HistoryTap>()
 
   const inject = (req: IncomingMessage): void => {
     injections.push({
@@ -213,6 +267,12 @@ export async function startFaultProxy(
     // (/tv-login, the association files), which answer only for their host.
     const headers = { ...req.headers, host: req.headers.host ?? target.host }
     if (alter) delete headers['accept-encoding']
+    // A recorded history request always gets a full page: a conditional one
+    // could be answered 304 with no body, and the page would go unrecorded.
+    if (taps.has(req)) {
+      delete headers['if-none-match']
+      delete headers['if-modified-since']
+    }
     const upstream = httpRequest(
       {
         host: target.hostname,
@@ -229,6 +289,11 @@ export async function startFaultProxy(
         const status = reply.statusCode ?? 502
         if (status >= 500) record(req, status)
         const isJson = String(reply.headers['content-type']).includes('json')
+        const tap = taps.get(req)
+        if (!alter && isJson && tap != null) {
+          recordReply(reply, res, status, tap)
+          return
+        }
         if (!alter || !isJson) {
           sendReply(reply, res, status)
           return
@@ -262,6 +327,39 @@ export async function startFaultProxy(
     req.pipe(upstream)
   }
 
+  /**
+   * Sends a history reply on as it comes, byte for byte, keeping a copy up
+   * to `MAX_RECORDED_REPLY_BYTES` for the recording; a longer one, or one
+   * that breaks off, is not recorded.
+   */
+  function recordReply(
+    reply: IncomingMessage,
+    res: ServerResponse,
+    status: number,
+    tap: HistoryTap
+  ): void {
+    const declared = Number(reply.headers['content-length'] ?? 0)
+    const kept: Buffer[] = []
+    let size = 0
+    let over = declared > MAX_RECORDED_REPLY_BYTES
+    reply.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_RECORDED_REPLY_BYTES) over = true
+      if (!over) kept.push(chunk)
+    })
+    reply.on('end', () => {
+      if (over) return
+      recording!.historyPage({
+        actorId: tap.person,
+        conversationId: tap.request.conversation,
+        query: tap.request.query,
+        status,
+        body: Buffer.concat(kept)
+      })
+    })
+    sendReply(reply, res, status)
+  }
+
   const server: Server = createServer((req, res) => {
     if (options.logRequest != null)
       watchLoggedRequest(req, res, options.logRequest)
@@ -274,19 +372,78 @@ export async function startFaultProxy(
     options.onRequest?.(req.method ?? 'GET', path)
     if (
       options.gate?.(req, res, () => {
-        handle(req, res, path)
+        applyRules(req, res, () => {
+          handle(req, res, path)
+        })
       }) === true
     )
       return
-    const ms = options.delay?.(path) ?? 0
-    if (ms > 0) {
-      setTimeout(() => {
-        handle(req, res, path)
-      }, ms)
+    applyRules(req, res, () => {
+      const ms = options.delay?.(path) ?? 0
+      if (ms > 0) {
+        setTimeout(() => {
+          handle(req, res, path)
+        }, ms)
+        return
+      }
+      handle(req, res, path)
+    })
+  })
+
+  /**
+   * Finds who a request is when a rule or the recording needs it, records
+   * it, then lets a claimed rule act on it; `next` takes any request no rule
+   * claims, and a held one its rule forwards. A request whose client closes
+   * while it is looked up is left alone.
+   */
+  function applyRules(
+    req: IncomingMessage,
+    res: ServerResponse,
+    next: () => void
+  ): void {
+    const request = classOf(req)
+    if (request == null || request.class === 'socket') {
+      next()
       return
     }
-    handle(req, res, path)
-  })
+    const candidates = rules?.candidates(request) ?? []
+    const recorded = recording != null && RECORDED_CLASSES.has(request.class)
+    if (candidates.length === 0 && !recorded) {
+      next()
+      return
+    }
+    const claim = (person: string | null): void => {
+      if (recording != null && request.class === 'attachment')
+        recording.mediaRequest({
+          actorId: person,
+          method: request.method,
+          path: request.path
+        })
+      if (recorded && request.class !== 'attachment')
+        taps.set(req, { request, person })
+      const rule = rules?.claim(request, person)
+      if (rule == null) next()
+      else rules!.act(rule, request, person, req, res, next)
+    }
+    // The recording names who asked, so with one the person is looked up
+    // for every request it records or a rule may take.
+    if (recording == null && !candidates.some(rule => rule.person != null)) {
+      claim(null)
+      return
+    }
+    let gone = false
+    res.once('close', () => {
+      gone = true
+    })
+    persons!
+      .person(req.headers, request)
+      .then(person => {
+        if (!gone) claim(person)
+      })
+      .catch(() => {
+        res.destroy()
+      })
+  }
 
   function handle(
     req: IncomingMessage,
@@ -339,12 +496,76 @@ export async function startFaultProxy(
       socket.destroy()
       return
     }
+    const request = classOf(req)
+    const candidates =
+      request?.class === 'socket' && rules != null
+        ? rules.candidates(request)
+        : []
+    const recorded = recording != null && request?.class === 'socket'
+    if (candidates.length === 0 && !recorded) {
+      pipeUpstream(req, socket, [head], null)
+      return
+    }
+    // A client gone before the upstream is piped must not throw.
+    socket.on('error', () => socket.destroy())
+    const claim = (person: string | null, sent: Buffer[]): void => {
+      const rule = rules?.claim(request!, person)
+      if (rule == null) pipeUpstream(req, socket, sent, person)
+      else rules!.refuseUpgrade(rule, socket)
+    }
+    if (!recorded && !candidates.some(rule => rule.person != null)) {
+      claim(null, [head])
+      return
+    }
+    // What the client sends while it is looked up is kept for the upstream,
+    // and reading it is how a client that closes meanwhile is seen.
+    const sent = [head]
+    let gone = false
+    const keep = (chunk: Buffer): void => {
+      sent.push(chunk)
+    }
+    const left = (): void => {
+      gone = true
+    }
+    socket.on('data', keep)
+    socket.once('end', left)
+    socket.once('close', left)
+    persons!
+      .person(req.headers, request!)
+      .then(person => {
+        socket.off('data', keep)
+        socket.off('end', left)
+        socket.off('close', left)
+        socket.pause()
+        if (gone || socket.destroyed) {
+          socket.destroy()
+          return
+        }
+        claim(person, sent)
+      })
+      .catch(() => {
+        socket.destroy()
+      })
+  })
+
+  /**
+   * Connects an upgrade to the upstream, sending it `sent` first, and pipes
+   * the two; the recording, when there is one, reads both as they pass.
+   */
+  function pipeUpstream(
+    req: IncomingMessage,
+    socket: Duplex,
+    sent: Buffer[],
+    person: string | null
+  ): void {
     const upstream = connect(Number(target.port), target.hostname, () => {
       const lines = Object.entries(req.headers)
         .map(([name, value]) => `${name}: ${String(value)}`)
         .join('\r\n')
       upstream.write(`${req.method} ${req.url} HTTP/1.1\r\n${lines}\r\n\r\n`)
-      upstream.write(head)
+      for (const chunk of sent) upstream.write(chunk)
+      if (recording != null && classOf(req)?.class === 'socket')
+        recording.socket(req, socket, upstream, person, sent)
       upstream.pipe(socket)
       socket.pipe(upstream)
     })
@@ -357,7 +578,7 @@ export async function startFaultProxy(
     socket.on('close', () => upstream.destroy())
     upstream.on('error', () => socket.destroy())
     socket.on('error', () => upstream.destroy())
-  })
+  }
 
   const host = options.host ?? '127.0.0.1'
   await new Promise<void>((resolve, reject) => {

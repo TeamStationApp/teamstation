@@ -297,6 +297,8 @@ export async function runHarness(
     reason?: string
   }
   const status = sweepStatus(result.status)
+  if (result.reason?.startsWith('disabled: ') === true)
+    console.warn(`WARNING ${run.id}@${run.surface}: ${result.reason}`)
   return status === 'passed'
     ? { status }
     : {

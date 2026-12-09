@@ -21,6 +21,7 @@ import {
   handoffProblem,
   HARNESS_VERSION,
   holdScenarioFetch,
+  keptRules,
   type MaestroClient,
   mapService,
   normalizedNeeds,
@@ -45,6 +46,7 @@ import { signedInMark } from './signIn'
 import {
   defineE2e,
   defineHarness,
+  disabledScenario,
   type E2eSpec,
   type HarnessSpec,
   type StackControl
@@ -197,6 +199,73 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.status).equals('harness-error')
+  })
+
+  it('never runs a disabled scenario: warns naming its issue and reports it blocked as disabled', async function () {
+    const calls: string[] = []
+    let ran = false
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => {
+      warned.push(line)
+    }
+    const given = handoff()
+    let result: RunResult
+    try {
+      result = await runScenario(
+        specWith(
+          async () => {
+            ran = true
+          },
+          {
+            disabled: {
+              go: {
+                issue:
+                  'https://github.com/TeamStationApp/teamstation/issues/626',
+                reason: 'Load earlier stays inert'
+              }
+            }
+          }
+        ),
+        'go',
+        given,
+        { maestro: fakeClient(calls) },
+        deps
+      )
+    } finally {
+      console.warn = warn
+    }
+    expect(ran).equals(false)
+    expect(calls).deep.equals([])
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'disabled: known app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626): Load earlier stays inert'
+    )
+    expect(warned).deep.equals([
+      'WARNING disabled: platform/harness/fake#go — app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626)'
+    ])
+    const written = JSON.parse(
+      readFileSync(join(given.runDir, 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.status).equals('blocked')
+    expect(written.reason).contains('known app bug #626')
+  })
+
+  it('names a disabled scenario by its URL when the issue is not a GitHub issue link, and leaves the others alone', function () {
+    const said: string[] = []
+    const spec = {
+      id: 'a/b/c',
+      disabled: { off: { issue: 'https://example.test/bug', reason: 'r' } }
+    }
+    expect(disabledScenario(spec, 'on', line => said.push(line))).equals(
+      undefined
+    )
+    expect(disabledScenario(spec, 'off', line => said.push(line))).equals(
+      'disabled: known app bug https://example.test/bug (https://example.test/bug): r'
+    )
+    expect(said).deep.equals([
+      'WARNING disabled: a/b/c#off — app bug https://example.test/bug (https://example.test/bug)'
+    ])
   })
 
   it('blocks on a missing role, app, service or secret, naming it', async function () {
@@ -688,6 +757,52 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.detect?.caughtBy).equals('expect')
+  })
+
+  it("deletes the request rules a run left behind, by id, after a throw, and no other run's", async function () {
+    const calls: string[] = []
+    let next = 0
+    const fetchFn = (async (url: string, init: any) => {
+      const route = url.slice('https://stack.example.test/__e2e/'.length)
+      const method = String(init?.method ?? 'GET')
+      if (route.startsWith('rules')) calls.push(`${method} ${route}`)
+      if (method === 'PUT' && route === 'rules')
+        return new Response(JSON.stringify({ rule: { id: `r${++next}` } }), {
+          status: 200
+        })
+      if (method === 'DELETE' && route === 'rules/r3')
+        return new Response('{"error":"no rule r3"}', { status: 404 })
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const result = await runScenario(
+      specWith(async ctx => {
+        const control = ctx.stack.control!
+        for (let i = 0; i < 3; i++)
+          await control.call('PUT', 'rules', { class: 'send', action: 'fail' })
+        await control.call('DELETE', 'rules/r1')
+        throw new Error('the body died before its own clear')
+      }),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(result.status).equals('failed')
+    expect(calls).deep.equals([
+      'PUT rules',
+      'PUT rules',
+      'PUT rules',
+      'DELETE rules/r1',
+      'DELETE rules/r2',
+      'DELETE rules/r3'
+    ])
   })
 
   it('lets an exclusive spec set a fault, and refuses one that is not before any control call', async function () {
@@ -1655,6 +1770,31 @@ describe('the needs vocabulary', function () {
     ])
   })
 
+  it('names a disabled entry that names no scenario, and hands the disabled reasons on in the needs', function () {
+    const off = {
+      issue: 'https://github.com/TeamStationApp/teamstation/issues/626',
+      reason: 'inert'
+    }
+    expect(
+      needProblems({
+        surfaces: {},
+        services: [],
+        scenarios: { go: async () => undefined },
+        disabled: { go: off, gone: off }
+      })
+    ).deep.equals(['disabled: "gone" names no scenario'])
+    expect(
+      normalizedNeeds(
+        specWith(async () => undefined, { disabled: { go: off } })
+      ).disabled
+    ).deep.equals({
+      go: 'disabled: known app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626): inert'
+    })
+    expect(
+      normalizedNeeds(specWith(async () => undefined)).disabled
+    ).deep.equals({})
+  })
+
   it("still validates 'seat' and the old service names in M2", function () {
     expect(
       needProblems({
@@ -2317,6 +2457,94 @@ describe('defineHarness', function () {
       }
     })
     expect(spec.id).equals(base.id)
+  })
+})
+
+describe("a stack control that keeps a run's request rules", function () {
+  const refusal = (method: string, route: string, status: number): Error =>
+    new Error(`the stack's control answered ${method} ${route} with ${status}`)
+
+  it('deletes each rule still kept, forgets one deleted or cleared, and counts a 404 as gone', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (route === 'rules/r4') throw refusal(method, route, 404)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules/r1')
+    await control.call('GET', 'rules')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r2'])
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules')
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    await clearRules()
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r4'])
+  })
+
+  it('rethrows a failed delete after trying the rest, and tries it again next time', async function () {
+    const calls: string[] = []
+    let next = 0
+    let stuck = true
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (stuck && route === 'rules/r1') throw refusal(method, route, 500)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    let thrown: unknown
+    try {
+      await clearRules()
+    } catch (error) {
+      thrown = error
+    }
+    expect(String(thrown)).contains('DELETE rules/r1 with 500')
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    stuck = false
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1'])
+  })
+
+  it('keeps and forgets a rule by its route with a leading slash or a query', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', '/rules', {})
+    await control.call('PUT', '//rules?note=1', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', '/rules/r3')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    await control.call('PUT', '/rules', {})
+    await control.call('DELETE', '/rules?all=1')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals([])
   })
 })
 
