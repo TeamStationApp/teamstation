@@ -8,7 +8,7 @@ describe('the module-state lint', function () {
   const found = (
     text: string,
     file = SPEC,
-    options: { frozen?: boolean } = {}
+    options: { moduleState?: boolean } = {}
   ): string[] =>
     lintFile(file, `ctx.checkpoint()\n${text}`, options)
       .filter(row => row.rule === 'no-module-state')
@@ -57,14 +57,14 @@ describe('the module-state lint', function () {
     ).deep.equals([])
   })
 
-  it('reads specs and rigs, and none in the streaming freeze', function () {
+  it('reads specs and rigs, streaming ones too, and none when validate is not strict', function () {
     const text = 'let ctx = undefined'
     expect(found(text, 'e2e/rigs/a/rig.ts')).length(1)
-    expect(found(text, 'e2e/rigs/a/rig.ts', { frozen: true })).deep.equals([])
-    expect(found(text, 'e2e/core/run.ts')).deep.equals([])
     expect(
-      found(text, 'e2e/tests/streaming/a/b.e2e.ts', { frozen: true })
+      found(text, 'e2e/rigs/a/rig.ts', { moduleState: false })
     ).deep.equals([])
+    expect(found(text, 'e2e/core/harness.ts')).deep.equals([])
     expect(found(text, 'e2e/tests/streaming/a/b.e2e.ts')).length(1)
+    expect(found(text, 'e2e/rigs/streaming/a.ts')).length(1)
   })
 })

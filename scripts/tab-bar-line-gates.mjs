@@ -9,7 +9,7 @@ import gate from './observability-line-gate.cjs'
 
 export const jsIncludes = [
   'src/app/**',
-  'e2e/rigs/refinementsMaestro.ts',
+  'src/test/refinementsMaestro.ts',
   'src/server/tess/sitemapGenerator.ts'
 ]
 const jsRoots = ['src/app', ...jsIncludes.slice(1)]
