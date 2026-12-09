@@ -17,6 +17,7 @@ import { describe, it } from 'mocha'
 import { STACKS } from './attach'
 import {
   endHeld,
+  freePort,
   MACHINE_ID,
   type MachineDeps,
   machineRemote,
@@ -177,6 +178,27 @@ async function withoutProcessKill(
   }
   return calls
 }
+
+describe('a free port', function () {
+  it('is one nothing listens on, which a server can then take', async function () {
+    const port = await freePort()
+    expect(port).greaterThan(0)
+    const server = createServer()
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(port, '127.0.0.1', resolve)
+    })
+    await new Promise(resolve => server.close(resolve))
+  })
+
+  it('fails on a host it cannot listen on', async function () {
+    let failed: unknown
+    await freePort('203.0.113.1').catch((error: unknown) => {
+      failed = error
+    })
+    expect(failed).instanceOf(Error)
+  })
+})
 
 describe("a stack's Mason machine", function () {
   // The run's Mason homes, as the runner hands them: never ~/.mason.

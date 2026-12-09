@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict'
 
 import { tsBallpark } from '../../../src/app/theme/tsBallpark'
-import type { BrowserSession } from '../refinementsMaestro'
+import type { BrowserPage } from '../../core/browserCdp'
 
 // The phone bars' paint checks (navigationPaint and its assertions) are pure
 // and live in tabBarLogic.ts; this file keeps the web driver.
 
 /** Chromium exposes its transparency preference and material styles on the mounted page. */
-export async function verifyWebTransparency(
-  page: BrowserSession['page']
-): Promise<void> {
+export async function verifyWebTransparency(page: BrowserPage): Promise<void> {
   const session = await page.createCDPSession()
   const root = await page.waitForSelector('[data-testid="tab-bar-capsule"]')
   assert(root != null)

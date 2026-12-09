@@ -9,13 +9,12 @@ import {
   capsuleLabels,
   highlightWidth
 } from '../../../src/app/components/tabBarModel'
-import { resizeViewport } from '../../core/browserCdp'
+import { type BrowserPage, resizeViewport } from '../../core/browserCdp'
 import {
   defineHarness,
   type HarnessContext,
   type HarnessSpec
 } from '../../core/spec'
-import type { BrowserSession } from '../refinementsMaestro'
 import { apiClient } from '../search/searchRig'
 import { type Box, boxOf, flatten } from './keyboardDock'
 import { openTabBar } from './tabBar'
@@ -110,9 +109,7 @@ export async function controlBox(handset: any, id: string): Promise<Box> {
 }
 
 /** Measure the actual glyphs, including the curved filled surfaces at their height. */
-export async function verifyWebTabLabels(
-  page: BrowserSession['page']
-): Promise<void> {
+export async function verifyWebTabLabels(page: BrowserPage): Promise<void> {
   const viewport = page.viewport()
   assert(viewport != null)
   // Device metrics only: the caller's touch emulation, and the pointer it
