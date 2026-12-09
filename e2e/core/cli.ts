@@ -61,10 +61,15 @@ export const COMMANDS = [
 
 /**
  * What any other command prints: TeamStation runs no spec, and the devops
- * runner's command that does.
+ * runner's command that does. With no command, it lists the commands kept
+ * here first.
  */
 export function unknownCommand(command: string | undefined): string {
-  return `Unknown command "${command ?? ''}": TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]`
+  const devops =
+    'TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+  return command == null
+    ? `usage: npm run -s e2e -- ${COMMANDS.join(' | ')} (e2e/README.md). ${devops}`
+    : `Unknown command "${command}": ${devops}`
 }
 
 const OPTIONS = {

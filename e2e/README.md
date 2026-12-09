@@ -28,7 +28,7 @@ npm run -s e2e -- dump <world> --stack-handle <file>    # the handle file devops
 npm run -s e2e -- scorecard [--ledger <path>]
 ```
 
-No command here runs a spec: any other command (`run`, `stack`, `prepare`, `detect` among them) exits 3 printing the devops runner's command, `npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts`. `judge-eval` and `judge-corpus` exit 2 naming devops's `npm run e2e -- judge-eval` and `goldens` commands.
+No command here runs a spec: any other command (`run`, `stack`, `prepare`, `detect` among them) exits 3 printing the devops runner's command (with none, the commands above first), `npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts`. `judge-eval` and `judge-corpus` exit 2 naming devops's `npm run e2e -- judge-eval` and `goldens` commands.
 
 ## What the runner hands over
 
@@ -130,15 +130,12 @@ A scenario never runs FFmpeg or reaches a stack's Space itself: `ctx.stack.contr
 
 `npm run coverage.tabBar` measures JavaScript unit tests and the hosted tab-bar XCTest suite. Set `TS_TAB_IOS` to your task simulator, or pass `-- --js-only` for the JavaScript gate. Each changed production file and the total must reach 90% in unit tests and 95% after combining measured counters. A unit run reaching both thresholds needs no additional fixture.
 
-To include integration or end-to-end measurements, run a collector on the same revision. For browser coverage, run `browser-build` and deploy its printed web directory to the isolated test stack. Set `TS_TAB_COVERAGE_WEB_DIR` to that directory when collecting. The collector checks the build revision and verifies the browser’s executed bytes and source map against that build. Each successful invocation prints a fresh `measured.json` file. Supply each file through `--supplement` when running the gate. The examples use an already attached test stack, its matching release settings, and an owned simulator.
+To include integration or XCTest measurements, run a collector on the same revision. Each successful invocation prints a fresh `measured.json` file. Supply each file through `--supplement` when running the gate. The examples use an owned simulator.
 
 ```sh
 node scripts/tab-bar-collect-coverage.mjs node node_modules/.bin/mocha -r sucrase/register --timeout 60000 src/server/tess/sitemap.integration.test.ts
-# Deploy the printed directory to the test stack, then set TS_TAB_COVERAGE_WEB_DIR to its local path.
-node scripts/tab-bar-collect-coverage.mjs browser-build
-node scripts/tab-bar-collect-coverage.mjs browser 'app-shell/lists/list-screens#result-pill-phone' --stack "$STACK_ID"
 node scripts/tab-bar-collect-coverage.mjs xctest TeamStationTests/GlassViewTests
 npm run coverage.tabBar -- --supplement "$JS_RECEIPT" --supplement "$NATIVE_RECEIPT"
 ```
 
-The browser collector builds the current web release and checks the executing script and its local source map against that build. The XCTest mode accepts `TS_TAB_DERIVED_DATA` for your run's build cache.
+The XCTest mode accepts `TS_TAB_DERIVED_DATA` for your run's build cache.
