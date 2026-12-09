@@ -8,6 +8,8 @@ import {
   type FixtureManifest,
   type WorldContext
 } from './accounts'
+import type { SpaceKeeper } from './stackSpace'
+import { stackPictureKeeper, storeWorldPictures } from './worldPictures'
 
 /**
  * The conversation scenarios' adults. The two Jordans share the short name
@@ -25,6 +27,21 @@ const PEOPLE = {
   coach: { first: 'Dana', last: 'Rowell' },
   guardian: { first: 'Ines', last: 'Halvorsen' }
 }
+
+/**
+ * The avatar probe's people: a viewer of their own, so the main viewer's list
+ * is unchanged, and three teammates, one with a profile picture, one whose
+ * picture is broken and one with none.
+ */
+const AVATAR_PEOPLE = {
+  avatarViewer: { first: 'Cal', last: 'Ripken' },
+  avatarPhoto: { first: 'Kirby', last: 'Puckett' },
+  avatarBroken: { first: 'Tony', last: 'Gwynn' },
+  avatarNone: { first: 'Ozzie', last: 'Smith' }
+}
+
+/** The chat scenarios' photo marker: magenta on the left, green on the right. */
+const MARKER = ['#e628c8', '#1ed246'] as const
 
 /** The authorization probe's minor, a youth player. */
 const YOUTH = { first: 'Torin', last: 'Halvorsen' }
@@ -82,14 +99,25 @@ async function markAdult(
  *   the youth's staff, so #351's pair rule lets the coach name the youth.
  *   The league is no SafeSport LAO until the probe makes it one; then the
  *   MAAPP rule refuses the coach's DM with the youth alone.
+ * - The avatar probe: the avatar viewer runs the Juniper Jays, whose members
+ *   are three people, each in a direct conversation with the viewer:
+ *   `avatarPhoto` (Kirby Puckett's, whose profile picture is the photo
+ *   marker, stored in the stack's Space), `avatarBroken` (Tony Gwynn's, whose
+ *   picture names an object the Space does not hold) and `avatarNone` (Ozzie
+ *   Smith's, with no picture). `pictures` is `stored`, or `none` where the
+ *   stack has no Space (`keepPicture` null): then nobody has a picture.
  */
 export async function runConversation(
-  context: WorldContext
+  context: WorldContext,
+  options: { keepPicture?: SpaceKeeper | null } = {}
 ): Promise<FixtureManifest> {
   const { db, nonce } = context
   const world = 'conversation'
   const accounts: Record<string, FixtureAccount> = {}
-  for (const [role, person] of Object.entries(PEOPLE)) {
+  for (const [role, person] of Object.entries({
+    ...PEOPLE,
+    ...AVATAR_PEOPLE
+  })) {
     accounts[role] = await createAccount(context, world, role, person)
     await markAdult(context, accounts[role])
   }
@@ -197,7 +225,11 @@ export async function runConversation(
     former,
     coach,
     guardian,
-    youth
+    youth,
+    avatarViewer,
+    avatarPhoto,
+    avatarBroken,
+    avatarNone
   } = accounts
   const herons = await team(
     'Harbor Herons',
@@ -233,6 +265,36 @@ export async function runConversation(
   const switchDm = await createDm(db, peer.userId, [switcher.userId])
   const formerDm = await createDm(db, holder.userId, [former.userId])
   await leaveDm(db, formerDm.conversationId, former.userId)
+
+  const jays = await team(
+    'Juniper Jays',
+    avatarViewer,
+    [avatarPhoto, avatarBroken, avatarNone],
+    false
+  )
+  const stored = await storeWorldPictures({
+    keep:
+      options.keepPicture === undefined
+        ? await stackPictureKeeper()
+        : options.keepPicture,
+    people: {
+      avatarPhoto: { state: 'valid', initials: 'KP', colour: MARKER },
+      avatarBroken: { state: 'broken', initials: 'TG', colour: MARKER },
+      avatarNone: { state: 'none', initials: 'OS', colour: MARKER }
+    }
+  })
+  const avatarDms: Record<string, string> = {}
+  for (const [role, path] of Object.entries(stored.people)) {
+    if (path != null)
+      await db
+        .updateTable('users')
+        .set({ avatar_path: path, avatar_updated_at: new Date() })
+        .where('id', '=', accounts[role].userId as never)
+        .execute()
+    avatarDms[role] = (
+      await createDm(db, avatarViewer.userId, [accounts[role].userId])
+    ).conversationId
+  }
   return {
     world,
     nonce,
@@ -255,7 +317,12 @@ export async function runConversation(
       readOnly: announcements.id,
       dm: dm.conversationId,
       switch: switchDm.conversationId,
-      former: formerDm.conversationId
+      former: formerDm.conversationId,
+      jays,
+      pictures: stored.pictures,
+      // Why the Space refused the pictures, when it did: the avatar row's block names it.
+      ...(stored.failure == null ? {} : { picturesFailure: stored.failure }),
+      ...avatarDms
     }
   }
 }
