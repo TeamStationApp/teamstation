@@ -75370,7 +75370,8 @@
               "role": "publisherA",
               "needs": [
                 "ios-phone",
-                "camera"
+                "camera",
+                "memory-profiling"
               ],
               "simulator": "never"
             },
@@ -75378,7 +75379,8 @@
               "role": "publisherB",
               "needs": [
                 "android-phone",
-                "camera"
+                "camera",
+                "memory-profiling"
               ],
               "simulator": "never"
             },

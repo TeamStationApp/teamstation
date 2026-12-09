@@ -43,15 +43,15 @@ export default defineHarness({
   surfaces: {
     'web-chromium': {
       devices: [
-        // The two publishers film the game.
+        // The two publishers film the game; their memory is sampled too.
         {
           role: 'publisherA',
-          needs: ['ios-phone', 'camera'],
+          needs: ['ios-phone', 'camera', 'memory-profiling'],
           simulator: 'never'
         },
         {
           role: 'publisherB',
-          needs: ['android-phone', 'camera'],
+          needs: ['android-phone', 'camera', 'memory-profiling'],
           simulator: 'never'
         },
         // Safari, which every iPhone has, needs nothing more.

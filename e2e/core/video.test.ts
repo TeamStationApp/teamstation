@@ -27,6 +27,7 @@ import {
   recordScreen,
   type RunTool,
   SCREEN_STREAM_GAP,
+  SCREEN_STREAM_STOP_MS,
   splitFrames,
   streamScreen,
   videoSeconds,
@@ -610,15 +611,19 @@ describe('the video layer: a recording’s sound', function () {
 })
 
 /** A stand-in for a spawned `mason stream`: it runs until killed, or ends by itself. */
-function fakeStream(): {
+function fakeStream(behaviour: { ignore?: string[] } = {}): {
   spawnTool: any
   calls: Array<{ bin: string; args: string[]; env: unknown }>
   kills: string[]
   end: (code: number | null, signal?: string, said?: string) => void
+  fail: (error: Error) => void
 } {
   const calls: Array<{ bin: string; args: string[]; env: unknown }> = []
   const kills: string[] = []
   let child: any
+  const fail = (error: Error): void => {
+    setImmediate(() => child.emit('error', error))
+  }
   const end = (code: number | null, signal?: string, said = ''): void => {
     if (said !== '') child.stderr.write(said)
     setImmediate(() => child.emit('close', code, signal ?? null))
@@ -629,12 +634,13 @@ function fakeStream(): {
     child.stderr = new PassThrough()
     child.kill = (signal: string) => {
       kills.push(signal)
-      end(null, signal)
+      // A stream that ignores the signal goes on as if it never came.
+      if (!(behaviour.ignore ?? []).includes(signal)) end(null, signal)
       return true
     }
     return child
   }) as any
-  return { spawnTool, calls, kills, end }
+  return { spawnTool, calls, kills, end, fail }
 }
 
 describe('the video layer: a screen streamed through Mason', function () {
@@ -696,15 +702,96 @@ describe('the video layer: a screen streamed through Mason', function () {
       (caught: unknown) => caught as Error
     )
     expect(stopped).instanceOf(BlockedError)
-    expect(stopped!.message).contains('failed (exit 2)')
+    expect(stopped!.message).contains('ended early (exit 2)')
     expect(early.kills).deep.equals([])
 
-    // One that ends cleanly by itself is not alive-checked as a failure once stopping.
-    const clean = fakeStream()
-    const done = streamScreen('d@h', '/run/c.mp4', options(clean.spawnTool))
-    clean.end(0)
+    // One that ends by itself before it is stopped, even cleanly, ended early:
+    // its file is cut short.
+    for (const code of [0, 130]) {
+      const clean = fakeStream()
+      const done = streamScreen('d@h', '/run/c.mp4', options(clean.spawnTool))
+      clean.end(code)
+      await new Promise(resolve => setImmediate(resolve))
+      await new Promise(resolve => setImmediate(resolve))
+      const cut = await done.stop().then(
+        () => undefined,
+        (caught: unknown) => caught as Error
+      )
+      expect(cut).instanceOf(BlockedError)
+      expect(cut!.message).equals(
+        `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps ended early (exit ${code})`
+      )
+      expect(clean.kills).deep.equals([])
+    }
+
+    // One that fails as it stops.
+    const failing = fakeStream({ ignore: ['SIGINT'] })
+    const failed = streamScreen('d@h', '/run/f.mp4', options(failing.spawnTool))
+    const stopping = failed.stop()
+    failing.end(3, undefined, 'lost the device')
+    const error3 = await stopping.then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error3!.message).equals(
+      `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps failed (exit 3): lost the device`
+    )
+  })
+
+  it('blocks a stream that could not run, never throwing its error at the process', async function () {
+    const broken = fakeStream()
+    const stream = streamScreen('d@h', '/run/e.mp4', options(broken.spawnTool))
+    broken.fail(new Error('spawn /run/bin/mason EACCES'))
     await new Promise(resolve => setImmediate(resolve))
-    await done.stop()
-    expect(clean.kills).deep.equals([])
+    await new Promise(resolve => setImmediate(resolve))
+    expect(() => {
+      stream.alive()
+    }).throws(
+      `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps ended early (could not run: spawn /run/bin/mason EACCES)`
+    )
+    const stopped = await stream.stop().then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(stopped).instanceOf(BlockedError)
+    expect(stopped!.message).contains(
+      'ended early (could not run: spawn /run/bin/mason EACCES)'
+    )
+    expect(broken.kills).deep.equals([])
+
+    // An error while it is being stopped (the signal could not be sent) fails it.
+    const unsignalled = fakeStream({ ignore: ['SIGINT'] })
+    const held = streamScreen(
+      'd@h',
+      '/run/g.mp4',
+      options(unsignalled.spawnTool)
+    )
+    const stopping = held.stop()
+    unsignalled.fail(new Error('kill EPERM'))
+    const refused = await stopping.then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(refused!.message).equals(
+      `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps failed (kill EPERM)`
+    )
+  })
+
+  it('kills a stream that will not finish its file once stopped, and blocks it', async function () {
+    const stuck = fakeStream({ ignore: ['SIGINT'] })
+    const stream = streamScreen('d@h', '/run/s.mp4', {
+      ...options(stuck.spawnTool),
+      stopMs: 5
+    })
+    const stopped = await stream.stop().then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(stuck.kills).deep.equals(['SIGINT', 'SIGKILL'])
+    expect(stopped).instanceOf(BlockedError)
+    expect(stopped!.message).equals(
+      `${SCREEN_STREAM_GAP}: Mason's stream of d@h at 60 fps did not finish its file within 5 ms of being stopped, and was killed`
+    )
+    expect(SCREEN_STREAM_STOP_MS).equals(60_000)
   })
 })
