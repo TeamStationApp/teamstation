@@ -28,8 +28,10 @@ import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
 // scripts/e2e/holdRelease/install.mjs draws every touch into a strip on
 // screen before the native build, so a recording shows each finger down and
 // up. Only a develop build takes it; a stable one refuses it, so it never
-// reaches TestFlight or Google Play. The slow-motion spec names such a build
-// by the app kinds `teamstation-hold-ios` / `teamstation-hold-android`; until
+// reaches TestFlight or Google Play. Its builds publish under the
+// `holdInputStrip` variant, never the default one other test runs install.
+// The slow-motion spec names such a build by the app kinds
+// `teamstation-hold-ios` / `teamstation-hold-android`; until
 // teamstation-devops's runner can ask Mason for a build made with a parameter,
 // it Blocks those kinds `mason-gap:test-build-variant`.
 //
@@ -58,6 +60,12 @@ export const HOLD_INPUT_STRIP_PARAM = {
   type: 'boolean',
   default: false
 } as const
+/**
+ * The variant a `holdInputStrip` run publishes its phone builds under, so a
+ * lookup of the default variant (every other test run's) never installs the
+ * instrumented hold build.
+ */
+export const HOLD_VARIANT = 'holdInputStrip'
 export const TV_APP = 'app.teamstation.tv'
 export const DEVELOP_APP = 'app.teamstation.develop'
 export const DEVELOP_DISPLAY_NAME = 'TeamStation Develop'
@@ -273,6 +281,15 @@ export async function applyHoldInputStrip(
     )
   }
   await ctx.sh('node scripts/e2e/holdRelease/install.mjs .')
+}
+
+/** The publish variant of a phone build: HOLD_VARIANT for a hold build, else the default. */
+export function holdVariant(ctx: {
+  run?: { params?: Readonly<Record<string, unknown>> }
+}): { variant?: string } {
+  return ctx.run?.params?.holdInputStrip === true
+    ? { variant: HOLD_VARIANT }
+    : {}
 }
 
 export function setup(m: Setup): void {
@@ -730,7 +747,12 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await ctx.stash('ios-adhoc', relativeIpa(ctx, archived.ipa))
   await ctx.artifacts.save('ios-ipa', archived.ipa)
   await ctx.artifacts.save('ios-dsym', archived.dsyms)
-  await ctx.publish({ app, platform: 'ios', path: archived.ipa })
+  await ctx.publish({
+    app,
+    platform: 'ios',
+    path: archived.ipa,
+    ...holdVariant(ctx)
+  })
 }
 
 function relativeIpa(ctx: Stage, file: string): string {
@@ -1002,7 +1024,12 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (apk == null) throw new Error('No release APK was signed')
   const app = runApp(ctx)
   await ctx.artifacts.save('android-apk', apk)
-  await ctx.publish({ app, platform: 'android', path: apk })
+  await ctx.publish({
+    app,
+    platform: 'android',
+    path: apk,
+    ...holdVariant(ctx)
+  })
   if (app !== STABLE_APP) return
   await ctx.sh(signAabScript(path.dirname(AAB_GLOB)), {
     env: releaseSigningEnv(ctx)
