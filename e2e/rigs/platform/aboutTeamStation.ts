@@ -27,8 +27,9 @@ export async function openAbout(m: any): Promise<void> {
 }
 
 /**
- * The sheet's golden leaves out what every build changes: the server it
- * talks to, and the build rows' values (version, number, commit, time).
+ * The sheet's golden in the apps leaves out what every build changes: the
+ * server it talks to, and the build rows' values (version, number, commit,
+ * time).
  */
 export const ABOUT_GOLDEN = {
   mask: [
@@ -37,5 +38,24 @@ export const ABOUT_GOLDEN = {
     { text: '^\\d+$' },
     { text: '^[0-9a-f]{6}$' },
     { text: '^\\w{3} \\d{1,2}, \\d{4}.*$' }
+  ]
+}
+
+/**
+ * The sheet's golden on a stack's web page. Each mask must find its one
+ * element, and the web sheet differs from the apps': it names its server as
+ * plain text (the web has no server control, so no `server-origin`), its
+ * build number is the stack's deploy version (the version, then the stack and
+ * the commit), and a stack builds a commit, which the Branch row names in
+ * full (a hash of 7 to 40 characters).
+ */
+export const ABOUT_WEB_GOLDEN = {
+  mask: [
+    { text: '^\\d+(\\.\\d+)+$' },
+    { text: '^\\d+(\\.\\d+)+-.+$' },
+    { text: '^[0-9a-f]{7,40}$' },
+    { text: '^[0-9a-f]{6}$' },
+    { text: '^\\w{3} \\d{1,2}, \\d{4}.*$' },
+    { text: '^https?://.+$' }
   ]
 }
