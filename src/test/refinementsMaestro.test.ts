@@ -6,10 +6,10 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { HUB_LEASE_SEC, HUB_RENEW_MS } from '../core/maestro'
-import { withFakeMasonHomes } from '../core/masonHomeFakes'
-import { inRun } from '../core/runScope'
-import { UNDER_RUNNER } from '../core/settings'
+import { HUB_LEASE_SEC, HUB_RENEW_MS } from '../../e2e/core/maestro'
+import { withFakeMasonHomes } from '../../e2e/core/masonHomeFakes'
+import { inRun } from '../../e2e/core/runScope'
+import { UNDER_RUNNER } from '../../e2e/core/settings'
 import { maestro, navigationDaemonName } from './refinementsMaestro'
 
 /** A stand-in `@edge.app/mason-cli` package whose client is `globalThis.__tabRigClient`. */
