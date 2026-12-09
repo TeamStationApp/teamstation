@@ -55,9 +55,7 @@ export const CHECKS: Record<string, Check> = {
   },
   'avatar-photo-and-initials': {
     method: 'E1',
-    check: 'E1 actual isolated photo plus missing/broken initials',
-    blocked:
-      'needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), which no world uploads'
+    check: 'E1 actual isolated photo plus missing/broken initials'
   },
   'compact-header-and-glass-scroll': {
     method: 'E2',
@@ -253,6 +251,10 @@ export const CHECKS: Record<string, Check> = {
   'composition-capture': { method: 'capture', check: '' }
 }
 
+/** The avatar check on a stack with no Space, where the world keeps no pictures. */
+const NO_AVATAR_PICTURES =
+  'needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), which no world uploads'
+
 /** maestro-d sets no OS accessibility setting; the chat2 fixture carried each phone's observed Settings recipe. */
 const NO_SETTINGS_RECIPE =
   'needs the phone’s observed OS Settings recipes (set, verify and restore) for each appearance and accessibility variant, which no hub device describes'
@@ -302,6 +304,8 @@ export function checkScenario(
     let scenarios: Scenarios | undefined
     await withCleanups(async () => {
       try {
+        if (name === 'avatar-photo-and-initials' && run.f.avatarProbe == null)
+          throw new BlockedError(NO_AVATAR_PICTURES)
         opened = await conversationUi(ctx, run.f, surface, check.method)
         if (opened.web != null) run.observe(opened.web.page)
         scenarios = new Scenarios(run.f, opened.ui, check.method)
