@@ -90,6 +90,11 @@ declare module '@mason/types' {
       path: string
       version?: string
       buildNumber?: string
+      /**
+       * Names one file of the build (an iPhone Simulator app's zip, a split
+       * APK); the file published without one is the default variant.
+       */
+      variant?: string
     }) => Promise<void>
     apple: {
       archive: (options: ArchiveOptions) => Promise<ArchiveResult>
@@ -123,8 +128,9 @@ declare module '@mason/types' {
     buildNumbers?: string[]
     cache?: Array<{ key: string; paths: string[] }>
     /**
-     * Project secrets the stage may read: values are its commands'
-     * environment, and files come from `ctx.secretFile`.
+     * Project secrets the stage may read: values come from `ctx.secret` and
+     * are its commands' environment (never the stage function's own
+     * `process.env`), and files come from `ctx.secretFile`.
      */
     secrets?: string[]
     apple?: {

@@ -1,5 +1,9 @@
 {
   "extends": "./tsconfig.deploy.json",
   "compilerOptions": { "module": "esnext", "allowImportingTsExtensions": true },
-  "include": ["Masonfile.ts", "types/mason-pipeline.d.ts"]
+  "include": [
+    "Masonfile.ts",
+    "types/mason-pipeline.d.ts",
+    "scripts/buttonIconsBuild.d.mts"
+  ]
 }

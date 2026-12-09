@@ -7,7 +7,7 @@ import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
 import { signInUnlessSignedIn } from './accountSession'
-import { appLinksFor } from './appLinks'
+import { appLinksFor, platformOfSurface } from './appLinks'
 import {
   applyEmulation,
   browserFor,
@@ -59,6 +59,8 @@ import type {
   HarnessSpec,
   HarnessStackHandle,
   HarnessStackKind,
+  InstalledApp,
+  ScenarioInstalls,
   StackBuild,
   StackBuildRequest,
   StackBuilds,
@@ -149,7 +151,16 @@ export interface Live {
    * for it: read through `runScope.ts` `runEnv()`, never set in the process's.
    */
   env?: Record<string, string | null>
+  /**
+   * The runner's installer, for a scenario its spec's `installs` names:
+   * installs the role's second kind over its first, keeping its data, and
+   * points it at the stack again without clearing its state.
+   */
+  installer?: (role: string, kind: string) => Promise<InstalledApp>
 }
+
+/** `ctx.installApp` when the runner handed no installer. */
+export const NO_INSTALLER = 'the runner gave no installer'
 
 /** For tests: what the harness reaches outside the client it is handed. */
 export interface HarnessDeps {
@@ -301,6 +312,30 @@ export function normalizedNeeds(
   }
 }
 
+/** The platform suffix an app kind may carry. */
+const KIND_SUFFIX = /-(ios|android)$/
+
+/**
+ * The app kinds among `kinds` a run on `surface` needs ids for: those whose
+ * suffix (`-ios`, `-android`) is the surface's platform (appLinks'
+ * platformOfSurface: a phone browser's surface names its phone's) or one of
+ * `platforms` (its device roles'), and every kind with no suffix. The
+ * devops runner checks the same kinds (`apps.mjs` `appsFor`), a phone
+ * browser's platform through the device role that holds the browser.
+ */
+export function appsFor(
+  kinds: string[],
+  surface: Surface,
+  platforms: Array<string | undefined> = []
+): string[] {
+  const wanted = new Set([platformOfSurface(surface), ...platforms])
+  wanted.delete(undefined)
+  return kinds.filter(kind => {
+    const suffix = KIND_SUFFIX.exec(kind)?.[1]
+    return suffix == null || wanted.has(suffix)
+  })
+}
+
 /** What in the handoff does not meet the needs, as the run's blocking reason. */
 export function handoffProblem(
   needs: NormalizedNeeds,
@@ -314,7 +349,10 @@ export function handoffProblem(
       return `no device for role "${role.role}"`
     }
   }
-  for (const kind of needs.apps) {
+  const platforms = surface.devices.map(role =>
+    platformOf(handoff.devices[role.role].deviceClass)
+  )
+  for (const kind of appsFor(needs.apps, handoff.surface, platforms)) {
     if (handoff.apps[kind] == null) return `no app id for ${kind}`
   }
   if (needs.stack === 'isolated' && handoff.stack.kind !== 'isolated') {
@@ -693,6 +731,35 @@ function appKindFor(
   return kinds.length === 1 ? kinds[0] : undefined
 }
 
+/**
+ * The app kind the runner installed first for `role`: the first of the
+ * scenario's installs for it, with the platform's suffix, else the one kind
+ * of the platform among the spec's (as the runner's step 7 picks it).
+ */
+export function roleAppKind(
+  apps: string[],
+  installs: ScenarioInstalls | undefined,
+  role: string,
+  platform: string | undefined
+): string | undefined {
+  const first = installs?.[role]?.[0]
+  if (platform != null && first != null) return `${first}-${platform}`
+  return appKindFor(apps, platform)
+}
+
+/**
+ * `ctx.installApp`: the runner's installer for `role` and `kind`, which
+ * blocks the scenario when the runner handed none.
+ */
+export async function installWith(
+  installer: Live['installer'],
+  role: string,
+  kind: string
+): Promise<InstalledApp> {
+  if (installer == null) throw new BlockedError(NO_INSTALLER)
+  return await installer(role, kind)
+}
+
 async function keepEvidence(
   targets: CheckpointTarget[],
   runDir: string
@@ -844,10 +911,11 @@ async function runScenarioInRun(
     }
 
     // Each role's device, in the order the spec lists them, by its id.
+    const installs = (spec as HarnessSpec).installs?.[scenario]
     for (const role of needs.surfaces[surface]?.devices ?? []) {
       const given = handoff.devices[role.role]
       const platform = platformOf(given.deviceClass)
-      const kind = appKindFor(needs.apps, platform)
+      const kind = roleAppKind(needs.apps, installs, role.role, platform)
       const appId = kind == null ? undefined : handoff.apps[kind]
       const device = await live.maestro.attach({
         device: given.id,
@@ -1089,6 +1157,8 @@ async function runScenarioInRun(
         return appLinks().scheme
       },
       appLinks,
+      installApp: async (role, kind) =>
+        await installWith(live.installer, role, kind),
       lastDevice: () => {
         const target = targets[targets.length - 1]
         if (target == null) throw new HarnessError('No device is attached yet')

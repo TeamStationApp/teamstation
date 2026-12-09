@@ -13799,7 +13799,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "push-capture"
+      ],
       "apps": [
         "teamstation-ios"
       ],
@@ -13845,7 +13847,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "push-capture"
+      ],
       "apps": [
         "teamstation-ios"
       ],
@@ -13891,7 +13895,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "push-capture"
+      ],
       "apps": [
         "teamstation-ios"
       ],
@@ -13937,7 +13943,9 @@
           ]
         }
       },
-      "services": [],
+      "services": [
+        "push-capture"
+      ],
       "apps": [
         "teamstation-ios"
       ],
@@ -27959,6 +27967,19 @@
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "upgrade-baseline-recorded": {
+          "phone": [
+            "teamstation-baseline"
+          ]
+        },
+        "upgrade-keeps-history-and-safety-words": {
+          "phone": [
+            "teamstation-baseline",
+            "teamstation"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 10,
@@ -28014,6 +28035,19 @@
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "upgrade-baseline-recorded": {
+          "phone": [
+            "teamstation-baseline"
+          ]
+        },
+        "upgrade-keeps-history-and-safety-words": {
+          "phone": [
+            "teamstation-baseline",
+            "teamstation"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 10,
@@ -28069,6 +28103,19 @@
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "upgrade-baseline-recorded": {
+          "phone": [
+            "teamstation-baseline"
+          ]
+        },
+        "upgrade-keeps-history-and-safety-words": {
+          "phone": [
+            "teamstation-baseline",
+            "teamstation"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 10,
@@ -28124,6 +28171,19 @@
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "upgrade-baseline-recorded": {
+          "phone": [
+            "teamstation-baseline"
+          ]
+        },
+        "upgrade-keeps-history-and-safety-words": {
+          "phone": [
+            "teamstation-baseline",
+            "teamstation"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 10,
@@ -28179,6 +28239,19 @@
         "teamstation-ios",
         "teamstation-android"
       ],
+      "installs": {
+        "upgrade-baseline-recorded": {
+          "phone": [
+            "teamstation-baseline"
+          ]
+        },
+        "upgrade-keeps-history-and-safety-words": {
+          "phone": [
+            "teamstation-baseline",
+            "teamstation"
+          ]
+        }
+      },
       "secrets": [],
       "costUsd": 0,
       "minutes": 10,
@@ -28666,8 +28739,8 @@
       },
       "services": [],
       "apps": [
-        "teamstation-ios",
-        "teamstation-android"
+        "teamstation-bench-ios",
+        "teamstation-bench-android"
       ],
       "secrets": [],
       "costUsd": 0,
@@ -39733,8 +39806,8 @@
         "log-collector"
       ],
       "apps": [
-        "teamstation-ios",
-        "teamstation-android"
+        "teamstation-stack-ios",
+        "teamstation-stack-android"
       ],
       "secrets": [],
       "costUsd": 0,

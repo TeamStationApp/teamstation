@@ -63,7 +63,12 @@ describe('ctx.appLinks', function () {
   it('gives every build Mason makes the origin its archive was built with, whichever seat it talks to', function () {
     for (const branch of ['master', 'develop', 'paul/x']) {
       for (const seat of ['production', '3', 'e2e-03.teamstation.app']) {
-        const ctx = { run: { branch, commit: 'c', params: { seat } } }
+        const ctx = {
+          run: { branch, commit: 'c', params: { seat } },
+          secret: (name: string): string => {
+            throw new Error(`no secret ${name}`)
+          }
+        }
         const links = appLinksOf(appIdOf({ branch, seat }))
         expect(links?.origin, `${branch} ${seat}`).equals(
           seatEnvironment(ctx).TS_APP_ORIGIN
