@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { runEnv } from '../../../core/runScope'
 import { basicScrub, watchersFromEnv } from '../../../rigs/streaming/basicSoak'
 import { minutesFromEnv } from '../../../rigs/streaming/soakSchedule'
 import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
@@ -32,9 +33,9 @@ export default defineTargeted({
     'src/server/ingest/**'
   ],
   steps: basicScrub({
-    minutes: minutesFromEnv(process.env) ?? 30,
-    watchers: watchersFromEnv(process.env),
-    frameLog: process.env.SOAK_FRAME_LOG !== '0'
+    minutes: minutesFromEnv() ?? 30,
+    watchers: watchersFromEnv(),
+    frameLog: runEnv().SOAK_FRAME_LOG !== '0'
   }),
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])

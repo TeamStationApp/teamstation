@@ -9,6 +9,9 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
+import { masonClientEnv } from './masonHome'
+import { BlockedError } from './result'
+import { requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL } from './shortfalls'
 import { toolPath } from './tools'
 
@@ -236,6 +239,144 @@ export async function recordScreen(
   writeFileSync(file, await device.artifact(recordingOf(stopped, name)))
   if (failure !== undefined) throw failure
   return { file, startedAtMs }
+}
+
+/** The reason's prefix for a phone whose screen Mason does not stream at the rate asked. */
+export const SCREEN_STREAM_GAP = 'mason-gap:screen-stream-60fps'
+
+/** A screen being streamed to a file: whether it still runs, and how it stops. */
+export interface ScreenStream {
+  /** Throws, Blocked with the gap, once the stream has ended before `stop`. */
+  alive: () => void
+  /** Stops the stream and waits for its file to be finished. */
+  stop: () => Promise<void>
+}
+
+/** How long a stopped `mason stream` has to finish its file before it is killed. */
+export const SCREEN_STREAM_STOP_MS = 60_000
+
+/**
+ * Streams a leased device's screen into `file` through the run's Mason
+ * client (`mason stream --device <id> --fps <fps> -o <file>`), a client
+ * command run with the run's Mason homes (HOME is `TS_E2E_MASON_HOME`,
+ * never ~/.mason). A stream that could not run, that ends before it is
+ * stopped (with any exit code), that fails as it stops, or that has not
+ * finished its file `stopMs` after it was told to stop (it is then killed)
+ * is Blocked `mason-gap:screen-stream-60fps`, naming its exit and the end of
+ * what it said: Mason did not stream that screen at that rate.
+ */
+export function streamScreen(
+  device: string,
+  file: string,
+  options: {
+    fps: number
+    spawnTool?: StreamTool
+    bin?: () => string
+    env?: () => NodeJS.ProcessEnv
+    stopMs?: number
+  }
+): ScreenStream {
+  const child = (options.spawnTool ?? spawn)(
+    (options.bin ?? requireMasonBin)(),
+    ['stream', '--device', device, '--fps', String(options.fps), '-o', file],
+    {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: (options.env ?? masonClientEnv)()
+    }
+  )
+  const said = stderrTail(child)
+  let ended: { code: number | null; signal: NodeJS.Signals | null } | undefined
+  // Why the stream could not run or be signalled: a spawn's own 'error'.
+  let broke: string | undefined
+  let stopping = false
+  // Whether it ended, or broke, before `stop` asked it to.
+  let early = false
+  const closed = new Promise<void>(resolve => {
+    child.once(
+      'close',
+      (code: number | null, signal: NodeJS.Signals | null) => {
+        ended = { code, signal }
+        if (!stopping) early = true
+        resolve()
+      }
+    )
+    // Settled by either event: a spawn that failed may never close.
+    child.on('error', (error: Error) => {
+      broke ??= error.message
+      if (!stopping) early = true
+      resolve()
+    })
+  })
+  const refused = (how: string): BlockedError =>
+    new BlockedError(
+      `${SCREEN_STREAM_GAP}: Mason's stream of ${device} at ${options.fps} fps ${how}${said() === '' ? '' : `: ${said().slice(-300)}`}`
+    )
+  const exit = (): string =>
+    broke != null
+      ? `could not run: ${broke}`
+      : `exit ${String(ended?.code ?? ended?.signal)}`
+  return {
+    alive: () => {
+      if ((ended != null || broke != null) && !stopping) {
+        throw refused(`ended early (${exit()})`)
+      }
+    },
+    stop: async () => {
+      stopping = true
+      if (ended == null && broke == null) child.kill('SIGINT')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finished = await Promise.race([
+        closed.then(() => true),
+        new Promise<boolean>(resolve => {
+          timer = setTimeout(() => {
+            resolve(false)
+          }, options.stopMs ?? SCREEN_STREAM_STOP_MS)
+        })
+      ])
+      clearTimeout(timer)
+      if (!finished) {
+        child.kill('SIGKILL')
+        throw refused(
+          `did not finish its file within ${String(options.stopMs ?? SCREEN_STREAM_STOP_MS)} ms of being stopped, and was killed`
+        )
+      }
+      if (early) throw refused(`ended early (${exit()})`)
+      if (broke != null) throw refused(`failed (${broke})`)
+      const { code, signal } = ended!
+      if (code !== 0 && signal !== 'SIGINT' && code !== 130) {
+        throw refused(`failed (exit ${String(code ?? signal)})`)
+      }
+    }
+  }
+}
+
+/**
+ * Runs `body` while `stream` records, then stops the stream. When the body
+ * threw, its error is the one thrown: a failed assertion or gesture is a
+ * failure, never hidden behind the stream's own Blocked stop (a stream that
+ * ended during the abort), which is only said. When the body passed, the
+ * stop's error (Blocked with the gap) is thrown.
+ */
+export async function whileStreaming<T>(
+  stream: Pick<ScreenStream, 'stop'>,
+  body: () => Promise<T>,
+  say: (line: string) => void = console.log
+): Promise<T> {
+  let result: T
+  try {
+    result = await body()
+  } catch (error) {
+    try {
+      await stream.stop()
+    } catch (stopped) {
+      say(
+        `the screen stream also failed to stop, after the body failed: ${stopped instanceof Error ? stopped.message : String(stopped)}`
+      )
+    }
+    throw error
+  }
+  await stream.stop()
+  return result
 }
 
 /** A recording's picture size, read from FFmpeg's description of it. */

@@ -94,6 +94,8 @@ export interface Watcher {
   tv?: TvControl
   /** The phone or tablet leased through Mason that this watcher is attached to. */
   device?: MaestroDevice
+  /** The TV's memory sampler commands, on the TV attached through Mason when first asked. */
+  memoryDevice?: MemoryDevice
 }
 
 /** One tile as a look saw it: moving or not, its notice, the moment its clock shows. */
@@ -345,16 +347,17 @@ export interface TargetedSession {
 
 /**
  * Memory samplers for a run's watchers: the develop app's memory on each
- * leased phone and tablet, through Mason; Chrome's renderer and heap
- * through DevTools; and the stack's processes.
+ * leased phone and tablet, and TeamStation TV's on the leased TV, through
+ * Mason; Chrome's renderer and heap through DevTools; and the stack's
+ * processes.
  */
 export function memorySamplers(
   world: Pick<StreamingWorld, 'handle'>,
-  watchers: Array<Pick<Watcher, 'role' | 'device'>>,
+  watchers: Array<Pick<Watcher, 'role' | 'device' | 'memoryDevice'>>,
   chrome?: { browser: CdpSender; page: CdpSender }
 ): SoakSampler[] {
   const out: SoakSampler[] = []
-  for (const { role, device } of watchers) {
+  for (const { role, device, memoryDevice } of watchers) {
     if (
       (role === 'iphone' || role === 'ipad' || role === 'android') &&
       device != null
@@ -362,6 +365,8 @@ export function memorySamplers(
       out.push(
         masonMemorySampler(role, device as unknown as MemoryDevice, DEVELOP_APP)
       )
+    } else if (role === 'tv' && memoryDevice != null) {
+      out.push(masonMemorySampler(role, memoryDevice, TV_APP))
     } else if (role === 'chrome' && chrome != null) {
       out.push(chromeSampler(chrome.browser, chrome.page))
     }
@@ -420,7 +425,9 @@ export interface TargetedDeps {
     remote: TvRemote
     capture?: TvCapture
     /** The leased TV, attached once. */
-    device: () => Promise<Pick<TvDevice, 'launchApp' | 'stopApp'>>
+    device: () => Promise<
+      Pick<TvDevice, 'launchApp' | 'stopApp'> & MemoryDevice
+    >
   }
   signInTv: typeof signInTv
   signInApp: typeof signInApp
@@ -549,6 +556,12 @@ export async function runTargeted(
             },
             dump: async () => await remote([`app:${TV_APP}`, 'wait:1', 'dump']),
             approve: async () => await deps.signInTv(remote, world)
+          },
+          memoryDevice: {
+            startSampler: async options =>
+              await (await device()).startSampler(options),
+            stopSampler: async options =>
+              await (await device()).stopSampler(options)
           }
         })
       } else if (role === 'safari') {

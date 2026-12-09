@@ -392,6 +392,8 @@ export function deviceKit(
     const device = await recoveringDevice({
       role,
       attach: async () => await ctx.attach(role, options),
+      // `ctx.attach` answers the session the harness holds: a new one here.
+      reattach: async () => await ctx.reattach(role, options),
       onRecovery: recovery => {
         deps.log(
           `${role}: driver lost in ${recovery.call}; ${recovery.recoveredMs == null ? `not recovered: ${recovery.reattachError ?? 'within the cooldown'}` : 'attached again'}`
