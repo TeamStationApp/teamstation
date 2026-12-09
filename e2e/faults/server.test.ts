@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -22,7 +23,7 @@ import { stackControl } from '../core/harness'
 import { stackDatabase } from './database'
 import { MAIL_PORT } from './mailCapture'
 import { PagesStandIn } from './pages'
-import type { ValkeyReader } from './server'
+import type { CollectorLink, ValkeyReader } from './server'
 import {
   capturesFromConfig,
   fixtureSeeder,
@@ -1079,7 +1080,9 @@ describe('the fault server’s command line', function () {
       places: { host: '127.0.0.1', port: 9300 },
       token: TOKEN,
       // A pool stack's API log, beside the checkout it runs from.
-      apiLog: join(process.cwd(), '..', 'log', 'api.log')
+      apiLog: join(process.cwd(), '..', 'log', 'api.log'),
+      // The log collector's directory, beside it too.
+      logs: join(process.cwd(), '..', 'logs')
     })
     expect(
       parseFaultServerArgs(
@@ -1542,6 +1545,218 @@ describe('the fault server’s Valkey route', function () {
       await found.valkey?.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the fault server’s log collector routes', function () {
+  const READ_TOKEN = 'r'.repeat(48)
+  const collectorConfig = {
+    host: '127.0.0.1',
+    port: 9700,
+    spool: '/srv/e2e/logs/spool/rows.jsonl',
+    origins: ['https://stack-03.example.test'],
+    projects: {
+      '101': { app: 'TS', environment: 'development' },
+      '102': { app: 'TS web', environment: 'development' }
+    },
+    readToken: READ_TOKEN,
+    search: { url: 'https://127.0.0.1:9701/', username: 'e2e', password: 'p' }
+  }
+  let dir: string
+  before(function () {
+    dir = mkdtempSync(join(tmpdir(), 'e2e-logs-'))
+  })
+  after(function () {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const ask = async (
+    method: string,
+    route: string,
+    logs?: CollectorLink,
+    body = ''
+  ): Promise<{ status: number; body: any }> => {
+    const { controlRoutes } = await import('./server')
+    const route_ = controlRoutes(
+      () => {
+        throw new Error('unused')
+      },
+      TOKEN,
+      ...[undefined, undefined, undefined, undefined, undefined],
+      ...[undefined, undefined, undefined, undefined],
+      // The request rules and the chat recording.
+      ...[undefined, undefined],
+      logs
+    )
+    const req = Object.assign(new PassThrough(), {
+      url: `/__e2e/${route}`,
+      method,
+      headers: { authorization: `Bearer ${TOKEN}` }
+    })
+    return await new Promise(resolve => {
+      let status = 0
+      const res = {
+        writeHead: (code: number) => {
+          status = code
+        },
+        end: (text: string) => {
+          resolve({ status, body: JSON.parse(text) })
+        }
+      }
+      route_(req as never, res as never)
+      req.end(body)
+    })
+  }
+
+  it('answers both 404 on a stack with no collector, which the rig reads as Blocked', async function () {
+    const { collectorLink } = await import('./server')
+    for (const logs of [undefined, collectorLink(join(dir, 'none'))]) {
+      expect((await ask('GET', 'logs/collector', logs)).status).equals(404)
+      const search = await ask('POST', 'logs/search', logs, '{}')
+      expect(search.status).equals(404)
+      expect(search.body.error).equals('this stack has no log collector')
+    }
+  })
+
+  it('answers where the builds send, and the stored rows of a search, with the read token', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(collectorConfig))
+    const sent: Array<[string, RequestInit | undefined]> = []
+    const row = { D: '2026-12-08T00:00:00.000Z', A: 'TS', I: 'i' }
+    const logs = collectorLink(dir, async (input, init) => {
+      sent.push([input as string, init])
+      return new Response(
+        JSON.stringify({ hits: { hits: [{ _source: row }] } })
+      )
+    })
+    expect(await ask('GET', 'logs/collector', logs)).deep.equals({
+      status: 200,
+      body: { origin: 'https://stack-03.example.test', project: '102' }
+    })
+    const query = { environment: 'development', app: 'TS' }
+    expect(
+      await ask('POST', 'logs/search', logs, JSON.stringify(query))
+    ).deep.equals({ status: 200, body: { rows: [row] } })
+    expect(sent).length(1)
+    expect(sent[0][0]).equals('http://127.0.0.1:9700/search')
+    expect(sent[0][1]?.method).equals('POST')
+    expect(
+      (sent[0][1]?.headers as Record<string, string>).authorization
+    ).equals(`Bearer ${READ_TOKEN}`)
+    expect(JSON.parse(sent[0][1]?.body as string)).deep.equals(query)
+    expect((await ask('POST', 'logs/search', logs, 'not json')).status).equals(
+      400
+    )
+  })
+
+  it('answers the first project when none is the web builds’ (app TS web)', async function () {
+    const { collectorLink } = await import('./server')
+    const only = join(dir, 'only-apps')
+    mkdirSync(only)
+    writeFileSync(
+      join(only, 'config.json'),
+      JSON.stringify({
+        ...collectorConfig,
+        projects: { '101': { app: 'TS', environment: 'development' } }
+      })
+    )
+    const logs = collectorLink(only, async () => new Response('{}'))
+    expect(await ask('GET', 'logs/collector', logs)).deep.equals({
+      status: 200,
+      body: { origin: 'https://stack-03.example.test', project: '101' }
+    })
+  })
+
+  it('answers 502 when the collector refuses or answers no hits, never rows', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(collectorConfig))
+    const refusing = collectorLink(
+      dir,
+      async () =>
+        new Response('{"error":"search_unavailable_or_invalid"}', {
+          status: 400
+        })
+    )
+    const refused = await ask('POST', 'logs/search', refusing, '{}')
+    expect(refused.status).equals(502)
+    expect(refused.body.error).includes('answered its search with 400')
+    const empty = collectorLink(dir, async () => new Response('{}'))
+    const none = await ask('POST', 'logs/search', empty, '{}')
+    expect(none.status).equals(502)
+    expect(none.body.error).includes('answered no hits')
+    const down = collectorLink(
+      dir,
+      async () => await Promise.reject(new Error('fetch failed'))
+    )
+    expect((await ask('POST', 'logs/search', down, '{}')).body.error).equals(
+      'fetch failed'
+    )
+  })
+
+  it('answers 503, without its secrets, for a config it cannot read', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), `{"readToken":"${READ_TOKEN}"`)
+    const broken = await ask('GET', 'logs/collector', collectorLink(dir))
+    expect(broken.status).equals(503)
+    expect(broken.body.error).includes('is not readable JSON')
+    expect(broken.body.error).not.includes(READ_TOKEN)
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({ ...collectorConfig, origins: [] })
+    )
+    const partial = await ask('POST', 'logs/search', collectorLink(dir), '{}')
+    expect(partial.status).equals(503)
+    expect(partial.body.error).includes('names no host, port, origin')
+    expect(partial.body.error).not.includes(READ_TOKEN)
+  })
+
+  it('runs the collector’s OpenSearch stand-in when its search.json is there', async function () {
+    const { selfSignedCert } = await import('./selfSignedCert')
+    const logs = mkdtempSync(join(tmpdir(), 'e2e-logs-standin-'))
+    const { cert, key } = selfSignedCert()
+    writeFileSync(join(logs, 'search.crt'), cert)
+    writeFileSync(join(logs, 'search.key'), key)
+    writeFileSync(
+      join(logs, 'search.json'),
+      JSON.stringify({
+        listen: '127.0.0.1:0',
+        cert: join(logs, 'search.crt'),
+        key: join(logs, 'search.key'),
+        username: 'e2e',
+        password: 'p'.repeat(32),
+        dir: join(logs, 'search')
+      })
+    )
+    const options = {
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:9',
+      token: TOKEN,
+      logs
+    }
+    try {
+      const started = await startFaultServer(options)
+      expect(started.search?.url).matches(/^https:\/\/127\.0\.0\.1:\d+\/$/)
+      await started.close()
+      // A search.json it cannot use: the rest of the server still serves.
+      writeFileSync(join(logs, 'search.json'), '{}')
+      const errors: unknown[] = []
+      const original = console.error
+      console.error = (...args: unknown[]) => errors.push(args.join(' '))
+      try {
+        const without = await startFaultServer(options)
+        expect(without.search).equals(undefined)
+        await without.close()
+      } finally {
+        console.error = original
+      }
+      expect(String(errors[0])).includes('OpenSearch stand-in: not listening')
+      // No logs directory at all: no stand-in, and the routes answer 404.
+      const plain = await startFaultServer({ ...options, logs: undefined })
+      expect(plain.search).equals(undefined)
+      await plain.close()
+    } finally {
+      rmSync(logs, { recursive: true, force: true })
     }
   })
 })
