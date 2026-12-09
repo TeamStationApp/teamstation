@@ -29,6 +29,7 @@ import {
   recordFromJson,
   recordToJson
 } from '../../../../src/app/chat/keyRecord'
+import { personInitialsOf } from '../../../../src/app/components/initials'
 import { TeamStationClient } from '../../../../src/common/api'
 import { asUserId } from '../../../../src/common/userId'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
@@ -68,8 +69,12 @@ const ACTORS: Record<string, string> = {
   locked: 'locked',
   // E8's authorization probe: a former DM member, and the youth's coach.
   former: 'former',
-  coach: 'coach'
+  coach: 'coach',
+  // E1's avatar probe: a viewer whose list holds the three pictures' DMs.
+  avatarViewer: 'avatarViewer'
 }
+
+type Conversation = Chat2Fixture['conversations']['group']
 
 interface Message extends Chat2Message {
   view: MessageView
@@ -403,6 +408,36 @@ export async function conversationRun(
         provider: undefined
       }
     }
+    // E1's avatar probe, where the world kept its pictures in the stack's
+    // Space: each DM as the avatar viewer lists it, by the name its tile
+    // shows, whose initials a missing or broken picture falls back to.
+    let avatarProbe: Chat2Fixture['avatarProbe']
+    if (ids.pictures === 'stored') {
+      const listing = await (await signedIn('avatarViewer')).chatConversations()
+      const dm = (
+        role: string
+      ): { conversation: Conversation; initials: string } => {
+        const row = listing.find(c => c.id === ids[role])
+        assert(row != null, `The avatar viewer must list the ${role} DM`)
+        const name =
+          row.people.find(person => !person.left)?.shortName ??
+          account(role).displayName
+        return {
+          conversation: { id: row.id, title: name, identityLabel: name },
+          initials: personInitialsOf(name)
+        }
+      }
+      const broken = dm('avatarBroken')
+      const none = dm('avatarNone')
+      avatarProbe = {
+        viewer: 'avatarViewer',
+        photoConversation: dm('avatarPhoto').conversation,
+        initialsConversation: none.conversation,
+        brokenConversation: broken.conversation,
+        initials: none.initials,
+        brokenInitials: broken.initials
+      }
+    }
     const device = {
       id: 'hub-phone',
       name: 'hub phone',
@@ -430,6 +465,7 @@ export async function conversationRun(
       scenarioPeers: {},
       readOnlyViewer: 'viewer',
       formerActor: 'former',
+      ...(avatarProbe == null ? {} : { avatarProbe }),
       authorization: {
         playerIds: [asUserId(account('youth').userId)],
         acceptedAdult: asUserId(account('guardian').userId),
