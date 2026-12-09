@@ -112,7 +112,9 @@ async function pendingSend(
     const composerValue = async (): Promise<unknown> =>
       value(
         await m.evalBrowserScript({
-          script: `return document.querySelector('[data-testid="chat-composer"]')?.value ?? null`
+          // A string result comes back raw: as JSON text, `value` reads the
+          // draft back exactly.
+          script: `return JSON.stringify(document.querySelector('[data-testid="chat-composer"]')?.value ?? null)`
         })
       )
     const recorded = async (
