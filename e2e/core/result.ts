@@ -47,6 +47,8 @@ export interface RunResult {
   checkpoints: unknown[]
   /** What ended the scenario: a check that failed, or the test itself breaking. */
   failureKind?: 'assertion' | 'crash'
+  /** Set when a picture or sound check (`VideoCheckError`) ended the scenario. */
+  failureLayer?: 'video'
   /** The API's 5xx during a scenario that failed, whatever stopped it. */
   serverErrors?: unknown[]
   /** A seat's server errors no running scenario can claim, for the night's report. */

@@ -21,6 +21,8 @@ export function caughtByLayer(result: RunResult, fault?: string): string {
     if (record.visual?.verdict === 'fail') return 'golden'
     if (record.ask?.verdict === 'fail') return 'ai'
   }
+  // A picture or sound check that read the player ended it.
+  if (result.failureLayer === 'video') return 'video'
   if (result.failureKind === 'crash') return 'test-crash'
   // A direct assertion stopped the scenario before a checkpoint saw the screen. The
   // proxy's record says when the server's failure is why, but only for a fault that
