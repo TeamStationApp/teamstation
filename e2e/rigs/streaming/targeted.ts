@@ -1,8 +1,8 @@
 import { appendFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 
+import type { MaestroDevice } from '../../core/maestro'
 import { BlockedError } from '../../core/result'
+import { runEnv } from '../../core/runScope'
 import type { E2eContext } from '../../core/spec'
 import {
   type ClockBase,
@@ -16,15 +16,10 @@ import {
   requirePublisher
 } from './dropletPublisher'
 import { type OwnerApi, ownerApi } from './ownerApi'
+import { masonMemorySampler, type MemoryDevice } from './samplers/masonMemory'
 import type { SoakSampler } from './soakRun'
 import { signInApp } from './soakSignIn'
-import {
-  adbSampler,
-  type CdpSender,
-  chromeSampler,
-  dropletSampler,
-  xctraceSampler
-} from './soakWiring'
+import { type CdpSender, chromeSampler, dropletSampler } from './soakWiring'
 import {
   ANDROID_MAX_HOLD_MS,
   DEVELOP_APP,
@@ -33,7 +28,6 @@ import {
   openWorld,
   recordSessions,
   rtmpUrl,
-  run,
   signInTv,
   type StreamingWorld,
   TV_APP,
@@ -44,7 +38,7 @@ import { ChromeSurface } from './surfaces/chrome'
 import { MobileSafariSurface } from './surfaces/mobileSafari'
 import { NativeAppSurface } from './surfaces/nativeApp'
 import type { SoakSurfaceDriver } from './surfaces/surface'
-import type { TvCapture, TvRemote } from './surfaces/tv'
+import type { TvCapture, TvDevice, TvRemote } from './surfaces/tv'
 
 /**
  * The targeted streaming scenarios' runner (`e2e/tests/streaming/targeted/`).
@@ -98,6 +92,8 @@ export interface Watcher {
   /** Opens a link in this watcher's page or app. */
   open?: (link: string) => Promise<void>
   tv?: TvControl
+  /** The phone or tablet leased through Mason that this watcher is attached to. */
+  device?: MaestroDevice
 }
 
 /** One tile as a look saw it: moving or not, its notice, the moment its clock shows. */
@@ -327,10 +323,6 @@ export interface TargetedSession {
   seekTo: (watcher: Watcher, targetMs: number) => Promise<number | null>
   sleep: (ms: number) => Promise<void>
   now: () => number
-  /** The module that makes the network conditioner, from the local settings, when they give one. */
-  shaper?: string
-  /** Each watcher role's address on a test network, from the local settings. */
-  shapedIps: Record<string, string>
   /** The memory samplers, when the scenario asked for them. */
   memory?: SoakSampler[]
   /** Writes a text file into the run directory. */
@@ -338,31 +330,24 @@ export interface TargetedSession {
 }
 
 /**
- * Memory samplers for a run's watchers: Activity Monitor recordings on the iOS
- * devices, `dumpsys meminfo` on Android, Chrome's renderer and heap through
- * DevTools, and the stack's processes.
+ * Memory samplers for a run's watchers: the develop app's memory on each
+ * leased phone and tablet, through Mason; Chrome's renderer and heap
+ * through DevTools; and the stack's processes.
  */
 export function memorySamplers(
-  ctx: E2eContext,
   world: Pick<StreamingWorld, 'handle'>,
-  roles: WatcherRole[],
+  watchers: Array<Pick<Watcher, 'role' | 'device'>>,
   chrome?: { browser: CdpSender; page: CdpSender }
 ): SoakSampler[] {
-  const traces = ctx.artifact('traces')
   const out: SoakSampler[] = []
-  for (const role of roles) {
-    if (role === 'iphone' || role === 'ipad') {
+  for (const { role, device } of watchers) {
+    if (
+      (role === 'iphone' || role === 'ipad' || role === 'android') &&
+      device != null
+    ) {
       out.push(
-        xctraceSampler({
-          name: role,
-          udid: ctx.device(role),
-          dir: traces,
-          // The iPad's all-process recording takes minutes to save.
-          ...(role === 'ipad' ? { stopMs: 10 * 60_000 } : {})
-        })
+        masonMemorySampler(role, device as unknown as MemoryDevice, DEVELOP_APP)
       )
-    } else if (role === 'android') {
-      out.push(adbSampler('android', ctx.device('android')))
     } else if (role === 'chrome' && chrome != null) {
       out.push(chromeSampler(chrome.browser, chrome.page))
     }
@@ -415,28 +400,27 @@ export interface TargetedDeps {
   openWorld: (
     options: Parameters<typeof openWorld>[0]
   ) => Promise<StreamingWorld>
-  deviceKit: (
-    ctx: E2eContext,
-    settings: StreamingWorld['settings']
-  ) => DeviceKit
-  tvKit: (
-    ctx: E2eContext,
-    settings: StreamingWorld['settings']
-  ) => { tv: TargetedDriver; remote: TvRemote; capture?: TvCapture }
+  deviceKit: (ctx: E2eContext) => DeviceKit
+  tvKit: (ctx: E2eContext) => {
+    tv: TargetedDriver
+    remote: TvRemote
+    capture?: TvCapture
+    /** The leased TV, attached once. */
+    device: () => Promise<Pick<TvDevice, 'launchApp' | 'stopApp'>>
+  }
   signInTv: typeof signInTv
   signInApp: typeof signInApp
   recordSessions: (world: StreamingWorld, file: string) => Promise<void>
   memorySamplers: typeof memorySamplers
   publisher: (options: DropletPublisherOptions) => PublisherLike
-  run: (command: string, args: string[]) => Promise<unknown>
   now: () => number
   sleep: (ms: number) => Promise<void>
 }
 
 export const realTargetedDeps: TargetedDeps = {
   openWorld: async options => await openWorld(options),
-  deviceKit: (ctx, settings) => deviceKit(ctx, settings),
-  tvKit: (ctx, settings) => tvKit(ctx, settings),
+  deviceKit: ctx => deviceKit(ctx),
+  tvKit: ctx => tvKit(ctx),
   signInTv,
   signInApp,
   recordSessions: async (world, file) => {
@@ -444,7 +428,6 @@ export const realTargetedDeps: TargetedDeps = {
   },
   memorySamplers,
   publisher: options => new DropletPublisher(options),
-  run: async (command, args) => await run(command, args),
   now: Date.now,
   sleep: realSleep
 }
@@ -467,7 +450,7 @@ export async function runTargeted(
   try {
     // Before any device: a stack with no publisher droplet has no cameras.
     publisher = requirePublisher(world.handle)
-    kit = deps.deviceKit(ctx, world.settings)
+    kit = deps.deviceKit(ctx)
   } catch (error) {
     // The world's log mirror would otherwise hold the run open.
     await world.close()
@@ -521,7 +504,7 @@ export async function runTargeted(
           }
         })
       } else if (role === 'tv') {
-        const { tv, remote, capture } = deps.tvKit(ctx, world.settings)
+        const { tv, remote, capture, device } = deps.tvKit(ctx)
         try {
           await deps.signInTv(remote, world)
         } catch (error) {
@@ -544,17 +527,11 @@ export async function runTargeted(
           role,
           surface: tv,
           tv: {
+            // Stopped, then launched afresh, on the leased TV.
             coldLaunch: async () => {
-              await deps.run('xcrun', [
-                'devicectl',
-                'device',
-                'process',
-                'launch',
-                '--device',
-                ctx.device('tv'),
-                '--terminate-existing',
-                TV_APP
-              ])
+              const m = await device()
+              await m.stopApp({ appId: TV_APP })
+              await m.launchApp({ appId: TV_APP, stopApp: false })
             },
             dump: async () => await remote([`app:${TV_APP}`, 'wait:1', 'dump']),
             approve: async () => await deps.signInTv(remote, world)
@@ -574,7 +551,8 @@ export async function runTargeted(
             ...(setup.safariAngle == null ? {} : { angle: setup.safariAngle }),
             saveShot: kit.saveShot
           }),
-          screenshot: async () => await device.screenshot()
+          screenshot: async () => await device.screenshot(),
+          device
         })
       } else {
         const platform = role === 'android' ? 'android' : 'ios'
@@ -596,17 +574,15 @@ export async function runTargeted(
             saveShot: kit.saveShot,
             ...(role === 'android' ? { maxHoldMs: ANDROID_MAX_HOLD_MS } : {})
           }),
-          screenshot: async () => await device.screenshot()
+          screenshot: async () => await device.screenshot(),
+          device
         })
       }
     }
     await deps.recordSessions(world, ctx.artifact('sessions.json'))
 
     for (const stream of world.world.streams) {
-      const urlFile = join(
-        tmpdir(),
-        `targeted-rtmp-${process.pid}-${stream.label}`
-      )
+      const urlFile = ctx.artifact(`targeted-rtmp-${stream.label}`)
       writeFileSync(urlFile, rtmpUrl(world.handle, stream.key), { mode: 0o600 })
       urlFiles.push(urlFile)
       publishers.set(
@@ -664,14 +640,8 @@ export async function runTargeted(
       },
       look,
       now: deps.now,
-      ...(world.settings.shaper == null
-        ? {}
-        : { shaper: world.settings.shaper }),
-      shapedIps: world.settings.shapedIps ?? {},
       ...(setup.memory === true
-        ? {
-            memory: deps.memorySamplers(ctx, world, setup.watchers, chromeCdp)
-          }
+        ? { memory: deps.memorySamplers(world, watchers, chromeCdp) }
         : {}),
       writeArtifact: (name, text) => {
         writeFileSync(ctx.artifact(name), text)
@@ -736,7 +706,7 @@ export async function runTargeted(
  */
 export function safariGameUrl(
   link: string,
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = runEnv()
 ): string {
   if (env.SAFARI_DEBUG !== '1') return link
   const url = new URL(link)

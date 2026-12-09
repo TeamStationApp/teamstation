@@ -8,11 +8,7 @@ import { describe, it } from 'mocha'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { benchClock, type TileClock } from './clockReader'
-import {
-  type SoakSettings,
-  type StreamingWorld,
-  TvSignInError
-} from './streamingSession'
+import { type StreamingWorld, TvSignInError } from './streamingSession'
 import { awaitable, type Call, fakeDevice, png } from './surfaces/fakes.test'
 import type { SurfaceProbe } from './surfaces/surface'
 import {
@@ -319,7 +315,6 @@ interface Rig {
 
 function rig(
   options: {
-    settings?: Partial<SoakSettings>
     androidJoinFails?: boolean
   } = {}
 ): Rig {
@@ -363,14 +358,6 @@ function rig(
       }
     }
   } as unknown as E2eContext
-  const settings: SoakSettings = {
-    tvRemote: { command: ['remote'], env: {} },
-    ndiCapture: { command: ['ndi'] },
-    tvJoinSteps: [],
-    shaper: '/Users/dev/.config/teamstation-e2e/shaper.mjs',
-    shapedIps: { iphone: '192.0.2.1' },
-    ...options.settings
-  }
   const world = {
     handle: {
       version: 1,
@@ -383,7 +370,6 @@ function rig(
         token: 'pt'
       }
     },
-    settings,
     world: {
       gameId: 'g1',
       streams: [
@@ -451,7 +437,15 @@ function rig(
       remote: async steps => {
         log.push(`remote ${steps.join(' ')}`)
         return 'dump'
-      }
+      },
+      device: async () => ({
+        stopApp: async ({ appId }) => {
+          log.push(`tv stopApp ${appId}`)
+        },
+        launchApp: async ({ appId, stopApp }) => {
+          log.push(`tv launchApp ${appId} ${String(stopApp)}`)
+        }
+      })
     }),
     signInTv: async () => {
       log.push('tv signed in')
@@ -481,9 +475,6 @@ function rig(
         // The rig's readings are drawn on the bench clock.
         clockBase: () => benchClock()
       }
-    },
-    run: async (command, args) => {
-      log.push(`run ${command} ${args.join(' ')}`)
     },
     now: () => time.t,
     sleep: async ms => {
@@ -528,10 +519,12 @@ describe('running a targeted scenario', function () {
         )
         expect(session.takeStartMs).equals(T0)
         expect(session.now()).equals(T0 + 60_000)
-        expect(session.shaper).equals(
-          '/Users/dev/.config/teamstation-e2e/shaper.mjs'
-        )
-        expect(session.shapedIps).deep.equals({ iphone: '192.0.2.1' })
+        // Each phone watcher carries its leased device; Chrome and the TV do not.
+        expect(session.watchers.map(w => w.device != null)).deep.equals([
+          false,
+          false,
+          true
+        ])
         expect(session.clockBase('SynthA')).deep.equals(benchClock())
         expect(session.clockBase('SynthZ')).equals(undefined)
         expect(session.streamId('SynthB')).equals('st-b')
@@ -567,14 +560,15 @@ describe('running a targeted scenario', function () {
     )
     expect(r.log).includes('cdp Fetch.enable')
     expect(r.log).includes('cdp on Fetch.requestPaused')
-    // Once before the TV joins, so its home lists the live game, and once by the scenario.
+    // Once before the TV joins, so its home lists the live game, and once by
+    // the scenario: stopped, then launched, on the leased TV.
+    const coldLaunch = [
+      'tv stopApp app.teamstation.tv',
+      'tv launchApp app.teamstation.tv false'
+    ]
     expect(
-      r.log.filter(
-        line =>
-          line ===
-          'run xcrun devicectl device process launch --device id-tv --terminate-existing app.teamstation.tv'
-      )
-    ).length(2)
+      r.log.filter(line => /^tv (?:stop|launch)App /.test(line))
+    ).deep.equals([...coldLaunch, ...coldLaunch])
     expect(r.log).includes('remote app:app.teamstation.tv wait:1 dump')
     expect(r.log.filter(line => line === 'tv signed in')).length(2)
     expect(r.log.slice(-4)).deep.equals([
@@ -607,13 +601,12 @@ describe('running a targeted scenario', function () {
       verdict: 'blocked',
       screenshot: 'join-android-1.png'
     })
-    expect(
-      existsSync(join(tmpdir(), `targeted-rtmp-${process.pid}-SynthA`))
-    ).equals(false)
+    // The camera's key went through the run directory, and is gone from it.
+    expect(existsSync(join(r.dir, 'targeted-rtmp-SynthA'))).equals(false)
   })
 
   it('samples memory for each watcher and the stack when asked, and writes into the run directory', async function () {
-    const r = rig()
+    const r = rig({ androidJoinFails: false })
     let names: string[] = []
     await runTargeted(
       r.ctx,
@@ -631,8 +624,8 @@ describe('running a targeted scenario', function () {
     )
     expect(names).deep.equals([
       'chrome',
-      'iphone-xctrace',
-      'android-meminfo',
+      'iphone-memory',
+      'android-memory',
       'stack'
     ])
     expect(readFileSync(join(r.dir, 'note.txt'), 'utf8')).equals('hello')
@@ -654,14 +647,29 @@ describe('running a targeted scenario', function () {
     )
   })
 
-  it('samples an iPad with time to save its recording, and leaves Chrome out without its sessions', function () {
-    const r = rig()
+  it('samples a leased iPad through Mason, and leaves out Chrome without its sessions and a watcher with no device', async function () {
+    const ipad = fakeDevice()
     const samplers = memorySamplers(
-      r.ctx,
       { handle: JSON.parse('{"machine": "tm-abcdefghij"}') },
-      ['ipad', 'chrome', 'tv']
+      [
+        { role: 'ipad', device: awaitable(ipad.device) },
+        { role: 'chrome' },
+        { role: 'tv' },
+        { role: 'iphone' }
+      ]
     )
-    expect(samplers.map(s => s.name)).deep.equals(['ipad-xctrace', 'stack'])
+    expect(samplers.map(s => s.name)).deep.equals(['ipad-memory', 'stack'])
+    await samplers[0].start!()
+    expect(ipad.calls).deep.equals([
+      [
+        'startSampler',
+        {
+          kind: 'memory',
+          appId: 'app.teamstation.develop',
+          intervalMs: 10_000
+        }
+      ]
+    ])
   })
 
   it('hands back the watchers that failed a step, with the summary written', async function () {
@@ -887,8 +895,8 @@ describe('a TV that never signs in', function () {
   it('keeps what its screen last held and a picture of it', async function () {
     const r = rig()
     const kit = r.deps.tvKit
-    r.deps.tvKit = (ctx, settings) => ({
-      ...kit(ctx, settings),
+    r.deps.tvKit = ctx => ({
+      ...kit(ctx),
       capture: async () => png(2, 2)
     })
     r.deps.signInTv = async () => {

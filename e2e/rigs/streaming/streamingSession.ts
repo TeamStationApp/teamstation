@@ -1,8 +1,4 @@
-import { execFile } from 'node:child_process'
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { appendFileSync, writeFileSync } from 'node:fs'
 
 import { Client } from 'pg'
 
@@ -20,7 +16,7 @@ import {
 } from '../../core/streamingStack'
 import { openInApp, PHONE_SCHEME, type ServerDevice } from '../app/setServer'
 import { recoveringDevice } from './recovering'
-import type { Exec } from './samplers/sample'
+import type { MemoryDevice } from './samplers/masonMemory'
 import type { SoakFixtureManifest } from './soakFixture'
 import {
   approveTvCode,
@@ -31,18 +27,20 @@ import {
 } from './soakSignIn'
 import { SAFARI } from './surfaces/mobileSafari'
 import {
-  ndiCapture,
-  remoteHelper,
+  masonTvCapture,
+  masonTvRemote,
   type TvCapture,
+  type TvDevice,
   type TvRemote,
   TvSurface
 } from './surfaces/tv'
 
 /**
- * What every streaming scenario on an attached stack shares: the bench
- * settings, the seeded world and its accounts, signing in by e-mailed link,
- * attaching the bench devices through maestro-d (re-attached when their
- * driver dies), handing a link to the develop app alone, and the TV's remote.
+ * What every streaming scenario on an attached stack shares: the seeded
+ * world and its accounts, signing in by e-mailed link, attaching the leased
+ * Mason devices (re-attached when their driver dies), handing a link to the
+ * develop app alone, and the leased TV's remote. Every device action is a
+ * call on an attached Mason device.
  * The two-hour soak (`soakWiring.ts`) and the targeted scenarios
  * (`targeted.ts`) are both built from these.
  */
@@ -116,67 +114,11 @@ export async function refuseRealAccounts(
 export const REVOKE_SESSIONS =
   "update auth_sessions set revoked_at = now() where revoked_at is null and device_name is distinct from 'Apple TV'"
 
-/** The bench pieces only this Mac knows: the handed settings' `soak` block (the `soak` testing secret). */
-export interface SoakSettings {
-  tvRemote: { command: string[]; env: Record<string, string> }
-  ndiCapture: { command: string[] }
-  /** From TeamStation TV's home to the game's multi-camera player. */
-  tvJoinSteps: string[]
-  /** The module that makes the network conditioner (`loadShaper`), for a watcher's outage; receiver-outage is blocked without it. */
-  shaper?: string
-  /** Each watcher role's address on a test network, for an outage through the conditioner. */
-  shapedIps?: Record<string, string>
-}
-
-function strings(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every(item => typeof item === 'string')
-}
-
-/** Reads the `soak` block, or blocks the run naming what it lacks. */
-export function soakSettings(raw: unknown): SoakSettings {
-  const soak = (raw ?? {}) as Record<string, unknown>
-  const remote = (soak.tvRemote ?? {}) as Record<string, unknown>
-  const capture = (soak.ndiCapture ?? {}) as Record<string, unknown>
-  const missing = [
-    strings(remote.command) && remote.command.length > 0
-      ? ''
-      : 'tvRemote.command',
-    strings(capture.command) && capture.command.length > 0
-      ? ''
-      : 'ndiCapture.command',
-    strings(soak.tvJoinSteps) ? '' : 'tvJoinSteps'
-  ].filter(Boolean)
-  if (missing.length > 0) {
-    throw new BlockedError(
-      `the handed settings' soak block has no ${missing.join(', ')}: the soak testing secret`
-    )
-  }
-  return {
-    tvRemote: {
-      command: remote.command as string[],
-      env: (remote.env ?? {}) as Record<string, string>
-    },
-    ndiCapture: { command: capture.command as string[] },
-    tvJoinSteps: soak.tvJoinSteps as string[],
-    ...(typeof soak.shaper === 'string' && soak.shaper !== ''
-      ? { shaper: soak.shaper }
-      : {}),
-    ...(soak.shapedIps != null && typeof soak.shapedIps === 'object'
-      ? {
-          shapedIps: Object.fromEntries(
-            Object.entries(soak.shapedIps as Record<string, unknown>).filter(
-              (entry): entry is [string, string] => typeof entry[1] === 'string'
-            )
-          )
-        }
-      : {})
-  }
-}
-
-/** The soak block the devops runner handed over, when the run fetched the `soak` testing secret. */
-export function handedSoak(): unknown {
-  return loadSettings().soak
-}
+/**
+ * From TeamStation TV's home to the game's multi-camera player: a newly
+ * published game on a hub TV is joined by its home's Watch Live.
+ */
+export const TV_JOIN_STEPS: readonly string[] = ['watchLive']
 
 /** Where each surface opens the soak's game. */
 export function gameLinks(
@@ -214,10 +156,6 @@ export function rtmpUrl(handle: StreamingHandle, key: string): string {
   return `${app}/${key}`
 }
 
-export const run = promisify(execFile)
-export const exec: Exec = async (command, args) =>
-  (await run(command, args, { maxBuffer: 512 * 1024 * 1024 })).stdout
-
 /**
  * One statement batch on the throwaway stack's database, over a connection of
  * its own: one left idle is dropped on the way to the droplet.
@@ -241,7 +179,6 @@ export async function onStackDatabase(
 /** The seeded world on the attached stack, signed-in helpers, and how to let go of it. */
 export interface StreamingWorld {
   handle: StreamingHandle
-  settings: SoakSettings
   world: SoakFixtureManifest
   emails: { owner: string; viewer: string }
   links: ReturnType<typeof gameLinks>
@@ -273,7 +210,6 @@ export interface WorldDeps {
   sessionToken: typeof sessionToken
   signInToken: typeof signInToken
   mailbox: () => string | undefined
-  settings: () => unknown
   sleep: (ms: number) => Promise<void>
 }
 
@@ -284,7 +220,6 @@ export const realWorldDeps: WorldDeps = {
   sessionToken,
   signInToken,
   mailbox: () => loadSettings().mailbox ?? undefined,
-  settings: handedSoak,
   sleep: async ms => {
     await new Promise(resolve => setTimeout(resolve, ms))
   }
@@ -298,9 +233,9 @@ interface WorldOptions {
 
 export async function seedStreamingWorld(
   options: WorldOptions & { freshAccounts?: boolean },
-  deps: Pick<WorldDeps, 'runOnStack' | 'mailbox' | 'settings'> = realWorldDeps
+  deps: Pick<WorldDeps, 'runOnStack' | 'mailbox'> = realWorldDeps
 ): Promise<
-  Pick<StreamingWorld, 'handle' | 'settings' | 'world' | 'links'> & {
+  Pick<StreamingWorld, 'handle' | 'world' | 'links'> & {
     mailbox: string
   }
 > {
@@ -311,7 +246,6 @@ export async function seedStreamingWorld(
     )
   }
   const handle = requireStreamingHandle(ctx.stack.attached)
-  const settings = soakSettings(deps.settings())
   const mailbox = deps.mailbox()
   if (mailbox == null)
     throw new BlockedError('the handed settings name no mailbox')
@@ -329,12 +263,11 @@ export async function seedStreamingWorld(
         ? []
         : ['--synthetic', options.synthetic.join(',')])
     ],
-    scratch: join(tmpdir(), `soak-fixture-${process.pid}`),
+    scratch: ctx.artifact('soak-fixture'),
     config: soakServerConfig(handle)
   })) as SoakFixtureManifest
   return {
     handle,
-    settings,
     mailbox,
     world,
     links: gameLinks(handle.origin, world.gameId)
@@ -346,7 +279,7 @@ export async function openWorld(
   deps: WorldDeps = realWorldDeps
 ): Promise<StreamingWorld> {
   const { ctx } = options
-  const { handle, settings, mailbox, world, links } = await seedStreamingWorld(
+  const { handle, mailbox, world, links } = await seedStreamingWorld(
     options,
     deps
   )
@@ -379,7 +312,6 @@ export async function openWorld(
     const ownerToken = await deps.sessionToken(stack, emails.owner)
     return {
       handle,
-      settings,
       world,
       emails,
       links,
@@ -419,14 +351,12 @@ export interface DeviceKit {
 
 export function deviceKit(
   ctx: E2eContext,
-  settings: SoakSettings,
   deps: {
-    run: (command: string, args: string[]) => Promise<unknown>
     write: (file: string, data: Uint8Array) => void
     log: (line: string) => void
     settleMs?: number
+    sleep?: (ms: number) => Promise<void>
   } = {
-    run: async (command, args) => await run(command, args),
     write: (file, data) => {
       writeFileSync(file, data)
     },
@@ -437,6 +367,11 @@ export function deviceKit(
   androidApp = { id: DEVELOP_APP, scheme: PHONE_SCHEME }
 ): DeviceKit {
   const settleMs = deps.settleMs ?? 3000
+  const sleep =
+    deps.sleep ??
+    (async (ms: number) => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    })
   const attached = new Map<string, ServerDevice>()
   // A device whose driver dies is attached again, and the run says when.
   const recovering = async (
@@ -471,47 +406,29 @@ export function deviceKit(
       await recovering(role, { platform: 'android', appId: androidApp.id }),
     // The develop build and production TeamStation share the teamstation://
     // scheme, so each link goes to the develop app by its id, not through the
-    // system's choice of app.
+    // system's choice of app, on the role's leased device.
     openIn: (role, platform) => async link => {
       const id = ctx.device(role)
+      if (!isHubDevice(id)) {
+        throw new HarnessError(
+          `${role}: ${id} is not a device leased through Mason, and only a leased device is driven`
+        )
+      }
       const target =
         platform === 'android'
           ? androidApp
           : { id: DEVELOP_APP, scheme: PHONE_SCHEME }
-      if (isHubDevice(id)) {
-        const device = attached.get(role)
-        if (device == null)
-          throw new Error(`Attach ${role} before opening its app`)
-        await openInApp({
-          platform,
-          udid: id,
-          appId: target.id,
-          device,
-          hub: true,
-          link: link.replace(/^teamstation:\/\//, `${target.scheme}://`)
-        })
-      } else if (platform === 'ios') {
-        await deps.run('xcrun', [
-          'devicectl',
-          'device',
-          'process',
-          'launch',
-          '--device',
-          id,
-          '--payload-url',
-          link,
-          DEVELOP_APP
-        ])
-      } else {
-        // The device's shell reads the command: the link is one quoted word.
-        await deps.run('adb', [
-          '-s',
-          id,
-          'shell',
-          `am start -W -a android.intent.action.VIEW -d ${shellQuote(link)} ${target.id}`
-        ])
-      }
-      await new Promise(resolve => setTimeout(resolve, settleMs))
+      const device = attached.get(role)
+      if (device == null)
+        throw new Error(`Attach ${role} before opening its app`)
+      await openInApp({
+        platform,
+        appId: target.id,
+        device,
+        link: link.replace(/^teamstation:\/\//, `${target.scheme}://`),
+        sleep
+      })
+      await sleep(settleMs)
     },
     saveShot: (name, png) => {
       deps.write(ctx.artifact(name), png)
@@ -520,52 +437,66 @@ export function deviceKit(
   }
 }
 
-/** The TV's surface and its remote, from the bench settings. */
+/** The leased TV's surface, its remote and picture, and the attached device itself. */
+export interface TvKit {
+  tv: TvSurface
+  remote: TvRemote
+  capture: TvCapture
+  /** The TV attached through Mason, once for the whole run. */
+  device: () => Promise<LeasedTv>
+}
+
+/** The leased TV as the remote, the capture and the memory sampler use it. */
+export type LeasedTv = TvDevice & MemoryDevice
+
+/**
+ * The TV's surface, its remote and its picture, all on the TV leased through
+ * Mason, attached once with TeamStation TV as it is installed there.
+ */
 export function tvKit(
   ctx: E2eContext,
-  settings: SoakSettings,
-  exec: (
-    command: string,
-    args: string[],
-    options: { env?: Record<string, string | undefined> }
-  ) => Promise<{ stdout: string }> = async (command, args, options) =>
-    await run(command, args, { env: options.env })
-): { tv: TvSurface; remote: TvRemote; capture: TvCapture } {
-  const remote = remoteHelper(
-    {
-      command: settings.tvRemote.command,
-      env: { ...settings.tvRemote.env, TV_DEVICE_UDID: ctx.device('tv') }
-    },
-    exec
-  )
-  const capture = ndiCapture(
-    { command: settings.ndiCapture.command, out: ctx.artifact('tv-ndi.png') },
-    async (command, args) => await exec(command, args, {}),
-    path => readFileSync(path)
-  )
-  let liveDevice: Promise<MaestroDevice> | undefined
-  const watchLive =
-    settings.tvJoinSteps.length === 1 && settings.tvJoinSteps[0] === 'watchLive'
+  options: {
+    write?: (file: string, data: Uint8Array) => void
+    sleep?: (ms: number) => Promise<void>
+  } = {}
+): TvKit {
+  const write =
+    options.write ??
+    ((file: string, data: Uint8Array) => {
+      writeFileSync(file, data)
+    })
+  let attached: Promise<LeasedTv> | undefined
+  const device = async (): Promise<LeasedTv> => {
+    attached ??= ctx.attach('tv', {
+      platform: 'ios',
+      appId: TV_APP,
+      noAppInstall: true
+    }) as unknown as Promise<LeasedTv>
+    return await attached
+  }
+  const lazy: TvDevice = {
+    pressKey: async options => await (await device()).pressKey(options),
+    launchApp: async options => await (await device()).launchApp(options),
+    stopApp: async options => await (await device()).stopApp(options),
+    hierarchy: async () => await (await device()).hierarchy(),
+    screenshot: async () => await (await device()).screenshot()
+  }
+  const remote = masonTvRemote(lazy, options.sleep)
+  const capture = masonTvCapture(lazy, ctx.artifact('tv-picture.png'), write)
   const tv = new TvSurface({
     remote,
     capture,
     bundleId: TV_APP,
     appName: 'TeamStation',
-    joinSteps: settings.tvJoinSteps,
-    restartForLive: watchLive
-      ? async () => {
-          liveDevice ??= ctx.attach('tv', {
-            platform: 'ios',
-            appId: TV_APP,
-            noAppInstall: true
-          })
-          const device = await liveDevice
-          await device.stopApp({ appId: TV_APP })
-          await device.launchApp({ appId: TV_APP, stopApp: false })
-        }
-      : undefined
+    joinSteps: [...TV_JOIN_STEPS],
+    ...(options.sleep == null ? {} : { sleep: options.sleep }),
+    restartForLive: async () => {
+      const m = await device()
+      await m.stopApp({ appId: TV_APP })
+      await m.launchApp({ appId: TV_APP, stopApp: false })
+    }
   })
-  return { tv, remote, capture }
+  return { tv, remote, capture, device }
 }
 
 /** TeamStation TV past sign-in: its home (which offers Sign out) or its player. */

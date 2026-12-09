@@ -76,8 +76,7 @@ describe('the handed settings', function () {
           seatManifest: '/runs/manifest.json',
           judgeBudgetUsd: 1,
           gogEnvFile: '/runs/1/gog-keyring.env',
-          webcam: { url: 'rtsps://camera/x' },
-          soak: { tvJoinSteps: ['a'] }
+          webcam: { url: 'rtsps://camera/x' }
         },
         secrets: { anthropic: 'sk-test' }
       })
@@ -92,7 +91,6 @@ describe('the handed settings', function () {
       judgeBudgetUsd: 1,
       gogEnvFile: '/runs/1/gog-keyring.env',
       webcam: { url: 'rtsps://camera/x' },
-      soak: { tvJoinSteps: ['a'] },
       // The file's target and tools are not read: they come through the run's environment.
       secrets: { anthropic: 'sk-test' }
     })

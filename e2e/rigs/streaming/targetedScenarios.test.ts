@@ -7,7 +7,6 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { OwnerApi } from './ownerApi'
-import type { Shaper } from './shaper'
 import type { StreamingWorld } from './streamingSession'
 import {
   type Look,
@@ -30,7 +29,6 @@ import {
   ownerPanel,
   panelRowScript,
   publisherOutage,
-  receiverOutage,
   streamCuts,
   tvCameras
 } from './targetedScenarios'
@@ -42,9 +40,9 @@ import {
  * what a broken player would.
  */
 
-const T0 = Date.UTC(2026, 10, 14, 12, 0, 0)
+export const T0 = Date.UTC(2026, 10, 14, 12, 0, 0)
 
-type Bug =
+export type Bug =
   | 'silent'
   | 'catchingUp'
   | 'stalled'
@@ -65,7 +63,7 @@ interface FakeWatcher extends Watcher {
   calls: string[]
 }
 
-interface World {
+export interface World {
   clock: { t: number }
   labels: string[]
   holes: Map<string, Array<[number, number]>>
@@ -74,7 +72,7 @@ interface World {
   endCalls: string[]
 }
 
-function makeWorld(labels: string[]): World {
+export function makeWorld(labels: string[]): World {
   return {
     clock: { t: T0 },
     labels,
@@ -99,7 +97,7 @@ function shown(head: Playhead, now: number): number {
   return head.anchor + (now - head.anchorAt)
 }
 
-function watcher(
+export function watcher(
   world: World,
   role: WatcherRole,
   bugs: Bug[] = [],
@@ -209,18 +207,16 @@ function watcher(
   return { role, surface, calls, head, look, ...extra }
 }
 
-interface Fake {
+export interface Fake {
   session: TargetedSession
   world: World
   steps: StepRecord[]
 }
 
-function session(
+export function session(
   world: World,
   watchers: Array<ReturnType<typeof watcher>>,
   options: {
-    shaper?: string
-    shapedIps?: Record<string, string>
     noClocksOnSeek?: boolean
   } = {}
 ): Fake {
@@ -288,19 +284,18 @@ function session(
       return options.noClocksOnSeek === true ? null : landed
     },
     sleep,
-    now,
-    ...(options.shaper == null ? {} : { shaper: options.shaper }),
-    shapedIps: options.shapedIps ?? {}
+    now
   }
   return { session: fake, world, steps: record.steps }
 }
 
-function verdictsOf(steps: StepRecord[]): Array<[string, string, Verdict]> {
+export function verdictsOf(
+  steps: StepRecord[]
+): Array<[string, string, Verdict]> {
   return steps.map(step => [step.surface, step.step, step.verdict])
 }
 
-const THREE = ['SynthA', 'SynthB', 'SynthC']
-const SHAPER = '/Users/dev/.config/teamstation-e2e/shaper.mjs'
+export const THREE = ['SynthA', 'SynthB', 'SynthC']
 
 describe('the gap-seek scenario', function () {
   it('pauses into the hole, plays on, and finds nothing before the take', async function () {
@@ -480,134 +475,6 @@ describe('the publisher-outage scenario', function () {
       'failed',
       'failed',
       'failed'
-    ])
-  })
-})
-
-describe('the receiver-outage scenario', function () {
-  function conditioner(
-    world: World,
-    onNetwork: string[]
-  ): { shaper: Shaper; outages: string[] } {
-    const outages: string[] = []
-    return {
-      outages,
-      shaper: {
-        onTestNetwork: async ip =>
-          onNetwork.includes(ip)
-            ? { ip, hostname: null, ssid: 'test-net-1' }
-            : null,
-        outage: async (ip, ms) => {
-          outages.push(`${ip} ${ms}`)
-          world.clock.t += ms
-          return undefined
-        }
-      }
-    }
-  }
-
-  it('plays on after the outage, and holds a paused moment through another', async function () {
-    const world = makeWorld(THREE)
-    const { shaper, outages } = conditioner(world, ['192.0.2.1', '192.0.2.3'])
-    const fake = session(
-      world,
-      [
-        watcher(world, 'iphone'),
-        watcher(world, 'android'),
-        watcher(world, 'ipad'),
-        watcher(world, 'chrome')
-      ],
-      {
-        shaper: SHAPER,
-        shapedIps: {
-          iphone: '192.0.2.1',
-          android: '192.0.2.2',
-          ipad: '192.0.2.3'
-        }
-      }
-    )
-    const asked: string[] = []
-    await receiverOutage(base => {
-      asked.push(base)
-      return shaper
-    }).run(fake.session)
-    expect(asked).deep.equals([SHAPER])
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage-playing', 'passed'],
-      ['iphone', 'receiver-outage-paused', 'passed'],
-      ['iphone', 'receiver-outage-resumed', 'passed'],
-      ['android', 'receiver-outage', 'blocked'],
-      ['ipad', 'receiver-outage-playing', 'passed'],
-      ['chrome', 'receiver-outage', 'blocked']
-    ])
-    expect(fake.steps[3].observed).equals(
-      '192.0.2.2 is not on a test network the conditioner shapes'
-    )
-    expect(fake.steps[5].observed).equals(
-      'no address for chrome in soak.shapedIps'
-    )
-    expect(outages).deep.equals([
-      '192.0.2.1 180000',
-      '192.0.2.1 180000',
-      '192.0.2.3 180000'
-    ])
-  })
-
-  it('fails a watcher that plays on when it should stay paused', async function () {
-    const world = makeWorld(THREE)
-    const { shaper } = conditioner(world, ['192.0.2.1'])
-    const broken = watcher(world, 'iphone')
-    // Its pause toggles nothing: the picture keeps moving.
-    broken.surface.togglePause = async () => {}
-    const fake = session(world, [broken], {
-      shaper: SHAPER,
-      shapedIps: { iphone: '192.0.2.1' }
-    })
-    await receiverOutage(() => shaper).run(fake.session)
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage-playing', 'passed'],
-      ['iphone', 'receiver-outage-paused', 'failed'],
-      ['iphone', 'receiver-outage-resumed', 'passed']
-    ])
-    const unread = makeWorld(THREE)
-    const none = conditioner(unread, ['192.0.2.1'])
-    const noClocks = session(
-      unread,
-      [watcher(unread, 'iphone', ['noClocks'])],
-      {
-        shaper: SHAPER,
-        shapedIps: { iphone: '192.0.2.1' }
-      }
-    )
-    await receiverOutage(() => none.shaper).run(noClocks.session)
-    expect(noClocks.steps[1].observed).match(/^held unread; /)
-    expect(noClocks.steps[1].verdict).equals('failed')
-  })
-
-  it('blocks every watcher when the local settings name no conditioner', async function () {
-    const world = makeWorld(THREE)
-    const { shaper, outages } = conditioner(world, ['192.0.2.1'])
-    const fake = session(
-      world,
-      [watcher(world, 'iphone'), watcher(world, 'android')],
-      { shapedIps: { iphone: '192.0.2.1' } }
-    )
-    await receiverOutage(() => shaper).run(fake.session)
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage', 'blocked'],
-      ['android', 'receiver-outage', 'blocked']
-    ])
-    expect(fake.steps[0].observed).equals(
-      "the local settings' soak block names no shaper"
-    )
-    expect(outages).deep.equals([])
-  })
-
-  it('builds its own conditioner unless told otherwise', function () {
-    expect(receiverOutage().setup.watchers).deep.equals([
-      'iphone',
-      'android',
-      'ipad'
     ])
   })
 })

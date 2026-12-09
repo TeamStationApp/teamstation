@@ -164,7 +164,6 @@ function fakeSession(): {
       clock.t += ms
     },
     now,
-    shapedIps: {},
     memory: [sampler],
     writeArtifact: (name, text) => {
       written.set(name, text)
