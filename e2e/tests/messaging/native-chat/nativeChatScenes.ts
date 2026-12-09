@@ -212,6 +212,15 @@ export interface NativeScene {
   permissions?: PermissionScene
   /** The provider that approves the phone's link, when not the coach's first. */
   approver?: NativeProvider
+  /** `intact-record` and `intact-compare`: the retained history an upgrade must keep. */
+  intact?: IntactScene
+}
+
+/** The Members history an upgrade must keep: three posts and a peer's image. */
+export interface IntactScene {
+  conversationId: string
+  posts: Array<{ id: string; body: string }>
+  attachment: { messageId: string; fileName: string }
 }
 
 const SYNTHETIC = /@(?:[^@]+\.)?example\.(?:com|test)$/
@@ -1005,6 +1014,33 @@ export async function prepareNativeScene(
       // Short: Android clears each draft one key at a time inside the hold.
       submittedText: 'Pending send',
       newerText: 'Newer draft'
+    }
+  }
+  if (branch === 'intact-record' || branch === 'intact-compare') {
+    // The base fixture's original and reply, one more post, and a peer's
+    // image: what the phone shows before an upgrade and must show after it.
+    const hs = await world.provider('Hs')
+    const third = await send(
+      await world.provider('Hc'),
+      group,
+      'Kept across the upgrade for ' + branch
+    )
+    const fileName = 'intact-photo.png'
+    const picture = await attach(hs, group, {
+      bytes: readFileSync(testCardPng(join(out, fileName), 320, 240)),
+      contentType: 'image/png',
+      fileName,
+      width: 320,
+      height: 240
+    })
+    scene.intact = {
+      conversationId: group,
+      posts: [
+        { id: fixture.originalMessageIds[0], body: fixture.targetText },
+        { id: fixture.originalMessageIds[1], body: fixture.replyText },
+        { id: third.id, body: third.body }
+      ],
+      attachment: { messageId: picture.id, fileName }
     }
   }
   return { fixture, scene }
