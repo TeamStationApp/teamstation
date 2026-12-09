@@ -2,13 +2,14 @@ import { expect } from 'chai'
 
 import { ROOT } from '../../../core/manifest'
 import { BlockedError, HarnessError } from '../../../core/result'
-import { defineE2e } from '../../../core/spec'
+import { defineHarness } from '../../../core/spec'
 import { runSoak } from '../../../rigs/streaming/soakRun'
 import {
   minutesFromEnv,
   soakSchedule
 } from '../../../rigs/streaming/soakSchedule'
 import { soakParts } from '../../../rigs/streaming/soakWiring'
+import { STREAMING_BROWSER } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * Two hours of one game filmed by two phones and a synthetic camera, watched
@@ -18,10 +19,12 @@ import { soakParts } from '../../../rigs/streaming/soakWiring'
  * synthetic camera eight times. It passes when every gate held every time and
  * no device's memory grew. `SOAK_MINUTES=15` compresses it for a dry run.
  *
- * It runs against an attached stack (`e2e stack attach`), never this Mac's:
- * the stack has no fault proxy, so it proves no fault.
+ * It runs on the pool stack the devops runner hands over, with its publisher
+ * machine and its RTMP ingest open to the bench's address (`rtmp-bench`), so
+ * the two publishing phones reach it. The stack has no fault proxy, so it
+ * proves no fault.
  */
-export default defineE2e({
+export default defineHarness({
   id: 'streaming/soak/two-hour',
   title:
     'A two-hour game streams to six watching surfaces through scrubs, cuts, outages and relaunches without a stall or memory growth',
@@ -40,21 +43,44 @@ export default defineE2e({
   surfaces: {
     'web-chromium': {
       devices: [
-        { role: 'publisherA', needs: ['ios-phone'], hardware: 'required' },
-        { role: 'publisherB', needs: ['android-phone'], hardware: 'required' },
+        // The two publishers film the game; their memory is sampled too.
+        {
+          role: 'publisherA',
+          needs: ['ios-phone', 'camera', 'memory-profiling'],
+          simulator: 'never'
+        },
+        {
+          role: 'publisherB',
+          needs: ['android-phone', 'camera', 'memory-profiling'],
+          simulator: 'never'
+        },
+        // Safari, which every iPhone has, needs nothing more.
         {
           role: 'iphone',
-          needs: ['ios-phone', 'safari'],
-          hardware: 'required'
+          needs: ['ios-phone', 'memory-profiling'],
+          simulator: 'never'
         },
-        { role: 'android', needs: ['android-phone'], hardware: 'required' },
-        { role: 'ipad', needs: ['ipad'], hardware: 'required' },
-        { role: 'tv', needs: ['apple-tv', 'ndi-output'], hardware: 'required' }
-      ]
+        {
+          role: 'android',
+          needs: ['android-phone', 'memory-profiling'],
+          simulator: 'never'
+        },
+        {
+          role: 'ipad',
+          needs: ['ipad', 'memory-profiling'],
+          simulator: 'never'
+        },
+        {
+          role: 'tv',
+          needs: ['apple-tv', 'tv-picture', 'memory-profiling'],
+          simulator: 'never'
+        }
+      ],
+      browser: STREAMING_BROWSER
     }
   },
-  services: ['web', 'api'],
-  apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tv'],
+  services: ['stream-publisher', 'rtmp-bench'],
+  apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tvos'],
   secrets: [],
   costUsd: 0,
   minutes: 135,
@@ -63,7 +89,7 @@ export default defineE2e({
   manual: false,
   scenarios: {
     'six-surfaces': async ctx => {
-      const schedule = soakSchedule({ minutes: minutesFromEnv(process.env) })
+      const schedule = soakSchedule({ minutes: minutesFromEnv() })
       const { parts, cleanup } = await soakParts({ ctx, schedule, cwd: ROOT })
       try {
         const report = await runSoak(parts)
