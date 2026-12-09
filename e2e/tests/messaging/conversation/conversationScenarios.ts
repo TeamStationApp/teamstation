@@ -5462,8 +5462,9 @@ export class Scenarios {
       )
       return { ...target, top, bottom }
     }
-    // A wide browser's Info panel slides in from the side: its rows are read
-    // again until the panel has arrived within the viewport.
+    // A wide browser's Info panel slides in from the side, its header with
+    // it: its header and rows are read again until the panel has arrived
+    // within the viewport.
     const arrived = async (): Promise<Awaited<ReturnType<typeof read>>> => {
       const deadline = Date.now() + 10000
       for (;;)
@@ -5471,9 +5472,10 @@ export class Scenarios {
           return await read()
         } catch (error) {
           if (
-            !String(error).includes(
+            ![
+              'Observed public header required before safety tap',
               'Safety row must fit the actual Info reading band'
-            ) ||
+            ].some(arriving => String(error).includes(arriving)) ||
             Date.now() >= deadline
           )
             throw error
