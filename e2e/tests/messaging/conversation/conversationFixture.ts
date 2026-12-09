@@ -261,8 +261,9 @@ export async function conversationRun(
     const message = ({ view: _view, ...rest }: Message): Chat2Message => rest
     const group = ids.group
     const oldest = await post(sender, group, 'Season opener notes are posted.')
-    // Enough earlier posts that the oldest is pages back.
-    for (let index = 1; index <= 70; index++)
+    // Enough earlier posts that the oldest is pages back: more than the
+    // engine's first page of 100, so opening at the latest leaves it unloaded.
+    for (let index = 1; index <= 110; index++)
       await post(
         index % 3 === 0 ? viewer : sender,
         group,
