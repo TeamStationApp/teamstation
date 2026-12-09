@@ -4,7 +4,7 @@ import { tileRects } from '../../../../src/app/player/multiCam/layout'
 import { boardAt } from '../../../../src/app/player/scoreboardOverlay/boardAt'
 import type { BoardStep, GameDetail } from '../../../../src/common/api'
 import { wallAt } from '../../../../src/common/wallTimeline'
-import { BlockedError } from '../../../core/result'
+import { baseline } from '../../../core/baselines'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   angleTiles,
@@ -27,6 +27,7 @@ import {
   LONG_AWAY,
   nameTexts,
   overrides,
+  parkedBeforeUserIds,
   pause,
   picture,
   PICTURE_READY,
@@ -822,11 +823,44 @@ async function noScoring(ctx: HarnessContext): Promise<void> {
   done()
 }
 
-/** The before pictures were taken on the base build of the web app beside this one. */
-async function beforePictures(): Promise<void> {
-  throw new BlockedError(
-    'the before pictures need the base build of the web app served beside the stack’s own, and a stack serves one ref'
-  )
+/**
+ * The pictures 1, 2 and 3 take, `before` on the pinned build from just
+ * before the board overlay merged (`board-overlay-before`) and `after` on
+ * the branch's own build, both served at the stack's origin over the same
+ * recording: the single programme at 1280x720, and the grid upright and
+ * sideways, each at `t0 + SHOT_SEC`.
+ */
+async function beforePictures(ctx: HarnessContext): Promise<void> {
+  parkedBeforeUserIds()
+  const builds = ctx.stack.builds
+  await builds.build('before', { ref: baseline('board-overlay-before') })
+  const g = await recordG(ctx, [
+    { label: 'E8 angle', stamped: true },
+    { label: 'E8 unstamped', stamped: false },
+    { label: 'E8 stamped', stamped: true }
+  ])
+  const angles = [g.programme, ...g.angles].map(one => one.videoId)
+  const take = async (when: 'before' | 'after'): Promise<void> => {
+    const single = (await boardBrowser(ctx, g.stack, '1280x720')).m
+    await single.openLink({
+      link: gameUrl(g.stack, g.gameG, `video=${g.programme.videoId}`)
+    })
+    await until(single, PICTURE_READY, `the programme showed a picture ${when}`)
+    await seekReads(single, g.timeline, g.steps, [g.t0 + SHOT_SEC * 1000])
+    await picture(single, ctx.artifact(`web-programme-${when}.png`))
+    const upright = (await boardBrowser(ctx, g.stack, '402x874')).m
+    await openGrid(g, upright, SHOT_SEC, angles)
+    await layoutSettles()
+    await picture(upright, ctx.artifact(`web-grid-portrait-${when}.png`))
+    const sideways = (await boardBrowser(ctx, g.stack, '1280x720')).m
+    await openGrid(g, sideways, SHOT_SEC, angles)
+    await layoutSettles()
+    await picture(sideways, ctx.artifact(`web-grid-landscape-${when}.png`))
+  }
+  await builds.serve({ web: 'before' })
+  await take('before')
+  await builds.serve({ web: 'current' })
+  await take('after')
 }
 
 export default defineHarness({
@@ -844,7 +878,8 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['scoring-game'],
-  exclusive: false,
+  // The before pictures serve another web build on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': {
       devices: [],
@@ -852,7 +887,7 @@ export default defineHarness({
       browser: { role: 'browser', needs: ['video'], codecs: ['hevc'] }
     }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: [],
   secrets: [],
   costUsd: 0,

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { baseline } from '../../../core/baselines'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -13,6 +14,7 @@ import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   approve,
   firstSegment,
+  parkedBeforeChatAge,
   posts,
   type Profile,
   type Recovery,
@@ -21,11 +23,11 @@ import {
   SEGMENT
 } from './recoveryBrowsers'
 
-const { first, second, third, during } = SEGMENT
+/** The send banner a server without history recovery shows, once. */
+const BASELINE_LIMIT =
+  'This server requires the current chat key before you can send.'
 
-/** A different API: a baseline server without history recovery, then one with fresh epochs disabled. */
-const SERVER_MODES =
-  'needs the stack’s API restarted as a pinned baseline server (no history recovery) and again with chatHistoryRecoveryEnabled off, under a different server configuration'
+const { first, second, third, during } = SEGMENT
 
 /** First enrollment sends fresh; the returning holder restores history with no manual approval. */
 async function automaticRecovery(ctx: HarnessContext): Promise<void> {
@@ -587,6 +589,128 @@ async function concurrentFreshPublications(ctx: HarnessContext): Promise<void> {
   await faults.control(['clear'])
 }
 
+/**
+ * Legacy E9 on the stack's builds. On the pinned baseline API (no history
+ * recovery) the history is written; a member without its key sees the
+ * server's limit once, cannot send, and the API gets no recovery-only
+ * request. On the stack's own API (recovery on) a fresh start makes the
+ * second segment; with `chatHistoryRecoveryEnabled` off, recovery and
+ * sending with a held key still work, and another fresh start is refused,
+ * in the composer and at the API.
+ */
+async function legacyServerLimits(ctx: HarnessContext): Promise<void> {
+  parkedBeforeChatAge()
+  const builds = ctx.stack.builds
+  await builds.build('baseline', {
+    ref: baseline('chat-history-before-recovery'),
+    api: true
+  })
+  await builds.serve({ api: 'baseline' })
+  const r = await recoveryWorld(ctx)
+  const { client, dm, old, holderOne } = await firstSegment(r, ['Hc'])
+  await r.close(old)
+  await r.close(holderOne)
+  const before = await client.chatEpochs(dm.id, 0)
+  assert.equal(before.historyRecoveryVersion, undefined)
+  const recipient = await r.attach('Hk', 'legacy-server-recipient')
+  await r.open(recipient, dm.id)
+  await recipient.m.assertVisible({ text: BASELINE_LIMIT, timeout: 30000 })
+  await recipient.m.assertVisible({
+    text: 'History is locked — it unlocks when another member opens TeamStation',
+    timeout: 10000
+  })
+  assert.equal(
+    (await r.body(recipient)).split(BASELINE_LIMIT).length - 1,
+    1,
+    'the server’s limit is shown once'
+  )
+  assert.equal(await r.writable(recipient), false)
+  const paths = JSON.parse(
+    await r.read(
+      recipient,
+      'return JSON.stringify(performance.getEntriesByType("resource").map(row => row.name))'
+    )
+  ) as string[]
+  assert(paths.some(path => path.includes('/epochs')))
+  assert(
+    !paths.some(
+      path => path.includes('scope=history') || path.includes('boxesAfter=')
+    ),
+    'a server without recovery never gets a recovery-only request'
+  )
+  assert.deepEqual((await client.chatEpochs(dm.id, 0)).epochs, before.epochs)
+  await r.shot(recipient, 'baseline-server-limitation.png')
+  await r.close(recipient)
+
+  // The stack's own API, with recovery on: a fresh start.
+  await builds.serve({ api: 'current' })
+  const enabled = await r.attach('Hk', 'legacy-server-recipient')
+  await r.open(enabled, dm.id)
+  await r.send(enabled, second)
+  assert(!(await r.body(enabled)).includes(first))
+  const boundary = await client.chatEpochs(dm.id, 0)
+  assert.equal(boundary.historyRecoveryVersion, 1)
+  assert.equal(boundary.freshEpochsEnabled, true)
+  assert.deepEqual(
+    boundary.epochs.map(epoch => epoch.chainBreak),
+    [false, true]
+  )
+  await r.close(enabled)
+
+  // The same API with fresh starts off.
+  await builds.serve({
+    api: 'current',
+    config: { chatHistoryRecoveryEnabled: false }
+  })
+  const disabled = await client.chatEpochs(dm.id, 0)
+  assert.equal(disabled.historyRecoveryVersion, 1)
+  assert.equal(disabled.freshEpochsEnabled, false)
+  const recovering = await r.attach('Hk', 'legacy-server-recipient')
+  await r.open(recovering, dm.id)
+  await r.message(recovering, second)
+  await r.send(recovering, during)
+  const holder = await r.attach('Hs', 'first-holder')
+  await r.open(holder, dm.id)
+  for (const text of [first, second, during]) await r.message(holder, text)
+  await r.message(recovering, first)
+  const heldReply = 'Reply with a retained key while fresh starts are disabled'
+  await r.send(holder, heldReply)
+  await r.message(recovering, heldReply)
+  await r.shot(recovering, 'disabled-fresh-recovered-history.png')
+  await r.close(holder)
+  await r.close(recovering)
+  const missing = await r.attach('Hc', 'disabled-fresh-recipient')
+  await r.open(missing, dm.id)
+  await missing.m.assertVisible({
+    text: 'New messages need the current chat key while fresh messaging is unavailable.',
+    timeout: 30000
+  })
+  assert.equal(await r.writable(missing), false)
+  assert(!(await r.body(missing)).includes(first))
+  // A caller going round the disabled composer still meets the server's gate.
+  const refused = JSON.parse(
+    await r.read(
+      missing,
+      `return (async () => { const response = await fetch(${JSON.stringify(`${r.api}/chat/conversations/${dm.id}/epochs`)}, { method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'fresh', epoch: 3, previousKeyBox: null, signature: ${JSON.stringify(Buffer.alloc(64).toString('base64url'))}, boxes: [] }) }); return JSON.stringify({ status: response.status, body: await response.json() }) })()`
+    )
+  ) as { status: number; body: { details?: { reason?: string } } }
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.details?.reason, 'freshDisabled')
+  assert.deepEqual((await client.chatEpochs(dm.id, 0)).epochs, boundary.epochs)
+  assert.equal(await posts(client, dm.id), 4)
+  await r.shot(missing, 'disabled-fresh-blocked.png')
+  r.record('server-compatibility-results.json', {
+    baseline: baseline('chat-history-before-recovery'),
+    unsupportedRecoveryRequests: 0,
+    recoverySurvivesDisable: true,
+    heldKeySends: true,
+    missingKeySendBlocked: true,
+    freshPublicationRejected: true,
+    epochs: boundary.epochs.length,
+    posts: 4
+  })
+}
+
 export default defineHarness({
   id: 'messaging/history-recovery/segments',
   title:
@@ -605,15 +729,17 @@ export default defineHarness({
   ],
   stack: 'isolated',
   fixtures: ['chat-recovery'],
-  exclusive: false,
+  // A scenario serves another API on the stack (`stack-builds`).
+  exclusive: true,
   surfaces: {
     'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
   },
-  services: [],
+  services: ['stack-builds'],
   apps: [],
   secrets: [],
   costUsd: 0,
-  minutes: 10,
+  // A cold stack build may take BUILD_TIMEOUT_MS (25 min); the sweep's ceiling, 3 × minutes, covers it and the scenario.
+  minutes: 12,
   guards: [],
   faults: [],
   manual: false,
@@ -628,8 +754,6 @@ export default defineHarness({
     // A baseline server's limit is explicit and gets no recovery-only
     // request; disabling fresh starts keeps recovery and held-key sending
     // and refuses another fresh start (legacy E9).
-    'legacy-server-limits': async () => {
-      throw new BlockedError(SERVER_MODES)
-    }
+    'legacy-server-limits': legacyServerLimits
   }
 })
