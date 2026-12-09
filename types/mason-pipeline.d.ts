@@ -167,9 +167,13 @@ declare module '@mason/types' {
     pattern?: string
     default?: string
   }
+  export interface BooleanParam {
+    type: 'boolean'
+    default?: boolean
+  }
   export interface WorkflowOptions {
     triggers?: Array<{ request: true }>
-    params?: Record<string, ChoiceParam | StringParam>
+    params?: Record<string, ChoiceParam | StringParam | BooleanParam>
     timeout?: string
   }
   export interface Setup {
