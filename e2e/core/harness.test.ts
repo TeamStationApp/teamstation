@@ -1631,6 +1631,27 @@ describe('the harness entry', function () {
     expect(passed.status).equals('passed')
   })
 
+  it('keeps Blocked a scenario blocked after its forward dropped and restarted', async function () {
+    const why = 'the relay closed the channel'
+    const failing = machines(undefined, () => why)
+    const result = await runScenario(
+      streamingSpec(async () => {
+        throw new BlockedError(
+          'mason-gap:memory-profiling: no device samples memory'
+        )
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'mason-gap:memory-profiling: no device samples memory'
+    )
+    expect(failing.calls).contains('close')
+  })
+
   it('opens nothing for a spec that needs no stream-publisher or rtmp-bench, though a handle is handed', async function () {
     const { remoteFor, calls } = machines()
     let attached: unknown = 'unread'
