@@ -59,7 +59,11 @@ import type {
   HarnessSpec,
   HarnessStackHandle,
   HarnessStackKind,
+  StackBuild,
+  StackBuildRequest,
+  StackBuilds,
   StackControl,
+  StackServe,
   Surface,
   WatchedDevice,
   WebSession
@@ -170,7 +174,9 @@ export const POOL_SERVICES = [
   'real-dictation',
   'google-maps',
   'reverse-proxy',
-  'log-collector'
+  'log-collector',
+  'stack-builds',
+  'real-push'
 ]
 
 /** The old service names, read through the mapping table until M4 converts them. */
@@ -349,6 +355,90 @@ export function exclusiveFaults(
   }
 }
 
+/** How often `ctx.stack.builds.build` asks after a build, and how long it waits for one. */
+export const BUILD_POLL_MS = 10_000
+export const BUILD_TIMEOUT_MS = 25 * 60_000
+
+/** What `stackBuilds` waits with and reads the time from, for a test to replace. */
+export interface BuildTiming {
+  pollMs?: number
+  timeoutMs?: number
+  sleep?: (ms: number) => Promise<void>
+  clock?: () => number
+}
+
+/**
+ * `ctx.stack.builds` over the stack's control (the builder's `builds` and
+ * `serve` routes, `stack-builds`). `build` asks for a build and polls it
+ * until it is ready, failing with its log when it failed or took longer than
+ * `BUILD_TIMEOUT_MS`. `serve` refuses, before any call, unless the spec is
+ * `exclusive`: what the stack serves, every page on it gets, and the sweep
+ * runs other scenarios on the stack of a spec that is not exclusive. Once a
+ * serve was asked for, `restore` serves the stack's own web build and API
+ * again, each only when a serve named it (a web-only serve leaves the API
+ * running, never restarted); `served` says whether one was.
+ */
+export function stackBuilds(
+  control: StackControl,
+  spec: { id: string; exclusive: boolean },
+  timing: BuildTiming = {}
+): StackBuilds & { served: () => boolean } {
+  const pollMs = timing.pollMs ?? BUILD_POLL_MS
+  const timeoutMs = timing.timeoutMs ?? BUILD_TIMEOUT_MS
+  const wait = timing.sleep ?? sleep
+  const clock = timing.clock ?? Date.now
+  let servedWeb = false
+  let servedApi = false
+  return {
+    build: async (name: string, request: StackBuildRequest = {}) => {
+      await control.call('POST', 'builds', { name, ...request })
+      const until = clock() + timeoutMs
+      for (;;) {
+        const build = (await control.call(
+          'GET',
+          `builds/${encodeURIComponent(name)}`
+        )) as StackBuild
+        if (build.state === 'ready') return build
+        if (build.state === 'failed') {
+          throw new HarnessError(
+            `the stack's build ${name} failed:\n${build.log.join('\n')}`
+          )
+        }
+        if (clock() >= until) {
+          throw new HarnessError(
+            `the stack's build ${name} was not ready in ${Math.round(timeoutMs / 60_000)} minutes:\n${build.log.join('\n')}`
+          )
+        }
+        await wait(pollMs)
+      }
+    },
+    serve: async (serve: StackServe) => {
+      if (!spec.exclusive) {
+        throw new HarnessError(
+          `${spec.id}: serving another build needs \`exclusive: true\`: every page on the stack gets what it serves, and the sweep runs other scenarios beside a spec that is not exclusive`
+        )
+      }
+      // Marked before the call: a serve that failed part way may have moved it.
+      if (serve.web != null) servedWeb = true
+      if (serve.api != null) servedApi = true
+      return await control.call('POST', 'serve', serve)
+    },
+    restore: async () => {
+      const back: StackServe = {}
+      if (servedWeb) back.web = 'current'
+      if (servedApi) back.api = 'current'
+      if (back.web == null && back.api == null) return
+      await control.call('POST', 'serve', back)
+      servedWeb = false
+      servedApi = false
+    },
+    served: () => servedWeb || servedApi
+  }
+}
+
+/** `ctx.stack.builds` on a stack without `stack-builds`: every use blocks. */
+export const NO_STACK_BUILDS = 'the stack does not supply stack-builds'
+
 /** The connection errors behind a 502 the fault proxy answered with no API to reach. */
 const API_DOWN = new Set(['ECONNREFUSED', 'ECONNRESET'])
 /** How far a restart's window reaches either side: the stack's clock stamps its errors. */
@@ -402,7 +492,9 @@ export const SCENARIO_RATE_LIMIT_SCALE = 1000
 export const CONTROL_TIMEOUTS_MS: { default: number } & Record<string, number> =
   {
     default: 120_000,
-    remux: 21 * 60_000
+    remux: 21 * 60_000,
+    // A serve that moves the API waits, on the stack, up to 90 s for its health.
+    serve: 3 * 60_000
   }
 
 /**
@@ -700,6 +792,7 @@ async function runScenarioInRun(
   const sessions: WebSession[] = []
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
+  let builds: ReturnType<typeof stackBuilds> | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -807,7 +900,16 @@ async function runScenarioInRun(
     // alone may set one; the runner's own `--fault` uses `control` directly.
     const scenarioControl =
       control == null ? undefined : exclusiveFaults(control, spec)
+    builds =
+      control != null && handoff.stack.services.includes('stack-builds')
+        ? stackBuilds(control, spec)
+        : undefined
+    const offered = builds
     const stack: HarnessStackHandle = {
+      get builds(): StackBuilds {
+        if (offered == null) throw new BlockedError(NO_STACK_BUILDS)
+        return offered
+      },
       kind: handoff.stack.kind,
       origin: handoff.stack.origin,
       webDir: undefined,
@@ -1129,5 +1231,11 @@ async function runScenarioInRun(
     await faultSet?.setFault(null).catch((error: unknown) => {
       console.error(`could not clear the stack's fault: ${String(error)}`)
     })
+    // Whatever the scenario served, the stack's next run finds its own.
+    if (builds?.served() === true) {
+      await builds.restore().catch((error: unknown) => {
+        console.error(`could not restore the stack's builds: ${String(error)}`)
+      })
+    }
   }
 }

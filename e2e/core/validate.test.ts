@@ -5,8 +5,9 @@ import { dirname, join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { loadSpec } from './manifest'
 import { filesReaching } from './modules'
-import { PHONE_NETWORK, shapingProblems } from './validate'
+import { needProblems, PHONE_NETWORK, shapingProblems } from './validate'
 
 /** A temporary root holding `files` (path to text). */
 function rootWith(files: Record<string, string>): string {
@@ -128,5 +129,50 @@ describe('shapingProblems', function () {
     expect([
       ...filesReaching('e2e/rigs/none.ts', [SPEC, second], root)
     ]).deep.equals([])
+  })
+})
+
+describe('needProblems and stack-builds', function () {
+  const surfaces = {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  }
+  const rule =
+    'service "stack-builds" needs `exclusive: true`: a build served on the stack serves every page on it'
+
+  it('refuses stack-builds on a spec that is not exclusive', function () {
+    expect(
+      needProblems({ surfaces, services: ['stack-builds'], exclusive: false })
+    ).deep.equals([rule])
+    expect(needProblems({ surfaces, services: ['stack-builds'] })).deep.equals([
+      rule
+    ])
+  })
+
+  it('takes it on an exclusive spec, and any spec without it', function () {
+    expect(
+      needProblems({ surfaces, services: ['stack-builds'], exclusive: true })
+    ).deep.equals([])
+    expect(
+      needProblems({ surfaces, services: ['real-push'], exclusive: false })
+    ).deep.equals([])
+  })
+
+  it('passes the seven specs that declare it', function () {
+    this.timeout(60_000)
+    const files = [
+      'e2e/tests/messaging/history-recovery/segments.e2e.ts',
+      'e2e/tests/messaging/history-recovery/retained-holder.e2e.ts',
+      'e2e/tests/playback/board-overlay/web-players.e2e.ts',
+      'e2e/tests/playback/board-overlay/phone-size.e2e.ts',
+      'e2e/tests/messaging/chat-history/history-reads-the-same.e2e.ts',
+      'e2e/tests/messaging/age-gate/web-modal.e2e.ts',
+      'e2e/tests/messaging/conversation/device-identity.e2e.ts'
+    ]
+    for (const file of files) {
+      const spec = loadSpec(file)
+      expect(spec.services, file).includes('stack-builds')
+      expect(spec.exclusive, file).equals(true)
+      expect(needProblems(spec), file).deep.equals([])
+    }
   })
 })
