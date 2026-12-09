@@ -41,6 +41,7 @@ import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runRefreshNotices } from './refreshNotices'
+import { runScoringField } from './scoringField'
 import {
   hasGroupCoordinates,
   runSearch,
@@ -1161,6 +1162,147 @@ describe('fixture worlds', function () {
     expect(await members(world.ids.dippers)).deep.equals(
       roles('holder', 'former')
     )
+  })
+
+  it('conversation gives the avatar viewer a DM with a pictured, a broken and an unpictured teammate', async function () {
+    const kept: string[] = []
+    const keepPicture = async (key: string): Promise<void> => {
+      kept.push(key)
+    }
+    const world = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture }
+    )
+    expect(world.ids.pictures).equals('stored')
+    const { avatarViewer, avatarPhoto, avatarBroken, avatarNone } =
+      world.accounts
+    const paths = new Map(
+      (
+        await the()
+          .selectFrom('users')
+          .select(['id', 'avatar_path'])
+          .where(
+            'id',
+            'in',
+            [avatarPhoto, avatarBroken, avatarNone].map(
+              account => account.userId
+            ) as never
+          )
+          .execute()
+      ).map(row => [row.id, row.avatar_path])
+    )
+    const photo = paths.get(avatarPhoto.userId)!
+    const broken = paths.get(avatarBroken.userId)!
+    expect(photo).match(/^images\/user\/[0-9a-f]{32}$/)
+    expect(broken).match(/^images\/user\/[0-9a-f]{32}$/)
+    expect(paths.get(avatarNone.userId)).equals(null)
+    // The photo is in the Space at both sizes; the broken picture is not.
+    expect(kept).deep.equals([`${photo}-96.png`, `${photo}-192.png`])
+    for (const account of [avatarPhoto, avatarBroken, avatarNone]) {
+      const role = account.role
+      const members = await the()
+        .selectFrom('chat_members')
+        .select('user_id')
+        .where('conversation_id', '=', world.ids[role])
+        .orderBy('user_id')
+        .execute()
+      expect(members.map(row => row.user_id).sort(), role).deep.equals(
+        [avatarViewer.userId, account.userId].sort()
+      )
+    }
+    // The main viewer's list is not the probe's.
+    const viewerChats = await the()
+      .selectFrom('chat_members')
+      .select('conversation_id')
+      .where('user_id', '=', world.accounts.viewer.userId as never)
+      .execute()
+    expect(
+      viewerChats.some(row =>
+        [world.ids.avatarPhoto, world.ids.jays].includes(row.conversation_id)
+      )
+    ).equals(false)
+
+    const bare = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture: null }
+    )
+    expect(bare.ids.pictures).equals('none')
+    const none = await the()
+      .selectFrom('users')
+      .select('avatar_path')
+      .where('id', '=', bare.accounts.avatarPhoto.userId as never)
+      .executeTakeFirstOrThrow()
+    expect(none.avatar_path).equals(null)
+    expect('picturesFailure' in bare.ids).equals(false)
+
+    // A Space that refuses the put: no pictures, and the manifest says why.
+    const refused = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async () => {
+          throw new Error('the Space answered 403 AccessDenied')
+        }
+      }
+    )
+    expect(refused.ids.pictures).equals('none')
+    expect(refused.ids.picturesFailure).equals(
+      'the Space answered 403 AccessDenied'
+    )
+  })
+
+  it('scoring-field keeps a valid and a broken pair of logos, and gives the teams neither', async function () {
+    const kept: string[] = []
+    const world = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async key => {
+          kept.push(key)
+        }
+      }
+    )
+    const { ids } = world
+    expect(ids.pictures).equals('stored')
+    const names = [
+      'logoValidAway',
+      'logoValidHome',
+      'logoBrokenAway',
+      'logoBrokenHome'
+    ]
+    for (const name of names)
+      expect(ids[name], name).match(/^images\/team\/[0-9a-f]{32}$/)
+    expect(new Set(names.map(name => ids[name])).size).equals(4)
+    expect(kept).deep.equals([
+      `${ids.logoValidAway}-96.png`,
+      `${ids.logoValidAway}-192.png`,
+      `${ids.logoValidHome}-96.png`,
+      `${ids.logoValidHome}-192.png`
+    ])
+    const teams = await the()
+      .selectFrom('teams')
+      .select('logo_path')
+      .where('id', 'in', [ids.awayTeam, ids.homeTeam] as never)
+      .execute()
+    expect(teams.map(team => team.logo_path)).deep.equals([null, null])
+
+    const bare = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture: null }
+    )
+    expect(bare.ids.pictures).equals('none')
+    expect(names.filter(name => name in bare.ids)).deep.equals([])
+    expect('picturesFailure' in bare.ids).equals(false)
+
+    // A Space that refuses the put: no logos, and the manifest says why.
+    const refused = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async () => {
+          throw new Error('the Space answered 507 full')
+        }
+      }
+    )
+    expect(refused.ids.pictures).equals('none')
+    expect(refused.ids.picturesFailure).equals('the Space answered 507 full')
   })
 
   it('creates accounts with no role by default and distinct passwords', async function () {
