@@ -27,8 +27,10 @@ import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
 // scripts/e2e/holdRelease/install.mjs draws every touch into a strip on
 // screen before the native build, so a recording shows each finger down and
 // up. Only a develop build takes it; a stable one refuses it, so it never
-// reaches TestFlight or Google Play. The end-to-end runner installs such a
-// build as `teamstation-hold-ios` / `teamstation-hold-android`.
+// reaches TestFlight or Google Play. The slow-motion spec names such a build
+// by the app kinds `teamstation-hold-ios` / `teamstation-hold-android`; until
+// teamstation-devops's runner can ask Mason for a build made with a parameter,
+// it Blocks those kinds `mason-gap:test-build-variant`.
 //
 // `master` publishes `app.teamstation.app`. Any other branch, and any build
 // aimed at a development seat, publishes `app.teamstation.develop` under the

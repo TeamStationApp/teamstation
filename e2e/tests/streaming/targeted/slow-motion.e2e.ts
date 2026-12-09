@@ -48,10 +48,12 @@ const LIVE_SECONDS = 900
  * the stack's own ingest), the app is a hold build
  * (`teamstation-hold-ios` / `teamstation-hold-android`: the develop app made
  * with Mason's `holdInputStrip` parameter, which draws every touch into a
- * strip the recording reads). The clock and colored controls are read from
- * recorded pixels: Mason streams the screen at 60 fps (`streamScreen`). iOS
- * holds and taps through Mason's atomic hold-and-tap; Android uses a
- * stationary swipe for each hold.
+ * strip the recording reads); until teamstation-devops's runner can ask
+ * Mason for a build made with a parameter, it Blocks this spec
+ * `mason-gap:test-build-variant` before anything else. The clock and colored
+ * controls are read from recorded pixels: Mason streams the screen at 60 fps
+ * (`streamScreen`). iOS holds and taps through Mason's atomic hold-and-tap;
+ * Android uses a stationary swipe for each hold.
  *
  * npm run e2e -- run <ts>/e2e/tests/streaming/targeted/slow-motion.e2e.ts
  *   --scenario release --surface ios-app|android-app
