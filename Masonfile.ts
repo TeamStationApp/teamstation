@@ -594,30 +594,18 @@ function appVersion(ctx: Stage): string {
 }
 
 /**
- * The Socket CLI a build installs through. Pinned: 1.17.0 (2026-11-26) turned
- * away the public credential a worker with no token uses ("The retired public
- * Socket API credential cannot be used for authentication"), and every build
- * failed at `socket npm ci`. Move it only to a release a build has passed on.
+ * Aikido Safe Chain, which a build installs dependencies through. It checks
+ * every package npm downloads against Aikido's malware list and stops the
+ * install on a hit. It needs no account or token. Pinned, and installed per
+ * checkout rather than onto the worker, so a build never changes the worker's
+ * own npm.
  */
-const SOCKET_CLI = '@socketsecurity/cli@1.16.1'
+const SAFE_CHAIN = '@aikidosec/safe-chain@1.5.31'
 
-/**
- * Installs dependencies through Socket. A quota refusal or a worker with no
- * Socket token installs with npm; any other Socket failure stops the build.
- */
+/** Installs dependencies through Aikido Safe Chain. */
 async function install(ctx: Stage, cwd?: string): Promise<void> {
-  await ctx.sh(`npm install --prefix .mason-tools ${SOCKET_CLI}`, { cwd })
-  const scanned = await ctx.sh('.mason-tools/node_modules/.bin/socket npm ci', {
-    cwd,
-    env: { SOCKET_CLI_ACCEPT_RISKS: '1' },
-    allowFailure: true
-  })
-  if (scanned.code === 0) return
-  const detail = `${scanned.stdout}\n${scanned.stderr}`
-  if (!/429|Insufficient quota|requires an API token/.test(detail)) {
-    throw new Error(`socket npm ci failed with exit code ${scanned.code}`)
-  }
-  await ctx.sh('npm ci', { cwd })
+  await ctx.sh(`npm install --prefix .mason-tools ${SAFE_CHAIN}`, { cwd })
+  await ctx.sh('.mason-tools/node_modules/.bin/aikido-npm ci', { cwd })
 }
 
 /**

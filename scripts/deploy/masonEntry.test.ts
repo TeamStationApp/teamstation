@@ -578,7 +578,7 @@ describe('TeamStation pipeline Masonfile', () => {
     await compileAndroid(ctx)
     await signAndroid(ctx)
     const log = commands.join('\n')
-    assert.match(log, /\.mason-tools\/node_modules\/\.bin\/socket npm ci/)
+    assert.match(log, /\.mason-tools\/node_modules\/\.bin\/aikido-npm ci/)
     assert.match(log, /node scripts\/deploy\/patchExpoModulesJsi\.mjs/)
     assert.match(log, /pod install/)
     const version = JSON.parse(readFileSync('package.json', 'utf8')).version
@@ -1379,18 +1379,11 @@ describe('TeamStation pipeline Masonfile', () => {
     }
   })
 
-  it('installs with npm when Socket has no quota or no token', async () => {
+  it('installs dependencies through a pinned Aikido Safe Chain, never plain npm', async () => {
     const commands: string[] = []
     const ctx = {
       async sh(command: string) {
         commands.push(command)
-        if (command.includes('socket npm ci')) {
-          return {
-            code: 1,
-            stdout: '',
-            stderr: 'Socket API Request failed (429): Insufficient quota'
-          }
-        }
         return { code: 0, stdout: '', stderr: '' }
       },
       run: {
@@ -1418,16 +1411,26 @@ describe('TeamStation pipeline Masonfile', () => {
       async publish() {}
     }
     await buildIos(ctx)
-    assert.ok(commands.includes('npm ci'))
+    const tools = commands.indexOf(
+      'npm install --prefix .mason-tools @aikidosec/safe-chain@1.5.31'
+    )
+    const install = commands.indexOf(
+      '.mason-tools/node_modules/.bin/aikido-npm ci'
+    )
+    assert.ok(tools >= 0, commands.join('\n'))
+    assert.ok(install > tools, commands.join('\n'))
+    assert.equal(commands.includes('npm ci'), false)
   })
 
-  it('stops when Socket reports a failure other than quota or a missing token', async () => {
+  it('stops the build when Safe Chain refuses the install', async () => {
     const commands: string[] = []
     const ctx = {
       async sh(command: string) {
         commands.push(command)
-        if (command.includes('socket npm ci')) {
-          return { code: 1, stdout: '', stderr: 'found 2 alerts' }
+        if (command.includes('aikido-npm ci')) {
+          throw new Error(
+            'Command failed with exit code 1: .mason-tools/node_modules/.bin/aikido-npm ci'
+          )
         }
         return { code: 0, stdout: '', stderr: '' }
       },
@@ -1440,7 +1443,7 @@ describe('TeamStation pipeline Masonfile', () => {
     }
     await assert.rejects(async () => {
       await buildIos(ctx)
-    }, /socket npm ci failed/)
+    }, /aikido-npm ci/)
     assert.equal(commands.includes('npm ci'), false)
   })
 
@@ -1774,10 +1777,10 @@ describe('request-only Apple TV workflow', () => {
         }
       })
       assert.deepEqual(
-        commands.filter(([cmd]) => cmd.includes('socket npm ci')),
+        commands.filter(([cmd]) => cmd.includes('aikido-npm ci')),
         [
-          ['.mason-tools/node_modules/.bin/socket npm ci', undefined],
-          ['.mason-tools/node_modules/.bin/socket npm ci', 'appletv']
+          ['.mason-tools/node_modules/.bin/aikido-npm ci', undefined],
+          ['.mason-tools/node_modules/.bin/aikido-npm ci', 'appletv']
         ]
       )
       assert.deepEqual(commands.at(-1), ['pod install', 'appletv/ios'])
