@@ -107,28 +107,18 @@ describe('moduleOf', function () {
     // check: `validate()` lists files with git (core.integration.test.ts).
   })
 
-  it('a category list is the unfiltered ids for that module, then its legacy paths', async function () {
+  it('a category list is the unfiltered ids for that module, and no legacy path', async function () {
     const all = await capture(async () => await main(['list']))
-    const streaming = await capture(
-      async () => await main(['list', '--category', 'streaming'])
-    )
-    const ids = all.filter(line => !line.startsWith('legacy '))
-    const streamingIds = streaming.filter(line => !line.startsWith('legacy '))
-    expect(streamingIds.length).is.greaterThan(0)
-    for (const id of streamingIds) {
-      expect(ids).includes(id)
-      expect(id.startsWith('streaming/')).equals(true)
-    }
-    const legacy = streaming.filter(line => line.startsWith('legacy '))
-    expect(legacy.length).is.greaterThan(0)
-    // A converted category lists its specs and no legacy paths (streaming,
-    // above, still lists its legacy paths after its specs).
-    for (const converted of ['messaging', 'playback', 'scoring']) {
+    expect(all.some(line => line.startsWith('legacy '))).equals(false)
+    for (const category of ['streaming', 'messaging', 'playback', 'scoring']) {
       const listed = await capture(
-        async () => await main(['list', '--category', converted])
+        async () => await main(['list', '--category', category])
       )
-      expect(listed.length).is.greaterThan(0)
-      expect(listed.some(line => line.startsWith('legacy '))).equals(false)
+      expect(listed.length, category).is.greaterThan(0)
+      for (const line of listed) {
+        expect(all).includes(line)
+        expect(line.startsWith(`${category}/`), line).equals(true)
+      }
     }
     const json = await capture(async () => await main(['list', '--json']))
     expect(json.some(line => line.includes('legacy '))).equals(false)

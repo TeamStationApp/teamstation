@@ -1,27 +1,7 @@
 {
-  "tests": [
-    "src/app/cameraName.e2e.ts",
-    "src/app/quietStreamNative.e2e.ts",
-    "src/app/stream/anglesEdgeStates.e2e.ts",
-    "src/app/stream/bridgeSmoke.e2e.ts",
-    "src/app/stream/gameRecording.e2e.ts",
-    "src/app/stream/phoneStreaming2.e2e.ts",
-    "src/app/stream/radarPairing.e2e.ts",
-    "src/app/stream/streamSettings.e2e.ts",
-    "src/app/stream/streamingScreen.e2e.ts",
-    "src/app/stream/twoDevices.e2e.ts",
-    "src/app/stream/uploadRecording.e2e.ts",
-    "src/app/stream/uploadReminder.e2e.ts",
-    "src/server/ingest/survive.e2e.ts",
-    "tsconfig.e2e.json",
-    "src/app/stream/streamManagement.e2e.ts",
-    "src/server/director/cancelInterrupted.e2e.ts",
-    "src/server/media/secretPaths.e2e.ts",
-    "src/app/stream/focus.e2e.ts"
-  ],
+  "tests": ["tsconfig.e2e.json"],
   "helpers": [
     "src/app/oauth/oauthWeb.e2e.ts",
-    "src/app/stream/webCameraLimit.e2e.ts",
     "src/test/navigationFixture.e2e.ts"
   ],
   "parked": [
@@ -68,23 +48,5 @@
     "streaming",
     "umpires"
   ],
-  "modules": {
-    "src/app/cameraName.e2e.ts": "streaming",
-    "src/app/quietStreamNative.e2e.ts": "streaming",
-    "src/app/stream/anglesEdgeStates.e2e.ts": "streaming",
-    "src/app/stream/bridgeSmoke.e2e.ts": "streaming",
-    "src/app/stream/gameRecording.e2e.ts": "streaming",
-    "src/app/stream/phoneStreaming2.e2e.ts": "streaming",
-    "src/app/stream/radarPairing.e2e.ts": "streaming",
-    "src/app/stream/streamSettings.e2e.ts": "streaming",
-    "src/app/stream/streamingScreen.e2e.ts": "streaming",
-    "src/app/stream/twoDevices.e2e.ts": "streaming",
-    "src/app/stream/uploadRecording.e2e.ts": "streaming",
-    "src/app/stream/uploadReminder.e2e.ts": "streaming",
-    "src/server/ingest/survive.e2e.ts": "streaming",
-    "src/app/stream/streamManagement.e2e.ts": "streaming",
-    "src/server/director/cancelInterrupted.e2e.ts": "platform",
-    "src/server/media/secretPaths.e2e.ts": "platform",
-    "src/app/stream/focus.e2e.ts": "streaming"
-  }
+  "modules": {}
 }
