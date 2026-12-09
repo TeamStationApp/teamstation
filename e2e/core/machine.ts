@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn as spawnChild } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { join } from 'node:path'
 
 import { STACKS } from './attach'
@@ -9,7 +9,6 @@ import { masonClientEnv } from './masonHome'
 import { HarnessError } from './result'
 import { runEnv } from './runScope'
 import { requireMasonBin } from './settings'
-import { freePort } from './stack'
 
 /**
  * A stack's Mason test machine, reached through Mason's SSH relay by its id
@@ -22,6 +21,20 @@ import { freePort } from './stack'
  * `TS_E2E_MASON_HOME` (`masonHome.ts` masonClientEnv): its ssh store and data
  * are the run's, never `~/.mason`, and without the run's homes it is Blocked.
  */
+
+/** A port on `host` that nothing listens on now: the system's pick, released at once. */
+export async function freePort(host = '127.0.0.1'): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, host, () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => {
+        resolve(port)
+      })
+    })
+  })
+}
 
 /** A Mason test machine's id, as `mason machine create` prints it. */
 export const MACHINE_ID = /^tm-[a-z2-7]{10}$/

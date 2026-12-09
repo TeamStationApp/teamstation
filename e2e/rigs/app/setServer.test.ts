@@ -195,7 +195,7 @@ describe('pointing a leased phone at a server', function () {
     const file = 'e2e/rigs/app/setServer.ts'
     const text = readFileSync(join(ROOT, file), 'utf8')
     expect(noInfraProblems(file, text)).deep.equals([])
-    expect(lintFile(file, text, { frozen: false })).deep.equals([])
+    expect(lintFile(file, text)).deep.equals([])
     expect(text).not.match(/xcrun|devicectl|simctl|require\.main/)
   })
 })

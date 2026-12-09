@@ -21,7 +21,7 @@ export function requirePublisher(handle: StreamingHandle): PublisherRoute {
   const publisher = handle.publisher
   if (publisher == null) {
     throw new BlockedError(
-      `stack "${handle.id}" has no publisher droplet for its cameras: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up`
+      `stack "${handle.id}" has no publisher droplet for its cameras: take it down and bring it up again with one through teamstation-devops: npm run e2e -- stack up --services stream-publisher`
     )
   }
   return publisher

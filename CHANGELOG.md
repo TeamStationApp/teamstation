@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
+- changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
 - fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
 - fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account

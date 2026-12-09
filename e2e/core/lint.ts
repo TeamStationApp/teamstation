@@ -24,8 +24,11 @@ function isTest(file: string): boolean {
 }
 
 export interface LintOptions {
-  /** The file is in the streaming freeze, which keeps what it has. */
-  frozen?: boolean
+  /**
+   * Whether `no-module-state` reads the file: unless false. `validate` reads
+   * it under `--strict` only, as it does the other conversion rules.
+   */
+  moduleState?: boolean
 }
 
 /** Lints one file's text. Rigs and fixtures join in strict mode at the end. */
@@ -98,7 +101,7 @@ export function lintFile(
   }
   if (
     (isTest(file) || file.startsWith('e2e/rigs/')) &&
-    options.frozen !== true
+    options.moduleState !== false
   ) {
     for (const found of moduleState(file, text)) {
       add('no-module-state', found)

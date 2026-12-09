@@ -5,8 +5,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { attachStack, forgetStack, STACKS } from './attach'
-import { main, needsOf, passed } from './cli'
+import { COMMANDS, main, needsOf, unknownCommand } from './cli'
 import type { MachineRemote } from './machine'
 import { buildManifest } from './manifest'
 import { BlockedError, HarnessError } from './result'
@@ -21,26 +20,60 @@ async function failure(run: () => Promise<unknown>): Promise<unknown> {
 }
 
 describe('the commands that moved to teamstation-devops', function () {
-  it('blocks stack up, down and prune, naming the runner’s own command; attach and list stay', async function () {
-    for (const sub of ['up', 'down', 'prune']) {
-      const error = await failure(
-        async () =>
-          await main([
-            'stack',
-            sub,
-            'x',
-            '--for',
-            'streaming/basic/four-synthetic#scrub'
-          ])
-      )
-      expect(error).instanceOf(BlockedError)
-      expect(String(error)).contains(
-        `stack ${sub} runs through teamstation-devops: npm run e2e -- stack ${sub}`
+  it('runs no spec: a removed command names the devops runner, before reading its options', async function () {
+    expect([...COMMANDS]).deep.equals([
+      'manifest',
+      'list',
+      'needs',
+      'dump',
+      'validate',
+      'select',
+      'scorecard',
+      'judge-eval',
+      'judge-corpus'
+    ])
+    for (const argv of [
+      [
+        'run',
+        'streaming/targeted/gap-seek#paused',
+        '--surface',
+        'web-chromium'
+      ],
+      ['run', 'streaming/targeted/gap-seek#paused', '--stack', 'e2e-01'],
+      ['stack', 'list'],
+      ['stack', 'up', '--for', 'streaming/basic/four-synthetic#scrub'],
+      ['stack', 'attach', 'handle.json'],
+      ['prepare', '--app', 'x', '--device', 'y'],
+      ['detect', 'a/b/c#d', '--fault', 'api-500'],
+      ['freeze', '--out', 'x.json'],
+      ['coverage-merge', 'dir', '--out', 'x.json'],
+      ['plan'],
+      ['run-many'],
+      ['golden'],
+      []
+    ]) {
+      const error = await failure(async () => await main(argv))
+      expect(error, argv.join(' ')).instanceOf(Error)
+      expect(error, argv.join(' ')).not.instanceOf(BlockedError)
+      expect((error as Error).message, argv.join(' ')).equals(
+        unknownCommand(argv[0])
       )
     }
+    expect(unknownCommand('run')).equals(
+      'Unknown command "run": TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+    )
+    // With no command, the kept commands are listed before the devops runner's.
+    expect(unknownCommand(undefined)).equals(
+      'usage: npm run -s e2e -- manifest | list | needs | dump | validate | select | scorecard | judge-eval | judge-corpus (e2e/README.md). TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+    )
+  })
+
+  it('still reads a kept command’s options strictly', async function () {
     expect(
-      String(await failure(async () => await main(['stack', 'attach'])))
-    ).contains('stack attach wants <handle.json>')
+      String(
+        await failure(async () => await main(['list', '--stack', 'e2e-01']))
+      )
+    ).contains("Unknown option '--stack'")
   })
 
   it('blocks judge-eval and judge-corpus, which read the golden store', async function () {
@@ -226,112 +259,15 @@ describe('the declared scenario needs on the real tree', function () {
   })
 })
 
-describe('the commands narrowed to the streaming freeze', function () {
-  const refusal = async (argv: string[]): Promise<HarnessError> => {
-    const error = await failure(async () => await main(argv))
-    expect(error).instanceOf(HarnessError)
-    return error as HarnessError
-  }
-
-  it('sends run on a scenario outside streaming/ to the devops runner', async function () {
-    expect(
-      (
-        await refusal([
-          'run',
-          'app-shell/splash/phone-launch#frames',
-          '--surface',
-          'ios-app'
-        ])
-      ).message
-    ).equals(
-      'run app-shell/splash/phone-launch#frames: runs through teamstation-devops: npm run e2e -- run e2e/tests/app-shell/splash/phone-launch.e2e.ts'
-    )
-  })
-
-  it('sends detect to the runner’s run --fault', async function () {
-    expect(
-      (
-        await refusal([
-          'detect',
-          'assistant/chat/split-view#video-keeps-playing',
-          '--fault',
-          'api-hang',
-          '--surface',
-          'web-chromium'
-        ])
-      ).message
-    ).equals(
-      'detect assistant/chat/split-view#video-keeps-playing: runs through teamstation-devops: npm run e2e -- run e2e/tests/assistant/chat/split-view.e2e.ts --fault api-hang'
-    )
-  })
-
-  it('refuses stack and prepare for a scenario outside streaming/, naming a file it has no row for', async function () {
-    expect(
-      (await refusal(['stack', 'up', '--for', 'no/such/spec#x'])).message
-    ).equals(
-      'stack no/such/spec#x: runs through teamstation-devops: npm run e2e -- run e2e/tests/no/such/spec.e2e.ts'
-    )
-    expect(
-      (
-        await refusal([
-          'prepare',
-          '--for',
-          'account/sign-in/password#baseline-account'
-        ])
-      ).message
-    ).contains('npm run e2e -- run e2e/tests/account/sign-in/password.e2e.ts')
-  })
-
-  it('leaves streaming scenarios on their own path', async function () {
-    // The streaming path goes on to its own checks, unchanged.
-    const error = await failure(
-      async () => await main(['run', 'streaming/basic/four-synthetic#scrub'])
-    )
-    expect(String(error)).contains('run wants <scenario-id> --surface <s>')
-    // --goldens-dir is an option run knows (parseArgs is strict).
-    const withGoldens = await failure(
-      async () =>
-        await main([
-          'run',
-          'streaming/basic/four-synthetic#scrub',
-          '--goldens-dir',
-          '/runs/goldens'
-        ])
-    )
-    expect(String(withGoldens)).contains(
-      'run wants <scenario-id> --surface <s>'
-    )
-    const prepare = await failure(
-      async () =>
-        await main(['prepare', '--for', 'streaming/basic/four-synthetic#scrub'])
-    )
-    expect(String(prepare)).contains('prepare wants --app and --device')
-  })
-
-  it('has no plan, run-many or golden command', async function () {
-    for (const command of ['plan', 'run-many', 'golden']) {
-      expect(String(await failure(async () => await main([command])))).contains(
-        `Unknown command "${command}"`
-      )
-    }
-  })
-})
-
-describe('the commands on an attached stack', function () {
-  const SCENARIO = 'streaming/basic/four-synthetic#scrub'
-
-  /** A stack registered from `handle` under an id of its own, forgotten after `fn`. */
-  async function withAttached(
-    handle: Record<string, unknown>,
-    fn: (id: string, dir: string) => Promise<void>
-  ): Promise<void> {
+describe('dump on a handed stack', function () {
+  /** A handle file of its own, as `npm run e2e -- stack up` writes one. */
+  function handleFile(handle: Record<string, unknown>): string {
     const dir = mkdtempSync(join(tmpdir(), 'e2e-cli-stack-'))
-    const id = `e2e-cli-${process.pid}-${Date.now()}`
     const file = join(dir, 'handle.json')
     writeFileSync(
       file,
       JSON.stringify({
-        id,
+        id: `e2e-cli-${process.pid}`,
         name: 'e2e-09',
         origin: 'https://e2e-09.example.test',
         api: 'https://e2e-09.example.test/api/v1',
@@ -341,12 +277,7 @@ describe('the commands on an attached stack', function () {
         ...handle
       })
     )
-    attachStack(STACKS, file)
-    try {
-      await fn(id, dir)
-    } finally {
-      forgetStack(STACKS, id)
-    }
+    return file
   }
 
   /** Machines whose forwards answer 40123, recording each call; `ended` says whether and why a forward ended. */
@@ -374,186 +305,99 @@ describe('the commands on an attached stack', function () {
     return { remoteFor, calls }
   }
 
-  /** `main`'s answer, its printing kept out of the test's output. */
-  async function quietly(run: () => Promise<number>): Promise<number> {
-    const log = console.log
-    console.log = () => undefined
-    try {
-      return await run()
-    } finally {
-      console.log = log
-    }
-  }
-
-  it('refuses a version 3 handle in dump, run and detect, reaching no machine', async function () {
-    await withAttached(
-      { version: 3, ssh: 'observer@203.0.113.9' },
-      async id => {
-        const { remoteFor, calls } = machines()
-        for (const argv of [
-          ['dump', 'team-with-roster', '--stack', id],
-          ['run', SCENARIO, '--surface', 'web-chromium', '--stack', id],
-          [
-            'detect',
-            SCENARIO,
-            '--fault',
-            'api-500',
-            '--surface',
-            'web-chromium',
-            '--stack',
-            id
-          ]
-        ]) {
-          const error = await failure(
-            async () => await main(argv, { remoteFor })
-          )
-          expect(error, argv[0]).instanceOf(HarnessError)
-          expect(String(error), argv[0]).contains(
-            'has a version 3 handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
-          )
-        }
-        expect(calls).deep.equals([])
-      }
+  it('wants a world and --stack-handle, and no longer takes --stack', async function () {
+    expect(
+      String(
+        await failure(async () => await main(['dump', 'team-with-roster']))
+      )
+    ).contains(
+      'dump wants <world> --stack-handle <the handle file of a fresh stack up stack>'
     )
+    expect(
+      String(
+        await failure(
+          async () => await main(['dump', 'team-with-roster', '--stack', 'x'])
+        )
+      )
+    ).contains("Unknown option '--stack'")
   })
 
-  it("opens a version 4 stack's database forward once for each command, and closes it when the command ends", async function () {
-    await withAttached(
-      { version: 4, machine: 'tm-abcdefgh23' },
-      async (id, dir) => {
-        const { remoteFor, calls } = machines()
-        // A dump world that does not exist ends the dump inside its forward.
-        const dump = await failure(
-          async () =>
-            await main(['dump', 'no-such-world', '--stack', id], { remoteFor })
-        )
-        expect(String(dump)).contains('no dump world "no-such-world"')
-        expect(calls).deep.equals([
-          'remote tm-abcdefgh23',
-          'forward 5432',
-          'close'
-        ])
-        // A surface the scenario has no row for ends the run inside its forward.
-        calls.length = 0
-        const ran = await quietly(
-          async () =>
-            await main(
-              [
-                'run',
-                SCENARIO,
-                '--surface',
-                'no-such-surface',
-                '--stack',
-                id,
-                '--run-dir',
-                join(dir, 'run')
-              ],
-              { remoteFor }
-            )
-        )
-        expect(ran).not.equals(0)
-        expect(calls).deep.equals([
-          'remote tm-abcdefgh23',
-          'forward 5432',
-          'close'
-        ])
-        calls.length = 0
-        const detected = await quietly(
-          async () =>
-            await main(
-              [
-                'detect',
-                SCENARIO,
-                '--fault',
-                'api-500',
-                '--surface',
-                'no-such-surface',
-                '--stack',
-                id,
-                '--run-dir',
-                join(dir, 'detect')
-              ],
-              { remoteFor }
-            )
-        )
-        expect(detected).not.equals(0)
-        expect(calls).deep.equals([
-          'remote tm-abcdefgh23',
-          'forward 5432',
-          'close'
-        ])
-      }
+  it('refuses a missing handle file or one older than version 4, reaching no machine', async function () {
+    const { remoteFor, calls } = machines()
+    const old = handleFile({ version: 3, ssh: 'observer@203.0.113.9' })
+    const refused = await failure(
+      async () =>
+        await main(['dump', 'team-with-roster', '--stack-handle', old], {
+          remoteFor
+        })
     )
+    expect(refused).instanceOf(HarnessError)
+    expect(String(refused)).contains(
+      'is a version 3 stack handle; the runner writes 4 or later'
+    )
+    const missing = await failure(
+      async () =>
+        await main(
+          ['dump', 'team-with-roster', '--stack-handle', `${old}.absent`],
+          { remoteFor }
+        )
+    )
+    expect(String(missing)).contains(`No handle ${old}.absent`)
+    expect(calls).deep.equals([])
+  })
+
+  it("opens a version 4 stack's database forward once, and closes it when the dump ends", async function () {
+    const { remoteFor, calls } = machines()
+    // A dump world that does not exist ends the dump inside its forward.
+    const dump = await failure(
+      async () =>
+        await main(
+          [
+            'dump',
+            'no-such-world',
+            '--stack-handle',
+            handleFile({ version: 4, machine: 'tm-abcdefgh23' })
+          ],
+          { remoteFor }
+        )
+    )
+    expect(String(dump)).contains('no dump world "no-such-world"')
+    expect(calls).deep.equals(['remote tm-abcdefgh23', 'forward 5432', 'close'])
   })
 
   it('keeps a dump that finished, though its forward ended after it', async function () {
-    await withAttached({ version: 4, machine: 'tm-abcdefgh23' }, async id => {
-      const why = 'forward to tm-abcdefgh23 ended: relay gone'
-      const { remoteFor, calls } = machines(() => why)
-      const printed: string[] = []
-      const log = console.log
-      console.log = (line: string) => printed.push(line)
-      let code: number
-      try {
-        code = await main(['dump', 'team-with-roster', '--stack', id], {
+    const why = 'forward to tm-abcdefgh23 ended: relay gone'
+    const { remoteFor, calls } = machines(() => why)
+    const printed: string[] = []
+    const log = console.log
+    console.log = (line: string) => printed.push(line)
+    let code: number
+    try {
+      code = await main(
+        [
+          'dump',
+          'team-with-roster',
+          '--stack-handle',
+          handleFile({ version: 4, machine: 'tm-abcdefgh23' })
+        ],
+        {
           remoteFor,
           makeDump: async () => ({
             dump: '/d.dump',
             accounts: '/a.json',
             bytes: 9
           })
-        })
-      } finally {
-        console.log = log
-      }
-      expect(code).equals(0)
-      expect(JSON.parse(printed.join('\n'))).deep.equals({
-        dump: '/d.dump',
-        accounts: '/a.json',
-        bytes: 9
-      })
-      expect(calls).deep.equals([
-        'remote tm-abcdefgh23',
-        'forward 5432',
-        'close'
-      ])
-    })
-  })
-
-  it('fails a run or detect that did not pass as the harness when its forward ended, and keeps a pass', async function () {
-    expect(passed({ exitCode: 0 })).equals(true)
-    expect(passed({ exitCode: 1 })).equals(false)
-    expect(passed({ exitCode: 3 })).equals(false)
-    await withAttached(
-      { version: 4, machine: 'tm-abcdefgh23' },
-      async (id, dir) => {
-        const why = 'forward to tm-abcdefgh23 ended: relay gone'
-        const { remoteFor } = machines(() => why)
-        for (const argv of [
-          ['run', SCENARIO, '--surface', 'no-such-surface'],
-          [
-            'detect',
-            SCENARIO,
-            '--fault',
-            'api-500',
-            '--surface',
-            'no-such-surface'
-          ]
-        ]) {
-          const error = await failure(
-            async () =>
-              await quietly(
-                async () =>
-                  await main(
-                    [...argv, '--stack', id, '--run-dir', join(dir, argv[0])],
-                    { remoteFor }
-                  )
-              )
-          )
-          expect(error, argv[0]).instanceOf(HarnessError)
-          expect(String(error), argv[0]).contains(why)
         }
-      }
-    )
+      )
+    } finally {
+      console.log = log
+    }
+    expect(code).equals(0)
+    expect(JSON.parse(printed.join('\n'))).deep.equals({
+      dump: '/d.dump',
+      accounts: '/a.json',
+      bytes: 9
+    })
+    expect(calls).deep.equals(['remote tm-abcdefgh23', 'forward 5432', 'close'])
   })
 })

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import puppeteer, { type Browser, type Page } from 'puppeteer'
 
-import { connectDaemon } from '../core/maestro'
+import { connectDaemon } from '../../e2e/core/maestro'
 
 export interface MaestroHandle {
   launchApp: (args?: Record<string, unknown>) => Promise<unknown>
