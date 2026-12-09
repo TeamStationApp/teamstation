@@ -92,6 +92,12 @@ function rebased(running: RunningSampler, answer: unknown): SamplerSample[] {
 export interface RecoveringOptions {
   role: string
   attach: () => Promise<MaestroDevice>
+  /**
+   * Opens a new session on the device after the old one is detached; `attach`
+   * when not given. Under the harness, `ctx.attach` answers the session it
+   * already holds, so a recovery must use `ctx.reattach`.
+   */
+  reattach?: () => Promise<MaestroDevice>
   /** Told each time the driver was lost, recovered or not. */
   onRecovery?: (recovery: Recovery) => void
   now?: () => number
@@ -174,7 +180,7 @@ export async function recoveringDevice(
     const attempts = options.attempts ?? 4
     for (let attempt = 1; attempt <= attempts; attempt++) {
       try {
-        current = await options.attach()
+        current = await (options.reattach ?? options.attach)()
         recovery.recoveredMs = now()
         break
       } catch (reason) {
