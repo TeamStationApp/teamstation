@@ -9,6 +9,7 @@ import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { benchClock, type TileClock } from './clockReader'
 import { type StreamingWorld, TvSignInError } from './streamingSession'
+import { READ_SCRIPT } from './surfaces/chrome'
 import { awaitable, type Call, fakeDevice, png } from './surfaces/fakes.test'
 import type { SurfaceProbe } from './surfaces/surface'
 import {
@@ -331,7 +332,20 @@ function rig(
       return {
         m: chrome.device,
         page: {
-          evaluate: async (script: string) => `evaluated ${script}`,
+          // The player is up once joined: one tile playing under the bar.
+          evaluate: async (script: string) =>
+            script === READ_SCRIPT
+              ? JSON.stringify({
+                  tiles: [{ angle: 'SynthA', frames: 30, readyState: 4 }],
+                  bar: {
+                    now: 1,
+                    max: 2,
+                    rect: { x: 0, y: 0, width: 1, height: 1 }
+                  },
+                  visible: true,
+                  signIn: false
+                })
+              : `evaluated ${script}`,
           createCDPSession: async () => ({
             send: async (method: string) => {
               log.push(`cdp ${method}`)
