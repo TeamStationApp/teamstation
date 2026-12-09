@@ -14,6 +14,7 @@ import { type FixtureManifest, makeNonce, type WorldContext } from './accounts'
 import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { WORLDS } from './cli'
 import { runConversation } from './conversation'
+import { runIdentityFullWidth } from './identityFullWidth'
 import { runScoringField } from './scoringField'
 import { runSeasonRefinements } from './seasonRefinements'
 import { runSettingsLeague } from './settingsLeague'
@@ -32,7 +33,10 @@ const MAILBOX = 'testmailbox@example.test'
 const scratchName = `teamstation_worlds_together_${Date.now()}`
 const scratchUrl = testDatabaseUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-/** The six worlds these categories add, by the names lane 0 registers. */
+/**
+ * The worlds these categories add, by the names lane 0 registers, and the
+ * full-width identity row's.
+ */
 const NEW_WORLDS: Record<
   string,
   (context: WorldContext) => Promise<FixtureManifest>
@@ -42,7 +46,8 @@ const NEW_WORLDS: Record<
   'auto-scheduler-season': runAutoSchedulerSeason,
   'season-refinements': runSeasonRefinements,
   'settings-league': runSettingsLeague,
-  'user-ids': runUserIds
+  'user-ids': runUserIds,
+  'identity-full-width': runIdentityFullWidth
 }
 
 /** The existing worlds their specs seed. */
