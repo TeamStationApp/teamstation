@@ -9,7 +9,7 @@ import { specProblems } from '../../core/spec'
 import { needProblems, oldVocabularyProblems } from '../../core/validate'
 
 /**
- * Every streaming spec's declarations, as the plan's table states them: its
+ * Every streaming spec's declarations, as the streaming suite intends them: its
  * one scenario, the roles and what each needs, the stack's services, the
  * apps, the fixtures and the features its scenario adds.
  */
@@ -189,7 +189,7 @@ describe('the streaming specs in the harness vocabulary', function () {
   }
 
   it("no longer names the TV's old app kind", function () {
-    // Built, not quoted whole, so the plan's grep for the old kind finds nothing.
+    // Built, not quoted whole, so a search for the old kind finds nothing.
     const oldKind = ['teamstation', 'tv'].join('-')
     for (const file of files) {
       expect(loadSpec(file).apps, file).not.includes(oldKind)
