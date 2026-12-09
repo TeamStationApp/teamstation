@@ -393,13 +393,21 @@ export const coldJoin: TargetedScenario = {
   }
 }
 
-/** Runs in Chrome's page: the text of the camera panel's row for a label. */
+/**
+ * Runs in Chrome's page: the text of the camera panel's row for a label. The
+ * row is the shortest element naming the camera that also holds its "Stream
+ * status" line; the bare label and the player's angle chip name it too, but
+ * say nothing of its state. A page with no such line falls back to the
+ * shortest element naming the camera.
+ */
 export function panelRowScript(label: string): string {
   return `(() => {
     const rows = [...document.querySelectorAll('li, [role="listitem"], [role="row"], div')]
       .filter(el => (el.innerText || '').includes(${JSON.stringify(label)}) && (el.innerText || '').length < 200)
     rows.sort((a, b) => a.innerText.length - b.innerText.length)
-    return rows.length === 0 ? null : rows[0].innerText
+    const panel = rows.filter(el => /stream status/i.test(el.innerText))
+    const pick = panel.length > 0 ? panel : rows
+    return pick.length === 0 ? null : pick[0].innerText
   })()`
 }
 
