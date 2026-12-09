@@ -131,6 +131,12 @@ export interface E2eContext {
   /** Attaches the device in `role` through maestro-d, for the run to detach. */
   attach: (role: string, options: Record<string, unknown>) => Promise<any>
   /**
+   * Opens a new maestro-d session on the device in `role`, for a driver that
+   * died: it replaces the role's device (`attach` answers it from then on) and
+   * is detached with the run. The old session is the caller's to detach.
+   */
+  reattach: (role: string, options: Record<string, unknown>) => Promise<any>
+  /**
    * The phone browser of a `web-safari-ios` or `web-chrome-android` surface,
    * on the device in `role`, opened at `url` (`e2e/rigs/mobileWeb.ts`).
    */

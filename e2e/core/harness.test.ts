@@ -12,6 +12,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { defineSplash, targetFor } from '../rigs/app/splash'
+import { DEVELOP_APP, deviceKit } from '../rigs/streaming/streamingSession'
 import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
@@ -413,6 +414,99 @@ describe('the harness entry', function () {
     // Only the simulator gets the demo status bar.
     expect(calls).contains('setStatusBar PHONE-B@node-b demo')
     expect(calls).not.contains('setStatusBar PHONE-A@node-a demo')
+  })
+
+  it("reattaches a role on a new session, so a streaming rig's device recovers from a dead driver", async function () {
+    const calls: string[] = []
+    let sessions = 0
+    const live = {
+      maestro: {
+        ...fakeClient(calls),
+        attach: async (options: Record<string, unknown>) => {
+          const session = ++sessions
+          const name = `${String(options.device)} #${session}`
+          calls.push(`attach ${name} ${String(options.appId)}`)
+          let closed = false
+          return fakeDevice(name, calls, {
+            detach: async () => {
+              closed = true
+              calls.push(`detach ${name}`)
+            },
+            state: async () => {
+              if (closed) throw new Error(`${name} is closed`)
+              // The coach's first driver dies (WebDriverAgent gone).
+              if (session === 1)
+                throw new Error('read: connection reset by peer')
+              return { session }
+            }
+          })
+        }
+      }
+    }
+    const lines: string[] = []
+    const seen: unknown[] = []
+    const result = await runScenario(
+      specWith(async ctx => {
+        const kit = deviceKit(ctx, {
+          write: () => {},
+          log: line => {
+            lines.push(line)
+          },
+          settleMs: 0
+        })
+        const coach = await kit.attachIos('coach')
+        seen.push(await coach.state())
+        // Every later call, the rig's and the harness's, is on the new session.
+        seen.push(await coach.state())
+        seen.push(await ctx.attached('coach').state())
+        seen.push(await (await ctx.attach('coach', {})).state())
+        expect(ctx.lastDevice()).equals(ctx.attached('coach'))
+      }),
+      'go',
+      handoff(),
+      live,
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals([
+      { session: 3 },
+      { session: 3 },
+      { session: 3 },
+      { session: 3 }
+    ])
+    expect(lines).deep.equals(['coach: driver lost in state; attached again'])
+    expect(calls.filter(call => /^(attach|detach) /.test(call))).deep.equals([
+      'attach PHONE-A@node-a #1 app.example.ios',
+      'attach PHONE-B@node-b #2 app.example.ios',
+      'detach PHONE-A@node-a #1',
+      // The same device by id, with the app the rig asked for.
+      `attach PHONE-A@node-a #3 ${DEVELOP_APP}`,
+      'detach PHONE-A@node-a #3',
+      'detach PHONE-B@node-b #2',
+      'detach PHONE-A@node-a #1'
+    ])
+  })
+
+  it('reattach marks a cloud phone again, and refuses a role the spec does not list', async function () {
+    const cloud: boolean[] = []
+    const given = handoff()
+    given.devices.coach = { ...given.devices.coach, cloud: true }
+    const result = await runScenario(
+      specWith(async ctx => {
+        cloud.push(onCloudPhone(await ctx.reattach('coach', {})))
+        cloud.push(onCloudPhone(await ctx.reattach('player', {})))
+        await ctx.reattach('umpire', {})
+      }),
+      'go',
+      given,
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(cloud).deep.equals([true, false])
+    expect(result.status).equals('harness-error')
+    expect(result.reason).equals(
+      'role "umpire" has no device: the spec does not list it on ios-app'
+    )
   })
 
   it('checks the handoff against the needs of the scenario it runs', async function () {
