@@ -25,7 +25,8 @@ export default defineHarness({
     'src/app/chat/ChatCoreGate.tsx'
   ],
   stack: 'isolated',
-  fixtures: ['conversation'],
+  // I2 runs as the identity-full-width world's people.
+  fixtures: ['conversation', 'identity-full-width'],
   // I3 serves the bench web build on the stack (`stack-builds`).
   exclusive: true,
   surfaces: {

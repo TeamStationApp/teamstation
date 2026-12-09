@@ -40,6 +40,7 @@ import { runGuardians } from './guardians'
 import { runHeadCoachSeason } from './headCoachSeason'
 import { runHomeCards } from './homeCards'
 import { runHomeLiveGame } from './homeLiveGame'
+import { runIdentityFullWidth } from './identityFullWidth'
 import {
   runGroupCorners,
   runGroupReview,
@@ -192,7 +193,8 @@ export const WORLDS: Record<
   'home-live-game': runHomeLiveGame,
   'long-lists': runLongLists,
   'step-down': runStepDown,
-  'native-chat': runNativeChat
+  'native-chat': runNativeChat,
+  'identity-full-width': runIdentityFullWidth
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {

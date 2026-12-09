@@ -207,20 +207,20 @@ export const CHECKS: Record<string, Check> = {
     method: 'I1',
     check: 'I1 preserved installed legacy identity and encrypted history',
     // The stack can serve the pinned baseline web build
-    // (`ctx.stack.builds`), but I1 also reads a legacy (gumbo-id) viewer,
-    // whom the conversation world does not make, and the descriptor of what
-    // that build wrote.
+    // (`ctx.stack.builds`), and the identity-full-width world makes a
+    // legacy (gumbo-id) account, but I1 reads a browser profile that build
+    // wrote as that viewer, and the descriptor of what it wrote, which no
+    // step makes.
     blocked:
       IDENTITY_BASELINE +
-      'a legacy (gumbo-id) viewer in the conversation world, and the descriptor of the chat identity and encrypted history (a text and a reply with numeric mentions, and a photo) its browser profile wrote on the pinned baseline build'
+      'a legacy (gumbo-id) viewer’s browser profile written on the pinned baseline build, and the descriptor of the chat identity and encrypted history (a text and a reply with numeric mentions, and a photo) it wrote there'
   },
   'full-width-account-key-rotation': {
     method: 'I2',
+    // The identity-full-width world's fresh viewer and legacy peer, laid
+    // over the conversation fixture by `conversationRun`.
     check:
-      'I2 full-width account with mixed replies, mentions, files and linked-device rotation',
-    blocked:
-      IDENTITY_BASELINE +
-      'its full-width actors with mixed legacy replies, mentions and files, and the I2 target mode'
+      'I2 full-width account with mixed replies, mentions, files and linked-device rotation'
   },
   'isolated-platform-persistence': {
     method: 'I3',
@@ -294,7 +294,8 @@ export function checkScenario(
       ctx,
       surface,
       appId,
-      phone == null ? false : await isPhysical(phone)
+      phone == null ? false : await isPhysical(phone),
+      check.method
     )
     // Every resource opened is closed, each even when an earlier step threw:
     // the engines though the UI never opened, the session though the
