@@ -350,6 +350,35 @@ export function streamScreen(
   }
 }
 
+/**
+ * Runs `body` while `stream` records, then stops the stream. When the body
+ * threw, its error is the one thrown: a failed assertion or gesture is a
+ * failure, never hidden behind the stream's own Blocked stop (a stream that
+ * ended during the abort), which is only said. When the body passed, the
+ * stop's error (Blocked with the gap) is thrown.
+ */
+export async function whileStreaming<T>(
+  stream: Pick<ScreenStream, 'stop'>,
+  body: () => Promise<T>,
+  say: (line: string) => void = console.log
+): Promise<T> {
+  let result: T
+  try {
+    result = await body()
+  } catch (error) {
+    try {
+      await stream.stop()
+    } catch (stopped) {
+      say(
+        `the screen stream also failed to stop, after the body failed: ${stopped instanceof Error ? stopped.message : String(stopped)}`
+      )
+    }
+    throw error
+  }
+  await stream.stop()
+  return result
+}
+
 /** A recording's picture size, read from FFmpeg's description of it. */
 export function videoSize(
   file: string,
