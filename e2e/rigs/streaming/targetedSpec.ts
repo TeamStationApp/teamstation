@@ -1,4 +1,5 @@
 import { ROOT } from '../../core/manifest'
+import { runEnv } from '../../core/runScope'
 import { defineE2e, type E2eSpec } from '../../core/spec'
 import { runTargeted, type TargetedOutcome, type WatcherRole } from './targeted'
 import type { TargetedScenario } from './targetedScenarios'
@@ -30,7 +31,7 @@ const ROLES: WatcherRole[] = [
  */
 export function targetedWatchers(
   watchers: WatcherRole[],
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = runEnv()
 ): WatcherRole[] {
   const asked = env.TARGETED_WATCHERS?.split(',')
     .map(role => role.trim())
