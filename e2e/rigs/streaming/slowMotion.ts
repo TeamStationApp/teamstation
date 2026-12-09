@@ -1,3 +1,4 @@
+import { masonCannot } from '../../core/masonCannot'
 import { BlockedError } from '../../core/result'
 
 /**
@@ -87,17 +88,6 @@ export function holdSteps(
   ]
 }
 
-/** Whether `error` says Mason has no such command, not that this one failed. */
-function unsupported(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code
-  return (
-    code === 'UNSUPPORTED' ||
-    /UNSUPPORTED|unknown (command|step)|not supported|no such command/i.test(
-      String(error instanceof Error ? error.message : error)
-    )
-  )
-}
-
 /**
  * Performs one trial's gestures on the leased phone and checks Mason did
  * every one. On iOS a device without the atomic hold-and-tap is Blocked
@@ -113,7 +103,7 @@ export async function holdThenTap(
   try {
     result = await device.run(holdSteps(platform, trial))
   } catch (error) {
-    if (platform === 'ios' && unsupported(error)) {
+    if (platform === 'ios' && masonCannot(error)) {
       throw new BlockedError(
         `${HOLD_TAP_GAP}: Mason cannot hold and then tap on the iPhone in one command (${String(error)})`
       )
