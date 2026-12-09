@@ -104,7 +104,7 @@ execFileSync(
     '--timeout',
     '20000',
     '--exit',
-    'e2e/rigs/refinementsMaestro.test.ts',
+    'src/test/refinementsMaestro.test.ts',
     'e2e/core/maestro.test.ts',
     'scripts/tab-bar-native-coverage.test.mjs',
     'scripts/tab-bar-line-gates.test.mjs',

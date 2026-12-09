@@ -324,7 +324,7 @@ describe('committed chat harness and application provenance', () => {
       'src/app/chat/chat2.e2e.ts',
       'e2e/rigs/chat2Maestro.ts',
       'e2e/fixtures/chat2Fixture.ts',
-      'e2e/core/run.ts',
+      'e2e/core/harness.ts',
       'e2e/tests/chat/any.e2e.ts',
       'src/app/chat/chat2Actions.integration.test.ts',
       'src/test/chat2FixtureIdentity.integration.test.ts',

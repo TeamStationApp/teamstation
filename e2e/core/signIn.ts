@@ -19,8 +19,8 @@ import { type FieldRef, typeIntoField, type TypingTiming } from './typeInto'
  * phone's browser and a desktop browser whose home has the navigation
  * sidebar instead of the phone header's "TeamStation menu".
  *
- * `fixtures.ts`'s `signInWithPassword` stays as it is for the streaming
- * freeze; every harness sign-in comes here.
+ * Every harness sign-in comes here, not to `fixtures.ts`'s
+ * `signInWithPassword`.
  */
 
 /** The form's own controls. Each one names only itself on the screen. */

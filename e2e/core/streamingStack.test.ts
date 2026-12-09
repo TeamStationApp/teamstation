@@ -292,7 +292,7 @@ describe('the streaming scripts against an attached stack', function () {
       warn: line => warned.push(line)
     })
     await stack.ensureApi()
-    // As legacySweep's finally runs it: the try body's error is the one passed on.
+    // As a caller's finally runs it: the try body's error is the one passed on.
     const thrown = new HarnessError('forward to tm-abcdefgh23 ended: gone')
     let passedOn: unknown
     try {
