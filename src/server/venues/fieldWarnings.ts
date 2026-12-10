@@ -153,7 +153,7 @@ export async function warningsOf(
   )
   for (const game of live) {
     const field = facts.get(game.field_id!)
-    if (field == null) continue
+    if (field == null || field.sizes.length === 0) continue
     const where = `${field.name} at ${field.venueName}`
     const warnings = result.get(game.id)!
     if (field.deleted) {

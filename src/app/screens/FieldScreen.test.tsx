@@ -121,7 +121,12 @@ describe('the field screen', () => {
   it('reads only for someone who does not own the venue', async () => {
     const record = fakeClient(
       venueDetail({
-        fields: [venueField({ pin: { latitude: 40.021, longitude: -75.221 } })]
+        fields: [
+          venueField({
+            sizes: [],
+            pin: { latitude: 40.021, longitude: -75.221 }
+          })
+        ]
       })
     )
     await mount(
@@ -132,6 +137,9 @@ describe('the field screen', () => {
       />
     )
     expect(text()).includes('The pin marks the field.')
+    expect(text()).includes('Practice only')
+    await tapLabel('46/60')
+    expect(record.updates).deep.equals([])
     expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
     expect(hasLabel('Add photo')).equals(false)
@@ -288,10 +296,11 @@ describe('the field screen', () => {
     expect(text()).includes('Pin saved.')
   })
 
-  it('keeps its last size, and shows a failed save', async () => {
-    const record = fakeClient(
-      owned({ sizes: ['50/70'] }),
-      () => new Error('Refused')
+  it('turns a field into a practice-only field and shows a failed change back to game use', async () => {
+    const record = fakeClient(owned({ sizes: ['50/70'] }), changes =>
+      Array.isArray(changes.sizes) && changes.sizes.length === 0
+        ? owned({ sizes: [] })
+        : new Error('Refused')
     )
     await mount(
       <FieldScreen
@@ -303,11 +312,16 @@ describe('the field screen', () => {
     // T-ball is a size of its own, beside 46/60.
     expect(hasLabel('T-ball')).equals(true)
     expect(hasLabel('46/60')).equals(true)
+    expect(text()).not.includes('Practice only')
     await tapLabel('50/70')
-    expect(record.updates).deep.equals([])
+    await settle()
+    expect(record.updates).deep.equals([{ sizes: [] }])
+    expect(text()).includes('Practice only')
     await tapLabel('60/90')
     await settle()
+    expect(record.updates).deep.equals([{ sizes: [] }, { sizes: ['60/90'] }])
     expect(text()).includes('Refused')
+    expect(text()).includes('Practice only')
   })
 
   it('shows venue timed closures as inherited and saves only the field’s spans', async () => {
