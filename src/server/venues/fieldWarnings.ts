@@ -18,12 +18,16 @@ import { readOnce } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { gameFieldWindowsOf } from './leagueFieldWindows'
-import { collides, occupancy } from './occupancy'
+import { collides, occupancy, teamEventHolds } from './occupancy'
 import { recordNotice } from './venueNotices'
 import { venueDefaults } from './venues'
 
 export type FieldWarningKind =
-  'conflict' | 'outsideAvailability' | 'fieldDeleted' | 'sizeRemoved'
+  | 'conflict'
+  | 'outsideAvailability'
+  | 'fieldDeleted'
+  | 'sizeRemoved'
+  | 'practiceConflict'
 
 /** Something wrong with a game's field, said plainly. */
 export interface FieldWarning {
@@ -148,6 +152,7 @@ export async function warningsOf(
     live.map(game => game.id)
   )
   const bookings = await occupancy(db, { fieldIds, from: now }, clock)
+  const { fieldHolds } = await teamEventHolds(db, { fieldIds, from: now })
   const result = new Map<string, FieldWarning[]>(
     games.map(game => [game.id, []])
   )
@@ -184,6 +189,24 @@ export async function warningsOf(
         otherRef: '',
         message: `${where} is not open for all of this game.`
       })
+    for (const practice of fieldHolds) {
+      if (
+        practice.fieldId !== game.field_id ||
+        start >= practice.end ||
+        practice.start >= end
+      )
+        continue
+      const time = new Intl.DateTimeFormat('en-US', {
+        timeZone: field.availability.timezone,
+        hour: 'numeric',
+        minute: '2-digit'
+      })
+      warnings.push({
+        kind: 'practiceConflict',
+        otherRef: practice.key,
+        message: `A practice is booked on ${field.name} from ${time.format(practice.start)} to ${time.format(practice.end)}`
+      })
+    }
     for (const other of bookings) {
       if (other.key === game.id || other.fieldId !== game.field_id) continue
       const mine = { start, end, size: game.field_size }
@@ -312,7 +335,7 @@ export async function refreshFieldWarnings(
     const known = new Set(had.map(row => key(row.kind, row.other_ref)))
     for (const warning of warnings) {
       if (known.has(key(warning.kind, warning.otherRef))) continue
-      await db
+      const inserted = await db
         .insertInto('game_field_warnings')
         .values({
           game_id: game.id,
@@ -322,7 +345,9 @@ export async function refreshFieldWarnings(
         .onConflict(oc =>
           oc.columns(['game_id', 'kind', 'other_ref']).doNothing()
         )
-        .execute()
+        .returning('game_id')
+        .executeTakeFirst()
+      if (inserted == null) continue
       await recordNotice(db, {
         type: 'fieldWarning',
         actorId: null,

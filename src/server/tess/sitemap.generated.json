@@ -1049,6 +1049,13 @@
       ]
     },
     {
+      "name": "practicePreview",
+      "path": "/groups/league/:leagueId/scheduler/practice-previews/:previewId",
+      "title": "Practice preview",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "promoteExternal",
       "path": "/groups/team/:id/invite-administrator",
       "title": "Promote external",

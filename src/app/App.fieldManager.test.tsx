@@ -155,6 +155,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
       '/groups/league/lea_a/scheduler/seasons/sea_a/practices',
       '/groups/league/lea_a/scheduler/seasons/sea_a',
       '/groups/league/lea_a/scheduler/previews/spv_a',
+      '/groups/league/lea_a/scheduler/practice-previews/ppv_a',
       '/venues/ven_a',
       '/venues/place/harbor-field',
       '/venues/ven_a/fields/fld_one'
@@ -344,6 +345,37 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).not.includes('Auto-Scheduler')
   })
 
+  it('builds and discards a practice preview from the league scheduler', async () => {
+    signedIn()
+    const preview = {
+      id: 'ppv_b',
+      leagueId: 'lea_a',
+      status: 'open' as const,
+      practices: [],
+      shortfalls: [],
+      teamNames: {},
+      seasonNames: {},
+      fieldNames: {},
+      timezones: {}
+    }
+    const discarded: string[] = []
+    proto.practicePreview = async () => preview
+    proto.buildPracticePreview = async () => preview
+    proto.discardPracticePreview = async id => {
+      discarded.push(id)
+    }
+    await open('/groups/league/lea_a/scheduler')
+    await press('Build practices')
+    await settle(200)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/practice-previews/ppv_b'
+    )
+    expect(document.body.textContent).includes('0 practices')
+    await press('Discard preview')
+    await settle(200)
+    expect(discarded).deep.equals(['ppv_b'])
+    expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
+  })
   it('opens a preview, and a recalculated one takes its place', async () => {
     signedIn()
     const preview = (id: string): SchedulePreview => ({

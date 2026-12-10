@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { eventLocalFields } from '../../common/eventTime'
+import { makeId } from '../../common/ids'
 import {
   asPreparedPreview,
   editedGames,
@@ -52,6 +53,63 @@ describe('schedule preview routes', function () {
   })
   afterEach(async () => {
     await w?.close()
+  })
+
+  it('keeps the original preview open and identifies a retained game whose practice field or calendar closed', async () => {
+    const { f } = w.fx
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    expect(built.status).equals(201)
+    const game = built.body.options[0].games[0]
+    const path = `/leagues/${f.leagueA}/schedule-previews/preparations`
+    const recalculate = async (): Promise<void> => {
+      const reply = await w.call<{
+        details: { stale: Array<{ gameKey: string }> }
+      }>(101, 'POST', path, {
+        mode: 'partial',
+        fromPreviewId: built.body.id,
+        option: 0
+      })
+      expect(reply.status).equals(409)
+      expect(reply.body.details.stale.map(item => item.gameKey)).includes(
+        game.key
+      )
+      expect(
+        (
+          await w.call<SchedulePreview>(
+            101,
+            'GET',
+            `/schedule-previews/${built.body.id}`
+          )
+        ).body.status
+      ).equals('open')
+    }
+    const id = makeId('teamEvent')
+    await f.h.db
+      .insertInto('team_events')
+      .values({
+        id,
+        team_id: f.teamB,
+        title: 'Practice',
+        event_type: 'practice',
+        field_id: game.fieldId,
+        start_at: new Date(game.startAt),
+        end_at: new Date(game.endAt),
+        timezone: 'America/New_York'
+      })
+      .execute()
+    await recalculate()
+    await f.h.db.deleteFrom('team_events').where('id', '=', id).execute()
+    const local = eventLocalFields(game.startAt, 'America/New_York')
+    await f.h.db
+      .updateTable('season_schedule_settings')
+      .set({
+        timed_blackouts: JSON.stringify([
+          { date: local.date, start: '00:00', end: '23:30' }
+        ])
+      })
+      .where('season_id', '=', game.seasonId)
+      .execute()
+    await recalculate()
   })
 
   it('is for the league’s admins only, and checks what it is sent', async () => {

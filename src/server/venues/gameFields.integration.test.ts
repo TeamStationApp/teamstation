@@ -468,6 +468,39 @@ describe('games on registry fields', function () {
     expect(await keys(AT(14))).deep.equals([])
   })
 
+  it('reserves the current and proposed fields for unrelated practices until a move is decided', async () => {
+    const original = await propose({
+      fieldId: FIELD,
+      fieldSize: '50/70',
+      awayTeamId: f.teamB
+    })
+    const accepted = await request(
+      'POST',
+      `/game-requests/${original.id}/accept`,
+      {},
+      102
+    )
+    const move = await change(accepted.gameId, {
+      fieldId: SINGLE,
+      fieldSize: '60/90'
+    })
+    expect(move.status).equals('pending')
+    const reservations = async (
+      fieldIds: string[]
+    ): Promise<Array<string | null>> =>
+      (
+        await occupancy(
+          f.h.db,
+          { fieldIds, includePendingMoves: true },
+          f.clock
+        )
+      ).map(game => game.fieldId)
+    expect(await reservations([FIELD])).deep.equals([FIELD])
+    expect(await reservations([FIELD, SINGLE])).to.have.members([FIELD, SINGLE])
+    await request('POST', `/game-requests/${move.id}/decline`, {}, 102)
+    expect(await reservations([FIELD, SINGLE])).deep.equals([FIELD])
+  })
+
   it('counts a pending proposal on the field, and forgets warnings that clear so they are told again', async () => {
     const first = (await propose({ fieldId: FIELD, fieldSize: '50/70' }))
       .gameId as string

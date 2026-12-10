@@ -246,6 +246,7 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{leagueId}/me/umpire-availability` | GET, PUT | — | — |
 | `/leagues/{leagueId}/schedule-previews` | — | — | POST |
 | `/leagues/{leagueId}/schedule-previews/latest` | — | — | GET |
+| `/leagues/{leagueId}/practice-previews/preparations` | — | — | POST |
 | `/leagues/{leagueId}/schedule-previews/preparations` | — | — | POST |
 | `/leagues/{leagueId}/schedule-setup` | — | GET, PUT | — |
 | `/leagues/{leagueId}/sponsors` | GET | — | — |
@@ -348,6 +349,10 @@ The following table groups the published API contract by path and method. A cell
 | `/relationship-requests/{id}/decline` | — | POST | — |
 | `/relationship-requests/{id}/resend` | — | POST | — |
 | `/relationship-requests/{id}/withdraw` | — | POST | — |
+| `/practice-previews/{id}` | — | — | GET, DELETE |
+| `/practice-previews/{id}/preparation` | — | — | DELETE |
+| `/practice-previews/{id}/publications` | — | — | POST |
+| `/practice-previews/{id}/result` | — | — | PUT |
 | `/schedule-previews/{previewId}` | — | — | GET, PUT |
 | `/schedule-previews/{previewId}/preparation` | — | — | DELETE |
 | `/schedule-previews/{previewId}/publications` | — | — | POST |

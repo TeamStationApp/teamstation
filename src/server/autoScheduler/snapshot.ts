@@ -10,6 +10,7 @@ import { conflict } from '../../common/errors'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { gameCalendarDay } from '../../common/gameTime'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { ExistingGames } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
@@ -19,9 +20,11 @@ import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
-import { occupancy } from '../venues/occupancy'
+import { occupancy, teamEventHolds } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
-import { managerConflict } from './rules'
+import { holdingOf, ruleContext } from './placementChecks'
+import { ruleProblem } from './rules'
+import { teamEventBookings } from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
 
@@ -377,16 +380,14 @@ export async function snapshot(
     ? await headCoachesOf(db, teamIds)
     : {}
   const busyTeams = new Set([...teamIds, ...Object.keys(headCoaches)])
-  const liveBookings = await occupancy(
-    db,
-    {
-      fieldIds,
-      teamIds: [...busyTeams],
-      from: new Date(now.getTime() - 8 * 86400000),
-      keepScheduledFor: Object.keys(headCoaches)
-    },
-    clock
-  )
+  const query = {
+    fieldIds,
+    teamIds: [...busyTeams],
+    from: new Date(now.getTime() - 8 * 86400000),
+    keepScheduledFor: Object.keys(headCoaches)
+  }
+  const liveBookings = await occupancy(db, query, clock)
+  const teamCalendar = await teamEventHolds(db, query)
   const weeklyGames = [
     ...liveBookings
       .filter(
@@ -456,35 +457,8 @@ export async function snapshot(
       end: booking.end
     }))
     .filter(booking => booking.fieldId != null || booking.teamIds.length > 0)
-  // A recalculation promises to keep these games. A newly busy manager can
-  // make that promise impossible even when the rejected games fit elsewhere.
-  if (
-    request.keep != null &&
-    request.keep.length > 0 &&
-    Object.keys(headCoaches).length > 0
-  ) {
-    const held = [
-      ...bookings,
-      ...fixed.map(game => ({
-        key: game.key,
-        start: game.start,
-        end: game.end,
-        teamIds: [game.homeTeamId, game.awayTeamId]
-      }))
-    ]
-    for (const kept of request.keep) {
-      const game = {
-        key: `kept:${kept.key}`,
-        start: Date.parse(kept.startAt),
-        end: Date.parse(kept.endAt),
-        teamIds: [kept.homeTeamId, kept.awayTeamId]
-      }
-      if (held.some(other => managerConflict(game, other, headCoaches)))
-        throw conflict(
-          'A Manager/Head Coach is now busy during a game this preview keeps. Build a new schedule.'
-        )
-    }
-  }
+  const practiceBookings = teamEventBookings(teamCalendar, runTeams)
+  bookings.push(...practiceBookings)
   bookings.push(
     ...blackoutBookings(engineFields, engineSeasons),
     ...(request.avoid ?? [])
@@ -496,7 +470,7 @@ export async function snapshot(
     .orderBy('name')
     .orderBy('id')
     .execute()
-  return {
+  const snap: Snapshot = {
     avoidHeadCoachConflicts,
     sharedAvailability,
     engine: {
@@ -534,6 +508,58 @@ export async function snapshot(
     })),
     teams
   }
+  if (request.keep != null && request.keep.length > 0) {
+    const context = ruleContext(
+      snap,
+      [
+        ...liveBookings
+          .filter(b => !replaceGameIds.includes(b.key))
+          .map(b => ({
+            ...b,
+            teamIds: [b.homeTeamId, b.awayTeamId]
+          })),
+        ...practiceBookings.map(b => ({ ...b, seasonId: null })),
+        ...request.keep.map(holdingOf)
+      ],
+      headCoaches
+    )
+    const stale: Array<{ gameKey: string; problem: string }> = []
+    for (const kept of request.keep) {
+      const game = {
+        ...holdingOf(kept),
+        fieldId: kept.fieldId,
+        size: kept.size,
+        seasonId: kept.seasonId
+      }
+      const season = engineSeasons.find(s => s.id === game.seasonId)
+      const zone =
+        context.fields.get(game.fieldId)?.availability.timezone ?? 'UTC'
+      const date = gameCalendarDay(kept.startAt, zone)
+      let problem = ruleProblem(game, context)
+      if (game.start <= now.getTime()) problem = 'This game’s time has passed.'
+      else if (
+        season != null &&
+        (date < season.settings.startsOn ||
+          date > season.settings.endsOn ||
+          season.settings.blackouts.includes(date))
+      )
+        problem = 'The season is closed on this date.'
+      if (problem != null) {
+        const home = snap.engine.teamNames[kept.homeTeamId] ?? kept.homeTeamId
+        const away = snap.engine.teamNames[kept.awayTeamId] ?? kept.awayTeamId
+        stale.push({
+          gameKey: kept.key,
+          problem: `${away} at ${home} on ${date}: ${problem}`
+        })
+      }
+    }
+    if (stale.length > 0)
+      throw conflict(
+        `${stale[0].problem} Reject the affected game and recalculate.`,
+        { stale }
+      )
+  }
+  return snap
 }
 
 /**

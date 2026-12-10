@@ -1,0 +1,89 @@
+import { asArray, asNumber, asObject, asString, asUnknown } from 'cleaners'
+
+import { asLiteral } from './asLiteral'
+import { asCalendarDate } from './groupCreation'
+import type { PracticeInput, PracticeResult } from './practiceScheduler/types'
+
+export type { PracticeResult } from './practiceScheduler/types'
+
+const asInstant = (raw: unknown): string => {
+  const text = asString(raw)
+  const instant = Date.parse(text)
+  if (!Number.isFinite(instant) || !/T.*(?:Z|[+-]\d\d:\d\d)$/.test(text))
+    throw new TypeError('Choose an exact time for the practice')
+  return new Date(instant).toISOString()
+}
+const asPlacement = asObject({
+  key: asString,
+  seasonId: asString,
+  teamId: asString,
+  fieldId: asString,
+  startAt: asInstant,
+  endAt: asInstant
+})
+const asShortfall = asObject({
+  seasonId: asString,
+  teamId: asString,
+  weekOf: asCalendarDate,
+  part: asLiteral('weekdays', 'weekend'),
+  wanted: asNumber,
+  placed: asNumber,
+  cause: asLiteral('blackout', 'noFieldTime', 'teamBusy')
+})
+const readResult = asObject({
+  practices: asArray(asPlacement),
+  shortfalls: asArray(asShortfall)
+})
+
+export function asPracticeResult(raw: unknown): PracticeResult {
+  const result = readResult(raw)
+  const keys = new Set<string>()
+  for (const p of result.practices) {
+    if (p.key === '' || keys.has(p.key) || p.startAt >= p.endAt)
+      throw new TypeError('Choose distinct practices that end after they start')
+    keys.add(p.key)
+  }
+  for (const line of result.shortfalls) {
+    if (
+      !Number.isInteger(line.placed) ||
+      !Number.isInteger(line.wanted) ||
+      line.placed < 0 ||
+      line.placed >= line.wanted ||
+      line.wanted > (line.part === 'weekdays' ? 7 : 2)
+    )
+      throw new TypeError('Choose valid weekly practice counts')
+  }
+  return result
+}
+
+export interface PracticePreparation {
+  id: string
+  input: PracticeInput
+}
+export interface PracticePreview extends PracticeResult {
+  id: string
+  leagueId: string
+  status: 'open' | 'published' | 'discarded'
+  teamNames: Record<string, string>
+  seasonNames: Record<string, string>
+  fieldNames: Record<string, string>
+  timezones: Record<string, string>
+}
+
+/** The input comes from this league's authorized calendar, as for a game preparation. */
+export const asPracticePreparation = asObject({
+  id: asString,
+  input: (raw: unknown): PracticeInput => asUnknown(raw) as PracticeInput
+})
+const previewInfo = asObject({
+  id: asString,
+  leagueId: asString,
+  status: asLiteral('open', 'published', 'discarded'),
+  teamNames: asObject(asString),
+  seasonNames: asObject(asString),
+  fieldNames: asObject(asString),
+  timezones: asObject(asString)
+})
+export function asPracticePreview(raw: unknown): PracticePreview {
+  return { ...previewInfo(raw), ...asPracticeResult(raw) }
+}

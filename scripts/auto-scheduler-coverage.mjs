@@ -60,6 +60,15 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
   'src/migrate/practiceSchedulingMigrations.unit.test.ts',
+  'src/common/api.test.ts',
+  'src/common/practiceScheduler/device.test.ts',
+  'src/server/venues/teamEventHolds.unit.test.ts',
+  'src/server/autoScheduler/practices.unit.test.ts',
+  'src/server/autoScheduler/practiceInput.unit.test.ts',
+  'src/server/routes/practicePreviewRoutes.unit.test.ts',
+  'src/server/middleware/apiRateLimits.test.ts',
+  'src/server/routes/eventInfoWarnings.unit.test.ts',
+  'src/server/events/teamEventSeasons.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',
@@ -203,6 +212,7 @@ const appSuites = [
   'src/app/screens/AutoSchedulerScreen.test.tsx',
   'src/app/screens/SeasonScheduleGrid.test.tsx',
   'src/app/screens/ScheduleSeasonScreen.test.tsx',
+  'src/app/screens/PracticePreviewScreen.test.tsx',
   'src/app/screens/SeasonPracticesScreen.test.tsx',
   'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
