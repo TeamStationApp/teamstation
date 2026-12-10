@@ -136,6 +136,9 @@ export function pausable(watcher: Watcher): boolean {
   return watcher.surface.togglePause != null
 }
 
+/** How far inside a hole's edges a paused seek must land to look at the hole. */
+export const HOLE_MARGIN_MS = 2000
+
 /** S06, WEB16, WEB06: a paused seek into a hole, then a skip before the take. */
 export const gapSeek: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
@@ -158,12 +161,16 @@ export const gapSeek: TargetedScenario = {
         continue
       }
       await watcher.surface.togglePause!()
-      const { landed } = await session.seekTo(watcher, holeMid)
+      // Aimed at the hole's middle, but any landing well inside it will do:
+      // refining towards the middle from inside only overshoots it.
+      const { landed, reached } = await session.seekTo(watcher, holeMid, {
+        fromMs: holeStart + HOLE_MARGIN_MS,
+        toMs: holeEnd - HOLE_MARGIN_MS
+      })
       const look = await session.look(watcher)
-      const expected =
-        "SynthB shows a notice and no frame past the hole's start; the others hold the hole's middle ± 1.5 s"
+      const expected = `SynthB shows a notice and no frame past the hole's start; the others hold where the seek landed, at least ${HOLE_MARGIN_MS / 1000} s inside the hole, ± 1.5 s`
       const where = `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describeLook(look)}`
-      if (landed == null || Math.abs(landed - holeMid) > 1500) {
+      if (landed == null || !reached) {
         // The bar never got there: what the watcher shows says nothing of the hole.
         await session.record.step(
           watcher,

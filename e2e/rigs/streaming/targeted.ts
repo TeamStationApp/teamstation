@@ -309,6 +309,26 @@ export interface TargetedSetup {
 /** How close a seek's landing must come to its target. */
 export const SEEK_REACH_MS = 2000
 
+/**
+ * Where a seek may land and count as reached: within `SEEK_REACH_MS` of its
+ * target by default, or anywhere from `fromMs` to `toMs`.
+ */
+export interface SeekWindow {
+  fromMs: number
+  toMs: number
+}
+
+/** Whether a landing is inside the seek's window, or near enough its target without one. */
+export function seekReached(
+  landed: number,
+  targetMs: number,
+  within?: SeekWindow
+): boolean {
+  return within == null
+    ? Math.abs(landed - targetMs) < SEEK_REACH_MS
+    : landed >= within.fromMs && landed <= within.toMs
+}
+
 /** Where a seek landed (null when no clock was read), and whether it reached its target. */
 export interface Seek {
   landed: number | null
@@ -331,10 +351,16 @@ export interface TargetedSession {
   /**
    * Seeks a watcher's bar to a wall moment, refined by reading the clocks
    * back: where it landed, and whether that came within the seek's two
-   * seconds of the target. A seek that never reached it says nothing of the
-   * app; a step that judges what the watcher shows there is Blocked.
+   * seconds of the target, or inside `within` when given (a hole the seek
+   * only has to land in). It stops refining once there. A seek that never
+   * reached it says nothing of the app; a step that judges what the watcher
+   * shows there is Blocked.
    */
-  seekTo: (watcher: Watcher, targetMs: number) => Promise<Seek>
+  seekTo: (
+    watcher: Watcher,
+    targetMs: number,
+    within?: SeekWindow
+  ) => Promise<Seek>
   sleep: (ms: number) => Promise<void>
   now: () => number
   /** The memory samplers, when the scenario asked for them. */
@@ -660,7 +686,7 @@ export async function runTargeted(
       writeArtifact: (name, text) => {
         writeFileSync(ctx.artifact(name), text)
       },
-      seekTo: async (watcher, targetMs) => {
+      seekTo: async (watcher, targetMs, within) => {
         let fraction = fractionFor(targetMs, takeStartMs, deps.now())
         let landed: number | null = null
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -672,8 +698,7 @@ export async function runTargeted(
               .map(tile => tile.wallMs)
               .filter((at): at is number => at != null)
           )
-          if (landed == null || Math.abs(landed - targetMs) < SEEK_REACH_MS)
-            break
+          if (landed == null || seekReached(landed, targetMs, within)) break
           fraction = Math.min(
             1,
             Math.max(
@@ -684,7 +709,7 @@ export async function runTargeted(
         }
         return {
           landed,
-          reached: landed != null && Math.abs(landed - targetMs) < SEEK_REACH_MS
+          reached: landed != null && seekReached(landed, targetMs, within)
         }
       },
       sleep: deps.sleep
