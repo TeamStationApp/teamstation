@@ -125,7 +125,10 @@ async function enter(
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
   if (how === 'pasted') {
-    // maestro-d sets a device's clipboard only through a helper app (L27).
+    // Mason writes the clipboard with the value's exact bytes (a decomposed
+    // accent stays two code points; on an iPhone since 2.2.0), then pastes
+    // it through the field's edit menu. One that cannot write an iPhone's
+    // clipboard Blocks the row on iphone-clipboard.
     await masonCommand(
       'iphone-clipboard',
       {

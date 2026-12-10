@@ -114,11 +114,17 @@ async function signsInWith(
   expect(session.user.id).equals(player.userId)
 }
 
-/** Puts `value` in a field by pasting it, which needs the device's clipboard. */
+/**
+ * Puts `value` in a field by pasting it: Mason writes the device's clipboard
+ * with the value's exact bytes (on an iPhone since 2.2.0, through
+ * WebDriverAgent's pasteboard) and pastes it through the field's edit menu.
+ * A Mason that cannot write an iPhone's clipboard (one before 2.2.0 asked
+ * for a helper app, or WebDriverAgent refused) Blocks the row on
+ * `iphone-clipboard`.
+ */
 async function paste(m: any, label: string, value: string): Promise<void> {
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
-  // maestro-d sets a physical iPhone's clipboard only through a helper app (L27).
   await masonCommand(
     'iphone-clipboard',
     { commands: ['setClipboard'], also: [/helper app|not supported via WDA/] },

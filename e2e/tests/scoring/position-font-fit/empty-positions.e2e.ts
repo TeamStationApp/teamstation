@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 
-import { masonGap } from '../../../core/masonGap'
+import { masonCommand, masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -22,9 +22,19 @@ import {
 
 const POSITIONS = ['P', 'C', '1B', '2B', 'SS', '3B', 'LF', 'CF', 'RF']
 
-async function openEmpty(ctx: HarnessContext): Promise<PhoneScorer> {
+/**
+ * The scoring field of the `empty-defense` game, signed in as the scorer.
+ * `beforeOpen` runs once the app is launched and signed in, before the link
+ * opens the field: a step that relaunches the app (iOS text size) keeps the
+ * session and leaves the field to open after it.
+ */
+async function openEmpty(
+  ctx: HarnessContext,
+  beforeOpen?: (app: PhoneScorer) => Promise<void>
+): Promise<PhoneScorer> {
   const world = await ctx.fixture('empty-defense')
   const app = await openPhoneScorer(ctx, 'scorer')
+  if (beforeOpen != null) await beforeOpen(app)
   await app.open(scorePath(world.ids.game))
   await app.m.assertVisible({ text: 'Assign a pitcher', timeout: 60000 })
   // A first-run notice, when the app shows one, is dismissed.
@@ -69,6 +79,83 @@ async function capture(
   )
 }
 
+/** The Dynamic Type size the largest-text row sets on an iPhone. */
+const LARGEST_IOS = 'accessibilityExtraExtraExtraLarge'
+
+const TEXT_SIZE = { commands: ['setTextSize', 'resetTextSize'] }
+
+/**
+ * Mason's `setTextSize` / `resetTextSize` data, whether or not the client
+ * wraps it in `data`.
+ */
+function textSizeData(answer: unknown): Record<string, unknown> {
+  const data = (answer as { data?: unknown } | null | undefined)?.data
+  const value = data != null && typeof data === 'object' ? data : answer
+  return value != null && typeof value === 'object'
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+/**
+ * The field at the iPhone's largest text size. On a physical iPhone Mason's
+ * `setTextSize` relaunches the app under test with
+ * `-UIPreferredContentSizeCategoryName`, so it is given the app's id, runs
+ * after the scorer's fresh launch and sign-in (a later fresh launch would
+ * drop it), and the field is opened after it. `resetTextSize` relaunches the
+ * app at the device's own size however the row went. Each answer is kept as
+ * `text-size.json`.
+ */
+async function largestTextIos(ctx: HarnessContext): Promise<void> {
+  const appId = ctx.app('teamstation-ios')
+  const answers: Record<string, unknown> = {}
+  let sized: any
+  let failure: { error: unknown } | undefined
+  try {
+    const app = await openEmpty(ctx, async ({ m }) => {
+      sized = m
+      const set = textSizeData(
+        await masonCommand(
+          'text-size',
+          TEXT_SIZE,
+          async () => await m.setTextSize({ size: LARGEST_IOS, appId })
+        )
+      )
+      answers.setTextSize = set
+      if (
+        set.scope !== 'app' ||
+        set.appId !== appId ||
+        set.size !== LARGEST_IOS
+      )
+        throw new Error(
+          `setTextSize did not relaunch ${appId} at ${LARGEST_IOS}: ${JSON.stringify(set)}`
+        )
+    })
+    await capture(ctx, app, 'largest')
+  } catch (error) {
+    failure = { error }
+  }
+  // resetTextSize runs however the row went; when the row already failed,
+  // its own failure is the one reported.
+  if (sized != null)
+    try {
+      answers.resetTextSize = textSizeData(
+        await masonCommand(
+          'text-size',
+          TEXT_SIZE,
+          async () => await sized.resetTextSize()
+        )
+      )
+    } catch (error) {
+      answers.resetTextSize = { error: String(error) }
+      failure ??= { error }
+    }
+  writeFileSync(
+    ctx.artifact('text-size.json'),
+    JSON.stringify(answers, null, 2)
+  )
+  if (failure != null) throw failure.error
+}
+
 const phone = (needs: string): SurfaceNeeds => ({
   // The scoring field draws in 3D: a GPU, so a physical phone.
   devices: [
@@ -107,17 +194,22 @@ export default defineHarness({
     'normal-text': async ctx => {
       await capture(ctx, await openEmpty(ctx), 'normal')
     },
-    // The phone's text size is a system setting: on iOS its content size,
+    // The phone's text size is a system setting: on iOS its content size
+    // (Mason's setTextSize, for the app under test on a physical iPhone),
     // on Android its font scale. Safari's page has no such setting.
     'largest-text': async ctx => {
       if (ctx.surface === 'web-safari-ios') {
         ctx.degrade('Safari has no system text size to set for the page')
         return
       }
+      if (ctx.surface === 'ios-app') {
+        await largestTextIos(ctx)
+        return
+      }
       throw new BlockedError(
         masonGap(
           'text-size',
-          "maestro-d has no command to set the device's text size (iOS content size extra-extra-extra-large, Android font scale 1.3), so the largest-text labels cannot be shown"
+          'Mason sets the text size on iOS only (setTextSize answers UNSUPPORTED on Android), so the Android font scale 1.3 cannot be set and the largest-text labels cannot be shown'
         )
       )
     }
