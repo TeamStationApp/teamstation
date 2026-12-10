@@ -50494,6 +50494,42 @@
       "file": "e2e/tests/schedule/auto-scheduler/build-modal.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/clear#games-and-practices",
+      "title": "Clear games and practices across seasons and preserve played games",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/server/autoScheduler/clear.ts",
+        "src/server/schedule/visibleGames.ts"
+      ],
+      "spec": "schedule/auto-scheduler/clear",
+      "file": "e2e/tests/schedule/auto-scheduler/clear.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/constraint-saves#dated-windows-build",
       "title": "A failed constraint save keeps its draft for a retry, venue and field windows save by date, and a build stays within a field’s dated windows",
       "kind": "e2e",
