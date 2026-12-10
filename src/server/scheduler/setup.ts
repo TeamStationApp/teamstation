@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from 'node:util'
 
 import { type Kysely, sql } from 'kysely'
 
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import type { WindowPeriod } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
@@ -198,7 +199,8 @@ export async function settingsOf(
                 calendarDateText(row.starts_on)!,
                 calendarDateText(row.ends_on)!
               ),
-              blackouts: datesOf(row.blackouts)
+              blackouts: datesOf(row.blackouts),
+              timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? [])
             }
           }
         ]
@@ -352,6 +354,9 @@ async function writeSeasonScheduleSettings(
     starts_on: dates.startsOn,
     ends_on: dates.endsOn,
     blackouts: settings.blackouts,
+    ...(settings.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(settings.timedBlackouts) }),
     windows: JSON.stringify(windows),
     updated_at: new Date()
   }
