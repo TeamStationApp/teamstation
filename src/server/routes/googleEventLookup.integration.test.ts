@@ -5,6 +5,7 @@ import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
+import { unavailable } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
 import { googlePlacesStub } from '../../test/googlePlacesStub'
@@ -49,6 +50,18 @@ describe('Google primary event location HTTP contract', function () {
         eventInfoRoutes(db, media, {
           googleMapsApiKey: '',
           geocoder: eventGeocoder(db, { googlePlaces: google })
+        })
+      )
+      // A server without Google, whose Photon is down.
+      app.use(
+        '/api/v1/photon',
+        eventInfoRoutes(db, media, {
+          googleMapsApiKey: '',
+          geocoder: {
+            lookup: async () => {
+              throw unavailable('The map provider is unavailable.')
+            }
+          }
         })
       )
     })
@@ -134,7 +147,7 @@ describe('Google primary event location HTTP contract', function () {
     ).equals(400)
     expect(stub.calls).length(calls)
   })
-  it('keeps valid empty results and uses Photon only for unavailable Google', async () => {
+  it('keeps valid empty results, and has no suggestions and asks no other provider while Google is down', async () => {
     stub.controls.empty = true
     const empty = await (await get('/locations?kind=venue&query=Harbor')).json()
     expect(empty).include({
@@ -145,14 +158,37 @@ describe('Google primary event location HTTP contract', function () {
     expect(fallbackCalls).equals(0)
     stub.controls.empty = false
     stub.controls.fail = true
-    const fallback = await (
-      await get('/locations?kind=venue&query=Harbor')
-    ).json()
-    expect(fallback).include({
-      provider: 'openstreetmap',
-      attribution: '© OpenStreetMap contributors'
+    const down = await get('/locations?kind=venue&query=Harbor')
+    expect(down.status).equals(200)
+    expect(await down.json()).deep.equals({
+      places: [],
+      provider: 'google',
+      attribution: ''
     })
-    expect(fallbackCalls).equals(1)
+    expect(fallbackCalls).equals(0)
+  })
+  it('shows no map while Google is down, asking no other provider', async () => {
+    stub.controls.fail = true
+    const down = await get(`/events/${eventId}/location`)
+    expect(down.status).equals(200)
+    expect(await down.json()).include({
+      latitude: null,
+      longitude: null,
+      mapUnavailable: true
+    })
+    stub.controls.fail = false
+    stub.controls.empty = true
+    // Google finding nothing is still the address not located.
+    expect((await get(`/events/${eventId}/location`)).status).equals(404)
+    stub.controls.empty = false
+    const up = await (await get(`/events/${eventId}/location`)).json()
+    expect(up).include({ latitude: 34, longitude: 12 })
+    expect(up).not.property('mapUnavailable')
+    // Without Google, Photon's outage is still an error.
+    expect((await get(`/photon/events/${eventId}/location`)).status).equals(503)
+    expect(
+      await h.db.selectFrom('event_geocodes').selectAll().execute()
+    ).deep.equals([])
   })
   it('shares the search budget and refuses paid work after its limit', async () => {
     for (let i = 0; i < 120; i++)

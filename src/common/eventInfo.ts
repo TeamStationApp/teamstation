@@ -418,11 +418,15 @@ const asLocation = asObject({
 })
 export interface EventLocation extends ReturnType<typeof asLocation> {
   googleMapsApiKey?: string
+  /** Google Places is unavailable, so the event has no map for now. */
+  mapUnavailable?: boolean
 }
 export const asEventLocation: Cleaner<EventLocation> = raw => {
   const answer: EventLocation = asLocation(raw)
   if (isRecord(raw) && raw.googleMapsApiKey !== undefined)
     answer.googleMapsApiKey = asString(raw.googleMapsApiKey)
+  if (isRecord(raw) && raw.mapUnavailable !== undefined)
+    answer.mapUnavailable = asBoolean(raw.mapUnavailable)
   return answer
 }
 

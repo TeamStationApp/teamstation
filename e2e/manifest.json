@@ -139,7 +139,7 @@
       "file": "e2e/tests/account/api-keys/manage.e2e.ts"
     },
     {
-      "id": "account/location/map-provider#google-failure-falls-back",
+      "id": "account/location/map-provider#google-down-no-map",
       "title": "An event's venue search answers from Google, keeps a typed venue name, and its map pans and gives directions",
       "kind": "e2e",
       "covers": [
@@ -157,7 +157,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -167,9 +167,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -197,7 +201,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -207,9 +211,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -237,7 +245,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -247,9 +255,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -277,7 +289,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -287,9 +299,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -317,7 +333,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -327,9 +343,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
