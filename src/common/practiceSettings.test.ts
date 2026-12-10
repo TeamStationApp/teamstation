@@ -74,7 +74,7 @@ describe('a season’s practice settings', () => {
     for (const from of ['2027-02-02', '2027-02-24', '2027-03-06'])
       expect(() =>
         asPracticeSettings({ blocks: [block, { ...next, from }] })
-      ).throws('Practice blocks can’t overlap')
+      ).throws('Practice date windows can’t overlap')
   })
   it('requires grid-aligned times and lengths, bounded whole counts and valid calendar days', () => {
     for (const minutes of [0, 29, 45, 241, Infinity, '90', null])
@@ -88,9 +88,11 @@ describe('a season’s practice settings', () => {
     expect(() => asPracticeSettings(null)).throws('practice settings')
     expect(() => asPracticeSettings({ sameSlot: 1 })).throws('same night')
     for (const blocks of [null, Array(21).fill(block)])
-      expect(() => asPracticeSettings({ blocks })).throws('20 practice blocks')
+      expect(() => asPracticeSettings({ blocks })).throws(
+        '20 practice date windows'
+      )
     expect(() => asPracticeSettings({ blocks: [false] })).throws(
-      'practice block'
+      'practice date window'
     )
     for (const badBlock of [
       { from: '2027-02-30' },

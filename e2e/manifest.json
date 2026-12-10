@@ -52455,7 +52455,7 @@
     },
     {
       "id": "schedule/practices/settings#blocks-and-blackouts",
-      "title": "Practice blocks and blackouts persist and overlapping dates are refused",
+      "title": "Practice date windows and blackouts persist and overlapping dates are refused",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPracticesScreen.tsx",

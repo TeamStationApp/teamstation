@@ -27,7 +27,7 @@
 
 - added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
 - added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
-- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice block.
+- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice date window.
 - added: Venue owners can create practice-only fields by leaving every game size unchecked.
 - added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
 - added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
