@@ -8,7 +8,7 @@ import { scriptLiteral } from '../pageScript'
 
 /**
  * The web steps the head coach and restored team page specs share, the
- * legacy refinements rig's (`e2e/rigs/refinementsMaestro.ts`) on a page the
+ * legacy refinements rig's (`src/test/refinementsMaestro.ts`) on a page the
  * runner opens: every step on the page goes through maestro-d, and the page
  * itself is only read.
  */

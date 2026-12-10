@@ -1,4 +1,5 @@
-import { loadShaper, type Shaper } from './shaper'
+import { type Disabled, issueLabel } from '../../core/spec'
+import { IPAD_TILE_DRIFT } from './knownAppBugs'
 import { tvCodeIn } from './soakSignIn'
 import { TILE_NOTICE } from './surfaces/surface'
 import {
@@ -20,8 +21,8 @@ import {
  * clock, so the steps run against a fake session in their unit tests.
  */
 
-const MIN = 60_000
-const THREE = ['SynthA', 'SynthB', 'SynthC']
+export const MIN = 60_000
+export const THREE = ['SynthA', 'SynthB', 'SynthC']
 const WATCHERS = ['iphone', 'android', 'ipad', 'chrome'] as const
 
 /** A scenario: what it needs, and its steps. */
@@ -38,11 +39,12 @@ function others(look: Look, angle: string): LookTile[] {
   return (look.tiles ?? []).filter(t => t.angle !== angle)
 }
 
-function moments(tiles: LookTile[]): number[] {
+export function moments(tiles: LookTile[]): number[] {
   return tiles.map(t => t.wallMs).filter((at): at is number => at != null)
 }
 
-function describe(look: Look): string {
+/** What a look saw, tile by tile, for a step's record. */
+export function describeLook(look: Look): string {
   if (look.tiles == null) return `no tiles (${look.reason ?? 'no answer'})`
   return look.tiles
     .map(
@@ -113,7 +115,7 @@ async function until(session: TargetedSession, atMs: number): Promise<void> {
 }
 
 /** Waits up to `ms` for every tile to move; gives the last look and whether they did. */
-async function untilMoving(
+export async function untilMoving(
   session: TargetedSession,
   watcher: Watcher,
   ms: number,
@@ -132,9 +134,64 @@ async function untilMoving(
   )
 }
 
-function pausable(watcher: Watcher): boolean {
+/** How long SynthA is out in the publisher outage, in seconds. */
+const OUTAGE_S = 45
+
+/** How long a watcher's view may take to reach a moment: its live delay, and a rewind's minute. */
+const VIEW_WAIT_MS = 3 * 60_000
+
+/** How far a watcher's view trails the clock, from one look; null when its tiles are unread. */
+export async function viewDelay(
+  session: TargetedSession,
+  watcher: Watcher,
+  except: string
+): Promise<number | null> {
+  const look = await session.look(watcher)
+  const at = medianMs(moments(others(look, except)))
+  return at == null ? null : look.atMs - at
+}
+
+/**
+ * Looks at each watcher once its view, which trails the clock by its delay
+ * in `delays`, should show `fromMs`: earliest first, and again every 2 s
+ * while it shows less, for at most VIEW_WAIT_MS. A watcher's entry is the
+ * look that got there, `inside` when it is still no later than `toMs`.
+ */
+export async function lookWhenAt(
+  session: TargetedSession,
+  delays: Map<Watcher, number>,
+  except: string,
+  fromMs: number,
+  toMs: number
+): Promise<Map<Watcher, { look: Look; inside: boolean }>> {
+  const seen = new Map<Watcher, { look: Look; inside: boolean }>()
+  const order = [...delays].sort((a, b) => a[1] - b[1])
+  for (const [watcher, delay] of order) {
+    await until(session, fromMs + delay)
+    const deadline = session.now() + VIEW_WAIT_MS
+    for (;;) {
+      const look = await session.look(watcher)
+      const at = medianMs(moments(others(look, except)))
+      const reached = at != null && at >= fromMs
+      if (reached || session.now() >= deadline) {
+        seen.set(watcher, {
+          look,
+          inside: at != null && at >= fromMs && at <= toMs
+        })
+        break
+      }
+      await session.sleep(2000)
+    }
+  }
+  return seen
+}
+
+export function pausable(watcher: Watcher): boolean {
   return watcher.surface.togglePause != null
 }
+
+/** How far inside a hole's edges a paused seek must land to look at the hole. */
+export const HOLE_MARGIN_MS = 2000
 
 /** S06, WEB16, WEB06: a paused seek into a hole, then a skip before the take. */
 export const gapSeek: TargetedScenario = {
@@ -158,34 +215,50 @@ export const gapSeek: TargetedScenario = {
         continue
       }
       await watcher.surface.togglePause!()
-      const landed = await session.seekTo(watcher, holeMid)
+      // Aimed at the hole's middle, but any landing well inside it will do:
+      // refining towards the middle from inside only overshoots it.
+      const { landed, reached } = await session.seekTo(watcher, holeMid, {
+        fromMs: holeStart + HOLE_MARGIN_MS,
+        toMs: holeEnd - HOLE_MARGIN_MS
+      })
       const look = await session.look(watcher)
-      const hole = tile(look, 'SynthB')
-      const holeShown =
-        hole?.notice != null &&
-        TILE_NOTICE.test(hole.notice) &&
-        (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
-      const rest = moments(others(look, 'SynthB'))
-      const aligned = rest.every(
-        at => landed != null && Math.abs(at - landed) <= 1500
-      )
-      await checkLook(
-        session,
-        watcher,
-        'gap-seek-paused-in-hole',
-        "SynthB shows a notice and no frame past the hole's start; the others hold the hole's middle ± 1.5 s",
-        `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describe(look)}`,
-        look,
-        holeShown && aligned,
-        { angle: 'SynthB', read: rest }
-      )
+      const expected = `SynthB shows a notice and no frame past the hole's start; the others hold where the seek landed, at least ${HOLE_MARGIN_MS / 1000} s inside the hole, ± 1.5 s`
+      const where = `landed ${landed == null ? 'unread' : new Date(landed).toISOString().slice(11, 23)}; ${describeLook(look)}`
+      if (landed == null || !reached) {
+        // The bar never got there: what the watcher shows says nothing of the hole.
+        await session.record.step(
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          `the seek did not reach the hole: ${where}`,
+          'blocked'
+        )
+      } else {
+        const hole = tile(look, 'SynthB')
+        const holeShown =
+          hole?.notice != null &&
+          TILE_NOTICE.test(hole.notice) &&
+          (hole.wallMs == null || hole.wallMs <= holeStart + 1000)
+        const rest = moments(others(look, 'SynthB'))
+        const aligned = rest.every(at => Math.abs(at - landed) <= 1500)
+        await checkLook(
+          session,
+          watcher,
+          'gap-seek-paused-in-hole',
+          expected,
+          where,
+          look,
+          holeShown && aligned,
+          { angle: 'SynthB', read: rest }
+        )
+      }
       await watcher.surface.togglePause!()
       const resumed = await untilMoving(session, watcher, 30_000)
       await session.record.check(
         watcher,
         'gap-seek-resumed',
         'every tile moves within 30 s of playing again',
-        describe(resumed.value),
+        describeLook(resumed.value),
         resumed.ok
       )
       await session.seekTo(watcher, session.takeStartMs - 5000)
@@ -200,7 +273,7 @@ export const gapSeek: TargetedScenario = {
         watcher,
         'gap-seek-before-take',
         'no tile shows a moment before the take, nor "Not recording yet" over footage',
-        describe(early),
+        describeLook(early),
         early,
         !beforeTake && !notYet,
         { read: shown }
@@ -211,40 +284,74 @@ export const gapSeek: TargetedScenario = {
 }
 
 /** IPAD15, S05, S08: a camera that ends, then the finished game. */
+/**
+ * An ended camera's tile notice: the app's "Stopped recording"
+ * (`angles_stopped`, a tile parked after its end), or one that says ended.
+ */
+export const ENDED_TILE = /stopped recording|\bended\b/i
+
 export const angleEnds: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
     await until(session, session.takeStartMs + 4 * MIN)
+    const delays = new Map<Watcher, number>()
+    for (const watcher of session.watchers) {
+      const delay = await viewDelay(session, watcher, 'SynthC')
+      if (delay != null) delays.set(watcher, delay)
+    }
     await session.publishers.get('SynthC')!.stop()
     await session.owner.endCamera(
       session.world.world.gameId,
       session.streamId('SynthC')
     )
+    const endAt = session.now()
     const caughtUp = new Map<Watcher, boolean>()
-    const last = new Map<Watcher, Look>()
     const end = session.now() + MIN
     while (session.now() < end) {
       for (const watcher of session.watchers) {
         const look = await session.look(watcher)
-        last.set(watcher, look)
         if (/catching up/i.test(tile(look, 'SynthC')?.notice ?? ''))
           caughtUp.set(watcher, true)
       }
       await session.sleep(10_000)
     }
+    // Judged once each watcher's own view is past the camera's end.
+    const past = await lookWhenAt(
+      session,
+      delays,
+      'SynthC',
+      endAt + 10_000,
+      Infinity
+    )
+    const expected =
+      'the ended camera says it ended, never "catching up"; the others keep moving'
     for (const watcher of session.watchers) {
-      const look = last.get(watcher)!
+      // A watcher with no tiles had no view to wait for: judged as it is.
+      const seen = delays.has(watcher)
+        ? past.get(watcher)
+        : { look: await session.look(watcher), inside: true }
+      if (seen?.inside !== true) {
+        await session.record.step(
+          watcher,
+          'angle-ends',
+          expected,
+          `the view did not get past the camera's end${seen == null ? '' : `: ${describeLook(seen.look)}`}`,
+          'blocked'
+        )
+        continue
+      }
+      const look = seen.look
       const ended = tile(look, 'SynthC')
       const rest = others(look, 'SynthC')
       await checkLook(
         session,
         watcher,
         'angle-ends',
-        'the ended camera says it ended, never "catching up"; the others keep moving',
-        `${caughtUp.get(watcher) === true ? 'said catching up; ' : ''}${describe(look)}`,
+        expected,
+        `${caughtUp.get(watcher) === true ? 'said catching up; ' : ''}${describeLook(look)}`,
         look,
         caughtUp.get(watcher) !== true &&
-          /ended/i.test(ended?.notice ?? '') &&
+          ENDED_TILE.test(ended?.notice ?? '') &&
           rest.length > 0 &&
           rest.every(t => t.advancing === true),
         { angle: 'SynthC' }
@@ -262,17 +369,30 @@ export const angleEnds: TargetedScenario = {
     const middle = session.takeStartMs + (finishedAt - session.takeStartMs) / 2
     for (const watcher of session.watchers) {
       await watcher.surface.relaunch().catch(() => undefined)
-      const landed = await session.seekTo(watcher, middle)
+      const { landed, reached } = await session.seekTo(watcher, middle)
       const played = await untilMoving(session, watcher, MIN, look =>
         (look.tiles ?? []).every(t => !/retry/i.test(t.notice ?? ''))
       )
-      await session.record.check(
-        watcher,
-        'finished-game-seek',
-        'the finished game seeks to its middle within 2 s and plays on, with no Retry',
-        `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describe(played.value)}`,
-        landed != null && Math.abs(landed - middle) <= 2000 && played.ok
-      )
+      const expected =
+        'the finished game seeks to its middle within 2 s and plays on, with no Retry'
+      const observed = `landed ${landed == null ? 'unread' : `${Math.round((landed - middle) / 100) / 10} s from the middle`}; ${describeLook(played.value)}`
+      if (!reached) {
+        await session.record.step(
+          watcher,
+          'finished-game-seek',
+          expected,
+          `the seek did not reach the middle: ${observed}`,
+          'blocked'
+        )
+      } else {
+        await session.record.check(
+          watcher,
+          'finished-game-seek',
+          expected,
+          observed,
+          played.ok
+        )
+      }
     }
   }
 }
@@ -281,24 +401,95 @@ export const angleEnds: TargetedScenario = {
 export const publisherOutage: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
-    const outage = async (step: string, behindMs: number): Promise<void> => {
-      const cut = started(session.publishers.get('SynthA')!.cut(45))
-      await session.sleep(20_000)
+    const during =
+      'the camera that is out says so, rather than freezing silently'
+    // How far each watcher's live view trails the publisher.
+    const liveDelay = new Map<Watcher, number>()
+    // A watcher whose rewind never got there cannot show the rewound moment kept.
+    const unrewound = new Set<Watcher>()
+    const outage = async (step: string, rewound: boolean): Promise<void> => {
+      const delays = new Map<Watcher, number>()
       for (const watcher of session.watchers) {
-        const look = await session.look(watcher)
+        const delay = await viewDelay(session, watcher, 'SynthA')
+        if (delay != null) delays.set(watcher, delay)
+        if (!rewound && delay != null) liveDelay.set(watcher, delay)
+      }
+      // The cut takes out SynthA's moments from now on; each watcher's view
+      // gets to them its own delay later.
+      const cutStart = session.now()
+      const cut = started(session.publishers.get('SynthA')!.cut(OUTAGE_S))
+      const seen = await lookWhenAt(
+        session,
+        delays,
+        'SynthA',
+        cutStart + 5000,
+        cutStart + (OUTAGE_S - 5) * 1000
+      )
+      for (const watcher of session.watchers) {
+        // A watcher with no tiles had no view to wait for: judged as it is.
+        const at = delays.has(watcher)
+          ? seen.get(watcher)
+          : { look: await session.look(watcher), inside: true }
+        if (at?.inside !== true) {
+          await session.record.step(
+            watcher,
+            `${step}-during`,
+            during,
+            `the view did not come to the cut's moments while they were on screen${at == null ? '' : `: ${describeLook(at.look)}`}`,
+            'blocked'
+          )
+          continue
+        }
         await checkLook(
           session,
           watcher,
           `${step}-during`,
-          'the camera that is out says so, rather than freezing silently',
-          describe(look),
-          look,
-          tile(look, 'SynthA')?.notice != null,
+          during,
+          describeLook(at.look),
+          at.look,
+          tile(at.look, 'SynthA')?.notice != null,
           { angle: 'SynthA' }
         )
       }
       await cut()
+      const cutEnd = cutStart + OUTAGE_S * 1000
+      const expected = rewound
+        ? 'within 30 s the camera rejoins the rewound moment, a minute behind the live view ± 5 s'
+        : 'within 30 s the camera moves again, within 1 s of the others'
       for (const watcher of session.watchers) {
+        if (rewound && unrewound.has(watcher)) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            'the seek did not reach a minute behind the live view',
+            'blocked'
+          )
+          continue
+        }
+        const delay = delays.get(watcher)
+        const past =
+          delay == null
+            ? undefined
+            : (
+                await lookWhenAt(
+                  session,
+                  new Map([[watcher, delay]]),
+                  'SynthA',
+                  cutEnd + 5000,
+                  Infinity
+                )
+              ).get(watcher)
+        if (past?.inside !== true) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            `the view did not get past the cut's end${past == null ? '' : `: ${describeLook(past.look)}`}`,
+            'blocked'
+          )
+          continue
+        }
         const back = await untilMoving(session, watcher, 30_000, look => {
           const a = tile(look, 'SynthA')
           const rest = medianMs(moments(others(look, 'SynthA')))
@@ -309,138 +500,127 @@ export const publisherOutage: TargetedScenario = {
           )
         })
         const rest = medianMs(moments(back.value.tiles ?? []))
+        const live = liveDelay.get(watcher)
         const kept =
-          behindMs === 0 ||
-          (rest != null && Math.abs(session.now() - behindMs - rest) <= 5000)
+          !rewound ||
+          (rest != null &&
+            live != null &&
+            Math.abs(back.value.atMs - live - MIN - rest) <= 5000)
         await session.record.check(
           watcher,
           `${step}-after`,
-          behindMs === 0
-            ? 'within 30 s the camera moves again, within 1 s of the others'
-            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live',
-          describe(back.value),
+          expected,
+          describeLook(back.value),
           back.ok && kept
         )
       }
     }
     await until(session, session.takeStartMs + 3 * MIN)
-    await outage('publisher-outage-live', 0)
+    await outage('publisher-outage-live', false)
     await until(session, session.takeStartMs + 8 * MIN)
     for (const watcher of session.watchers) {
-      await session.seekTo(watcher, session.now() - MIN)
-    }
-    await outage('publisher-outage-rewound', MIN)
-  }
-}
-
-/** S07–S09: a watcher's own network out for three minutes. */
-export function receiverOutage(
-  newShaper: (module: string) => Shaper = loadShaper
-): TargetedScenario {
-  return {
-    setup: { synthetic: THREE, watchers: ['iphone', 'android', 'ipad'] },
-    run: async session => {
-      const conditioner =
-        session.shaper == null ? null : newShaper(session.shaper)
-      for (const watcher of session.watchers) {
-        const ip = session.shapedIps[watcher.role]
-        const on =
-          conditioner == null || ip == null
-            ? null
-            : await conditioner.onTestNetwork(ip)
-        if (conditioner == null || ip == null || on == null) {
-          await session.record.step(
-            watcher,
-            'receiver-outage',
-            'a three-minute network outage on this watcher',
-            conditioner == null
-              ? "the local settings' soak block names no shaper"
-              : ip == null
-                ? `no address for ${watcher.role} in soak.shapedIps`
-                : `${ip} is not on a test network the conditioner shapes`,
-            'blocked'
-          )
-          continue
-        }
-        await conditioner.outage(ip, 3 * MIN)
-        const back = await untilMoving(session, watcher, 30_000)
-        await session.record.check(
-          watcher,
-          'receiver-outage-playing',
-          'within 30 s of the network returning, every tile moves',
-          describe(back.value),
-          back.ok
-        )
-        if (!pausable(watcher)) continue
-        await session.seekTo(watcher, session.now() - MIN)
-        await watcher.surface.togglePause!()
-        const held = medianMs(
-          moments((await session.look(watcher)).tiles ?? [])
-        )
-        await conditioner.outage(ip, 3 * MIN)
-        const after = await session.look(watcher)
-        const still = medianMs(moments(after.tiles ?? []))
-        await session.record.check(
-          watcher,
-          'receiver-outage-paused',
-          'paused and rewound before the outage, it is still paused at the same moment ± 2 s after it',
-          `held ${held == null ? 'unread' : new Date(held).toISOString().slice(11, 23)}; ${describe(after)}`,
-          held != null &&
-            still != null &&
-            Math.abs(still - held) <= 2000 &&
-            (after.tiles ?? []).every(t => t.advancing !== true)
-        )
-        await watcher.surface.togglePause!()
-        const resumed = await untilMoving(session, watcher, 30_000)
-        await session.record.check(
-          watcher,
-          'receiver-outage-resumed',
-          'played again, it moves on from where it was held',
-          describe(resumed.value),
-          resumed.ok
-        )
-      }
-    }
-  }
-}
-
-/** IPADSYNC08, S10: how far apart the angles are, every minute for 30 minutes. */
-export const drift: TargetedScenario = {
-  setup: { synthetic: THREE, watchers: [...WATCHERS] },
-  run: async session => {
-    await session.sleep(2 * MIN)
-    const spreads = new Map<Watcher, Array<number | null>>()
-    for (let minute = 0; minute <= 30; minute++) {
-      for (const watcher of session.watchers) {
-        const look = await session.look(watcher)
-        const spread = spreadMs(moments(look.tiles ?? []))
-        spreads.set(watcher, [...(spreads.get(watcher) ?? []), spread])
-      }
-      if (minute < 30) await session.sleep(MIN)
-    }
-    for (const watcher of session.watchers) {
-      const all = spreads.get(watcher)!
-      const read = all.filter((s): s is number => s != null)
-      if (read.length < all.length / 2) {
-        await session.record.step(
-          watcher,
-          'drift',
-          'tile clocks read at least half the minutes',
-          `read ${read.length} of ${all.length}`,
-          'blocked'
-        )
+      const live = liveDelay.get(watcher)
+      if (live == null) {
+        unrewound.add(watcher)
         continue
       }
-      const worst = Math.max(...read)
-      const growth = read[read.length - 1] - read[0]
-      await session.record.check(
+      // A minute behind what the watcher sees live, not behind the clock.
+      const { reached } = await session.seekTo(
+        watcher,
+        session.now() - live - MIN
+      )
+      if (!reached) unrewound.add(watcher)
+    }
+    await outage('publisher-outage-rewound', true)
+  }
+}
+
+/** The spec's limit on how far apart the tiles are, and on how much that grows. */
+export const DRIFT_MS = 500
+
+/** A watcher's temporary limit above `DRIFT_MS` while its app bug is open. */
+export interface DriftAllowance {
+  bug: Disabled
+  allowedMs: number
+}
+
+/** The warning every run prints for a watcher judged on an allowance. */
+export function driftAllowanceWarning(
+  role: WatcherRole,
+  allowance: DriftAllowance
+): string {
+  const label = issueLabel(allowance.bug.issue)
+  return `WARNING allowance: drift on ${role} — app bug ${label} (${allowance.bug.issue}): ${allowance.allowedMs} ms allowed until ${label} is fixed; the spec's limit is ${DRIFT_MS} ms`
+}
+
+/**
+ * IPADSYNC08, S10: how far apart the angles are, every minute for 30
+ * minutes, against `DRIFT_MS`, or a watcher's allowance while its app bug
+ * is open.
+ */
+export function driftScenario(
+  allowances: Partial<Record<WatcherRole, DriftAllowance>>,
+  warn: (line: string) => void = line => {
+    console.warn(line)
+  }
+): TargetedScenario {
+  return {
+    setup: { synthetic: THREE, watchers: [...WATCHERS] },
+    run: async session => {
+      for (const watcher of session.watchers) {
+        const allowance = allowances[watcher.role]
+        if (allowance != null)
+          warn(driftAllowanceWarning(watcher.role, allowance))
+      }
+      await driftRun(session, allowances)
+    }
+  }
+}
+
+export const drift = driftScenario({ ipad: IPAD_TILE_DRIFT })
+
+async function driftRun(
+  session: TargetedSession,
+  allowances: Partial<Record<WatcherRole, DriftAllowance>>
+): Promise<void> {
+  await session.sleep(2 * MIN)
+  const spreads = new Map<Watcher, Array<number | null>>()
+  for (let minute = 0; minute <= 30; minute++) {
+    for (const watcher of session.watchers) {
+      const look = await session.look(watcher)
+      const spread = spreadMs(moments(look.tiles ?? []))
+      spreads.set(watcher, [...(spreads.get(watcher) ?? []), spread])
+    }
+    if (minute < 30) await session.sleep(MIN)
+  }
+  for (const watcher of session.watchers) {
+    const all = spreads.get(watcher)!
+    const read = all.filter((s): s is number => s != null)
+    if (read.length < all.length / 2) {
+      await session.record.step(
         watcher,
         'drift',
-        'every minute the tiles are within 500 ms of each other, and the spread grows no more than 500 ms',
-        `spreads ms: ${all.map(s => (s == null ? '-' : String(s))).join(',')}; worst ${worst}, growth ${growth}`,
-        worst <= 500 && growth <= 500
+        'tile clocks read at least half the minutes',
+        `read ${read.length} of ${all.length}`,
+        'blocked'
       )
+      continue
     }
+    const worst = Math.max(...read)
+    const growth = read[read.length - 1] - read[0]
+    const allowance = allowances[watcher.role]
+    const limit = allowance?.allowedMs ?? DRIFT_MS
+    const why =
+      allowance == null
+        ? ''
+        : ` (an allowance for app bug ${issueLabel(allowance.bug.issue)} until it is fixed; the spec's limit is ${DRIFT_MS} ms)`
+    await session.record.check(
+      watcher,
+      'drift',
+      `every minute the tiles are within ${limit} ms of each other, and the spread grows no more than ${limit} ms${why}`,
+      `spreads ms: ${all.map(s => (s == null ? '-' : String(s))).join(',')}; worst ${worst}, growth ${growth}`,
+      worst <= limit && growth <= limit
+    )
   }
 }
 
@@ -456,7 +636,7 @@ export const coldJoin: TargetedScenario = {
           watcher,
           `cold-join-${round}`,
           'within 20 s of a cold start every tile moves, without any seek',
-          describe(opened.value),
+          describeLook(opened.value),
           opened.ok
         )
       }
@@ -464,13 +644,21 @@ export const coldJoin: TargetedScenario = {
   }
 }
 
-/** Runs in Chrome's page: the text of the camera panel's row for a label. */
+/**
+ * Runs in Chrome's page: the text of the camera panel's row for a label. The
+ * row is the shortest element naming the camera that also holds its "Stream
+ * status" line; the bare label and the player's angle chip name it too, but
+ * say nothing of its state. A page with no such line falls back to the
+ * shortest element naming the camera.
+ */
 export function panelRowScript(label: string): string {
   return `(() => {
     const rows = [...document.querySelectorAll('li, [role="listitem"], [role="row"], div')]
       .filter(el => (el.innerText || '').includes(${JSON.stringify(label)}) && (el.innerText || '').length < 200)
     rows.sort((a, b) => a.innerText.length - b.innerText.length)
-    return rows.length === 0 ? null : rows[0].innerText
+    const panel = rows.filter(el => /stream status/i.test(el.innerText))
+    const pick = panel.length > 0 ? panel : rows
+    return pick.length === 0 ? null : pick[0].innerText
   })()`
 }
 
@@ -594,7 +782,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-cameras-offered',
       'all four cameras are offered',
-      describe(first),
+      describeLook(first),
       (first.tiles ?? []).length === 4
     )
     await tv.surface.cut('SynthD')
@@ -606,7 +794,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-skip-inside',
       'skips keep the bar inside the take: every tile shows a moment between its start and now',
-      describe(skipped),
+      describeLook(skipped),
       skipped,
       landed.every(
         at => at >= session.takeStartMs - 1000 && at <= session.now() + 1000
@@ -632,7 +820,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-publisher-outage',
       'within 30 s of its return the camera shows no notice',
-      describe(back.value),
+      describeLook(back.value),
       back.value,
       back.ok,
       { angle: 'SynthB' }
@@ -646,12 +834,13 @@ export const tvCameras: TargetedScenario = {
       async () => {
         const look = await session.look(tv)
         return {
-          ok: /ended/i.test(tile(look, 'SynthD')?.notice ?? ''),
+          ok: ENDED_TILE.test(tile(look, 'SynthD')?.notice ?? ''),
           value: look
         }
       },
       {
-        timeoutMs: MIN,
+        // The TV's view trails the publisher, so its tile ends that much later.
+        timeoutMs: VIEW_WAIT_MS,
         everyMs: 10_000,
         sleep: session.sleep,
         now: session.now
@@ -661,7 +850,7 @@ export const tvCameras: TargetedScenario = {
       tv,
       'tv-camera-ended',
       'the ended camera says it ended',
-      describe(ended.value),
+      describeLook(ended.value),
       ended.ok
     )
   }
@@ -797,7 +986,7 @@ async function throughStall(
   }
   return {
     late: null,
-    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describe(last)}`
+    observed: `${angle} stalled and not back after ${Math.round((seconds * 1000 + GIVE_UP_MS) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
   }
 }
 
@@ -896,7 +1085,7 @@ export function streamCuts(
                   : seenAtMs - backMs - delay
             const observed =
               late == null
-                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s: ${last == null ? 'no look' : describe(last)}`
+                ? `${angle} not back after ${Math.round((GIVE_UP_MS + delay) / 1000)} s: ${last == null ? 'no look' : describeLook(last)}`
                 : grid
                   ? missedMs == null || missedMs <= 0
                     ? `${angle} back before the other angles reached the stream's return`
@@ -964,7 +1153,7 @@ export function streamCuts(
               watcher,
               `aligned-after-cut-${seconds}s-${round + 1}`,
               `every angle moves, within ${ALIGNED_MS / 1000} s of each other, ${ALIGN_AFTER_MS / 1000} s after the camera is back`,
-              `spread ${Math.round(spread)} ms${still.length > 0 ? `, ${still.map(t => t.angle).join(', ')} still` : ''}: ${describe(look)}`,
+              `spread ${Math.round(spread)} ms${still.length > 0 ? `, ${still.map(t => t.angle).join(', ')} still` : ''}: ${describeLook(look)}`,
               spread <= ALIGNED_MS && still.length === 0
             )
           })

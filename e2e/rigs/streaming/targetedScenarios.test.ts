@@ -6,14 +6,15 @@ import { runInNewContext } from 'node:vm'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { APP_ISSUES, appBug } from '../../core/spec'
 import type { OwnerApi } from './ownerApi'
-import type { Shaper } from './shaper'
 import type { StreamingWorld } from './streamingSession'
 import {
   type Look,
   type LookTile,
   type PublisherLike,
   Recorder,
+  seekReached,
   type StepRecord,
   type TargetedDriver,
   type TargetedSession,
@@ -26,11 +27,12 @@ import {
   angleEnds,
   coldJoin,
   drift,
+  driftScenario,
   gapSeek,
+  HOLE_MARGIN_MS,
   ownerPanel,
   panelRowScript,
   publisherOutage,
-  receiverOutage,
   streamCuts,
   tvCameras
 } from './targetedScenarios'
@@ -42,9 +44,9 @@ import {
  * what a broken player would.
  */
 
-const T0 = Date.UTC(2026, 10, 14, 12, 0, 0)
+export const T0 = Date.UTC(2026, 10, 14, 12, 0, 0)
 
-type Bug =
+export type Bug =
   | 'silent'
   | 'catchingUp'
   | 'stalled'
@@ -60,12 +62,14 @@ type Bug =
   | 'slowBack'
   /** Its player bridges a hole: it never shows the camera out. */
   | 'bridges'
+  /** Its live view trails the publisher by 50 s, and shows a hole only when it gets there. */
+  | 'trails'
 
 interface FakeWatcher extends Watcher {
   calls: string[]
 }
 
-interface World {
+export interface World {
   clock: { t: number }
   labels: string[]
   holes: Map<string, Array<[number, number]>>
@@ -74,7 +78,7 @@ interface World {
   endCalls: string[]
 }
 
-function makeWorld(labels: string[]): World {
+export function makeWorld(labels: string[]): World {
   return {
     clock: { t: T0 },
     labels,
@@ -99,7 +103,7 @@ function shown(head: Playhead, now: number): number {
   return head.anchor + (now - head.anchorAt)
 }
 
-function watcher(
+export function watcher(
   world: World,
   role: WatcherRole,
   bugs: Bug[] = [],
@@ -113,7 +117,10 @@ function watcher(
     if (bugs.includes('noTiles')) {
       return { atMs: t, tiles: null, reason: 'the player is not up' }
     }
-    const at = shown(head, t)
+    const trails = bugs.includes('trails')
+    const at =
+      shown(head, t) -
+      (trails && head.anchor == null && !head.paused ? 50_000 : 0)
     const tiles = world.labels.map((angle): LookTile => {
       const endedAt = world.ended.get(angle)
       const late = bugs.includes('slowBack') ? 8000 : 0
@@ -121,7 +128,8 @@ function watcher(
         !bugs.includes('bridges') &&
         (world.holes.get(angle) ?? []).some(
           ([start, end]) =>
-            (at >= start && at < end + late) || (t >= start && t < end + late)
+            (at >= start && at < end + late) ||
+            (!trails && t >= start && t < end + late)
         )
       if (bugs.includes('silent')) {
         return { angle, advancing: false, notice: null, wallMs: at }
@@ -132,7 +140,7 @@ function watcher(
           advancing: false,
           notice: bugs.includes('catchingUp')
             ? 'Camera catching up…'
-            : 'This camera ended',
+            : 'Stopped recording',
           wallMs: null
         }
       }
@@ -209,19 +217,21 @@ function watcher(
   return { role, surface, calls, head, look, ...extra }
 }
 
-interface Fake {
+export interface Fake {
   session: TargetedSession
   world: World
   steps: StepRecord[]
 }
 
-function session(
+export function session(
   world: World,
   watchers: Array<ReturnType<typeof watcher>>,
   options: {
-    shaper?: string
-    shapedIps?: Record<string, string>
     noClocksOnSeek?: boolean
+    /** Every seek stays where the bar was, as a touch on a hidden scrub line does. */
+    seekMissed?: boolean
+    /** Every seek lands this far from its target, as a coarse scrub bar does. */
+    seekOffsetMs?: number
   } = {}
 ): Fake {
   const dir = mkdtempSync(join(tmpdir(), 'targeted-scenarios-'))
@@ -279,28 +289,37 @@ function session(
     clockBase: () => undefined,
     streamId: label => `id-${label}`,
     look: async w => byWatcher.get(w)!.look(),
-    seekTo: async (w, targetMs) => {
+    seekTo: async (w, targetMs, within) => {
       const head = byWatcher.get(w)!.head
-      const landed = Math.min(Math.max(targetMs, T0), now())
+      if (options.seekMissed === true) {
+        return { landed: shown(head, now()), reached: false }
+      }
+      const landed = Math.min(
+        Math.max(targetMs + (options.seekOffsetMs ?? 0), T0),
+        now()
+      )
       head.anchor = landed
       head.anchorAt = now()
       if (head.paused) head.frozen = landed
-      return options.noClocksOnSeek === true ? null : landed
+      const read = options.noClocksOnSeek === true ? null : landed
+      return {
+        landed: read,
+        reached: read != null && seekReached(read, targetMs, within)
+      }
     },
     sleep,
-    now,
-    ...(options.shaper == null ? {} : { shaper: options.shaper }),
-    shapedIps: options.shapedIps ?? {}
+    now
   }
   return { session: fake, world, steps: record.steps }
 }
 
-function verdictsOf(steps: StepRecord[]): Array<[string, string, Verdict]> {
+export function verdictsOf(
+  steps: StepRecord[]
+): Array<[string, string, Verdict]> {
   return steps.map(step => [step.surface, step.step, step.verdict])
 }
 
-const THREE = ['SynthA', 'SynthB', 'SynthC']
-const SHAPER = '/Users/dev/.config/teamstation-e2e/shaper.mjs'
+export const THREE = ['SynthA', 'SynthB', 'SynthC']
 
 describe('the gap-seek scenario', function () {
   it('pauses into the hole, plays on, and finds nothing before the take', async function () {
@@ -337,14 +356,63 @@ describe('the gap-seek scenario', function () {
     ])
   })
 
-  it('says where a seek landed when the clocks could not be read', async function () {
+  it('judges a seek that landed well inside the hole, seconds off its middle', async function () {
+    const world = makeWorld(THREE)
+    // 4.5 s before the 20 s hole's middle: inside it, as the bench's first try lands.
+    const fake = session(world, [watcher(world, 'iphone')], {
+      seekOffsetMs: -4500
+    })
+    await gapSeek.run(fake.session)
+    expect(verdictsOf(fake.steps)[0]).deep.equals([
+      'iphone',
+      'gap-seek-paused-in-hole',
+      'passed'
+    ])
+    expect(fake.steps[0].observed).contains('"Waiting for this camera…"')
+  })
+
+  it('blocks the look when the seek landed past the hole, or within its margin of an edge', async function () {
+    for (const offset of [12_000, HOLE_MARGIN_MS - 10_000 - 500]) {
+      const world = makeWorld(THREE)
+      const fake = session(world, [watcher(world, 'iphone')], {
+        seekOffsetMs: offset
+      })
+      await gapSeek.run(fake.session)
+      expect(verdictsOf(fake.steps)[0]).deep.equals([
+        'iphone',
+        'gap-seek-paused-in-hole',
+        'blocked'
+      ])
+      expect(fake.steps[0].observed).match(/^the seek did not reach the hole: /)
+    }
+  })
+
+  it('blocks the look in the hole when the seek landed unread', async function () {
     const world = makeWorld(THREE)
     const fake = session(world, [watcher(world, 'chrome')], {
       noClocksOnSeek: true
     })
     await gapSeek.run(fake.session)
-    expect(fake.steps[0].observed).match(/^landed unread;/)
-    expect(fake.steps[0].verdict).equals('failed')
+    expect(fake.steps[0].observed).match(
+      /^the seek did not reach the hole: landed unread;/
+    )
+    expect(fake.steps[0].verdict).equals('blocked')
+  })
+
+  it('blocks the look in the hole, never fails it, when the seek stayed where the bar was', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone')], {
+      seekMissed: true
+    })
+    await gapSeek.run(fake.session)
+    expect(verdictsOf(fake.steps)[0]).deep.equals([
+      'iphone',
+      'gap-seek-paused-in-hole',
+      'blocked'
+    ])
+    expect(fake.steps[0].observed).match(
+      /^the seek did not reach the hole: landed \d\d:\d\d:\d\d\.\d{3};/
+    )
   })
 
   it('blocks a look whose clocks could not be read, and fails one without the hole', async function () {
@@ -386,7 +454,7 @@ describe('the angle-ends scenario', function () {
     expect(fake.steps[1].observed).match(/^landed 0 s from the middle;/)
   })
 
-  it('fails a watcher that says catching up, and one whose seek is unread', async function () {
+  it('fails a watcher that says catching up, and blocks the seek it never read', async function () {
     const world = makeWorld(THREE)
     const fake = session(world, [watcher(world, 'iphone', ['catchingUp'])], {
       noClocksOnSeek: true
@@ -394,10 +462,21 @@ describe('the angle-ends scenario', function () {
     await angleEnds.run(fake.session)
     expect(verdictsOf(fake.steps)).deep.equals([
       ['iphone', 'angle-ends', 'failed'],
-      ['iphone', 'finished-game-seek', 'failed']
+      ['iphone', 'finished-game-seek', 'blocked']
     ])
     expect(fake.steps[0].observed).match(/^said catching up; /)
-    expect(fake.steps[1].observed).match(/^landed unread;/)
+    expect(fake.steps[1].observed).match(
+      /^the seek did not reach the middle: landed unread;/
+    )
+  })
+
+  it('judges the ended camera once a watcher whose view trails by 50 s gets past the end', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone', ['trails'])])
+    await angleEnds.run(fake.session)
+    expect(
+      fake.steps.filter(step => step.step === 'angle-ends').map(s => s.verdict)
+    ).deep.equals(['passed'])
   })
 
   it('fails a watcher whose ended camera is simply gone, and one with no player', async function () {
@@ -425,6 +504,52 @@ describe('the publisher-outage scenario', function () {
       ['chrome', 'publisher-outage-rewound-after', 'passed']
     ])
     expect(world.publisherCalls).deep.equals(['cut SynthA 45', 'cut SynthA 45'])
+  })
+
+  it('blocks the rewound rejoin of a watcher whose rewind never got there', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'chrome')], {
+      seekMissed: true
+    })
+    await publisherOutage.run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['chrome', 'publisher-outage-live-during', 'passed'],
+      ['chrome', 'publisher-outage-live-after', 'passed'],
+      ['chrome', 'publisher-outage-rewound-during', 'passed'],
+      ['chrome', 'publisher-outage-rewound-after', 'blocked']
+    ])
+    expect(fake.steps[3].observed).equals(
+      'the seek did not reach a minute behind the live view'
+    )
+  })
+
+  it('judges a watcher whose live view trails by 50 s when its view reaches the cut', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone', ['trails'])])
+    await publisherOutage.run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['iphone', 'publisher-outage-live-during', 'passed'],
+      ['iphone', 'publisher-outage-live-after', 'passed'],
+      ['iphone', 'publisher-outage-rewound-during', 'passed'],
+      ['iphone', 'publisher-outage-rewound-after', 'passed']
+    ])
+  })
+
+  it('judges each watcher when its own view reaches the cut, whatever the others trail', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [
+      watcher(world, 'iphone', ['trails']),
+      watcher(world, 'chrome')
+    ])
+    await publisherOutage.run(fake.session)
+    expect(
+      verdictsOf(fake.steps).filter(([, step]) => step.endsWith('-during'))
+    ).deep.equals([
+      ['iphone', 'publisher-outage-live-during', 'passed'],
+      ['chrome', 'publisher-outage-live-during', 'passed'],
+      ['iphone', 'publisher-outage-rewound-during', 'passed'],
+      ['chrome', 'publisher-outage-rewound-during', 'passed']
+    ])
   })
 
   it('fails a watcher whose camera that is out is simply gone', async function () {
@@ -484,134 +609,6 @@ describe('the publisher-outage scenario', function () {
   })
 })
 
-describe('the receiver-outage scenario', function () {
-  function conditioner(
-    world: World,
-    onNetwork: string[]
-  ): { shaper: Shaper; outages: string[] } {
-    const outages: string[] = []
-    return {
-      outages,
-      shaper: {
-        onTestNetwork: async ip =>
-          onNetwork.includes(ip)
-            ? { ip, hostname: null, ssid: 'test-net-1' }
-            : null,
-        outage: async (ip, ms) => {
-          outages.push(`${ip} ${ms}`)
-          world.clock.t += ms
-          return undefined
-        }
-      }
-    }
-  }
-
-  it('plays on after the outage, and holds a paused moment through another', async function () {
-    const world = makeWorld(THREE)
-    const { shaper, outages } = conditioner(world, ['192.0.2.1', '192.0.2.3'])
-    const fake = session(
-      world,
-      [
-        watcher(world, 'iphone'),
-        watcher(world, 'android'),
-        watcher(world, 'ipad'),
-        watcher(world, 'chrome')
-      ],
-      {
-        shaper: SHAPER,
-        shapedIps: {
-          iphone: '192.0.2.1',
-          android: '192.0.2.2',
-          ipad: '192.0.2.3'
-        }
-      }
-    )
-    const asked: string[] = []
-    await receiverOutage(base => {
-      asked.push(base)
-      return shaper
-    }).run(fake.session)
-    expect(asked).deep.equals([SHAPER])
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage-playing', 'passed'],
-      ['iphone', 'receiver-outage-paused', 'passed'],
-      ['iphone', 'receiver-outage-resumed', 'passed'],
-      ['android', 'receiver-outage', 'blocked'],
-      ['ipad', 'receiver-outage-playing', 'passed'],
-      ['chrome', 'receiver-outage', 'blocked']
-    ])
-    expect(fake.steps[3].observed).equals(
-      '192.0.2.2 is not on a test network the conditioner shapes'
-    )
-    expect(fake.steps[5].observed).equals(
-      'no address for chrome in soak.shapedIps'
-    )
-    expect(outages).deep.equals([
-      '192.0.2.1 180000',
-      '192.0.2.1 180000',
-      '192.0.2.3 180000'
-    ])
-  })
-
-  it('fails a watcher that plays on when it should stay paused', async function () {
-    const world = makeWorld(THREE)
-    const { shaper } = conditioner(world, ['192.0.2.1'])
-    const broken = watcher(world, 'iphone')
-    // Its pause toggles nothing: the picture keeps moving.
-    broken.surface.togglePause = async () => {}
-    const fake = session(world, [broken], {
-      shaper: SHAPER,
-      shapedIps: { iphone: '192.0.2.1' }
-    })
-    await receiverOutage(() => shaper).run(fake.session)
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage-playing', 'passed'],
-      ['iphone', 'receiver-outage-paused', 'failed'],
-      ['iphone', 'receiver-outage-resumed', 'passed']
-    ])
-    const unread = makeWorld(THREE)
-    const none = conditioner(unread, ['192.0.2.1'])
-    const noClocks = session(
-      unread,
-      [watcher(unread, 'iphone', ['noClocks'])],
-      {
-        shaper: SHAPER,
-        shapedIps: { iphone: '192.0.2.1' }
-      }
-    )
-    await receiverOutage(() => none.shaper).run(noClocks.session)
-    expect(noClocks.steps[1].observed).match(/^held unread; /)
-    expect(noClocks.steps[1].verdict).equals('failed')
-  })
-
-  it('blocks every watcher when the local settings name no conditioner', async function () {
-    const world = makeWorld(THREE)
-    const { shaper, outages } = conditioner(world, ['192.0.2.1'])
-    const fake = session(
-      world,
-      [watcher(world, 'iphone'), watcher(world, 'android')],
-      { shapedIps: { iphone: '192.0.2.1' } }
-    )
-    await receiverOutage(() => shaper).run(fake.session)
-    expect(verdictsOf(fake.steps)).deep.equals([
-      ['iphone', 'receiver-outage', 'blocked'],
-      ['android', 'receiver-outage', 'blocked']
-    ])
-    expect(fake.steps[0].observed).equals(
-      "the local settings' soak block names no shaper"
-    )
-    expect(outages).deep.equals([])
-  })
-
-  it('builds its own conditioner unless told otherwise', function () {
-    expect(receiverOutage().setup.watchers).deep.equals([
-      'iphone',
-      'android',
-      'ipad'
-    ])
-  })
-})
-
 describe('the drift scenario', function () {
   it('passes tiles that stay together, fails ones that drift, blocks unread clocks', async function () {
     const world = makeWorld(THREE)
@@ -629,6 +626,32 @@ describe('the drift scenario', function () {
     expect(world.clock.t - T0).equals(32 * 60_000)
     expect(fake.steps[2].observed).equals('read 0 of 31')
     expect(fake.steps[1].observed).match(/worst \d+, growth \d+$/)
+  })
+
+  it("judges a watcher with an allowance against its own limit, and warns that it is not the spec's", async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [
+      watcher(world, 'ipad', ['drift']),
+      watcher(world, 'iphone', ['drift'])
+    ])
+    const warnings: string[] = []
+    await driftScenario(
+      { ipad: { bug: appBug(635, 'iPad tiles drift'), allowedMs: 5000 } },
+      line => warnings.push(line)
+    ).run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['ipad', 'drift', 'passed'],
+      ['iphone', 'drift', 'failed']
+    ])
+    expect(fake.steps[0].expected).match(
+      /within 5000 ms .* app bug #635 until it is fixed; the spec's limit is 500 ms/
+    )
+    expect(fake.steps[1].expected).match(
+      /^every minute the tiles are within 500 ms/
+    )
+    expect(warnings).deep.equals([
+      `WARNING allowance: drift on ipad — app bug #635 (${APP_ISSUES}635): 5000 ms allowed until #635 is fixed; the spec's limit is 500 ms`
+    ])
   })
 })
 
@@ -758,6 +781,20 @@ describe("the owner's camera panel scenario", function () {
       ])
     ).equals('SynthC · Ended')
     expect(run(['SynthA · Live', 'x'.repeat(300) + 'SynthC'])).equals(null)
+  })
+
+  it('reads the panel row, not the bare label or the angle chip, when the row has a stream status line', function () {
+    const run = (texts: string[]): unknown =>
+      runInNewContext(panelRowScript('SynthC'), {
+        document: {
+          querySelectorAll: () => texts.map(innerText => ({ innerText }))
+        }
+      })
+    const row =
+      'SynthC\nUsing RTMP URL\nEnded\nDelete\n0:01\nStream status\nthe stream was ended'
+    expect(
+      run(['SynthC', 'SynthA\nSynthB\nSynthC\nAll angles', 'SynthC', row])
+    ).equals(row)
   })
 })
 

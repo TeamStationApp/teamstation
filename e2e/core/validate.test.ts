@@ -1,13 +1,19 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { loadSpec } from './manifest'
+import { loadSpec, ROOT, testFiles } from './manifest'
 import { filesReaching } from './modules'
-import { needProblems, PHONE_NETWORK, shapingProblems } from './validate'
+import {
+  infraProblems,
+  needProblems,
+  oldVocabularyProblems,
+  PHONE_NETWORK,
+  shapingProblems
+} from './validate'
 
 /** A temporary root holding `files` (path to text). */
 function rootWith(files: Record<string, string>): string {
@@ -47,7 +53,7 @@ describe('shapingProblems', function () {
       [PHONE_NETWORK]: 'export const drop = 1\n',
       [SPEC]: specText(HELPER, ['ios-phone'])
     })
-    expect(shapingProblems(root, [SPEC], new Set())).deep.equals([
+    expect(shapingProblems(root, [SPEC])).deep.equals([
       `${SPEC}: reaches ${PHONE_NETWORK} but declares network-shaping on no role and no scenario`
     ])
   })
@@ -61,7 +67,7 @@ describe('shapingProblems', function () {
         'ios-phone'
       ])
     })
-    expect(shapingProblems(root, [SPEC], new Set())).to.have.length(1)
+    expect(shapingProblems(root, [SPEC])).to.have.length(1)
   })
 
   it('is clean once one scenario or one role declares network-shaping', function () {
@@ -71,24 +77,28 @@ describe('shapingProblems', function () {
         shaped: ['network-shaping']
       })
     })
-    expect(shapingProblems(byScenario, [SPEC], new Set())).deep.equals([])
+    expect(shapingProblems(byScenario, [SPEC])).deep.equals([])
     const byRole = rootWith({
       [PHONE_NETWORK]: 'export const drop = 1\n',
       [SPEC]: specText(HELPER, ['ios-phone', 'network-shaping'])
     })
-    expect(shapingProblems(byRole, [SPEC], new Set())).deep.equals([])
+    expect(shapingProblems(byRole, [SPEC])).deep.equals([])
     // Another feature is not shaping.
     const appearance = rootWith({
       [PHONE_NETWORK]: 'export const drop = 1\n',
       [SPEC]: specText(HELPER, ['ios-phone'], { shaped: ['appearance'] })
     })
-    expect(shapingProblems(appearance, [SPEC], new Set())).to.have.length(1)
+    expect(shapingProblems(appearance, [SPEC])).to.have.length(1)
   })
 
-  it('skips a spec in the streaming freeze and one that never reaches the helper', function () {
+  it('names a streaming spec as any other, and skips one that never reaches the helper', function () {
+    const streaming = 'e2e/tests/streaming/net/shaped.e2e.ts'
     const root = rootWith({
       [PHONE_NETWORK]: 'export const drop = 1\n',
-      [SPEC]: specText(HELPER, ['ios-phone']),
+      [streaming]: specText(
+        "import { drop } from '../../../rigs/platform/phoneNetwork'\n",
+        ['ios-phone']
+      ),
       'e2e/tests/net/plain.e2e.ts': specText('', ['ios-phone'])
     })
     const loaded: string[] = []
@@ -97,15 +107,12 @@ describe('shapingProblems', function () {
       return { surfaces: {} }
     }
     expect(
-      shapingProblems(
-        root,
-        [SPEC, 'e2e/tests/net/plain.e2e.ts'],
-        new Set([SPEC]),
-        load
-      )
-    ).deep.equals([])
-    // Neither spec is loaded: the freeze and the import closure decide first.
-    expect(loaded).deep.equals([])
+      shapingProblems(root, [streaming, 'e2e/tests/net/plain.e2e.ts'], load)
+    ).deep.equals([
+      `${streaming}: reaches ${PHONE_NETWORK} but declares network-shaping on no role and no scenario`
+    ])
+    // Only the spec that reaches it is loaded: the import closure decides first.
+    expect(loaded).deep.equals([streaming])
   })
 
   it('reads each shared rig once across the specs, and names each spec that reaches the helper', function () {
@@ -124,7 +131,7 @@ describe('shapingProblems', function () {
     expect(
       [...filesReaching(PHONE_NETWORK, [SPEC, second], root)].sort()
     ).deep.equals(['e2e/rigs/net/rig.ts', PHONE_NETWORK, second, SPEC].sort())
-    expect(shapingProblems(root, [SPEC, second], new Set())).to.have.length(2)
+    expect(shapingProblems(root, [SPEC, second])).to.have.length(2)
     // A target no root reaches: none reach it.
     expect([
       ...filesReaching('e2e/rigs/none.ts', [SPEC, second], root)
@@ -174,5 +181,37 @@ describe('needProblems and stack-builds', function () {
       expect(spec.exclusive, file).equals(true)
       expect(needProblems(spec), file).deep.equals([])
     }
+  })
+})
+
+describe('the streaming tree under --strict', function () {
+  const specs = testFiles(ROOT).filter(file =>
+    file.startsWith('e2e/tests/streaming/')
+  )
+
+  it('holds every streaming spec to the old vocabulary and the shaping check, and finds nothing', function () {
+    expect(specs).has.length(14)
+    for (const file of specs) {
+      expect(oldVocabularyProblems(loadSpec(file, ROOT)), file).deep.equals([])
+    }
+    // receiver-outage reaches the phone-network helper, and declares it.
+    expect(
+      [...filesReaching(PHONE_NETWORK, specs, ROOT)].filter(file =>
+        file.startsWith('e2e/tests/streaming/')
+      )
+    ).deep.equals(['e2e/tests/streaming/targeted/receiver-outage.e2e.ts'])
+    expect(shapingProblems(ROOT, specs)).deep.equals([])
+  })
+
+  it('reads every streaming spec and rig for no-infra and no-ask, and finds nothing', function () {
+    // Read from disk: the unit suite runs where the tree may have no git.
+    const streaming = ['e2e/tests/streaming', 'e2e/rigs/streaming'].flatMap(
+      dir =>
+        (readdirSync(join(ROOT, dir), { recursive: true }) as string[]).map(
+          file => `${dir}/${file}`
+        )
+    )
+    expect(streaming).includes('e2e/rigs/streaming/streamingSession.ts')
+    expect(infraProblems(ROOT, streaming, new Set())).deep.equals([])
   })
 })

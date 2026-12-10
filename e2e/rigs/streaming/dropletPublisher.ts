@@ -21,7 +21,7 @@ export function requirePublisher(handle: StreamingHandle): PublisherRoute {
   const publisher = handle.publisher
   if (publisher == null) {
     throw new BlockedError(
-      `stack "${handle.id}" has no publisher droplet for its cameras: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up`
+      `stack "${handle.id}" has no publisher droplet for its cameras: take it down and bring it up again with one through teamstation-devops: npm run e2e -- stack up --services stream-publisher`
     )
   }
   return publisher
@@ -52,7 +52,7 @@ export class DropletPublisher {
     timeoutMs: number
   ): Promise<Record<string, unknown>> {
     const base = this.options.publisher.url.replace(/\/$/, '')
-    const reply = await this.fetchFn(`${base}/${path}`, {
+    const reply = await this.fetchFn(path === '' ? base : `${base}/${path}`, {
       method,
       headers: {
         authorization: `Bearer ${this.options.publisher.token}`,
@@ -83,17 +83,42 @@ export class DropletPublisher {
     }
   }
 
-  /** Drops it for `seconds`, then brings it back where the stream would have been. */
+  /**
+   * Drops it for `seconds`, then brings it back where the stream would have
+   * been. A cut whose answer never came in time may still have finished on
+   * the droplet: its state there settles it, and a camera live again is a
+   * cut done.
+   */
   async cut(
     seconds: number,
     options: { discontinuity?: boolean } = {}
   ): Promise<void> {
-    await this.call(
-      'POST',
-      `${this.options.label}/cut`,
-      { seconds, discontinuity: options.discontinuity === true },
-      seconds * 1000 + SLACK_MS
-    )
+    try {
+      await this.call(
+        'POST',
+        `${this.options.label}/cut`,
+        { seconds, discontinuity: options.discontinuity === true },
+        seconds * 1000 + SLACK_MS
+      )
+    } catch (error) {
+      if ((error as Error).name !== 'TimeoutError') throw error
+      const state = await this.state().catch(
+        (asked: unknown) => `unknown (${(asked as Error).message})`
+      )
+      if (state === 'live') return
+      throw new Error(
+        `the publisher droplet did not answer the ${seconds} s cut of ${this.options.label} in time, and has it ${state}`
+      )
+    }
+  }
+
+  /** Its state on the droplet, from the droplet's list of every camera. */
+  private async state(): Promise<string> {
+    const answer = await this.call('GET', '', undefined, SLACK_MS)
+    const mine = (
+      (answer.publishers ?? []) as Array<{ label?: string; state?: string }>
+    ).find(publisher => publisher.label === this.options.label)
+    return mine?.state ?? 'not listed'
   }
 
   async stop(): Promise<void> {

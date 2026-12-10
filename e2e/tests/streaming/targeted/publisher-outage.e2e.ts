@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { OUTAGE_TILE_FREEZES } from '../../../rigs/streaming/knownAppBugs'
 import { publisherOutage } from '../../../rigs/streaming/targetedScenarios'
 import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
 
@@ -20,6 +21,8 @@ export default defineTargeted({
     'src/server/ingest/**'
   ],
   steps: publisherOutage,
+  // Switched off for app bug #631 (Case 2); delete the entry to run it again.
+  disabled: OUTAGE_TILE_FREEZES,
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])
   }

@@ -44,7 +44,7 @@ export default defineHarness({
     }
   },
   services: [],
-  apps: ['teamstation-ios', 'teamstation-tv'],
+  apps: ['teamstation-ios', 'teamstation-tvos'],
   secrets: [],
   costUsd: 0,
   minutes: 4,
@@ -56,7 +56,7 @@ export default defineHarness({
       const world = await ctx.fixture('team-with-roster')
       const first = world.accounts.player.displayName.split(' ')[0]
 
-      const tvApp = ctx.app('teamstation-tv')
+      const tvApp = ctx.app('teamstation-tvos')
       const tv = await ctx.attach('tv', { appId: tvApp })
       await pointTvAtStack(tv, ctx.stack.origin, tvApp)
       await tv.assertVisible({ text: TV_LOGIN, timeout: 60000 })

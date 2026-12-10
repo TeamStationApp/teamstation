@@ -7,9 +7,6 @@ import type { DeviceNeed, E2eSpec, SurfaceNeeds } from './spec'
  * spec's own, on every surface. The manifest folds them into the
  * scenario's row (`buildManifest`) and the harness into the scenario's
  * needs (`normalizedNeeds`), both through `scenarioSurfaces`.
- *
- * `manifest.ts` is in the streaming freeze and imports this file, so its
- * imports stay `./spec` and `./capabilities`, already in the freeze.
  */
 
 /** The features `scenarioNeeds` adds to the roles of `scenario`, as declared. */

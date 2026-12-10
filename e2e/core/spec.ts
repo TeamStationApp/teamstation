@@ -22,8 +22,8 @@ export interface DeviceNeed {
   role: string
   needs: string[]
   /**
-   * The old word for `simulator`, which only specs in the streaming freeze
-   * still use; `validate --strict` rejects it anywhere else.
+   * The old word for `simulator`; `validate --strict` rejects it in every
+   * spec.
    */
   hardware?: Hardware
   /**
@@ -68,7 +68,11 @@ export const SERVICES = [
   // only an `exclusive` spec may declare it.
   'stack-builds',
   // Apple push from the stack, with the caller's `apns` key.
-  'real-push'
+  'real-push',
+  // The stack's publisher machine and its synthetic cameras.
+  'stream-publisher',
+  // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
+  'rtmp-bench'
 ] as const
 
 /** The names specs used before `SERVICES`, valid until M4 converts them. */
@@ -101,8 +105,20 @@ export interface Disabled {
   reason: string
 }
 
+/** Where TeamStation's app bugs are filed. */
+export const APP_ISSUES =
+  'https://github.com/TeamStationApp/teamstation/issues/'
+
+/**
+ * A scenario switched off for TeamStation issue `number`, so a test or rig
+ * names the issue by number and no URL.
+ */
+export function appBug(number: number, reason: string): Disabled {
+  return { issue: APP_ISSUES + String(number), reason }
+}
+
 /** `#626` from an issue URL, else the URL itself. */
-function issueLabel(issue: string): string {
+export function issueLabel(issue: string): string {
   const number = /\/issues\/(\d+)\/?$/.exec(issue)?.[1]
   return number == null ? issue : '#' + number
 }
@@ -175,6 +191,12 @@ export interface E2eContext {
   ) => Promise<ReceivedMail>
   /** Attaches the device in `role` through maestro-d, for the run to detach. */
   attach: (role: string, options: Record<string, unknown>) => Promise<any>
+  /**
+   * Opens a new maestro-d session on the device in `role`, for a driver that
+   * died: it replaces the role's device (`attach` answers it from then on) and
+   * is detached with the run. The old session is the caller's to detach.
+   */
+  reattach: (role: string, options: Record<string, unknown>) => Promise<any>
   /**
    * The phone browser of a `web-safari-ios` or `web-chrome-android` surface,
    * on the device in `role`, opened at `url` (`e2e/rigs/mobileWeb.ts`).

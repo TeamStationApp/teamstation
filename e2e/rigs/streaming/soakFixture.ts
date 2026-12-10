@@ -7,7 +7,11 @@ import type {
   Person,
   WorldContext
 } from '../../../src/server/dev/fixtures/accounts'
-import { testAddress } from '../../../src/server/dev/fixtures/address'
+import {
+  DUMP_WORLD_MAILBOX,
+  HARNESS_MAILBOX,
+  testAddress
+} from '../../../src/server/dev/fixtures/address'
 import { refuseRealAddresses } from '../../../src/server/dev/fixtures/baseline'
 import type { LiveSettings } from '../../../src/server/serverConfigSchema'
 import { ANGLES, SYNTHETIC_ANGLE } from './soakSchedule'
@@ -326,8 +330,13 @@ export async function runSoakFixture(
   const db = options.makeDatabase(options.databaseUrl)
   try {
     // Read from the database itself, not from a flag its caller sets: one
-    // that holds anybody's account but the test mailbox's is not seeded.
-    await refuseRealAddresses(db, options.mailbox)
+    // that holds anybody's account but the test mailbox's is not seeded. A
+    // handed stack already holds the runner's baseline accounts on the
+    // harness mailbox (and a restored dump's on its own); those are tests' too.
+    await refuseRealAddresses(db, options.mailbox, [
+      HARNESS_MAILBOX,
+      DUMP_WORLD_MAILBOX
+    ])
     return await seedSoakFixture(
       {
         db,
