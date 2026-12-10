@@ -85,28 +85,21 @@ export function percentOf(x: number, y: number, screen: Bounds): string {
 
 /** A maestro-d step: its command and what it takes. */
 export interface Step {
-  command: 'swipe' | 'dragPath'
+  command: 'swipe'
   options: Record<string, unknown>
 }
 
 /**
  * The stroke of a slow drag from `from` to `to` over `ms`, the finger moving
- * at that pace to the end. An iOS swipe is WebDriverAgent's press-then-drag:
- * its duration is a press before the finger moves, and XCUITest then moves it
- * at its own pace and lets go moving, which flings the page (a 342 pt swipe
- * went 499). An iOS path moves at the pace given. An Android swipe moves over
- * its duration, and not every Android driver has a path (Device Farm's
- * answers dragPath UNSUPPORTED).
+ * at that pace to the end. A swipe moves over its duration and stops with the
+ * finger on both platforms: on Android as `input swipe` always has, and on
+ * iOS since Mason 2.1.0, whose WebDriverAgent swipe holds the finger at the
+ * end instead of letting go moving (before it, a 342 pt iOS swipe flung the
+ * page 499). Not every Android driver has a path to drag along (Device
+ * Farm's answers dragPath UNSUPPORTED), so a swipe serves both.
  */
-export function dragStep(
-  android: boolean,
-  from: string,
-  to: string,
-  ms: number
-): Step {
-  if (android)
-    return { command: 'swipe', options: { start: from, end: to, duration: ms } }
-  return { command: 'dragPath', options: { points: [from, to], duration: ms } }
+export function dragStep(from: string, to: string, ms: number): Step {
+  return { command: 'swipe', options: { start: from, end: to, duration: ms } }
 }
 
 /** The middle of a box, as maestro-d's `tapOnPoint` takes it. */

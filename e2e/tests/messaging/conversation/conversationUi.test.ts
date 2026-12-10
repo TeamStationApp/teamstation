@@ -1,24 +1,55 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
-import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import type { Chat2Fixture } from '../../../fixtures/chat2Fixture'
-import { conversationUi, NO_ANDROID_IME_FRAME } from './conversationUi'
+import type { AndroidCaptureIme } from '../../../rigs/chat2Maestro'
+import type { ImeMode, ImeObservation } from './androidIme'
+import { conversationUi } from './conversationUi'
 
-describe('conversationUi: the Android IME frame Mason does not report', function () {
+/** Mason 2.1.0's keyboardVisible answers on a 1080 x 2400 Android phone. */
+const FRAME = { x: 0, y: 1496, width: 1080, height: 904 }
+const SHOWN = { visible: true, state: 'shown', frame: FRAME, bottomInset: 904 }
+const HIDDEN = { visible: false, state: 'hidden', bottomInset: 0 }
+const ANIMATING = { visible: false, state: 'animating', bottomInset: 0 }
+
+interface ImeUi {
+  observeAndroidIme: (
+    options: { signal?: AbortSignal; timeoutMs?: number },
+    mode: ImeMode
+  ) => Promise<ImeObservation>
+  readAndroidIme: () => Promise<{
+    bounds: unknown
+    rawPath: string
+    viewport: unknown
+  }>
+  readAndroidImeState: () => Promise<AndroidCaptureIme>
+  steps: Array<Record<string, unknown>>
+}
+
+describe('conversationUi: the Android IME from Mason keyboardVisible', function () {
   const runDir = mkdtempSync(join(tmpdir(), 'conversation-ui-'))
   after(function () {
     rmSync(runDir, { recursive: true, force: true })
   })
 
-  it('blocks the IME read as mason-gap:android-ime-frame', async function () {
+  /** The chat UI on a fake Android phone answering `answers` in turn, the last one after. */
+  async function phoneUi(
+    answers: unknown[]
+  ): Promise<{ ui: ImeUi; reads: () => number }> {
+    let reads = 0
     const phone = {
-      platformInfo: async () => ({ platform: 'android', physical: true })
+      platformInfo: async () => ({
+        platform: 'android',
+        screenWidth: 1080,
+        screenHeight: 2400
+      }),
+      keyboardVisible: async () =>
+        answers[Math.min(reads++, answers.length - 1)]
     }
     const ctx = {
       runDir,
@@ -28,20 +59,65 @@ describe('conversationUi: the Android IME frame Mason does not report', function
         return phone
       }
     } as unknown as HarnessContext
+    const fixture = {
+      devices: { android: { physical: true } }
+    } as unknown as Chat2Fixture
     const { ui } = await conversationUi(
       ctx,
-      {} as unknown as Chat2Fixture,
+      fixture,
       'android',
       'header-and-composer'
     )
-    const observe = (
-      ui as unknown as { observeAndroidIme: () => Promise<never> }
-    ).observeAndroidIme
-    const error = await observe().catch((caught: unknown) => caught)
-    expect(error).instanceOf(BlockedError)
-    expect((error as Error).message).equals(NO_ANDROID_IME_FRAME)
-    expect(NO_ANDROID_IME_FRAME).match(
-      /^mason-gap:android-ime-frame: needs the Android input method window’s frame and state/
+    return { ui: ui as unknown as ImeUi, reads: () => reads }
+  }
+
+  it('reads again while the keyboard animates, then answers it open', async function () {
+    const { ui, reads } = await phoneUi([ANIMATING, SHOWN])
+    const observed = await ui.observeAndroidIme({}, 'open')
+    expect(reads()).equals(2)
+    expect(observed.bounds).deep.equals(FRAME)
+    expect(observed.state).deep.equals({
+      state: 'open',
+      keyboard: FRAME,
+      flags: SHOWN
+    })
+    expect(observed.viewport).deep.equals({ width: 1080, height: 2400 })
+    expect(JSON.parse(readFileSync(observed.rawPath, 'utf8'))).deep.equals(
+      SHOWN
     )
+    expect(observed.rawPath.startsWith(join(runDir, 'chat-ui'))).equals(true)
+    expect(ui.steps.at(-1)).deep.includes({
+      name: 'Android IME read from Mason keyboardVisible',
+      outcome: 'passed',
+      reads: 2,
+      rawPath: observed.rawPath
+    })
+  })
+
+  it('fails a keyboard still animating at the call’s limit', async function () {
+    const { ui, reads } = await phoneUi([ANIMATING])
+    const error = await ui
+      .observeAndroidIme({ timeoutMs: 350 }, 'open')
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).equals(
+      'Android IME still animating after 350 ms'
+    )
+    expect(reads()).greaterThan(1)
+  })
+
+  it('answers a hidden keyboard as already closed', async function () {
+    const { ui } = await phoneUi([HIDDEN])
+    expect(await ui.readAndroidImeState()).deep.equals({
+      state: 'already-closed',
+      flags: HIDDEN
+    })
+  })
+
+  it('re-reads a keyboard Mason reports hidden right after the tap on a physical phone', async function () {
+    const { ui, reads } = await phoneUi([HIDDEN, SHOWN])
+    const read = await ui.readAndroidIme()
+    expect(reads()).equals(2)
+    expect(read.bounds).deep.equals(FRAME)
+    expect(JSON.parse(readFileSync(read.rawPath, 'utf8'))).deep.equals(SHOWN)
   })
 })

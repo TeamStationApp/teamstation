@@ -5645,26 +5645,30 @@ describe('chat native adapter compatibility', function () {
       name: 'QA app back in front after Settings'
     })
   })
-  it('waits out an Android system window that breaks the hierarchy read, and only that', async () => {
+  it('reads the hierarchy once after an Android system window, and passes a failure through', async () => {
     const actual = ui([], 'android')
     let reads = 0
     actual.device.hierarchy = async () => {
       reads += 1
-      if (reads === 1)
-        throw Error(
-          "unknown error: Cannot set AccessibilityNodeInfo's field 'mSealed' to 'true' (DEVICE_ERROR)"
-        )
       return { nodes: [] }
     }
     await actual.androidSystemWindowsSettled()
-    expect(reads).equals(2)
-    expect(actual.steps.at(-1)).deep.includes({ attempts: 2 })
+    expect(reads).equals(1)
+    expect(actual.steps.at(-1)).deep.includes({
+      name: 'Android system windows settled',
+      outcome: 'passed'
+    })
+    reads = 0
     actual.device.hierarchy = async () => {
-      throw Error('Public hierarchy disconnected')
+      reads += 1
+      throw Error(
+        "unknown error: Cannot set AccessibilityNodeInfo's field 'mSealed' to 'true' (DEVICE_ERROR)"
+      )
     }
     expect(
       String(await captureFailure(actual.androidSystemWindowsSettled()))
-    ).contains('Public hierarchy disconnected')
+    ).contains('mSealed')
+    expect(reads).equals(1)
   })
   it('pastes on Android with the system paste key, and keeps backspace and recording calls unchanged', async () => {
     const actual = ui([], 'android')

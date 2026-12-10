@@ -172,7 +172,7 @@ export async function drag(
 ): Promise<void> {
   const { m } = phone
   const { from, to } = await stroke(m, dy)
-  const step = dragStep(phone.android, from, to, ms)
+  const step = dragStep(from, to, ms)
   await m[step.command](step.options)
 }
 
