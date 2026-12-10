@@ -521,6 +521,34 @@ describe('the venue screen', () => {
     expect(hasLabel('Add field')).equals(false)
   })
 
+  it('saves the timed venue closures and retains the entry on failure', async () => {
+    const detail = venueDetail({
+      rights: owner(),
+      defaultTimedBlackouts: [
+        { date: '2027-04-04', start: '09:00', end: '13:00' }
+      ]
+    })
+    const { client, calls } = fakeClient(
+      detail,
+      () => new Error('Save refused')
+    )
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(calls.updateVenue).deep.equals([
+      ['ven_demo', { defaultTimedBlackouts: [] }]
+    ])
+    expect(text()).includes('Save refused')
+    expect(text()).includes('Apr 4, 9:00 AM – 1:00 PM')
+  })
+
   it('saves the size switch time, default hours, blackouts and photo', async () => {
     const venue = venueDetail({
       rights: owner(),
