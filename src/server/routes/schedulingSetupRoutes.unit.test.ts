@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'mocha'
 import { forbidden } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
+import * as practice from '../scheduler/practiceSettings'
 import * as warnings from '../venues/fieldWarnings'
 import * as windows from '../venues/leagueFieldWindows'
 import { schedulingSetupRoutes } from './schedulingSetup'
@@ -25,12 +26,13 @@ async function request(
   router: Router,
   method: string,
   body?: unknown,
-  signedIn = true
+  signedIn = true,
+  path = url
 ): Promise<unknown> {
   return await new Promise((resolve, reject) => {
     router(
       {
-        url,
+        url: path,
         method,
         body,
         headers: {},
@@ -130,5 +132,54 @@ describe('league field hours HTTP routes', () => {
         code: 'unauthorized'
       })
     })
+  })
+})
+
+describe('season practice settings HTTP routes', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('authenticates reads and sends the submitted settings and actor to the write service', async () => {
+    const path = '/seasons/season/practice-settings'
+    const settings = {
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      blocks: []
+    }
+    const check = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    mock.method(practice, 'practiceSettingsOf', async () => settings)
+    const save = mock.method(
+      practice,
+      'savePracticeSettings',
+      async () => settings
+    )
+    await withQueryReplies(
+      [['from "seasons"', [{ id: 'season', league_id: 'league' }]]],
+      async db => {
+        const router = schedulingSetupRoutes(db)
+        expect(await request(router, 'GET', undefined, true, path)).deep.equals(
+          { ...settings, selectedFields: [] }
+        )
+        expect(check.mock.calls[0].arguments.slice(1)).deep.equals([
+          admin,
+          { kind: 'league', id: 'league' }
+        ])
+        expect(await request(router, 'PUT', settings, true, path)).deep.equals(
+          settings
+        )
+        expect(save.mock.calls[0].arguments.slice(1, 4)).deep.equals([
+          admin,
+          'season',
+          settings
+        ])
+        await assert.rejects(request(router, 'GET', undefined, false, path))
+        await assert.rejects(request(router, 'PUT', settings, false, path))
+      }
+    )
   })
 })

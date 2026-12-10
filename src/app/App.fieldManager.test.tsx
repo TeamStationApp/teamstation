@@ -11,7 +11,7 @@ import { userIdOfGumbo } from '../common/userId'
 import type { VenueSummary } from '../common/venues'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { press, settle } from '../test/gameFormDom'
-import { venueDetail, venueField } from '../test/venueDom'
+import { tapLabel, venueDetail, venueField } from '../test/venueDom'
 import { App } from './App'
 import { parseRoute, routePath } from './navigation/routes'
 
@@ -63,6 +63,13 @@ function signedIn(canManage = true): void {
       games: [],
       canManage
     })
+  proto.practiceSettings = async () => ({
+    fieldIds: [],
+    practiceMinutes: 90,
+    sameSlot: true,
+    blocks: [],
+    selectedFields: []
+  })
   proto.venue = async () => venueDetail({ fields: [venueField()] })
   proto.leagueFieldHours = async (_leagueId, fieldId) => ({
     fieldId,
@@ -145,6 +152,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     for (const path of [
       '/groups/league/lea_a/scheduler',
       '/groups/league/lea_a/scheduler/fields',
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices',
       '/groups/league/lea_a/scheduler/seasons/sea_a',
       '/groups/league/lea_a/scheduler/previews/spv_a',
       '/venues/ven_a',
@@ -233,9 +241,24 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).includes(
       'No time windows. No games can be scheduled.'
     )
+    await press('Practices')
+    await settle(250)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
+    )
+    expect(document.body.textContent).includes('Same night each week')
+    window.history.back()
+    await settle(300)
     window.history.back()
     await settle(300)
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
+    await tapLabel('Demo Regular: Practices')
+    await settle(300)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
+    )
+    window.history.back()
+    await settle(300)
     await press(
       'Field Manager, Find, claim and set up the venues and fields your league plays on'
     )

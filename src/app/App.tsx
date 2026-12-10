@@ -232,6 +232,7 @@ import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonPracticesScreen } from './screens/SeasonPracticesScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
 import { SeasonTimeFrameScreen } from './screens/SeasonTimeFrameScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
@@ -2982,6 +2983,9 @@ function Shell(props: AppProps): React.ReactElement {
         onFieldManager={() => {
           push({ name: 'fieldManager', leagueId: top.leagueId })
         }}
+        onOpenPractices={seasonId => {
+          push({ name: 'seasonPractices', leagueId: top.leagueId, seasonId })
+        }}
         onOpenSeason={seasonId => {
           push({ name: 'scheduleSeason', leagueId: top.leagueId, seasonId })
         }}
@@ -3013,8 +3017,22 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
       />
+    ) : top.name === 'seasonPractices' ? (
+      <SeasonPracticesScreen
+        key={top.seasonId}
+        client={client}
+        leagueId={top.leagueId}
+        seasonId={top.seasonId}
+      />
     ) : top.name === 'scheduleSeason' ? (
       <ScheduleSeasonScreen
+        onOpenPractices={() => {
+          push({
+            name: 'seasonPractices',
+            leagueId: top.leagueId,
+            seasonId: top.seasonId
+          })
+        }}
         key={top.seasonId}
         client={client}
         leagueId={top.leagueId}
@@ -4723,6 +4741,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
+    route.name === 'seasonPractices' ||
     route.name === 'scheduleSeason' ||
     route.name === 'schedulePreview'
   ) {
