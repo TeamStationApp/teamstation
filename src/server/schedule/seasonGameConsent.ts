@@ -10,7 +10,7 @@ import { canAdminister } from '../groups/rights'
 export async function seasonGameConsent(
   db: Kysely<Database>,
   actor: Actor,
-  game: GameIntent
+  game: Pick<GameIntent, 'seasonId' | 'homeTeamId' | 'awayTeamId'>
 ): Promise<boolean> {
   if (game.seasonId == null || game.homeTeamId === game.awayTeamId) return false
   if (!(await canAdminister(db, actor, { kind: 'season', id: game.seasonId })))

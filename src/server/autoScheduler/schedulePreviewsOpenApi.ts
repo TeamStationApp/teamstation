@@ -48,6 +48,75 @@ export function schedulePreviewPaths(
     }
   }
   return {
+    '/leagues/{leagueId}/schedule-clearings': {
+      post: {
+        summary: 'Count or clear games and practices for selected seasons',
+        description:
+          'Review with dryRun=1. Confirm with its reviewToken and the same selection. If the records changed, the server returns 409 and the administrator must review again.',
+        security: [{ bearer: [] }],
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'dryRun',
+            in: 'query',
+            required: false,
+            schema: { type: 'string', enum: ['1'] }
+          }
+        ],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['seasonIds', 'from', 'until', 'games', 'practices'],
+          properties: {
+            seasonIds: { type: 'array', items: { type: 'string' } },
+            from: { type: 'string', format: 'date' },
+            until: { type: 'string', format: 'date' },
+            games: { type: 'boolean' },
+            practices: { type: 'boolean' },
+            reviewToken: {
+              type: 'string',
+              description: 'Required on confirmation'
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description:
+              'Counts of cleared and kept games, and deleted practices.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'games',
+                    'practices',
+                    'pendingRequests',
+                    'reviewToken'
+                  ],
+                  properties: {
+                    pendingRequests: { type: 'integer', minimum: 0 },
+                    reviewToken: { type: 'string' },
+                    games: {
+                      type: 'object',
+                      required: ['cleared', 'kept'],
+                      properties: {
+                        cleared: { type: 'integer', minimum: 0 },
+                        kept: { type: 'integer', minimum: 0 }
+                      }
+                    },
+                    practices: {
+                      type: 'object',
+                      required: ['deleted'],
+                      properties: { deleted: { type: 'integer', minimum: 0 } }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          ...errors
+        }
+      }
+    },
     '/leagues/{leagueId}/schedule-previews': {
       post: {
         summary: 'Retired: build a schedule preview on the server',

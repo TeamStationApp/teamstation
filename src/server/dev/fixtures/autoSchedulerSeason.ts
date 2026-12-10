@@ -818,6 +818,32 @@ async function seedPracticeCalendar(
       status: 'scheduled'
     })
     .execute()
+  const played = makeId('game')
+  ids.practicePlayed = played
+  await db
+    .insertInto('games')
+    .values({
+      id: played,
+      home_team_id: ids.practiceTeamBears,
+      away_team_id: ids.practiceTeamComets,
+      season_id: regular,
+      start_at: new Date(on('2027-04-25T15:00:00Z')),
+      end_at: new Date(on('2027-04-25T17:00:00Z')),
+      timezone: SEASON_TIMEZONE,
+      status: 'final',
+      home_score: 4,
+      away_score: 2
+    })
+    .execute()
+  await db
+    .insertInto('umpire_assignments')
+    .values({
+      game_id: ids.practiceG1,
+      slot: 'plate:1',
+      user_id: accounts.practiceAdmin.userId,
+      assigned_by: accounts.practiceAdmin.userId
+    })
+    .execute()
   const practiceFields: string[] = []
   const hours = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
     weekday,

@@ -262,7 +262,8 @@ export async function refreshFieldWarnings(
   db: Kysely<Database>,
   fieldIds: Array<string | null | undefined>,
   clock: Clock = realClock,
-  gameIds: string[] = []
+  gameIds: string[] = [],
+  notifyNew = true
 ): Promise<void> {
   const fields = [...new Set(fieldIds.filter((id): id is string => id != null))]
   if (fields.length === 0 && gameIds.length === 0) return
@@ -332,6 +333,9 @@ export async function refreshFieldWarnings(
           .where('kind', '=', row.kind)
           .where('other_ref', '=', row.other_ref)
           .execute()
+    // A bulk clearing is silent. Leave unrelated new warnings eligible for
+    // the next ordinary notification while forgetting warnings that cleared.
+    if (!notifyNew) continue
     const known = new Set(had.map(row => key(row.kind, row.other_ref)))
     for (const warning of warnings) {
       if (known.has(key(warning.kind, warning.otherRef))) continue

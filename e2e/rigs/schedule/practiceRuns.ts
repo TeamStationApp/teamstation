@@ -1,17 +1,23 @@
 import { expect } from 'chai'
 
 import type { PracticePreview } from '../../../src/common/practicePreviews'
+import type {
+  ClearCounts,
+  ClearSelection
+} from '../../../src/common/scheduleClearing'
 import type { ScheduleSettings } from '../../../src/common/seasonScheduling'
 import { practiceCalendar } from '../../../src/server/dev/fixtures/practiceCalendar'
 import type { HarnessContext, WebSession } from '../../core/spec'
-import { DESKTOP } from './schedulerSteps'
+import { calendarTo, DESKTOP, tapUncovered } from './schedulerSteps'
 import {
   api,
+  labelCss,
   openedPreview,
   openStageWeb,
   pageHolds,
   stagePaths,
   type StageWeb,
+  tapLabel,
   tapText
 } from './seasonStages'
 
@@ -122,4 +128,67 @@ export async function publishPracticeRun(
     status: received.status(),
     body
   }
+}
+
+/** Drive both phases of the administrator's clear sheet and retain the two actual responses. */
+export async function clearPracticeCalendar(
+  world: StageWeb,
+  choice: ClearSelection,
+  beforeClear?: (counts: ClearCounts) => Promise<void>
+): Promise<ClearCounts> {
+  const { web, visit, ids, names } = world
+  await visit(stagePaths(ids).scheduler)
+  await tapText(web, 'Clear games and practices…')
+  for (const [label, selected] of [
+    [names.regular, choice.seasonIds.includes(ids.season)],
+    [names.playoffs, choice.seasonIds.includes(ids.playoffs)],
+    ['Games', choice.games],
+    ['Practices', choice.practices]
+  ] as Array<[string, boolean]>) {
+    const selector = '[data-testid="schedule-clear-sheet"] ' + labelCss(label)
+    const checked = await web.page.evaluate((s: string) => {
+      const el = document.querySelector(s)
+      return el === null ? null : el.getAttribute('aria-checked')
+    }, selector)
+    expect(checked, 'checkbox ' + label).oneOf(['true', 'false'])
+    if ((checked === 'true') !== selected) await tapUncovered(web.m, selector)
+  }
+  await tapLabel(web, 'Clear date range')
+  for (const day of [choice.from, choice.until]) {
+    const first = await web.page.evaluate(() =>
+      Array.from(document.querySelectorAll('[aria-label]'))
+        .map(el => String(el.getAttribute('aria-label')))
+        .find(s => /^\d{4}-\d{2}-\d{2}$/.test(s))
+    )
+    await calendarTo(web.m, web.page, day, first !== undefined && day < first)
+    await tapLabel(web, day)
+  }
+  await tapText(web, 'Use this range')
+  const route = '/api/v1/leagues/' + ids.league + '/schedule-clearings'
+  const result = async (
+    dry: boolean
+  ): ReturnType<typeof web.page.waitForResponse> =>
+    await web.page.waitForResponse(
+      r => {
+        const url = new URL(r.url())
+        return (
+          r.request().method() === 'POST' &&
+          url.pathname === route &&
+          (url.searchParams.get('dryRun') === '1') === dry
+        )
+      },
+      { timeout: 30000 }
+    )
+  const dry = result(true)
+  await tapText(web, 'Review clearing')
+  const reply = await dry
+  expect(reply.status()).equals(200)
+  const counts = (await reply.json()) as ClearCounts
+  await pageHolds(web, 'Clear')
+  if (beforeClear != null) await beforeClear(counts)
+  const applied = result(false)
+  await tapLabel(web, 'Confirm clearing')
+  const saved = await applied
+  expect(saved.status()).equals(200)
+  return (await saved.json()) as ClearCounts
 }

@@ -46,6 +46,7 @@ import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
+import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import {
   type GridColumn,
@@ -120,6 +121,7 @@ export function AutoSchedulerScreen({
   /** The last read failed, so what the grid shows may be out of date. */
   const [stale, setStale] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [clearing, setClearing] = useState(false)
   const [editing, setEditing] = useState<{
     seasonId: string
     column: GridColumn
@@ -660,6 +662,14 @@ export function AutoSchedulerScreen({
               build('practices').catch(() => undefined)
             }}
           />
+          <Button
+            label="Clear games and practices…"
+            kind="secondary"
+            disabled={busy || building || stale || setup.seasons.length === 0}
+            onPress={() => {
+              setClearing(true)
+            }}
+          />
           {toReschedule.length > 0 && (
             <>
               <SectionHeader
@@ -709,6 +719,21 @@ export function AutoSchedulerScreen({
         </View>
       </View>
       {scheduleBuild.modal}
+      {clearing && (
+        <ScheduleClearSheet
+          key={leagueId}
+          client={client}
+          leagueId={leagueId}
+          setup={setup}
+          onClose={() => {
+            setClearing(false)
+          }}
+          onCleared={() => {
+            setClearing(false)
+            setRevision(value => value + 1)
+          }}
+        />
+      )}
       {asking != null && (
         <ChoiceSheet
           title={`These seasons already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}

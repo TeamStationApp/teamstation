@@ -11,6 +11,7 @@ import { leaguePictures } from '../groups/leaguePictures'
 import { publicGroup } from '../groups/publicSummary'
 import { imageUrl } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 import { teamRecords } from '../stats/records'
 import { seasonParticipantCounts } from '../stats/seasonTeams'
 import { followMerges } from '../teams/followMerges'
@@ -288,6 +289,7 @@ async function seasonCounts(
     .select(['games.season_id as seasonId', 'games.id as gameId'])
     .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
     .where('games.season_id', 'in', ids)
+    .where(visibleScheduleGame())
     .groupBy(['games.season_id', 'games.id'])
     .execute()
   for (const row of gameRows) {

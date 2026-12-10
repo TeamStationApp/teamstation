@@ -11,6 +11,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { buildSchedule, engineResult } from '../../common/scheduler/engine'
+import { userIdOfGumbo } from '../../common/userId'
 import { fieldSizeLabel } from '../../common/venues'
 import {
   forceSeasonZone,
@@ -110,6 +111,75 @@ describe('schedule preview routes', function () {
       .where('season_id', '=', game.seasonId)
       .execute()
     await recalculate()
+  })
+
+  it('clears season-owned practices but preserves an independent visitor’s manual practice and RSVP', async () => {
+    const { f, teams } = w.fx
+    const managed = makeId('teamEvent')
+    const published = makeId('teamEvent')
+    const visitor = makeId('teamEvent')
+    const practice = {
+      title: 'Practice',
+      event_type: 'practice' as const,
+      start_at: new Date('2027-03-01T16:00:00Z'),
+      timezone: 'UTC'
+    }
+    await f.h.db
+      .insertInto('team_events')
+      .values([
+        { ...practice, id: managed, team_id: teams.Owls },
+        {
+          ...practice,
+          id: published,
+          team_id: teams.Visitors,
+          season_id: f.seasonA
+        },
+        { ...practice, id: visitor, team_id: teams.Visitors }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('team_event_rsvps')
+      .values({
+        event_id: visitor,
+        user_id: userIdOfGumbo(w.fx.outsideAdmin),
+        response: 'yes',
+        updated_by: userIdOfGumbo(w.fx.outsideAdmin)
+      })
+      .execute()
+    let reviewToken: string | undefined
+    for (const query of ['?dryRun=1', '']) {
+      const result = await w.call<{ reviewToken: string }>(
+        101,
+        'POST',
+        `/leagues/${f.leagueA}/schedule-clearings${query}`,
+        {
+          seasonIds: [f.seasonA],
+          reviewToken,
+          from: '2027-03-01',
+          until: '2027-03-01',
+          games: false,
+          practices: true
+        }
+      )
+      expect(result.status).equals(200)
+      expect(result.body).deep.includes({ practices: { deleted: 2 } })
+      reviewToken = result.body.reviewToken
+      const remaining = await f.h.db
+        .selectFrom('team_events')
+        .select('id')
+        .where('id', 'in', [managed, published, visitor])
+        .execute()
+      expect(remaining.map(row => row.id)).to.have.members(
+        query === '' ? [visitor] : [managed, published, visitor]
+      )
+      expect(
+        await f.h.db
+          .selectFrom('team_event_rsvps')
+          .select('response')
+          .where('event_id', '=', visitor)
+          .execute()
+      ).deep.equals([{ response: 'yes' }])
+    }
   })
 
   it('is for the league’s admins only, and checks what it is sent', async () => {

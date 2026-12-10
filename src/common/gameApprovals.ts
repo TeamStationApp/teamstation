@@ -291,7 +291,8 @@ export function asGameProposal(raw: unknown): GameProposal {
 export const SYSTEM_CANCELLATIONS = [
   'withdrawal',
   'replacement',
-  'rescheduled'
+  'rescheduled',
+  'cleared'
 ] as const
 
 export function systemCancelled(reason: string | null | undefined): boolean {

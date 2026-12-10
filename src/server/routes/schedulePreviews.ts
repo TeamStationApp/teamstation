@@ -3,12 +3,14 @@ import type { Kysely } from 'kysely'
 
 import { badRequest, gone, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { asClearSelection } from '../../common/scheduleClearing'
 import {
   asPreviewEditsBody,
   asPreviewRequest,
   asPreviewResult
 } from '../../common/schedulePreviews'
 import type { Actor } from '../auth/sessions'
+import { clearSchedule } from '../autoScheduler/clear'
 import {
   completePreview,
   discardPreparation,
@@ -59,6 +61,34 @@ export function schedulePreviewRoutes(
   } = {}
 ): Router {
   const router = Router()
+  router.post(
+    '/leagues/:leagueId/schedule-clearings',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (req.query.dryRun !== undefined && req.query.dryRun !== '1')
+        throw badRequest('Use dryRun=1 to count a clearing')
+      const choice = clean(asClearSelection, req.body)
+      const dryRun = req.query.dryRun === '1'
+      const token =
+        isRecord(req.body) && typeof req.body.reviewToken === 'string'
+          ? req.body.reviewToken
+          : undefined
+      if (!dryRun && (token == null || token === ''))
+        throw badRequest(
+          'Review the clearing in the updated app or on the web before confirming.'
+        )
+      res.json(
+        await clearSchedule(
+          db,
+          actor(req),
+          param(req.params.leagueId),
+          choice,
+          dryRun ? undefined : token,
+          clock
+        )
+      )
+    })
+  )
   const clock = options.clock ?? realClock
   const testSettings = options.testSettings === true
   // Builds were once made here, on the server; the device makes them now,
