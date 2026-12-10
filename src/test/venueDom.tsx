@@ -18,6 +18,7 @@ export function venueDetail(overrides: Partial<VenueDetail> = {}): VenueDetail {
     defaultWindows: undefined,
     defaultHours: [{ weekday: 6, start: '08:00', end: '18:00' }],
     defaultBlackouts: [],
+    defaultTimedBlackouts: [],
     photoUrl: null,
     photoLargeUrl: null,
     owners: [],
@@ -72,6 +73,7 @@ export function venueField(overrides: Partial<VenueField> = {}): VenueField {
     windows: undefined,
     hours: null,
     blackouts: [],
+    timedBlackouts: [],
     photoUrl: null,
     photoLargeUrl: null,
     ...overrides

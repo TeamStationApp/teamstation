@@ -27,6 +27,7 @@ const SETTINGS: ScheduleSettings = {
   startsOn: '2027-03-01',
   endsOn: '2027-05-31',
   blackouts: ['2027-04-04'],
+  timedBlackouts: [{ date: '2027-04-11', start: '09:00', end: '12:00' }],
   windows: [
     {
       from: '2027-04-01',
@@ -248,6 +249,7 @@ describe('scheduling setup routes', function () {
         startsOn: '2027-03-01',
         endsOn: '2027-05-31',
         blackouts: [],
+        timedBlackouts: [],
         windows: []
       }
     })
