@@ -16,14 +16,18 @@ import { Checkpoints } from './checkpoint'
 import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  appsFor,
   CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
   holdScenarioFetch,
+  installWith,
   keptRules,
   type MaestroClient,
   mapService,
+  NO_INSTALLER,
+  NO_STACK_BUILDS,
   normalizedNeeds,
   platformOf,
   quietDuringRestarts,
@@ -31,6 +35,7 @@ import {
   retryNavigation,
   runScenario,
   SCENARIO_RATE_LIMIT_SCALE,
+  stackBuilds,
   stackControl
 } from './harness'
 import type { ServerError } from './invariants'
@@ -38,7 +43,7 @@ import { Budget } from './judge'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
-import type { RunResult } from './result'
+import { BlockedError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
@@ -49,6 +54,7 @@ import {
   disabledScenario,
   type E2eSpec,
   type HarnessSpec,
+  type InstalledApp,
   type StackControl
 } from './spec'
 import { needProblems } from './validate'
@@ -312,6 +318,174 @@ describe('the harness entry', function () {
       specWith(async () => undefined, { manual: true })
     )
     expect(handoffProblem(manual, handoff())).contains('manual')
+  })
+
+  it("checks only the app kinds of the run's surface and roles, and every kind with no suffix", function () {
+    const kinds = [
+      'button-icons-fixture-ios',
+      'button-icons-fixture-android',
+      'fixture-page'
+    ]
+    expect(appsFor(kinds, 'ios-app')).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'android-app')).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-chromium')).deep.equals(['fixture-page'])
+    expect(appsFor(kinds, 'web-chromium', ['android', undefined])).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-safari-ios', ['ios'])).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    // The phone browser's surface names its platform, as appLinks reads it.
+    expect(appsFor(kinds, 'web-safari-ios')).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-chrome-android')).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+
+    const needs = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'ios-app': {
+            devices: [{ role: 'coach', needs: ['ios-phone'] }]
+          },
+          'android-app': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    // An ios-app run given only the iOS kind and the unsuffixed one passes.
+    const ios = handoff({
+      devices: {
+        coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true }
+      },
+      apps: {
+        'button-icons-fixture-ios': 'app.teamstation.app.icons',
+        'fixture-page': 'page'
+      }
+    })
+    expect(handoffProblem(needs, ios)).equals(undefined)
+    // The unsuffixed kind is still required.
+    expect(
+      handoffProblem(needs, {
+        ...ios,
+        apps: { 'button-icons-fixture-ios': 'app.teamstation.app.icons' }
+      })
+    ).equals('no app id for fixture-page')
+    // On android-app, the Android kind is the one required.
+    expect(handoffProblem(needs, { ...ios, surface: 'android-app' })).equals(
+      'no app id for button-icons-fixture-android'
+    )
+    // A web surface with a phone role needs that phone's kind.
+    const web = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'web-chromium': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    expect(
+      handoffProblem(web, {
+        ...ios,
+        surface: 'web-chromium',
+        devices: {
+          coach: {
+            id: 'PIXEL@node-a',
+            deviceClass: 'android-phone',
+            real: true
+          }
+        },
+        browser: { daemon: 'http://127.0.0.1:1', placement: 'mac' }
+      })
+    ).equals('no app id for button-icons-fixture-android')
+  })
+
+  it("installs a scenario's second kind through the runner's installer, and blocks without one", async function () {
+    const installed: InstalledApp = {
+      appId: 'app.teamstation.develop',
+      build: { id: 'bld_2', version: '1.2.0', buildNumber: '26120802' }
+    }
+    const asked: string[] = []
+    const installer = async (
+      role: string,
+      kind: string
+    ): Promise<InstalledApp> => {
+      asked.push(`${role} ${kind}`)
+      return installed
+    }
+    expect(await installWith(installer, 'phone', 'teamstation')).equals(
+      installed
+    )
+    expect(asked).deep.equals(['phone teamstation'])
+    let refused: unknown
+    try {
+      await installWith(undefined, 'phone', 'teamstation')
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).instanceOf(BlockedError)
+    expect((refused as Error).message).equals(NO_INSTALLER)
+
+    // Under runScenario: the role attaches the first install's app, and
+    // ctx.installApp reaches the installer `live` holds.
+    const calls: string[] = []
+    const spec: HarnessSpec = {
+      ...specWith(async () => undefined),
+      apps: ['teamstation-ios'],
+      installs: {
+        go: { coach: ['teamstation-baseline', 'teamstation'] }
+      },
+      scenarios: {
+        go: async ctx => {
+          const got = await ctx.installApp('coach', 'teamstation')
+          expect(got).equals(installed)
+        },
+        bare: async ctx => {
+          await ctx.installApp('coach', 'teamstation')
+        }
+      }
+    }
+    const apps = {
+      'teamstation-ios': 'app.teamstation.develop',
+      'teamstation-baseline-ios': 'app.teamstation.baseline'
+    }
+    const result = await runScenario(
+      spec,
+      'go',
+      handoff({ apps }),
+      { maestro: fakeClient(calls), installer },
+      deps
+    )
+    expect(result.status, result.reason).equals('passed')
+    expect(asked).deep.equals(['phone teamstation', 'coach teamstation'])
+    // The coach's first install is the baseline; the player has no installs.
+    expect(calls).to.include('attach PHONE-A@node-a app.teamstation.baseline')
+    expect(calls).to.include('attach PHONE-B@node-b app.teamstation.develop')
+
+    const bare = await runScenario(
+      spec,
+      'bare',
+      handoff({ apps }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(bare.status).equals('blocked')
+    expect(bare.reason).equals(NO_INSTALLER)
   })
 
   it("keeps two scenarios at once in one process apart, as a sweep's Mac pass runs them: each reads its own handover, secrets, client, environment and shortfalls", async function () {
@@ -2609,5 +2783,295 @@ describe('a stack control around an API restart', function () {
     }
     expect(String(thrown)).contains('504')
     expect(await control.serverLog(0)).deep.equals([])
+  })
+})
+
+describe("the stack's builds", function () {
+  /** A control whose `call` records each call and answers from `answer`. */
+  const recording = (
+    answer: (method: string, route: string, body?: unknown) => unknown
+  ): { control: StackControl; calls: string[] } => {
+    const calls: string[] = []
+    const control = {
+      call: async (method: string, route: string, body?: unknown) => {
+        calls.push(
+          `${method} ${route}${body === undefined ? '' : ' ' + JSON.stringify(body)}`
+        )
+        return answer(method, route, body)
+      }
+    } as unknown as StackControl
+    return { control, calls }
+  }
+  const exclusive = { id: 'platform/harness/builds', exclusive: true }
+
+  it('asks for a build and polls every 10 s until it is ready', async function () {
+    const states = ['building', 'building', 'ready']
+    const { control, calls } = recording((method, route) =>
+      method === 'POST'
+        ? { name: 'baseline', job: 1 }
+        : { state: states.shift(), sha: 'a'.repeat(40), log: ['done'] }
+    )
+    const waits: number[] = []
+    const builds = stackBuilds(control, exclusive, {
+      sleep: async ms => {
+        waits.push(ms)
+      },
+      clock: () => 0
+    })
+    const build = await builds.build('baseline', {
+      ref: 'b'.repeat(40),
+      api: true
+    })
+    expect(build).deep.equals({
+      state: 'ready',
+      sha: 'a'.repeat(40),
+      log: ['done']
+    })
+    expect(calls).deep.equals([
+      `POST builds {"name":"baseline","ref":"${'b'.repeat(40)}","api":true}`,
+      'GET builds/baseline',
+      'GET builds/baseline',
+      'GET builds/baseline'
+    ])
+    expect(waits).deep.equals([10_000, 10_000])
+  })
+
+  it('fails with the log when the build failed', async function () {
+    const { control } = recording((method, route) =>
+      method === 'POST'
+        ? {}
+        : { state: 'failed', sha: null, log: ['npm ci', 'ERR! no'] }
+    )
+    const builds = stackBuilds(control, exclusive, { sleep: async () => {} })
+    const error = await builds.build('age-18-18').then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).equals(
+      "the stack's build age-18-18 failed:\nnpm ci\nERR! no"
+    )
+  })
+
+  it('gives up after 25 minutes with the log so far', async function () {
+    let now = 0
+    const { control, calls } = recording((method, route) =>
+      method === 'POST' ? {} : { state: 'building', sha: null, log: ['cargo'] }
+    )
+    const builds = stackBuilds(control, exclusive, {
+      sleep: async ms => {
+        now += ms
+      },
+      clock: () => now
+    })
+    const error = await builds.build('bench').then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).equals(
+      "the stack's build bench was not ready in 25 minutes:\ncargo"
+    )
+    // Asked at 0 and every 10 s through the 25th minute.
+    expect(calls.filter(call => call.startsWith('GET'))).lengthOf(151)
+  })
+
+  it('serves and restores, and says whether anything was served', async function () {
+    const { control, calls } = recording(() => ({ web: 'baseline', api: null }))
+    const builds = stackBuilds(control, exclusive)
+    expect(builds.served()).equals(false)
+    await builds.serve({ web: 'baseline' })
+    expect(builds.served()).equals(true)
+    await builds.serve({
+      api: 'current',
+      config: { chatHistoryRecoveryEnabled: false }
+    })
+    await builds.restore()
+    expect(builds.served()).equals(false)
+    expect(calls).deep.equals([
+      'POST serve {"web":"baseline"}',
+      'POST serve {"api":"current","config":{"chatHistoryRecoveryEnabled":false}}',
+      'POST serve {"web":"current","api":"current"}'
+    ])
+  })
+
+  it('restores only what was served, so a web-only serve never restarts the API', async function () {
+    const web = recording(() => ({}))
+    const webOnly = stackBuilds(web.control, exclusive)
+    await webOnly.restore()
+    expect(web.calls).deep.equals([])
+    await webOnly.serve({ web: 'baseline' })
+    await webOnly.restore()
+    expect(webOnly.served()).equals(false)
+    await webOnly.restore()
+    expect(web.calls).deep.equals([
+      'POST serve {"web":"baseline"}',
+      'POST serve {"web":"current"}'
+    ])
+    const api = recording(() => ({}))
+    const apiOnly = stackBuilds(api.control, exclusive)
+    await apiOnly.serve({ api: 'current', config: { a: 1 } })
+    expect(apiOnly.served()).equals(true)
+    await apiOnly.restore()
+    expect(api.calls).deep.equals([
+      'POST serve {"api":"current","config":{"a":1}}',
+      'POST serve {"api":"current"}'
+    ])
+  })
+
+  it('refuses a serve, before any call, on a spec that is not exclusive', async function () {
+    const { control, calls } = recording(() => ({}))
+    const builds = stackBuilds(control, {
+      id: 'platform/harness/shared',
+      exclusive: false
+    })
+    const error = await builds.serve({ web: 'baseline' }).then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).contains(
+      'platform/harness/shared: serving another build needs `exclusive: true`'
+    )
+    expect(calls).deep.equals([])
+    expect(builds.served()).equals(false)
+  })
+
+  describe('under runScenario', function () {
+    let scratch: string
+    let n = 0
+    before(function () {
+      scratch = mkdtempSync(join(tmpdir(), 'harness-builds-'))
+    })
+    after(function () {
+      rmSync(scratch, { recursive: true, force: true })
+    })
+    const webSpec = (
+      scenario: HarnessSpec['scenarios'][string],
+      overrides: Partial<HarnessSpec> = {}
+    ): HarnessSpec =>
+      defineHarness({
+        id: 'platform/harness/builds',
+        title: 'A fake spec for the stack builds',
+        kind: 'e2e',
+        covers: ['e2e/core/harness.ts'],
+        stack: 'isolated',
+        fixtures: [],
+        exclusive: true,
+        surfaces: { 'ios-app': { devices: [] } },
+        services: [],
+        apps: [],
+        secrets: [],
+        costUsd: 0,
+        minutes: 1,
+        guards: [],
+        faults: [],
+        manual: false,
+        scenarios: { go: scenario },
+        ...overrides
+      })
+    const given = (services: string[]): Handoff => ({
+      version: HARNESS_VERSION,
+      surface: 'ios-app',
+      devices: {},
+      apps: {},
+      stack: {
+        kind: 'isolated',
+        origin: 'https://stack.example.test',
+        services,
+        control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+      },
+      secrets: {},
+      aiBudgetUsd: 0,
+      runDir: join(scratch, `run-${n++}`)
+    })
+    const fetching = (asked: string[]): typeof fetch =>
+      (async (url: string, init?: RequestInit) => {
+        const route = url.replace('https://stack.example.test/__e2e/', '')
+        if (route.startsWith('serve') || route.startsWith('builds'))
+          asked.push(
+            `${init?.method ?? 'GET'} ${route} ${typeof init?.body === 'string' ? init.body : 'none'}`
+          )
+        return new Response(
+          JSON.stringify(
+            route.startsWith('builds/')
+              ? { state: 'ready', sha: 'c'.repeat(40), log: [] }
+              : { errors: [] }
+          )
+        )
+      }) as unknown as typeof fetch
+
+    it('restores what a scenario served, though the scenario threw', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.build('baseline', { ref: 'd'.repeat(40) })
+          await ctx.stack.builds.serve({ web: 'baseline' })
+          throw new Error('the old page differed')
+        }),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('failed')
+      expect(asked).deep.equals([
+        `POST builds {"name":"baseline","ref":"${'d'.repeat(40)}"}`,
+        'GET builds/baseline none',
+        'POST serve {"web":"baseline"}',
+        // Only the web build was served, so the API is left running.
+        'POST serve {"web":"current"}'
+      ])
+    })
+
+    it('restores nothing for a scenario that served nothing', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.build('baseline')
+        }),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('passed')
+      expect(asked).deep.equals([
+        'POST builds {"name":"baseline"}',
+        'GET builds/baseline none'
+      ])
+    })
+
+    it('blocks a scenario that reads them on a stack without stack-builds', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.serve({ web: 'baseline' })
+        }),
+        'go',
+        given([]),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('blocked')
+      expect(result.reason).equals(NO_STACK_BUILDS)
+      expect(asked).deep.equals([])
+    })
+
+    it('is a harness error to serve from a spec that is not exclusive', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(
+          async ctx => {
+            await ctx.stack.builds.serve({ web: 'baseline' })
+          },
+          { exclusive: false }
+        ),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('harness-error')
+      expect(result.reason).contains('needs `exclusive: true`')
+      expect(asked).deep.equals([])
+    })
   })
 })

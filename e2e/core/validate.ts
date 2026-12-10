@@ -199,13 +199,17 @@ function namedFaults(root: string): Record<string, string[]> {
 /**
  * A spec's needs outside `specProblems`: its capabilities, its scenarios'
  * added features and its services. A call without `scenarioNeeds` checks
- * none.
+ * none. `stack-builds` needs `exclusive`: what a scenario serves, every page
+ * on the stack gets, and the sweep shares a spec's stack that is not
+ * exclusive with other specs.
  */
 export function needProblems(
   spec: {
     surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
     services: string[]
-  } & Partial<Pick<E2eSpec, 'scenarios' | 'scenarioNeeds' | 'disabled'>>
+  } & Partial<
+    Pick<E2eSpec, 'scenarios' | 'scenarioNeeds' | 'disabled' | 'exclusive'>
+  >
 ): string[] {
   const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
   // A misspelt entry would leave its scenario running.
@@ -216,6 +220,11 @@ export function needProblems(
   const known: readonly string[] = [...SERVICES, ...OLD_SERVICES]
   for (const service of spec.services) {
     if (!known.includes(service)) problems.push(`unknown service "${service}"`)
+  }
+  if (spec.services.includes('stack-builds') && spec.exclusive !== true) {
+    problems.push(
+      'service "stack-builds" needs `exclusive: true`: a build served on the stack serves every page on it'
+    )
   }
   return problems
 }

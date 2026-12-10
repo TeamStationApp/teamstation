@@ -148,7 +148,11 @@ export default [
   },
 
   {
-    files: ['Masonfile.ts', 'types/mason-pipeline.d.ts'],
+    files: [
+      'Masonfile.ts',
+      'types/mason-pipeline.d.ts',
+      'scripts/buttonIconsBuild.d.mts'
+    ],
     languageOptions: {
       parserOptions: { projectService: false, project: './tsconfig.mason.json' }
     }

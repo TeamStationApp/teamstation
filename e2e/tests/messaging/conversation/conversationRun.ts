@@ -40,9 +40,6 @@ export interface Check {
   apiOnly?: true
 }
 
-const IDENTITY_BASELINE =
-  'needs the identity compatibility baseline the private chat2 fixture carried: '
-
 /** Every check of the chat2 suite, by the scenario name it runs as. */
 export const CHECKS: Record<string, Check> = {
   'list-identity-and-reachability': {
@@ -55,9 +52,7 @@ export const CHECKS: Record<string, Check> = {
   },
   'avatar-photo-and-initials': {
     method: 'E1',
-    check: 'E1 actual isolated photo plus missing/broken initials',
-    blocked:
-      'needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), which no world uploads'
+    check: 'E1 actual isolated photo plus missing/broken initials'
   },
   'compact-header-and-glass-scroll': {
     method: 'E2',
@@ -198,17 +193,18 @@ export const CHECKS: Record<string, Check> = {
   'legacy-identity-and-history': {
     method: 'I1',
     check: 'I1 preserved installed legacy identity and encrypted history',
+    // Parked on 2026-12-09. The stack can serve the pinned baseline web build
+    // (`ctx.stack.builds`), and the identity-full-width world makes a legacy
+    // (gumbo-id) account, but I1 reads two inputs nothing makes yet.
     blocked:
-      IDENTITY_BASELINE +
-      'an app or browser profile holding a chat identity and encrypted history written by an earlier build'
+      'parked: I1 needs a browser profile written by the baseline build for a legacy (gumbo-id) viewer, and a description of what that build wrote there (its chat identity and encrypted history: a text, a reply with numeric mentions, and a photo); neither exists yet'
   },
   'full-width-account-key-rotation': {
     method: 'I2',
+    // The identity-full-width world's fresh viewer and legacy peer, laid
+    // over the conversation fixture by `conversationRun`.
     check:
-      'I2 full-width account with mixed replies, mentions, files and linked-device rotation',
-    blocked:
-      IDENTITY_BASELINE +
-      'its full-width actors with mixed legacy replies, mentions and files, and the I2 target mode'
+      'I2 full-width account with mixed replies, mentions, files and linked-device rotation'
   },
   'isolated-platform-persistence': {
     method: 'I3',
@@ -239,6 +235,14 @@ export const CHECKS: Record<string, Check> = {
   'composition-capture': { method: 'capture', check: '' }
 }
 
+/** The avatar check on a stack with no Space, where the world keeps no pictures. */
+const NO_AVATAR_PICTURES =
+  'needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), which no world uploads'
+
+/** The avatar check where the stack's Space refused the world's pictures, by its reason. */
+const avatarPicturesRefused = (failure: string): string =>
+  `needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), and the stack’s Space refused the world’s pictures: ${failure}`
+
 /** maestro-d sets no OS accessibility setting; the chat2 fixture carried each phone's observed Settings recipe. */
 const NO_SETTINGS_RECIPE =
   'needs the phone’s observed OS Settings recipes (set, verify and restore) for each appearance and accessibility variant, which no hub device describes'
@@ -263,6 +267,12 @@ export function checkScenario(
     const native = surface === 'ios' || surface === 'android'
     if (check.method === 'variants' && native)
       throw new BlockedError(NO_SETTINGS_RECIPE)
+    // I3 opens the chat crypto bench, which a web bundle holds only when
+    // built with TS_CHAT_BENCH=1: the stack's own commit so built, and served.
+    if (check.method === 'I3' && !native) {
+      await ctx.stack.builds.build('bench', { webEnv: { TS_CHAT_BENCH: '1' } })
+      await ctx.stack.builds.serve({ web: 'bench' })
+    }
     const phone = native ? ctx.attached('phone') : undefined
     const appId = native
       ? ctx.app(surface === 'ios' ? 'teamstation-ios' : 'teamstation-android')
@@ -273,8 +283,8 @@ export function checkScenario(
       surface,
       appId,
       phone == null ? false : await isPhysical(phone),
-      // Only E11 pays for its cold multi-page history.
-      { historyStress: check.method === 'E11' }
+      // Only E11 pays for its cold multi-page history; I2 lays its own world over the fixture.
+      { historyStress: check.method === 'E11', method: check.method }
     )
     // Every resource opened is closed, each even when an earlier step threw:
     // the engines though the UI never opened, the session though the
@@ -284,6 +294,12 @@ export function checkScenario(
     let scenarios: Scenarios | undefined
     await withCleanups(async () => {
       try {
+        if (name === 'avatar-photo-and-initials' && run.f.avatarProbe == null)
+          throw new BlockedError(
+            run.picturesFailure == null
+              ? NO_AVATAR_PICTURES
+              : avatarPicturesRefused(run.picturesFailure)
+          )
         opened = await conversationUi(ctx, run.f, surface, check.method)
         if (opened.web != null) run.observe(opened.web.page)
         scenarios = new Scenarios(run.f, opened.ui, check.method)

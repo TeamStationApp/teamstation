@@ -7,7 +7,7 @@ import { crashApp, refuseUnreachable, styleScript } from '../faults/apply'
 import { FAULTS } from '../faults/catalogue'
 import { openMobileBrowser } from '../rigs/mobileWeb'
 import { signInUnlessSignedIn } from './accountSession'
-import { appLinksFor } from './appLinks'
+import { appLinksFor, platformOfSurface } from './appLinks'
 import {
   applyEmulation,
   browserFor,
@@ -59,7 +59,13 @@ import type {
   HarnessSpec,
   HarnessStackHandle,
   HarnessStackKind,
+  InstalledApp,
+  ScenarioInstalls,
+  StackBuild,
+  StackBuildRequest,
+  StackBuilds,
   StackControl,
+  StackServe,
   Surface,
   WatchedDevice,
   WebSession
@@ -146,7 +152,16 @@ export interface Live {
    * for it: read through `runScope.ts` `runEnv()`, never set in the process's.
    */
   env?: Record<string, string | null>
+  /**
+   * The runner's installer, for a scenario its spec's `installs` names:
+   * installs the role's second kind over its first, keeping its data, and
+   * points it at the stack again without clearing its state.
+   */
+  installer?: (role: string, kind: string) => Promise<InstalledApp>
 }
+
+/** `ctx.installApp` when the runner handed no installer. */
+export const NO_INSTALLER = 'the runner gave no installer'
 
 /** For tests: what the harness reaches outside the client it is handed. */
 export interface HarnessDeps {
@@ -171,7 +186,9 @@ export const POOL_SERVICES = [
   'real-dictation',
   'google-maps',
   'reverse-proxy',
-  'log-collector'
+  'log-collector',
+  'stack-builds',
+  'real-push'
 ]
 
 /** The old service names, read through the mapping table until M4 converts them. */
@@ -304,6 +321,30 @@ export function normalizedNeeds(
   }
 }
 
+/** The platform suffix an app kind may carry. */
+const KIND_SUFFIX = /-(ios|android)$/
+
+/**
+ * The app kinds among `kinds` a run on `surface` needs ids for: those whose
+ * suffix (`-ios`, `-android`) is the surface's platform (appLinks'
+ * platformOfSurface: a phone browser's surface names its phone's) or one of
+ * `platforms` (its device roles'), and every kind with no suffix. The
+ * devops runner checks the same kinds (`apps.mjs` `appsFor`), a phone
+ * browser's platform through the device role that holds the browser.
+ */
+export function appsFor(
+  kinds: string[],
+  surface: Surface,
+  platforms: Array<string | undefined> = []
+): string[] {
+  const wanted = new Set([platformOfSurface(surface), ...platforms])
+  wanted.delete(undefined)
+  return kinds.filter(kind => {
+    const suffix = KIND_SUFFIX.exec(kind)?.[1]
+    return suffix == null || wanted.has(suffix)
+  })
+}
+
 /** What in the handoff does not meet the needs, as the run's blocking reason. */
 export function handoffProblem(
   needs: NormalizedNeeds,
@@ -317,7 +358,10 @@ export function handoffProblem(
       return `no device for role "${role.role}"`
     }
   }
-  for (const kind of needs.apps) {
+  const platforms = surface.devices.map(role =>
+    platformOf(handoff.devices[role.role].deviceClass)
+  )
+  for (const kind of appsFor(needs.apps, handoff.surface, platforms)) {
     if (handoff.apps[kind] == null) return `no app id for ${kind}`
   }
   if (needs.stack === 'isolated' && handoff.stack.kind !== 'isolated') {
@@ -411,6 +455,90 @@ export function keptRules(control: StackControl): {
   }
 }
 
+/** How often `ctx.stack.builds.build` asks after a build, and how long it waits for one. */
+export const BUILD_POLL_MS = 10_000
+export const BUILD_TIMEOUT_MS = 25 * 60_000
+
+/** What `stackBuilds` waits with and reads the time from, for a test to replace. */
+export interface BuildTiming {
+  pollMs?: number
+  timeoutMs?: number
+  sleep?: (ms: number) => Promise<void>
+  clock?: () => number
+}
+
+/**
+ * `ctx.stack.builds` over the stack's control (the builder's `builds` and
+ * `serve` routes, `stack-builds`). `build` asks for a build and polls it
+ * until it is ready, failing with its log when it failed or took longer than
+ * `BUILD_TIMEOUT_MS`. `serve` refuses, before any call, unless the spec is
+ * `exclusive`: what the stack serves, every page on it gets, and the sweep
+ * runs other scenarios on the stack of a spec that is not exclusive. Once a
+ * serve was asked for, `restore` serves the stack's own web build and API
+ * again, each only when a serve named it (a web-only serve leaves the API
+ * running, never restarted); `served` says whether one was.
+ */
+export function stackBuilds(
+  control: StackControl,
+  spec: { id: string; exclusive: boolean },
+  timing: BuildTiming = {}
+): StackBuilds & { served: () => boolean } {
+  const pollMs = timing.pollMs ?? BUILD_POLL_MS
+  const timeoutMs = timing.timeoutMs ?? BUILD_TIMEOUT_MS
+  const wait = timing.sleep ?? sleep
+  const clock = timing.clock ?? Date.now
+  let servedWeb = false
+  let servedApi = false
+  return {
+    build: async (name: string, request: StackBuildRequest = {}) => {
+      await control.call('POST', 'builds', { name, ...request })
+      const until = clock() + timeoutMs
+      for (;;) {
+        const build = (await control.call(
+          'GET',
+          `builds/${encodeURIComponent(name)}`
+        )) as StackBuild
+        if (build.state === 'ready') return build
+        if (build.state === 'failed') {
+          throw new HarnessError(
+            `the stack's build ${name} failed:\n${build.log.join('\n')}`
+          )
+        }
+        if (clock() >= until) {
+          throw new HarnessError(
+            `the stack's build ${name} was not ready in ${Math.round(timeoutMs / 60_000)} minutes:\n${build.log.join('\n')}`
+          )
+        }
+        await wait(pollMs)
+      }
+    },
+    serve: async (serve: StackServe) => {
+      if (!spec.exclusive) {
+        throw new HarnessError(
+          `${spec.id}: serving another build needs \`exclusive: true\`: every page on the stack gets what it serves, and the sweep runs other scenarios beside a spec that is not exclusive`
+        )
+      }
+      // Marked before the call: a serve that failed part way may have moved it.
+      if (serve.web != null) servedWeb = true
+      if (serve.api != null) servedApi = true
+      return await control.call('POST', 'serve', serve)
+    },
+    restore: async () => {
+      const back: StackServe = {}
+      if (servedWeb) back.web = 'current'
+      if (servedApi) back.api = 'current'
+      if (back.web == null && back.api == null) return
+      await control.call('POST', 'serve', back)
+      servedWeb = false
+      servedApi = false
+    },
+    served: () => servedWeb || servedApi
+  }
+}
+
+/** `ctx.stack.builds` on a stack without `stack-builds`: every use blocks. */
+export const NO_STACK_BUILDS = 'the stack does not supply stack-builds'
+
 /** The connection errors behind a 502 the fault proxy answered with no API to reach. */
 const API_DOWN = new Set(['ECONNREFUSED', 'ECONNRESET'])
 /** How far a restart's window reaches either side: the stack's clock stamps its errors. */
@@ -464,7 +592,12 @@ export const SCENARIO_RATE_LIMIT_SCALE = 1000
 export const CONTROL_TIMEOUTS_MS: { default: number } & Record<string, number> =
   {
     default: 120_000,
-    remux: 21 * 60_000
+    remux: 21 * 60_000,
+    // A serve that moves the API restarts it and waits up to 90 s for its
+    // health; when that fails the builder restarts the previous API and waits
+    // again (two systemctl restarts and two health waits, 90 s each, at most),
+    // so the stack's answer, done or the rollback's 502, comes back in time.
+    serve: 8 * 60_000
   }
 
 /**
@@ -660,6 +793,35 @@ function appKindFor(
   return kinds.length === 1 ? kinds[0] : undefined
 }
 
+/**
+ * The app kind the runner installed first for `role`: the first of the
+ * scenario's installs for it, with the platform's suffix, else the one kind
+ * of the platform among the spec's (as the runner's step 7 picks it).
+ */
+export function roleAppKind(
+  apps: string[],
+  installs: ScenarioInstalls | undefined,
+  role: string,
+  platform: string | undefined
+): string | undefined {
+  const first = installs?.[role]?.[0]
+  if (platform != null && first != null) return `${first}-${platform}`
+  return appKindFor(apps, platform)
+}
+
+/**
+ * `ctx.installApp`: the runner's installer for `role` and `kind`, which
+ * blocks the scenario when the runner handed none.
+ */
+export async function installWith(
+  installer: Live['installer'],
+  role: string,
+  kind: string
+): Promise<InstalledApp> {
+  if (installer == null) throw new BlockedError(NO_INSTALLER)
+  return await installer(role, kind)
+}
+
 async function keepEvidence(
   targets: CheckpointTarget[],
   runDir: string
@@ -763,6 +925,7 @@ async function runScenarioInRun(
   const detaches: Array<() => Promise<void>> = []
   let faultSet: StackControl | undefined
   let clearRules: (() => Promise<void>) | undefined
+  let builds: ReturnType<typeof stackBuilds> | undefined
   try {
     if (handoff?.version !== HARNESS_VERSION) {
       throw new HarnessError(
@@ -817,10 +980,11 @@ async function runScenarioInRun(
     }
 
     // Each role's device, in the order the spec lists them, by its id.
+    const installs = (spec as HarnessSpec).installs?.[scenario]
     for (const role of needs.surfaces[surface]?.devices ?? []) {
       const given = handoff.devices[role.role]
       const platform = platformOf(given.deviceClass)
-      const kind = appKindFor(needs.apps, platform)
+      const kind = roleAppKind(needs.apps, installs, role.role, platform)
       const appId = kind == null ? undefined : handoff.apps[kind]
       const device = await live.maestro.attach({
         device: given.id,
@@ -876,7 +1040,16 @@ async function runScenarioInRun(
     // alone may set one; the runner's own `--fault` uses `control` directly.
     const scenarioControl =
       control == null ? undefined : exclusiveFaults(control, spec)
+    builds =
+      control != null && handoff.stack.services.includes('stack-builds')
+        ? stackBuilds(control, spec)
+        : undefined
+    const offered = builds
     const stack: HarnessStackHandle = {
+      get builds(): StackBuilds {
+        if (offered == null) throw new BlockedError(NO_STACK_BUILDS)
+        return offered
+      },
       kind: handoff.stack.kind,
       origin: handoff.stack.origin,
       webDir: undefined,
@@ -1053,6 +1226,8 @@ async function runScenarioInRun(
         return appLinks().scheme
       },
       appLinks,
+      installApp: async (role, kind) =>
+        await installWith(live.installer, role, kind),
       lastDevice: () => {
         const target = targets[targets.length - 1]
         if (target == null) throw new HarnessError('No device is attached yet')
@@ -1202,5 +1377,11 @@ async function runScenarioInRun(
     await clearRules?.().catch((error: unknown) => {
       console.error(`could not clear the run's request rules: ${String(error)}`)
     })
+    // Whatever the scenario served, the stack's next run finds its own.
+    if (builds?.served() === true) {
+      await builds.restore().catch((error: unknown) => {
+        console.error(`could not restore the stack's builds: ${String(error)}`)
+      })
+    }
   }
 }

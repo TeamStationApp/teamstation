@@ -13,6 +13,9 @@ import { type Database, makeDatabase } from '../../db/database'
 import { type FixtureManifest, makeNonce, type WorldContext } from './accounts'
 import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { WORLDS } from './cli'
+import { runConversation } from './conversation'
+import { runIdentityFullWidth } from './identityFullWidth'
+import { runScoringField } from './scoringField'
 import { runSeasonRefinements } from './seasonRefinements'
 import { runSettingsLeague } from './settingsLeague'
 import { runUmpireLeaderboard } from './umpireLeaderboard'
@@ -30,7 +33,10 @@ const MAILBOX = 'testmailbox@example.test'
 const scratchName = `teamstation_worlds_together_${Date.now()}`
 const scratchUrl = testDatabaseUrl.replace(/\/[^/]*$/, `/${scratchName}`)
 
-/** The six worlds these categories add, by the names lane 0 registers. */
+/**
+ * The worlds these categories add, by the names lane 0 registers, and the
+ * full-width identity row's.
+ */
 const NEW_WORLDS: Record<
   string,
   (context: WorldContext) => Promise<FixtureManifest>
@@ -40,7 +46,8 @@ const NEW_WORLDS: Record<
   'auto-scheduler-season': runAutoSchedulerSeason,
   'season-refinements': runSeasonRefinements,
   'settings-league': runSettingsLeague,
-  'user-ids': runUserIds
+  'user-ids': runUserIds,
+  'identity-full-width': runIdentityFullWidth
 }
 
 /** The existing worlds their specs seed. */
@@ -51,6 +58,20 @@ const EXISTING_WORLDS = [
   'sponsors',
   'tess'
 ]
+
+/**
+ * The worlds that keep pictures in the stack's Space, seeded here with none:
+ * a Space is the stack's, never this test's.
+ */
+const PICTURE_WORLDS: Record<
+  string,
+  (context: WorldContext) => Promise<FixtureManifest>
+> = {
+  conversation: async context =>
+    await runConversation(context, { keepPicture: null }),
+  'scoring-field': async context =>
+    await runScoringField(context, { keepPicture: null })
+}
 
 describe('the account, schedule, umpires and assistant worlds together', function () {
   this.timeout(600000)
@@ -87,7 +108,10 @@ describe('the account, schedule, umpires and assistant worlds together', functio
   })
 
   it('registers each new world under its name', function () {
-    for (const name of Object.keys(NEW_WORLDS))
+    for (const name of [
+      ...Object.keys(NEW_WORLDS),
+      ...Object.keys(PICTURE_WORLDS)
+    ])
       expect(Object.keys(WORLDS), name).includes(name)
   })
 
@@ -96,6 +120,7 @@ describe('the account, schedule, umpires and assistant worlds together', functio
       [string, (context: WorldContext) => Promise<FixtureManifest>]
     > = [
       ...Object.entries(NEW_WORLDS),
+      ...Object.entries(PICTURE_WORLDS),
       ...EXISTING_WORLDS.map(
         name =>
           [name, WORLDS[name]] as [
