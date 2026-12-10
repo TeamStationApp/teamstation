@@ -1,6 +1,7 @@
 import { addDays } from './calendarDates'
+import type { Interval } from './fieldAvailability'
 import { gameCalendarDay } from './gameTime'
-import { wallInstant } from './weeklyHours'
+import { wallInstant, wallMinutes } from './weeklyHours'
 
 /** From `fromUtc` on, the zone is `offsetMinutes` east of UTC. */
 export interface ZoneOffset {
@@ -81,4 +82,39 @@ export function zoneOffsets(
     previous = midnight
   }
   return out
+}
+
+/** The real occurrences of a half-open range of local wall times on one date. */
+export function wallTimeIntervals(
+  date: string,
+  startTime: string,
+  endTime: string,
+  timezone: string
+): Interval[] {
+  const midnight = Date.parse(date + 'T00:00:00Z')
+  const day = 86400000
+  const from = midnight - day
+  const until = midnight + 2 * day
+  const first = offsetAt(from, timezone)
+  const offsets =
+    first === offsetAt(until, timezone)
+      ? [{ fromUtc: from, offsetMinutes: first }]
+      : zoneOffsets(timezone, from, until)
+  const intervals: Interval[] = []
+  for (const [index, offset] of offsets.entries()) {
+    const origin = midnight - offset.offsetMinutes * MINUTE
+    const start = Math.max(
+      offset.fromUtc,
+      origin + wallMinutes(startTime) * MINUTE
+    )
+    const end = Math.min(
+      offsets[index + 1]?.fromUtc ?? until,
+      origin + wallMinutes(endTime) * MINUTE
+    )
+    if (start >= end) continue
+    const last = intervals.at(-1)
+    if (last?.end === start) last.end = end
+    else intervals.push({ start, end })
+  }
+  return intervals
 }

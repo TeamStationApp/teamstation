@@ -3,6 +3,7 @@
 ## Unreleased
 
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
 - added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice block.
 - added: Venue owners can create practice-only fields by leaving every game size unchecked.
 - added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
