@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs'
 
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -114,7 +115,10 @@ export default defineHarness({
         return
       }
       throw new BlockedError(
-        "maestro-d has no command to set the device's text size (iOS content size extra-extra-extra-large, Android font scale 1.3), so the largest-text labels cannot be shown"
+        masonGap(
+          'text-size',
+          "maestro-d has no command to set the device's text size (iOS content size extra-extra-extra-large, Android font scale 1.3), so the largest-text labels cannot be shown"
+        )
       )
     }
   }

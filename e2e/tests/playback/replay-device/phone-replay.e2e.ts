@@ -9,6 +9,7 @@ import {
   topLift
 } from '../../../../src/app/field/fieldSafeArea'
 import type { FixtureManifest } from '../../../core/fixtures'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
@@ -319,7 +320,10 @@ async function replay(ctx: HarnessContext): Promise<void> {
   assert.ok(await visible(m, 'Box score', 10000), 'the X did not show the game')
   if (!hasAudio(recorded.file)) {
     throw new BlockedError(
-      `maestro-d's recording of the ${name} carries no sound, so the announcer, the idle crowd and its cheers cannot be measured (everything on the screen passed)`
+      masonGap(
+        'recording-audio',
+        `maestro-d's recording of the ${name} carries no sound, so the announcer, the idle crowd and its cheers cannot be measured (everything on the screen passed)`
+      )
     )
   }
   writeFileSync(
@@ -589,7 +593,10 @@ const labelled =
 async function layout(ctx: HarnessContext): Promise<void> {
   if (ctx.surface === 'android-app') {
     throw new BlockedError(
-      "Android's hierarchy is in pixels, and maestro-d reports no display density to turn them into the layout's points"
+      masonGap(
+        'display-density',
+        "Android's hierarchy is in pixels, and maestro-d reports no display density to turn them into the layout's points"
+      )
     )
   }
   const { m, world } = await openApp(ctx)

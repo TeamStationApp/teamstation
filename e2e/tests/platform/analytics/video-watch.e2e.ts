@@ -3,6 +3,7 @@ import { writeFileSync } from 'node:fs'
 import { expect } from 'chai'
 
 import { CARD_HIDE_MS } from '../../../../src/app/player/cardScrub'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -565,7 +566,10 @@ async function onPhone(ctx: HarnessContext): Promise<void> {
         // the hierarchy the game page under it): no read of it can be made.
         if (!holdsViewer(looked.value))
           throw new BlockedError(
-            'the hierarchy holds no full-screen viewer (no grid-touches) while it plays: the transport cannot be read'
+            masonGap(
+              'cloud-ios-viewer-source',
+              'the hierarchy holds no full-screen viewer (no grid-touches) while it plays: the transport cannot be read'
+            )
           )
         // The transport hides 2 s after the tap that shows it (`useAutoHide`,
         // `CARD_HIDE_MS`), playing or paused, and leaves the hierarchy; a

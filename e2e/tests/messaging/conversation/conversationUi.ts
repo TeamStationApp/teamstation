@@ -12,6 +12,7 @@ import { copyFileSync, mkdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 import { Chat2UI } from '../../../../src/test/chat2Ui'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import {
@@ -37,9 +38,11 @@ export const WEB_SURFACES: Record<
 }
 
 /** maestro-d keyboardVisible answers whether the keyboard is up, not where its window is. */
-export const NO_ANDROID_IME_FRAME =
+export const NO_ANDROID_IME_FRAME = masonGap(
+  'android-ime-frame',
   'needs the Android input method window’s frame and state, which maestro-d ' +
-  'keyboardVisible does not report (it answers only whether the keyboard is shown)'
+    'keyboardVisible does not report (it answers only whether the keyboard is shown)'
+)
 
 /** How long a scenario may take, as the chat2 UI allowed each platform. */
 function deadline(surface: Chat2Surface): AbortSignal {

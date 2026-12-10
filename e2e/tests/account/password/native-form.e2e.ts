@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { retryWhileBusy } from '../../../core/busyRetry'
 import { launchAppFresh, onCloudPhone } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
+import { masonCommand } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -117,16 +118,12 @@ async function signsInWith(
 async function paste(m: any, label: string, value: string): Promise<void> {
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
-  try {
-    await m.setClipboard({ text: value })
-  } catch (error) {
-    // maestro-d sets a physical iPhone's clipboard only through a helper app (L27).
-    if (/helper app|not supported via WDA/.test(String(error)))
-      throw new BlockedError(
-        "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
-      )
-    throw error
-  }
+  // maestro-d sets a physical iPhone's clipboard only through a helper app (L27).
+  await masonCommand(
+    'iphone-clipboard',
+    { commands: ['setClipboard'], also: [/helper app|not supported via WDA/] },
+    () => m.setClipboard({ text: value })
+  )
   await m.pasteText()
   await m.hideKeyboard()
 }

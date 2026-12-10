@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { ROOT } from '../../../core/manifest'
-import { BlockedError } from '../../../core/result'
+import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
@@ -192,13 +192,19 @@ export default defineHarness({
         appId: phone.appId,
         permissions: { location: 'unset' }
       })
-      try {
-        await phone.m.setLocation(FAR_FROM_STAND_IN)
-      } catch (error) {
-        throw new BlockedError(
-          `this phone cannot be given a location (maestro-d setLocation: ${error instanceof Error ? error.message : String(error)}); a physical iPhone has none to set`
-        )
-      }
+      // A physical iPhone has no location to set: Mason refuses it there,
+      // and only there is the row Blocked. Any other error fails it.
+      await masonCommand(
+        'set-location-ios',
+        {
+          commands: ['setLocation'],
+          also:
+            ctx.surface === 'ios-app'
+              ? [/isn't supported on iOS real devices/]
+              : []
+        },
+        async () => await phone.m.setLocation(FAR_FROM_STAND_IN)
+      )
       await relaunch(phone)
       await ctx.signIn('emptyHome', phone.m)
       await phone.m.tapOn({ text: '^Create League$', timeout: 30000 })
