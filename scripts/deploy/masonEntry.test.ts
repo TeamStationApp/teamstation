@@ -52,6 +52,7 @@ import {
   releasePlayTesting,
   releaseToPlayTrack,
   releaseTv,
+  rustEnvironment,
   SEAT_HOST,
   SEAT_PARAM,
   SEAT_SECRETS,
@@ -2903,5 +2904,30 @@ describe('Google Play closed-testing release', () => {
       globalThis.fetch = realFetch
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe("the stage's Rust toolchain", () => {
+  it('roots CARGO_HOME, RUSTUP_HOME and PATH at the toolchain Mason set for the stage', () => {
+    assert.deepEqual(
+      rustEnvironment({
+        HOME: '/home/builder',
+        PATH: '/usr/bin',
+        RUSTUP_HOME: '/data/worker/tools/rust/1.98.0/rustup'
+      }),
+      {
+        CARGO_HOME: '/data/worker/tools/rust/1.98.0/cargo',
+        RUSTUP_HOME: '/data/worker/tools/rust/1.98.0/rustup',
+        PATH: '/data/worker/tools/rust/1.98.0/cargo/bin:/usr/bin'
+      }
+    )
+  })
+
+  it("falls back to the default worker's toolchain when Mason sets none", () => {
+    assert.deepEqual(rustEnvironment({ HOME: '/home/builder' }), {
+      CARGO_HOME: '/home/builder/.mason/tools/rust/1.98.0/cargo',
+      RUSTUP_HOME: '/home/builder/.mason/tools/rust/1.98.0/rustup',
+      PATH: '/home/builder/.mason/tools/rust/1.98.0/cargo/bin:'
+    })
   })
 })
