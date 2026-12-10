@@ -376,10 +376,12 @@ export function CalendarPicker({
 
 export function TimePicker({
   value,
+  minuteStep = 5,
   onChoose,
   onCancel
 }: {
   value: string
+  minuteStep?: 5 | 30
   onChoose: (time: string, dayOffset: number) => void
   onCancel: () => void
 }): React.ReactElement {
@@ -387,7 +389,7 @@ export function TimePicker({
   const styles = getStyles(theme)
   const [hour, minute] = nearestFiveMinutes(value).split(':').map(Number)
   const [hours, setHours] = useState(hour % 12 === 0 ? 12 : hour % 12)
-  const [minutes, setMinutes] = useState(minute)
+  const [minutes, setMinutes] = useState(minute - (minute % minuteStep))
   const [period, setPeriod] = useState(hour < 12 ? 0 : 1)
   const chosen = `${String((hours % 12) + period * 12).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
   const dayOffset =
@@ -401,7 +403,9 @@ export function TimePicker({
       <Text accessibilityRole="header" style={styles.title}>
         Choose time
       </Text>
-      {Platform.OS === 'web' && isIosWebKit(browserNavigator()) ? (
+      {minuteStep === 5 &&
+      Platform.OS === 'web' &&
+      isIosWebKit(browserNavigator()) ? (
         <SafariTimeWheel
           time={chosen}
           onChange={([nextHours, nextMinutes, nextPeriod]) => {
@@ -426,7 +430,10 @@ export function TimePicker({
             format={option => String(option).padStart(2, '0')}
             testID="event-time-minute-wheel"
             rowTestID="event-time-minute"
-            options={Array.from({ length: 12 }, (_, i) => i * 5)}
+            options={Array.from(
+              { length: 60 / minuteStep },
+              (_, i) => i * minuteStep
+            )}
             value={minutes}
             onChange={setMinutes}
           />

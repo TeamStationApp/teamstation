@@ -14,12 +14,17 @@ import { requireGroupAdmin } from '../groups/rights'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import {
+  practiceSettingsOf,
+  savePracticeSettings
+} from '../scheduler/practiceSettings'
+import {
   saveScheduleSetup,
   saveSeasonScheduleSettings,
   scheduleSetup,
   seasonLeagueId,
   seasonScheduleSettings,
-  setExhibition
+  setExhibition,
+  setupFields
 } from '../scheduler/setup'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import {
@@ -59,9 +64,10 @@ export function schedulingSetupRoutes(
   const requireLeagueAdminOf = async (
     req: Request,
     seasonId: string
-  ): Promise<void> => {
+  ): Promise<string> => {
     const leagueId = await seasonLeagueId(db, seasonId)
     await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
+    return leagueId
   }
   router.put(
     '/seasons/:seasonId/memberships/:teamId',
@@ -119,6 +125,38 @@ export function schedulingSetupRoutes(
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const choice = clean(asScheduleSetupChoice, req.body)
       res.json(await saveScheduleSetup(db, leagueId, choice, clock))
+    })
+  )
+  const practicePath = '/seasons/:seasonId/practice-settings'
+  router.get(
+    practicePath,
+    requireActor,
+    withAsync(async (req, res) => {
+      const seasonId = param(req.params.seasonId)
+      const leagueId = await requireLeagueAdminOf(req, seasonId)
+      const settings = await practiceSettingsOf(db, seasonId)
+      const selectedFields = await setupFields(
+        db,
+        leagueId,
+        { venueIds: [], fieldIds: settings.fieldIds, addedFieldIds: [] },
+        clock
+      )
+      res.json({ ...settings, selectedFields })
+    })
+  )
+  router.put(
+    practicePath,
+    requireActor,
+    withAsync(async (req, res) => {
+      res.json(
+        await savePracticeSettings(
+          db,
+          actor(req),
+          param(req.params.seasonId),
+          req.body,
+          clock
+        )
+      )
     })
   )
   const leagueHoursPath = '/leagues/:leagueId/fields/:fieldId/league-hours'

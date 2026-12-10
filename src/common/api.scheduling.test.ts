@@ -108,6 +108,26 @@ function client(answers: unknown[]): {
 }
 
 describe('api client scheduling setup', () => {
+  it('loads the selected practice fields and saves season-specific settings', async () => {
+    const saved = {
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      blocks: []
+    }
+    const reply = { ...saved, selectedFields: [] }
+    const { api, calls } = client([reply, saved])
+    expect(await api.practiceSettings('season/id')).deep.equals(reply)
+    expect(await api.savePracticeSettings('season/id', saved)).deep.equals(
+      saved
+    )
+    const path = '/api/v1/seasons/season%2Fid/practice-settings'
+    expect(calls).deep.equals([
+      ['GET', path, undefined],
+      ['PUT', path, saved]
+    ])
+  })
+
   it('reads and saves a single league’s hours and closures on a shared field', async () => {
     const changes = {
       windows: SETTINGS.windows,

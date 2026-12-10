@@ -24,7 +24,8 @@ const afterCoach = migrations.slice(coachEnd)
 const practiceMigrations = [
   '134timedBlackouts',
   '135leagueFieldWindows',
-  '136practiceOnlyFields'
+  '136practiceOnlyFields',
+  '137practiceSettings'
 ]
 
 /**

@@ -1,0 +1,216 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+
+import type { TeamStationClient } from '../../common/api'
+import {
+  asPracticeSettings,
+  type PracticeSettings
+} from '../../common/practiceSettings'
+import { formatDateRange } from '../../common/seasonTimeFrames'
+import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  chooseDateRange,
+  hasLabel,
+  tapLabel,
+  tapText,
+  venueDetail,
+  venueField
+} from '../../test/venueDom'
+import { SeasonPracticesScreen } from './SeasonPracticesScreen'
+
+function fixture(initial = asPracticeSettings({})): {
+  client: TeamStationClient
+  read: () => PracticeSettings
+} {
+  let saved = initial
+  const field = {
+    id: 'field',
+    name: 'Practice area',
+    venueName: 'Example Park',
+    deleted: false
+  }
+  const outside = venueField({ id: 'another', name: 'East field', sizes: [] })
+  const venue = venueDetail({ fields: [outside] })
+  const client = {
+    practiceSettings: async () => ({
+      ...saved,
+      selectedFields: [
+        { ...field, id: 'gone', name: 'Former field', deleted: true },
+        { ...field, id: 'gone2', name: 'Retired field', deleted: true }
+      ]
+    }),
+    scheduleSetup: async () => ({
+      seasons: [
+        { id: 'season', name: 'Spring', settings: { startsOn: '2027-02-02' } }
+      ],
+      fields: [field]
+    }),
+    savePracticeSettings: async (_id: string, next: PracticeSettings) => {
+      saved = next
+      return saved
+    },
+    venues: async () => [{ ...venue, group: 'yours', distanceKm: null }],
+    venue: async () => venue
+  } as unknown as TeamStationClient
+  return { client, read: () => saved }
+}
+async function show(client: TeamStationClient): Promise<void> {
+  await mount(
+    <SeasonPracticesScreen
+      client={client}
+      leagueId="league"
+      seasonId="season"
+    />
+  )
+}
+describe('season practice settings', () => {
+  afterEach(unmount)
+  it('saves each section, keeps valid dates after a rejected overlap, and opens the saved settings again', async () => {
+    const { client, read } = fixture()
+    await show(client)
+    expect(
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Same night each week"]'
+      )!.checked
+    ).equals(true)
+    await tapLabel('Same night each week')
+    await tapLabel('Practice area')
+    await press('Practice length')
+    await tapLabel('120 minutes')
+    expect(read()).deep.includes({
+      practiceMinutes: 120,
+      fieldIds: ['field'],
+      sameSlot: false
+    })
+    await tapText('Add block')
+    expect(read().blocks[0].from).equals('2027-02-02')
+    await press('Block dates')
+    await chooseDateRange('2027-02-03', '2027-02-09')
+    await tapLabel('Increase Weekday practices per week')
+    await tapLabel('Increase Weekend practices per week')
+    await press('Practice hours: Monday, Closed')
+    await tapText('Open')
+    await tapText('Done')
+    await press('Add blackout dates')
+    await chooseDateRange('2027-02-04', '2027-02-05')
+    await press('Add blackout dates')
+    await tapLabel('All day')
+    await tapLabel('2027-02-06')
+    await tapText('Use this range')
+    expect(read().blocks[0]).deep.equals({
+      from: '2027-02-03',
+      until: '2027-02-09',
+      hours: [{ weekday: 1, start: '17:00', end: '21:00' }],
+      weekdayPractices: 2,
+      weekendPractices: 1,
+      blackouts: ['2027-02-04', '2027-02-05'],
+      timedBlackouts: [{ date: '2027-02-06', start: '09:00', end: '17:00' }]
+    })
+    await tapText('Add block')
+    expect(read().blocks[1].from).equals('2027-02-10')
+    await press('Block dates')
+    await chooseDateRange('2027-02-03', '2027-02-10')
+    expect(text()).includes('Practice blocks can’t overlap')
+    expect(read().blocks[0].until).equals('2027-02-09')
+    await unmount()
+    await show(client)
+    expect(hasLabel('Practice hours: Monday, 5:00 PM – 9:00 PM')).equals(true)
+    await tapLabel('Remove block 2')
+    expect(read().blocks).length(1)
+  })
+  it('keeps a date window’s range row title whole beside its range', async () => {
+    const { client } = fixture(
+      asPracticeSettings({
+        blocks: [
+          {
+            from: '2027-02-02',
+            until: '2027-03-06',
+            hours: [],
+            weekdayPractices: 1,
+            weekendPractices: 0
+          }
+        ]
+      })
+    )
+    await show(client)
+    const range = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="practice-block-1"] [role="button"] *'
+      )
+    ].find(
+      node =>
+        node.children.length === 0 &&
+        node.textContent === formatDateRange('2027-02-02', '2027-03-06')
+    )
+    expect(range).not.equals(undefined)
+    // The row's title column (ListRow's `flex: 1`) and the range split what
+    // the row leaves them in half. A range taking up to 60% of the window's
+    // inset card left the title too little and cut it on a phone.
+    const column = getComputedStyle(range!.parentElement!.firstElementChild!)
+    const value = getComputedStyle(range!)
+    expect(value.flexGrow).equals(column.flexGrow)
+    expect(value.flexBasis).equals(column.flexBasis)
+    expect(Number(value.flexGrow)).greaterThan(0)
+  })
+  it('lists previously selected fields and adds a practice-only registry field outside the league', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({ fieldIds: ['gone', 'gone2', 'missing', 'field'] })
+    )
+    await show(client)
+    await tapLabel('Former field')
+    expect(read().fieldIds).deep.equals(['field'])
+    expect(hasLabel('Retired field')).equals(false)
+    await tapLabel('Practice area')
+    expect(hasLabel('Former field')).equals(false)
+    await press('Add a practice field from the registry')
+    await settle()
+    const venue = venueDetail()
+    await press(`${venue.name}, ${venue.address}`)
+    await settle()
+    await press('East field, Practice only')
+    expect(read().fieldIds).deep.equals(['another'])
+    expect(hasLabel('East field')).equals(true)
+    await tapLabel('East field')
+    expect(read().fieldIds).deep.equals([])
+  })
+  it('serializes rapid edits, recovers from a rejected write and retries loading', async () => {
+    const { client, read } = fixture()
+    const load = client.practiceSettings.bind(client)
+    client.practiceSettings = async () => {
+      throw new Error('Connection lost')
+    }
+    await show(client)
+    expect(text()).includes('Connection lost')
+    client.practiceSettings = load
+    await press('Retry')
+    await tapText('Add block')
+    const save = client.savePracticeSettings.bind(client)
+    let release: () => void = () => {}
+    const pending = new Promise<void>(resolve => {
+      release = resolve
+    })
+    client.savePracticeSettings = async (id, next) => {
+      await pending
+      return await save(id, next)
+    }
+    await tapLabel('Practice area')
+    await tapLabel('Same night each week')
+    await tapLabel('Increase Weekday practices per week')
+    await tapLabel('Increase Weekday practices per week')
+    await act(async () => {
+      release()
+      await pending
+    })
+    expect(read()).deep.includes({ fieldIds: ['field'], sameSlot: false })
+    expect(read().blocks[0].weekdayPractices).equals(3)
+    client.savePracticeSettings = async () => {
+      throw new Error('Could not save field')
+    }
+    await tapLabel('Practice area')
+    expect(text()).includes('Could not save field')
+    client.savePracticeSettings = save
+    await tapLabel('Practice area')
+    expect(read().fieldIds).deep.equals([])
+  })
+})
