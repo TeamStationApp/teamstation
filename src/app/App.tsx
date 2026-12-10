@@ -228,6 +228,7 @@ import { OnboardingScreen } from './screens/OnboardingScreen'
 import { PersonProfileScreen } from './screens/PersonProfileScreen'
 import { PlayerScreen } from './screens/PlayerScreen'
 import { PlayingTimeRulesScreen } from './screens/PlayingTimeRulesScreen'
+import { PracticePreviewScreen } from './screens/PracticePreviewScreen'
 import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
@@ -3003,9 +3004,19 @@ function Shell(props: AppProps): React.ReactElement {
             })
             .catch(() => undefined)
         }}
+        onOpenPracticePreview={previewId => {
+          push({ name: 'practicePreview', leagueId: top.leagueId, previewId })
+        }}
         onOpenPreview={previewId => {
           push({ name: 'schedulePreview', leagueId: top.leagueId, previewId })
         }}
+      />
+    ) : top.name === 'practicePreview' ? (
+      <PracticePreviewScreen
+        key={top.previewId}
+        client={client}
+        previewId={top.previewId}
+        onDiscarded={pop}
       />
     ) : top.name === 'schedulePreview' ? (
       <SchedulePreviewScreen
@@ -4749,6 +4760,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     route.name === 'fieldManager' ||
     route.name === 'seasonPractices' ||
     route.name === 'scheduleSeason' ||
+    route.name === 'practicePreview' ||
     route.name === 'schedulePreview'
   ) {
     const league = {

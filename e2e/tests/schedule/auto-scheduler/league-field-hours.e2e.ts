@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
 import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
@@ -16,29 +17,31 @@ import {
   labelText,
   must,
   openedPreview,
-  openStageWeb,
   pageHolds,
   pageText,
   stagePaths,
-  stageWorld,
   tapLabel,
   tapText
 } from '../../../rigs/schedule/seasonStages'
 
-const from = '2027-03-01'
-const until = '2027-03-31'
 const hours = [2, 3, 4].map(weekday => ({
   weekday,
   start: '16:00',
   end: '18:00'
 }))
-const globalWindows = [{ from, until, hours }]
+const longDay = (date: string): string =>
+  new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    dateStyle: 'full'
+  }).format(new Date(date + 'T12:00:00Z'))
 
 async function configureRun(
   web: WebSession,
   league: string,
   season: string,
   field: string,
+  from: string,
+  until: string,
   second: boolean
 ): Promise<void> {
   await api(web, 'PUT', `/leagues/${league}/schedule-setup`, {
@@ -64,7 +67,7 @@ async function configureRun(
     endsOn: until,
     windows: second
       ? [{ from, until, hours: hours.filter(h => h.weekday === 3) }]
-      : globalWindows
+      : [{ from, until, hours }]
   })
 }
 
@@ -77,23 +80,33 @@ async function build(
     link: `${ctx.stack.origin}/groups/league/${league}/scheduler`
   })
   await tapText(web, 'Build schedule')
-  await tapLabel(web, 'Work around them')
+  await web.page.waitForFunction(
+    () =>
+      location.pathname.includes('/scheduler/previews/') ||
+      document.body.innerText.includes('Work around them'),
+    { timeout: 120000 }
+  )
+  if (
+    await web.page.evaluate(
+      () => !location.pathname.includes('/scheduler/previews/')
+    )
+  )
+    await tapLabel(web, 'Work around them')
   const id = await openedPreview(web)
   return await api<SchedulePreview>(web, 'GET', `/schedule-previews/${id}`)
 }
 
 async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
-  const { web, ids, names, visit, manifest } = await openStageWeb(
-    ctx,
-    'setup',
-    { size: DESKTOP }
-  )
-  await web.resize(DESKTOP)
+  const { web, ids, names, visit, manifest, on } = await openPracticeWorld(ctx)
+  const from = on('2027-03-01')
+  const until = on('2027-03-31')
+  const closes = on('2027-03-12')
+  const globalWindows = [{ from, until, hours }]
   const field = must(ids.field, 'Field 1')
   const venue = `/venues/${must(ids.venue, 'venue')}`
   const leagueHours = `/leagues/${ids.league}/fields/${field}/league-hours`
   await api(web, 'PUT', `${venue}/fields/${field}`, { windows: globalWindows })
-  await configureRun(web, ids.league, ids.season, field, false)
+  await configureRun(web, ids.league, ids.season, field, from, until, false)
   const before = await api<VenueDetail>(web, 'GET', venue)
   await visit(stagePaths(ids).scheduler)
   await web.m.tapOn({ text: 'Field Manager', timeout: 15000 })
@@ -109,26 +122,23 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Use league hours')
   await tapLabel(
     web,
-    'League hours from Monday, March 1, 2027: Wednesday, 4:00 PM – 6:00 PM'
+    'League hours from ' + longDay(from) + ': Wednesday, 4:00 PM – 6:00 PM'
   )
   await tapText(web, 'Closed')
   await tapText(web, 'Done')
   await labelled(
     web,
-    'League hours from Monday, March 1, 2027: Wednesday, Closed'
+    'League hours from ' + longDay(from) + ': Wednesday, Closed'
   )
-  await tapLabel(
-    web,
-    'Change the end of League hours from Monday, March 1, 2027'
-  )
-  await tapLabel(web, 'Choose 2027-03-12')
+  await tapLabel(web, 'Change the end of League hours from ' + longDay(from))
+  await tapLabel(web, 'Choose ' + closes)
   await tapText(web, 'Use date')
-  await pageHolds(web, 'Friday, March 12, 2027')
+  await pageHolds(web, longDay(closes))
   await ctx.checkpoint('league-hours-saved', {
     readBack: async () => {
       const saved = await api<{ windows: unknown }>(web, 'GET', leagueHours)
       expect(saved.windows).deep.equals([
-        { from, until: '2027-03-12', hours: hours.filter(h => h.weekday !== 3) }
+        { from, until: closes, hours: hours.filter(h => h.weekday !== 3) }
       ])
       const after = await api<VenueDetail>(web, 'GET', venue)
       expect(after.defaultWindows).deep.equals(before.defaultWindows)
@@ -146,7 +156,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
         const day = game.startAt.slice(0, 10)
         const weekday = new Date(game.startAt).getUTCDay()
         expect(game.fieldId).equals(field)
-        expect(day >= from && day <= '2027-03-12').equals(true)
+        expect(day >= from && day <= closes).equals(true)
         expect([2, 4]).includes(weekday)
         expect(Date.parse(game.startAt)).at.least(
           Date.parse(day + 'T16:00:00-05:00')
@@ -165,7 +175,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('global-field-hours-remain-open', {
     readBack: async () => {
       const label =
-        'Field hours from Monday, March 1, 2027: Wednesday, 4:00 PM – 6:00 PM'
+        'Field hours from ' + longDay(from) + ': Wednesday, 4:00 PM – 6:00 PM'
       expect(await labelText(web, label)).includes('4:00 PM')
       expect(await pageText(web)).not.includes(
         `${names.league} hours`.toUpperCase()
@@ -179,13 +189,16 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('unchanged-global-field-hours.png'))
 
   // A different league that uses this very field schedules on Wednesdays.
-  const other = stageWorld(manifest, 'games')
+  const otherLeague = must(manifest.ids.neighbourLeague, 'neighbour league')
+  const otherSeason = must(
+    manifest.ids.practiceNeighbourSeason,
+    'neighbour season'
+  )
   const second = await ctx.browser(DESKTOP)
   await second.m.openLink({ link: ctx.stack.origin })
-  await ctx.signIn(other.admin, second.m)
-  await configureRun(second, other.ids.league, other.ids.season, field, true)
-  const otherGames = (await build(ctx, second, other.ids.league)).options[0]
-    .games
+  await ctx.signIn('neighbourAdmin', second.m)
+  await configureRun(second, otherLeague, otherSeason, field, from, until, true)
+  const otherGames = (await build(ctx, second, otherLeague)).options[0].games
   await ctx.checkpoint('second-league-uses-field-on-wednesday', {
     readBack: async () => {
       expect(otherGames.length).greaterThan(0)

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { field, input, season } from '../../common/autoScheduler/fixtures.test'
 import type { PlannedGame } from '../../common/autoScheduler/types'
@@ -89,6 +89,11 @@ const row = {
   created_at: clock.now()
 }
 describe('manager-aware preview decisions without a database', () => {
+  let eventHolds: calendar.EventHolds
+  beforeEach(() => {
+    eventHolds = { fieldHolds: [], teamHolds: [], practiceDays: [] }
+    mock.method(calendar, 'teamEventHolds', async () => eventHolds)
+  })
   afterEach(() => {
     mock.restoreAll()
   })
@@ -123,7 +128,7 @@ describe('manager-aware preview decisions without a database', () => {
       windows: [
         {
           from: '2027-03-01',
-          until: '2027-03-10',
+          until: '2027-03-13',
           hours: [{ weekday: 6, start: '10:00', end: '12:00' }]
         }
       ],
@@ -138,7 +143,46 @@ describe('manager-aware preview decisions without a database', () => {
     )
     mock.method(staff, 'survivors', async () => new Map([['coach', 'coach']]))
     mock.method(staff, 'rowsOfPeople', async () => ['coach'])
-    mock.method(calendar, 'occupancy', async () => [outside])
+    mock.method(calendar, 'occupancy', async () => [
+      {
+        ...outside,
+        start: outside.start - 3 * 3600000,
+        end: outside.end - 3 * 3600000
+      }
+    ])
+    eventHolds = {
+      fieldHolds: [
+        {
+          key: 'field-practice',
+          fieldId: venue.id,
+          start: outside.end + 3600000,
+          end: outside.end + 7200000,
+          practice: true
+        }
+      ],
+      teamHolds: [
+        {
+          key: 'external-practice',
+          teamId: 'external',
+          start: outside.start,
+          end: outside.end
+        }
+      ],
+      practiceDays: [
+        {
+          teamId: home,
+          start: Date.parse('2027-03-05T12:00Z'),
+          date: '2027-03-05',
+          timezone: 'America/New_York'
+        },
+        {
+          teamId: 'external',
+          start: outside.start,
+          date: '2027-03-06',
+          timezone: 'America/New_York'
+        }
+      ]
+    }
     const teamRows = Object.keys(managers).map(id => ({
       scope_id: id,
       user_id: 'coach'
@@ -173,7 +217,7 @@ describe('manager-aware preview decisions without a database', () => {
           ['from "scope_roles"', teamRows.slice(0, 1)],
           ['from "users"', [{ id: 'coach' }]],
           ['from "scope_roles"', teamRows],
-          ...(!overlap ? [['from "teams"', []] as [string, unknown[]]] : [])
+          ['from "teams"', []]
         ],
         async db => {
           const build = snapshot(
@@ -211,14 +255,51 @@ describe('manager-aware preview decisions without a database', () => {
             ).deep.equals(availability)
             expect(result.engine.required?.[0].key).equals('replaced:old')
             expect(result.engine.headCoaches).deep.equals(managers)
-            expect(
-              result.engine.bookings.find(b => b.holdsManager === false)
-                ?.teamIds
-            ).deep.equals(division.participants)
-            expect(result.engine.bookings[0]).includes({
-              key: outside.key,
-              managerOnly: true
+            const byKey = new Map(
+              result.engine.bookings.map(booking => [booking.key, booking])
+            )
+            expect(byKey.get(outside.key)).deep.includes({
+              managerOnly: true,
+              teamIds: ['external']
             })
+            expect(
+              result.engine.bookings.some(
+                b =>
+                  b.holdsManager === false &&
+                  b.teamIds.includes(home) &&
+                  b.teamIds.includes(away)
+              )
+            ).equals(true)
+            expect(byKey.get('practice-field:field-practice')).deep.includes({
+              fieldId: venue.id,
+              teamIds: [],
+              start: outside.end + 3600000,
+              end: outside.end + 7200000
+            })
+            expect(byKey.get('team-event:external-practice')).deep.includes({
+              teamIds: ['external'],
+              fieldId: null,
+              start: outside.start,
+              end: outside.end
+            })
+            const days = result.engine.bookings.filter(b =>
+              b.key.startsWith('practice-day:')
+            )
+            expect(days).length(1)
+            expect(days[0]).deep.includes({
+              teamIds: [home],
+              holdsManager: false,
+              start: Date.parse('2027-03-05T05:00:00Z'),
+              end: Date.parse('2027-03-06T05:00:00Z')
+            })
+            expect(result.engine.weeklyGames).deep.equals([
+              {
+                seasonId: keep.seasonId,
+                fieldId: keep.fieldId,
+                teamIds: [keep.homeTeamId, keep.awayTeamId],
+                start: Date.parse(keep.startAt)
+              }
+            ])
           }
         }
       )
@@ -318,6 +399,92 @@ describe('manager-aware preview decisions without a database', () => {
               )
               return true
             }
+          )
+        }
+      )
+    }
+  })
+  it('checks a newly published field practice or local team practice day before publishing or adding a game', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(snapshotModule, 'headCoachesOf', async () => ({}))
+    mock.method(calendar, 'occupancy', async () => [])
+    for (const kind of ['field', 'team']) {
+      eventHolds = {
+        fieldHolds:
+          kind === 'field'
+            ? [
+                {
+                  key: 'practice',
+                  fieldId: venue.id,
+                  start: Date.parse(game.startAt),
+                  end: Date.parse(game.endAt),
+                  practice: true
+                }
+              ]
+            : [],
+        teamHolds: [],
+        practiceDays:
+          kind === 'team'
+            ? [
+                {
+                  teamId: home,
+                  start: Date.parse(game.startAt),
+                  date: '2027-03-06',
+                  timezone: 'America/New_York'
+                }
+              ]
+            : []
+      }
+      const older = {
+        ...row,
+        input: { ...snap, engine: input(), avoidHeadCoachConflicts: false }
+      }
+      const expected = kind === 'field' ? 'is too close' : 'already plays'
+      const availability: Array<[string, unknown[]]> = [
+        ['from "season_schedule_settings"', []],
+        ['from "venue_fields"', [sharedFieldRow]],
+        ['from "league_field_windows"', []]
+      ]
+      await withQueryReplies(
+        [
+          ['pg_advisory_xact_lock', []],
+          ['from "schedule_previews"', [older]],
+          ['pg_advisory_xact_lock', []],
+          ...closureLocks,
+          ['from "games"', []],
+          ['from "group_requests"', []],
+          ['from "teams"', []],
+          ...availability
+        ],
+        async db => {
+          await assert.rejects(
+            publishPreview(db, actor, row.id, 0, clock),
+            (error: unknown) => {
+              assert(error instanceof HttpError)
+              expect(error.status).equals(409)
+              expect(JSON.stringify(error.details)).includes(expected)
+              return true
+            }
+          )
+        }
+      )
+      const empty = {
+        ...older,
+        input: { ...older.input, engine: input() },
+        options: [{ games: [] }]
+      }
+      await withQueryReplies(
+        [['from "schedule_previews"', [empty]], ...availability],
+        async db => {
+          await assert.rejects(
+            editPreview(
+              db,
+              actor,
+              row.id,
+              { option: 0, rejectedGameKeys: [], addedGames: [game] },
+              clock
+            ),
+            new RegExp(expected)
           )
         }
       )

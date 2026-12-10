@@ -1095,6 +1095,9 @@ export interface NotificationReceiptsTable {
 }
 
 export interface TeamEventsTable {
+  field_id: Generated<string | null>
+  season_id: Generated<string | null>
+  practice_preview_id: Generated<string | null>
   notes: Generated<string | null>
   arrival_time_delta: Generated<number | null>
   event_type: Generated<'practice' | 'other'>
@@ -1257,6 +1260,18 @@ export interface VenueFieldsTable {
 }
 
 /** One build of a league's schedule, and the edits made to one option. */
+export interface PracticePreviewsTable {
+  id: string
+  league_id: string
+  created_by: string
+  created_at: Generated<Date>
+  season_ids: string[]
+  input: ColumnType<unknown, string, string>
+  result: ColumnType<unknown, string | undefined, string>
+  status: Generated<'building' | 'open' | 'published' | 'discarded'>
+  published_at: Generated<Date | null>
+}
+
 export interface SchedulePreviewsTable {
   id: string
   league_id: string
@@ -1365,7 +1380,12 @@ export interface LeagueScheduleSetupsTable {
 /** A warning about a game's field, once it has been announced. */
 export interface GameFieldWarningsTable {
   game_id: string
-  kind: 'conflict' | 'outsideAvailability' | 'fieldDeleted' | 'sizeRemoved'
+  kind:
+    | 'conflict'
+    | 'outsideAvailability'
+    | 'fieldDeleted'
+    | 'sizeRemoved'
+    | 'practiceConflict'
   other_ref: Generated<string>
   notified_at: Generated<Date>
 }
@@ -1960,6 +1980,7 @@ export interface Database {
   season_practice_settings: SeasonPracticeSettingsTable
   season_team_flags: SeasonTeamFlagsTable
   schedule_preview_games: SchedulePreviewGamesTable
+  practice_previews: PracticePreviewsTable
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
   game_stats_state: GameStatsStateTable

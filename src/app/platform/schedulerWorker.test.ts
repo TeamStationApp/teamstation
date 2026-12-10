@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { practiceDeviceFixture } from '../../test/practiceDeviceFixture'
 import {
   type SchedulerLoader,
   type SchedulerModule,
@@ -82,6 +83,26 @@ async function ask(
 }
 
 describe('the scheduler worker', function () {
+  it('places practices without initializing a game solver and reports a bad practice input', async () => {
+    const { answer } = schedulerWorker()
+    const [reply] = await ask(answer, {
+      type: 'build-practices',
+      input: practiceDeviceFixture()
+    })
+    if (reply.type !== 'practices')
+      throw new Error('The worker did not return practice placements')
+    expect(reply.result.shortfalls).deep.equals([])
+    expect(reply.result.practices).has.length(1)
+    expect(reply.result.practices[0]).includes({
+      teamId: 'hawks',
+      fieldId: 'north',
+      startAt: '2027-03-01T16:00:00.000Z',
+      endAt: '2027-03-01T17:30:00.000Z'
+    })
+    const failed = await ask(answer, { type: 'build-practices', input: {} })
+    expect(failed[0].type).equals('practice-failed')
+  })
+
   it('loads the posted module, builds each request, and frees what it used', async function () {
     const freed: number[] = []
     const { answer } = schedulerWorker(
