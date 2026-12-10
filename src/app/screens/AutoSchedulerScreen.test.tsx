@@ -606,8 +606,8 @@ describe('the Auto-Scheduler setup', () => {
       />
     )
     await settle(30)
-    await tapLabel('Same night each week')
-    await tapLabel('Same night each week')
+    await tapLabel('Prefer same night each week')
+    await tapLabel('Prefer same night each week')
     expect(finish).length(1)
     await unmount()
     await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })

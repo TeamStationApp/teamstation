@@ -30,7 +30,9 @@ export function checkPracticeHorizon(blocks: PracticeBlock[]): void {
     0
   )
   if (days > 731)
-    throw new TypeError('Choose at most 731 days across the practice blocks')
+    throw new TypeError(
+      'Choose at most 731 days across the practice date windows'
+    )
 }
 
 function count(raw: unknown, max: number): number {
@@ -40,11 +42,11 @@ function count(raw: unknown, max: number): number {
 }
 
 function asPracticeBlock(raw: unknown): PracticeBlock {
-  if (!isRecord(raw)) throw new TypeError('Choose a practice block')
+  if (!isRecord(raw)) throw new TypeError('Choose a practice date window')
   const from = asCalendarDate(raw.from)
   const until = asCalendarDate(raw.until)
   if (until < from)
-    throw new TypeError('End the practice block on or after it starts')
+    throw new TypeError('End the practice date window on or after it starts')
   const hours = asWeeklyHours(raw.hours)
   if (
     hours.some(
@@ -95,15 +97,15 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
       'Choose a practice length from 30 to 240 minutes in 30-minute steps'
     )
   if (typeof sameSlot !== 'boolean')
-    throw new TypeError('Choose whether to keep the same night each week')
+    throw new TypeError('Choose whether to prefer the same night each week')
   if (!Array.isArray(supplied) || supplied.length > 20)
-    throw new TypeError('Choose at most 20 practice blocks')
+    throw new TypeError('Choose at most 20 practice date windows')
   const blocks = supplied
     .map(asPracticeBlock)
     .sort((a, b) => a.from.localeCompare(b.from))
   for (let i = 1; i < blocks.length; i++) {
     if (blocks[i].from <= blocks[i - 1].until)
-      throw new TypeError('Practice blocks can’t overlap')
+      throw new TypeError('Practice date windows can’t overlap')
   }
   return { fieldIds: [...new Set(fieldIds)], practiceMinutes, sameSlot, blocks }
 }

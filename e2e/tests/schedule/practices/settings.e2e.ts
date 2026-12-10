@@ -126,8 +126,8 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapText(web, '120 minutes')
   await tapLabel(web, 'Practice length')
   await tapText(web, '90 minutes')
-  await tapText(web, 'Add block')
-  await getBlock(web, 1, 'Block dates')
+  await tapText(web, 'Add date window')
+  await getBlock(web, 1, 'Date range')
   await range(web, '2027-02-02', '2027-03-06')
   await pageHolds(web, 'Feb 2, 2027 – Mar 6, 2027')
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
@@ -136,8 +136,8 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   // Adjust the two steppers through their presented values.
   await setCount(web, 1, 'Weekday practices per week', 2)
   await setCount(web, 1, 'Weekend practices per week', 1)
-  await tapText(web, 'Add block')
-  await getBlock(web, 2, 'Block dates')
+  await tapText(web, 'Add date window')
+  await getBlock(web, 2, 'Date range')
   await range(web, '2027-03-07', '2027-05-15')
   await pageHolds(web, 'Mar 7, 2027 – May 15, 2027')
   await setCount(web, 2, 'Weekday practices per week', 1)
@@ -160,9 +160,9 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapText(web, '5:30 PM')
   await tapText(web, 'Use this range')
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
-  await getBlock(web, 2, 'Block dates')
+  await getBlock(web, 2, 'Date range')
   await range(web, '2027-03-06', '2027-05-15')
-  await pageHolds(web, 'Practice blocks can’t overlap')
+  await pageHolds(web, 'Practice date windows can’t overlap')
   await web.page.reload({ waitUntil: 'domcontentloaded' })
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
   await ctx.checkpoint('practice-blocks-survive-reload', {
@@ -206,7 +206,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   // The page's foot at the desktop size: its last card and the space below.
   await toPageEnd(web)
   await ctx.checkpoint('practices-page-end', {
-    expect: [{ text: 'Add block', timeout: 20000 }]
+    expect: [{ text: 'Add date window', timeout: 20000 }]
   })
   await web.m.takeScreenshot(ctx.artifact('practices-page-end.png'))
 }
@@ -236,7 +236,7 @@ async function setCount(
 export default defineHarness({
   id: 'schedule/practices/settings',
   title:
-    'Practice blocks and blackouts persist and overlapping dates are refused',
+    'Practice date windows and blackouts persist and overlapping dates are refused',
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPracticesScreen.tsx',

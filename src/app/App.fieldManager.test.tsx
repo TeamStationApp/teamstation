@@ -247,7 +247,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
     )
-    expect(document.body.textContent).includes('Same night each week')
+    expect(document.body.textContent).includes('Prefer same night each week')
     window.history.back()
     await settle(300)
     window.history.back()
