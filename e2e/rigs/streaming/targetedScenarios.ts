@@ -132,6 +132,58 @@ export async function untilMoving(
   )
 }
 
+/** How long SynthA is out in the publisher outage, in seconds. */
+const OUTAGE_S = 45
+
+/** How long a watcher's view may take to reach a moment: its live delay, and a rewind's minute. */
+const VIEW_WAIT_MS = 3 * 60_000
+
+/** How far a watcher's view trails the clock, from one look; null when its tiles are unread. */
+export async function viewDelay(
+  session: TargetedSession,
+  watcher: Watcher,
+  except: string
+): Promise<number | null> {
+  const look = await session.look(watcher)
+  const at = medianMs(moments(others(look, except)))
+  return at == null ? null : look.atMs - at
+}
+
+/**
+ * Looks at each watcher once its view, which trails the clock by its delay
+ * in `delays`, should show `fromMs`: earliest first, and again every 2 s
+ * while it shows less, for at most VIEW_WAIT_MS. A watcher's entry is the
+ * look that got there, `inside` when it is still no later than `toMs`.
+ */
+export async function lookWhenAt(
+  session: TargetedSession,
+  delays: Map<Watcher, number>,
+  except: string,
+  fromMs: number,
+  toMs: number
+): Promise<Map<Watcher, { look: Look; inside: boolean }>> {
+  const seen = new Map<Watcher, { look: Look; inside: boolean }>()
+  const order = [...delays].sort((a, b) => a[1] - b[1])
+  for (const [watcher, delay] of order) {
+    await until(session, fromMs + delay)
+    const deadline = session.now() + VIEW_WAIT_MS
+    for (;;) {
+      const look = await session.look(watcher)
+      const at = medianMs(moments(others(look, except)))
+      const reached = at != null && at >= fromMs
+      if (reached || session.now() >= deadline) {
+        seen.set(watcher, {
+          look,
+          inside: at != null && at >= fromMs && at <= toMs
+        })
+        break
+      }
+      await session.sleep(2000)
+    }
+  }
+  return seen
+}
+
 export function pausable(watcher: Watcher): boolean {
   return watcher.surface.togglePause != null
 }
@@ -230,40 +282,74 @@ export const gapSeek: TargetedScenario = {
 }
 
 /** IPAD15, S05, S08: a camera that ends, then the finished game. */
+/**
+ * An ended camera's tile notice: the app's "Stopped recording"
+ * (`angles_stopped`, a tile parked after its end), or one that says ended.
+ */
+export const ENDED_TILE = /stopped recording|\bended\b/i
+
 export const angleEnds: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
     await until(session, session.takeStartMs + 4 * MIN)
+    const delays = new Map<Watcher, number>()
+    for (const watcher of session.watchers) {
+      const delay = await viewDelay(session, watcher, 'SynthC')
+      if (delay != null) delays.set(watcher, delay)
+    }
     await session.publishers.get('SynthC')!.stop()
     await session.owner.endCamera(
       session.world.world.gameId,
       session.streamId('SynthC')
     )
+    const endAt = session.now()
     const caughtUp = new Map<Watcher, boolean>()
-    const last = new Map<Watcher, Look>()
     const end = session.now() + MIN
     while (session.now() < end) {
       for (const watcher of session.watchers) {
         const look = await session.look(watcher)
-        last.set(watcher, look)
         if (/catching up/i.test(tile(look, 'SynthC')?.notice ?? ''))
           caughtUp.set(watcher, true)
       }
       await session.sleep(10_000)
     }
+    // Judged once each watcher's own view is past the camera's end.
+    const past = await lookWhenAt(
+      session,
+      delays,
+      'SynthC',
+      endAt + 10_000,
+      Infinity
+    )
+    const expected =
+      'the ended camera says it ended, never "catching up"; the others keep moving'
     for (const watcher of session.watchers) {
-      const look = last.get(watcher)!
+      // A watcher with no tiles had no view to wait for: judged as it is.
+      const seen = delays.has(watcher)
+        ? past.get(watcher)
+        : { look: await session.look(watcher), inside: true }
+      if (seen?.inside !== true) {
+        await session.record.step(
+          watcher,
+          'angle-ends',
+          expected,
+          `the view did not get past the camera's end${seen == null ? '' : `: ${describeLook(seen.look)}`}`,
+          'blocked'
+        )
+        continue
+      }
+      const look = seen.look
       const ended = tile(look, 'SynthC')
       const rest = others(look, 'SynthC')
       await checkLook(
         session,
         watcher,
         'angle-ends',
-        'the ended camera says it ended, never "catching up"; the others keep moving',
+        expected,
         `${caughtUp.get(watcher) === true ? 'said catching up; ' : ''}${describeLook(look)}`,
         look,
         caughtUp.get(watcher) !== true &&
-          /ended/i.test(ended?.notice ?? '') &&
+          ENDED_TILE.test(ended?.notice ?? '') &&
           rest.length > 0 &&
           rest.every(t => t.advancing === true),
         { angle: 'SynthC' }
@@ -313,26 +399,95 @@ export const angleEnds: TargetedScenario = {
 export const publisherOutage: TargetedScenario = {
   setup: { synthetic: THREE, watchers: [...WATCHERS] },
   run: async session => {
+    const during =
+      'the camera that is out says so, rather than freezing silently'
+    // How far each watcher's live view trails the publisher.
+    const liveDelay = new Map<Watcher, number>()
     // A watcher whose rewind never got there cannot show the rewound moment kept.
     const unrewound = new Set<Watcher>()
-    const outage = async (step: string, behindMs: number): Promise<void> => {
-      const cut = started(session.publishers.get('SynthA')!.cut(45))
-      await session.sleep(20_000)
+    const outage = async (step: string, rewound: boolean): Promise<void> => {
+      const delays = new Map<Watcher, number>()
       for (const watcher of session.watchers) {
-        const look = await session.look(watcher)
+        const delay = await viewDelay(session, watcher, 'SynthA')
+        if (delay != null) delays.set(watcher, delay)
+        if (!rewound && delay != null) liveDelay.set(watcher, delay)
+      }
+      // The cut takes out SynthA's moments from now on; each watcher's view
+      // gets to them its own delay later.
+      const cutStart = session.now()
+      const cut = started(session.publishers.get('SynthA')!.cut(OUTAGE_S))
+      const seen = await lookWhenAt(
+        session,
+        delays,
+        'SynthA',
+        cutStart + 5000,
+        cutStart + (OUTAGE_S - 5) * 1000
+      )
+      for (const watcher of session.watchers) {
+        // A watcher with no tiles had no view to wait for: judged as it is.
+        const at = delays.has(watcher)
+          ? seen.get(watcher)
+          : { look: await session.look(watcher), inside: true }
+        if (at?.inside !== true) {
+          await session.record.step(
+            watcher,
+            `${step}-during`,
+            during,
+            `the view did not come to the cut's moments while they were on screen${at == null ? '' : `: ${describeLook(at.look)}`}`,
+            'blocked'
+          )
+          continue
+        }
         await checkLook(
           session,
           watcher,
           `${step}-during`,
-          'the camera that is out says so, rather than freezing silently',
-          describeLook(look),
-          look,
-          tile(look, 'SynthA')?.notice != null,
+          during,
+          describeLook(at.look),
+          at.look,
+          tile(at.look, 'SynthA')?.notice != null,
           { angle: 'SynthA' }
         )
       }
       await cut()
+      const cutEnd = cutStart + OUTAGE_S * 1000
+      const expected = rewound
+        ? 'within 30 s the camera rejoins the rewound moment, a minute behind the live view ± 5 s'
+        : 'within 30 s the camera moves again, within 1 s of the others'
       for (const watcher of session.watchers) {
+        if (rewound && unrewound.has(watcher)) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            'the seek did not reach a minute behind the live view',
+            'blocked'
+          )
+          continue
+        }
+        const delay = delays.get(watcher)
+        const past =
+          delay == null
+            ? undefined
+            : (
+                await lookWhenAt(
+                  session,
+                  new Map([[watcher, delay]]),
+                  'SynthA',
+                  cutEnd + 5000,
+                  Infinity
+                )
+              ).get(watcher)
+        if (past?.inside !== true) {
+          await session.record.step(
+            watcher,
+            `${step}-after`,
+            expected,
+            `the view did not get past the cut's end${past == null ? '' : `: ${describeLook(past.look)}`}`,
+            'blocked'
+          )
+          continue
+        }
         const back = await untilMoving(session, watcher, 30_000, look => {
           const a = tile(look, 'SynthA')
           const rest = medianMs(moments(others(look, 'SynthA')))
@@ -343,23 +498,12 @@ export const publisherOutage: TargetedScenario = {
           )
         })
         const rest = medianMs(moments(back.value.tiles ?? []))
+        const live = liveDelay.get(watcher)
         const kept =
-          behindMs === 0 ||
-          (rest != null && Math.abs(session.now() - behindMs - rest) <= 5000)
-        const expected =
-          behindMs === 0
-            ? 'within 30 s the camera moves again, within 1 s of the others'
-            : 'within 30 s the camera rejoins the rewound moment, 60 s ± 5 s behind live'
-        if (behindMs !== 0 && unrewound.has(watcher)) {
-          await session.record.step(
-            watcher,
-            `${step}-after`,
-            expected,
-            `the seek did not reach a minute behind live: ${describeLook(back.value)}`,
-            'blocked'
-          )
-          continue
-        }
+          !rewound ||
+          (rest != null &&
+            live != null &&
+            Math.abs(back.value.atMs - live - MIN - rest) <= 5000)
         await session.record.check(
           watcher,
           `${step}-after`,
@@ -370,13 +514,22 @@ export const publisherOutage: TargetedScenario = {
       }
     }
     await until(session, session.takeStartMs + 3 * MIN)
-    await outage('publisher-outage-live', 0)
+    await outage('publisher-outage-live', false)
     await until(session, session.takeStartMs + 8 * MIN)
     for (const watcher of session.watchers) {
-      const { reached } = await session.seekTo(watcher, session.now() - MIN)
+      const live = liveDelay.get(watcher)
+      if (live == null) {
+        unrewound.add(watcher)
+        continue
+      }
+      // A minute behind what the watcher sees live, not behind the clock.
+      const { reached } = await session.seekTo(
+        watcher,
+        session.now() - live - MIN
+      )
       if (!reached) unrewound.add(watcher)
     }
-    await outage('publisher-outage-rewound', MIN)
+    await outage('publisher-outage-rewound', true)
   }
 }
 
@@ -630,12 +783,13 @@ export const tvCameras: TargetedScenario = {
       async () => {
         const look = await session.look(tv)
         return {
-          ok: /ended/i.test(tile(look, 'SynthD')?.notice ?? ''),
+          ok: ENDED_TILE.test(tile(look, 'SynthD')?.notice ?? ''),
           value: look
         }
       },
       {
-        timeoutMs: MIN,
+        // The TV's view trails the publisher, so its tile ends that much later.
+        timeoutMs: VIEW_WAIT_MS,
         everyMs: 10_000,
         sleep: session.sleep,
         now: session.now
