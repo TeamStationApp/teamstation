@@ -34,11 +34,12 @@ describe('pending request candidate selection', () => {
   it('ANDs expiry and actionable states beneath the existing authorized OR, using bound values', () => {
     const compiled = pendingRequests(query, 'pending', now).compile()
     expect(compiled.sql).equals(
-      'select * from "group_requests" where ("sender_id" = $1 or "id" = $2) and "expires_at" > $3 and ("status" = $4 or ("kind" = $5 and "status" = $6))'
+      'select * from "group_requests" where ("sender_id" = $1 or "id" = $2) and "held" = $3 and "expires_at" > $4 and ("status" = $5 or ("kind" = $6 and "status" = $7))'
     )
     expect(compiled.parameters).deep.equals([
       'reader',
       'authorized-request',
+      false,
       now,
       'pending',
       'playerAdd',
@@ -47,10 +48,15 @@ describe('pending request candidate selection', () => {
     expect(compiled.sql).not.contains('limit')
   })
   for (const mode of ['sent', 'history'] as const)
-    it(`leaves ${mode} query and bound authorization unchanged`, () => {
-      expect(pendingRequests(query, mode, now)).equals(query)
-      expect(pendingRequests(query, mode, now).compile()).deep.equals(
-        query.compile()
+    it(`keeps the authorization for ${mode} and hides any held requests`, () => {
+      const compiled = pendingRequests(query, mode, now).compile()
+      expect(compiled.sql).equals(
+        'select * from "group_requests" where ("sender_id" = $1 or "id" = $2) and "held" = $3'
       )
+      expect(compiled.parameters).deep.equals([
+        'reader',
+        'authorized-request',
+        false
+      ])
     })
 })

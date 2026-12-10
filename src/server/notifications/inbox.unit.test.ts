@@ -9,6 +9,7 @@ import type { StoredRequest } from '../groups/requests'
 import * as rights from '../groups/rights'
 import * as names from '../users/nameBook'
 import {
+  candidateRequests,
   hasPendingNotifications,
   inbox,
   notificationDetail,
@@ -24,6 +25,7 @@ const now = new Date('2027-01-01')
 const actor = { userId: 'reader', isAdmin: true, scopes: [] }
 const clock = { now: () => now }
 const request: StoredRequest = {
+  held: false,
   id: 'r',
   kind: 'membership',
   sender_id: 'sender',
@@ -81,6 +83,34 @@ describe('inbox orchestration keeps wording behind selection', () => {
     }))
     mock.method(names, 'userNames', async () => new Map())
     mock.method(names, 'shortNamesOf', async () => new Map())
+  })
+  it('filters held requests before listing or opening an inbox item, even for an administrator', async () => {
+    await withQueryReplies(
+      [
+        ['from "teams"', []],
+        [
+          'from "group_requests"',
+          [],
+          q => {
+            expect(q.parameters).includes.members(['held-request', false])
+            expect(q.sql).includes('"held" =')
+          }
+        ],
+        ['from "notification_events"', []]
+      ],
+      async db => {
+        const { rows } = await candidateRequests(db, actor, clock)
+        expect(rows.compile().parameters).includes(false)
+        expect(rows.compile().sql).includes('"held" =')
+        let missing: unknown
+        try {
+          await notificationDetail(db, actor, 'held-request', clock)
+        } catch (error) {
+          missing = error
+        }
+        expect(missing).to.have.property('code', 'notFound')
+      }
+    )
   })
   afterEach(() => {
     mock.restoreAll()

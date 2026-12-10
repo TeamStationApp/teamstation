@@ -21,6 +21,8 @@
 - fixed: Chat at phone width: the reaction picker sits above the floating tab bar
 - fixed: In a chat, Go to latest message shows only when you are away from the newest message, so it no longer covers the newest message’s Reply, React and More actions when nothing is waiting for you
 - fixed: Chat on phones: a jump to a quoted or pinned message no longer counts the mentions it scrolls past as read, even when the list waits to start the scroll or you drag while it does; mentions count where you land or scroll to
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
+
 - added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
 
 - added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
