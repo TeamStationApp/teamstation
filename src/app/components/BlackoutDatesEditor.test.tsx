@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { useState } from 'react'
 
+import type { TimedBlackout } from '../../common/blackouts'
 import { rangeDates } from '../../common/venues'
 import {
   mount,
@@ -11,7 +12,12 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { chooseDateRange, hasLabel, tapText } from '../../test/venueDom'
+import {
+  chooseDateRange,
+  hasLabel,
+  tapLabel,
+  tapText
+} from '../../test/venueDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import {
@@ -168,6 +174,99 @@ describe('the blackout dates editor', () => {
     )
     expect(text()).not.includes('at most 366')
     expect(changes.at(-1)).deep.equals([])
+  })
+
+  it('switches between a range and a single day and saves half-hour spans', async () => {
+    const changes: TimedBlackout[][] = []
+    const existing = { date: '2027-04-05', start: '13:00', end: '14:00' }
+    function TimedEditor(): React.ReactElement {
+      const [timed, setTimed] = useState([existing])
+      return (
+        <BlackoutDatesEditor
+          value={['2027-04-03']}
+          onChange={() => {
+            throw new Error('A timed edit changed whole days')
+          }}
+          timedValue={timed}
+          onTimedChange={next => {
+            changes.push(next)
+            setTimed(next)
+          }}
+          today="2027-04-01"
+        />
+      )
+    }
+    await mount(<TimedEditor />)
+    await press('Add blackout dates')
+    await tapLabel('All day')
+    expect(text()).includes('Choose the day')
+    await tapLabel('All day')
+    expect(text()).includes('Choose the first day')
+    expect(hasLabel('Blackout start time')).equals(false)
+    await tapLabel('All day')
+    await tapLabel('2027-04-04')
+    await press('Blackout start time')
+    const options = [...document.querySelectorAll('[aria-label]')]
+      .map(node => node.getAttribute('aria-label')!)
+      .filter(label => /^\d{1,2}:\d{2} [AP]M$/.test(label))
+    expect(options).length(48)
+    expect(
+      options.every(label => /^\d{1,2}:(00|30) [AP]M$/.test(label))
+    ).equals(true)
+    await tapLabel('11:30 PM')
+    await press('Blackout end time')
+    expect(hasLabel('11:30 PM')).equals(false)
+    await tapLabel('12:00 AM')
+    await press('Blackout start time')
+    await tapLabel('9:00 AM')
+    await press('Blackout end time')
+    await press('Cancel blackout time')
+    expect(text()).includes('12:00 AM')
+    await press('Blackout end time')
+    await tapLabel('1:00 PM')
+    await tapText('Use this range')
+    expect(changes).deep.equals([
+      [{ date: '2027-04-04', start: '09:00', end: '13:00' }, existing]
+    ])
+    expect(rows()).deep.equals([
+      'Apr 32027',
+      'Apr 4, 9:00 AM – 1:00 PM2027',
+      'Apr 5, 1:00 PM – 2:00 PM2027'
+    ])
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    expect(changes.at(-1)).deep.equals([existing])
+  })
+
+  it('refuses a new timed entry at the limit but permits adding a duplicate', async () => {
+    const spans = rangeDates('2027-01-01', '2028-01-01').map(date => ({
+      date,
+      start: '09:00',
+      end: '17:00'
+    }))
+    const changes: TimedBlackout[][] = []
+    await mount(
+      <BlackoutDatesEditor
+        value={[]}
+        onChange={() => undefined}
+        timedValue={spans}
+        onTimedChange={next => {
+          changes.push(next)
+        }}
+        today="2028-01-01"
+      />
+    )
+    for (const date of ['2028-01-02', '2028-01-01']) {
+      await press('Add blackout dates')
+      await tapLabel('All day')
+      await tapLabel(date)
+      await tapText('Use this range')
+      if (date === '2028-01-02') {
+        expect(text()).includes('Choose at most 366 timed blackouts.')
+        expect(changes).deep.equals([])
+      }
+    }
+    expect(changes).deep.equals([spans])
+    expect(text()).not.includes('Choose at most')
   })
 
   it('lists ranges to read only, with no remove and no add', async () => {

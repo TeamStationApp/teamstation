@@ -213,6 +213,29 @@ describe('the field screen', () => {
     expect(text()).includes('Refused')
   })
 
+  it('shows venue timed closures as inherited and saves only the field’s spans', async () => {
+    const span = { date: '2027-04-04', start: '09:00', end: '13:00' }
+    const venue = owned({ timedBlackouts: [span] })
+    venue.defaultBlackouts = []
+    venue.defaultTimedBlackouts = [{ ...span, date: '2027-04-05' }]
+    const record = fakeClient(venue, () => new Error('Save refused'))
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(text()).includes('Apr 5, 9:00 AM – 1:00 PM')
+    expect(
+      hasLabel('Remove blackout Monday, April 5, 2027, 9:00 AM – 1:00 PM')
+    ).equals(false)
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(record.updates).deep.equals([{ timedBlackouts: [] }])
+    expect(text()).includes('Save refused')
+  })
+
   it('sets its dates, hours and blackouts', async () => {
     let current = owned()
     const record = fakeClient(current, changes => {

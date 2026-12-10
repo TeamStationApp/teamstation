@@ -287,10 +287,16 @@ export function ScheduleSeasonScreen({
         )}
         <SectionHeader
           title="Blackout days"
-          note={String(settings.blackouts.length)}
+          note={String(
+            settings.blackouts.length + (settings.timedBlackouts?.length ?? 0)
+          )}
         />
         <BlackoutDatesEditor
           value={settings.blackouts}
+          timedValue={settings.timedBlackouts}
+          onTimedChange={timedBlackouts => {
+            save({ timedBlackouts }, 'Blackout days saved.')
+          }}
           disabled={busy}
           today={settings.startsOn}
           empty="No blackout days. Games may be played any day of the season."

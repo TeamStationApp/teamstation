@@ -504,6 +504,14 @@ export function VenueScreen({
             </Text>
             <BlackoutDatesEditor
               value={detail.defaultBlackouts}
+              timedValue={detail.defaultTimedBlackouts}
+              onTimedChange={defaultTimedBlackouts => {
+                run(
+                  async () =>
+                    await client.updateVenue(id, { defaultTimedBlackouts }),
+                  'Blackout days saved.'
+                ).catch(() => undefined)
+              }}
               disabled={busy}
               onChange={dates => {
                 run(

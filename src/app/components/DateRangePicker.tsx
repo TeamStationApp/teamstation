@@ -9,6 +9,8 @@ import { CancelAction } from './CancelAction'
 export interface DateRangePickerProps {
   initial?: { startsOn: string; endsOn: string }
   now?: Date
+  singleDay?: boolean
+  children?: React.ReactNode
   onChoose: (range: { startsOn: string; endsOn: string }) => void
   onCancel: () => void
 }
@@ -17,6 +19,8 @@ export interface DateRangePickerProps {
 export function DateRangePicker({
   initial,
   now = new Date(),
+  singleDay = false,
+  children,
   onChoose,
   onCancel
 }: DateRangePickerProps): React.ReactElement {
@@ -27,23 +31,27 @@ export function DateRangePicker({
     new Date(anchor.getFullYear(), anchor.getMonth(), 1)
   )
   const [start, setStart] = useState<string | undefined>(initial?.startsOn)
-  const [end, setEnd] = useState<string | undefined>(initial?.endsOn)
+  const [rangeEnd, setEnd] = useState<string | undefined>(initial?.endsOn)
+  const end = singleDay ? start : rangeEnd
   const days = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate()
   const blanks = month.getDay()
   const choose = (day: string): void => {
-    if (start == null || end != null || day < start) {
+    if (singleDay || start == null || end != null || day < start) {
       setStart(day)
       setEnd(undefined)
     } else setEnd(day)
   }
   return (
     <View style={styles.calendar}>
+      {children}
       <Text style={styles.title}>
-        {end == null
-          ? start == null
-            ? 'Choose the first day'
-            : 'Choose the last day'
-          : formatDateRange(start!, end)}
+        {singleDay
+          ? 'Choose the day'
+          : end == null
+            ? start == null
+              ? 'Choose the first day'
+              : 'Choose the last day'
+            : formatDateRange(start!, end)}
       </Text>
       <View style={styles.controls}>
         <Button
@@ -110,7 +118,11 @@ export function DateRangePicker({
           )
         })}
       </View>
-      <Text style={styles.hint}>Both the first and last day are included.</Text>
+      {!singleDay && (
+        <Text style={styles.hint}>
+          Both the first and last day are included.
+        </Text>
+      )}
       <Button
         label="Use this range"
         disabled={start == null || end == null}
