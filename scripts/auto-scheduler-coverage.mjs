@@ -61,6 +61,7 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 const tsSuites = [
   'src/migrate/practiceSchedulingMigrations.unit.test.ts',
   'src/common/practiceSettings.test.ts',
+  'src/common/practiceScheduler/buildPractices.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',

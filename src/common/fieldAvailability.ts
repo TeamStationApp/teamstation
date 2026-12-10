@@ -8,6 +8,7 @@ import { addDays } from './calendarDates'
 import { gameCalendarDay } from './gameTime'
 import { wallInstant, type WeekdayHours } from './weeklyHours'
 import { weeklyWindow, type WindowPeriod } from './windowPeriods'
+import { wallTimeIntervals } from './zoneOffsets'
 export type { WindowPeriod } from './windowPeriods'
 
 // Re-exported for the modules that import it from here.
@@ -90,10 +91,7 @@ function hoursOn(
   const weekday = weekdayOf(date)
   return hours
     .filter(entry => entry.weekday === weekday)
-    .map(entry => ({
-      start: wallInstant(date, entry.start, timezone),
-      end: wallInstant(date, entry.end, timezone)
-    }))
+    .flatMap(entry => wallTimeIntervals(date, entry.start, entry.end, timezone))
 }
 
 /** The field's open intervals on a date in its own zone. */
