@@ -14,6 +14,7 @@ const detail: VenueDetail = {
   defaultHours: [],
   defaultWindows: [],
   defaultBlackouts: [],
+  defaultTimedBlackouts: [],
   photoUrl: null,
   photoLargeUrl: null,
   owners: [],

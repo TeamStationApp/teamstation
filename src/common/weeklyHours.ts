@@ -1,3 +1,5 @@
+import { addDays } from './calendarDates'
+import { gameTime } from './gameTime'
 import { isRecord } from './groupCreation'
 
 export interface WeekdayHours {
@@ -17,6 +19,29 @@ export function wallMinutes(time: string): number {
 /** The wall time `minutes` after midnight, on a 5-minute step. */
 export function wallTimeOf(minutes: number): string {
   return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+}
+
+/**
+ * The instant of a wall time on a date in a zone. "24:00" is the next day's
+ * midnight. A time that a daylight-saving change skips becomes the first
+ * minute after the gap.
+ */
+export function wallInstant(
+  date: string,
+  time: string,
+  timezone: string
+): number {
+  if (time === '24:00') return wallInstant(addDays(date, 1), '00:00', timezone)
+  let minutes = wallMinutes(time)
+  for (;;) {
+    try {
+      return Date.parse(gameTime(date, wallTimeOf(minutes), timezone))
+    } catch (error) {
+      // Only a skipped time is retried, and a gap is never over two hours.
+      if (minutes >= wallMinutes(time) + 120) throw error
+      minutes += 5
+    }
+  }
 }
 
 function asWallTime(allowMidnightEnd: boolean) {

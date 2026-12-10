@@ -193,3 +193,30 @@ describe('field availability', () => {
     ).deep.equals([])
   })
 })
+
+it('subtracts the union of venue and field blackout spans from each local day', () => {
+  const date = '2027-04-10'
+  const fromVenue = { date, start: '10:00', end: '11:30' }
+  const fromField = { date, start: '11:00', end: '12:00' }
+  const a = effectiveAvailability(
+    {
+      ...venue,
+      defaultHours: [{ weekday: 6, start: '08:00', end: '17:00' }],
+      defaultTimedBlackouts: [fromVenue]
+    },
+    { ...field, timedBlackouts: [fromField, fromVenue] }
+  )
+  expect(a.timedBlackouts).deep.equals([fromVenue, fromField])
+  expect(
+    fieldWindows(a, date).map(w => [iso(w.start), iso(w.end)])
+  ).deep.equals([
+    ['2027-04-10T12:00:00.000Z', '2027-04-10T14:00:00.000Z'],
+    ['2027-04-10T16:00:00.000Z', '2027-04-10T21:00:00.000Z']
+  ])
+  expect(coversGame(a, '2027-04-10T13:00:00Z', '2027-04-10T14:00:00Z')).equals(
+    true
+  )
+  expect(coversGame(a, '2027-04-10T13:30:00Z', '2027-04-10T14:30:00Z')).equals(
+    false
+  )
+})

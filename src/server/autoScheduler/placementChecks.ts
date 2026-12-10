@@ -34,6 +34,7 @@ export function ruleContext(
         season.id,
         {
           fieldIds: season.settings.fieldIds ?? [],
+          blackouts: new Set(season.settings.blackouts),
           bufferMinutes: season.settings.bufferMinutes,
           doubleheaders: season.settings.doubleheaders,
           maxGamesOnWeekdays: season.settings.maxGamesOnWeekdays,
@@ -45,7 +46,15 @@ export function ruleContext(
         }
       ])
     ),
-    others
+    others: [
+      ...others,
+      ...snap.engine.bookings
+        .filter(
+          booking =>
+            booking.fieldId === null && booking.key.startsWith('blackout:')
+        )
+        .map(booking => ({ ...booking, seasonId: null }))
+    ]
   }
 }
 

@@ -1225,6 +1225,7 @@ export interface VenuesTable {
   default_windows: ColumnType<unknown, string | undefined, string>
   default_hours: ColumnType<unknown, string | undefined, string>
   default_blackouts: CalendarDates
+  default_timed_blackouts: ColumnType<unknown, string | undefined, string>
   photo_path: string | null
   photo_sha256: string | null
   photo_updated_at: Timestamp | null
@@ -1246,6 +1247,7 @@ export interface VenueFieldsTable {
   windows: ColumnType<unknown, string | null | undefined, string | null>
   hours: ColumnType<unknown, string | null | undefined, string | null>
   blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   photo_path: string | null
   photo_sha256: string | null
   photo_updated_at: Timestamp | null
@@ -1319,6 +1321,7 @@ export interface SeasonScheduleSettingsTable {
   starts_on: ColumnType<unknown, string, string>
   ends_on: ColumnType<unknown, string, string>
   blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   /** A list of window periods (`src/common/seasonScheduling.ts`). */
   windows: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>

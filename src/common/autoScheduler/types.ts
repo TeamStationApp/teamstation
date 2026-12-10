@@ -42,6 +42,10 @@ export interface EngineField {
  * another season. It only blocks time.
  */
 export interface EngineBooking {
+  /** Restrict this participant hold to games on fields in this time zone. */
+  fieldTimezone?: string
+  /** False when a team is unavailable but its coach is free. */
+  holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
   key: string

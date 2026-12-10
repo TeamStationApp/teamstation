@@ -62,6 +62,10 @@ const snap: Snapshot = {
   seasons: [{ id: division.id, name: division.name, timezone: 'UTC' }],
   fields: [venue]
 }
+const closureLocks: Array<[string, unknown[]]> = [
+  ['pg_advisory_xact_lock', []],
+  ['for share', []]
+]
 const row = {
   id: 'preview',
   league_id: 'league',
@@ -82,6 +86,12 @@ describe('manager-aware preview decisions without a database', () => {
       seasons: [
         {
           ...division,
+          settings: {
+            ...division.settings,
+            timedBlackouts: [
+              { date: '2027-03-20', start: '09:00', end: '11:00' }
+            ]
+          },
           teams: division.participants.map(id => ({
             id,
             name: id,
@@ -150,6 +160,10 @@ describe('manager-aware preview decisions without a database', () => {
             const result = await build
             expect(result.engine.required?.[0].key).equals('replaced:old')
             expect(result.engine.headCoaches).deep.equals(managers)
+            expect(
+              result.engine.bookings.find(b => b.holdsManager === false)
+                ?.teamIds
+            ).deep.equals(division.participants)
             expect(result.engine.bookings[0]).includes({
               key: outside.key,
               managerOnly: true
@@ -168,10 +182,12 @@ describe('manager-aware preview decisions without a database', () => {
         ['pg_advisory_xact_lock', []],
         ['from "schedule_previews"', [row]],
         ['pg_advisory_xact_lock', []],
+        ...closureLocks,
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []]
+        ['from "season_schedule_settings"', []],
+        ['from "venue_fields"', []]
       ],
       async db => {
         await assert.rejects(
@@ -186,6 +202,67 @@ describe('manager-aware preview decisions without a database', () => {
       }
     )
   })
+  it('rechecks new season and field blackouts when publishing an older preview', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(snapshotModule, 'headCoachesOf', async () => ({}))
+    mock.method(calendar, 'occupancy', async () => [])
+    const spans = [{ date: '2027-03-06', start: '10:00', end: '11:30' }]
+    for (const owner of ['season', 'field']) {
+      const legacy = { ...row, input: { ...snap, engine: input() } }
+      const full = field()
+      await withQueryReplies(
+        [
+          ['pg_advisory_xact_lock', []],
+          ['from "schedule_previews"', [legacy]],
+          ['pg_advisory_xact_lock', []],
+          ...closureLocks,
+          ['from "games"', []],
+          ['from "group_requests"', []],
+          ['from "teams"', []],
+          [
+            'from "season_schedule_settings"',
+            [
+              {
+                season_id: division.id,
+                timed_blackouts: owner === 'season' ? spans : []
+              }
+            ]
+          ],
+          [
+            'from "venue_fields"',
+            [
+              {
+                field_id: full.id,
+                field_name: full.name,
+                name: full.venueName,
+                sizes: full.sizes,
+                timezone: full.availability.timezone,
+                default_hours: [],
+                default_windows: [],
+                default_blackouts: [],
+                timed_blackouts: owner === 'field' ? spans : []
+              }
+            ]
+          ]
+        ],
+        async db => {
+          await assert.rejects(
+            publishPreview(db, actor, row.id, 0, clock),
+            (err: unknown) => {
+              assert(err instanceof HttpError)
+              expect(err.status).equals(409)
+              expect(JSON.stringify(err.details)).includes(
+                owner === 'season'
+                  ? 'A team already plays at this time.'
+                  : 'is not open for all of this game'
+              )
+              return true
+            }
+          )
+        }
+      )
+    }
+  })
   it('refuses a candidate key that now collides with a live external booking', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => undefined)
     mock.method(snapshotModule, 'headCoachesOf', async () => managers)
@@ -197,10 +274,12 @@ describe('manager-aware preview decisions without a database', () => {
         ['pg_advisory_xact_lock', []],
         ['from "schedule_previews"', [row]],
         ['pg_advisory_xact_lock', []],
+        ...closureLocks,
         ['from "games"', []],
         ['from "group_requests"', []],
         ['from "teams"', []],
-        ['from "season_schedule_settings"', []]
+        ['from "season_schedule_settings"', []],
+        ['from "venue_fields"', []]
       ],
       async db => {
         await assert.rejects(
@@ -229,6 +308,7 @@ describe('manager-aware preview decisions without a database', () => {
         [
           ['from "schedule_previews"', [preview]],
           ['from "season_schedule_settings"', []],
+          ['from "venue_fields"', []],
           ...(!overlap
             ? ([
                 ['update "schedule_previews"', []],
@@ -329,7 +409,9 @@ describe('manager-aware preview decisions without a database', () => {
       [
         ['from "schedule_previews"', [published]],
         ['pg_advisory_xact_lock', []],
-        ['from "season_schedule_settings"', []]
+        ...closureLocks,
+        ['from "season_schedule_settings"', []],
+        ['from "venue_fields"', []]
       ],
       async db => {
         await assert.rejects(

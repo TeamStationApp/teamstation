@@ -8,6 +8,9 @@ import { type FieldSize, fieldSizeLabel } from '../../common/venues'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
+  /** Restrict this participant hold to games on fields in this time zone. */
+  fieldTimezone?: string
+  holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
   key: string
@@ -35,6 +38,7 @@ export interface RuleContext {
     string,
     {
       fieldIds?: string[]
+      blackouts?: ReadonlySet<string>
       bufferMinutes: number
       doubleheaders: Doubleheaders
       maxGamesOnWeekdays?: number
@@ -52,7 +56,10 @@ export interface RuleContext {
 // A holding's local day by zone and start: checking many games reads the same holdings again.
 const holdingDays = new WeakMap<Holding, Map<string, string>>()
 
-type ManagerBooking = Pick<Holding, 'key' | 'start' | 'end' | 'teamIds'>
+type ManagerBooking = Pick<
+  Holding,
+  'key' | 'start' | 'end' | 'teamIds' | 'holdsManager'
+>
 
 export function managerConflict(
   game: ManagerBooking,
@@ -60,6 +67,8 @@ export function managerConflict(
   managers?: Record<string, string>
 ): boolean {
   return (
+    other.holdsManager !== false &&
+    game.holdsManager !== false &&
     managers != null &&
     game.key !== other.key &&
     game.start < other.end &&
@@ -129,6 +138,8 @@ export function ruleProblem(
   }
   const partOf = (holding: Holding): ReturnType<typeof gameWeekPart> =>
     gameWeekPart(Math.round(Date.parse(`${day(holding)}T00:00:00Z`) / 86400000))
+  if (season?.blackouts?.has(day(game)) === true)
+    return 'The season is closed on this date.'
   const portion = partOf(game)
   const counts = new Map<string, number>()
   for (const other of context.others) {
@@ -153,7 +164,12 @@ export function ruleProblem(
     }
     const shared = other.teamIds.filter(id => game.teamIds.includes(id))
     if (shared.length === 0) continue
-    if (game.start < other.end && other.start < game.end)
+    if (
+      (other.fieldTimezone === undefined ||
+        other.fieldTimezone === field.availability.timezone) &&
+      game.start < other.end &&
+      other.start < game.end
+    )
       return 'A team already plays at this time.'
     if (
       season?.doubleheaders === 'never' &&

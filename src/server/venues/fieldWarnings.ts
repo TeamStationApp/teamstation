@@ -1,5 +1,6 @@
 import type { Kysely, Selectable } from 'kysely'
 
+import { asTimedBlackouts } from '../../common/blackouts'
 import {
   DEFAULT_EVENT_DURATION_MS,
   eventLocalRange
@@ -86,6 +87,7 @@ async function readFieldFacts(
       'venue_fields.hours',
       'venue_fields.windows',
       'venue_fields.blackouts',
+      'venue_fields.timed_blackouts',
       'venue_fields.deleted_at'
     ])
     .where('venue_fields.id', 'in', fieldIds)
@@ -105,6 +107,7 @@ async function readFieldFacts(
           endsOn: calendarDateText(row.ends_on),
           windows: row.windows == null ? null : asWindowPeriods(row.windows),
           hours: row.hours == null ? null : asWeeklyHours(row.hours),
+          timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
           blackouts: Array.isArray(row.blackouts)
             ? row.blackouts.map(value => calendarDateText(value)!)
             : []

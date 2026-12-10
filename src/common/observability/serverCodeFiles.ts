@@ -27,6 +27,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/auth/tvLocation.js',
   'server/auth/tvLogin.js',
   'server/autoScheduler/attention.js',
+  'server/autoScheduler/blackoutBookings.js',
   'server/autoScheduler/cancel.js',
   'server/autoScheduler/placementChecks.js',
   'server/autoScheduler/previews.js',

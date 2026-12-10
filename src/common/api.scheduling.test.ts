@@ -33,6 +33,7 @@ const SETTINGS: ScheduleSettings = {
   startsOn: '2027-03-01',
   endsOn: '2027-07-31',
   blackouts: [],
+  timedBlackouts: [],
   windows: [
     {
       from: '2027-03-01',

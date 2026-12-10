@@ -9,6 +9,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
 import { asCalendarDate, isRecord } from './groupCreation'
@@ -58,6 +59,7 @@ export interface ScheduleSettings {
   startsOn: string
   endsOn: string
   blackouts: string[]
+  timedBlackouts?: TimedBlackout[]
   /**
    * The weekly game windows, each period in force from its `from` date
    * through its `until`, or until the next period or the season's end.
@@ -225,6 +227,9 @@ export function asScheduleSettings(raw: unknown): ScheduleSettings {
     startsOn,
     endsOn,
     blackouts: asBlackouts(raw.blackouts ?? []),
+    ...(raw.timedBlackouts === undefined
+      ? {}
+      : { timedBlackouts: asTimedBlackouts(raw.timedBlackouts) }),
     windows: asWindowPeriods(raw.windows ?? [])
   }
 }
@@ -269,6 +274,7 @@ export function defaultScheduleSettings(season: {
     startsOn: season.startsOn ?? `${season.year}-01-01`,
     endsOn: season.endsOn ?? `${season.year}-12-31`,
     blackouts: [],
+    timedBlackouts: [],
     windows: []
   }
 }
@@ -301,6 +307,7 @@ const asWireSettings: Cleaner<ScheduleSettings> = asObject({
   startsOn: asString,
   endsOn: asString,
   blackouts: asArray(asString),
+  timedBlackouts: asOptional(asTimedBlackouts, []),
   windows: asArray(asWirePeriod)
 })
 

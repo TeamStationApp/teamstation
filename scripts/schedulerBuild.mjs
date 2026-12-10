@@ -7,7 +7,7 @@
 //                                              # scheduler.wasm and scheduler.js,
 //                                              # with Asyncify for the time
 //                                              # limit's pause
-//   node scripts/schedulerBuild.mjs coverage   # this Mac: line coverage of
+//   node scripts/schedulerBuild.mjs coverage   # macOS and Linux: line coverage of
 //                                              # native/scheduler/*.cpp, 90% or more
 //   node scripts/schedulerBuild.mjs node test wasm
 //
@@ -21,15 +21,15 @@
 // it, as the chat crypto module is. src/build.mjs copies it beside the
 // bundle as scheduler-<hash>.wasm. `coverage` builds the doctest runner and the addon with
 // -fprofile-instr-generate -fcoverage-mapping, runs doctest and the engine's
-// mocha suites through that addon, merges with `xcrun llvm-profdata` and
-// reports with `xcrun llvm-cov`.
+// mocha suites through that addon, merges with llvm-profdata and
+// reports with llvm-cov from the same LLVM toolchain as clang++.
 //
 // HiGHS is built once per checkout into native/highs/vendor/build-scheduler
 // (position-independent, so it links into the addon) and, for the web,
 // native/highs/vendor/build-wasm, and the engine into
 // native/scheduler/build/<variant>; both are ignored by git and rebuilt only
 // as their sources change.
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -304,8 +304,10 @@ export function engineSources() {
 }
 
 export async function runCoverage() {
-  if (process.platform !== 'darwin')
-    throw new Error('scheduler coverage runs on a Mac (xcrun llvm-cov)')
+  const llvmTool = name =>
+    process.platform === 'darwin'
+      ? execFileSync('xcrun', ['--find', name], { encoding: 'utf8' }).trim()
+      : name
   const build = await buildEngine('coverage', [
     'scheduler_tests',
     'scheduler_node'
@@ -347,13 +349,14 @@ export async function runCoverage() {
   const raw = readdirSync(profiles)
     .filter(name => name.endsWith('.profraw'))
     .map(name => join(profiles, name))
-  run('xcrun', ['llvm-profdata', 'merge', '-sparse', ...raw, '-o', merged])
+  run(llvmTool('llvm-profdata'), ['merge', '-sparse', ...raw, '-o', merged])
   const sources = engineSources()
   const objects = [tests, '-object', addon, '-instr-profile', merged]
-  run('xcrun', ['llvm-cov', 'report', ...objects, ...sources])
+  const llvmCov = llvmTool('llvm-cov')
+  run(llvmCov, ['report', ...objects, ...sources])
   const exported = spawnSync(
-    'xcrun',
-    ['llvm-cov', 'export', '-summary-only', ...objects, ...sources],
+    llvmCov,
+    ['export', '-summary-only', ...objects, ...sources],
     { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
   )
   if (exported.status !== 0) throw new Error(exported.stderr)

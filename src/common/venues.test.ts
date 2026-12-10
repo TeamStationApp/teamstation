@@ -288,3 +288,15 @@ describe('venue cleaners', () => {
     expect(() => asVenueMap({ latitude: 40.01 })).throws()
   })
 })
+
+it('accepts and validates timed blackout changes to a venue or field', () => {
+  const spans = [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+  expect(asVenueChanges({ defaultTimedBlackouts: spans })).deep.equals({
+    defaultTimedBlackouts: spans
+  })
+  expect(asFieldChanges({ timedBlackouts: spans }, false)).deep.equals({
+    timedBlackouts: spans
+  })
+  expect(() => asFieldChanges({ timedBlackouts: false }, false)).throws()
+  expect(() => asVenueChanges({ defaultTimedBlackouts: null })).throws()
+})

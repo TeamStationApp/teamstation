@@ -17,6 +17,7 @@ import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { occupancy } from '../venues/occupancy'
+import { blackoutBookings } from './blackoutBookings'
 import { managerConflict } from './rules'
 
 export { ruleContext } from './placementChecks'
@@ -395,6 +396,25 @@ export async function snapshot(
       start: Date.parse(game.startAt)
     }))
   ]
+  const engineSeasons = seasons.map(season => ({
+    id: season.id,
+    name: season.name,
+    settings: season.settings,
+    participants: season.teams
+      .filter(team => !team.exhibition)
+      .map(team => team.id),
+    exhibitionTeams: season.teams
+      .filter(team => team.exhibition)
+      .map(team => team.id)
+  }))
+  const engineFields = fields.map(field => ({
+    id: field.id,
+    name: field.name,
+    venueName: field.venueName,
+    sizes: field.sizes.map(size => asFieldSize(size)),
+    availability: field.availability,
+    switchMinutes: field.switchMs / 60000
+  }))
   const bookings: EngineBooking[] = liveBookings
     // A pending change to a counted game holds the time it proposes as
     // well as the game's own; the game itself is already counted.
@@ -448,7 +468,10 @@ export async function snapshot(
         )
     }
   }
-  bookings.push(...(request.avoid ?? []))
+  bookings.push(
+    ...blackoutBookings(engineFields, engineSeasons),
+    ...(request.avoid ?? [])
+  )
   const teams = await db
     .selectFrom('teams')
     .select(['id', 'name'])
@@ -460,25 +483,8 @@ export async function snapshot(
     avoidHeadCoachConflicts,
     engine: {
       ...(Object.keys(headCoaches).length === 0 ? {} : { headCoaches }),
-      seasons: seasons.map(season => ({
-        id: season.id,
-        name: season.name,
-        settings: season.settings,
-        participants: season.teams
-          .filter(team => !team.exhibition)
-          .map(team => team.id),
-        exhibitionTeams: season.teams
-          .filter(team => team.exhibition)
-          .map(team => team.id)
-      })),
-      fields: fields.map(field => ({
-        id: field.id,
-        name: field.name,
-        venueName: field.venueName,
-        sizes: field.sizes.map(size => asFieldSize(size)),
-        availability: field.availability,
-        switchMinutes: field.switchMs / 60000
-      })),
+      seasons: engineSeasons,
+      fields: engineFields,
       bookings,
       fixed,
       weeklyGames,
@@ -554,6 +560,16 @@ export function deviceInput(engine: EngineInput): EngineInput {
   const season = tokens('season:')
   return {
     ...engine,
+    fields: engine.fields.map(field => {
+      const availability = { ...field.availability }
+      delete availability.timedBlackouts
+      return { ...field, availability }
+    }),
+    seasons: engine.seasons.map(season => {
+      const settings = { ...season.settings }
+      delete settings.timedBlackouts
+      return { ...season, settings }
+    }),
     ...(engine.headCoaches == null
       ? {}
       : {

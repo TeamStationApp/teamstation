@@ -5,6 +5,7 @@ import { DAY, MINUTE, type Slot } from './slots'
 
 /** Something holding a field or a team for a while. */
 export interface Hold {
+  fieldTimezone?: string
   id: number
   start: number
   end: number
@@ -86,12 +87,14 @@ export class Occupancy {
     for (const booking of context.input.bookings) {
       const hold: Hold = {
         id: id++,
+        fieldTimezone: booking.fieldTimezone,
         start: booking.start,
         end: booking.end,
         size: booking.size,
         bufferMs: null
       }
-      this.managerHolds(booking.teamIds, hold, true)
+      if (booking.holdsManager !== false)
+        this.managerHolds(booking.teamIds, hold, true)
       if (booking.managerOnly === true) continue
       if (booking.fieldId != null)
         this.bucketsOf(this.fields, booking.fieldId).add(hold)
@@ -192,7 +195,12 @@ export class Occupancy {
     const buckets = this.teams.get(team)
     if (buckets != null)
       for (const hold of buckets.near(slot.start))
-        if (hold.start < slot.end && slot.start < hold.end)
+        if (
+          (hold.fieldTimezone === undefined ||
+            hold.fieldTimezone === season.zoneOf(slot.fieldId)) &&
+          hold.start < slot.end &&
+          slot.start < hold.end
+        )
           return TeamAvailability.Busy
     if (
       season.season.settings.doubleheaders === 'never' &&

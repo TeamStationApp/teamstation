@@ -1,11 +1,17 @@
+import {
+  subtractIntervals,
+  type TimedBlackout,
+  timedBlackoutIntervals,
+  unionTimedBlackouts
+} from './blackouts'
 import { addDays } from './calendarDates'
-import { gameCalendarDay, gameTime } from './gameTime'
-import { wallMinutes, wallTimeOf, type WeekdayHours } from './venues'
+import { gameCalendarDay } from './gameTime'
+import { wallInstant, type WeekdayHours } from './weeklyHours'
 import { weeklyWindow, type WindowPeriod } from './windowPeriods'
 export type { WindowPeriod } from './windowPeriods'
 
 // Re-exported for the modules that import it from here.
-export { addDays }
+export { addDays, wallInstant }
 
 /** When a field is open: its dates, weekly hours and blackouts, in a zone. */
 export interface Availability {
@@ -15,6 +21,8 @@ export interface Availability {
   hours: WeekdayHours[]
   windows?: WindowPeriod[]
   blackouts: string[]
+  /** Absent on a stored or device input from before timed blackouts. */
+  timedBlackouts?: TimedBlackout[]
   timezone: string
 }
 
@@ -33,6 +41,7 @@ export function effectiveAvailability(
   venue: {
     defaultWindows?: WindowPeriod[]
     defaultHours: WeekdayHours[]
+    defaultTimedBlackouts?: TimedBlackout[]
     defaultBlackouts: string[]
     timezone: string
   },
@@ -41,6 +50,7 @@ export function effectiveAvailability(
     endsOn: string | null
     windows?: WindowPeriod[] | null
     hours: WeekdayHours[] | null
+    timedBlackouts?: TimedBlackout[]
     blackouts: string[]
   }
 ): Availability {
@@ -59,6 +69,10 @@ export function effectiveAvailability(
     blackouts: [
       ...new Set([...venue.defaultBlackouts, ...field.blackouts])
     ].sort(),
+    timedBlackouts: unionTimedBlackouts(
+      venue.defaultTimedBlackouts ?? [],
+      field.timedBlackouts ?? []
+    ),
     timezone: venue.timezone
   }
 }
@@ -66,29 +80,6 @@ export function effectiveAvailability(
 /** The weekday of a calendar date, 0 being Sunday. */
 export function weekdayOf(date: string): number {
   return new Date(`${date}T12:00:00Z`).getUTCDay()
-}
-
-/**
- * The instant of a wall time on a date in a zone. "24:00" is the next day's
- * midnight. A time that a daylight-saving change skips becomes the first
- * minute after the gap.
- */
-export function wallInstant(
-  date: string,
-  time: string,
-  timezone: string
-): number {
-  if (time === '24:00') return wallInstant(addDays(date, 1), '00:00', timezone)
-  let minutes = wallMinutes(time)
-  for (;;) {
-    try {
-      return Date.parse(gameTime(date, wallTimeOf(minutes), timezone))
-    } catch (error) {
-      // Only a skipped time is retried, and a gap is never over two hours.
-      if (minutes >= wallMinutes(time) + 120) throw error
-      minutes += 5
-    }
-  }
 }
 
 function hoursOn(
@@ -117,12 +108,20 @@ export function fieldWindows(
   )
     return []
   if (availability.blackouts.includes(date)) return []
-  return hoursOn(
+  const open = hoursOn(
     availability.windows === undefined
       ? availability.hours
       : (periodOn(availability.windows, date)?.hours ?? []),
     date,
     availability.timezone
+  )
+  return subtractIntervals(
+    open,
+    timedBlackoutIntervals(
+      availability.timedBlackouts ?? [],
+      availability.timezone,
+      date
+    )
   )
 }
 

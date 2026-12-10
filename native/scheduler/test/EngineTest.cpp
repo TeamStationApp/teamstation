@@ -1,5 +1,6 @@
 // The build end to end, the seeded generator and matchups, the polish, the
 // scores and the options, and the failures that replace the search.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <set>
@@ -343,6 +344,45 @@ TEST_CASE("occupancy: fixed games on no run field, size switches and manager-onl
   DayBuckets buckets;
   buckets.remove({1, 0, 10, -1, -1});
   CHECK(buckets.near(0).empty());
+}
+
+TEST_CASE("season closures reserve participants without occupying their coach or field") {
+  Run run;
+  run.headCoaches = {{"tem_hawks", "coach"}, {"tem_owls", "coach"}};
+  const auto start = fixtures::at("2027-03-13T14:00:00Z");
+  run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false}};
+  const auto context = fixtures::context(run);
+  const auto& season = context->seasons[0];
+  Occupancy occupancy(*context);
+  const auto slot = std::find_if(season.slots.begin(), season.slots.end(),
+                                 [&](const Slot& value) { return value.start == start; });
+  REQUIRE(slot != season.slots.end());
+  CHECK(occupancy.fieldFits(season, *slot));
+  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_hawks"), *slot) == kBusy);
+  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_owls"), *slot) == kFree);
+}
+
+TEST_CASE("a season closure holds its participant only on fields in the booking's zone") {
+  Run run;
+  auto utc = run.fields.front();
+  utc.id = "fld_east";
+  utc.timezone = "UTC";
+  run.fields.push_back(utc);
+  run.seasons.front().fieldIds.push_back(utc.id);
+  const auto start = fixtures::at("2027-03-06T15:00:00Z");
+  run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false, "America/Chicago"}};
+  const auto context = fixtures::context(run);
+  const auto& season = context->seasons[0];
+  Occupancy occupancy(*context);
+  const int hawks = context->input->teams.find("tem_hawks");
+  int checked = 0;
+  for (const Slot& slot : season.slots) {
+    if (slot.start != start) continue;
+    CHECK(occupancy.teamAvailability(season, hawks, slot) ==
+          (slot.field == context->input->fieldNames.find(utc.id) ? kFree : kBusy));
+    ++checked;
+  }
+  CHECK(checked == 2);
 }
 
 TEST_CASE("cancel: a build asked to stop answers the canceled failure") {
