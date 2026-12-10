@@ -22,7 +22,9 @@ import {
  * own: each angle's pre-encoded fixture (renderFixture.ts) is sent over RTMP
  * as a camera sends it, each tag when its time comes, and from the start
  * again at its end. Nothing is encoded here, so a droplet of any size keeps
- * up.
+ * up. Every picture carries its wall clock, as TS Director's and the phones'
+ * do (`src/common/wallClockSei.ts`): when the publish stalls, the ingest
+ * places what follows where its pictures belong, not where they arrived.
  *
  *   node -r sucrase/register e2e/publisher/replayServer.ts \
  *     --fixtures <dir of <label>.flv> --token-file <file> [--port 9400] [--host 127.0.0.1]
@@ -47,6 +49,14 @@ export interface Fixture {
   config: FlvTag[]
   media: FlvTag[]
   loopMs: number
+  /** How its pictures hold their NAL units, or null when it cannot say: then they go unstamped. */
+  pictures: PictureLayout | null
+}
+
+/** A picture's codec, and how many bytes give each NAL unit's length. */
+export interface PictureLayout {
+  codec: 'h264' | 'hevc'
+  lengthSize: number
 }
 
 const FRAME_MS = Math.round(1000 / 30)
@@ -74,6 +84,121 @@ export function isKeyframe(tag: FlvTag): boolean {
   )
 }
 
+/**
+ * Where a video tag's NAL units start: after the legacy header and its
+ * composition time, or an enhanced one's FourCC, and its composition time
+ * only for coded frames that carry one (packet type 1, not 3).
+ */
+export function nalStart(tag: FlvTag): number {
+  const first = tag.data[0]
+  if ((first & 0x80) === 0) return 5
+  return (first & 0x0f) === 1 ? 8 : 5
+}
+
+/**
+ * The codec and NAL length size from the video sequence header, legacy (AVC
+ * codec 7, HEVC 12) or enhanced (`avc1`, `hvc1`); null for anything else, or
+ * a header too short to hold its record.
+ */
+export function pictureLayout(
+  header: FlvTag | undefined
+): PictureLayout | null {
+  if (header == null || header.data.length < 1) return null
+  const first = header.data[0]
+  let codec: PictureLayout['codec'] | null = null
+  if ((first & 0x80) !== 0) {
+    const fourCc = header.data.subarray(1, 5).toString('latin1')
+    codec = fourCc === 'hvc1' ? 'hevc' : fourCc === 'avc1' ? 'h264' : null
+  } else {
+    const id = first & 0x0f
+    codec = id === 12 ? 'hevc' : id === 7 ? 'h264' : null
+  }
+  // The record after the 5-byte header: avcC keeps the size in byte 4, hvcC in byte 21.
+  const at = 5 + (codec === 'hevc' ? 21 : 4)
+  if (codec == null || header.data.length <= at) return null
+  return { codec, lengthSize: (header.data[at] & 0x03) + 1 }
+}
+
+/** Ours: `5e2f0c4a-7d1b-4b6e-9c38-1f0a6d2e8b71`, as `WALL_CLOCK_SEI_UUID`. */
+const WALL_CLOCK_UUID = [
+  0x5e, 0x2f, 0x0c, 0x4a, 0x7d, 0x1b, 0x4b, 0x6e, 0x9c, 0x38, 0x1f, 0x0a, 0x6d,
+  0x2e, 0x8b, 0x71
+]
+
+/**
+ * The wall-clock SEI NAL unit, byte for byte as `encodeWallClockSei` writes
+ * one on the server's clock. Written out here because the publisher droplet
+ * fetches this file and rtmpPublish.ts alone.
+ */
+export function wallClockNal(
+  codec: PictureLayout['codec'],
+  wallMs: number
+): Buffer {
+  const payload = Buffer.alloc(26)
+  Buffer.from(WALL_CLOCK_UUID).copy(payload, 0)
+  payload[16] = 1
+  payload.writeBigInt64BE(BigInt(wallMs), 17)
+  payload[25] = 1
+  // user_data_unregistered, its size, the payload, and the stop bit.
+  const rbsp = [5, payload.length, ...payload, 0x80]
+  const body: number[] = []
+  let zeros = 0
+  for (const byte of rbsp) {
+    if (zeros >= 2 && byte <= 3) {
+      body.push(3)
+      zeros = 0
+    }
+    body.push(byte)
+    zeros = byte === 0 ? zeros + 1 : 0
+  }
+  const header = codec === 'h264' ? [6] : [39 << 1, 0x01]
+  return Buffer.from([...header, ...body])
+}
+
+/** Whether a NAL unit is a picture's slice, which every SEI of the picture comes before. */
+function isSlice(codec: PictureLayout['codec'], first: number): boolean {
+  if (codec === 'h264') {
+    const type = first & 0x1f
+    return type >= 1 && type <= 5
+  }
+  return ((first >> 1) & 0x3f) <= 31
+}
+
+/**
+ * A picture tag with the wall-clock SEI ahead of its first slice. A tag that
+ * is no picture, or whose NAL units do not add up, goes as it was.
+ */
+export function stampPicture(
+  tag: FlvTag,
+  layout: PictureLayout,
+  wallMs: number
+): FlvTag {
+  if (tag.type !== MSG.video || videoPacket(tag) !== 'picture') return tag
+  const { data } = tag
+  const { lengthSize, codec } = layout
+  let at = nalStart(tag)
+  while (at + lengthSize < data.length) {
+    const size = data.readUIntBE(at, lengthSize)
+    if (size === 0 || at + lengthSize + size > data.length) return tag
+    if (isSlice(codec, data[at + lengthSize])) {
+      const nal = wallClockNal(codec, wallMs)
+      const length = Buffer.alloc(lengthSize)
+      length.writeUIntBE(nal.length, 0, lengthSize)
+      return {
+        ...tag,
+        data: Buffer.concat([
+          data.subarray(0, at),
+          length,
+          nal,
+          data.subarray(at)
+        ])
+      }
+    }
+    at += lengthSize + size
+  }
+  return tag
+}
+
 /** A fixture from its FLV: the first data, video and audio tags configure a connection. */
 export function readFixture(label: string, flv: Buffer): Fixture {
   const tags = new FlvReader().push(flv)
@@ -95,7 +220,13 @@ export function readFixture(label: string, flv: Buffer): Fixture {
   }
   // Folded, not spread: a 30-minute fixture has some 100 000 tags.
   const last = media.reduce((most, tag) => Math.max(most, tag.timestamp), 0)
-  return { label, config, media, loopMs: last + FRAME_MS }
+  return {
+    label,
+    config,
+    media,
+    loopMs: last + FRAME_MS,
+    pictures: pictureLayout(config.find(tag => tag.type === MSG.video))
+  }
 }
 
 export type AngleState = 'live' | 'cut' | 'ended' | 'refused'
@@ -213,13 +344,19 @@ export class AngleReplay {
       return
     }
     const due = this.position()
-    const { media, loopMs } = this.fixture
+    const { media, loopMs, pictures } = this.fixture
     for (;;) {
       const tag = media[this.index]
       const at = this.loop * loopMs + tag.timestamp
       if (at > due) return
+      // Its wall clock is when it was due: where the stream would have been,
+      // after any loop, cut or stall.
+      const sent =
+        pictures == null
+          ? tag
+          : stampPicture(tag, pictures, this.startedAtMs + at)
       try {
-        rtmp.sendTag({ ...tag, timestamp: at - this.tsShift })
+        rtmp.sendTag({ ...sent, timestamp: at - this.tsShift })
       } catch {
         this.lost()
         return
