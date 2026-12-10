@@ -1,0 +1,45 @@
+TeamStation league assessments and draft: cloud verification (follow-up review)
+PR head 5e64aed9a34cfb94fe4306027c3e519efc340417 (tree b17d8813b683c8841c4043aaa88b0b963e4f7d50) on origin/develop 9992a3dae
+All builds, servers, tests and Chromium ran on cloud machines; nothing was built or tested on a workstation.
+
+Commit gate on the PR head's exact tree (lint, typecheck, full unit suite, integration tier)
+- Passed. Two develop records tolerated in the integration tier, nothing tolerated in the unit suite.
+- Every fixup tree folded into the story commits passed the same gate before it was committed.
+- Failures seen on other runs and passed on rerun, all outside this change and passing alone:
+  - a 60 s timeout in "account selection privacy and grants" (30 s alone on develop as on this branch; another lane hit it too);
+  - a row-order assertion in "a team's people by external id";
+  - Postgres "out of shared memory" during a migration;
+  - a Mason forward test and a Valkey heartbeat test.
+
+Integration suite after rebasing (kit post-rebase gate, npm run test.integration)
+- One failure, none from this change: "mayViewFullNames / reaches, for every reader, everybody they read in full" timed out at
+  60 s. It is on the gate's record of develop failures on cloud machines. Kit counts it, so it reports the run as failed.
+- An earlier run on the same machine also failed "Tess's routes / streams a confirm…". The branch's new tests in that file leave
+  audit rows the test's wait could see before its own; the test now waits for its own row, and passes.
+
+Coverage on a cloud machine, changed lines against develop (scripts/assessments-draft-coverage.mjs)
+- Unit: 92.72% (10,165 of 10,963), bar 90%.
+- Unit + integration: 98.91% (10,843 of 10,963).
+- Browser counters could not be collected: the end-to-end runner does not yet take --browser-coverage. Without them, three
+  changed files sit under the 95% per-file bar on 4 lines, each exercised by a passing browser scenario:
+  src/app/hooks/searchSocketFactory.ts (socket close on unmount), src/app/hooks/useRosterCandidates.ts (one line),
+  src/app/sponsors/CreditTable.tsx (the Save pill).
+
+End-to-end, web-chromium (desktop and phone width), each on its own pool stack, every runner shortfall list empty
+On the PR head's app code:
+- league/draft/team-setup#order-and-add-teams: passed
+- league/assessments/people#screens-and-search: passed
+- league/assessments/entry-motion#wheel-and-sheet: passed
+On the milestone commits:
+- league/assessments/field-entry#rate-and-reopen, #phone-width-field: passed
+- league/assessments/enrollment#review-two-batches: passed
+- league/draft/publish#manager-to-family, #live-source-and-close: passed
+- league/draft/league-age#cutoff-and-sort: passed
+- app-shell/search/open#each-kind; app-shell/search/one-field#mixed-kinds, #stale-typing, #jev-down, #jev-reorders: passed
+- scoring/existing-player/add-from-rosters#candidate-order: passed
+- umpires/notes/keyboard-grid#commit-paths, #conflict, #failure-retry, #guarded-navigation, #keys, #narrow: passed
+
+Not verified
+- Physical Android: league/assessments/entry-motion#wheel-and-sheet on android-app has not run; no Android phone was free
+  for this lane. The bench-camera recording also needs a recorder the harness does not have yet.
+- Physical iOS: no installable cloud-built IPA of this revision.
