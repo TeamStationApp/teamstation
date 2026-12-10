@@ -3,6 +3,7 @@
 ## Unreleased
 
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
 - added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
