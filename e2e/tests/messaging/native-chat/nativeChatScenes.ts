@@ -67,6 +67,11 @@ export interface NativeWorld {
   client: (key: PersonKey) => Promise<TeamStationClient>
   /** Gives `key` a new chat identity, as Reset chat on a device does. */
   reset: (key: PersonKey) => Promise<NativeProvider>
+  /**
+   * Stops the person's started device and waits for it to idle; its key
+   * record stays, so the next `provider(key)` is that device coming back.
+   */
+  away: (key: PersonKey) => Promise<void>
   stop: () => Promise<void>
 }
 
@@ -148,6 +153,20 @@ export interface PermissionScene {
   departing: Array<{ userId: string; email: string; password: string }>
 }
 
+/**
+ * A conversation whose older history the phone lacks until its holder comes
+ * back (the legacy native E5 and E7).
+ */
+export interface RecoveryScene {
+  scenario: 'E5' | 'E7'
+  conversationId: string
+  oldPosts: Array<{ id: string; body: string }>
+  current: { id: string; body: string }
+  anchor: { id: string; body: string }
+  /** The person who holds the older history, away until the scenario brings them back. */
+  holder: PersonKey
+}
+
 /** Each scene's inputs, by the legacy runner's file for them. */
 export interface NativeScene {
   deep?: DeepScene
@@ -210,6 +229,7 @@ export interface NativeScene {
   locked?: LockedScene
   lockedReply?: { replyId: string; replyBody: string }
   permissions?: PermissionScene
+  recovery?: RecoveryScene
   /** The provider that approves the phone's link, when not the coach's first. */
   approver?: NativeProvider
 }
@@ -388,6 +408,14 @@ export async function nativeWorld(ctx: HarnessContext): Promise<NativeWorld> {
       started.set(key, provider)
       return provider
     },
+    away: async key => {
+      const held = started.get(key)
+      assert(held != null, `${key} has no started chat device`)
+      held.engine.stop()
+      await held.engine.idle()
+      started.delete(key)
+      retired.push(held)
+    },
     stop: async () => {
       const all = [...started.values(), ...retired]
       for (const provider of all) provider.engine.stop()
@@ -550,6 +578,8 @@ const LOCKED = new Set([
   'locked-unpin',
   'locked-sync'
 ])
+/** The history-recovery scenes, whose phone is the coach's first chat device. */
+const RECOVERY = new Set(['recovery-draft', 'recovery-retry'])
 
 /**
  * The coach's Members chat with their own original and Hs's reply to it,
@@ -563,7 +593,6 @@ async function baseFixture(
   appId: string
 ): Promise<NativeFixture> {
   const members = world.ids.hawksMembers
-  const actor = await world.provider('Hc')
   const actorPerson = world.people.Hc
   const fixture: NativeFixture = {
     synthetic: true,
@@ -593,6 +622,9 @@ async function baseFixture(
     initialPreferences: { pinned: false, muted: false },
     initialMessagePinned: false
   }
+  // The coach has no chat identity yet: the scene enrols them later.
+  if (RECOVERY.has(branch)) return fixture
+  const actor = await world.provider('Hc')
   if (LOCKED.has(branch) || branch === 'recovery-permissions') return fixture
   const original = await send(actor, members, 'Original message for ' + branch)
   const reply = await send(
@@ -969,6 +1001,75 @@ export async function prepareNativeScene(
       }))
     }
     const listed = await reset.client.chatConversations()
+    const label = dmTitle(
+      people.Hc.userId,
+      undefined,
+      listed.find(row => row.id === room.id)?.people ?? []
+    )
+    fixture.conversationId = room.id
+    fixture.conversationLabel = label
+    fixture.scopeName = label
+    fixture.scopePill = 'Direct message'
+    fixture.targetText = current.body
+    fixture.replyText = current.body
+    fixture.originalMessageIds = [current.id, current.id]
+  }
+
+  if (RECOVERY.has(branch)) {
+    // E5 and E7: Hs posts in a direct conversation with the coach before
+    // the coach has any chat device, then goes away. The coach's first
+    // device opens it locked and posts, starting a fresh epoch; only Hs,
+    // coming back, can grant the older history, with no approval.
+    const scenario = branch === 'recovery-draft' ? 'E5' : 'E7'
+    const hs = await world.provider('Hs')
+    const room = await hs.client.createDm([people.Hc.userId])
+    const oldPosts: Array<{ id: string; body: string }> = []
+    const first = await send(hs, room.id, 'History from the first segment')
+    oldPosts.push({ id: first.id, body: first.body })
+    if (scenario === 'E5')
+      // Enough older history that the conversation scrolls.
+      for (let index = 0; index < 24; index++) {
+        const older = await send(
+          hs,
+          room.id,
+          `Older practice note ${index + 1}: ` +
+            'Keep the earlier practice details available while the conversation continues. '
+              .repeat(4)
+              .trimEnd()
+        )
+        oldPosts.push({ id: older.id, body: older.body })
+      }
+    // Nobody who holds the old keys runs while the coach enrols.
+    await world.away('Hs')
+    const hc = await world.provider('Hc')
+    const current = await send(
+      hc,
+      room.id,
+      'Current note while older history is locked'
+    )
+    assert.deepEqual(
+      (await hc.client.chatEpochs(room.id)).epochs.map(
+        epoch => epoch.chainBreak
+      ),
+      [false, true],
+      'The coach’s first post must start a fresh epoch'
+    )
+    assert(
+      !(await hc.client.chatEpochs(room.id, 0, { boxesAfter: '0' })).boxes.some(
+        box => box.epoch === 1
+      ),
+      'The coach must lack the older history'
+    )
+    scene.approver = hc
+    scene.recovery = {
+      scenario,
+      conversationId: room.id,
+      oldPosts,
+      current: { id: current.id, body: current.body },
+      anchor: oldPosts[Math.floor(oldPosts.length / 2)],
+      holder: 'Hs'
+    }
+    const listed = await hc.client.chatConversations()
     const label = dmTitle(
       people.Hc.userId,
       undefined,
