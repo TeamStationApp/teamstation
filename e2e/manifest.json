@@ -51823,6 +51823,43 @@
       "file": "e2e/tests/schedule/auto-scheduler/season-zone.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/send-notifications#summary-and-approvals",
+      "title": "Send one season summary per team and release pending approvals",
+      "kind": "e2e",
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "push-capture"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "covers": [
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/server/autoScheduler/send.ts",
+        "src/server/schedule/gameApprovals.ts",
+        "src/server/notifications/inbox.ts"
+      ],
+      "spec": "schedule/auto-scheduler/send-notifications",
+      "file": "e2e/tests/schedule/auto-scheduler/send-notifications.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/timed-blackouts#venue-field-season",
       "title": "Whole days and timed closures survive a reload and bound published games",
       "kind": "e2e",

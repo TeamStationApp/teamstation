@@ -48,6 +48,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
+import { ScheduleSendSheet } from './ScheduleSendSheet'
 import {
   type GridColumn,
   SeasonScheduleGrid,
@@ -122,6 +123,8 @@ export function AutoSchedulerScreen({
   const [stale, setStale] = useState(false)
   const [busy, setBusy] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sentForLeague, setSentForLeague] = useState<string>()
   const [editing, setEditing] = useState<{
     seasonId: string
     column: GridColumn
@@ -670,6 +673,20 @@ export function AutoSchedulerScreen({
               setClearing(true)
             }}
           />
+          <Button
+            label="Send notifications…"
+            kind="secondary"
+            disabled={busy || building || stale || setup.seasons.length === 0}
+            onPress={() => {
+              setSentForLeague(undefined)
+              setSending(true)
+            }}
+          />
+          {sentForLeague === leagueId && (
+            <Text accessibilityLiveRegion="polite" style={styles.meta}>
+              Schedule notifications sent.
+            </Text>
+          )}
           {toReschedule.length > 0 && (
             <>
               <SectionHeader
@@ -730,6 +747,22 @@ export function AutoSchedulerScreen({
           }}
           onCleared={() => {
             setClearing(false)
+            setRevision(value => value + 1)
+          }}
+        />
+      )}
+      {sending && (
+        <ScheduleSendSheet
+          key={leagueId}
+          client={client}
+          leagueId={leagueId}
+          setup={setup}
+          onClose={() => {
+            setSending(false)
+          }}
+          onSent={() => {
+            setSending(false)
+            setSentForLeague(leagueId)
             setRevision(value => value + 1)
           }}
         />
