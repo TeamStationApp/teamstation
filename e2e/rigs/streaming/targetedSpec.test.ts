@@ -106,6 +106,29 @@ describe('a targeted scenario as the suite runs it', function () {
     ])
   })
 
+  it('switches its one scenario off for a known app bug, and leaves it on without one', function () {
+    const off = {
+      issue: 'https://github.com/TeamStationApp/teamstation/issues/631',
+      reason: 'white tile'
+    }
+    const disabled = defineTargeted({
+      behaviour: 'gap-seek',
+      scenario: 'paused',
+      title: 'A paused seek into a hole',
+      minutes: 15,
+      covers: ['src/app/player/**'],
+      steps: gapSeek,
+      disabled: off,
+      judge: () => {}
+    })
+    expect(disabled.disabled).deep.equals({ paused: off })
+    expect(normalizedNeeds(disabled).disabled).deep.equals({
+      paused:
+        'disabled: known app bug #631 (https://github.com/TeamStationApp/teamstation/issues/631): white tile'
+    })
+    expect(gapSeekSpec()).to.not.have.property('disabled')
+  })
+
   it('declares a device-less owner, a TV, a memory-sampling soak and a shaped scenario', function () {
     const owner = defineTargeted({
       behaviour: 'owner-panel',

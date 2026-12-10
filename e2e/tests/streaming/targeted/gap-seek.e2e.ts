@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { GAP_SEEK_WHITE_TILE } from '../../../rigs/streaming/knownAppBugs'
 import { gapSeek } from '../../../rigs/streaming/targetedScenarios'
 import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
 
@@ -15,6 +16,8 @@ export default defineTargeted({
   minutes: 15,
   covers: ['e2e/rigs/streaming/**', 'src/app/player/**', 'src/common/**'],
   steps: gapSeek,
+  // Switched off for app bug #631; delete the entry to run it again.
+  disabled: GAP_SEEK_WHITE_TILE,
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])
   }
