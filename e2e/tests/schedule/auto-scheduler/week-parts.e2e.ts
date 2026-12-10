@@ -286,7 +286,7 @@ export default defineHarness({
         m,
         'POST',
         `/schedule-previews/${preview.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       const blocked = await build()
       await ctx.checkpoint(
@@ -309,7 +309,7 @@ export default defineHarness({
         m,
         'POST',
         `/schedule-previews/${preview.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       await ctx.checkpoint(
         'restored-maximums-publish',

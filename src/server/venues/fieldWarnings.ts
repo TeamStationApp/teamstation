@@ -263,7 +263,7 @@ export async function refreshFieldWarnings(
   fieldIds: Array<string | null | undefined>,
   clock: Clock = realClock,
   gameIds: string[] = [],
-  notifyNew = true
+  newWarnings: 'notify' | 'record' | 'ignore' = 'notify'
 ): Promise<void> {
   const fields = [...new Set(fieldIds.filter((id): id is string => id != null))]
   if (fields.length === 0 && gameIds.length === 0) return
@@ -335,7 +335,7 @@ export async function refreshFieldWarnings(
           .execute()
     // A bulk clearing is silent. Leave unrelated new warnings eligible for
     // the next ordinary notification while forgetting warnings that cleared.
-    if (!notifyNew) continue
+    if (newWarnings === 'ignore') continue
     const known = new Set(had.map(row => key(row.kind, row.other_ref)))
     for (const warning of warnings) {
       if (known.has(key(warning.kind, warning.otherRef))) continue
@@ -351,7 +351,7 @@ export async function refreshFieldWarnings(
         )
         .returning('game_id')
         .executeTakeFirst()
-      if (inserted == null) continue
+      if (inserted == null || newWarnings === 'record') continue
       await recordNotice(db, {
         type: 'fieldWarning',
         actorId: null,

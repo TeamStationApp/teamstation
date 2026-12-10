@@ -203,7 +203,7 @@ export async function snapshotSql(
       row: JsonObject
       raw_document: string | null
     }>(
-      `select row_to_json(held) as row, ${documentField == null ? 'null' : `held.${identifier(documentField)}::text`} as raw_document from
+      `select row_to_json(held.*) as row, ${documentField == null ? 'null' : `held.${identifier(documentField)}::text`} as raw_document from
         (select ${selected.map(identifier).join(', ')} from ${identifier(name)} ${where}
          order by ${keys.map(identifier).join(', ')}) held`,
       where === '' ? [] : [sessionId]
@@ -256,7 +256,7 @@ export async function snapshotSql(
       continue
     }
     const result = await client.query<{ row: JsonObject }>(
-      `select row_to_json(t) as row from ${identifier(name)} t`
+      `select row_to_json(t.*) as row from ${identifier(name)} t`
     )
     preserved[name] = hash(
       result.rows

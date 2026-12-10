@@ -258,7 +258,7 @@ it('announces a new practice overlap once to staff of both teams and forgets it 
         return []
       },
       async db => {
-        await refreshFieldWarnings(db, ['field'], clock, [], false)
+        await refreshFieldWarnings(db, ['field'], clock, [], 'ignore')
         expect(writes).deep.equals([])
         expect(notice.mock.callCount()).equals(0)
         await refreshFieldWarnings(db, ['field'], clock)
@@ -283,8 +283,12 @@ it('announces a new practice overlap once to staff of both teams and forgets it 
         expect(notice.mock.callCount()).equals(1)
         staleRead = false
         live = boundary
-        await refreshFieldWarnings(db, ['field'], clock, [], false)
+        await refreshFieldWarnings(db, ['field'], clock, [], 'ignore')
         expect(writes).deep.equals(['insert', 'delete'])
+        live = [holds('practice', +start + 1800000, +end)]
+        await refreshFieldWarnings(db, ['field'], clock, [], 'record')
+        await refreshFieldWarnings(db, ['field'], clock)
+        expect(writes).deep.equals(['insert', 'delete', 'insert'])
         expect(notice.mock.callCount()).equals(1)
       }
     )

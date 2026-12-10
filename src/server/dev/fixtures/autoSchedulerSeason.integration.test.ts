@@ -771,6 +771,76 @@ describe('auto-scheduler-season world', function () {
     expect((await review()).practices.deleted).equals(0)
   })
 
+  it('marks only the changed season of a mixed clearing and preserves both timestamps on a retry', async () => {
+    const on = practiceCalendar(world.practiceStartsOn!)
+    const db = the()
+    const actor = {
+      userId: world.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const season = world.ids.practiceSeason
+    const other = world.ids.practicePlayoffs
+    const stamp = async (
+      id: string
+    ): Promise<{ changed_at: Date | null; sent_at: Date | null } | undefined> =>
+      await db
+        .selectFrom('season_schedule_sends')
+        .select(['changed_at', 'sent_at'])
+        .where('season_id', '=', id)
+        .executeTakeFirst()
+    const unchanged = await stamp(other)
+    await db
+      .insertInto('team_events')
+      .values({
+        id: makeId('teamEvent'),
+        title: 'Regular season only',
+        team_id: world.ids.practiceTeamHawks,
+        season_id: season,
+        event_type: 'practice',
+        start_at: new Date(on('2027-09-25T14:00:00Z')),
+        end_at: new Date(on('2027-09-25T15:00:00Z')),
+        timezone: 'UTC'
+      })
+      .execute()
+    const choice = {
+      seasonIds: [season, other],
+      from: on('2027-09-25'),
+      until: on('2027-09-25'),
+      games: false,
+      practices: true
+    }
+    const clock = { now: () => new Date(on('2027-07-30T12:00:00Z')) }
+    const run = async (at: typeof clock): Promise<ClearReview> => {
+      const review = await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        undefined,
+        at
+      )
+      return await clearSchedule(
+        db,
+        actor,
+        world.ids.practiceLeague,
+        choice,
+        review.reviewToken,
+        at
+      )
+    }
+    expect((await run(clock)).practices.deleted).equals(1)
+    const after = await stamp(season)
+    expect(after?.changed_at).deep.equals(clock.now())
+    expect(await stamp(other)).deep.equals(unchanged)
+    expect(
+      (await run({ now: () => new Date(on('2027-08-01T12:00:00Z')) })).practices
+        .deleted
+    ).equals(0)
+    expect(await stamp(season)).deep.equals(after)
+    expect(await stamp(other)).deep.equals(unchanged)
+  })
+
   it('refuses through the script guard unless testSettings is true', async function () {
     const saved = serverConfig.testSettings
     serverConfig.testSettings = false

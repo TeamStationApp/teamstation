@@ -7,12 +7,15 @@ import { input } from '../../common/autoScheduler/fixtures.test'
 import type { SchedulePreview } from '../../common/schedulePreviews'
 import { withQueryReplies } from '../../test/queryReplies'
 import { accountReadOnce, readOnce, withRolesRead } from '../db/readOnce'
+import * as approvals from '../schedule/gameApprovals'
+import * as notices from '../venues/venueNotices'
 import * as cancel from './cancel'
 import type { PreviewRow } from './previews'
 import * as previews from './previews'
 import * as propose from './propose'
 import { publishPreview } from './publish'
 import * as reschedule from './reschedule'
+import * as changes from './scheduleChanges'
 import * as snapshot from './snapshot'
 
 const actor = { userId: 'admin', scopes: [], isAdmin: true }
@@ -31,7 +34,9 @@ const row: PreviewRow = {
     replaceGameIds: [],
     reschedules: [],
     teams: [],
-    seasons: [],
+    seasons: [
+      { id: 'practice-season', name: 'Practice season', timezone: 'UTC' }
+    ],
     fields: [],
     preparation: {}
   },
@@ -51,7 +56,7 @@ describe('a publication’s rights', () => {
     mock.restoreAll()
   })
 
-  it('reads each person’s account once while it proposes the games and tells the teams', async () => {
+  it('reuses authorization during publishing, marks the season changed and defers notices until send', async () => {
     mock.method(previews, 'previewFor', async () => row)
     mock.method(previews, 'lockScheduleForWrite', async () => undefined)
     mock.method(previews, 'currentHoldings', async () => ({
@@ -85,13 +90,25 @@ describe('a publication’s rights', () => {
     const proposed = mock.method(
       propose,
       'proposePlanned',
-      async (db: unknown) => {
+      async (
+        db: unknown,
+        _actor: unknown,
+        _id: unknown,
+        _snap: unknown,
+        _games: unknown,
+        _clock: unknown,
+        tallies: cancel.Tallies
+      ) => {
+        cancel.tally(tallies, 'home', 'practice-season').scheduled++
         await twice(db, 'propose')
       }
     )
-    const noticed = mock.method(cancel, 'noticeTeams', async (db: unknown) => {
-      await twice(db, 'notice')
-    })
+    const changed = mock.method(
+      changes,
+      'markSchedulesChanged',
+      async () => undefined
+    )
+    const noticed = mock.method(notices, 'recordNotices', async () => undefined)
     await withQueryReplies(
       query => (query.sql.includes('from "schedule_previews"') ? [row] : []),
       async db => {
@@ -105,11 +122,94 @@ describe('a publication’s rights', () => {
       }
     )
     expect(proposed.mock.callCount()).equals(1)
-    expect(noticed.mock.callCount()).equals(1)
+    expect(noticed.mock.callCount()).equals(0)
+    expect(changed.mock.calls[0]?.arguments.slice(1)).deep.equals([
+      ['practice-season'],
+      clock.now()
+    ])
     // Once for the publication, not once per check: neither changes roles.
     expect(reads).deep.equals(['propose'])
   })
 
+  it('marks the rejected game’s season and records no schedule notification', async () => {
+    const gameRow = {
+      preview_id: 'preview',
+      game_key: 'game-key',
+      game_id: 'g',
+      request_id: null,
+      season_id: 'first',
+      home_team_id: 'home',
+      away_team_id: 'away',
+      resolved_at: null,
+      rejected_at: null
+    }
+    const waitingRow = {
+      ...gameRow,
+      game_key: 'waiting-key',
+      game_id: null,
+      request_id: 'waiting'
+    }
+    const waiting = {
+      id: 'waiting',
+      status: 'pending',
+      held: true,
+      expires_at: new Date('9999-12-31')
+    }
+    const withdraw = mock.method(
+      approvals,
+      'withdrawGameRequest',
+      async () => waiting
+    )
+    const cancelled = mock.method(cancel, 'cancelAsRescheduled', async () => [
+      'g'
+    ])
+    const notified = mock.method(
+      notices,
+      'recordNotices',
+      async () => undefined
+    )
+    await withQueryReplies(
+      [
+        ['from "schedule_preview_games"', [gameRow, waitingRow]],
+        ['from "group_requests"', [waiting]],
+        [
+          'from "games"',
+          [{ id: 'g', status: 'scheduled', cancellation_reason: null }]
+        ],
+        ['update "schedule_preview_games"', [gameRow, waitingRow]],
+        ['from "group_requests"', [waiting]],
+        [
+          'insert into "season_schedule_sends"',
+          [],
+          q => {
+            expect(q.parameters).to.have.deep.members([
+              'first',
+              clock.now(),
+              clock.now()
+            ])
+            expect(q.sql).includes('do update set "changed_at"')
+          }
+        ]
+      ],
+      async db => {
+        await reschedule.rejectPublished(
+          db,
+          actor,
+          { id: 'preview', league_id: 'league' },
+          ['game-key', 'waiting-key'],
+          clock
+        )
+      }
+    )
+    expect(withdraw.mock.calls[0]?.arguments.slice(1)).deep.equals([
+      actor,
+      'waiting',
+      clock,
+      { rejectingPreviewGame: true }
+    ])
+    expect(cancelled.mock.calls[0]?.arguments[1]).deep.equals(['g'])
+    expect(notified.mock.callCount()).equals(0)
+  })
   it('resolves the listed games a full build placed again, one statement for each preview', async () => {
     const listed = [
       { previewId: 'p1', gameKey: 'k1' },
@@ -138,7 +238,7 @@ describe('a publication’s rights', () => {
     mock.method(snapshot, 'runGames', async () => [])
     mock.method(snapshot, 'pendingSchedulerProposals', async () => [])
     mock.method(cancel, 'cancelAsRescheduled', async () => [])
-    mock.method(cancel, 'noticeTeams', async () => undefined)
+    mock.method(changes, 'markSchedulesChanged', async () => undefined)
     mock.method(propose, 'proposePlanned', async () => undefined)
     mock.method(reschedule, 'gamesToReschedule', async () => [
       ...listed.map(ref => ({ ...ref, seasonId: 'season' })),
