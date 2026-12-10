@@ -6,6 +6,35 @@ import { withQueryReplies } from '../../test/queryReplies'
 import { saveScheduleSetup } from './setup'
 
 describe('separate scheduler constraint writes', () => {
+  for (const request of [
+    { seasonIds: [], fieldIds: ['field'] },
+    { seasonIds: [], fieldIds: [], addedFieldIds: ['field'] }
+  ]) {
+    it(
+      'refuses practice-only fields in ' + Object.keys(request).join(', '),
+      async () => {
+        await withQueryReplies(
+          query => {
+            if (query.sql.includes('from "venue_fields"'))
+              return [{ id: 'field', name: 'Practice area', sizes: [] }]
+            if (query.sql.startsWith('insert into'))
+              throw new Error('Unexpected write')
+            return []
+          },
+          async db => {
+            const error = await saveScheduleSetup(
+              db,
+              'league',
+              asScheduleSetupChoice(request)
+            ).catch((caught: unknown) => caught)
+            expect(String(error)).includes(
+              'Practice area is for practices only'
+            )
+          }
+        )
+      }
+    )
+  }
   for (const withSelections of [true, false]) {
     it(`updates only the submitted columns (selections=${withSelections})`, async () => {
       const request = asScheduleSetupChoice(
@@ -27,8 +56,10 @@ describe('separate scheduler constraint writes', () => {
           }
           if (sql.startsWith('select "id" from "seasons"'))
             return [{ id: 'season' }]
-          if (sql.startsWith('select "id" from "venue_fields"'))
-            return [{ id: 'field' }]
+          if (
+            sql.startsWith('select "id", "name", "sizes" from "venue_fields"')
+          )
+            return [{ id: 'field', name: 'Diamond', sizes: ['50/70'] }]
           if (sql.includes('from "league_schedule_setups"'))
             return [
               {

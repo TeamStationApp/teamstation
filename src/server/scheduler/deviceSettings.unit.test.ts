@@ -148,7 +148,9 @@ describe('device scheduling persistence boundaries', () => {
       'incompatible',
       'addedMissing',
       'addedDeleted',
-      'addedIncompatible'
+      'addedIncompatible',
+      'addedPracticeOnly',
+      'storedPracticeOnly'
     ]) {
       let wrote = false
       const added = mode.startsWith('added')
@@ -191,20 +193,29 @@ describe('device scheduling persistence boundaries', () => {
               : [
                   {
                     id: field.id,
-                    sizes: /incompatible/i.test(mode) ? ['60/90'] : ['50/70'],
+                    name: 'Practice area',
+                    sizes: mode.endsWith('PracticeOnly')
+                      ? []
+                      : /incompatible/i.test(mode)
+                        ? ['60/90']
+                        : ['50/70'],
                     deleted_at: /deleted/i.test(mode) ? new Date() : null
                   }
                 ]
           throw new Error(query.sql)
         },
         async db => {
-          if (added) {
+          if (added || mode === 'storedPracticeOnly') {
             const error = await saveSeasonScheduleSettings(
               db,
               'sea_demo',
               wanted
             ).catch((error: unknown) => error)
             expect(error).instanceOf(Error)
+            if (mode.endsWith('PracticeOnly'))
+              expect(String(error)).includes(
+                'Practice area is for practices only'
+              )
             expect(wrote).equals(false)
           } else {
             const saved = await saveSeasonScheduleSettings(
@@ -394,8 +405,8 @@ describe('device scheduling persistence boundaries', () => {
           return [
             {
               season_ids: ['sea_demo'],
-              field_ids: ['legacy'],
-              added_field_ids: []
+              field_ids: ['legacy', 'practice'],
+              added_field_ids: ['practice']
             }
           ]
         if (query.sql.includes('from "seasons"'))
@@ -414,7 +425,7 @@ describe('device scheduling persistence boundaries', () => {
           return [
             {
               season_id: 'sea_demo',
-              field_ids: ['fld_one'],
+              field_ids: ['fld_one', 'practice'],
               field_size: '50/70',
               windows,
               blackouts: [],
@@ -426,7 +437,8 @@ describe('device scheduling persistence boundaries', () => {
           expect(query.parameters).includes.members(['legacy', 'fld_one'])
           return [
             { ...field, venue_name: venue.name },
-            { ...field, id: 'legacy', venue_name: venue.name }
+            { ...field, id: 'legacy', venue_name: venue.name },
+            { ...field, id: 'practice', sizes: [], venue_name: venue.name }
           ]
         }
         return []
@@ -435,8 +447,11 @@ describe('device scheduling persistence boundaries', () => {
         const setup = await scheduleSetup(db, 'league')
         expect(setup.fields.map(item => item.id)).deep.equals([
           'fld_one',
-          'legacy'
+          'legacy',
+          'practice'
         ])
+        expect(setup.fieldIds).deep.equals(['legacy'])
+        expect(setup.addedFieldIds).deep.equals([])
         expect(setup.seasons[0].settings.fieldIds).deep.equals(['fld_one'])
         // The season's own dates, which bound windows copied into it.
         expect(setup.seasons[0].seasonDates).deep.equals({
