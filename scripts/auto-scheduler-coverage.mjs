@@ -60,6 +60,8 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
   'src/migrate/practiceSchedulingMigrations.unit.test.ts',
+  'src/common/practiceSettings.test.ts',
+  'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
   'src/server/venues/leagueFieldWindows.unit.test.ts',
@@ -198,6 +200,8 @@ const appSuites = [
   'src/app/screens/AutoSchedulerScreen.test.tsx',
   'src/app/screens/SeasonScheduleGrid.test.tsx',
   'src/app/screens/ScheduleSeasonScreen.test.tsx',
+  'src/app/screens/SeasonPracticesScreen.test.tsx',
+  'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
   'src/app/screens/SchedulePreviewScreen.test.tsx',
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.

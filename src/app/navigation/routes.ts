@@ -133,6 +133,7 @@ export type CreationRoute =
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
   /** One season of a league's next schedule. */
+  | { name: 'seasonPractices'; leagueId: string; seasonId: string }
   | { name: 'scheduleSeason'; leagueId: string; seasonId: string }
   /** A preview of a league's schedule. */
   | { name: 'schedulePreview'; leagueId: string; previewId: string }
@@ -179,6 +180,7 @@ export function isCreationRoute(route: {
     'gameSettings',
     'autoScheduler',
     'fieldManager',
+    'seasonPractices',
     'scheduleSeason',
     'schedulePreview',
     'venue',
@@ -547,7 +549,10 @@ export function parseRoute(path: string, search = ''): Route {
           ? { name: 'fieldManager', leagueId: groupId }
           : parts[4] === 'seasons' && parts[5] != null && parts[5] !== ''
             ? {
-                name: 'scheduleSeason',
+                name:
+                  parts[6] === 'practices'
+                    ? 'seasonPractices'
+                    : 'scheduleSeason',
                 leagueId: groupId,
                 seasonId: decodeURIComponent(parts[5])
               }
@@ -953,6 +958,8 @@ export function routePath(route: Route): string {
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/fields`
+    case 'seasonPractices':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}/practices`
     case 'scheduleSeason':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}`
     case 'schedulePreview':
