@@ -48,6 +48,7 @@ import { jsonBody } from './jsonBody'
 import { DIRECTOR_CLAIM_LABEL } from './live/streamKeys'
 import { livingWorkers } from './livingWorkers'
 import { eventGeocoder } from './location/eventGeocoder'
+import { eventPlaceSearch } from './location/eventPlaces'
 import { googlePlaces } from './location/googlePlaces'
 import {
   answerIpLookup,
@@ -935,7 +936,10 @@ function runWorker(): void {
   app.use(
     '/api/v1',
     eventInfoRoutes(db, mediaContext, {
-      geocoder: eventGeocoder(db, { googlePlaces: placesProvider })
+      geocoder: eventGeocoder(db, {
+        googlePlaces: placesProvider,
+        url: serverConfig.eventGeocoderUrl
+      })
     })
   )
   app.use(
@@ -1028,7 +1032,7 @@ function runWorker(): void {
   app.use('/api/v1', onboardingRoutes(db, mediaContext))
   app.use(
     '/api/v1',
-    locationRoutes(undefined, {
+    locationRoutes(eventPlaceSearch({ url: serverConfig.eventGeocoderUrl }), {
       db,
       googlePlaces: placesProvider
     })
