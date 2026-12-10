@@ -45,6 +45,7 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { waitForPracticeSettings } from './practiceSettingsWrites'
 import { gameTimeLabel } from './SchedulePreviewScreen'
 import {
   type GridColumn,
@@ -92,6 +93,7 @@ export function AutoSchedulerScreen({
   onOpenPractices,
   onOpenSeason,
   onOpenSeasonPage,
+  onOpenPracticePreview,
   onOpenPreview
 }: {
   client: TeamStationClient
@@ -103,6 +105,7 @@ export function AutoSchedulerScreen({
   onOpenSeason: (seasonId: string) => void
   /** Opens a season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
+  onOpenPracticePreview: (previewId: string) => void
   onOpenPreview: (previewId: string) => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -202,7 +205,9 @@ export function AutoSchedulerScreen({
    * that already have upcoming games asks whether to replace them or work
    * around them.
    */
-  const build = async (request: PreviewRequest): Promise<void> => {
+  const build = async (
+    request: PreviewRequest | 'practices'
+  ): Promise<void> => {
     if (readyingRef.current) return
     readyingRef.current = true
     setReadying(true)
@@ -217,7 +222,7 @@ export function AutoSchedulerScreen({
         await Promise.allSettled(pending)
       }
       // The checks again, on what those saves stored.
-      if (request.mode === 'full' && setup != null) {
+      if (request !== 'practices' && request.mode === 'full' && setup != null) {
         const seasons = chosenSeasons(setup).map(item => ({
           ...item,
           ...stored.current.get(item.id)
@@ -225,11 +230,21 @@ export function AutoSchedulerScreen({
         const fields = selectedFields(setup.fields, seasons)
         if (!buildable(schedulingChecks(seasons, fields))) return
       }
-      const run = scheduleBuild.run(request)
+      const seasonIds =
+        setup == null ? [] : chosenSeasons(setup).map(season => season.id)
+      if (request === 'practices')
+        await waitForPracticeSettings(client, seasonIds)
+      const run =
+        request === 'practices'
+          ? scheduleBuild.runPractices(seasonIds)
+          : scheduleBuild.run(request)
       readyingRef.current = false
       setReadying(false)
       const preview = await run
-      if (preview != null) onOpenPreview(preview.id)
+      if (preview != null) {
+        if (request === 'practices') onOpenPracticePreview(preview.id)
+        else onOpenPreview(preview.id)
+      }
     } catch (failure) {
       const details =
         failure instanceof HttpError && isRecord(failure.details)
@@ -635,6 +650,14 @@ export function AutoSchedulerScreen({
             disabled={busy || building || !buildable(checks)}
             onPress={() => {
               build({ mode: 'full' }).catch(() => undefined)
+            }}
+          />
+          <Button
+            label="Build practices"
+            disabled={busy || building || stale || seasons.length === 0}
+            kind="secondary"
+            onPress={() => {
+              build('practices').catch(() => undefined)
             }}
           />
           {toReschedule.length > 0 && (

@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { monthDay } from '../../../../src/common/calendarDates'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
 import {
@@ -7,12 +8,12 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
-import { calendarTo, DESKTOP } from '../../../rigs/schedule/schedulerSteps'
+import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
+import { calendarTo } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   must,
   openedPreview,
-  openStageWeb,
   pageHolds,
   sqlRows,
   stagePaths,
@@ -54,10 +55,7 @@ async function addTime(
 }
 
 async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
-  const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
-    size: DESKTOP
-  })
-  await web.resize(DESKTOP)
+  const { web, ids, visit, on } = await openPracticeWorld(ctx)
   const paths = stagePaths(ids)
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'field')
@@ -65,8 +63,8 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   const settingsPath = `/seasons/${ids.season}/schedule-settings`
   const windows = [
     {
-      from: '2027-04-04',
-      until: '2027-04-18',
+      from: on('2027-04-04'),
+      until: on('2027-04-18'),
       hours: [{ weekday: 0, start: '08:00', end: '20:00' }]
     }
   ]
@@ -79,8 +77,8 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   )
   await api(web, 'PUT', settingsPath, {
     ...previous.settings,
-    startsOn: '2027-04-04',
-    endsOn: '2027-04-18',
+    startsOn: on('2027-04-04'),
+    endsOn: on('2027-04-18'),
     regularGames: 4,
     exhibitionGames: 0,
     windows
@@ -88,22 +86,22 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
 
   await visit(paths.venue)
   await pageHolds(web, 'Default blackout days')
-  await addTime(web, '2027-04-04', '6:00 PM', '7:00 PM')
-  const venueLabel = 'Apr 4, 6:00 PM – 7:00 PM'
+  await addTime(web, on('2027-04-04'), '6:00 PM', '7:00 PM')
+  const venueLabel = monthDay(on('2027-04-04')) + ', 6:00 PM – 7:00 PM'
   await pageHolds(web, venueLabel)
   await visit(paths.field)
   await pageHolds(web, venueLabel)
-  await addDay(web, '2027-04-03')
-  await pageHolds(web, 'Apr 3')
-  await addTime(web, '2027-04-04', '9:00 AM', '1:00 PM')
-  const fieldLabel = 'Apr 4, 9:00 AM – 1:00 PM'
+  await addDay(web, on('2027-04-03'))
+  await pageHolds(web, monthDay(on('2027-04-03')))
+  await addTime(web, on('2027-04-04'), '9:00 AM', '1:00 PM')
+  const fieldLabel = monthDay(on('2027-04-04')) + ', 9:00 AM – 1:00 PM'
   await pageHolds(web, fieldLabel)
   await visit(paths.season(ids.season))
   await pageHolds(web, 'BLACKOUT DAYS')
-  await addDay(web, '2027-04-11')
-  await pageHolds(web, 'Apr 11')
-  await addTime(web, '2027-04-18', '10:00 AM', '12:00 PM')
-  const seasonLabel = 'Apr 18, 10:00 AM – 12:00 PM'
+  await addDay(web, on('2027-04-11'))
+  await pageHolds(web, monthDay(on('2027-04-11')))
+  await addTime(web, on('2027-04-18'), '10:00 AM', '12:00 PM')
+  const seasonLabel = monthDay(on('2027-04-18')) + ', 10:00 AM – 12:00 PM'
   await pageHolds(web, seasonLabel)
   await visit(paths.venue)
   await pageHolds(web, venueLabel)
@@ -116,27 +114,27 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('field-blackouts-after.png'))
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'Apr 11')
+  await pageHolds(web, monthDay(on('2027-04-11')))
   await pageHolds(web, seasonLabel)
   await ctx.checkpoint('saved-closures', {
     readBack: async () => {
       const venue = await api<VenueDetail>(web, 'GET', venuePath)
       expect(venue.defaultTimedBlackouts).deep.equals([
-        { date: '2027-04-04', start: '18:00', end: '19:00' }
+        { date: on('2027-04-04'), start: '18:00', end: '19:00' }
       ])
       const field = venue.fields.find(item => item.id === fieldId)
-      expect(field?.blackouts).deep.equals(['2027-04-03'])
+      expect(field?.blackouts).deep.equals([on('2027-04-03')])
       expect(field?.timedBlackouts).deep.equals([
-        { date: '2027-04-04', start: '09:00', end: '13:00' }
+        { date: on('2027-04-04'), start: '09:00', end: '13:00' }
       ])
       const { settings } = await api<{ settings: ScheduleSettings }>(
         web,
         'GET',
         settingsPath
       )
-      expect(settings.blackouts).deep.equals(['2027-04-11'])
+      expect(settings.blackouts).deep.equals([on('2027-04-11')])
       expect(settings.timedBlackouts).deep.equals([
-        { date: '2027-04-18', start: '10:00', end: '12:00' }
+        { date: on('2027-04-18'), start: '10:00', end: '12:00' }
       ])
     }
   })
@@ -157,10 +155,10 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
       expect(games.length).greaterThan(0)
       const days = new Set<string>()
       const closed = [
-        ['2027-04-04T09:00:00-04:00', '2027-04-04T13:00:00-04:00'],
-        ['2027-04-04T18:00:00-04:00', '2027-04-04T19:00:00-04:00'],
-        ['2027-04-11T00:00:00-04:00', '2027-04-12T00:00:00-04:00'],
-        ['2027-04-18T10:00:00-04:00', '2027-04-18T12:00:00-04:00']
+        [on('2027-04-04T09:00:00-04:00'), on('2027-04-04T13:00:00-04:00')],
+        [on('2027-04-04T18:00:00-04:00'), on('2027-04-04T19:00:00-04:00')],
+        [on('2027-04-11T00:00:00-04:00'), on('2027-04-12T00:00:00-04:00')],
+        [on('2027-04-18T10:00:00-04:00'), on('2027-04-18T12:00:00-04:00')]
       ]
       for (const game of games) {
         expect(game.field_id).equals(fieldId)
@@ -174,7 +172,7 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
             String(game.start_at)
           ).equals(true)
       }
-      expect([...days].sort()).deep.equals(['2027-04-04', '2027-04-18'])
+      expect([...days].sort()).deep.equals([on('2027-04-04'), on('2027-04-18')])
     }
   })
 }

@@ -52,6 +52,7 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   fieldManager: frame => [frame.leagueId],
   seasonPractices: frame => [frame.leagueId, frame.seasonId],
   scheduleSeason: frame => [frame.leagueId, frame.seasonId],
+  practicePreview: frame => [frame.leagueId, frame.previewId],
   schedulePreview: frame => [frame.leagueId, frame.previewId],
   venue: frame => [frame.venueId],
   venuePlace: frame => [frame.placeId],

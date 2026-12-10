@@ -5,6 +5,7 @@ import { Keyboard, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { asPracticeSettings } from '../../common/practiceSettings'
 import type {
   BuildSession,
   GameToReschedule,
@@ -42,6 +43,7 @@ import {
   chosenSeasons,
   latestLabel
 } from './AutoSchedulerScreen'
+import { SeasonPracticesScreen } from './SeasonPracticesScreen'
 
 const SETTINGS: ScheduleSettings = {
   fieldSize: '50/70',
@@ -300,6 +302,7 @@ async function show(
       onOpenSeasonPage={seasonId => {
         calls.pages?.push(seasonId)
       }}
+      onOpenPracticePreview={() => undefined}
       onOpenPreview={() => {
         calls.builds++
       }}
@@ -324,6 +327,7 @@ async function showCoverable(client: TeamStationClient): Promise<void> {
         onFieldManager={() => undefined}
         onOpenSeason={() => undefined}
         onOpenSeasonPage={() => undefined}
+        onOpenPracticePreview={() => undefined}
         onOpenPreview={() => undefined}
       />
     </CoverableScene>
@@ -357,6 +361,97 @@ describe('the Auto-Scheduler setup', () => {
   after(() => {
     if (zone == null) delete process.env.TZ
     else process.env.TZ = zone
+  })
+
+  it('waits for edits from a closed practice editor and surfaces a rejected save before building', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+    const saved = asPracticeSettings({})
+    fake.client.practiceSettings = async () => ({
+      ...saved,
+      selectedFields: []
+    })
+    const finish: Array<(failure?: Error) => void> = []
+    fake.client.savePracticeSettings = async (_season, next) => {
+      await new Promise<void>((resolve, reject) => {
+        finish.push(failure => {
+          if (failure == null) resolve()
+          else reject(failure)
+        })
+      })
+      return next
+    }
+    let builds = 0
+    fake.client.buildPracticePreview = async () => {
+      builds++
+      throw new Error('Build reached')
+    }
+    await mount(
+      <SeasonPracticesScreen
+        client={fake.client}
+        leagueId="lea_a"
+        seasonId="sea_c"
+      />
+    )
+    await settle(30)
+    await tapLabel('Same night each week')
+    await tapLabel('Same night each week')
+    expect(finish).length(1)
+    await unmount()
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    await tapText('Build practices')
+    await act(async () => {
+      finish[0]()
+    })
+    expect(finish).length(2)
+    expect(builds).equals(0)
+    await act(async () => {
+      finish[1](new Error('Practice hours could not save'))
+    })
+    expect(text()).includes('Practice hours could not save')
+    expect(builds).equals(0)
+    await tapText('Build practices')
+    expect(builds).equals(1)
+  })
+
+  it('builds practices for the chosen seasons and opens their practice preview', async () => {
+    const fake = fakeClient(setupOf({ seasonIds: ['sea_c'] }))
+    const calls: string[][] = []
+    const opened: string[] = []
+    fake.client.buildPracticePreview = async (leagueId, seasonIds, session) => {
+      calls.push([leagueId, ...seasonIds])
+      session?.onProgress?.({ kind: 'phase', phase: 'upload', ms: 1 })
+      return {
+        id: 'ppv_ready',
+        leagueId,
+        status: 'open',
+        practices: [],
+        shortfalls: [],
+        teamNames: {},
+        seasonNames: {},
+        fieldNames: {},
+        timezones: {}
+      }
+    }
+    await mount(
+      <AutoSchedulerScreen
+        client={fake.client}
+        leagueId="lea_a"
+        onFieldManager={() => undefined}
+        onOpenSeason={() => undefined}
+        onOpenSeasonPage={() => undefined}
+        onOpenPreview={() => {
+          throw new Error('Opened a game preview')
+        }}
+        onOpenPracticePreview={id => {
+          opened.push(id)
+        }}
+      />
+    )
+    await settle(50)
+    await tapText('Build practices')
+    await settle(50)
+    expect(calls).deep.equals([['lea_a', 'sea_c']])
+    expect(opened).deep.equals(['ppv_ready'])
   })
 
   it('lists the chosen seasons', () => {
@@ -518,6 +613,7 @@ describe('the Auto-Scheduler setup', () => {
           onFieldManager={() => undefined}
           onOpenSeason={() => undefined}
           onOpenSeasonPage={() => undefined}
+          onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       </CoverableScene>
@@ -913,6 +1009,7 @@ describe('the Auto-Scheduler setup', () => {
           }}
           onOpenSeason={() => undefined}
           onOpenSeasonPage={() => undefined}
+          onOpenPracticePreview={() => undefined}
           onOpenPreview={() => undefined}
         />
       )
@@ -1284,6 +1381,7 @@ describe('the Auto-Scheduler setup', () => {
         onFieldManager={() => undefined}
         onOpenSeason={() => undefined}
         onOpenSeasonPage={() => undefined}
+        onOpenPracticePreview={() => undefined}
         onOpenPreview={id => {
           opened.push(id)
         }}

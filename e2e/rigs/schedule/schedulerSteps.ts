@@ -25,7 +25,7 @@ export const DESKTOP = { width: 1280, height: 800 }
 export const STEP_MS = 15_000
 
 /** The stages of the world (`src/server/dev/fixtures/autoSchedulerSeason.ts`). */
-export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'
+export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup' | 'practice'
 
 /**
  * The names a seed of the world gives, from its nonce; the world's own

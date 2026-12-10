@@ -1529,6 +1529,84 @@ describe('real event info and guardian attendance', function () {
       event_id: survivor.id
     })
   })
+  it('updates game warnings when a linked practice changes, and releases its field on a venue move', async () => {
+    const db = f.h.db
+    const field = makeId('venueField')
+    const venue = makeId('venue')
+    const event = makeId('teamEvent')
+    const start = new Date(f.clock.now().getTime() + 3 * 86400000)
+    const end = new Date(start.getTime() + 3600000)
+    await db
+      .insertInto('venues')
+      .values({
+        id: venue,
+        name: 'Practice Park',
+        google_place_id: 'review-practice-park',
+        latitude: 40,
+        longitude: -75,
+        timezone: 'UTC'
+      })
+      .execute()
+    await db
+      .insertInto('venue_fields')
+      .values({
+        id: field,
+        venue_id: venue,
+        name: 'Field 1',
+        sizes: ['46/60']
+      })
+      .execute()
+    await db
+      .updateTable('games')
+      .set({
+        start_at: start,
+        end_at: end,
+        field_id: field,
+        field_size: '46/60'
+      })
+      .where('id', '=', gameId)
+      .execute()
+    await db
+      .insertInto('team_events')
+      .values({
+        id: event,
+        team_id: f.teamA,
+        season_id: f.seasonA,
+        event_type: 'practice',
+        title: 'Practice',
+        field_id: field,
+        venue: 'Practice Park',
+        timezone: 'UTC',
+        start_at: new Date(+start + 86400000),
+        end_at: new Date(+end + 86400000)
+      })
+      .execute()
+    const warning = db
+      .selectFrom('game_field_warnings')
+      .select('other_ref')
+      .where('game_id', '=', gameId)
+      .where('kind', '=', 'practiceConflict')
+    const update = async (change: Record<string, unknown>): Promise<void> => {
+      const response = await f.h.request('PUT', `/events/${event}/info`, change)
+      expect(response.status, await response.text()).equals(200)
+    }
+    await update({ startAt: start.toISOString(), endAt: end.toISOString() })
+    expect(await warning.execute()).deep.equals([{ other_ref: event }])
+    await update({ status: 'cancelled' })
+    expect(await warning.execute()).deep.equals([])
+    await update({ status: 'scheduled' })
+    expect(await warning.execute()).deep.equals([{ other_ref: event }])
+    await update({ venue: 'New Park', address: '10 Oak Road' })
+    expect(await warning.execute()).deep.equals([])
+    expect(
+      await db
+        .selectFrom('team_events')
+        .select(['field_id', 'venue'])
+        .where('id', '=', event)
+        .executeTakeFirst()
+    ).deep.equals({ field_id: null, venue: 'New Park' })
+  })
+
   it('names a game’s registry field, at its pin or its venue’s point, and maps it without a lookup', async () => {
     // A game with no field has none.
     expect(await info(gameId)).not.property('field')
