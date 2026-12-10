@@ -11,7 +11,9 @@ import {
 import type { TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import type { PracticePreview } from '../../common/practicePreviews'
 import type {
+  BuildSession,
   PreviewRequest,
   SchedulePreview
 } from '../../common/schedulePreviews'
@@ -290,6 +292,7 @@ export function useScheduleBuild(
   leagueId: string
 ): {
   run: (request: PreviewRequest) => Promise<SchedulePreview | undefined>
+  runPractices: (seasonIds: string[]) => Promise<PracticePreview | undefined>
   running: boolean
   modal: React.ReactElement | null
 } {
@@ -344,8 +347,10 @@ export function useScheduleBuild(
       painted.current = undefined
     }
   }, [])
-  const run = useCallback(
-    async (request: PreviewRequest): Promise<SchedulePreview | undefined> => {
+  const runBuild = useCallback(
+    async <T,>(
+      invoke: (session: BuildSession) => Promise<T>
+    ): Promise<T | undefined> => {
       if (controller.current != null) return undefined
       const abort = new AbortController()
       controller.current = abort
@@ -356,7 +361,7 @@ export function useScheduleBuild(
           logged({ type: 'stop', at: Date.now() }, () => state)
       }
       try {
-        const preview = await client.buildSchedulePreview(leagueId, request, {
+        const preview = await invoke({
           signal: abort.signal,
           onProgress: event => {
             if (abort.signal.aborted) return
@@ -432,7 +437,23 @@ export function useScheduleBuild(
         if (mounted.current) setRunning(false)
       }
     },
-    [client, leagueId]
+    []
+  )
+  const run = useCallback(
+    async (request: PreviewRequest) =>
+      await runBuild(
+        async session =>
+          await client.buildSchedulePreview(leagueId, request, session)
+      ),
+    [client, leagueId, runBuild]
+  )
+  const runPractices = useCallback(
+    async (seasonIds: string[]) =>
+      await runBuild(
+        async session =>
+          await client.buildPracticePreview(leagueId, seasonIds, session)
+      ),
+    [client, leagueId, runBuild]
   )
   const modal =
     shown == null ? null : (
@@ -473,7 +494,7 @@ export function useScheduleBuild(
         }}
       />
     )
-  return { run, running, modal }
+  return { run, runPractices, running, modal }
 }
 
 /** A log line's height, in rem: each row of the box. */
