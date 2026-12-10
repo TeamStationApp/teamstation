@@ -59,6 +59,52 @@ describe('playback probe: readout', function () {
     assert.equal(parseReadout([], 0).clock, null)
   })
 
+  it("parses the player's current tile line, with end, net and seeking before playing or paused", function () {
+    // As `useMultiCam`'s `showReadout` builds it: the name padded to 9, then
+    // buf, ready, at, to, end, net (when known), seeking (while it is), then
+    // playing or paused and the stall, then the named fields.
+    const appLine = (
+      name: string,
+      fields: { end: string; net?: number; seeking?: boolean; paused: boolean }
+    ): string =>
+      `${name.padEnd(9)} ` +
+      'buf 3.2s  ' +
+      'ready 4  ' +
+      `at ${(2729.31).toFixed(1)}  ` +
+      `to ${(2731.04).toFixed(1)}  ` +
+      `end ${fields.end}  ` +
+      (fields.net == null ? '' : `net ${fields.net}  `) +
+      (fields.seeking === true ? 'seeking  ' : '') +
+      `${fields.paused ? 'paused' : 'playing'}  ok` +
+      '  parked notYet' +
+      '  short 4.1s' +
+      '  sent 2731.0' +
+      '  map hls'
+    const readout = parseReadout(
+      [
+        appLine('Primary', { end: '5630.3', net: 2, paused: false }),
+        appLine('Home', { end: '—', net: 1, seeking: true, paused: true }),
+        appLine('1st', { end: '5630.3', paused: false })
+      ],
+      0
+    )
+    assert.deepEqual(readout.tiles[0], {
+      name: 'Primary',
+      bufSec: 3.2,
+      ready: 4,
+      atSec: 2729.3,
+      toSec: 2731,
+      playing: true,
+      stalledSec: null,
+      parked: 'notYet',
+      leftOut: false
+    })
+    assert.equal(readout.tiles[1].name, 'Home')
+    assert.equal(readout.tiles[1].playing, false)
+    assert.equal(readout.tiles[2].playing, true)
+    assert.equal(readout.tiles.length, 3)
+  })
+
   it('passes a tile moving at real speed with the grid playing', function () {
     const verdict = judgeReadout(snapshots([100, 100.5, 101, 101.5, 102]))
     assert.equal(verdict.pass, true)

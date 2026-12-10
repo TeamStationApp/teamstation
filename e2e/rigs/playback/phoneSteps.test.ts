@@ -2,16 +2,26 @@ import assert from 'node:assert/strict'
 
 import { describe, it } from 'mocha'
 
+import { CARD_HIDE_MS } from '../../../src/app/player/cardScrub'
 import type { Found } from './device'
 import {
   anglesShown,
+  angleTour,
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
   CLOSE_TAPS,
   CLOSE_WITHIN_MS,
   closeAttempt,
+  counterCovered,
   describeCameras,
+  openingAngle,
+  openingTile,
+  READOUT_PADDING,
+  readoutOverlay,
+  readoutSource,
+  REVEAL_THEN_OPEN_MS,
+  revealThenOpen,
   scrollForCard,
   SHEET_DRAG,
   tileAboveBar
@@ -189,6 +199,139 @@ describe('playback probe: phone steps', function () {
     assert.equal(
       describeCameras({ mine: [], others: [{ id: 'ls_x', label: 'Home' }] }),
       'Home (ls_x, undefined)'
+    )
+  })
+
+  it('reads the readout beside the pictures on Chrome, between batches in a browser, and never in the app', function () {
+    assert.equal(readoutSource('web-chrome-android', true), 'page')
+    assert.equal(readoutSource('web-safari-ios', false), 'tree')
+    assert.equal(readoutSource('ios-app', false), 'none')
+    assert.equal(readoutSource('android-app', false), 'none')
+  })
+
+  it('taps full screen twice with only a short wait between, well inside the controls showing', async function () {
+    const calls: string[] = []
+    await revealThenOpen(
+      async () => {
+        calls.push('tap')
+      },
+      async ms => {
+        calls.push(`wait ${ms}`)
+      }
+    )
+    assert.deepEqual(calls, ['tap', `wait ${REVEAL_THEN_OPEN_MS}`, 'tap'])
+    // Even with a slow tap either side, the second lands before they hide.
+    assert.ok(REVEAL_THEN_OPEN_MS * 3 < CARD_HIDE_MS)
+  })
+
+  it('takes the opening angle from the leftmost chip, whatever its name', function () {
+    const nodes = [
+      node('Home', 10, 500),
+      node('Primary', 100, 500),
+      node('1st', 190, 500),
+      node('3rd', 280, 500),
+      node('All angles', 370, 500),
+      // The floating navigation's Home, square and below the row.
+      node('Home', 0, 800, 40, 40)
+    ]
+    const angles = ['Primary', 'Home', '1st', '3rd']
+    assert.equal(openingAngle(nodes, angles), 'Home')
+    assert.equal(openingAngle([], angles), null)
+    assert.deepEqual(openingTile(nodes, angles), { tile: 'Home', named: true })
+    // No chip on screen: not guessed.
+    assert.deepEqual(openingTile([], angles), {
+      tile: 'Primary',
+      named: false
+    })
+    // One angle alone has no chips, and is the picture.
+    assert.deepEqual(openingTile([], ['Primary']), {
+      tile: 'Primary',
+      named: true
+    })
+  })
+
+  it('tours every other angle, then back to the one it opened on', function () {
+    const angles = ['Primary', 'Home', '1st', '3rd']
+    assert.deepEqual(angleTour(angles, 'Home'), [
+      'Primary',
+      '1st',
+      '3rd',
+      'Home'
+    ])
+    assert.deepEqual(angleTour(angles, null), ['Home', '1st', '3rd', 'Primary'])
+    assert.deepEqual(angleTour(angles, 'Elsewhere'), [
+      'Home',
+      '1st',
+      '3rd',
+      'Primary'
+    ])
+    assert.deepEqual(angleTour(['Primary'], 'Primary'), [])
+  })
+
+  it("skips the counter only where the single player's readout covers its box", function () {
+    // The inline player on an iPhone, 393 wide, the picture filling it.
+    const player = { x: 0, y: 120, w: 393, h: 221 }
+    const counter = counterBox(contentRect(player))
+    // Three short lines along the bottom: clear of the counter.
+    const short = [
+      node(
+        'playing ready 4 net 2 at 12.3 seekable 0.0–5630.3 buf 10.0–20.0',
+        8,
+        300,
+        377,
+        12
+      ),
+      node('recovering false wants true suspended false', 8, 312, 377, 12),
+      node('play@0 playing@1', 8, 324, 377, 12),
+      node('Watch full screen', 295, 120, 98, 55)
+    ]
+    const low = readoutOverlay(short, player)
+    assert.deepEqual(low, {
+      x: 8 - READOUT_PADDING,
+      y: 300 - READOUT_PADDING,
+      w: 377 + 2 * READOUT_PADDING,
+      h: 36 + 2 * READOUT_PADDING
+    })
+    assert.equal(counterCovered(counter, low), false)
+    // The lines wrapped, Safari's events running to several lines: the
+    // overlay climbs over the counter.
+    const wrapped = [
+      node(
+        'paused ready 2 net 2 seeking at 12.3 seekable 0.0–5630.3 buf —',
+        8,
+        236,
+        377,
+        24
+      ),
+      node('recovering true wants true suspended false', 8, 260, 377, 24),
+      node(
+        'waiting×3@4–9 seeking@9 seeked@10 canplay@10 playing@11 stalled×6@12–40',
+        8,
+        284,
+        377,
+        48
+      )
+    ]
+    assert.equal(counterCovered(counter, readoutOverlay(wrapped, player)), true)
+    // No readout on screen, or lines elsewhere (the grid's, off this player).
+    assert.equal(readoutOverlay([node('Primary', 10, 360)], player), null)
+    assert.equal(counterCovered(counter, null), false)
+    assert.equal(
+      readoutOverlay(
+        [
+          node(
+            'Home      buf 3.2s  ready 4  at 1.0  to 1.0  end —  playing  ok',
+            8,
+            600,
+            377,
+            12
+          ),
+          node('clock 1.0s  playing  ahead ≤ 30s', 8, 612, 377, 12),
+          node('', 8, 300, 0, 0)
+        ],
+        player
+      ),
+      null
     )
   })
 })
