@@ -24,16 +24,18 @@ const TV_APP = 'app.teamstation.tv'
  * each camera's upper right and the reel in the landscape reel space, the
  * heard camera's volume falling to 0.2 under it.
  *
- * A person or agent at the remote: the TV is leased on the maestro-d hub and driven by its remote
- * there (`maestro-d pressKey`, `get screenshot`, `assertVisible` against the
- * hub), never through this run's own daemon. The scenario makes the game,
+ * Manual: a person at the TV is the check. The scenario makes the game,
  * its four cameras published into the stack's own ingest by the stack's
- * broadcaster, writes `tv-reel-game.json` (the game, its cameras and the
- * reel's start, no secrets) for the person or agent at the remote, with the
- * Yankees player's token for the TV's sign-in in the run directory (mode
- * 600), and waits for them to mark each camera count seen with a
- * `tv-seen-<n>` file in the artifacts. `webcam-capture` films the screen
- * meanwhile.
+ * broadcaster, writes `tv-reel-game.json` (the game, its cameras, the
+ * reel's start and `seekFrom`, no secrets) to the artifacts, and the
+ * Yankees player's token for the TV's sign-in to the run directory (mode
+ * 600). The person signs the TV in through its QR code, approving it as
+ * that player, opens the game, seeks to `seekFrom`, and for each camera
+ * count confirms the logo in every camera, the reel in its space and the
+ * heard camera falling to 20%, then marks that count seen with a
+ * `tv-seen-<n>` file in the artifacts. The volume is heard, not seen, so
+ * no screen readback can stand in for the person; a sweep blocks this
+ * spec as manual.
  */
 async function logoAndReel(ctx: HarnessContext): Promise<void> {
   const setup = await sponsorWorld(ctx)
@@ -104,12 +106,12 @@ export default defineHarness({
   fixtures: ['sponsors'],
   exclusive: false,
   surfaces: {
-    // The TV is not this run's device: it is leased and driven on the
-    // maestro-d hub by whoever is at its remote, while the run waits.
+    // The TV is not this run's device: the person at it drives it with its
+    // own remote while the run waits.
     'web-chromium': { devices: [] }
   },
   services: [],
-  // The TV runs a local build of this branch, installed on the hub.
+  // The TV runs a build of this branch that the person installs on it.
   apps: [],
   secrets: [],
   costUsd: 0,
@@ -118,7 +120,7 @@ export default defineHarness({
   minutes: 50,
   guards: [],
   faults: ['blank-screen', 'hidden-element'],
-  manual: false,
+  manual: true,
   scenarios: {
     'logo-and-reel': logoAndReel
   }

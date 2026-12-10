@@ -49956,7 +49956,7 @@
         "blank-screen",
         "hidden-element"
       ],
-      "manual": false,
+      "manual": true,
       "spec": "playback/sponsors/tv",
       "file": "e2e/tests/playback/sponsors/tv.e2e.ts"
     },
