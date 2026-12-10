@@ -125,6 +125,29 @@ it('applies only the game’s league to field warnings while shared field facts 
         })
       }
     )
+    await withQueryReplies(
+      query =>
+        query.sql.includes('from "venue_fields"')
+          ? [
+              {
+                field_id: 'field',
+                field_name: 'Practice area',
+                name: 'Park',
+                sizes: [],
+                timezone: 'UTC',
+                size_switch_minutes: 0,
+                default_windows: weeklyWindow(hours),
+                default_hours: hours,
+                default_blackouts: []
+              }
+            ]
+          : [],
+      async db => {
+        expect(
+          (await warningsOf(db, [first], clock)).get(first.id)
+        ).deep.equals([])
+      }
+    )
   } finally {
     bookings.mock.restore()
   }

@@ -87,7 +87,6 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
   }
   const sizes = {
     type: 'array',
-    minItems: 1,
     items: { type: 'string', enum: [...FIELD_SIZES] }
   }
   const field = {

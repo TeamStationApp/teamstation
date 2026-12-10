@@ -67,6 +67,7 @@ function api(venues: VenueSummary[] | Error = [park]): {
     venueDetail({
       fields: [
         venueField(),
+        venueField({ id: 'fld_practice', name: 'Practice area', sizes: [] }),
         venueField({ id: 'fld_two', name: 'Field 2', sizes: ['60/90'] })
       ]
     })
@@ -113,6 +114,7 @@ describe('the Field row of the game form', () => {
     expect(text()).not.includes('Google Only')
     await press('Example Park, 1 Example Way, Demo City')
     await settle()
+    expect(text()).not.includes('Practice area')
     await press('Field 1, 46/60 · 50/70')
     await press('Back')
     await press('Field 1, 46/60 · 50/70')

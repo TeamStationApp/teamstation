@@ -644,7 +644,8 @@ function AddFieldSheet({
           autoCapitalize="words"
         />
         <Text style={styles.sentence}>
-          The sizes it can be set up in. Choose every one it can take.
+          The sizes it can be set up in. Choose every one it can take. Leave
+          them unchecked for a practice-only field.
         </Text>
         <ListCard>
           {FIELD_SIZES.map(size => (
@@ -667,7 +668,7 @@ function AddFieldSheet({
         <Button
           label="Add field"
           busy={saving}
-          disabled={name.trim() === '' || sizes.length === 0}
+          disabled={name.trim() === ''}
           onPress={() => {
             setSaving(true)
             onAdd(name.trim(), sizes)

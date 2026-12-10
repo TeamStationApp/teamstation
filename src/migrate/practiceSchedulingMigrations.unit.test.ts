@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict'
+
 import { expect } from 'chai'
 import { it } from 'mocha'
 import type { Pool } from 'pg'
@@ -6,7 +8,11 @@ import { migrations } from './migrations'
 import { migrateDown, migrateUp } from './runner'
 
 it('applies and rolls back the practice scheduling migrations from an existing database', async () => {
-  const expected = ['134timedBlackouts', '135leagueFieldWindows']
+  const expected = [
+    '134timedBlackouts',
+    '135leagueFieldWindows',
+    '136practiceOnlyFields'
+  ]
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)
   const catalog = migrations.slice(0, start + expected.length)
@@ -44,6 +50,9 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   const appliedSql = ddl.join('\n')
   expect(appliedSql).includes('primary key (league_id, field_id)')
   expect(appliedSql).includes('drop table league_field_windows')
+  expect(appliedSql).includes('check (sizes <@ array[')
+  expect(appliedSql).includes('check (cardinality(sizes) > 0 and sizes <@')
+  expect(appliedSql).includes('Practice-only fields exist')
   for (const table of ['venues', 'venue_fields', 'season_schedule_settings']) {
     const column =
       table === 'venues' ? 'default_timed_blackouts' : 'timed_blackouts'
@@ -52,4 +61,32 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     )
     expect(appliedSql).includes(`alter table ${table} drop column ${column}`)
   }
+})
+
+it('keeps migration 136 applied when a practice-only field prevents restoring the size constraint', async () => {
+  const statements: string[] = []
+  const name = '136practiceOnlyFields'
+  const migration = migrations.find(step => step.name === name)!
+  const pool = {
+    query: async () => ({ rows: [{ name }] }),
+    connect: async () => ({
+      release: () => undefined,
+      query: async (sql: string) => {
+        statements.push(sql)
+        if (sql === migration.down) {
+          expect(sql).includes(
+            'exists (select 1 from venue_fields where cardinality(sizes) = 0)'
+          )
+          throw new Error(
+            'Practice-only fields exist. Give them a game size before rolling back.'
+          )
+        }
+      }
+    })
+  } as unknown as Pool
+  await assert.rejects(
+    migrateDown(pool, [migration]),
+    /Practice-only fields exist/
+  )
+  expect(statements).deep.equals(['begin', migration.down, 'rollback'])
 })

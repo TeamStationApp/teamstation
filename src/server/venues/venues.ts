@@ -49,6 +49,7 @@ import { spaceConfigured } from '../media/spacesHls'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { asPictureBody } from '../teams/storeTeamPictures'
+import { occupancy } from './occupancy'
 import {
   type ClaimRow,
   decideClaim,
@@ -880,7 +881,8 @@ export async function createField(
 async function liveField(
   db: Kysely<Database>,
   venueId: string,
-  fieldId: string
+  fieldId: string,
+  lock = false
 ): Promise<FieldRow> {
   const field = await db
     .selectFrom('venue_fields')
@@ -888,6 +890,7 @@ async function liveField(
     .where('id', '=', fieldId)
     .where('venue_id', '=', venueId)
     .where('deleted_at', 'is', null)
+    .$if(lock, qb => qb.forUpdate())
     .executeTakeFirst()
   if (field == null) throw notFound('Choose a field')
   return field
@@ -913,7 +916,28 @@ export async function updateField(
   await namingUploaded(db, services.media.space, photo?.path, async trx => {
     await lockKeys(trx, [`venue:${venueId}`])
     await requireVenueEditor(trx, actor, venueId, clock)
-    const current = await liveField(trx, venueId, fieldId)
+    const practiceOnly = changes.sizes?.length === 0
+    const current = await liveField(trx, venueId, fieldId, practiceOnly)
+    if (practiceOnly && current.sizes.length > 0) {
+      const booked = await trx
+        .selectFrom('games')
+        .select('id')
+        .where('field_id', '=', fieldId)
+        .where('status', '=', 'scheduled')
+        .where('start_at', '>', clock.now())
+        .limit(1)
+        .executeTakeFirst()
+      const now = clock.now()
+      if (
+        booked != null ||
+        (await occupancy(trx, { fieldIds: [fieldId], from: now }, clock)).some(
+          hold => hold.pending && hold.start > now.getTime()
+        )
+      )
+        throw conflict(
+          'Move the upcoming games to another field before making this field practice only.'
+        )
+    }
     if (
       changes.hours != null &&
       changes.windows === undefined &&

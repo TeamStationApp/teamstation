@@ -14,6 +14,7 @@ import {
   FIELD_SIZES,
   fieldSizeLabel,
   rangeDates,
+  sizesLabel,
   wallMinutes,
   wallTimeOf
 } from './venues'
@@ -184,11 +185,13 @@ describe('venue cleaners', () => {
       )
     ).deep.equals({ name: 'Field 1', sizes: ['46/60', '50/70'] })
     fails(() => asFieldChanges({ sizes: ['50/70'] }, true), 'field name')
-    fails(() => asFieldChanges({ name: 'Field 1' }, true), 'at least one')
-    fails(
-      () => asFieldChanges({ name: 'Field 1', sizes: [] }, true),
-      'at least one'
-    )
+    fails(() => asFieldChanges({ name: 'Field 1' }, true), 'list of game sizes')
+    expect(
+      asFieldChanges({ name: 'Practice area', sizes: [] }, true)
+    ).deep.equals({ name: 'Practice area', sizes: [] })
+    expect(asFieldChanges({ sizes: [] }, false)).deep.equals({ sizes: [] })
+    expect(sizesLabel([])).equals('Practice only')
+    expect(sizesLabel(['50/70', '60/90'])).equals('50/70 · 60/90')
     fails(() => asFieldChanges(7, false), 'Enter the field details')
     expect(asFieldChanges({}, false)).deep.equals({})
     expect(

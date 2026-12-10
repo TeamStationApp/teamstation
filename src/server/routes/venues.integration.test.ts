@@ -559,7 +559,7 @@ describe('venue routes', function () {
     expect(field.hours).equals(null)
     expect(field.photoUrl).includes('-640.png')
     for (const bad of [
-      { name: 'Field 2', sizes: [] },
+      { name: 'Field 2' },
       { name: 'Field 2', sizes: ['70/100'] },
       { name: 'Field 2', sizes: ['50/70'], pin: { latitude: 40 } },
       {
@@ -618,6 +618,31 @@ describe('venue routes', function () {
       .executeTakeFirstOrThrow()
     expect(kept.id).equals(field.id)
     expect(kept.deleted_at).not.equals(null)
+    const practice = await json<VenueDetail>(
+      await f.h.request('POST', `/venues/${id}/fields`, {
+        name: 'Practice area',
+        sizes: []
+      }),
+      201
+    )
+    expect(practice.fields).to.have.length(1)
+    expect(practice.fields[0].sizes).deep.equals([])
+    const resized = await json<VenueDetail>(
+      await f.h.request(
+        'PUT',
+        `/venues/${id}/fields/${practice.fields[0].id}`,
+        { sizes: ['50/70'] }
+      )
+    )
+    expect(resized.fields[0].sizes).deep.equals(['50/70'])
+    const cleared = await json<VenueDetail>(
+      await f.h.request(
+        'PUT',
+        `/venues/${id}/fields/${practice.fields[0].id}`,
+        { sizes: [] }
+      )
+    )
+    expect(cleared.fields[0].sizes).deep.equals([])
     expect(
       (await f.h.request('DELETE', `/venues/${id}/fields/${field.id}`)).status
     ).equals(404)

@@ -825,6 +825,7 @@ export function GameFormScreen({
       </View>
       {choosingField && (
         <FieldPickerScene
+          forGames
           client={client}
           onChoose={field => {
             setChoosingField(false)

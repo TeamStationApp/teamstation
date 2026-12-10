@@ -24,8 +24,13 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
  * size step.
  */
 export type FieldPickerMode =
-  | { onChoose: (field: GameFieldSummary) => void; onChooseField?: never }
   | {
+      forGames: true
+      onChoose: (field: GameFieldSummary) => void
+      onChooseField?: never
+    }
+  | {
+      forGames?: boolean
       onChooseField: (field: VenueField, venue: VenueDetail) => void
       onChoose?: never
     }
@@ -85,6 +90,10 @@ export function FieldPickerScene(
       address: venue.address
     })
   }
+  const fields =
+    props.forGames === true
+      ? venue?.fields.filter(item => item.sizes.length > 0)
+      : venue?.fields
   const title =
     field != null ? 'Choose size' : venue != null ? venue.name : 'Choose field'
   return (
@@ -162,9 +171,11 @@ export function FieldPickerScene(
           ) : field == null ? (
             venue.fields.length === 0 ? (
               <Text style={styles.hint}>This venue has no fields yet.</Text>
+            ) : fields == null || fields.length === 0 ? (
+              <Text style={styles.hint}>This venue has no game fields.</Text>
             ) : (
               <ListCard>
-                {venue.fields.map(item => (
+                {fields.map(item => (
                   <ListRow
                     key={item.id}
                     title={item.name}

@@ -1,3 +1,4 @@
+import { rejects } from 'node:assert/strict'
 import { mock } from 'node:test'
 
 import { expect } from 'chai'
@@ -140,4 +141,69 @@ describe('timed blackouts on venue and field writes', () => {
       expect(notified).equals(mode !== 'create')
     }
   })
+  for (const reservation of ['scheduled game', 'pending proposal']) {
+    it(
+      'preserves game sizes while a ' + reservation + ' reserves the field',
+      async () => {
+        mock.method(ownership, 'requireVenueEditor', async () => undefined)
+        const now = new Date('2027-03-01T12:00:00Z')
+        const clock = { now: () => now }
+        let lockedField = false
+        await withQueryReplies(
+          q => {
+            if (q.sql.includes('pg_advisory_xact_lock')) return []
+            if (q.sql.includes('from "venue_fields"')) {
+              if (q.sql.includes('for update')) lockedField = true
+              return [field]
+            }
+            if (q.sql.includes('from "games"')) {
+              expect(lockedField).equals(true)
+              if (q.sql.includes('limit')) {
+                expect(q.parameters).includes.members([
+                  field.id,
+                  'scheduled',
+                  now
+                ])
+                return reservation === 'scheduled game' ? [{ id: 'game' }] : []
+              }
+              return []
+            }
+            if (q.sql.includes('from "group_requests"')) {
+              expect(q.parameters).includes.members(['pending', field.id])
+              return [
+                {
+                  terms: {
+                    proposedGameId: 'proposed',
+                    game: {
+                      fieldId: field.id,
+                      fieldSize: '50/70',
+                      homeTeamId: 'home',
+                      awayTeamId: 'away',
+                      startAt: '2027-03-02T14:00:00Z',
+                      endAt: '2027-03-02T15:00:00Z'
+                    }
+                  }
+                }
+              ]
+            }
+            throw new Error(q.sql)
+          },
+          async db => {
+            await rejects(
+              updateField(
+                db,
+                actor,
+                venue.id,
+                field.id,
+                { sizes: [] },
+                { ...services, clock }
+              ),
+              /Move the upcoming games/
+            )
+          }
+        )
+        expect(lockedField).equals(true)
+      }
+    )
+  }
 })
