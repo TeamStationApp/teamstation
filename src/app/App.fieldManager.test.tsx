@@ -64,6 +64,12 @@ function signedIn(canManage = true): void {
       canManage
     })
   proto.venue = async () => venueDetail({ fields: [venueField()] })
+  proto.leagueFieldHours = async (_leagueId, fieldId) => ({
+    fieldId,
+    windows: null,
+    blackouts: [],
+    timedBlackouts: []
+  })
   proto.gamesToReschedule = async () => []
   proto.scheduleSetup = async leagueId => ({
     leagueId,
@@ -97,7 +103,17 @@ function signedIn(canManage = true): void {
     fields: []
   })
   proto.venueForPlace = async placeId =>
-    venueDetail({ id: null, placeId, name: 'Harbor Field' })
+    venueDetail({
+      id: null,
+      placeId,
+      name: 'Harbor Field',
+      rights: {
+        ...venueDetail().rights,
+        canClaim: true,
+        claimLeagues: [{ id: 'lea_a', name: 'Demo League A' }]
+      }
+    })
+  proto.claimPlace = async () => venueDetail({ id: 'ven_new' })
 }
 
 async function open(path: string): Promise<void> {
@@ -142,6 +158,23 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(
       parseRoute('/groups/league/lea_a/scheduler/seasons/', '')
     ).deep.equals({ name: 'autoScheduler', leagueId: 'lea_a' })
+    for (const path of [
+      '/venues/ven_a',
+      '/venues/place/harbor-field',
+      '/venues/ven_a/fields/fld_one'
+    ]) {
+      const search = '?leagueId=league%2Fdemo'
+      expect(routePath(parseRoute(path, search))).equals(path + search)
+    }
+    expect(parseRoute('/venues/ven_a/fields/fld_one', '')).deep.equals({
+      name: 'venueField',
+      venueId: 'ven_a',
+      fieldId: 'fld_one'
+    })
+    expect(parseRoute('/venues/place/harbor-field', '')).deep.equals({
+      name: 'venuePlace',
+      placeId: 'harbor-field'
+    })
     expect(parseRoute('/venues', '')).deep.equals({ name: 'home' })
     expect(parseRoute('/venues/place', '')).deep.equals({ name: 'home' })
   })
@@ -222,6 +255,8 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Open Field 1')
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    expect(window.location.search).equals('?leagueId=lea_a')
+    expect(document.body.textContent).includes('DEMO LEAGUE A HOURS')
     expect(searches[0]).deep.equals({ query: '', near: undefined })
   })
 
@@ -274,6 +309,10 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await settle(200)
     expect(window.location.pathname).equals('/venues/place/harbor-field')
     expect(document.body.textContent).includes('Harbor Field')
+    await press('Claim')
+    await settle(200)
+    expect(window.location.pathname).equals('/venues/ven_new')
+    expect(window.location.search).equals('?leagueId=lea_a')
   })
 
   it('offers no Auto-Scheduler to someone who does not run the league', async () => {
