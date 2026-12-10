@@ -91,6 +91,7 @@ async function linked(db: Db, rows: RowFacts[]): Promise<Linked[]> {
  * placing it again.
  */
 function reasonOf(item: Linked, clock: Clock): RescheduleReason | null {
+  if (item.game?.cancellation_reason === 'cleared') return null
   if (item.row.rejected_at != null) return 'rejected'
   if (item.game != null) {
     if (
@@ -130,18 +131,20 @@ export async function publishedStates(
   return (await linked(db, rows)).map(item => {
     const reason = reasonOf(item, clock)
     const state: PublishedState =
-      item.row.resolved_at != null ||
-      item.game?.cancellation_reason === 'rescheduled'
-        ? item.row.rejected_at != null
-          ? 'rejected'
-          : 'resolved'
-        : reason === 'rejected'
-          ? 'rejected'
-          : reason != null
-            ? 'needsRescheduling'
-            : item.game != null
-              ? 'scheduled'
-              : 'awaiting'
+      item.game?.cancellation_reason === 'cleared'
+        ? 'resolved'
+        : item.row.resolved_at != null ||
+            item.game?.cancellation_reason === 'rescheduled'
+          ? item.row.rejected_at != null
+            ? 'rejected'
+            : 'resolved'
+          : reason === 'rejected'
+            ? 'rejected'
+            : reason != null
+              ? 'needsRescheduling'
+              : item.game != null
+                ? 'scheduled'
+                : 'awaiting'
     return { gameKey: item.row.game_key, gameId: item.row.game_id, state }
   })
 }
@@ -179,7 +182,10 @@ export async function gamesToReschedule(
           eb('games.status', '=', 'cancelled'),
           eb.or([
             eb('games.cancellation_reason', 'is', null),
-            eb('games.cancellation_reason', '!=', 'rescheduled')
+            eb('games.cancellation_reason', 'not in', [
+              'rescheduled',
+              'cleared'
+            ])
           ])
         ]),
         eb.and([

@@ -10,6 +10,7 @@ import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { recordedPlaysOf } from '../replay/replayable'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 
 /** How far ahead a phone keeps games to score with no signal. */
 export const OFFLINE_WINDOW_HOURS = 96
@@ -98,12 +99,7 @@ export async function offlineScoringManifest(
         eb('away_team_id', '=', anyOf(teamIds))
       ])
     )
-    .where(eb =>
-      eb.or([
-        eb('cancellation_reason', 'is', null),
-        eb('cancellation_reason', '!=', 'rescheduled')
-      ])
-    )
+    .where(visibleScheduleGame())
   /** The games of a page the phone may score, in its order. */
   const eligible = async (rows: Candidate[]): Promise<Candidate[]> => {
     const seen = rows.filter(row =>
