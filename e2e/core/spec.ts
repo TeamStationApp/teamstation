@@ -105,6 +105,18 @@ export interface Disabled {
   reason: string
 }
 
+/** Where TeamStation's app bugs are filed. */
+export const APP_ISSUES =
+  'https://github.com/TeamStationApp/teamstation/issues/'
+
+/**
+ * A scenario switched off for TeamStation issue `number`, so a test or rig
+ * names the issue by number and no URL.
+ */
+export function appBug(number: number, reason: string): Disabled {
+  return { issue: APP_ISSUES + String(number), reason }
+}
+
 /** `#626` from an issue URL, else the URL itself. */
 function issueLabel(issue: string): string {
   const number = /\/issues\/(\d+)\/?$/.exec(issue)?.[1]

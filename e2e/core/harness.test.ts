@@ -52,8 +52,10 @@ import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
 import { signedInMark } from './signIn'
 import {
+  appBug,
   defineE2e,
   defineHarness,
+  disabledReason,
   disabledScenario,
   type E2eSpec,
   type HarnessSpec,
@@ -259,6 +261,16 @@ describe('the harness entry', function () {
     ) as RunResult
     expect(written.status).equals('blocked')
     expect(written.reason).contains('known app bug #626')
+  })
+
+  it('builds an app bug from its TeamStation issue number', function () {
+    expect(appBug(631, 'white tile')).deep.equals({
+      issue: 'https://github.com/TeamStationApp/teamstation/issues/631',
+      reason: 'white tile'
+    })
+    expect(disabledReason(appBug(631, 'white tile'))).equals(
+      'disabled: known app bug #631 (https://github.com/TeamStationApp/teamstation/issues/631): white tile'
+    )
   })
 
   it('names a disabled scenario by its URL when the issue is not a GitHub issue link, and leaves the others alone', function () {
