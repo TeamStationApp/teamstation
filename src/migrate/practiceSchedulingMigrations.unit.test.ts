@@ -6,7 +6,7 @@ import { migrations } from './migrations'
 import { migrateDown, migrateUp } from './runner'
 
 it('applies and rolls back the practice scheduling migrations from an existing database', async () => {
-  const expected = ['134timedBlackouts']
+  const expected = ['134timedBlackouts', '135leagueFieldWindows']
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)
   const catalog = migrations.slice(0, start + expected.length)
@@ -31,7 +31,7 @@ it('applies and rolls back the practice scheduling migrations from an existing d
           history.push(values[0])
         if (sql.startsWith('delete from schema_migrations'))
           expect(history.pop()).equals(values[0])
-        if (sql.includes('alter table')) ddl.push(sql)
+        ddl.push(sql)
       }
     })
   } as unknown as Pool
@@ -41,12 +41,15 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     [...expected].reverse()
   )
   expect(history).deep.equals(deployed)
+  const appliedSql = ddl.join('\n')
+  expect(appliedSql).includes('primary key (league_id, field_id)')
+  expect(appliedSql).includes('drop table league_field_windows')
   for (const table of ['venues', 'venue_fields', 'season_schedule_settings']) {
     const column =
       table === 'venues' ? 'default_timed_blackouts' : 'timed_blackouts'
-    expect(ddl[0]).includes(
+    expect(appliedSql).includes(
       `alter table ${table} add column ${column} jsonb not null default '[]'`
     )
-    expect(ddl[1]).includes(`alter table ${table} drop column ${column}`)
+    expect(appliedSql).includes(`alter table ${table} drop column ${column}`)
   }
 })

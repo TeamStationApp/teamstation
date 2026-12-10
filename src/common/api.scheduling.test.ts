@@ -108,6 +108,28 @@ function client(answers: unknown[]): {
 }
 
 describe('api client scheduling setup', () => {
+  it('reads and saves a single league’s hours and closures on a shared field', async () => {
+    const changes = {
+      windows: SETTINGS.windows,
+      blackouts: ['2027-04-01'],
+      timedBlackouts: [{ date: '2027-04-02', start: '08:00', end: '10:00' }]
+    }
+    const fieldId = 'field/a'
+    const response = { fieldId, ...changes }
+    const { api, calls } = client([response, response])
+    expect(await api.leagueFieldHours('league/a', fieldId)).deep.equals(
+      response
+    )
+    expect(
+      await api.saveLeagueFieldHours('league/a', fieldId, changes)
+    ).deep.equals(response)
+    const path = '/api/v1/leagues/league%2Fa/fields/field%2Fa/league-hours'
+    expect(calls).deep.equals([
+      ['GET', path, undefined],
+      ['PUT', path, changes]
+    ])
+  })
+
   it('reads and chooses the setup, saves settings and flags exhibition teams', async () => {
     const { api, calls } = client([
       SETUP,
