@@ -46,7 +46,17 @@ describe('clearing a league schedule', () => {
     const cancel = mock.method(
       cancellation,
       'cancelAsRescheduled',
-      async () => ['open']
+      async (
+        _db: unknown,
+        _ids: string[],
+        _clock: unknown,
+        _actor: string,
+        tallies: cancellation.Tallies
+      ) => {
+        for (const id of ['visitor', 'away'])
+          cancellation.tally(tallies, id, 'regular').removed++
+        return ['open']
+      }
     )
     const resolve = mock.method(
       publication,
@@ -64,6 +74,24 @@ describe('clearing a league schedule', () => {
     const queries: string[] = []
     await withQueryReplies(
       q => {
+        if (
+          q.sql.startsWith('select distinct "season_id" from "season_teams"')
+        ) {
+          expect(q.parameters).deep.includes(['away'])
+          return [{ season_id: 'playoffs' }]
+        }
+        if (q.sql.startsWith('insert into "season_schedule_sends"')) {
+          expect(q.parameters).to.have.deep.members([
+            clock.now(),
+            'playoffs',
+            clock.now(),
+            'regular',
+            clock.now()
+          ])
+          expect(q.sql).includes('do update set "changed_at"')
+          queries.push(q.sql)
+          return []
+        }
         queries.push(q.sql)
         if (q.sql.startsWith('select') && q.sql.includes('from "games"')) {
           expect(q.sql).includes('games.start_at at time zone')
@@ -127,7 +155,14 @@ describe('clearing a league schedule', () => {
               sender_id: actor.userId,
               kind: 'game',
               held: true,
-              terms: { game: {} },
+              terms: {
+                game: {
+                  seasonId: 'regular',
+                  homeTeamId: 'hidden-home',
+                  awayTeamId: 'hidden-away',
+                  status: 'scheduled'
+                }
+              },
               proposal_season_id: 'regular'
             },
             {
@@ -140,6 +175,7 @@ describe('clearing a league schedule', () => {
               terms: {
                 game: {
                   seasonId: 'regular',
+                  status: 'scheduled',
                   homeTeamId: 'a',
                   awayTeamId: 'b',
                   fieldId: 'proposed'
@@ -212,7 +248,21 @@ describe('clearing a league schedule', () => {
             { preview_id: 'q', game_key: 'away:held' }
           ]
         }
-        if (q.sql.startsWith('delete from "umpire_assignments"'))
+        if (q.sql.startsWith('insert into "pending_schedule_summary_teams"')) {
+          expect(q.parameters).deep.equals([
+            'regular',
+            'visitor',
+            'regular',
+            'away',
+            'regular',
+            'a',
+            'regular',
+            'b'
+          ])
+          expect(q.sql).includes(
+            'on conflict ("season_id", "team_id") do nothing'
+          )
+        } else if (q.sql.startsWith('delete from "umpire_assignments"'))
           expect(q.parameters).deep.includes(['open'])
         else if (q.sql.startsWith('update "group_requests"')) {
           expect(q.parameters).includes.members([
@@ -255,13 +305,12 @@ describe('clearing a league schedule', () => {
             clock
           )
         ).deep.equals(review)
-        expect(cancel.mock.calls[0].arguments.slice(1)).deep.equals([
+        expect(cancel.mock.calls[0].arguments.slice(1, 4)).deep.equals([
           ['open'],
           clock,
-          'admin',
-          new Map(),
-          'cleared'
+          'admin'
         ])
+        expect(cancel.mock.calls[0].arguments.at(-1)).equals('cleared')
         expect(resolve.mock.calls[0].arguments.slice(1)).deep.equals([
           [
             { previewId: 'p', gameKey: 'home:open' },
@@ -273,12 +322,22 @@ describe('clearing a league schedule', () => {
           ['proposed', 'original-field', 'field'],
           clock,
           ['moving-game'],
-          false
+          'ignore'
         ])
         expect(note.mock.calls.map(c => c.arguments[1])).deep.equals([
+          { teamId: 'a' },
+          { teamId: 'b' },
+          { teamId: 'original' },
+          { seasonId: 'regular' },
+          { seasonId: 'previous' },
           { teamId: 'home' },
           { teamId: 'away' }
         ])
+        expect(
+          queries.filter(sql =>
+            sql.startsWith('insert into "season_schedule_sends"')
+          )
+        ).length(1)
         expect(notice.mock.callCount()).equals(0)
       }
     )
