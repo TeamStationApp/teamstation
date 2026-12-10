@@ -68,18 +68,21 @@ export function locationRoutes(
       const google = cities?.googlePlaces
       if (google != null) {
         if (query.trim().length >= 2) await limit(req.actor!.userId, false)
-        try {
-          const places = await google.eventPlaces(query, kind)
-          res.set('Cache-Control', 'no-store').json({
-            places,
-            provider: 'google',
-            attribution: 'Powered by Google'
+        const places = await google
+          .eventPlaces(query, kind)
+          .catch((error: unknown) => {
+            if (!(error instanceof HttpError) || error.code !== 'unavailable')
+              throw error
+            // With Google down there are simply no suggestions: no other
+            // provider is asked, and the field stays free text.
+            return undefined
           })
-          return
-        } catch (error) {
-          if (!(error instanceof HttpError) || error.code !== 'unavailable')
-            throw error
-        }
+        res.set('Cache-Control', 'no-store').json({
+          places: places ?? [],
+          provider: 'google',
+          attribution: places == null ? '' : 'Powered by Google'
+        })
+        return
       }
       res.set('Cache-Control', 'no-store').json({
         places: await search.search(query, kind),

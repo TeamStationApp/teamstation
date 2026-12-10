@@ -56,7 +56,7 @@ import {
   stackServerConfig
 } from './remux'
 import { RequestRules, rulesRoute } from './requestRules'
-import { captureOf } from './stackConfig'
+import { captureOf, mapSettings, readLivePlacesProfile } from './stackConfig'
 import {
   indexReader,
   type MediaCatalogue,
@@ -68,8 +68,8 @@ import {
   delayFor,
   gateEvent,
   logForwarded,
+  placesOverride,
   refuseRequest,
-  scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
   startStandIns
@@ -800,6 +800,8 @@ export interface FaultServerOptions {
   listen: { host: string; port: number }
   target: string
   places?: { host: string; port: number }
+  setMapProfile?: ReturnType<typeof mapSettings>
+  readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   token: string
   /** The stand-ins' ports, their own fixed ones by default (tests use 0). */
   modelPort?: number
@@ -875,6 +877,8 @@ export async function startFaultServer(
     options.places == null
       ? undefined
       : await startStandIns({
+          setMapProfile: options.setMapProfile,
+          readLivePlaces: options.readLivePlaces,
           ...(options.modelPort == null
             ? {}
             : { modelPort: options.modelPort }),
@@ -973,10 +977,7 @@ export async function startFaultServer(
           PLACES_ANSWERS,
           options.places.port,
           jev,
-          standIns == null
-            ? undefined
-            : (method, path, body) =>
-                scriptedPlacesAnswer(standIns.places, method, path, body)
+          standIns == null ? undefined : placesOverride(standIns)
         )
   return {
     proxy,
@@ -1116,7 +1117,15 @@ export function parseFaultServerArgs(
     target: values['--target'],
     ...(values['--places'] == null
       ? {}
-      : { places: hostPort(values['--places'], '--places') }),
+      : {
+          places: hostPort(values['--places'], '--places'),
+          readLivePlaces: () =>
+            readLivePlacesProfile(join(checkout, 'serverConfig.json')),
+          setMapProfile: mapSettings(
+            join(checkout, 'serverConfig.json'),
+            values['--places']
+          )
+        }),
     token: readFileSync(values['--token-file'], 'utf8').trim(),
     apiLog: values['--api-log'] ?? join(checkout, '..', 'log', 'api.log'),
     logs: values['--logs'] ?? join(checkout, '..', 'logs'),

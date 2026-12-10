@@ -1,7 +1,12 @@
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { badRequest, notFound, unauthorized } from '../../common/errors'
+import {
+  badRequest,
+  HttpError,
+  notFound,
+  unauthorized
+} from '../../common/errors'
 import { asRsvp, asTeamEventInput } from '../../common/eventInfo'
 import { isRecord } from '../../common/groupCreation'
 import { asUserId } from '../../common/userId'
@@ -147,9 +152,23 @@ export function eventInfoRoutes(
       const coordinates =
         location === ''
           ? { latitude: null, longitude: null }
-          : address !== '' && info.latitude != null && info.longitude != null
+          : hasSavedCoordinates
             ? { latitude: info.latitude, longitude: info.longitude }
-            : await geocoder.lookup(query)
+            : await geocoder.lookup(query).catch((error: unknown) => {
+                // With Google down the event simply has no map: no other
+                // provider is asked, and the Info tab shows none.
+                if (
+                  geocoder.usesGoogle !== true ||
+                  !(error instanceof HttpError) ||
+                  error.code !== 'unavailable'
+                )
+                  throw error
+                return {
+                  latitude: null,
+                  longitude: null,
+                  mapUnavailable: true
+                }
+              })
       res.set('Cache-Control', 'no-store').json({
         ...coordinates,
         tileUrl,

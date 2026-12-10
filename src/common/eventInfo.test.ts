@@ -235,6 +235,28 @@ describe('event information contracts', () => {
         tileUrl: 'https://example.test/{z}/{x}/{y}'
       })
     ).property('latitude', null)
+    const tileUrl = 'https://example.test/{z}/{x}/{y}'
+    expect(
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: true
+      })
+    ).deep.equals({
+      latitude: null,
+      longitude: null,
+      tileUrl,
+      mapUnavailable: true
+    })
+    expect(() =>
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: 'yes'
+      })
+    ).throws()
     expect(
       asEventInfo({
         id: 'e',

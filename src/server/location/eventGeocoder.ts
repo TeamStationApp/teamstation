@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 
-import { HttpError, unavailable } from '../../common/errors'
+import { unavailable } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import type { Database } from '../db/database'
 import type { GooglePlaces } from './googlePlaces'
@@ -54,13 +54,10 @@ export function eventGeocoder(
     'https://photon.komoot.io/api/'
   const doFetch = options.fetch ?? fetch
   const now = options.now ?? Date.now
-  // This cache belongs to the fallback provider. Google lookups always precede it
-  // and their coordinates never enter its indefinite positive cache.
+  // Photon and its indefinite positive cache serve only a server without
+  // Google: a Google outage is never answered from Photon, and Google
+  // coordinates never enter that cache.
   const google = options.googlePlaces
-  const fallback =
-    google == null
-      ? undefined
-      : eventGeocoder(db, { ...options, googlePlaces: undefined })
   const inFlight = new Map<string, Promise<Coordinates>>()
   const failed = new Map<string, number>()
   let tail: Promise<unknown> = Promise.resolve()
@@ -78,11 +75,6 @@ export function eventGeocoder(
           throw unavailable('The map is busy. Try again shortly.')
         const work = google
           .coordinates(address)
-          .catch(async (error: unknown) => {
-            if (!(error instanceof HttpError) || error.code !== 'unavailable')
-              throw error
-            return await fallback!.lookup(address)
-          })
           .finally(() => inFlight.delete(key))
         inFlight.set(key, work)
         return await work
