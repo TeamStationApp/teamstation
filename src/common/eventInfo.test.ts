@@ -235,6 +235,50 @@ describe('event information contracts', () => {
         tileUrl: 'https://example.test/{z}/{x}/{y}'
       })
     ).property('latitude', null)
+    const tileUrl = 'https://example.test/{z}/{x}/{y}'
+    expect(
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: true
+      })
+    ).deep.equals({
+      latitude: null,
+      longitude: null,
+      tileUrl,
+      mapUnavailable: true
+    })
+    expect(() =>
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: 'yes'
+      })
+    ).throws()
+    // The text the point was resolved from, which an older server omits.
+    expect(
+      asEventLocation({
+        latitude: 40.5,
+        longitude: -73.5,
+        tileUrl,
+        resolvedFrom: '1 Demo Way'
+      })
+    ).deep.equals({
+      latitude: 40.5,
+      longitude: -73.5,
+      tileUrl,
+      resolvedFrom: '1 Demo Way'
+    })
+    expect(() =>
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        resolvedFrom: 1
+      })
+    ).throws()
     expect(
       asEventInfo({
         id: 'e',

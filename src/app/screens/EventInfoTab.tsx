@@ -60,7 +60,8 @@ export function EventInfoTab({
   event,
   onLoaded,
   umpires,
-  onOpenPerson
+  onOpenPerson,
+  onNotice
 }: {
   client: TeamStationClient
   eventId: string
@@ -70,6 +71,11 @@ export function EventInfoTab({
   umpires?: UmpireGameBlock | null
   /** Opens an umpire's league card from the Umpires section. */
   onOpenPerson?: (userId: string, name: string) => void
+  /**
+   * Shows a passing notice (the address copied, or directions that cannot
+   * open) over the page, as the app's toast: it never pushes the tab down.
+   */
+  onNotice?: (message: string) => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -77,9 +83,10 @@ export function EventInfoTab({
   const [error, setError] = useState('')
   const [selectedTeam, setSelectedTeam] = useState<string>()
   const [replying, setReplying] = useState(false)
-  const [notice, setNotice] = useState('')
   const [location, setLocation] = useState<EventLocation>()
   const [mapError, setMapError] = useState('')
+  // Google is down: the event simply has no map, and says nothing about it.
+  const [noMap, setNoMap] = useState(false)
   const [mapRetry, setMapRetry] = useState(0)
   const generation = useRef(0)
   const live = useRef(true)
@@ -172,12 +179,14 @@ export function EventInfoTab({
   useEffect(() => {
     setLocation(undefined)
     setMapError('')
+    setNoMap(false)
     if (address == null || address.trim() === '') return
     let active = true
     client.eventLocation(eventId).then(
       found => {
         if (!active) return
-        if (found.latitude == null || found.longitude == null)
+        if (found.mapUnavailable === true) setNoMap(true)
+        else if (found.latitude == null || found.longitude == null)
           setMapError('The address could not be located.')
         else setLocation(found)
       },
@@ -194,7 +203,7 @@ export function EventInfoTab({
   }, [address, latitude, longitude, client, eventId, mapRetry])
   const directionsFailed = (error: unknown): void => {
     if (live.current)
-      setNotice(
+      onNotice?.(
         error instanceof Error ? error.message : 'Directions could not open.'
       )
   }
@@ -202,7 +211,6 @@ export function EventInfoTab({
     if (address == null) return
     const field = info?.field
     if (field != null) {
-      setNotice('')
       openPointDirections({
         latitude: field.latitude,
         longitude: field.longitude,
@@ -211,22 +219,26 @@ export function EventInfoTab({
       return
     }
     const venueOnly = (info?.address?.trim() ?? '') === ''
-    if (venueOnly && location == null) return
+    if (venueOnly && location == null) {
+      // While Google is down a venue has no point, and its name alone could
+      // route anywhere: say so rather than open the wrong place.
+      if (noMap) onNotice?.('Directions are unavailable right now.')
+      return
+    }
     const destination = venueOnly
       ? `${location!.latitude},${location!.longitude}`
       : address
-    setNotice('')
     openEventDirections(destination).catch(directionsFailed)
   }
   const copy = (): void => {
     if (address == null) return
     copyEventAddress(address).then(
       () => {
-        if (live.current) setNotice('Address copied')
+        if (live.current) onNotice?.('Address copied')
       },
       () => {
         if (live.current)
-          setNotice('The address could not be copied. Try again.')
+          onNotice?.('The address could not be copied. Try again.')
       }
     )
   }
@@ -267,11 +279,6 @@ export function EventInfoTab({
           }}
           onCounts={() => undefined}
         />
-      )}
-      {notice !== '' && (
-        <Text accessibilityLiveRegion="polite" style={styles.detail}>
-          {notice}
-        </Text>
       )}
       {info.canViewAttendance && (
         <View style={styles.replySection}>
@@ -332,7 +339,7 @@ export function EventInfoTab({
           <Card style={styles.location} testID="event-location">
             {location != null ? (
               <EventMap location={location} />
-            ) : mapError === '' ? (
+            ) : noMap ? null : mapError === '' ? (
               <ActivityIndicator accessibilityLabel="Loading map" />
             ) : (
               <>

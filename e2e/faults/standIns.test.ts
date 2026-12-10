@@ -13,6 +13,7 @@ import { speechSettings } from '../../src/server/replay/speech'
 import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { text } from '../../src/test/fakeAnthropic'
 import { startPlacesStub } from '../core/placesStub'
+import { PLACES_PROBE, STAND_IN_PROBE_ID } from '../fixtures/livePlaces'
 import {
   parseStackConfigArgs,
   rewriteConfigFile,
@@ -25,6 +26,7 @@ import {
   fromWire,
   gateEvent,
   logForwarded,
+  placesOverride,
   placesQueryKey,
   refuseRequest,
   scriptedPlacesAnswer,
@@ -212,6 +214,50 @@ describe('the stack stand-ins', function () {
     })
   })
 
+  it('recognizes a live-provider probe even when the stack runs its ordinary stand-in', async () => {
+    const endpoint = served.url + '/__e2e/map-providers/profile'
+    expect((await call(endpoint, 'GET')).body).deep.equals({
+      live: false,
+      fixture: null
+    })
+    const answer = placesOverride(standIns)('POST', '/v1/places:searchText', {
+      textQuery: PLACES_PROBE
+    })
+    expect((answer as { places: Array<{ id: string }> }).places[0].id).equals(
+      STAND_IN_PROBE_ID
+    )
+  })
+
+  it('sets a map profile, google-down included, only on a stack that can', async () => {
+    const endpoint = served.url + '/__e2e/map-providers/profile'
+    expect((await call(endpoint, 'PUT', 'google-down')).status).equals(400)
+    const asked: string[] = []
+    standIns.setMapProfile = profile => {
+      asked.push(profile)
+      return profile !== 'restore'
+    }
+    try {
+      for (const profile of [
+        'keyless',
+        'unconfigured',
+        'google-down',
+        'restore'
+      ])
+        expect((await call(endpoint, 'PUT', profile)).body).deep.equals({
+          changed: profile !== 'restore'
+        })
+      expect((await call(endpoint, 'PUT', 'fail')).status).equals(400)
+      expect(asked).deep.equals([
+        'keyless',
+        'unconfigured',
+        'google-down',
+        'restore'
+      ])
+    } finally {
+      standIns.setMapProfile = undefined
+    }
+  })
+
   it('scripts a place for a query, a query with none, and clears them all', async function () {
     const places = `${served.url}/__e2e/places`
     expect((await call(places, 'GET')).body).deep.equals({ places: {} })
@@ -367,8 +413,7 @@ describe('the scripted Places answers', function () {
       undefined,
       0,
       undefined,
-      (method, path, body) =>
-        scriptedPlacesAnswer(standIns.places, method, path, body)
+      placesOverride(standIns)
     )
     google = googlePlaces({ apiKey: 'e2e', baseUrl: places.url })
   })

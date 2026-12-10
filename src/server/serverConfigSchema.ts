@@ -37,6 +37,8 @@ export const asServerConfig = asObject({
    * map sends no `Referer`, so it cannot carry an HTTP-referrer restriction.
    */
   googleMaps: asOptional(asObject({ webApiKey: asString })),
+  /** The address-search and geocoding service (Photon) of a server with no Google Places key. */
+  eventGeocoderUrl: asOptional(asString),
   googlePlaces: asOptional(
     asObject({
       apiKey: asString,
