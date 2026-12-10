@@ -13,6 +13,7 @@ import {
   type LookTile,
   type PublisherLike,
   Recorder,
+  seekReached,
   type StepRecord,
   type TargetedDriver,
   type TargetedSession,
@@ -26,6 +27,7 @@ import {
   coldJoin,
   drift,
   gapSeek,
+  HOLE_MARGIN_MS,
   ownerPanel,
   panelRowScript,
   publisherOutage,
@@ -220,6 +222,8 @@ export function session(
     noClocksOnSeek?: boolean
     /** Every seek stays where the bar was, as a touch on a hidden scrub line does. */
     seekMissed?: boolean
+    /** Every seek lands this far from its target, as a coarse scrub bar does. */
+    seekOffsetMs?: number
   } = {}
 ): Fake {
   const dir = mkdtempSync(join(tmpdir(), 'targeted-scenarios-'))
@@ -277,19 +281,22 @@ export function session(
     clockBase: () => undefined,
     streamId: label => `id-${label}`,
     look: async w => byWatcher.get(w)!.look(),
-    seekTo: async (w, targetMs) => {
+    seekTo: async (w, targetMs, within) => {
       const head = byWatcher.get(w)!.head
       if (options.seekMissed === true) {
         return { landed: shown(head, now()), reached: false }
       }
-      const landed = Math.min(Math.max(targetMs, T0), now())
+      const landed = Math.min(
+        Math.max(targetMs + (options.seekOffsetMs ?? 0), T0),
+        now()
+      )
       head.anchor = landed
       head.anchorAt = now()
       if (head.paused) head.frozen = landed
       const read = options.noClocksOnSeek === true ? null : landed
       return {
         landed: read,
-        reached: read != null && Math.abs(read - targetMs) < 2000
+        reached: read != null && seekReached(read, targetMs, within)
       }
     },
     sleep,
@@ -339,6 +346,37 @@ describe('the gap-seek scenario', function () {
       ['android', 'gap-seek-resumed', 'passed'],
       ['android', 'gap-seek-before-take', 'failed']
     ])
+  })
+
+  it('judges a seek that landed well inside the hole, seconds off its middle', async function () {
+    const world = makeWorld(THREE)
+    // 4.5 s before the 20 s hole's middle: inside it, as the bench's first try lands.
+    const fake = session(world, [watcher(world, 'iphone')], {
+      seekOffsetMs: -4500
+    })
+    await gapSeek.run(fake.session)
+    expect(verdictsOf(fake.steps)[0]).deep.equals([
+      'iphone',
+      'gap-seek-paused-in-hole',
+      'passed'
+    ])
+    expect(fake.steps[0].observed).contains('"Waiting for this camera…"')
+  })
+
+  it('blocks the look when the seek landed past the hole, or within its margin of an edge', async function () {
+    for (const offset of [12_000, HOLE_MARGIN_MS - 10_000 - 500]) {
+      const world = makeWorld(THREE)
+      const fake = session(world, [watcher(world, 'iphone')], {
+        seekOffsetMs: offset
+      })
+      await gapSeek.run(fake.session)
+      expect(verdictsOf(fake.steps)[0]).deep.equals([
+        'iphone',
+        'gap-seek-paused-in-hole',
+        'blocked'
+      ])
+      expect(fake.steps[0].observed).match(/^the seek did not reach the hole: /)
+    }
   })
 
   it('blocks the look in the hole when the seek landed unread', async function () {
