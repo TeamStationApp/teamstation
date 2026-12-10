@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import type { PracticeSettings } from '../../common/practiceSettings'
 import type {
   ScheduleSettings,
   ScheduleSetup,
@@ -121,6 +122,67 @@ describe('scheduling setup routes', function () {
   })
   afterEach(async () => {
     await f?.h.close()
+  })
+
+  it('round-trips practice-only fields and blocks independently of game settings for a league admin', async () => {
+    const path = `/seasons/${f.seasonA}/practice-settings`
+    const defaults = {
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      blocks: []
+    }
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ ...defaults, selectedFields: [] })
+    const fieldId = await venue('practice-area', null)
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ sizes: [] })
+      .where('id', '=', fieldId)
+      .execute()
+    const saved: PracticeSettings = {
+      fieldIds: [fieldId],
+      practiceMinutes: 60,
+      sameSlot: false,
+      blocks: [
+        {
+          from: '2026-12-01',
+          until: '2026-12-31',
+          weekdayPractices: 2,
+          weekendPractices: 1,
+          hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
+          blackouts: ['2026-12-25'],
+          timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
+        }
+      ]
+    }
+    expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
+      saved
+    )
+    const { selectedFields, ...read } = await json<
+      PracticeSettings & {
+        selectedFields: Array<{ id: string; sizes: string[] }>
+      }
+    >(await f.h.request('GET', path, undefined, 101))
+    expect(read).deep.equals(saved)
+    expect(selectedFields).length(1)
+    expect(selectedFields[0]).deep.includes({ id: fieldId, sizes: [] })
+    expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
+    expect((await f.h.request('PUT', path, defaults, 102)).status).equals(403)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          path,
+          { ...saved, blocks: [...saved.blocks, ...saved.blocks] },
+          101
+        )
+      ).status
+    ).equals(400)
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ ...saved, selectedFields })
   })
 
   it('saves weekly portion caps, preserves omitted fields, and validates new values', async () => {
