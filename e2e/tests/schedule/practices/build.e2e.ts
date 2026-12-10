@@ -12,6 +12,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   buildAndPublishGames,
   buildPracticeRun,
+  clearPracticeCalendar,
   openPracticeWorld,
   publishPracticeRun,
   selectSeasons
@@ -287,25 +288,13 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   )
   // Refill only the last week. Five published Fridays should tip the
   // replacement toward a different weekday and the opposite time band.
-  // Before the Clear sheet arrives in M8, cancel through the team-event API.
-  const events = await sqlRows(
-    ctx,
-    'select id, start_at from team_events where practice_preview_id=any($1::text[])',
-    [[first.id, fixed.id]]
-  )
-  const cancel = async (event: (typeof events)[number]): Promise<void> => {
-    await api(web, 'PUT', '/events/' + String(event.id) + '/info', {
-      status: 'cancelled'
-    })
-  }
-  const lastWeek = calendarDate('2027-04-05')
-  const eventDate = (event: (typeof events)[number]): string =>
-    gameCalendarDay(
-      new Date(String(event.start_at)).toISOString(),
-      fixed.timezones[season]
-    )
-  for (const event of events.filter(event => eventDate(event) >= lastWeek))
-    await cancel(event)
+  await clearPracticeCalendar(world, {
+    seasonIds: [season],
+    from: calendarDate('2027-04-05'),
+    until: calendarDate('2027-04-11'),
+    games: false,
+    practices: true
+  })
   const replacement = await buildPracticeRun(world)
   for (const id of Object.keys(fixed.teamNames)) {
     const prior = first.practices.find(p => p.teamId === id)!
@@ -317,8 +306,13 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
       times.format(new Date(prior.startAt)) >= '17:00'
     )
   }
-  for (const event of events.filter(event => eventDate(event) < lastWeek))
-    await cancel(event)
+  await clearPracticeCalendar(world, {
+    seasonIds: [season],
+    from: calendarDate('2027-03-01'),
+    until: calendarDate('2027-04-11'),
+    games: false,
+    practices: true
+  })
   const rotated = await buildPracticeRun(world)
   for (const id of Object.keys(rotated.teamNames)) {
     const starts = rotated.practices
@@ -759,8 +753,14 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   // An agreed manual move back into the practice produces the field warning.
   await acceptMove(await proposeMove('14:00', '15:30'))
   await checkWarning(original, second)
-  // M8 repeats this assertion after clearing through the new bulk sheet.
-  await api(web, 'PUT', '/events/' + second + '/info', { status: 'cancelled' })
+  const removed = await clearPracticeCalendar(world, {
+    seasonIds: [ids.playoffs],
+    from: calendarDate('2027-04-17'),
+    until: calendarDate('2027-04-17'),
+    games: false,
+    practices: true
+  })
+  expect(removed.practices.deleted).equals(1)
   await visit('/games/' + original + '?tab=info')
   const cleared = await api<{ practiceWarnings: unknown[] }>(
     web,
