@@ -68,12 +68,13 @@ describe('season practice settings', () => {
   it('saves each section, keeps valid dates after a rejected overlap, and opens the saved settings again', async () => {
     const { client, read } = fixture()
     await show(client)
+    expect(text()).includes('PRACTICE DATE WINDOWS')
     expect(
       document.querySelector<HTMLInputElement>(
-        'input[aria-label="Same night each week"]'
+        'input[aria-label="Prefer same night each week"]'
       )!.checked
     ).equals(true)
-    await tapLabel('Same night each week')
+    await tapLabel('Prefer same night each week')
     await tapLabel('Practice area')
     await press('Practice length')
     await tapLabel('120 minutes')
@@ -82,9 +83,10 @@ describe('season practice settings', () => {
       fieldIds: ['field'],
       sameSlot: false
     })
-    await tapText('Add block')
+    await tapText('Add date window')
+    expect(text()).includes('DATE WINDOW 1')
     expect(read().blocks[0].from).equals('2027-02-02')
-    await press('Block dates')
+    await press('Date range')
     await chooseDateRange('2027-02-03', '2027-02-09')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekend practices per week')
@@ -106,16 +108,16 @@ describe('season practice settings', () => {
       blackouts: ['2027-02-04', '2027-02-05'],
       timedBlackouts: [{ date: '2027-02-06', start: '09:00', end: '17:00' }]
     })
-    await tapText('Add block')
+    await tapText('Add date window')
     expect(read().blocks[1].from).equals('2027-02-10')
-    await press('Block dates')
+    await press('Date range')
     await chooseDateRange('2027-02-03', '2027-02-10')
-    expect(text()).includes('Practice blocks can’t overlap')
+    expect(text()).includes('Practice date windows can’t overlap')
     expect(read().blocks[0].until).equals('2027-02-09')
     await unmount()
     await show(client)
     expect(hasLabel('Practice hours: Monday, 5:00 PM – 9:00 PM')).equals(true)
-    await tapLabel('Remove block 2')
+    await tapLabel('Remove date window 2')
     expect(read().blocks).length(1)
   })
   it('lists previously selected fields and adds a practice-only registry field outside the league', async () => {
@@ -149,7 +151,7 @@ describe('season practice settings', () => {
     expect(text()).includes('Connection lost')
     client.practiceSettings = load
     await press('Retry')
-    await tapText('Add block')
+    await tapText('Add date window')
     const save = client.savePracticeSettings.bind(client)
     let release: () => void = () => {}
     const pending = new Promise<void>(resolve => {
@@ -160,7 +162,7 @@ describe('season practice settings', () => {
       return await save(id, next)
     }
     await tapLabel('Practice area')
-    await tapLabel('Same night each week')
+    await tapLabel('Prefer same night each week')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekday practices per week')
     await act(async () => {

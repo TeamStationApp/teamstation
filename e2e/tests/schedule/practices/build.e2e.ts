@@ -263,7 +263,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await publishPracticeRun(web, fixed.id)
   await visit(stagePaths(ids).season(season))
   await tapText(web, 'Practices')
-  await tapUncovered(web.m, labelCss('Same night each week'))
+  await tapUncovered(web.m, labelCss('Prefer same night each week'))
   await web.page.waitForFunction(
     async (route: string) => {
       const r = await fetch('/api/v1' + route)
