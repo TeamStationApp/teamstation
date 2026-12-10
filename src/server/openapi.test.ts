@@ -153,6 +153,39 @@ const UPGRADE_ONLY = new Set([
 ])
 
 describe('the API document', function () {
+  it('requires bearer authentication for counting and clearing a schedule', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    expect(
+      paths['/leagues/{leagueId}/schedule-clearings'].post.security
+    ).deep.equals([{ bearer: [] }])
+  })
+  it('describes the practice preparation and clearing response bodies', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const prep =
+      paths['/leagues/{leagueId}/practice-previews/preparations'].post
+        .responses[201].content['application/json'].schema
+    expect(prep.required).to.have.members(['id', 'input'])
+    expect(prep.properties.input.required).includes('seasons')
+    expect(
+      prep.properties.input.properties.seasons.items.properties.settings
+        .required
+    ).includes('blocks')
+    const effective =
+      prep.properties.input.properties.fields.items.properties.availability
+        .properties.timedBlackouts
+    expect(effective.items.required).to.have.members(['date', 'start', 'end'])
+    expect(effective).not.to.have.property('maxItems')
+    const counts =
+      paths['/leagues/{leagueId}/schedule-clearings'].post.responses[200]
+        .content['application/json'].schema
+    expect(counts.properties.games.required).to.have.members([
+      'cleared',
+      'kept'
+    ])
+    expect(counts.properties.practices.properties.deleted.type).equals(
+      'integer'
+    )
+  })
   it('publishes the optional retry interval for Tess confirmations and history', () => {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const schemaOf = (operation: any): any =>
