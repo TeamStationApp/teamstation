@@ -1179,6 +1179,13 @@
       "settings": []
     },
     {
+      "name": "seasonPractices",
+      "path": "/groups/league/:leagueId/scheduler/seasons/:seasonId/practices",
+      "title": "Season practices",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "seasonTimeFrame",
       "path": "/groups/season/:id/settings/time-frame",
       "title": "Season time frame",

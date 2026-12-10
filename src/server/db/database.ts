@@ -1305,6 +1305,15 @@ export interface SeasonTeamFlagsTable {
   exhibition: Generated<boolean>
 }
 
+export interface SeasonPracticeSettingsTable {
+  season_id: string
+  field_ids: Generated<string[]>
+  practice_minutes: Generated<number>
+  same_slot: Generated<boolean>
+  blocks: ColumnType<unknown, string | undefined, string>
+  updated_at: Generated<Date>
+}
+
 /** A season's scheduling settings for the Auto-Scheduler. */
 export interface SeasonScheduleSettingsTable {
   field_ids: Generated<string[]>
@@ -1948,6 +1957,7 @@ export interface Database {
   league_field_windows: LeagueFieldWindowsTable
   league_schedule_setups: LeagueScheduleSetupsTable
   season_schedule_settings: SeasonScheduleSettingsTable
+  season_practice_settings: SeasonPracticeSettingsTable
   season_team_flags: SeasonTeamFlagsTable
   schedule_preview_games: SchedulePreviewGamesTable
   schedule_previews: SchedulePreviewsTable

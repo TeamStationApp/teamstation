@@ -491,7 +491,7 @@ async function venueOwners(
   return owners
 }
 
-async function setupFields(
+export async function setupFields(
   db: Db,
   leagueId: string,
   where: { venueIds: string[]; fieldIds: string[]; addedFieldIds: string[] },
