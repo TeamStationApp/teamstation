@@ -432,6 +432,7 @@
         "A venue in the registry",
         "No venues in the registry match. A league claims a venue in its Auto-Scheduler’s Field Manager.",
         "This venue has no fields yet.",
+        "This venue has no game fields.",
         "Create Placeholder Team",
         "Kept by",
         "Team name",

@@ -27,6 +27,7 @@ const HARBOR = venueDetail({
   name: 'Harbor Field',
   address: '1 Demo Way, Demo City',
   fields: [
+    venueField({ id: 'fld_practice', name: 'Practice area', sizes: [] }),
     venueField({
       id: 'fld_harbor',
       name: 'Harbor Diamond',
@@ -76,8 +77,38 @@ describe('the field picker', () => {
       ['fld_harbor', 'ven_harbor']
     ])
     expect(chosen[0][0].sizes).deep.equals(['50/70', '60/90'])
+    await press('Practice area, Practice only')
+    expect(chosen[1][0].id).equals('fld_practice')
+    expect(chosen[1][0].sizes).deep.equals([])
+    expect(text()).not.includes('Choose size')
     await tapLabel('Cancel field picker')
     expect(closed).equals(1)
+  })
+
+  it('explains an empty game field list and allows choosing another venue', async () => {
+    const client = api()
+    client.venue = async () => ({
+      ...HARBOR,
+      fields: [venueField({ sizes: [] })]
+    })
+    await mount(
+      <FieldPickerScene
+        client={client}
+        forGames
+        onChooseField={() => undefined}
+        onClose={() => undefined}
+      />
+    )
+    await settle(50)
+    await press('Harbor Field, 1 Demo Way, Demo City')
+    await settle()
+    expect(text()).includes('This venue has no game fields.')
+    await press('Back')
+    expect(text()).includes('Choose field')
+    client.venue = async () => ({ ...HARBOR, fields: [] })
+    await press('Harbor Field, 1 Demo Way, Demo City')
+    await settle()
+    expect(text()).includes('This venue has no fields yet.')
   })
 
   it('still asks a game for the field’s size, and returns the field with it', async () => {
@@ -85,6 +116,7 @@ describe('the field picker', () => {
     await mount(
       <FieldPickerScene
         client={api()}
+        forGames
         onChoose={field => {
           chosen.push(field)
         }}
@@ -92,6 +124,7 @@ describe('the field picker', () => {
       />
     )
     await toHarbor()
+    expect(text()).not.includes('Practice area')
     await press('Harbor Diamond, 50/70 · 60/90')
     expect(text()).includes('Choose size')
     expect(chosen).deep.equals([])

@@ -56,7 +56,9 @@ export function fieldSizeLabel(size: FieldSize): string {
 
 /** A field's sizes, as one line. */
 export function sizesLabel(sizes: readonly FieldSize[]): string {
-  return sizes.map(fieldSizeLabel).join(' · ')
+  return sizes.length === 0
+    ? 'Practice only'
+    : sizes.map(fieldSizeLabel).join(' · ')
 }
 
 /** The longest a size switch may take, in minutes. */
@@ -207,8 +209,8 @@ export function asFieldChanges(raw: unknown, creating: boolean): FieldChanges {
   if (raw.name !== undefined || creating)
     changes.name = asName('field name', 100)(raw.name)
   if (raw.sizes !== undefined || creating) {
-    if (!Array.isArray(raw.sizes) || raw.sizes.length === 0)
-      throw new TypeError('Choose at least one field size')
+    if (!Array.isArray(raw.sizes))
+      throw new TypeError('Provide the list of game sizes for this field')
     const sizes = new Set(raw.sizes.map(asFieldSizeChoice))
     changes.sizes = FIELD_SIZES.filter(size => sizes.has(size))
   }
