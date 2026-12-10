@@ -21,6 +21,8 @@ export interface FixtureManifest {
   world: string
   nonce: string
   accounts: Record<string, FixtureAccount>
+  /** First Monday of the generated practice calendar, when the world has one. */
+  practiceStartsOn?: string
   /** Every other id the world made, by name. */
   ids: Record<string, string>
 }

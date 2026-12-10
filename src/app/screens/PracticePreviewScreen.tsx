@@ -1,0 +1,271 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, Text, View } from 'react-native'
+
+import type { TeamStationClient } from '../../common/api'
+import { addDays, monthDay } from '../../common/calendarDates'
+import { eventLocalRange, zoneName } from '../../common/eventTime'
+import { weekdayOf } from '../../common/fieldAvailability'
+import { gameCalendarDay } from '../../common/gameTime'
+import type { PracticePreview } from '../../common/practicePreviews'
+import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
+import { usePaneWidth } from '../components/useBreakpoint'
+import { useTitleHandoff } from '../components/useTitleHandoff'
+import { useLatestRequest } from '../hooks/useLatestRequest'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+const reasons = {
+  blackout: 'all dates blacked out',
+  teamBusy: 'team or head coach busy',
+  noFieldTime: 'no field time'
+}
+
+function practicesByWeek(
+  preview: PracticePreview
+): Array<[string, PracticePreview['practices']]> {
+  const groups = new Map<string, PracticePreview['practices']>()
+  for (const practice of preview.practices) {
+    const day = gameCalendarDay(
+      practice.startAt,
+      preview.timezones[practice.seasonId]
+    )
+    const monday = addDays(day, -((weekdayOf(day) + 6) % 7))
+    let week = groups.get(monday)
+    if (week === undefined) {
+      week = []
+      groups.set(monday, week)
+    }
+    week.push(practice)
+  }
+  for (const week of groups.values()) {
+    week.sort((a, b) => {
+      const teamOrder = preview.teamNames[a.teamId].localeCompare(
+        preview.teamNames[b.teamId]
+      )
+      return teamOrder === 0 ? a.startAt.localeCompare(b.startAt) : teamOrder
+    })
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b))
+}
+
+export function PracticePreviewScreen({
+  client,
+  previewId,
+  onDiscarded
+}: {
+  client: TeamStationClient
+  previewId: string
+  onDiscarded: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const wide = usePaneWidth() >= theme.rem(48)
+  const handoff = useTitleHandoff('Practice preview')
+  const begin = useLatestRequest()
+  const [preview, setPreview] = useState<PracticePreview>()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [revision, setRevision] = useState(0)
+  const pending = useRef(false)
+  useEffect(() => {
+    const current = begin()
+    pending.current = false
+    setBusy(false)
+    setPreview(undefined)
+    setError('')
+    client
+      .practicePreview(previewId)
+      .then(result => {
+        if (current()) setPreview(result)
+      })
+      .catch((cause: unknown) => {
+        if (current())
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : 'Could not load the practice preview.'
+          )
+      })
+  }, [begin, client, previewId, revision])
+  const weeks = useMemo(
+    () => (preview === undefined ? [] : practicesByWeek(preview)),
+    [preview]
+  )
+  async function save(publish: boolean): Promise<void> {
+    if (pending.current || preview?.status !== 'open') return
+    pending.current = true
+    const current = begin()
+    setBusy(true)
+    setError('')
+    try {
+      if (publish) {
+        const result = await client.publishPracticePreview(previewId)
+        if (current()) setPreview(result)
+      } else {
+        await client.discardPracticePreview(previewId)
+        if (current()) onDiscarded()
+      }
+    } catch (cause) {
+      if (current())
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : 'Could not update this practice preview.'
+        )
+    } finally {
+      if (current()) {
+        pending.current = false
+        setBusy(false)
+      }
+    }
+  }
+  return (
+    <Screen wide={wide} onScroll={handoff.handleScroll}>
+      <View style={styles.page}>
+        <View ref={handoff.ref}>
+          <Text accessibilityRole="header" style={styles.title}>
+            Practice preview
+          </Text>
+          {preview != null && (
+            <Text style={styles.secondary}>
+              {preview.practices.length}{' '}
+              {preview.practices.length === 1 ? 'practice' : 'practices'}
+              {preview.status === 'published' ? ' published' : ''}
+            </Text>
+          )}
+        </View>
+        {error !== '' && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+        {preview == null ? (
+          error === '' ? (
+            <ActivityIndicator accessibilityLabel="Loading practice preview" />
+          ) : (
+            <Button
+              label="Retry"
+              onPress={() => {
+                setRevision(value => value + 1)
+              }}
+            />
+          )
+        ) : (
+          <>
+            {preview.status === 'open' && (
+              <View style={styles.actions}>
+                <Button
+                  label="Publish practices"
+                  disabled={busy}
+                  onPress={() => {
+                    save(true).catch(() => undefined)
+                  }}
+                />
+                <Button
+                  label="Discard preview"
+                  kind="text"
+                  disabled={busy}
+                  onPress={() => {
+                    save(false).catch(() => undefined)
+                  }}
+                />
+              </View>
+            )}
+            <View style={wide ? styles.columns : styles.week}>
+              {preview.shortfalls.length > 0 && (
+                <View style={[styles.week, wide && styles.column]}>
+                  <SectionHeader title="Shortfalls" />
+                  <ListCard>
+                    {preview.shortfalls.map((line, index) => (
+                      <ListRow
+                        key={JSON.stringify([
+                          line.seasonId,
+                          line.teamId,
+                          line.weekOf,
+                          line.part,
+                          index
+                        ])}
+                        title={
+                          'Week of ' +
+                          monthDay(line.weekOf) +
+                          ' · ' +
+                          preview.teamNames[line.teamId]
+                        }
+                        subtitle={
+                          preview.seasonNames[line.seasonId] +
+                          ' · ' +
+                          line.placed +
+                          ' of ' +
+                          line.wanted +
+                          (line.part === 'weekdays' ? ' weekday' : ' weekend') +
+                          (line.wanted === 1 ? ' practice' : ' practices') +
+                          ' (' +
+                          reasons[line.cause] +
+                          ')'
+                        }
+                        subtitleNumberOfLines={0}
+                      />
+                    ))}
+                  </ListCard>
+                </View>
+              )}
+              <View style={[styles.week, wide && styles.column]}>
+                {weeks.map(([monday, practices]) => (
+                  <View key={monday} style={styles.week}>
+                    <SectionHeader title={'Week of ' + monthDay(monday)} />
+                    <ListCard>
+                      {practices.map(p => (
+                        <ListRow
+                          key={p.key}
+                          title={preview.teamNames[p.teamId]}
+                          subtitle={
+                            eventLocalRange(
+                              p.startAt,
+                              p.endAt,
+                              preview.timezones[p.seasonId]
+                            ) +
+                            ' ' +
+                            zoneName(p.startAt, preview.timezones[p.seasonId]) +
+                            ' · ' +
+                            preview.fieldNames[p.fieldId]
+                          }
+                          subtitleNumberOfLines={0}
+                          detail={preview.seasonNames[p.seasonId]}
+                        />
+                      ))}
+                    </ListCard>
+                  </View>
+                ))}
+              </View>
+            </View>
+          </>
+        )}
+      </View>
+    </Screen>
+  )
+}
+const getStyles = cacheStyles((theme: Theme) => ({
+  page: {
+    width: '100%',
+    maxWidth: theme.rem(74),
+    alignSelf: 'center',
+    gap: theme.rem(1)
+  },
+  columns: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: theme.rem(1)
+  },
+  column: { flex: 1, minWidth: 0 },
+  week: { gap: theme.rem(0.5) },
+  title: {
+    fontFamily: theme.primaryTextFont,
+    fontSize: theme.rem(1.75),
+    color: theme.primaryTextColor
+  },
+  secondary: {
+    fontFamily: theme.regularTextFont,
+    color: theme.secondaryTextColor
+  },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.rem(0.5) },
+  error: { color: theme.dangerColor }
+}))
