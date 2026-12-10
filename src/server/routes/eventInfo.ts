@@ -78,16 +78,20 @@ export function eventInfoRoutes(
         media,
         teamId
       )
-      res.set('Cache-Control', 'no-store').json(
-        info.eventKind === 'game'
-          ? {
-              ...info,
-              fieldWarnings: (await gameFieldWarnings(db, info.id)).map(
-                warning => ({ kind: warning.kind, message: warning.message })
-              )
-            }
-          : info
-      )
+      if (info.eventKind !== 'game') {
+        res.set('Cache-Control', 'no-store').json(info)
+        return
+      }
+      const warnings = await gameFieldWarnings(db, info.id)
+      res.set('Cache-Control', 'no-store').json({
+        ...info,
+        fieldWarnings: warnings
+          .filter(w => w.kind !== 'practiceConflict')
+          .map(({ kind, message }) => ({ kind, message })),
+        practiceWarnings: warnings
+          .filter(w => w.kind === 'practiceConflict')
+          .map(({ otherRef: eventId, message }) => ({ eventId, message }))
+      })
     })
   )
   router.get(

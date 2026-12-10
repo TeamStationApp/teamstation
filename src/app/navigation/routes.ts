@@ -136,6 +136,7 @@ export type CreationRoute =
   | { name: 'seasonPractices'; leagueId: string; seasonId: string }
   | { name: 'scheduleSeason'; leagueId: string; seasonId: string }
   /** A preview of a league's schedule. */
+  | { name: 'practicePreview'; leagueId: string; previewId: string }
   | { name: 'schedulePreview'; leagueId: string; previewId: string }
   /** A venue in the registry, or a Google place not yet in it. */
   | { name: 'venue'; venueId: string; leagueId?: string }
@@ -182,6 +183,7 @@ export function isCreationRoute(route: {
     'fieldManager',
     'seasonPractices',
     'scheduleSeason',
+    'practicePreview',
     'schedulePreview',
     'venue',
     'venuePlace',
@@ -556,9 +558,14 @@ export function parseRoute(path: string, search = ''): Route {
                 leagueId: groupId,
                 seasonId: decodeURIComponent(parts[5])
               }
-            : parts[4] === 'previews' && parts[5] != null && parts[5] !== ''
+            : (parts[4] === 'previews' || parts[4] === 'practice-previews') &&
+                parts[5] != null &&
+                parts[5] !== ''
               ? {
-                  name: 'schedulePreview',
+                  name:
+                    parts[4] === 'practice-previews'
+                      ? 'practicePreview'
+                      : 'schedulePreview',
                   leagueId: groupId,
                   previewId: decodeURIComponent(parts[5])
                 }
@@ -962,6 +969,8 @@ export function routePath(route: Route): string {
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}/practices`
     case 'scheduleSeason':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}`
+    case 'practicePreview':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/practice-previews/${encodeURIComponent(route.previewId)}`
     case 'schedulePreview':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/previews/${encodeURIComponent(route.previewId)}`
     case 'venue':

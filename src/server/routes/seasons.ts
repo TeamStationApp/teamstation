@@ -728,24 +728,39 @@ export async function scheduleOf(
     let eventQuery = db
       .selectFrom('team_events')
       .innerJoin('teams', 'teams.id', 'team_events.team_id')
+      .leftJoin('venue_fields', 'venue_fields.id', 'team_events.field_id')
+      .select('venue_fields.name as fieldName')
       .selectAll('team_events')
       .select(['teams.name as teamName', 'teams.logo_path as logoPath'])
     if (filter.teamId != null)
       eventQuery = eventQuery.where('team_events.team_id', '=', filter.teamId)
-    if (filter.seasonIds != null)
-      eventQuery = eventQuery.where('team_events.team_id', 'in', eb =>
-        eb
-          .selectFrom('season_teams')
-          .select('team_id')
-          .where('active', '=', true)
-          .where('season_id', 'in', filter.seasonIds!)
+    const seasonIds = filter.seasonIds
+    if (seasonIds != null)
+      eventQuery = eventQuery.where(eb =>
+        eb.or([
+          eb('team_events.season_id', 'in', seasonIds),
+          eb.and([
+            eb('team_events.season_id', 'is', null),
+            eb(
+              'team_events.team_id',
+              'in',
+              eb
+                .selectFrom('season_teams')
+                .select('team_id')
+                .where('active', '=', true)
+                .where('season_id', 'in', seasonIds)
+            )
+          ])
+        ])
       )
     if (filter.visible != null && !filter.visible.isAdmin)
       eventQuery = eventQuery.where('team_events.team_id', 'in', [
         ...filter.visible.teamIds
       ])
     for (const row of await eventQuery.execute())
-      nonGames.push(teamEventSchedule(row, row.teamName, row.logoPath))
+      nonGames.push(
+        teamEventSchedule(row, row.teamName, row.logoPath, row.fieldName)
+      )
   }
   const nowMs = effectiveNow.getTime()
   let combined = [
