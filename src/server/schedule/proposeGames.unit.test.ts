@@ -374,7 +374,8 @@ describe('proposing new games together', () => {
   /** Each way, on its own memory: the outcome named, and its statements. */
   const bothWays = async (
     bodies: GameProposal[],
-    setup: (m: Memory) => void = () => undefined
+    setup: (m: Memory) => void = () => undefined,
+    hold = false
   ): Promise<{ oneByOne: Way; together: Way }> => {
     const run = async (together: boolean): Promise<Way> => {
       const m = memory()
@@ -384,11 +385,15 @@ describe('proposing new games together', () => {
       rechecking = []
       const answer = await inMemory(m, async trx =>
         together
-          ? await proposeGames(trx, actor, bodies, clock)
+          ? await proposeGames(trx, actor, bodies, clock, { hold })
           : await (async () => {
               const out = []
               for (const each of bodies)
-                out.push(await proposeGame(trx, actor, each, clock))
+                out.push(
+                  await proposeGame(trx, actor, each, clock, undefined, {
+                    hold
+                  })
+                )
               return out
             })()
       )
@@ -424,6 +429,38 @@ describe('proposing new games together', () => {
     return { oneByOne: await run(false), together: await run(true) }
   }
 
+  it('holds single and bulk scheduler proposals until send while ordinary proposals keep the usual deadline and notice', async () => {
+    unapproved.add('tem_away2')
+    for (const hold of [false, true]) {
+      const both = await bothWays([body(1), body(2)], undefined, hold)
+      expect(both.oneByOne.rows).deep.equals(both.together.rows)
+      const {
+        group_requests: requests,
+        notification_events: events,
+        games
+      } = both.together.rows.tables
+      const rows = requests.map(
+        raw =>
+          JSON.parse(raw) as {
+            status: string
+            held: boolean
+            expires_at: string
+          }
+      )
+      const pending = rows.find(r => r.status === 'pending')
+      const accepted = rows.find(r => r.status === 'accepted')
+      expect(pending).deep.includes({
+        held: hold,
+        expires_at: hold
+          ? '9999-12-31T00:00:00.000Z'
+          : new Date(+clock.now() + 7 * 86400000).toISOString()
+      })
+      expect(accepted?.held).equals(hold)
+      expect(games).length(1)
+      if (hold) expect(events).deep.equals([])
+      else expect(events.length).greaterThan(0)
+    }
+  })
   it('writes, tells and answers what proposing each alone does, in far fewer statements', async () => {
     unapproved.add('tem_away2')
     const bodies = [1, 2, 3].map(n => body(n))
@@ -595,18 +632,10 @@ describe('cancelling and telling a publication’s teams', () => {
     mock.restoreAll()
   })
 
-  it('tells each cancelled game’s screens in one statement, and records every team’s notice in another', async () => {
+  it('tells cancelled games’ active screens and defers team schedule notices', async () => {
     const told: string[] = []
     const notes: string[] = []
     mock.method(fieldWarnings, 'refreshFieldWarnings', async () => undefined)
-    mock.method(
-      rights,
-      'schedulingRecipients',
-      async (_db: unknown, refs: Array<{ id: string }>) =>
-        refs[0].id === 'tem_nobody'
-          ? []
-          : [`usr_${refs[0].id}`, `usr_${refs[0].id}`]
-    )
     const tallies: cancel.Tallies = new Map()
     const statements: string[] = []
     await withQueryReplies(
@@ -633,16 +662,6 @@ describe('cancelling and telling a publication’s teams', () => {
           (query.parameters[0] === 'game_changes' ? told : notes).push(
             ...(query.parameters[1] as string[])
           )
-        if (query.sql.startsWith('select "id", "name" from "teams"'))
-          return [{ id: 'tem_a', name: 'Demo Hawks' }]
-        if (query.sql.startsWith('select "id", "name" from "seasons"'))
-          return [{ id: 'sea_a', name: 'Spring' }]
-        if (query.sql.startsWith('insert into "notification_events"')) {
-          expect(
-            query.parameters.filter(value => value === 'schedulePublished')
-          ).lengthOf(2)
-          expect(query.parameters).deep.include(['usr_tem_a'])
-        }
         return []
       },
       async db => {
@@ -656,7 +675,6 @@ describe('cancelling and telling a publication’s teams', () => {
               tallies
             )
           ).deep.equals(['gam_1', 'gam_2'])
-          await cancel.noticeTeams(trx, tallies, { actorId: actor.userId })
         })
       }
     )
@@ -676,7 +694,7 @@ describe('cancelling and telling a publication’s teams', () => {
       statements.filter(each =>
         each.startsWith('insert into "notification_events"')
       )
-    ).lengthOf(1)
+    ).lengthOf(0)
     expect(tallies.get('tem_b')?.removed).equals(2)
   })
 })

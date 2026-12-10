@@ -2,11 +2,9 @@ import type { Kysely } from 'kysely'
 
 import type { Database } from '../db/database'
 import type { Clock } from '../groups/requests'
-import { schedulingRecipients } from '../groups/rights'
 import { notifyGameChanges } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
-import { type Notice, recordNotices } from '../venues/venueNotices'
 
 /** What a publication did to one team's games. */
 export interface TeamTally {
@@ -94,81 +92,7 @@ export async function cancelAsRescheduled(
     cancelled.map(game => game.field_id),
     clock,
     ids,
-    reason !== 'cleared'
+    'ignore'
   )
   return ids
-}
-
-function plural(count: number, one: string, many = `${one}s`): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
-/**
- * Tells each team's staff, once, what a publication or a rejection did to
- * its games: how many were scheduled, how many wait for another team's
- * approval, and how many earlier games were removed. It opens the season's
- * schedule, or the team's when several seasons changed; the league's own
- * pages are its admins'.
- */
-export async function noticeTeams(
-  trx: Kysely<Database>,
-  tallies: Tallies,
-  context: { actorId: string }
-): Promise<void> {
-  if (tallies.size === 0) return
-  const names = new Map(
-    (
-      await trx
-        .selectFrom('teams')
-        .select(['id', 'name'])
-        .where('id', 'in', [...tallies.keys()])
-        .execute()
-    ).map(team => [team.id, team.name])
-  )
-  const seasonIds = [
-    ...new Set([...tallies.values()].flatMap(counts => [...counts.seasonIds]))
-  ]
-  const seasons = new Map(
-    seasonIds.length === 0
-      ? []
-      : (
-          await trx
-            .selectFrom('seasons')
-            .select(['id', 'name'])
-            .where('id', 'in', seasonIds)
-            .execute()
-        ).map(season => [season.id, season.name])
-  )
-  const notices: Notice[] = []
-  for (const [teamId, counts] of tallies) {
-    const parts = [
-      counts.scheduled > 0
-        ? `${plural(counts.scheduled, 'game')} scheduled`
-        : '',
-      counts.awaiting > 0
-        ? `${plural(counts.awaiting, 'game')} awaiting another team’s approval`
-        : '',
-      counts.removed > 0
-        ? `${plural(counts.removed, 'earlier game')} removed`
-        : ''
-    ].filter(part => part !== '')
-    if (parts.length === 0) continue
-    const team = names.get(teamId) ?? 'your team'
-    const only =
-      counts.seasonIds.size === 1 ? [...counts.seasonIds][0] : undefined
-    notices.push({
-      type: 'schedulePublished',
-      actorId: context.actorId,
-      recipients: await schedulingRecipients(trx, [
-        { kind: 'team', id: teamId }
-      ]),
-      title:
-        only == null
-          ? `Schedules updated for ${team}`
-          : `${seasons.get(only) ?? 'Season'} schedule updated for ${team}`,
-      description: `${parts.join(', ')}.`,
-      metadata: { teamId, ...(only == null ? {} : { seasonId: only }) }
-    })
-  }
-  await recordNotices(trx, notices)
 }

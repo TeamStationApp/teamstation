@@ -1013,6 +1013,7 @@ export interface CreationIdempotencyTable {
 }
 
 export interface GroupRequestsTable {
+  held: Generated<boolean>
   id: string
   kind:
     | 'parent'
@@ -1976,6 +1977,12 @@ export interface Database {
   game_plans: GamePlansTable
   league_field_windows: LeagueFieldWindowsTable
   league_schedule_setups: LeagueScheduleSetupsTable
+  pending_schedule_summary_teams: { season_id: string; team_id: string }
+  season_schedule_sends: {
+    season_id: string
+    changed_at: Generated<Date | null>
+    sent_at: Generated<Date | null>
+  }
   season_schedule_settings: SeasonScheduleSettingsTable
   season_practice_settings: SeasonPracticeSettingsTable
   season_team_flags: SeasonTeamFlagsTable

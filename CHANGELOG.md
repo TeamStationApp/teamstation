@@ -17,6 +17,7 @@
 - changed: Director, Cameraman and Distributor develop builds publish under a dotted app id (`director.develop`, `cameraman.develop`, `distributor.develop`).
 - changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
 - added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
 - added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
 - added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.

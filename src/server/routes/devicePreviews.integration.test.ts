@@ -85,7 +85,7 @@ describe('device preview lifecycle', function () {
           await f.h.request(
             'POST',
             `/schedule-previews/${prepared.id}/publications`,
-            { option: 0 },
+            { option: 0, supportsScheduleSend: true },
             101
           )
         ).status
@@ -154,7 +154,7 @@ describe('device preview lifecycle', function () {
           await f.h.request(
             'POST',
             `/schedule-previews/${prepared.id}/publications`,
-            { option: 0 },
+            { option: 0, supportsScheduleSend: true },
             101
           )
         ).status

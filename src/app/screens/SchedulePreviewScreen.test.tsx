@@ -761,7 +761,7 @@ describe('a schedule preview', () => {
     await settle(20)
     expect(fake.publishes).deep.equals([0])
     expect(text()).includes(
-      '1 game scheduled, 1 game waiting for a team’s approval, 2 games replaced.'
+      '1 game scheduled, 1 game waiting for a team’s approval, 2 games replaced. Choose Send notifications in the Auto-Scheduler'
     )
     expect(text()).includes('Published schedule')
     expect(text()).includes('Waiting for approval')

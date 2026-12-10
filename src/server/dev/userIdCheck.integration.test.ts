@@ -220,6 +220,7 @@ describe('user identity snapshot across real database schemas', function () {
     expect(baseline.tables.notification_events.columns).contains(
       'recorded_recipients'
     )
+    expect(baseline.tables.group_requests.columns).contains('held')
     expect(baseline.userColumns.memberships).contains('user_id')
     expect((await pool.query('select * from auth_sessions')).rows).has.length(0)
     expect(

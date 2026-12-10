@@ -10,6 +10,7 @@ export function pendingRequests<O>(
   mode: InboxMode,
   now: Date
 ): SelectQueryBuilder<Database, 'group_requests', O> {
+  query = query.where('held', '=', false)
   if (mode !== 'pending') return query
   return query.where('expires_at', '>', now).where(eb =>
     eb.or([

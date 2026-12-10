@@ -629,6 +629,19 @@ export async function scheduleSetup(
   )
   // A venue can become practice-only after a league saved its game choices.
   // Keep it in the registry for practices, and drop the stale game selections.
+  const sendRows =
+    seasons.length === 0
+      ? []
+      : await db
+          .selectFrom('season_schedule_sends')
+          .selectAll()
+          .where(
+            'season_id',
+            'in',
+            seasons.map(s => s.id)
+          )
+          .execute()
+  const sends = new Map(sendRows.map(row => [row.season_id, row]))
   const practiceOnlyIds = new Set(
     fields.filter(field => field.sizes.length === 0).map(field => field.id)
   )
@@ -653,6 +666,8 @@ export async function scheduleSetup(
         return {
           id: season.id,
           name: season.name,
+          changedAt: sends.get(season.id)?.changed_at?.toISOString() ?? null,
+          sentAt: sends.get(season.id)?.sent_at?.toISOString() ?? null,
           year: season.year,
           timezone: season.timezone,
           participants: teams.filter(team => !team.exhibition).length,

@@ -10,16 +10,21 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
+import { runsOf } from '../db/runs'
 import { type Clock, realClock } from '../groups/requests'
 import { canScheduleFor } from '../groups/rights'
-import { canWithdrawGameRequest } from '../schedule/gameApprovals'
+import {
+  canWithdrawGameRequest,
+  noteProposalScheduleScopes
+} from '../schedule/gameApprovals'
 import { seasonGameConsent } from '../schedule/seasonGameConsent'
 import { seasonRows } from '../scheduler/setup'
 import { noteScopeChange } from '../socket/syncRevision'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
-import { cancelAsRescheduled } from './cancel'
+import { cancelAsRescheduled, type Tallies, tally } from './cancel'
 import { lockScheduleForWrite } from './previews'
 import { resolveListed } from './publish'
+import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 
@@ -32,9 +37,10 @@ async function selectedGames(
   games: Array<{ id: string; season_id: string | null }>
   upcoming: string[]
   requests: Array<
-    Pick<Selectable<Database['group_requests']>, 'id' | 'kind' | 'terms'> & {
-      proposal_season_id: string | null
-    }
+    Pick<
+      Selectable<Database['group_requests']>,
+      'id' | 'held' | 'kind' | 'terms'
+    > & { proposal_season_id: string | null }
   >
 }> {
   const games = await trx
@@ -88,12 +94,16 @@ async function selectedGames(
       'sender_id',
       'sender_scope_type',
       'sender_scope_id',
+      'held',
       'kind',
       'terms',
       sql<string | null>`terms->'game'->>'seasonId'`.as('proposal_season_id')
     ])
     .where('kind', 'in', ['game', 'gameChange'])
     .where('status', '=', 'pending')
+    // A sent request past its expiry is over, though still stored as pending.
+    // A held one gets its seven days when it is sent, so its expiry says nothing.
+    .where(eb => eb.or([eb('held', '=', true), eb('expires_at', '>', now)]))
     .where(eb =>
       eb.or([
         eb.and([
@@ -200,9 +210,9 @@ export async function clearSchedule(
     const { games, upcoming, requests } = choice.games
       ? await selectedGames(trx, choice, actor, now)
       : { games: [], upcoming: [], requests: [] }
-    const { practices } = choice.practices
+    const { practices, manageable } = choice.practices
       ? await selectedPractices(trx, choice, actor)
-      : { practices: [] }
+      : { practices: [], manageable: new Set<string>() }
     const requestIds = requests.map(r => r.id)
     const practiceIds = practices.map(r => r.id)
     // Each selection is ordered by id under row locks. Compare identities as
@@ -235,26 +245,59 @@ export async function clearSchedule(
       throw conflict(
         'The schedule changed. Review the clearing again before confirming.'
       )
+    const changedSeasons = new Set<string>()
     const affectedFields = new Set<string>()
     const affectedGames = new Set<string>()
     if (choice.games) {
+      const tallies: Tallies = new Map()
       const removed = await cancelAsRescheduled(
         trx,
         upcoming,
         clock,
         actor.userId,
-        new Map(),
+        tallies,
         'cleared'
       )
+      const removedIds = new Set(removed)
+      for (const game of games)
+        if (game.season_id != null && removedIds.has(game.id))
+          changedSeasons.add(game.season_id)
       for (const request of requests) {
         if (request.kind === 'game') {
           const terms = request.terms as GameRequestTerms
+          if (!request.held) {
+            noteProposalScheduleScopes(trx, terms)
+            if (
+              terms.game.status !== 'cancelled' &&
+              terms.game.seasonId != null
+            )
+              for (const id of [terms.game.homeTeamId, terms.game.awayTeamId])
+                tally(tallies, id, terms.game.seasonId)
+          }
           if (terms.game.fieldId != null) affectedFields.add(terms.game.fieldId)
           if (terms.previous?.fieldId != null)
             affectedFields.add(terms.previous.fieldId)
           if (terms.gameId != null) affectedGames.add(terms.gameId)
         }
+        if (
+          request.proposal_season_id != null &&
+          choice.seasonIds.includes(request.proposal_season_id)
+        )
+          changedSeasons.add(request.proposal_season_id)
       }
+      // A visitor whose last game or proposal was cleared still needs its next summary.
+      const recipients = [...tallies].flatMap(([teamId, tally]) =>
+        [...tally.seasonIds].map(seasonId => ({
+          season_id: seasonId,
+          team_id: teamId
+        }))
+      )
+      for (const run of runsOf(recipients))
+        await trx
+          .insertInto('pending_schedule_summary_teams')
+          .values(run)
+          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .execute()
       counts.games.cleared = removed.length
       if (removed.length > 0)
         await trx
@@ -300,6 +343,37 @@ export async function clearSchedule(
         .deleteFrom('team_events')
         .where('id', '=', anyOf(practiceIds))
         .execute()
+      // A team that left the season still needs its next summary once its last practice goes.
+      const recipients = new Map<
+        string,
+        { season_id: string; team_id: string }
+      >()
+      for (const { season_id: seasonId, team_id: teamId } of practices)
+        if (seasonId != null) {
+          changedSeasons.add(seasonId)
+          recipients.set(seasonId + ' ' + teamId, {
+            season_id: seasonId,
+            team_id: teamId
+          })
+        }
+      for (const run of runsOf([...recipients.values()]))
+        await trx
+          .insertInto('pending_schedule_summary_teams')
+          .values(run)
+          .onConflict(oc => oc.columns(['season_id', 'team_id']).doNothing())
+          .execute()
+      if (manageable.size > 0) {
+        const memberships = await trx
+          .selectFrom('season_teams')
+          .select('season_id')
+          .distinct()
+          .where('team_id', '=', anyOf([...manageable]))
+          .where('active', '=', true)
+          .where('season_id', 'in', choice.seasonIds)
+          .execute()
+        for (const membership of memberships)
+          changedSeasons.add(membership.season_id)
+      }
       for (const practice of practices)
         if (practice.field_id != null) affectedFields.add(practice.field_id)
       for (const teamId of new Set(practices.map(p => p.team_id)))
@@ -311,8 +385,9 @@ export async function clearSchedule(
         [...affectedFields],
         clock,
         [...affectedGames],
-        false
+        'ignore'
       )
+    await markSchedulesChanged(trx, changedSeasons, now)
     return counts
   })
 }

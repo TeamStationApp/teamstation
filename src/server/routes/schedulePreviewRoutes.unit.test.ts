@@ -7,6 +7,8 @@ import { afterEach, describe, it } from 'mocha'
 
 import { withQueryReplies } from '../../test/queryReplies'
 import * as clear from '../autoScheduler/clear'
+import * as publication from '../autoScheduler/publish'
+import * as sends from '../autoScheduler/send'
 import { schedulePreviewRoutes } from './schedulePreviews'
 
 const actor = { userId: 'staff', scopes: [], isAdmin: false }
@@ -37,6 +39,65 @@ async function post(
 describe('league schedule administration routes', () => {
   afterEach(() => {
     mock.restoreAll()
+  })
+  it('requires a client with Send before publishing', async () => {
+    const service = mock.method(publication, 'publishPreview', async () => ({
+      scheduled: 1
+    }))
+    await withQueryReplies([], async db => {
+      const router = schedulePreviewRoutes(db, { clock })
+      const path = '/schedule-previews/preview/publications'
+      for (const body of [
+        { option: 0 },
+        { option: 0, supportsScheduleSend: false }
+      ])
+        await assert.rejects(post(router, path, body), {
+          code: 'gone',
+          message: /Send notifications/
+        })
+      expect(service.mock.callCount()).equals(0)
+      expect(
+        await post(router, path, { option: 0, supportsScheduleSend: true })
+      ).deep.equals({ scheduled: 1 })
+      expect(service.mock.calls[0].arguments.slice(1)).deep.equals([
+        actor,
+        'preview',
+        0,
+        clock
+      ])
+    })
+  })
+  it('sends the listed seasons under the signed-in actor and rejects invalid selections', async () => {
+    const result = { teams: 4, released: 1 }
+    const service = mock.method(sends, 'sendSchedules', async () => result)
+    await withQueryReplies([], async db => {
+      const router = schedulePreviewRoutes(db, { clock })
+      const path = '/leagues/league/schedule-sends'
+      await assert.rejects(
+        post(router, path, { seasonIds: ['regular'] }, {}, false),
+        { code: 'unauthorized' }
+      )
+      for (const body of [
+        null,
+        {},
+        { seasonIds: [] },
+        { seasonIds: [''] },
+        { seasonIds: [4] },
+        { seasonIds: Array(401).fill('regular') }
+      ]) {
+        await assert.rejects(post(router, path, body), { code: 'badRequest' })
+      }
+      expect(
+        await post(router, path, { seasonIds: ['regular', 'playoffs'] })
+      ).deep.equals(result)
+      expect(service.mock.callCount()).equals(1)
+      expect(service.mock.calls[0].arguments.slice(1)).deep.equals([
+        actor,
+        'league',
+        ['regular', 'playoffs'],
+        clock
+      ])
+    })
   })
   it('validates a clearing and only previews it for dryRun=1', async () => {
     const counts = { games: { cleared: 3, kept: 1 }, practices: { deleted: 4 } }

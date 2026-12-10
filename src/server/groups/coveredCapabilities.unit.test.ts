@@ -40,6 +40,7 @@ describe('inherited administrator capabilities', () => {
   it('notifies inherited and direct roster administrators once when a player rejects an add', async () => {
     const now = new Date('2027-03-01T00:00:00Z')
     const request: StoredRequest = {
+      held: false,
       id: 'request',
       kind: 'playerAdd',
       sender_id: 'sender',

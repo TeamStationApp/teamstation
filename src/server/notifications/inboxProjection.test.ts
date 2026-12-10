@@ -24,6 +24,7 @@ import {
 const now = new Date('2027-01-01')
 const actor = { userId: 'reader', isAdmin: false, scopes: [] }
 const request = (extra: Partial<StoredRequest> = {}): StoredRequest => ({
+  held: false,
   id: 'r',
   revision: 1,
   sender_hidden: false,
@@ -54,6 +55,20 @@ const side = (
 })
 
 describe('notification state classification without wording', () => {
+  it('keeps a held game proposal invisible even to a site-wide approver without fetching any sides', async () => {
+    await withQueryReplies([], async db => {
+      const projection = new InboxProjection(
+        db,
+        { ...actor, isAdmin: true },
+        { now: () => now }
+      )
+      const result = await projection.requests([
+        request({ kind: 'game', held: true })
+      ])
+      expect(result.size).equals(0)
+    })
+  })
+
   afterEach(() => {
     mock.restoreAll()
   })

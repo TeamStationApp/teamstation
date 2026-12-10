@@ -439,7 +439,7 @@ describe('a batched publication against one game at a time', function () {
       const built = await build({ mode: 'full', existing: 'workAround' })
       // Field 1 closes on the first game's day after the build, which the
       // build's own rules do not see: that game is published with a
-      // warning, told to both teams.
+      // warning visible on Event Info before the administrator sends notices.
       const first = [...built.options[0].games]
         .filter(game => game.fieldId === w!.fieldId)
         .sort((a, b) => a.startAt.localeCompare(b.startAt))[0]
@@ -538,6 +538,11 @@ describe('a batched publication against one game at a time', function () {
             .execute()
       }
       const at = new Date()
+      const priorWarnings = await f.h.db
+        .selectFrom('notification_events')
+        .select('id')
+        .where('source_type', '=', 'fieldWarning')
+        .execute()
       const both = await publishBoth(
         await copied('awaiting'),
         async (db, oneByOne) => {
@@ -557,9 +562,13 @@ describe('a batched publication against one game at a time', function () {
       expect(both.batched.rows.game_field_warnings.join('\n')).includes(
         'outsideAvailability'
       )
-      expect(both.batched.rows.notification_events.join('\n')).includes(
-        'fieldWarning'
-      )
+      expect(
+        both.batched.rows.notification_events.filter(
+          row =>
+            (JSON.parse(row) as { source_type: string }).source_type ===
+            'fieldWarning'
+        )
+      ).lengthOf(priorWarnings.length)
       // Each playing umpire's assignment was taken away; G1's and the free
       // umpire's stay.
       const assigned = both.batched.rows.umpire_assignments.join('\n')

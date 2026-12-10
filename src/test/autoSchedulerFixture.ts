@@ -327,7 +327,8 @@ export async function seedThrough(
   )
   if (order < 9) return { venueId, fieldId, previewId: preview.id }
   await api(fx, 101, 'POST', `/schedule-previews/${preview.id}/publications`, {
-    option: 0
+    option: 0,
+    supportsScheduleSend: true
   })
   return { venueId, fieldId, previewId: preview.id }
 }

@@ -25,6 +25,7 @@ import {
   type PracticeSnapshot
 } from './practiceInput'
 import { lockScheduleForWrite } from './previews'
+import { markSchedulesChanged } from './scheduleChanges'
 
 type Db = Kysely<Database>
 type Row = Selectable<PracticePreviewsTable>
@@ -290,7 +291,12 @@ export async function publishPracticePreview(
         .execute()
     for (const teamId of new Set(result.practices.map(p => p.teamId)))
       noteScopeChange(trx, { teamId })
-    await refreshFieldWarnings(trx, fieldIds, clock)
+    await refreshFieldWarnings(trx, fieldIds, clock, [], 'record')
+    await markSchedulesChanged(
+      trx,
+      values.map(p => p.season_id),
+      clock.now()
+    )
     const published = await trx
       .updateTable('practice_previews')
       .set({ status: 'published', published_at: clock.now() })
