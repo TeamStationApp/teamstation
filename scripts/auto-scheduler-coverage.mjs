@@ -61,6 +61,9 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 const tsSuites = [
   'src/migrate/practiceSchedulingMigrations.unit.test.ts',
   'src/common/blackouts.test.ts',
+  'src/common/leagueFieldWindows.test.ts',
+  'src/server/venues/leagueFieldWindows.unit.test.ts',
+  'src/server/routes/schedulingSetupRoutes.unit.test.ts',
   'src/server/autoScheduler/blackoutBookings.unit.test.ts',
   'src/server/venues/fieldWarnings.unit.test.ts',
   'src/server/venues/venues.unit.test.ts',

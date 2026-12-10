@@ -21,7 +21,7 @@ const coachEnd =
   migrations.findIndex(item => item.name === '104ManagerScheduling') + 1
 const throughCoach = migrations.slice(0, coachEnd)
 const afterCoach = migrations.slice(coachEnd)
-const practiceMigrations = ['134timedBlackouts']
+const practiceMigrations = ['134timedBlackouts', '135leagueFieldWindows']
 
 /**
  * Runs the real migrations against a scratch database, so the SQL itself is

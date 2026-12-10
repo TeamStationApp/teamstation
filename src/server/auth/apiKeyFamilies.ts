@@ -98,6 +98,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /leagues/{leagueId}/games-to-reschedule',
     'GET /schedule-previews/{previewId}',
     'GET /seasons/{seasonId}/schedule-settings',
+    'GET /leagues/{leagueId}/fields/{fieldId}/league-hours',
     'GET /leagues/{leagueId}/schedule-setup',
     'POST /teams/{teamId}/games',
     'PUT /games/{gameId}/field',
@@ -114,6 +115,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /schedule-previews/{previewId}/result',
     'POST /schedule-previews/{previewId}/publications',
     'PUT /seasons/{seasonId}/schedule-settings',
+    'PUT /leagues/{leagueId}/fields/{fieldId}/league-hours',
     'PUT /leagues/{leagueId}/schedule-setup'
   ],
   umpire: [

@@ -122,6 +122,7 @@ import {
   type Route,
   routePath,
   safeNext,
+  venueLeagueContext,
   type When
 } from './navigation/routes'
 import {
@@ -3031,10 +3032,10 @@ function Shell(props: AppProps): React.ReactElement {
         key={top.leagueId}
         client={client}
         onOpenVenue={venueId => {
-          push({ name: 'venue', venueId })
+          push({ name: 'venue', venueId, leagueId: top.leagueId })
         }}
         onOpenPlace={placeId => {
-          push({ name: 'venuePlace', placeId })
+          push({ name: 'venuePlace', placeId, leagueId: top.leagueId })
         }}
       />
     ) : top.name === 'venue' || top.name === 'venuePlace' ? (
@@ -3044,10 +3045,19 @@ function Shell(props: AppProps): React.ReactElement {
         venueId={top.name === 'venue' ? top.venueId : undefined}
         placeId={top.name === 'venuePlace' ? top.placeId : undefined}
         onOpenField={(venueId, fieldId) => {
-          push({ name: 'venueField', venueId, fieldId })
+          push({
+            name: 'venueField',
+            venueId,
+            fieldId,
+            ...venueLeagueContext(top.leagueId)
+          })
         }}
         onClaimed={venueId => {
-          replace({ name: 'venue', venueId })
+          replace({
+            name: 'venue',
+            venueId,
+            ...venueLeagueContext(top.leagueId)
+          })
         }}
       />
     ) : top.name === 'venueField' ? (
@@ -3056,6 +3066,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         venueId={top.venueId}
         fieldId={top.fieldId}
+        leagueId={top.leagueId}
         onGone={pop}
       />
     ) : top.name === 'seasonTimeFrame' ? (

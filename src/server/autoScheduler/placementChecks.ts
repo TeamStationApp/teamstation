@@ -1,13 +1,41 @@
+import type { Kysely } from 'kysely'
+
 import { seasonZones } from '../../common/autoScheduler/seasonZones'
 import type { PlannedGame } from '../../common/autoScheduler/types'
 import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
+import { narrowAvailability } from '../../common/leagueFieldWindows'
 import { fieldSizeLabel } from '../../common/venues'
+import type { Database } from '../db/database'
+import { fieldFacts } from '../venues/fieldWarnings'
+import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
 import { type Holding, type RuleContext, ruleProblem } from './rules'
 import type { Snapshot } from './snapshot'
 
 // The hard rules an admin's added games and a publication's games are
 // checked by, against what holds the run's fields and teams.
+
+/** Refresh hard closures without turning later shared venue changes into publish blockers. */
+export async function refreshPlacementFields(
+  db: Kysely<Database>,
+  leagueId: string,
+  snap: Snapshot
+): Promise<void> {
+  const fieldIds = snap.engine.fields.map(field => field.id)
+  const facts = await fieldFacts(db, fieldIds)
+  const restrictions = await leagueFieldWindowsOf(db, leagueId, fieldIds)
+  for (const field of snap.engine.fields) {
+    // Older previews and fields originally unrestricted already hold their shared hours.
+    const shared = snap.sharedAvailability?.[field.id] ?? field.availability
+    field.availability = narrowAvailability(
+      {
+        ...shared,
+        timedBlackouts: facts.get(field.id)?.availability.timedBlackouts ?? []
+      },
+      restrictions.get(field.id) ?? null
+    )
+  }
+}
 
 /** The hard rules' context for a snapshot's fields and seasons. */
 export function ruleContext(

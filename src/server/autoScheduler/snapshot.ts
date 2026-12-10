@@ -8,7 +8,9 @@ import type {
 } from '../../common/autoScheduler/types'
 import { conflict } from '../../common/errors'
 import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
+import type { Availability } from '../../common/fieldAvailability'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { ExistingGames } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
@@ -16,6 +18,7 @@ import type { Clock } from '../groups/requests'
 import { scheduleSetup } from '../scheduler/setup'
 import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
+import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
 import { occupancy } from '../venues/occupancy'
 import { blackoutBookings } from './blackoutBookings'
 import { managerConflict } from './rules'
@@ -39,6 +42,8 @@ export interface Snapshot {
 
   avoidHeadCoachConflicts?: boolean
   engine: EngineInput
+  /** Shared field hours before this build applied any league restriction. */
+  sharedAvailability?: Record<string, Availability>
   existing: ExistingGames
   teamIds: string[] | null
   /** The upcoming games publishing replaces. */
@@ -273,10 +278,17 @@ export async function snapshot(
     ...new Set(seasons.flatMap(season => season.settings.fieldIds ?? []))
   ]
   const facts = await fieldFacts(db, selectedFieldIds)
+  const restrictions = await leagueFieldWindowsOf(
+    db,
+    request.leagueId,
+    selectedFieldIds
+  )
   const fields = selectedFieldIds
     .map(id => facts.get(id))
-    .filter((field): field is NonNullable<typeof field> => field != null)
-    .filter(field => !field.deleted)
+    .filter(
+      (field): field is NonNullable<typeof field> =>
+        field != null && !field.deleted
+    )
   if (seasons.length === 0 || fields.length === 0)
     throw conflict('Choose the seasons and fields to schedule first')
   const seasonIds = seasons.map(season => season.id)
@@ -407,14 +419,19 @@ export async function snapshot(
       .filter(team => team.exhibition)
       .map(team => team.id)
   }))
-  const engineFields = fields.map(field => ({
-    id: field.id,
-    name: field.name,
-    venueName: field.venueName,
-    sizes: field.sizes.map(size => asFieldSize(size)),
-    availability: field.availability,
-    switchMinutes: field.switchMs / 60000
-  }))
+  const sharedAvailability: Record<string, Availability> = {}
+  const engineFields = fields.map(field => {
+    const restriction = restrictions.get(field.id) ?? null
+    if (restriction != null) sharedAvailability[field.id] = field.availability
+    return {
+      id: field.id,
+      name: field.name,
+      venueName: field.venueName,
+      sizes: field.sizes.map(asFieldSize),
+      availability: narrowAvailability(field.availability, restriction),
+      switchMinutes: field.switchMs / 60000
+    }
+  })
   const bookings: EngineBooking[] = liveBookings
     // A pending change to a counted game holds the time it proposes as
     // well as the game's own; the game itself is already counted.
@@ -481,6 +498,7 @@ export async function snapshot(
     .execute()
   return {
     avoidHeadCoachConflicts,
+    sharedAvailability,
     engine: {
       ...(Object.keys(headCoaches).length === 0 ? {} : { headCoaches }),
       seasons: engineSeasons,
@@ -508,11 +526,11 @@ export async function snapshot(
       name: season.name,
       timezone: season.timezone
     })),
-    fields: fields.map(field => ({
+    fields: engineFields.map(field => ({
       id: field.id,
       name: field.name,
       venueName: field.venueName,
-      sizes: field.sizes.map(size => asFieldSize(size))
+      sizes: field.sizes
     })),
     teams
   }

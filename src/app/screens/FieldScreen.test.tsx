@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
+import { asGroupDetail } from '../../common/publicGroups'
 import type { VenueDetail } from '../../common/venues'
 import {
   fill,
@@ -55,6 +57,19 @@ function fakeClient(
   } as unknown as TeamStationClient
   return record
 }
+
+const leagueDetail = (canManage: boolean): ReturnType<typeof asGroupDetail> =>
+  asGroupDetail({
+    group: { kind: 'league', id: 'lea_a', name: 'Demo League' },
+    parents: [],
+    children: [],
+    participatingSeasons: [],
+    competingTeams: [],
+    staff: [],
+    games: [],
+    nonMemberView: false,
+    canManage
+  })
 
 const owned = (fieldOverrides = {}): VenueDetail =>
   venueDetail({
@@ -117,6 +132,7 @@ describe('the field screen', () => {
       />
     )
     expect(text()).includes('The pin marks the field.')
+    expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
     expect(hasLabel('Add photo')).equals(false)
     expect(hasLabel('Add blackout dates')).equals(false)
@@ -131,6 +147,87 @@ describe('the field screen', () => {
       },
       foreignTiles: false
     })
+  })
+
+  it('lets a league admin narrow a field even at a venue they cannot edit', async () => {
+    const venue = venueDetail({ fields: [venueField()] })
+    const record = fakeClient(venue)
+    record.client.group = async () => leagueDetail(true)
+    const overrides: LeagueFieldWindows = {
+      fieldId: 'fld_one',
+      windows: null,
+      blackouts: ['2027-03-10'],
+      timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+    }
+    let attempts = 0
+    record.client.leagueFieldHours = async (leagueId, fieldId) => {
+      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
+      if (++attempts === 1) throw new Error('offline')
+      return overrides
+    }
+    const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
+    record.client.saveLeagueFieldHours = async (leagueId, fieldId, changes) => {
+      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
+      writes.push(changes)
+      if (writes.length === 1) throw new Error('offline')
+      return { fieldId, ...changes }
+    }
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    expect(text()).includes('DEMO LEAGUE HOURS')
+    expect(text()).includes('could not load')
+    await press('Retry league hours')
+    await settle()
+    expect(hasLabel('Field name')).equals(false)
+    await tapLabel('Use league hours')
+    await settle()
+    expect(text()).includes('could not be saved')
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[1].windows).deep.equals([
+      { from: '0001-01-01', hours: venue.defaultHours }
+    ])
+    await tapLabel(
+      'League hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
+    )
+    await tapText('Closed')
+    await tapText('Done')
+    await settle()
+    expect(writes[2].windows?.[0].hours).deep.equals([])
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[3].windows).equals(null)
+    await press('Remove blackout Wednesday, March 10, 2027')
+    await settle()
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(writes.at(-1)).deep.equals({
+      windows: null,
+      blackouts: [],
+      timedBlackouts: []
+    })
+    expect(record.updates).deep.equals([])
+  })
+
+  it('hides league controls from a venue editor who does not administer the league', async () => {
+    const record = fakeClient(owned())
+    record.client.group = async () => leagueDetail(false)
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_b"
+      />
+    )
+    expect(hasLabel('Field name')).equals(true)
+    expect(hasLabel('Use league hours')).equals(false)
   })
 
   it('saves its name, sizes, photo and pin for an owner', async () => {

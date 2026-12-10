@@ -1327,6 +1327,16 @@ export interface SeasonScheduleSettingsTable {
   updated_at: Generated<Date>
 }
 
+/** The hours and closures a single league applies to a shared field. */
+export interface LeagueFieldWindowsTable {
+  league_id: string
+  field_id: string
+  windows: ColumnType<unknown, string | null | undefined, string | null>
+  blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
+  updated_at: Generated<Date>
+}
+
 /** The seasons and fields a league's next schedule is built from. */
 export interface LeagueScheduleSetupsTable {
   avoid_head_coach_conflicts: Generated<boolean>
@@ -1935,6 +1945,7 @@ export interface Database {
   game_sponsor_logos: GameSponsorLogosTable
   game_field_warnings: GameFieldWarningsTable
   game_plans: GamePlansTable
+  league_field_windows: LeagueFieldWindowsTable
   league_schedule_setups: LeagueScheduleSetupsTable
   season_schedule_settings: SeasonScheduleSettingsTable
   season_team_flags: SeasonTeamFlagsTable

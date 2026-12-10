@@ -1,10 +1,14 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { it } from 'mocha'
 
 import { coversGame } from '../../common/fieldAvailability'
 import { weeklyWindow } from '../../common/windowPeriods'
 import { withQueryReplies } from '../../test/queryReplies'
-import { fieldFacts } from './fieldWarnings'
+import { withRolesRead } from '../db/readOnce'
+import { fieldFacts, warningsOf } from './fieldWarnings'
+import * as calendar from './occupancy'
 
 it('reads venue and field spans for exact warning checks at their boundaries', async () => {
   const date = '2027-04-10'
@@ -46,4 +50,82 @@ it('reads venue and field spans for exact warning checks at their boundaries', a
       ).equals(true)
     }
   )
+})
+
+it('applies only the game’s league to field warnings while shared field facts stay open', async () => {
+  const hours = [{ weekday: 2, start: '16:00', end: '18:00' }]
+  const first = {
+    id: 'game-a',
+    field_id: 'field',
+    field_size: '50/70',
+    status: 'scheduled' as const,
+    start_at: new Date('2027-03-02T16:30:00Z'),
+    end_at: new Date('2027-03-02T17:30:00Z'),
+    home_team_id: 'home',
+    away_team_id: 'away',
+    timezone: 'UTC'
+  }
+  const second = { ...first, id: 'game-b' }
+  const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
+  const bookings = mock.method(calendar, 'occupancy', async () => [])
+  try {
+    await withQueryReplies(
+      [
+        [
+          'from "venue_fields"',
+          [
+            {
+              field_id: 'field',
+              field_name: 'Diamond',
+              name: 'Park',
+              sizes: ['50/70'],
+              timezone: 'UTC',
+              size_switch_minutes: 0,
+              default_windows: weeklyWindow(hours),
+              default_hours: hours,
+              default_blackouts: []
+            }
+          ]
+        ],
+        [
+          'inner join "league_field_windows" as "hours"',
+          [
+            {
+              game_id: 'game-a',
+              field_id: 'field',
+              windows: null,
+              blackouts: ['2027-03-02'],
+              timed_blackouts: []
+            }
+          ],
+          query => {
+            expect(query.sql).includes('"seasons"."id" = "games"."season_id"')
+            expect(query.sql).includes(
+              '"hours"."league_id" = "seasons"."league_id"'
+            )
+            expect(query.sql).includes(
+              '"hours"."field_id" = "games"."field_id"'
+            )
+            expect(query.parameters).deep.equals(['game-a', 'game-b'])
+          }
+        ]
+      ],
+      async db => {
+        await withRolesRead(db, async () => {
+          expect((await warningsOf(db, [], clock)).size).equals(0)
+          const before = (await fieldFacts(db, ['field'])).get('field')!
+          const warnings = await warningsOf(db, [first, second], clock)
+          expect(warnings.get(first.id)?.map(item => item.kind)).deep.equals([
+            'outsideAvailability'
+          ])
+          expect(warnings.get(second.id)).deep.equals([])
+          const after = (await fieldFacts(db, ['field'])).get('field')!
+          expect(after).equals(before)
+          expect(after.availability.blackouts).deep.equals([])
+        })
+      }
+    )
+  } finally {
+    bookings.mock.restore()
+  }
 })
