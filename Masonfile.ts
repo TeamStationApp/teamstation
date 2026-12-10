@@ -863,7 +863,6 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await ctx.sh('pod install', { cwd: 'ios' })
   const build = ctx.getBuildNumber(app)
   const version = appVersion(ctx)
-  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
   const archived = await ctx.apple.archive({
     workspace: 'ios/TeamStation.xcworkspace',
     scheme: 'TeamStation',
@@ -881,9 +880,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
       `TS_NSE_ENTITLEMENTS=${NSE_ENTITLEMENTS}`
     ],
     env: {
-      CARGO_HOME: `${rustRoot}/cargo`,
-      RUSTUP_HOME: `${rustRoot}/rustup`,
-      PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`,
+      ...rustEnvironment(),
       ...seatEnvironment(ctx),
       ...provenanceEnvironment(ctx, version, build)
     }
@@ -1097,13 +1094,23 @@ const DEBUG_KEYSTORE = [
   "-dname 'CN=Android Debug,O=Android,C=US'"
 ].join(' ')
 
-/** The environment that puts the stage's Rust toolchain first. */
-function rustEnvironment(): Record<string, string> {
-  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
+/**
+ * The environment that puts the stage's Rust toolchain first. Its root is the
+ * one Mason installed for the stage (the parent of the `RUSTUP_HOME` it sets),
+ * which lives in the worker's own data directory; without one, the default
+ * worker's `~/.mason`.
+ */
+export function rustEnvironment(
+  env: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const rustRoot =
+    env.RUSTUP_HOME != null
+      ? path.dirname(env.RUSTUP_HOME)
+      : `${env.HOME}/.mason/tools/rust/1.98.0`
   return {
     CARGO_HOME: `${rustRoot}/cargo`,
     RUSTUP_HOME: `${rustRoot}/rustup`,
-    PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`
+    PATH: `${rustRoot}/cargo/bin:${env.PATH ?? ''}`
   }
 }
 
