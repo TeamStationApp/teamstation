@@ -21,6 +21,7 @@
 - fixed: Chat at phone width: the reaction picker sits above the floating tab bar
 - fixed: In a chat, Go to latest message shows only when you are away from the newest message, so it no longer covers the newest message’s Reply, React and More actions when nothing is waiting for you
 - fixed: Chat on phones: a jump to a quoted or pinned message no longer counts the mentions it scrolls past as read, even when the list waits to start the scroll or you drag while it does; mentions count where you land or scroll to
+- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 - fixed: Lists and pages: on wide screens the cards of a grid of videos or games no longer reload as more load below them, a team's Add Game and a season's actions keep a card's gap below an empty schedule, and the box score in Coach Game keeps a card margin under its last line
 - fixed: Scoring screen: an open outcome or More menu on a phone browser in landscape is no longer covered by the scoring prompt, the switch-hitter hint's OK stays above the prompt, dragging back from the Batter Out submenu to another outcome closes it at once, a slow audio start plays one sound instead of a late burst, VoiceOver reads a history row's title and description as shown, and the tag editor shows its whole error at every text size and says when signing in or waiting would help
