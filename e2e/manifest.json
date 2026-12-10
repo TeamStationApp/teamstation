@@ -75824,10 +75824,6 @@
       "guards": [],
       "faults": [],
       "manual": false,
-      "disabled": {
-        "issue": "https://github.com/TeamStationApp/teamstation/issues/635",
-        "reason": "on iPad the camera tiles stay more than 500 ms apart; the scenario is switched off on every surface, as the disabled map cannot single out one"
-      },
       "spec": "streaming/targeted/drift",
       "file": "e2e/tests/streaming/targeted/drift.e2e.ts"
     },

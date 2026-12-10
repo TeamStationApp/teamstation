@@ -6,6 +6,7 @@ import { runInNewContext } from 'node:vm'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { APP_ISSUES, appBug } from '../../core/spec'
 import type { OwnerApi } from './ownerApi'
 import type { StreamingWorld } from './streamingSession'
 import {
@@ -26,6 +27,7 @@ import {
   angleEnds,
   coldJoin,
   drift,
+  driftScenario,
   gapSeek,
   HOLE_MARGIN_MS,
   ownerPanel,
@@ -624,6 +626,32 @@ describe('the drift scenario', function () {
     expect(world.clock.t - T0).equals(32 * 60_000)
     expect(fake.steps[2].observed).equals('read 0 of 31')
     expect(fake.steps[1].observed).match(/worst \d+, growth \d+$/)
+  })
+
+  it("judges a watcher with an allowance against its own limit, and warns that it is not the spec's", async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [
+      watcher(world, 'ipad', ['drift']),
+      watcher(world, 'iphone', ['drift'])
+    ])
+    const warnings: string[] = []
+    await driftScenario(
+      { ipad: { bug: appBug(635, 'iPad tiles drift'), allowedMs: 5000 } },
+      line => warnings.push(line)
+    ).run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['ipad', 'drift', 'passed'],
+      ['iphone', 'drift', 'failed']
+    ])
+    expect(fake.steps[0].expected).match(
+      /within 5000 ms .* app bug #635 until it is fixed; the spec's limit is 500 ms/
+    )
+    expect(fake.steps[1].expected).match(
+      /^every minute the tiles are within 500 ms/
+    )
+    expect(warnings).deep.equals([
+      `WARNING allowance: drift on ipad — app bug #635 (${APP_ISSUES}635): 5000 ms allowed until #635 is fixed; the spec's limit is 500 ms`
+    ])
   })
 })
 

@@ -1,3 +1,5 @@
+import { type Disabled, issueLabel } from '../../core/spec'
+import { IPAD_TILE_DRIFT } from './knownAppBugs'
 import { tvCodeIn } from './soakSignIn'
 import { TILE_NOTICE } from './surfaces/surface'
 import {
@@ -533,43 +535,92 @@ export const publisherOutage: TargetedScenario = {
   }
 }
 
-/** IPADSYNC08, S10: how far apart the angles are, every minute for 30 minutes. */
-export const drift: TargetedScenario = {
-  setup: { synthetic: THREE, watchers: [...WATCHERS] },
-  run: async session => {
-    await session.sleep(2 * MIN)
-    const spreads = new Map<Watcher, Array<number | null>>()
-    for (let minute = 0; minute <= 30; minute++) {
+/** The spec's limit on how far apart the tiles are, and on how much that grows. */
+export const DRIFT_MS = 500
+
+/** A watcher's temporary limit above `DRIFT_MS` while its app bug is open. */
+export interface DriftAllowance {
+  bug: Disabled
+  allowedMs: number
+}
+
+/** The warning every run prints for a watcher judged on an allowance. */
+export function driftAllowanceWarning(
+  role: WatcherRole,
+  allowance: DriftAllowance
+): string {
+  const label = issueLabel(allowance.bug.issue)
+  return `WARNING allowance: drift on ${role} — app bug ${label} (${allowance.bug.issue}): ${allowance.allowedMs} ms allowed until ${label} is fixed; the spec's limit is ${DRIFT_MS} ms`
+}
+
+/**
+ * IPADSYNC08, S10: how far apart the angles are, every minute for 30
+ * minutes, against `DRIFT_MS`, or a watcher's allowance while its app bug
+ * is open.
+ */
+export function driftScenario(
+  allowances: Partial<Record<WatcherRole, DriftAllowance>>,
+  warn: (line: string) => void = line => {
+    console.warn(line)
+  }
+): TargetedScenario {
+  return {
+    setup: { synthetic: THREE, watchers: [...WATCHERS] },
+    run: async session => {
       for (const watcher of session.watchers) {
-        const look = await session.look(watcher)
-        const spread = spreadMs(moments(look.tiles ?? []))
-        spreads.set(watcher, [...(spreads.get(watcher) ?? []), spread])
+        const allowance = allowances[watcher.role]
+        if (allowance != null)
+          warn(driftAllowanceWarning(watcher.role, allowance))
       }
-      if (minute < 30) await session.sleep(MIN)
+      await driftRun(session, allowances)
     }
+  }
+}
+
+export const drift = driftScenario({ ipad: IPAD_TILE_DRIFT })
+
+async function driftRun(
+  session: TargetedSession,
+  allowances: Partial<Record<WatcherRole, DriftAllowance>>
+): Promise<void> {
+  await session.sleep(2 * MIN)
+  const spreads = new Map<Watcher, Array<number | null>>()
+  for (let minute = 0; minute <= 30; minute++) {
     for (const watcher of session.watchers) {
-      const all = spreads.get(watcher)!
-      const read = all.filter((s): s is number => s != null)
-      if (read.length < all.length / 2) {
-        await session.record.step(
-          watcher,
-          'drift',
-          'tile clocks read at least half the minutes',
-          `read ${read.length} of ${all.length}`,
-          'blocked'
-        )
-        continue
-      }
-      const worst = Math.max(...read)
-      const growth = read[read.length - 1] - read[0]
-      await session.record.check(
+      const look = await session.look(watcher)
+      const spread = spreadMs(moments(look.tiles ?? []))
+      spreads.set(watcher, [...(spreads.get(watcher) ?? []), spread])
+    }
+    if (minute < 30) await session.sleep(MIN)
+  }
+  for (const watcher of session.watchers) {
+    const all = spreads.get(watcher)!
+    const read = all.filter((s): s is number => s != null)
+    if (read.length < all.length / 2) {
+      await session.record.step(
         watcher,
         'drift',
-        'every minute the tiles are within 500 ms of each other, and the spread grows no more than 500 ms',
-        `spreads ms: ${all.map(s => (s == null ? '-' : String(s))).join(',')}; worst ${worst}, growth ${growth}`,
-        worst <= 500 && growth <= 500
+        'tile clocks read at least half the minutes',
+        `read ${read.length} of ${all.length}`,
+        'blocked'
       )
+      continue
     }
+    const worst = Math.max(...read)
+    const growth = read[read.length - 1] - read[0]
+    const allowance = allowances[watcher.role]
+    const limit = allowance?.allowedMs ?? DRIFT_MS
+    const why =
+      allowance == null
+        ? ''
+        : ` (an allowance for app bug ${issueLabel(allowance.bug.issue)} until it is fixed; the spec's limit is ${DRIFT_MS} ms)`
+    await session.record.check(
+      watcher,
+      'drift',
+      `every minute the tiles are within ${limit} ms of each other, and the spread grows no more than ${limit} ms${why}`,
+      `spreads ms: ${all.map(s => (s == null ? '-' : String(s))).join(',')}; worst ${worst}, growth ${growth}`,
+      worst <= limit && growth <= limit
+    )
   }
 }
 

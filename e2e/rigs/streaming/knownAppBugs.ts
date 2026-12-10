@@ -1,8 +1,10 @@
 import { appBug } from '../../core/spec'
+import type { DriftAllowance } from './targetedScenarios'
 
 // App bugs that switch streaming scenarios off (`disabled` on a targeted
-// spec). Re-enabling a scenario is deleting its `disabled` once the issue is
-// fixed.
+// spec), or loosen one watcher's limit for a while. Re-enabling a scenario
+// is deleting its `disabled` once the issue is fixed, and ending an
+// allowance is deleting it.
 
 /** A paused seek into a camera's missing footage shows a white tile, not the notice. */
 export const GAP_SEEK_WHITE_TILE = appBug(
@@ -11,14 +13,17 @@ export const GAP_SEEK_WHITE_TILE = appBug(
 )
 
 /**
- * On iPad the camera tiles drift more than 500 ms apart. The disabled map
- * is per scenario, so this switches off drift#30min on every surface, not
- * only the iPad's.
+ * On iPad the camera tiles drift more than 500 ms apart (#635). Until it is
+ * fixed the drift scenario allows the iPad 750 ms, and warns on every iPad
+ * run; every other watcher keeps the spec's 500 ms.
  */
-export const IPAD_TILE_DRIFT = appBug(
-  635,
-  'on iPad the camera tiles stay more than 500 ms apart; the scenario is switched off on every surface, as the disabled map cannot single out one'
-)
+export const IPAD_TILE_DRIFT: DriftAllowance = {
+  bug: appBug(
+    635,
+    'on iPad the camera tiles stay 518–652 ms apart, over the 500 ms limit'
+  ),
+  allowedMs: 750
+}
 
 /**
  * A camera that is out freezes with no notice on Android and Chrome (#631,

@@ -118,7 +118,7 @@ export function appBug(number: number, reason: string): Disabled {
 }
 
 /** `#626` from an issue URL, else the URL itself. */
-function issueLabel(issue: string): string {
+export function issueLabel(issue: string): string {
   const number = /\/issues\/(\d+)\/?$/.exec(issue)?.[1]
   return number == null ? issue : '#' + number
 }

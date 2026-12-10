@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 
-import { IPAD_TILE_DRIFT } from '../../../rigs/streaming/knownAppBugs'
 import { drift } from '../../../rigs/streaming/targetedScenarios'
 import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * Tests the streaming fixes' claims IPADSYNC08 (sub-second drift) and S10 (30-minute alignment), on simulated video only.
+ * The iPad is allowed 750 ms while app bug #635 is open (`IPAD_TILE_DRIFT`).
  * See e2e/tests/streaming/README.md.
  */
 export default defineTargeted({
@@ -16,8 +16,6 @@ export default defineTargeted({
   minutes: 36,
   covers: ['e2e/rigs/streaming/**', 'src/app/player/**'],
   steps: drift,
-  // Switched off for app bug #635 (iPad); delete the entry to run it again.
-  disabled: IPAD_TILE_DRIFT,
   judge: ({ failed, steps }) => {
     expect(failed, `watchers that failed a step: see ${steps}`).deep.equals([])
   }
