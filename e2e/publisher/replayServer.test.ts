@@ -4,12 +4,20 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  decodeWallClockSei,
+  encodeWallClockSei
+} from '../../src/common/wallClockSei'
+import {
   AngleReplay,
   isKeyframe,
+  nalStart,
   parseReplayArgs,
+  pictureLayout,
   readFixture,
   type ReplayDeps,
-  replayHandler
+  replayHandler,
+  stampPicture,
+  wallClockNal
 } from './replayServer'
 import { FakeRtmpServer } from './rtmpFake.test'
 import { type FlvTag, MSG } from './rtmpPublish'
@@ -69,7 +77,7 @@ type ServerOptions = ConstructorParameters<typeof FakeRtmpServer>[0]
 
 /** An angle on a fake clock, its connections to fake ingests, and readers of what each got. */
 // eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- the rig's shape is what it returns
-function rig(serverOptions: ServerOptions[] = []) {
+function rig(serverOptions: ServerOptions[] = [], flv: Buffer = fixture()) {
   const clock = { t: 1_000_000 }
   const servers: FakeRtmpServer[] = []
   const log: string[] = []
@@ -100,7 +108,7 @@ function rig(serverOptions: ServerOptions[] = []) {
     tick?.()
   }
   let start = 0
-  const angle = new AngleReplay(readFixture('SynthA', fixture()), deps)
+  const angle = new AngleReplay(readFixture('SynthA', flv), deps)
   const begin = async (): Promise<void> => {
     await angle.start(URL)
     start = angle.startedAtMs
@@ -435,6 +443,311 @@ async function call(
   await handler(req, res)
   return answer
 }
+
+const HVC1 = Buffer.from('hvc1', 'latin1')
+
+/** An enhanced HEVC sequence header whose hvcC says `lengthSize`-byte NAL lengths. */
+function hevcHeader(lengthSize = 4): FlvTag {
+  const hvcC = Buffer.alloc(23)
+  hvcC[0] = 1
+  hvcC[21] = 0xfc | (lengthSize - 1)
+  return {
+    type: MSG.video,
+    timestamp: 0,
+    data: Buffer.concat([Buffer.from([0x90]), HVC1, hvcC])
+  }
+}
+
+/** NAL units behind their 4-byte lengths. */
+function nals(...units: number[][]): Buffer {
+  return Buffer.concat(
+    units.map(unit => {
+      const length = Buffer.alloc(4)
+      length.writeUInt32BE(unit.length)
+      return Buffer.concat([length, Buffer.from(unit)])
+    })
+  )
+}
+
+/** x265's own user data SEI (prefix SEI, type 39), which ours goes after. */
+const X265_SEI = [39 << 1, 1, 5, 2, 0xaa, 0xbb, 0x80]
+/** An IDR slice (type 19) and a trailing one (type 1), marked by their last byte. */
+const idr = (mark: number): number[] => [19 << 1, 1, 0xaf, mark]
+const trail = (mark: number): number[] => [1 << 1, 1, 0xd0, mark]
+
+/** An enhanced HEVC picture, packet type 3 (no composition time). */
+function hevcPicture(
+  timestamp: number,
+  keyframe: boolean,
+  ...units: number[][]
+): FlvTag {
+  return {
+    type: MSG.video,
+    timestamp,
+    data: Buffer.concat([
+      Buffer.from([keyframe ? 0x93 : 0xa3]),
+      HVC1,
+      nals(...units)
+    ])
+  }
+}
+
+/** The NAL units of an enhanced packet-type-3 picture. */
+function unitsOf(data: Buffer): Buffer[] {
+  const units: Buffer[] = []
+  for (let at = 5; at < data.length;) {
+    const size = data.readUInt32BE(at)
+    units.push(data.subarray(at + 4, at + 4 + size))
+    at += 4 + size
+  }
+  return units
+}
+
+/** The wall clock our SEI in a picture says, or null with none. */
+function wallOf(data: Buffer): number | null {
+  for (const unit of unitsOf(data)) {
+    const stamp = decodeWallClockSei('hevc', unit)
+    if (stamp != null) return stamp.wallMs
+  }
+  return null
+}
+
+describe('every picture carries its wall clock', function () {
+  it('writes the SEI byte for byte as the app does, on the server clock', function () {
+    for (const wallMs of [
+      1_796_915_750_049, 946_684_800_000, 4_102_444_799_999, 0, 256, 0x30000
+    ]) {
+      for (const codec of ['hevc', 'h264'] as const) {
+        expect([...wallClockNal(codec, wallMs)]).deep.equals([
+          ...encodeWallClockSei(codec, { wallMs, corrected: true })
+        ])
+      }
+    }
+  })
+
+  it('reads the codec and NAL length size from the sequence header', function () {
+    expect(pictureLayout(hevcHeader())).deep.equals({
+      codec: 'hevc',
+      lengthSize: 4
+    })
+    expect(pictureLayout(hevcHeader(2))).deep.equals({
+      codec: 'hevc',
+      lengthSize: 2
+    })
+    const avcC = Buffer.from([1, 0x64, 0, 0x1f, 0xff])
+    expect(
+      pictureLayout({
+        type: MSG.video,
+        timestamp: 0,
+        data: Buffer.concat([Buffer.from([0x17, 0, 0, 0, 0]), avcC])
+      })
+    ).deep.equals({ codec: 'h264', lengthSize: 4 })
+    expect(
+      pictureLayout({
+        type: MSG.video,
+        timestamp: 0,
+        data: Buffer.concat([
+          Buffer.from([0x90]),
+          Buffer.from('avc1', 'latin1'),
+          avcC
+        ])
+      })
+    ).deep.equals({ codec: 'h264', lengthSize: 4 })
+    const legacyHevc = Buffer.concat([
+      Buffer.from([0x1c, 0, 0, 0, 0]),
+      hevcHeader(3).data.subarray(5)
+    ])
+    expect(
+      pictureLayout({ type: MSG.video, timestamp: 0, data: legacyHevc })
+    ).deep.equals({ codec: 'hevc', lengthSize: 3 })
+    // Another codec, a header too short for its record, or none.
+    expect(
+      pictureLayout({
+        type: MSG.video,
+        timestamp: 0,
+        data: Buffer.concat([
+          Buffer.from([0x90]),
+          Buffer.from('av01', 'latin1')
+        ])
+      })
+    ).equals(null)
+    expect(
+      pictureLayout({
+        type: MSG.video,
+        timestamp: 0,
+        data: Buffer.from([0x1c, 0, 0])
+      })
+    ).equals(null)
+    expect(pictureLayout(undefined)).equals(null)
+    // The test fixture's header holds no record: its pictures go unstamped.
+    expect(readFixture('SynthA', fixture()).pictures).equals(null)
+  })
+
+  it('finds the NAL units behind each header', function () {
+    expect(
+      nalStart({ type: MSG.video, timestamp: 0, data: Buffer.from([0x1c, 1]) })
+    ).equals(5)
+    expect(
+      nalStart({ type: MSG.video, timestamp: 0, data: Buffer.from([0x91]) })
+    ).equals(8)
+    expect(
+      nalStart({ type: MSG.video, timestamp: 0, data: Buffer.from([0x93]) })
+    ).equals(5)
+  })
+
+  it('puts the SEI ahead of the first slice, after any SEI already there', function () {
+    const layout = { codec: 'hevc', lengthSize: 4 } as const
+    const picture = hevcPicture(0, true, X265_SEI, idr(7))
+    const stamped = stampPicture(picture, layout, 1_796_915_750_049)
+    const units = unitsOf(stamped.data)
+    expect(units.map(unit => [...unit])).deep.equals([
+      X265_SEI,
+      [...wallClockNal('hevc', 1_796_915_750_049)],
+      idr(7)
+    ])
+    expect(wallOf(stamped.data)).equals(1_796_915_750_049)
+    expect(stamped.timestamp).equals(0)
+    // The tag it was given is left as it was.
+    expect(unitsOf(picture.data)).length(2)
+    // A packet-type-1 picture keeps its composition time ahead of the units.
+    const timed: FlvTag = {
+      type: MSG.video,
+      timestamp: 40,
+      data: Buffer.concat([
+        Buffer.from([0xa1]),
+        HVC1,
+        Buffer.from([0, 0, 0]),
+        nals(trail(9))
+      ])
+    }
+    const out = stampPicture(timed, layout, 1_796_915_750_089)
+    expect([...out.data.subarray(0, 8)]).deep.equals([
+      ...timed.data.subarray(0, 8)
+    ])
+    expect(
+      decodeWallClockSei(
+        'hevc',
+        out.data.subarray(12, 12 + out.data.readUInt32BE(8))
+      )
+    ).deep.equals({ wallMs: 1_796_915_750_089, corrected: true })
+    // A 2-byte length size, as the header says.
+    const short: FlvTag = {
+      type: MSG.video,
+      timestamp: 0,
+      data: Buffer.concat([
+        Buffer.from([0x93]),
+        HVC1,
+        Buffer.from([0, 4]),
+        Buffer.from(idr(1))
+      ])
+    }
+    const twoBytes = stampPicture(
+      short,
+      { codec: 'hevc', lengthSize: 2 },
+      1_796_915_750_000
+    )
+    const seiLength = twoBytes.data.readUInt16BE(5)
+    expect(
+      decodeWallClockSei('hevc', twoBytes.data.subarray(7, 7 + seiLength))
+    ).deep.equals({ wallMs: 1_796_915_750_000, corrected: true })
+    expect([...twoBytes.data.subarray(7 + seiLength)]).deep.equals([
+      0,
+      4,
+      ...idr(1)
+    ])
+    // H.264: SEI type 6, ahead of an IDR slice (type 5).
+    const avc: FlvTag = {
+      type: MSG.video,
+      timestamp: 0,
+      data: Buffer.concat([Buffer.from([0x17, 1, 0, 0, 0]), nals([0x65, 0x88])])
+    }
+    const avcOut = stampPicture(
+      avc,
+      { codec: 'h264', lengthSize: 4 },
+      1_796_915_750_000
+    )
+    const avcSei = avcOut.data.subarray(9, 9 + avcOut.data.readUInt32BE(5))
+    expect(decodeWallClockSei('h264', avcSei)).deep.equals({
+      wallMs: 1_796_915_750_000,
+      corrected: true
+    })
+  })
+
+  it('leaves what is no picture, or does not add up, as it was', function () {
+    const layout = { codec: 'hevc', lengthSize: 4 } as const
+    const same = (tag: FlvTag): void => {
+      expect(stampPicture(tag, layout, 1_796_915_750_000)).equals(tag)
+    }
+    same(sound(10))
+    same(hevcHeader())
+    // The colour metadata ffmpeg sends as a video tag (packet type 4).
+    same({
+      type: MSG.video,
+      timestamp: 0,
+      data: Buffer.from([0xd4, ...HVC1, 2, 0])
+    })
+    // No slice: only an SEI.
+    same(hevcPicture(0, true, X265_SEI))
+    // A length past the end, or of nothing.
+    same({
+      type: MSG.video,
+      timestamp: 0,
+      data: Buffer.concat([
+        Buffer.from([0x93]),
+        HVC1,
+        Buffer.from([0, 0, 0, 9, 0x26, 1])
+      ])
+    })
+    same({
+      type: MSG.video,
+      timestamp: 0,
+      data: Buffer.concat([
+        Buffer.from([0x93]),
+        HVC1,
+        Buffer.from([0, 0, 0, 0, 0x26, 1])
+      ])
+    })
+  })
+
+  it('stamps each picture with when it was due, across the loop and after a cut', async function () {
+    // A 200 ms HEVC fixture: a keyframe every 100 ms, a frame every 33.
+    const flv = flvOf([
+      { type: MSG.data, timestamp: 0, data: Buffer.from([2, 0, 1, 0x41]) },
+      hevcHeader(),
+      { type: MSG.audio, timestamp: 0, data: Buffer.from([0xaf, 0, 0]) },
+      hevcPicture(0, true, X265_SEI, idr(0)),
+      sound(10),
+      hevcPicture(33, false, trail(33)),
+      hevcPicture(66, false, trail(66)),
+      hevcPicture(100, true, idr(100)),
+      hevcPicture(133, false, trail(133)),
+      hevcPicture(166, false, trail(166))
+    ])
+    const r = rig([], flv)
+    // A time in this century, which the app's reader requires.
+    r.clock.t = 1_796_915_750_000
+    await r.begin()
+    const pictures = (server: FakeRtmpServer): Array<[number, number | null]> =>
+      server.received
+        .filter(m => m.type === MSG.video && (m.payload[0] & 0x0f) === 3)
+        .map(m => [m.timestamp, wallOf(m.payload)])
+    // Past the loop's end (199): the wall clock carries on as the timestamps do.
+    r.at(199 + 40)
+    const start = r.angle.startedAtMs
+    expect(pictures(r.servers[0])).deep.equals(
+      [0, 33, 66, 100, 133, 166, 199, 232].map(at => [at, start + at])
+    )
+    // A cut with a discontinuity: the timestamps start again from zero, the
+    // wall clock stays where the stream would have been.
+    r.clock.t = start + 240
+    await r.angle.cut(0.05, true)
+    r.at(300 + 40)
+    expect(pictures(r.servers[1])).deep.equals([
+      [0, start + 299],
+      [33, start + 332]
+    ])
+  })
+})
 
 describe('the replay routes', function () {
   it('answer health without the token, and nothing else without it', async function () {
