@@ -83,6 +83,29 @@ describe('keyboardShowing', function () {
     ).equals(false)
   })
 
+  it("reads visible from Mason 2.1.0's Android answer, with its state, frame and bottomInset", async function () {
+    const frame = { x: 0, y: 1496, width: 1080, height: 904 }
+    const answers = [
+      [{ visible: true, state: 'shown', frame, bottomInset: 904 }, true],
+      [{ visible: false, state: 'hidden', bottomInset: 0 }, false],
+      [{ visible: true, state: 'animating', frame, bottomInset: 904 }, true],
+      [{ visible: false, state: 'shown', bottomInset: 0 }, false]
+    ] as const
+    for (const [answer, visible] of answers) {
+      for (const keyboardVisible of [
+        async () => ({ data: answer }),
+        async () => answer
+      ]) {
+        expect(
+          await keyboardShowing({
+            hierarchy: async () => android,
+            keyboardVisible
+          })
+        ).equals(visible)
+      }
+    }
+  })
+
   it("overrules the device's yes for iOS 27's keyboard parked below the window", async function () {
     expect(
       await keyboardShowing({

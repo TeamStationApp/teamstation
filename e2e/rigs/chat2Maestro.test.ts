@@ -2,11 +2,15 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  androidClosedCaptureGeometry,
+  androidDismissReference,
   appBack,
   type Args,
   type Chat2Device,
   flattenPublicHierarchy,
+  namesTab,
   type PublicNode,
+  readAndroidComposerKeyboard,
   tapImportedPhoto,
   tapSectionChip,
   tapSelectAll
@@ -397,5 +401,118 @@ describe('picking the imported photo on Android', function () {
       failure = error
     }
     expect(String(failure)).to.include('picker')
+  })
+})
+
+describe("the Android navigation's tabs", function () {
+  const viewport = { width: 1080, height: 2400 }
+  const box = (x: number, y: number, width: number, height: number): Args => ({
+    x,
+    y,
+    width,
+    height
+  })
+  /** A closed, empty chat whose Chat tab reads `chat`. */
+  const screen = (chat: string): Args => ({
+    type: 'ScrollView',
+    id: 'chat-message-history',
+    bounds: box(0, 0, 1080, 2400),
+    children: [
+      {
+        type: 'ViewGroup',
+        id: 'chat-composer-band',
+        bounds: box(0, 2000, 1080, 150),
+        children: [
+          {
+            type: 'EditText',
+            id: 'chat-composer',
+            text: 'Message',
+            bounds: box(150, 2020, 780, 110)
+          },
+          { type: 'Button', text: 'Attach', bounds: box(20, 2020, 110, 110) }
+        ]
+      },
+      {
+        type: 'ViewGroup',
+        bounds: box(0, 2200, 1080, 200),
+        children: ['Home', 'Videos', 'Schedule', 'Search', chat].map(
+          (text, index) => ({
+            type: 'View',
+            text,
+            selected: index === 4,
+            bounds: box(index * 216, 2200, 216, 200)
+          })
+        )
+      }
+    ]
+  })
+  const closed = (chat: string): Args =>
+    androidClosedCaptureGeometry(
+      screen(chat),
+      androidDismissReference(
+        screen(chat),
+        { state: 'already-closed', flags: {} },
+        viewport,
+        ''
+      )
+    )
+
+  it('reads a tab by its name, or its name and what it says after it', function () {
+    expect(namesTab('Chat', 'Chat')).to.equal(true)
+    expect(namesTab('Chat, Unread', 'Chat')).to.equal(true)
+    expect(namesTab('Chats', 'Chat')).to.equal(false)
+    expect(namesTab('Chat,Unread', 'Chat')).to.equal(false)
+    expect(namesTab('Unread, Chat', 'Chat')).to.equal(false)
+    expect(namesTab(undefined, 'Chat')).to.equal(false)
+  })
+
+  it('finds the Chat tab while its unread dot shows', function () {
+    for (const chat of ['Chat', 'Chat, Unread'])
+      expect((closed(chat).navigation as Args[]).at(-1)).to.deep.equal({
+        text: chat,
+        bounds: box(864, 2200, 216, 200),
+        selected: true
+      })
+  })
+
+  it('does not take another word for the Chat tab', function () {
+    expect(() => closed('Chats')).to.throw(
+      'Unique actually visible navigation target required: Chat'
+    )
+  })
+})
+
+describe('reading the focused Android composer and its keyboard', function () {
+  it("gives its geometry and the IME read's viewport", async function () {
+    const viewport = { width: 1080, height: 2424 }
+    const keyboard = { x: 0, y: 1466, width: 1080, height: 958 }
+    const composer = { x: 170, y: 1321, width: 866, height: 111 }
+    const band = { x: 42, y: 1165, width: 996, height: 280 }
+    const tree = {
+      type: 'ViewGroup',
+      id: 'chat-composer-band',
+      bounds: band,
+      children: [
+        {
+          type: 'EditText',
+          id: 'chat-composer',
+          focused: true,
+          bounds: composer
+        }
+      ]
+    }
+    const ui = {
+      device: {
+        assertVisible: async () => ({}),
+        hierarchy: async () => tree
+      },
+      readAndroidIme: async () => ({ bounds: keyboard, viewport })
+    } as unknown as Parameters<typeof readAndroidComposerKeyboard>[0]
+    const read = await readAndroidComposerKeyboard(
+      ui,
+      AbortSignal.timeout(5000)
+    )
+    expect(read.geometry).deep.equals({ composer, band, keyboard })
+    expect(read.viewport).deep.equals(viewport)
   })
 })

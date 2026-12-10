@@ -44,6 +44,7 @@ import {
   type ViewNode,
   within
 } from './longListsLogic'
+import { drag } from './longListsPhone'
 
 const PREFIX = 'gam_long_ab12cd34_'
 const box = (
@@ -117,17 +118,35 @@ describe('longListsLogic', function () {
     expect(centre(box(10, 20, 30, 40)!)).equals('25,40')
   })
 
-  it('drags an iOS page along a path at its pace, an Android one by a swipe', function () {
-    // WebDriverAgent's swipe holds its duration before it moves, then moves
-    // at XCUITest's pace and lets go moving: a fling, not a drag.
-    expect(dragStep(false, '50%, 75%', '50%, 40%', 1600)).deep.equals({
-      command: 'dragPath',
-      options: { points: ['50%, 75%', '50%, 40%'], duration: 1600 }
-    })
-    expect(dragStep(true, '50%, 75%', '50%, 40%', 1600)).deep.equals({
+  it('drags a page by a swipe over its duration on iOS and Android', function () {
+    // Since Mason 2.1.0 an iOS swipe moves over its duration and stops with
+    // the finger, as an Android one does: one step serves both platforms.
+    expect(dragStep('50%, 75%', '50%, 40%', 1600)).deep.equals({
       command: 'swipe',
       options: { start: '50%, 75%', end: '50%, 40%', duration: 1600 }
     })
+  })
+
+  it('drags the phone by that swipe on iOS and Android', async function () {
+    for (const android of [false, true]) {
+      const sent: unknown[] = []
+      const m = {
+        hierarchy: async () => SCREEN,
+        swipe: async (options: unknown) => {
+          sent.push(['swipe', options])
+        },
+        dragPath: async (options: unknown) => {
+          sent.push(['dragPath', options])
+        }
+      }
+      await drag({ m, android }, -100, 1600)
+      expect(sent).deep.equals([
+        [
+          'swipe',
+          { start: '49.8%, 80.1%', end: '49.8%, 68.6%', duration: 1600 }
+        ]
+      ])
+    }
   })
 
   it('finds nodes by id, the highest by text, and ids by prefix', function () {

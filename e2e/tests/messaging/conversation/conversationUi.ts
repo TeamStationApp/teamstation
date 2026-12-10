@@ -5,15 +5,14 @@
  * actions (`src/test/chat2Ui.ts`), with the steps that reached past
  * maestro-d done through it instead: links open through the develop
  * build's scheme, paste is maestro-d `pasteText`, and a transition is
- * recorded with maestro-d and read in the video layer.
+ * recorded with maestro-d and read in the video layer, and the Android
+ * keyboard window is Mason's own `keyboardVisible` (`androidIme.ts`).
  */
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 import { Chat2UI } from '../../../../src/test/chat2Ui'
-import { masonGap } from '../../../core/masonGap'
-import { BlockedError } from '../../../core/result'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import {
   frames,
@@ -25,6 +24,7 @@ import type { Chat2Fixture, Chat2Surface } from '../../../fixtures/chat2Fixture'
 import { appLink } from '../../../rigs/app/pointAtStack'
 import { exactText, type PublicNode } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { type ImeDevice, type ImeMode, observeAndroidIme } from './androidIme'
 
 /** The sizes the chat2 web surfaces had: a desktop, a phone-width window, a touch phone, a 320 px phone. */
 export const WEB_SURFACES: Record<
@@ -36,13 +36,6 @@ export const WEB_SURFACES: Record<
   'web-touch': { width: 390, height: 844, coarse: true },
   'web-320': { width: 320, height: 700, coarse: true }
 }
-
-/** maestro-d keyboardVisible answers whether the keyboard is up, not where its window is. */
-export const NO_ANDROID_IME_FRAME = masonGap(
-  'android-ime-frame',
-  'needs the Android input method window’s frame and state, which maestro-d ' +
-    'keyboardVisible does not report (it answers only whether the keyboard is shown)'
-)
 
 /** How long a scenario may take, as the chat2 UI allowed each platform. */
 function deadline(surface: Chat2Surface): AbortSignal {
@@ -188,9 +181,17 @@ export async function conversationUi(
       assert.equal(code, 279, 'Only the paste key is sent')
       await device.pasteText()
     },
-    observeAndroidIme: async (): Promise<never> => {
-      throw new BlockedError(NO_ANDROID_IME_FRAME)
-    },
+    /** The chat2 UI's IME read, from Mason's own keyboardVisible. */
+    observeAndroidIme: async (
+      options: { signal?: AbortSignal; timeoutMs?: number },
+      mode: ImeMode
+    ) =>
+      await observeAndroidIme(device as unknown as ImeDevice, {
+        ...options,
+        mode,
+        runDir,
+        steps: ui.steps
+      }),
     /**
      * Records `work` with maestro-d and reads the movie in the video layer:
      * a picture of positive size, decoded frames and a positive length, as
