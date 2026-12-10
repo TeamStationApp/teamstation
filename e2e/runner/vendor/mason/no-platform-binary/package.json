@@ -1,0 +1,6 @@
+{
+  "name": "@edge.app/mason-cli-darwin-arm64",
+  "version": "2.3.0",
+  "description": "Stands in for the mason binary's platform package, which is not on npm: the runner fetches the pinned mason-cli release itself (src/e2e/mason.mjs masonCliBin) and sets MASON_CLI_BIN.",
+  "private": true
+}

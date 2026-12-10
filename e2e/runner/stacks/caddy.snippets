@@ -1,0 +1,149 @@
+# The four Caddy snippets a pool stack's Caddyfile is built from (stacks/pool.mjs
+# caddyfileOf): production's security headers, API routes and compression, static
+# site, and app-link paths. They are copied verbatim from production's Caddyfiles,
+# which stay the source of truth; a change there is copied here in the same change.
+# One substitution: in (teamstationApi), production's shared media root is the
+# stack's own ({args[1]}). A stack has no production media, and a server's file
+# layout is not published here.
+
+
+(securityHeaders) {
+	header {
+		defer
+		Strict-Transport-Security "{args[0]}"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Permissions-Policy "microphone=(self), geolocation=(self), camera=(), payment=()"
+		-Server
+	}
+	header ?Referrer-Policy strict-origin-when-cross-origin
+	header ?Content-Security-Policy "frame-ancestors 'self'"
+}
+
+(teamstationApi) {
+	@masonOAuth {
+		path /oauth/* /.well-known/openid-configuration
+		not path_regexp ^/oauth/approve/[A-Za-z0-9_-]+/?$
+	}
+	@masonAuthLog path /oauth/* /api/v1/oauth/*
+	header @masonAuthLog Referrer-Policy no-referrer
+	log_skip @masonAuthLog
+	# A video's HLS playlists from the API are text, reloaded every few seconds by
+	# every viewer, so they go out compressed. Nothing else is: media is already
+	# compressed, and the rest of the API is left as it was. Caddy's own list of
+	# types to compress leaves the playlist's out, so it is named here.
+	@hls path_regexp hls ^/api/v1/videos/[^/]+/hls/[^/]+\.m3u8$
+	encode @hls zstd gzip {
+		match header Content-Type application/vnd.apple.mpegurl*
+	}
+	handle @masonOAuth {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+
+	# `handle` blocks, not bare directives: Caddy runs `try_files` before
+	# `reverse_proxy`, so a bare layout rewrites /api/... to index.html before
+	# the proxy matcher ever sees it. Handle blocks are ordered and exclusive.
+
+	# Media: the API checks the token, then Caddy streams the bytes itself with
+	# Range support, so video never passes through Node.
+	@media path_regexp media ^/media/([0-9]+)/([A-Za-z0-9_-]+)/(.+)$
+	handle @media {
+		# `route`, because Caddy sorts directives by its own precedence and
+		# `rewrite` outranks `forward_auth`: without it the token is stripped
+		# from the URI before the auth check sees it.
+		route {
+			forward_auth 127.0.0.1:{args[0]} {
+				uri /internal/media-auth
+			}
+			rewrite * /{re.media.3}
+			# `/*.m3u8` matches one path segment only, so it would never match a
+			# playlist nested under a video's directory.
+			@playlist path *.m3u8
+			header @playlist Content-Type application/vnd.apple.mpegurl
+			# A live playlist is rewritten every few seconds for hours; a cached
+			# copy runs the player out of segments.
+			header @playlist Cache-Control "no-store"
+			# Fragment extensions are not in every host's MIME database. Declare
+			# the HLS media type explicitly so players need not guess the format.
+			@fragment path *.m4s
+			header @fragment Content-Type video/iso.segment
+			# Segments never change once written, and they are the big files.
+			@segment not path *.m3u8
+			header @segment Cache-Control "private, max-age=3600"
+			# hls.js reads segments cross-origin when a page is served under
+			# another name. The bytes are behind the signed token forward_auth
+			# checked above, so this grants nothing the URL did not carry.
+			header Access-Control-Allow-Origin "*"
+			# A file the server wrote itself (a seat's live stream, its own
+			# uploads) is in its own media root; anything else is production's,
+			# which every seat reads. Caddy groups the two `root`s and runs only
+			# the first that matches, so the server's own comes first.
+			@ownFile file {
+				root {args[1]}
+			}
+			root @ownFile {args[1]}
+			root * {args[1]}
+			file_server
+		}
+	}
+
+	handle /api/* {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+
+	# The game socket: WebSocket upgrades at /socket go to the same server as
+	# the API, and reverse_proxy passes the upgrade through as it is.
+	handle /socket {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+
+	# /internal/* is for Caddy's own forward_auth over the loopback.
+	handle /internal/* {
+		respond 404
+	}
+}
+
+(teamstationSite) {
+	handle {
+		root * {args[0]}
+		route {
+			# The bundle carries a content hash, so it can be kept for ever.
+			@hashed path /app-*.js /app-*.js.map
+			header @hashed Cache-Control "public, max-age=31536000, immutable"
+			# So do the text fonts the build names by their content hash
+			# (`Inter-Bold-<12 hex>.ttf`). The page waits for them, so a
+			# revalidation on every load would leave its text blank for a round
+			# trip; a font without a hash in its name is not kept.
+			@hashedFont path_regexp ^/fonts/[A-Za-z]+-[A-Za-z]+-[0-9a-f]{12}\.ttf$
+			header @hashedFont Cache-Control "public, max-age=31536000, immutable"
+			# Everything else is, or becomes, index.html, which names the
+			# current bundle and its fonts and must be revalidated every time.
+			@page {
+				not path /app-*.js /app-*.js.map
+				not path_regexp ^/fonts/[A-Za-z]+-[A-Za-z]+-[0-9a-f]{12}\.ttf$
+			}
+			header @page Cache-Control "no-cache"
+			try_files {path} /index.html
+			file_server
+		}
+	}
+}
+
+(siteAppLinkPaths) {
+	handle /.well-known/apple-app-site-association {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+	handle /.well-known/assetlinks.json {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+	handle /tv-login {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+	@issuedSignIn {
+		path /signin/*
+		query server=*
+	}
+	handle @issuedSignIn {
+		reverse_proxy 127.0.0.1:{args[0]}
+	}
+}

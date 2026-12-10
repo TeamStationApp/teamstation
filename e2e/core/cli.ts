@@ -1,5 +1,13 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  closeSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  rmSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -27,13 +35,6 @@ import { buildScorecard } from './scorecard'
 import { selectScenarios } from './select'
 import { validate } from './validate'
 
-/** A golden-store or judge-corpus command: blocked, naming the devops runner's. */
-function devopsGoldens(command: string, devops: string): never {
-  throw new BlockedError(
-    `${command}: the golden store is gone; run through teamstation-devops: npm run e2e -- ${devops}`
-  )
-}
-
 /**
  * `needs <test file | spec id>`: the spec's needs as the devops runner
  * reads them, through `normalizedNeeds`, every field.
@@ -46,7 +47,11 @@ export function needsOf(target: string, root = ROOT): unknown {
   return { file, ...normalizedNeeds(loadSpec(file, root)) }
 }
 
-/** This command line's commands: authoring ones. No command here runs a spec. */
+/**
+ * The authoring commands this command line answers itself. Every other command
+ * (`run`, `sweep`, `stack`, `doctor`, `secrets`, `devices`, `exec`, `goldens`,
+ * `judge-eval`, `judge-corpus` …) is the runner's, e2e/runner/cli.mjs.
+ */
 export const COMMANDS = [
   'manifest',
   'list',
@@ -54,22 +59,197 @@ export const COMMANDS = [
   'dump',
   'validate',
   'select',
-  'scorecard',
-  'judge-eval',
-  'judge-corpus'
+  'scorecard'
 ] as const
 
+/** Where the runner and its install lock and stamp are, under `root`. */
+export function runnerPaths(root: string): {
+  cli: string
+  modules: string
+  lock: string
+  lockfile: string
+  stamp: string
+} {
+  const runner = join(root, 'e2e', 'runner')
+  return {
+    cli: join(runner, 'cli.mjs'),
+    modules: join(runner, 'node_modules'),
+    lock: join(runner, '.install.lock'),
+    lockfile: join(runner, 'package-lock.json'),
+    stamp: join(runner, 'node_modules', '.installed-lock')
+  }
+}
+
+/** The process a forward installs its signal handlers on. */
+export interface ForwardProcess {
+  on: (signal: NodeJS.Signals, handler: () => void) => unknown
+  off: (signal: NodeJS.Signals, handler: () => void) => unknown
+}
+
+/** A spawned child, as far as forwarding uses one. */
+export interface ForwardChild {
+  kill: (signal: NodeJS.Signals) => unknown
+  once: (
+    event: 'exit',
+    listener: (code: number | null, signal: NodeJS.Signals | null) => void
+  ) => unknown
+}
+
+/** What a forward does to the world: injectable, so the unit tests use fakes. */
+export interface ForwardDeps {
+  root: string
+  /** Starts the runner with this process's stdin, stdout and stderr. */
+  spawnRunner: (cli: string, args: string[], cwd: string) => ForwardChild
+  /** Runs `npm run e2e.install` quietly, answering its exit code and output. */
+  install: (root: string) => Promise<{ code: number; output: string }>
+  exists: (path: string) => boolean
+  readFile: (path: string) => string
+  /** Creates `path` only when it does not exist (open with `wx`): whether this caller made it. */
+  createExclusive: (path: string) => boolean
+  remove: (path: string) => void
+  sleep: (ms: number) => Promise<void>
+  now: () => number
+  say: (line: string) => void
+  process: ForwardProcess
+}
+
+/** How long a caller waits for another's install before giving up. */
+export const INSTALL_WAIT_MS = 10 * 60 * 1000
+
+const SIGNALS: NodeJS.Signals[] = ['SIGINT', 'SIGTERM', 'SIGHUP']
+const SIGNAL_NUMBERS: Partial<Record<NodeJS.Signals, number>> = {
+  SIGHUP: 1,
+  SIGINT: 2,
+  SIGKILL: 9,
+  SIGTERM: 15
+}
+
+const sha256 = (text: string): string =>
+  createHash('sha256').update(text).digest('hex')
+
 /**
- * What any other command prints: TeamStation runs no spec, and the devops
- * runner's command that does. With no command, it lists the commands kept
- * here first.
+ * Makes sure the runner's packages are installed before forwarding to it.
+ * When `e2e/runner/node_modules` is missing, it installs them under an
+ * exclusive lock (a second caller waits for the lock, then checks again).
+ * When they are there but the install stamp is missing or names another
+ * lockfile, it does not reinstall, since a run going from this checkout may be
+ * using them: it blocks.
  */
-export function unknownCommand(command: string | undefined): string {
-  const devops =
-    'TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
-  return command == null
-    ? `usage: npm run -s e2e -- ${COMMANDS.join(' | ')} (e2e/README.md). ${devops}`
-    : `Unknown command "${command}": ${devops}`
+export async function ensureRunnerInstalled(deps: ForwardDeps): Promise<void> {
+  const paths = runnerPaths(deps.root)
+  const deadline = deps.now() + INSTALL_WAIT_MS
+  while (!deps.exists(paths.modules)) {
+    if (deps.createExclusive(paths.lock)) {
+      try {
+        if (deps.exists(paths.modules)) break
+        const { code, output } = await deps.install(deps.root)
+        if (code !== 0) {
+          throw new BlockedError(
+            `installing the runner's packages failed (npm run e2e.install exited ${code}):\n${output.trim()}`
+          )
+        }
+        deps.say("installed the runner's packages (npm run e2e.install)")
+      } finally {
+        deps.remove(paths.lock)
+      }
+      break
+    }
+    if (deps.now() >= deadline) {
+      throw new BlockedError(
+        `another npm run e2e.install has held ${relative(deps.root, paths.lock)} for ${INSTALL_WAIT_MS / 60000} minutes`
+      )
+    }
+    await deps.sleep(1000)
+  }
+  const stamp = deps.exists(paths.stamp)
+    ? deps.readFile(paths.stamp).trim()
+    : undefined
+  if (stamp !== sha256(deps.readFile(paths.lockfile))) {
+    throw new BlockedError(
+      "the runner's packages are out of date: run npm run e2e.install when no run is going"
+    )
+  }
+}
+
+/**
+ * Hands the command to the runner with the same arguments, stdin, stdout,
+ * stderr and exit code. While the runner runs, this process is never the one
+ * that dies first: SIGINT, SIGTERM and SIGHUP are relayed to the runner (whose
+ * own stop is once-only, so a terminal's Ctrl-C reaching both is one stop),
+ * and this process exits with the runner's code, or 128+n when a signal n
+ * killed it.
+ */
+export async function forwardToRunner(
+  argv: string[],
+  deps: ForwardDeps
+): Promise<number> {
+  await ensureRunnerInstalled(deps)
+  const child = deps.spawnRunner(runnerPaths(deps.root).cli, argv, deps.root)
+  const relays = SIGNALS.map(signal => {
+    const relay = (): void => {
+      child.kill(signal)
+    }
+    deps.process.on(signal, relay)
+    return [signal, relay] as const
+  })
+  try {
+    return await new Promise<number>(resolve => {
+      child.once('exit', (code, signal) => {
+        resolve(
+          code ?? (signal == null ? 1 : 128 + (SIGNAL_NUMBERS[signal] ?? 0))
+        )
+      })
+    })
+  } finally {
+    for (const [signal, relay] of relays) deps.process.off(signal, relay)
+  }
+}
+
+/** The forward's real world: node's processes, files and clock. `start` is node's spawn. */
+export function defaultForwardDeps(
+  root: string = ROOT,
+  start: typeof spawn = spawn
+): ForwardDeps {
+  return {
+    root,
+    spawnRunner: (cli, args, cwd) =>
+      start(process.execPath, [cli, ...args], { cwd, stdio: 'inherit' }),
+    install: async installRoot =>
+      await new Promise(resolve => {
+        const child = start('npm', ['run', '-s', 'e2e.install'], {
+          cwd: installRoot,
+          stdio: ['ignore', 'pipe', 'pipe']
+        })
+        let output = ''
+        child.stdout.on('data', chunk => (output += String(chunk)))
+        child.stderr.on('data', chunk => (output += String(chunk)))
+        child.once('close', code => {
+          resolve({ code: code ?? 1, output })
+        })
+      }),
+    exists: existsSync,
+    readFile: path => readFileSync(path, 'utf8'),
+    createExclusive: path => {
+      try {
+        closeSync(openSync(path, 'wx'))
+        return true
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+        throw error
+      }
+    },
+    remove: path => {
+      rmSync(path, { force: true })
+    },
+    sleep: async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    },
+    now: Date.now,
+    say: line => {
+      console.error(line)
+    },
+    process
+  }
 }
 
 const OPTIONS = {
@@ -90,6 +270,8 @@ export async function main(
     remoteFor?: (machine: string) => MachineRemote
     /** The dump's maker: `dumps.ts` makeDump. */
     makeDump?: typeof makeDump
+    /** The runner forward's world, for any command but the authoring ones. */
+    forward?: ForwardDeps
   } = {}
 ): Promise<number> {
   // Any other command is refused before its options are read: a removed
@@ -101,7 +283,7 @@ export async function main(
     strict: false
   }).positionals
   if (!(COMMANDS as readonly string[]).includes(command ?? '')) {
-    throw new Error(unknownCommand(command))
+    return await forwardToRunner(argv, deps.forward ?? defaultForwardDeps())
   }
   const { values, positionals } = parseArgs({
     args: argv,
@@ -213,12 +395,8 @@ export async function main(
       return 0
     }
 
-    case 'judge-eval':
-      return devopsGoldens('judge-eval', 'judge-eval')
-
     default:
-      // judge-corpus, the one command left.
-      return devopsGoldens('judge-corpus', 'goldens …')
+      throw new Error(`Unknown command "${command}"`)
   }
 }
 

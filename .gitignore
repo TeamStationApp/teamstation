@@ -11,6 +11,8 @@ dist/
 
 # Package managers:
 node_modules/
+# The e2e runner's install lock (e2e/core/cli.ts), held while npm run e2e.install runs.
+e2e/runner/.install.lock
 npm-debug.log
 stats.json
 

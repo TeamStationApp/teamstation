@@ -1,0 +1,842 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import {
+  BUILD_SEAT,
+  BUILD_WORKFLOW,
+  buildBranchOf,
+  buildSlot,
+  buildsOf,
+  endReason,
+  obtainBuild,
+  obtainOnce,
+  RELEASE_BRANCH,
+  TRIGGER_GAP,
+  TV_WORKFLOW,
+  workflowFor
+} from './buildRuns.mjs'
+import { fakeMason } from './test/fakes.mjs'
+
+const AT = 'beef000123456789beef000123456789beef0001'
+const OTHER = 'c0ffee0123456789c0ffee0123456789c0ffee01'
+const BUILD = {
+  id: 41,
+  app: 'app.x',
+  branch: 'paul/x',
+  platform: 'ios',
+  version: '1.2',
+  buildNumber: '7',
+  commit: AT,
+  download: '/api/v2/builds/41/download'
+}
+const PUBLISHED = [{ ...BUILD, id: 50, download: undefined, commit: undefined }]
+
+/** A lookup of app.x for ios at AT on paul/x, on `mason`, saying into `said`. */
+const lookupOf = (mason, said = [], extra = {}) => ({
+  origin: 'https://m/',
+  key: 'build-key',
+  appId: 'app.x',
+  platform: 'ios',
+  refs: ['paul/x'],
+  commit: AT,
+  fetchFn: mason.fetchFn,
+  say: line => said.push(line),
+  sleep: async () => {},
+  ...extra
+})
+const follow = { branch: 'paul/x', keySource: 'MASON_BUILD_API_KEY', pollMs: 0 }
+const posts = mason => mason.calls.filter(call => call.method === 'POST')
+
+describe('obtainBuild', () => {
+  it('downloads a build that exists, requesting none', async () => {
+    const mason = fakeMason([BUILD], { runs: {} })
+    const build = await obtainBuild(lookupOf(mason), follow)
+    assert.equal(build.url, 'https://m/api/v2/builds/41/download')
+    assert.deepEqual(posts(mason), [])
+  })
+
+  it('requests a missing build with the seat as a string, follows the run, and hands back its build at the commit', async () => {
+    const mason = fakeMason([], { runs: { publishes: PUBLISHED } })
+    const said = []
+    const build = await obtainBuild(lookupOf(mason, said), follow)
+    assert.equal(build.url, 'https://m/api/v2/builds/50/download')
+    assert.deepEqual(posts(mason)[0].body, {
+      project: 'teamstation',
+      workflow: 'build',
+      branch: 'paul/x',
+      commit: AT,
+      params: { seat: 'production' }
+    })
+    assert.equal(typeof BUILD_SEAT, 'string')
+    assert.ok(
+      mason.calls.every(call => call.authorization === 'Bearer build-key')
+    )
+    const runBuilds = new URL(mason.calls.at(-1).url).searchParams
+    assert.deepEqual(
+      [runBuilds.get('run'), runBuilds.get('variant')],
+      ['run-1', '']
+    )
+    assert.deepEqual(said.slice(-5), [
+      'requested Mason run #401 (run-1) of teamstation on paul/x at beef000 (seat production) with MASON_BUILD_API_KEY',
+      'Mason run #401 (run-1) of teamstation on paul/x at beef000: queued',
+      'Mason run #401 (run-1) of teamstation on paul/x at beef000: running',
+      'Mason run #401 (run-1) of teamstation on paul/x at beef000: succeeded',
+      'Mason build 50 of app.x (ios) from Mason run #401 (run-1) of teamstation on paul/x at beef000: 1.2 (7)'
+    ])
+  })
+
+  it('requests one run per commit for every role, both asking at once, on the branch', async () => {
+    const mason = fakeMason([], {
+      runs: {
+        publishes: [
+          ...PUBLISHED,
+          { ...PUBLISHED[0], id: 51, platform: 'android' }
+        ]
+      }
+    })
+    const requested = new Map()
+    const options = { ...follow, requested }
+    const [ios, android] = await Promise.all([
+      obtainBuild(lookupOf(mason), options),
+      obtainBuild(lookupOf(mason, [], { platform: 'android' }), options)
+    ])
+    assert.deepEqual([ios.id, android.id], [50, 51])
+    assert.equal(posts(mason).length, 1)
+    assert.equal(posts(mason)[0].body.branch, 'paul/x')
+  })
+
+  it("requests a missing tvOS build from the tvos workflow, which alone publishes the TV app, beside the phone's build run", async () => {
+    const TV = { ...PUBLISHED[0], id: 52, app: 'app.tv', platform: 'tvos' }
+    const mason = fakeMason([], { runs: { publishes: [...PUBLISHED, TV] } })
+    const requested = new Map()
+    const options = { ...follow, requested }
+    const said = []
+    const [ios, tv] = await Promise.all([
+      obtainBuild(lookupOf(mason), options),
+      obtainBuild(
+        lookupOf(mason, said, { appId: 'app.tv', platform: 'tvos' }),
+        options
+      )
+    ])
+    assert.deepEqual([ios.id, tv.id], [50, 52])
+    assert.deepEqual(
+      posts(mason).map(post => post.body),
+      ['build', 'tvos'].map(workflow => ({
+        project: 'teamstation',
+        workflow,
+        branch: 'paul/x',
+        commit: AT,
+        params: { seat: 'production' }
+      }))
+    )
+    assert.deepEqual([...requested.keys()], [`${AT}|build`, `${AT}|tvos`])
+    assert.equal(workflowFor('tvos'), TV_WORKFLOW)
+    assert.deepEqual(['ios', 'android'].map(workflowFor), [
+      BUILD_WORKFLOW,
+      BUILD_WORKFLOW
+    ])
+    assert.ok(
+      said.includes(
+        'requested Mason run #402 (run-2) of teamstation tvos on paul/x at beef000 (seat production) with MASON_BUILD_API_KEY'
+      ),
+      said.join('\n')
+    )
+    // A tvos run under way at the commit is followed, never a build run: no request is sent.
+    const underWay = [
+      {
+        id: 'run-7',
+        number: 7,
+        workflow: 'build',
+        status: 'running',
+        commit_sha: AT
+      },
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'tvos',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' }
+      }
+    ]
+    const following = fakeMason([], { runs: { underWay, publishes: [TV] } })
+    const seen = []
+    assert.equal(
+      (
+        await obtainBuild(
+          lookupOf(following, seen, { appId: 'app.tv', platform: 'tvos' }),
+          follow
+        )
+      ).id,
+      52
+    )
+    assert.deepEqual(posts(following), [])
+    assert.equal(
+      new URL(
+        following.calls.find(call => call.url.includes('/runs?')).url
+      ).searchParams.get('workflow'),
+      'tvos'
+    )
+    assert.ok(
+      seen.includes(
+        'following Mason run #9 (run-9) of teamstation tvos on paul/x at beef000, under way already'
+      ),
+      seen.join('\n')
+    )
+  })
+
+  it('never requests a run without a branch: a ref that is a commit, or none, is Blocked naming --build-ref', async () => {
+    for (const branch of [AT, undefined, 'HEAD']) {
+      const mason = fakeMason([], { runs: { publishes: PUBLISHED } })
+      await assert.rejects(
+        obtainBuild(lookupOf(mason, [], { refs: [AT] }), { ...follow, branch }),
+        error =>
+          error.name === 'Blocked' &&
+          /requested only on a branch/.test(error.message) &&
+          error.message.includes('--build-ref <branch>')
+      )
+      assert.deepEqual(posts(mason), [], String(branch))
+    }
+    // A build Mason has at the commit is still found on a commit ref: only a request needs the branch.
+    const found = fakeMason([BUILD], { runs: {} })
+    assert.equal(
+      (
+        await obtainBuild(lookupOf(found, [], { refs: [AT] }), {
+          ...follow,
+          branch: AT
+        })
+      ).id,
+      41
+    )
+  })
+
+  it('never requests a run on master, whose release stages would upload to TestFlight or Google Play, and still follows one under way there', async () => {
+    assert.equal(RELEASE_BRANCH, 'master')
+    for (const [appId, platform, workflow] of [
+      ['app.tv', 'tvos', 'tvos'],
+      ['app.x', 'ios', 'build']
+    ]) {
+      const mason = fakeMason([], {
+        runs: { publishes: [{ ...PUBLISHED[0], app: appId, platform }] }
+      })
+      const requested = new Map()
+      await assert.rejects(
+        obtainBuild(
+          lookupOf(mason, [], { appId, platform, refs: ['master'] }),
+          { ...follow, branch: 'master', requested }
+        ),
+        error =>
+          error.name === 'Blocked' &&
+          error.message.includes(`no ${workflow} run under way there`) &&
+          error.message.includes('never requested on master') &&
+          error.message.includes('TestFlight')
+      )
+      assert.deepEqual(posts(mason), [], platform)
+    }
+    // A tvos run someone requested on master is followed: the runner sends nothing.
+    const TV = { ...PUBLISHED[0], id: 52, app: 'app.tv', platform: 'tvos' }
+    const underWay = [
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'tvos',
+        branch: 'master',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' }
+      }
+    ]
+    const following = fakeMason([], { runs: { underWay, publishes: [TV] } })
+    assert.equal(
+      (
+        await obtainBuild(
+          lookupOf(following, [], {
+            appId: 'app.tv',
+            platform: 'tvos',
+            refs: ['master']
+          }),
+          { ...follow, branch: 'master' }
+        )
+      ).id,
+      52
+    )
+    assert.deepEqual(posts(following), [])
+  })
+
+  it('follows a build run already under way at the commit instead of requesting another', async () => {
+    const underWay = [
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' }
+      },
+      { id: 'run-8', status: 'running', commit_sha: OTHER, params: {} }
+    ]
+    const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })
+    const said = []
+    const build = await obtainBuild(lookupOf(mason, said), follow)
+    assert.equal(build.id, 50)
+    assert.deepEqual(posts(mason), [])
+    assert.ok(
+      said.includes(
+        'following Mason run #9 (run-9) of teamstation on paul/x at beef000, under way already'
+      ),
+      said.join('\n')
+    )
+  })
+
+  it("never follows a variant's run under way at the commit (chatBench, a stack's seat) or one listed with no params: it requests an ordinary run", async () => {
+    const underWay = [
+      {
+        id: 'run-7',
+        number: 7,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { chatBench: 'true' }
+      },
+      {
+        id: 'run-6',
+        number: 6,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'queued',
+        commit_sha: AT,
+        params: { seat: 'stack.example.test' }
+      },
+      {
+        id: 'run-5',
+        number: 5,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT
+      }
+    ]
+    const mason = fakeMason([], { runs: { underWay, publishes: PUBLISHED } })
+    const said = []
+    const build = await obtainBuild(lookupOf(mason, said), follow)
+    assert.equal(build.id, 50)
+    assert.deepEqual(
+      posts(mason).map(post => post.body.params),
+      [{ seat: 'production' }]
+    )
+    assert.ok(
+      !said.some(line => line.includes('under way already')),
+      said.join('\n')
+    )
+    const runBuilds = new URL(mason.calls.at(-1).url).searchParams
+    assert.equal(runBuilds.get('run'), 'run-1')
+  })
+
+  it('requests a run when the key may not list runs, saying so', async () => {
+    const mason = fakeMason([], {
+      runs: { listStatus: 403, publishes: PUBLISHED }
+    })
+    const said = []
+    assert.equal((await obtainBuild(lookupOf(mason, said), follow)).id, 50)
+    assert.ok(
+      said.includes(
+        'Mason answered 403 to the runs of teamstation: no; requesting a run without looking for one under way'
+      ),
+      said.join('\n')
+    )
+  })
+
+  it(`is Blocked ${TRIGGER_GAP} on a 403, naming the key's variable, and tries no other key`, async () => {
+    const mason = fakeMason([], {
+      runs: { request: 403, error: 'This key may not request runs' }
+    })
+    await assert.rejects(obtainBuild(lookupOf(mason), follow), {
+      name: 'Blocked',
+      message: `${TRIGGER_GAP}: Mason refused the build key (MASON_BUILD_API_KEY) the request of a teamstation build at beef000 (403 This key may not request runs); the key needs the run-request permission on project teamstation, and no other key is used`
+    })
+    assert.equal(posts(mason).length, 1)
+    assert.ok(
+      mason.calls.every(call => call.authorization === 'Bearer build-key')
+    )
+    // A 403 with no JSON body still names the gap.
+    const bare = async (url, init = {}) =>
+      init.method === 'POST'
+        ? new Response('nope', { status: 403 })
+        : await mason.fetchFn(url, init)
+    await assert.rejects(obtainBuild(lookupOf({ fetchFn: bare }), follow), {
+      name: 'Blocked',
+      message: /^mason-gap:build-trigger-key: .*\(403\);/
+    })
+  })
+
+  it("is Blocked with Mason's error for any other refusal, and a harness fault when the request gets no answer", async () => {
+    const mason = fakeMason([], {
+      runs: { request: 400, error: 'Parameter seat is not declared' }
+    })
+    await assert.rejects(obtainBuild(lookupOf(mason), follow), {
+      name: 'Blocked',
+      message:
+        'Mason refused the request of a teamstation build of paul/x at beef000: 400 Parameter seat is not declared'
+    })
+    const silent = async (url, init = {}) => {
+      if (init.method === 'POST') throw new TypeError('fetch failed')
+      return await fakeMason([], { runs: {} }).fetchFn(url, init)
+    }
+    await assert.rejects(obtainBuild(lookupOf({ fetchFn: silent }), follow), {
+      name: 'HarnessFault',
+      message:
+        'Mason did not answer the request of a teamstation build at beef000: fetch failed'
+    })
+  })
+
+  it("is Blocked with Mason's reason when the run fails, and when it publishes no build of the app", async () => {
+    const failed = fakeMason([], {
+      runs: {
+        ends: 'failed',
+        stages: [
+          { name: 'compile', status: 'failed' },
+          { name: 'archive', status: 'succeeded' }
+        ]
+      }
+    })
+    await assert.rejects(obtainBuild(lookupOf(failed), follow), {
+      name: 'Blocked',
+      message:
+        'Mason run #401 (run-1) of teamstation on paul/x at beef000 ended failed: stage compile failed'
+    })
+    const empty = fakeMason([], {
+      runs: { publishes: [{ ...PUBLISHED[0], platform: 'android' }] }
+    })
+    await assert.rejects(obtainBuild(lookupOf(empty), follow), {
+      name: 'Blocked',
+      message:
+        'Mason run #401 (run-1) of teamstation on paul/x at beef000 ended succeeded and published no build of app.x for ios'
+    })
+  })
+
+  it('is a harness fault when the run publishes at another commit, outlasts the wait, or the commit is not full', async () => {
+    const elsewhere = fakeMason([], {
+      runs: { publishes: [{ ...PUBLISHED[0], commit: OTHER }] }
+    })
+    await assert.rejects(obtainBuild(lookupOf(elsewhere), follow), {
+      name: 'HarnessFault',
+      message:
+        'Mason run #401 (run-1) of teamstation on paul/x at beef000 published build 50 of app.x at c0ffee0, and the run needs beef000'
+    })
+    const slow = fakeMason([], { runs: {} })
+    await assert.rejects(
+      obtainBuild(lookupOf(slow), { ...follow, waitMs: 0 }),
+      {
+        name: 'HarnessFault',
+        message:
+          'Mason run #401 (run-1) of teamstation on paul/x at beef000 was still queued after 0 minutes with no ios build of app.x; it is left running'
+      }
+    )
+    await assert.rejects(
+      obtainBuild(lookupOf(fakeMason([]), [], { commit: 'beef000' }), follow),
+      {
+        name: 'HarnessFault',
+        message:
+          'a build is requested at a full commit, and the run needs beef000'
+      }
+    )
+  })
+
+  it('rethrows a lookup that failed for another reason, and rides out a gateway while following, until the network fails for good', async () => {
+    const refusing = async () => new Response('{}', { status: 401 })
+    await assert.rejects(
+      obtainBuild(lookupOf({ fetchFn: refusing }), follow),
+      /Mason answered 401/
+    )
+    const mason = fakeMason([], { runs: { publishes: PUBLISHED } })
+    let gateway = 1
+    const flaky = async (url, init = {}) =>
+      /\/runs\/run-1$/.test(new URL(url).pathname) && gateway-- > 0
+        ? new Response('{"error":"down"}', { status: 503 })
+        : await mason.fetchFn(url, init)
+    const said = []
+    assert.equal(
+      (await obtainBuild(lookupOf({ fetchFn: flaky }, said), follow)).id,
+      50
+    )
+    assert.ok(
+      said.some(line =>
+        /^Mason run #401 .* failed \(Mason answered 503\); retry 1 of 3/.test(
+          line
+        )
+      ),
+      said.join('\n')
+    )
+    const fresh = fakeMason([], { runs: {} })
+    const down = async (url, init = {}) => {
+      if (/\/runs\/run-1$/.test(new URL(url).pathname))
+        throw new TypeError('fetch failed')
+      return await fresh.fetchFn(url, init)
+    }
+    await assert.rejects(obtainBuild(lookupOf({ fetchFn: down }), follow), {
+      name: 'HarnessFault',
+      message:
+        /^Mason did not answer Mason run #401 \(run-1\) of teamstation on paul\/x at beef000, 4 tries: fetch failed/
+    })
+  })
+
+  it("takes the run's build once Mason lists it, while the run is still running (its Android stage never started)", async () => {
+    const underWay = [
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' },
+        stages: [
+          { name: 'build/ios/archive', status: 'succeeded' },
+          { name: 'build/android/compile', status: 'queued' }
+        ]
+      }
+    ]
+    const mason = fakeMason([], { runs: { underWay } })
+    // Listed by run only: the lookup by app and commit has not caught up with it.
+    const byRun = async (url, init = {}) =>
+      new URL(url).searchParams.get('run') === 'run-9'
+        ? new Response(
+            JSON.stringify([{ ...PUBLISHED[0], commit: AT, run: 'run-9' }]),
+            { status: 200 }
+          )
+        : await mason.fetchFn(url, init)
+    const said = []
+    const build = await obtainBuild(lookupOf({ fetchFn: byRun }, said), follow)
+    assert.equal(build.id, 50)
+    assert.equal(build.url, 'https://m/api/v2/builds/50/download')
+    assert.ok(
+      !mason.calls.some(call =>
+        /\/runs\/run-9$/.test(new URL(call.url).pathname)
+      ),
+      'the run is never polled once its build is listed'
+    )
+    assert.ok(
+      said.includes(
+        'Mason run #9 (run-9) of teamstation on paul/x at beef000 is still running, and has published its ios build of app.x: taken without waiting for its other stages'
+      ),
+      said.join('\n')
+    )
+  })
+
+  it('keeps following a running run that has not listed the build, past a failed stage of the other platform', async () => {
+    const underWay = [
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' },
+        stages: [{ name: 'build/android/compile', status: 'failed' }]
+      }
+    ]
+    let reads = 0
+    const mason = fakeMason([], { runs: { underWay } })
+    const running = async (url, init = {}) => {
+      if (/\/runs\/run-9$/.test(new URL(url).pathname)) {
+        reads += 1
+        return new Response(JSON.stringify(underWay[0]), { status: 200 })
+      }
+      return await mason.fetchFn(url, init)
+    }
+    await assert.rejects(
+      obtainBuild(lookupOf({ fetchFn: running }), {
+        ...follow,
+        clock: () => (reads >= 3 ? 1 : 0),
+        waitMs: 1
+      }),
+      {
+        name: 'HarnessFault',
+        message:
+          'Mason run #9 (run-9) of teamstation on paul/x at beef000 was still running after 0 minutes with no ios build of app.x; it is left running'
+      }
+    )
+    assert.equal(reads, 3)
+    assert.deepEqual(posts(mason), [])
+  })
+
+  it("blocks at once when the platform's stage failed, was cancelled or timed out while the run goes on, naming the stage", async () => {
+    for (const status of ['failed', 'cancelled', 'timed_out']) {
+      const underWay = [
+        {
+          id: 'run-9',
+          number: 9,
+          workflow: 'build',
+          branch: 'paul/x',
+          status: 'running',
+          commit_sha: AT,
+          params: { seat: 'production' },
+          stages: [
+            {
+              name: 'build/ios/archive',
+              status,
+              reason: 'xcodebuild exited 65'
+            },
+            { name: 'build/android/compile', status: 'queued' }
+          ]
+        }
+      ]
+      const mason = fakeMason([], { runs: { underWay } })
+      await assert.rejects(obtainBuild(lookupOf(mason), follow), {
+        name: 'Blocked',
+        message: `Mason run #9 (run-9) of teamstation on paul/x at beef000 is still running, and its ios stage build/ios/archive ${status}: xcodebuild exited 65`
+      })
+      assert.ok(
+        !mason.calls.some(call =>
+          /\/runs\/run-9$/.test(new URL(call.url).pathname)
+        ),
+        status
+      )
+    }
+  })
+
+  it("blocks a cancelled run with Mason's reason alone, never a signing gap, for either platform", async () => {
+    for (const platform of ['android', 'ios']) {
+      const underWay = [
+        {
+          id: 'run-9',
+          number: 9,
+          workflow: 'build',
+          branch: 'paul/x',
+          status: 'cancelled',
+          reason: 'cancelled by Paul',
+          commit_sha: AT,
+          params: { seat: 'production' },
+          stages: [{ name: 'build/android/sign', status: 'cancelled' }]
+        }
+      ]
+      const mason = fakeMason([], {
+        runs: { underWay: [{ ...underWay[0], status: 'running', stages: [] }] }
+      })
+      const ended = async (url, init = {}) =>
+        /\/runs\/run-9$/.test(new URL(url).pathname)
+          ? new Response(JSON.stringify(underWay[0]), { status: 200 })
+          : await mason.fetchFn(url, init)
+      await assert.rejects(
+        obtainBuild(lookupOf({ fetchFn: ended }, [], { platform }), follow),
+        {
+          name: 'Blocked',
+          message:
+            'Mason run #9 (run-9) of teamstation on paul/x at beef000 ended cancelled: cancelled by Paul; stage build/android/sign cancelled'
+        }
+      )
+    }
+  })
+
+  it("gives the iOS and Android roles of one run each its own platform's build, neither waiting for the other's", async () => {
+    const underWay = [
+      {
+        id: 'run-9',
+        number: 9,
+        workflow: 'build',
+        branch: 'paul/x',
+        status: 'running',
+        commit_sha: AT,
+        params: { seat: 'production' },
+        stages: [{ name: 'build/android/compile', status: 'queued' }]
+      }
+    ]
+    const mason = fakeMason([], { runs: { underWay } })
+    // The iOS build is listed by run; the Android one never is, and the run never ends.
+    const byRun = async (url, init = {}) => {
+      const query = new URL(url).searchParams
+      if (query.get('run') === 'run-9')
+        return new Response(
+          JSON.stringify(
+            query.get('platform') === 'ios'
+              ? [{ ...PUBLISHED[0], commit: AT, run: 'run-9' }]
+              : []
+          ),
+          { status: 200 }
+        )
+      if (/\/runs\/run-9$/.test(new URL(url).pathname))
+        return new Response(JSON.stringify(underWay[0]), { status: 200 })
+      return await mason.fetchFn(url, init)
+    }
+    const requested = new Map()
+    let now = 0
+    const options = {
+      ...follow,
+      requested,
+      clock: () => (now += 60_000),
+      waitMs: 600_000
+    }
+    const android = obtainBuild(
+      lookupOf({ fetchFn: byRun }, [], { platform: 'android' }),
+      options
+    )
+    assert.equal(
+      (await obtainBuild(lookupOf({ fetchFn: byRun }), options)).id,
+      50
+    )
+    await assert.rejects(android, {
+      name: 'HarnessFault',
+      message: /with no android build of app\.x; it is left running$/
+    })
+    assert.deepEqual(posts(mason), [])
+  })
+
+  it('takes a build Mason still lists from a run that ended cancelled, requesting none', async () => {
+    const cancelled = {
+      id: 'run-c',
+      number: 3,
+      workflow: 'build',
+      branch: 'paul/x',
+      status: 'cancelled',
+      commit_sha: AT,
+      params: { seat: 'production' }
+    }
+    const mason = fakeMason([{ ...BUILD, run: 'run-c' }], {
+      runs: { underWay: [cancelled] }
+    })
+    assert.equal((await obtainBuild(lookupOf(mason), follow)).id, 41)
+    assert.deepEqual(posts(mason), [])
+  })
+
+  it('names why a run ended: its reason, its description, the stages that did not succeed, else none', () => {
+    assert.equal(
+      endReason({
+        reason: 'cancelled by Paul',
+        description: 'build',
+        stages: [
+          { name: 'a', status: 'cancelled', reason: 'stopped' },
+          { name: 'b', status: 'skipped' }
+        ]
+      }),
+      'cancelled by Paul; build; stage a cancelled: stopped'
+    )
+    assert.equal(endReason({}), 'Mason gave no reason')
+  })
+})
+
+describe('the builds a run or a sweep obtains once', () => {
+  it('takes the branch from the first ref that names one, never a commit or HEAD', () => {
+    assert.equal(buildBranchOf(AT, 'paul/x'), 'paul/x')
+    assert.equal(buildBranchOf('release/1', 'paul/x'), 'release/1')
+    assert.equal(buildBranchOf(undefined, '', 'HEAD', AT), undefined)
+  })
+
+  it('obtains each slot once, a failure heard by each who asks and by none who does not', async () => {
+    const builds = new Map()
+    let asked = 0
+    const obtain = async () => ++asked
+    const slot = buildSlot(AT, 'app.x', 'ios')
+    assert.equal(slot, `${AT}|app.x|ios`)
+    assert.deepEqual(
+      await Promise.all([
+        obtainOnce(builds, slot, obtain),
+        obtainOnce(builds, slot, obtain)
+      ]),
+      [1, 1]
+    )
+    assert.equal(asked, 1)
+    // A synchronous throw is a rejection, which nothing leaves unhandled.
+    obtainOnce(builds, 'failing', () => {
+      throw new Error('no key')
+    })
+    await assert.rejects(builds.get('failing'), /no key/)
+  })
+
+  it("lists each app and Mason platform the items' device roles install, once", () => {
+    const apps = {
+      'teamstation-ios': 'app.ios',
+      'teamstation-android': 'app.android',
+      'teamstation-tvos': 'app.tvos',
+      'teamstation-tv': 'app.tv'
+    }
+    const items = [
+      {
+        apps: ['teamstation-ios', 'teamstation-android'],
+        roles: [
+          { role: 'a', needs: ['ios-phone'] },
+          { role: 'b', needs: ['android-phone'] }
+        ]
+      },
+      // A TV's kind is its build platform's (teamstation-tvos), never the phone's beside it.
+      {
+        apps: ['teamstation-ios', 'teamstation-tvos'],
+        roles: [
+          { role: 'a', needs: ['ipad'] },
+          { role: 'tv', needs: ['apple-tv'] }
+        ]
+      },
+      {
+        apps: ['teamstation-ios'],
+        roles: [{ role: 'tv', needs: ['apple-tv'] }]
+      },
+      // No app for the platform, no id for the kind, a role naming no class, no roles: none.
+      {
+        apps: ['teamstation-android'],
+        roles: [{ role: 'a', needs: ['ios-phone'] }]
+      },
+      { apps: ['fixture-ios'], roles: [{ role: 'a', needs: ['ios-phone'] }] },
+      { apps: ['teamstation-ios'], roles: [{ role: 'a', needs: ['video'] }] },
+      { apps: ['teamstation-ios'] }
+    ]
+    assert.deepEqual(buildsOf(items, apps), [
+      { appId: 'app.ios', platform: 'ios' },
+      { appId: 'app.android', platform: 'android' },
+      { appId: 'app.tvos', platform: 'tvos' }
+    ])
+    // A version-2 checkout names its TV kind teamstation-tv.
+    const tv = [
+      { apps: ['teamstation-tv'], roles: [{ role: 'tv', needs: ['apple-tv'] }] }
+    ]
+    assert.deepEqual(buildsOf(tv, apps, { harnessVersion: 2 }), [
+      { appId: 'app.tv', platform: 'tvos' }
+    ])
+    assert.deepEqual(buildsOf(tv, apps, { harnessVersion: 3 }), [])
+    assert.deepEqual(
+      buildsOf([{ roles: [{ needs: ['ios-phone'] }] }], apps),
+      []
+    )
+  })
+
+  it("takes a role's kinds from the spec's installs for the item's scenario, in place of its apps", () => {
+    const apps = {
+      'teamstation-ios': 'app.ios',
+      'teamstation-android': 'app.android'
+    }
+    const installs = {
+      recorded: { phone: ['teamstation-baseline'] },
+      upgrade: { phone: ['teamstation-baseline', 'teamstation'] }
+    }
+    const item = scenario => ({
+      scenario,
+      apps: ['teamstation-ios', 'teamstation-android'],
+      installs,
+      roles: [{ role: 'phone', needs: ['android-phone'] }]
+    })
+    // Only the baseline, a variant run's: no ordinary build is obtained that no device installs.
+    assert.deepEqual(buildsOf([item('recorded')], apps), [])
+    // The baseline, then the ordinary build over it: that one is obtained.
+    assert.deepEqual(buildsOf([item('upgrade')], apps), [
+      { appId: 'app.android', platform: 'android' }
+    ])
+    // A scenario the installs do not name, or a role they do not, installs its apps' kind.
+    assert.deepEqual(buildsOf([item('other')], apps), [
+      { appId: 'app.android', platform: 'android' }
+    ])
+    assert.deepEqual(
+      buildsOf(
+        [
+          {
+            ...item('recorded'),
+            roles: [{ role: 'viewer', needs: ['ios-phone'] }]
+          }
+        ],
+        apps
+      ),
+      [{ appId: 'app.ios', platform: 'ios' }]
+    )
+  })
+})

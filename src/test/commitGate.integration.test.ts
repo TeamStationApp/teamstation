@@ -9,7 +9,13 @@ import { describe, it } from 'mocha'
 describe('the installed commit gate', function () {
   this.timeout(30000)
 
-  for (const failure of ['lint', 'typecheck', 'test', 'none']) {
+  for (const failure of [
+    'lint',
+    'typecheck',
+    'test',
+    'test.e2eRunner',
+    'none'
+  ]) {
     it(`blocks ${failure === 'none' ? 'nothing when every check passes' : `a ${failure} failure`}`, () => {
       const root = mkdtempSync(join(tmpdir(), 'ts-commit-gate-'))
       const source = resolve('.')
@@ -72,7 +78,7 @@ process.exit(name === process.env.TEST_GATE_FAILURE ? 23 : 0)
           env,
           encoding: 'utf8'
         })
-        const expected = ['lint', 'typecheck', 'test']
+        const expected = ['lint', 'typecheck', 'test', 'test.e2eRunner']
         const index = expected.indexOf(failure)
         expect(
           readFileSync(join(root, 'checks.log'), 'utf8').trim().split('\n')
