@@ -59,6 +59,11 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
+  'src/migrate/practiceSchedulingMigrations.unit.test.ts',
+  'src/common/blackouts.test.ts',
+  'src/server/autoScheduler/blackoutBookings.unit.test.ts',
+  'src/server/venues/fieldWarnings.unit.test.ts',
+  'src/server/venues/venues.unit.test.ts',
   // M1: the venue registry, availability and ownership.
   'src/migrate/migrations/077venues.integration.test.ts',
   'src/app/web/mapFrame.test.ts',
