@@ -60,6 +60,8 @@ export type Bug =
   | 'slowBack'
   /** Its player bridges a hole: it never shows the camera out. */
   | 'bridges'
+  /** Its live view trails the publisher by 50 s, and shows a hole only when it gets there. */
+  | 'trails'
 
 interface FakeWatcher extends Watcher {
   calls: string[]
@@ -113,7 +115,10 @@ export function watcher(
     if (bugs.includes('noTiles')) {
       return { atMs: t, tiles: null, reason: 'the player is not up' }
     }
-    const at = shown(head, t)
+    const trails = bugs.includes('trails')
+    const at =
+      shown(head, t) -
+      (trails && head.anchor == null && !head.paused ? 50_000 : 0)
     const tiles = world.labels.map((angle): LookTile => {
       const endedAt = world.ended.get(angle)
       const late = bugs.includes('slowBack') ? 8000 : 0
@@ -121,7 +126,8 @@ export function watcher(
         !bugs.includes('bridges') &&
         (world.holes.get(angle) ?? []).some(
           ([start, end]) =>
-            (at >= start && at < end + late) || (t >= start && t < end + late)
+            (at >= start && at < end + late) ||
+            (!trails && t >= start && t < end + late)
         )
       if (bugs.includes('silent')) {
         return { angle, advancing: false, notice: null, wallMs: at }
@@ -132,7 +138,7 @@ export function watcher(
           advancing: false,
           notice: bugs.includes('catchingUp')
             ? 'Camera catching up…'
-            : 'This camera ended',
+            : 'Stopped recording',
           wallMs: null
         }
       }
@@ -462,6 +468,15 @@ describe('the angle-ends scenario', function () {
     )
   })
 
+  it('judges the ended camera once a watcher whose view trails by 50 s gets past the end', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone', ['trails'])])
+    await angleEnds.run(fake.session)
+    expect(
+      fake.steps.filter(step => step.step === 'angle-ends').map(s => s.verdict)
+    ).deep.equals(['passed'])
+  })
+
   it('fails a watcher whose ended camera is simply gone, and one with no player', async function () {
     const world = makeWorld(THREE)
     const fake = session(world, [
@@ -501,9 +516,38 @@ describe('the publisher-outage scenario', function () {
       ['chrome', 'publisher-outage-rewound-during', 'passed'],
       ['chrome', 'publisher-outage-rewound-after', 'blocked']
     ])
-    expect(fake.steps[3].observed).match(
-      /^the seek did not reach a minute behind live: /
+    expect(fake.steps[3].observed).equals(
+      'the seek did not reach a minute behind the live view'
     )
+  })
+
+  it('judges a watcher whose live view trails by 50 s when its view reaches the cut', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [watcher(world, 'iphone', ['trails'])])
+    await publisherOutage.run(fake.session)
+    expect(verdictsOf(fake.steps)).deep.equals([
+      ['iphone', 'publisher-outage-live-during', 'passed'],
+      ['iphone', 'publisher-outage-live-after', 'passed'],
+      ['iphone', 'publisher-outage-rewound-during', 'passed'],
+      ['iphone', 'publisher-outage-rewound-after', 'passed']
+    ])
+  })
+
+  it('judges each watcher when its own view reaches the cut, whatever the others trail', async function () {
+    const world = makeWorld(THREE)
+    const fake = session(world, [
+      watcher(world, 'iphone', ['trails']),
+      watcher(world, 'chrome')
+    ])
+    await publisherOutage.run(fake.session)
+    expect(
+      verdictsOf(fake.steps).filter(([, step]) => step.endsWith('-during'))
+    ).deep.equals([
+      ['iphone', 'publisher-outage-live-during', 'passed'],
+      ['chrome', 'publisher-outage-live-during', 'passed'],
+      ['iphone', 'publisher-outage-rewound-during', 'passed'],
+      ['chrome', 'publisher-outage-rewound-during', 'passed']
+    ])
   })
 
   it('fails a watcher whose camera that is out is simply gone', async function () {
