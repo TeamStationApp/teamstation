@@ -4,6 +4,7 @@ import {
   type BrowserNeed,
   defineHarness,
   type DeviceNeed,
+  type Disabled,
   type HarnessSpec
 } from '../../core/spec'
 import { runTargeted, type TargetedOutcome, type WatcherRole } from './targeted'
@@ -125,6 +126,8 @@ export function defineTargeted(options: {
   steps: TargetedScenario
   /** Features every device role needs for this scenario (`E2eSpec.scenarioNeeds`). */
   scenarioNeeds?: string[]
+  /** The known app bug this scenario is switched off for (`E2eSpec.disabled`); delete it to run the scenario again. */
+  disabled?: Disabled
   /** The scenario's pass criterion, stated in its own file. */
   judge: (outcome: TargetedOutcome) => void
 }): HarnessSpec {
@@ -157,6 +160,9 @@ export function defineTargeted(options: {
     ...(options.scenarioNeeds == null
       ? {}
       : { scenarioNeeds: { [options.scenario]: options.scenarioNeeds } }),
+    ...(options.disabled == null
+      ? {}
+      : { disabled: { [options.scenario]: options.disabled } }),
     scenarios: {
       [options.scenario]: async ctx => {
         options.judge(await runTargeted(ctx, ROOT, setup, options.steps.run))
