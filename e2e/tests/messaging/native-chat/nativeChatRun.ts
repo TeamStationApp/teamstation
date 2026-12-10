@@ -6193,21 +6193,6 @@ async function runMode(
     }
     if (['retention', 'top-retention'].includes(mode)) {
       stage = 'S4-scroll-fixture'
-      // The legacy runner could replay a recorded reading position; every
-      // scenario here makes its own.
-      const reading = undefined as
-        | {
-            conversationId: string
-            firstMessageId: string
-            firstBody: string
-            followingMessageId: string
-            followingBody: string
-            expectedFirstRowHeight?: number
-          }
-        | undefined
-      const readingAppend: boolean = false
-      const readingWarm: boolean = false
-      const diagnosticCheckpoint: boolean = false
       async function dismissKeyboard(): Promise<void> {
         if (platform === 'ios') {
           let raw = Buffer.from(await m.hierarchyRaw()).toString('utf8')
@@ -6237,7 +6222,6 @@ async function runMode(
       let dm: ChatConversation | undefined
       for (const row of await api.chatConversations()) {
         if (
-          (reading == null || row.id === reading.conversationId) &&
           row.kind === 'dm' &&
           row.memberCount === 2 &&
           (await api.chatMembers(row.id)).some(
@@ -6338,25 +6322,17 @@ async function runMode(
           'Existing readable first post required for explicit-zero proof'
         )
         anchorId = first.id
-        if (reading != null)
-          assert.equal(
-            anchorId,
-            reading.firstMessageId,
-            'Exact existing first post required for zero-position reproduction'
-          )
         await dismissKeyboard()
         const previousId = (await api.chatConversations()).find(
           item => item.id === dm.id
         )?.lastPostId
-        if (reading == null || readingAppend) {
-          const padding = `Zero reading padding ${Date.now()}\n${Array.from({ length: 36 }, (_, index) => `Owned padding line ${index + 1}`).join('\n')}`
-          await m.tapOn({ id: 'chat-composer' })
-          await typeLines(m, padding)
-          await sendUntilPosted(
-            'Normal zero fixture must have enough content to distinguish top from newest',
-            previousId
-          )
-        }
+        const padding = `Zero reading padding ${Date.now()}\n${Array.from({ length: 36 }, (_, index) => `Owned padding line ${index + 1}`).join('\n')}`
+        await m.tapOn({ id: 'chat-composer' })
+        await typeLines(m, padding)
+        await sendUntilPosted(
+          'Normal zero fixture must have enough content to distinguish top from newest',
+          previousId
+        )
       }
       await dismissKeyboard()
       if (!top && platform === 'android') {
@@ -6387,65 +6363,11 @@ async function runMode(
       await m.inputText({ text: fixture.draft })
       await dismissKeyboard()
       if (top) {
-        if (reading != null) {
-          await until(
-            'Exact first body must reach explicit zero through the message pane',
-            async () => {
-              const nodes = flatten(await m.hierarchy())
-              const pane = nodes.find(
-                node =>
-                  node.type?.includes('ScrollView') === true &&
-                  node.bounds != null &&
-                  flatten(node).some(
-                    child => child.id?.startsWith('chat-message-') === true
-                  )
-              )?.bounds
-              assert(
-                pane != null,
-                'Actual message pane required for explicit-zero preparation'
-              )
-              const row = nodes.find(
-                node => node.id === `chat-message-${anchorId}`
-              )
-              const body =
-                row == null
-                  ? undefined
-                  : flatten(row).find(
-                      node =>
-                        node.text === reading.firstBody ||
-                        node.label === reading.firstBody
-                    )?.bounds
-              if (
-                body != null &&
-                body.height > 0 &&
-                body.y >= pane.y &&
-                row?.bounds != null &&
-                row.bounds.y >= pane.y &&
-                (reading.expectedFirstRowHeight == null ||
-                  row.bounds.height >= reading.expectedFirstRowHeight - 2) &&
-                row.bounds.y - pane.y < 40
-              )
-                return true
-              const x = Math.round(pane.x + pane.width * 0.5)
-              await m.dragAndDrop({
-                from: {
-                  point: `${x},${Math.round(pane.y + pane.height * 0.25)}`
-                },
-                to: { point: `${x},${Math.round(pane.y + pane.height * 0.8)}` },
-                holdDuration: 10,
-                duration: 400
-              })
-              return undefined
-            },
-            90000
-          )
-        } else {
-          await reveal(m, { id: `chat-message-${anchorId}` })
-          // On iOS a swipe's duration is a hold before the drag: under the
-          // bubble's 500 ms long press, so no message spotlight opens.
-          for (let index = 0; index < 3; index += 1)
-            await m.swipe({ direction: 'DOWN', duration: 200 })
-        }
+        await reveal(m, { id: `chat-message-${anchorId}` })
+        // On iOS a swipe's duration is a hold before the drag: under the
+        // bubble's 500 ms long press, so no message spotlight opens.
+        for (let index = 0; index < 3; index += 1)
+          await m.swipe({ direction: 'DOWN', duration: 200 })
       } else if (spacerId != null) {
         await reveal(m, { id: `chat-message-${spacerId}` }, 'DOWN')
         const nodes = flatten(await m.hierarchy())
@@ -6497,67 +6419,6 @@ async function runMode(
           duration: 400
         })
       }
-      if (top && reading != null) {
-        const paneNow = async (): Promise<Bounds> =>
-          await until(
-            'Same actual message pane required',
-            async () =>
-              flatten(await m.hierarchy()).find(
-                node =>
-                  node.type?.includes('ScrollView') === true &&
-                  node.bounds != null &&
-                  flatten(node).some(
-                    child => child.id?.startsWith('chat-message-') === true
-                  )
-              )?.bounds
-          )
-        const pullToBoundary = async (): Promise<void> => {
-          const pane = await paneNow()
-          const x = Math.round(pane.x + pane.width * 0.5)
-          await m.dragAndDrop({
-            from: { point: `${x},${Math.round(pane.y + pane.height * 0.25)}` },
-            to: { point: `${x},${Math.round(pane.y + pane.height * 0.8)}` },
-            holdDuration: 10,
-            duration: 400
-          })
-        }
-        await pullToBoundary()
-        await pullToBoundary()
-        if (readingWarm) {
-          const pane = await paneNow()
-          const x = Math.round(pane.x + pane.width * 0.5)
-          const from = { x, y: Math.round(pane.y + pane.height * 0.65) }
-          const to = { x, y: Math.round(pane.y + pane.height * 0.54) }
-          await m.dragAndDrop({
-            from: { point: `${from.x},${from.y}` },
-            to: { point: `${to.x},${to.y}` },
-            holdDuration: 10,
-            duration: 400
-          })
-          await new Promise(resolve => setTimeout(resolve, 800))
-          results.zeroWarmPreparation = {
-            pane,
-            from,
-            to,
-            at: Date.now(),
-            rows: flatten(await m.hierarchy())
-              .filter(
-                node =>
-                  node.id === `chat-message-${reading.firstMessageId}` ||
-                  node.id === `chat-message-${reading.followingMessageId}`
-              )
-              .map(node => ({ id: node.id, bounds: node.bounds }))
-          }
-          await tapVisibleControl(m, 'Back')
-          await scopedOpen(fixture.conversationId, fixture.targetText)
-          await tapVisibleControl(m, 'Back')
-          await scopedOpen(dm.id, candidate.shortName)
-          await dismissKeyboard()
-          // Under the bubble's 500 ms long press on iOS (see above).
-          for (let index = 0; index < 3; index++)
-            await m.swipe({ direction: 'DOWN', duration: 200 })
-        }
-      }
       await new Promise(resolve => setTimeout(resolve, 800))
       const beforeNodes = flatten(await m.hierarchy())
       const anchorRow = beforeNodes.find(
@@ -6575,20 +6436,6 @@ async function runMode(
         'Scroll fixture message must expose native bounds'
       )
       const beforeY = anchor.bounds.y
-      const firstBodyBefore =
-        reading == null || anchorRow == null
-          ? undefined
-          : flatten(anchorRow).find(
-              node =>
-                node.text === reading.firstBody ||
-                node.label === reading.firstBody
-            )?.bounds
-      const followingBefore =
-        reading == null
-          ? undefined
-          : beforeNodes.find(
-              node => node.id === `chat-message-${reading.followingMessageId}`
-            )?.bounds
       const messageViewport = beforeNodes.find(
         node =>
           node.type?.includes('ScrollView') === true &&
@@ -6596,19 +6443,6 @@ async function runMode(
           flatten(node).some(child => child.id === `chat-message-${anchorId}`)
       )?.bounds
       assert(messageViewport != null, 'Actual native message viewport required')
-      if (reading != null) {
-        assert(
-          firstBodyBefore != null && followingBefore != null,
-          'Exact first body and following row must be visible before zero-position switch'
-        )
-        assert(
-          firstBodyBefore.y >= messageViewport.y &&
-            firstBodyBefore.y + firstBodyBefore.height <=
-              messageViewport.y + messageViewport.height,
-          'Zero-position proof requires the complete first body inside the pane'
-        )
-        results.zeroReadingGeometry = { firstBodyBefore, followingBefore }
-      }
       const spacer =
         spacerId == null
           ? undefined
@@ -6671,44 +6505,7 @@ async function runMode(
         spacerBefore: spacerText
       }
       await photo(`${top ? 'top-' : ''}scroll-retention-before-switch`)
-      if (diagnosticCheckpoint) {
-        writeFileSync(
-          ctx.artifact(`${platform}-immediate-before-back.png`),
-          await m.screenshot()
-        )
-        const snapshotStartedAt = Date.now()
-        const nodes = flatten(await m.hierarchy())
-        const row = nodes.find(node => node.id === `chat-message-${anchorId}`)
-        const body = top
-          ? row
-          : row == null
-            ? undefined
-            : flatten(row).find(
-                node => node.text === longPost || node.label === longPost
-              )
-        const back = nodes.find(
-          node =>
-            (node.text === 'Back' || node.label === 'Back') &&
-            node.bounds != null
-        )?.bounds
-        assert(
-          back != null && body?.bounds != null,
-          'Immediate real Back/anchor bounds required for diagnostic'
-        )
-        results.immediateBeforeBack = {
-          snapshotStartedAt,
-          snapshotCompletedAt: Date.now(),
-          messageId: anchorId,
-          body: body.bounds,
-          row: row?.bounds,
-          composer: nodes.find(node => node.id === 'chat-composer')?.bounds,
-          back
-        }
-        await m.tapOnPoint({
-          point: `${Math.round(back.x + back.width / 2)},${Math.round(back.y + back.height / 2)}`
-        })
-        results.actualBackCompletedAt = Date.now()
-      } else await tapVisibleControl(m, 'Back')
+      await tapVisibleControl(m, 'Back')
       await scopedOpen(fixture.conversationId, fixture.targetText)
       assert(
         !(await composerValue(m)).includes(fixture.draft),
@@ -6744,40 +6541,6 @@ async function runMode(
         afterComposer: afterNodes.find(node => node.id === 'chat-composer')
           ?.bounds,
         delta: afterAnchor.bounds.y - beforeY
-      }
-      if (reading != null) {
-        const firstBodyAfter =
-          afterRow == null
-            ? undefined
-            : flatten(afterRow).find(
-                node =>
-                  node.text === reading.firstBody ||
-                  node.label === reading.firstBody
-              )?.bounds
-        const followingAfter = afterNodes.find(
-          node => node.id === `chat-message-${reading.followingMessageId}`
-        )?.bounds
-        results.zeroReadingGeometry = {
-          ...(results.zeroReadingGeometry as object),
-          firstBodyAfter,
-          followingAfter
-        }
-        assert(
-          firstBodyAfter != null &&
-            followingAfter != null &&
-            firstBodyBefore != null &&
-            followingBefore != null,
-          'The complete first body and same following row must remain after reopening zero position'
-        )
-        assert(
-          Math.abs(firstBodyAfter.y - firstBodyBefore.y) <= 10 &&
-            Math.abs(firstBodyAfter.height - firstBodyBefore.height) <= 2,
-          'Zero restoration must preserve full first-body bounds rather than a clipped row anchor'
-        )
-        assert(
-          Math.abs(followingAfter.y - followingBefore.y) <= 10,
-          'Zero restoration must preserve the same following-bubble boundary'
-        )
       }
       assert(
         Math.abs(afterAnchor.bounds.y - beforeY) <= 10,
