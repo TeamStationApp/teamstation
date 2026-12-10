@@ -145,7 +145,7 @@
       "file": "e2e/tests/account/api-keys/manage.e2e.ts"
     },
     {
-      "id": "account/location/map-provider#google-failure-falls-back",
+      "id": "account/location/map-provider#google-down-no-map",
       "title": "An event's venue search answers from Google, keeps a typed venue name, and its map pans and gives directions",
       "kind": "e2e",
       "covers": [
@@ -154,8 +154,12 @@
         "src/app/components/MapFrame.tsx",
         "src/app/components/eventMapDocument.ts",
         "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/sync/documentKeys.ts",
+        "src/common/eventInfo.ts",
         "src/server/location/googlePlaces.ts",
         "src/server/location/eventGeocoder.ts",
+        "src/server/location/googleOutage.ts",
         "src/server/routes/location.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -163,7 +167,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -173,9 +177,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -194,8 +202,12 @@
         "src/app/components/MapFrame.tsx",
         "src/app/components/eventMapDocument.ts",
         "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/sync/documentKeys.ts",
+        "src/common/eventInfo.ts",
         "src/server/location/googlePlaces.ts",
         "src/server/location/eventGeocoder.ts",
+        "src/server/location/googleOutage.ts",
         "src/server/routes/location.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -203,7 +215,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -213,9 +225,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -234,8 +250,12 @@
         "src/app/components/MapFrame.tsx",
         "src/app/components/eventMapDocument.ts",
         "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/sync/documentKeys.ts",
+        "src/common/eventInfo.ts",
         "src/server/location/googlePlaces.ts",
         "src/server/location/eventGeocoder.ts",
+        "src/server/location/googleOutage.ts",
         "src/server/routes/location.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -243,7 +263,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -253,9 +273,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -274,8 +298,12 @@
         "src/app/components/MapFrame.tsx",
         "src/app/components/eventMapDocument.ts",
         "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/sync/documentKeys.ts",
+        "src/common/eventInfo.ts",
         "src/server/location/googlePlaces.ts",
         "src/server/location/eventGeocoder.ts",
+        "src/server/location/googleOutage.ts",
         "src/server/routes/location.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -283,7 +311,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -293,9 +321,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
@@ -314,8 +346,12 @@
         "src/app/components/MapFrame.tsx",
         "src/app/components/eventMapDocument.ts",
         "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/sync/documentKeys.ts",
+        "src/common/eventInfo.ts",
         "src/server/location/googlePlaces.ts",
         "src/server/location/eventGeocoder.ts",
+        "src/server/location/googleOutage.ts",
         "src/server/routes/location.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -323,7 +359,7 @@
       "fixtures": [
         "team-with-roster"
       ],
-      "exclusive": false,
+      "exclusive": true,
       "surfaces": {
         "web-chromium": {
           "devices": [],
@@ -333,9 +369,13 @@
           }
         }
       },
-      "services": [],
+      "services": [
+        "google-maps"
+      ],
       "apps": [],
-      "secrets": [],
+      "secrets": [
+        "googleMaps"
+      ],
       "costUsd": 0,
       "minutes": 5,
       "guards": [],

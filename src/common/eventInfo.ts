@@ -418,11 +418,22 @@ const asLocation = asObject({
 })
 export interface EventLocation extends ReturnType<typeof asLocation> {
   googleMapsApiKey?: string
+  /** Google Places is unavailable, so the event has no map for now. */
+  mapUnavailable?: boolean
+  /**
+   * The text the point (or the outage) was resolved from: the address, or
+   * the venue with the team's locality. An older server sends none.
+   */
+  resolvedFrom?: string
 }
 export const asEventLocation: Cleaner<EventLocation> = raw => {
   const answer: EventLocation = asLocation(raw)
   if (isRecord(raw) && raw.googleMapsApiKey !== undefined)
     answer.googleMapsApiKey = asString(raw.googleMapsApiKey)
+  if (isRecord(raw) && raw.resolvedFrom !== undefined)
+    answer.resolvedFrom = asString(raw.resolvedFrom)
+  if (isRecord(raw) && raw.mapUnavailable !== undefined)
+    answer.mapUnavailable = asBoolean(raw.mapUnavailable)
   return answer
 }
 

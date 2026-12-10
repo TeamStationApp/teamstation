@@ -46,6 +46,8 @@ import {
   foundWords,
   gameKey,
   HOME_TEAMS,
+  isProviderOutage,
+  keepsPointThrough,
   OFFLINE_SET,
   PLACEHOLDER_TEAMS,
   PLACEHOLDERS_KEPT
@@ -1426,6 +1428,15 @@ export class CachingClient extends TeamStationClient {
         withFoundWords(value, candidatesQueryOf(path))
       )
     if (answered?.raw === undefined) return value
+    // A map outage is answered as it is and never stored. The stored point
+    // stays only when it was resolved from the text the outage names:
+    // otherwise the event moved, and its old place is forgotten.
+    if (isProviderOutage(path, answered.raw)) {
+      const held = await this.readFrom(opened.store, key)
+      if (held != null && !keepsPointThrough(held.body, answered.raw))
+        await this.forgetIn(opened.store, key)
+      return value
+    }
     const kept = await this.storeTo(opened.store, key, {
       body: JSON.stringify(answered.raw),
       // Answers carry no revision; the column stays for phones' files.

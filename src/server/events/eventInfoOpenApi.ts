@@ -92,12 +92,12 @@ export function eventInfoPaths(
         security: [{ bearer: [] }],
         parameters,
         description:
-          'Authorized saved-address lookup. A game linked to a registry field returns the field’s point and is never looked up. Otherwise an explicit address is used unchanged, falling back to a saved venue qualified by team locality. Explicit-address coordinates take precedence; an absent location returns null coordinates. Google Places is primary when configured, with Photon only on provider unavailability. Google lookups are limited per account, bounded, timeout-protected and deduplicated; Google coordinates are not cached indefinitely. No arbitrary address query is accepted.',
+          'Authorized saved-address lookup. A game linked to a registry field returns the field’s point and is never looked up. Otherwise an explicit address is used unchanged, falling back to a saved venue qualified by team locality. Explicit-address coordinates take precedence; an absent location returns null coordinates. With Google Places configured it alone answers: while Google is unavailable the answer has null coordinates and mapUnavailable, and no other provider is asked. Photon answers only a server without Google. Google lookups are limited per account, bounded, timeout-protected and deduplicated; Google coordinates are not cached indefinitely. No arbitrary address query is accepted.',
         responses: {
           ...responses,
           200: {
             description:
-              '{ latitude, longitude, tileUrl, googleMapsApiKey? }. The optional key is the Google Maps display key for browsers, never a server or Android credential. The web map loads from an opaque origin with no Referer, so it cannot carry an HTTP-referrer restriction.'
+              '{ latitude, longitude, tileUrl, resolvedFrom?, mapUnavailable?, googleMapsApiKey? }. mapUnavailable is true, with null coordinates, while Google Places is unavailable: the event shows no map. resolvedFrom is the text the point was resolved from (the address, or the venue qualified by team locality), on a looked-up or saved point and on the outage answer; a registry field’s point and an absent location carry none. A client that kept a point keeps it through an outage only when both name the same text. The optional key is the Google Maps display key for browsers, never a server or Android credential. The web map loads from an opaque origin with no Referer, so it cannot carry an HTTP-referrer restriction.'
           },
           503: errorResponse
         }

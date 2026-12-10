@@ -29,6 +29,12 @@ export async function googlePlacesStub(): Promise<{
   calls: Array<{ path: string; mask: string; key: string; body: unknown }>
   controls: {
     fail: boolean
+    /** The status a failing Places request answers. */
+    failStatus: number
+    /** Places requests answer a body that is not JSON. */
+    garbled: boolean
+    /** Places requests close the connection with no answer. */
+    hangUp: boolean
     delay: number
     empty: boolean
     invalidCoordinates: boolean
@@ -46,6 +52,9 @@ export async function googlePlacesStub(): Promise<{
   }> = []
   const controls = {
     fail: false,
+    failStatus: 503,
+    garbled: false,
+    hangUp: false,
     delay: 0,
     empty: false,
     invalidCoordinates: false,
@@ -107,9 +116,17 @@ export async function googlePlacesStub(): Promise<{
           else finish()
           return
         }
+        if (controls.hangUp) {
+          req.socket.destroy()
+          return
+        }
         if (controls.fail) {
-          res.writeHead(503)
+          res.writeHead(controls.failStatus)
           res.end('{}')
+          return
+        }
+        if (controls.garbled) {
+          res.end('<html>')
           return
         }
         if (req.url === '/v1/places:searchText') {

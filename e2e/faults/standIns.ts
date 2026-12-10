@@ -10,7 +10,10 @@ import {
   fakeAnthropic,
   type ScriptEntry
 } from '../../src/test/fakeAnthropic'
+import type { PlacesOverride } from '../core/placesStub'
+import { PLACES_PROBE, STAND_IN_PROBE_ID } from '../fixtures/livePlaces'
 import { ScoringOutage } from './scoringOutage'
+import type { MapProfile, readLivePlacesProfile } from './stackConfig'
 
 /**
  * The services a stack's server calls that a test scripts: Tess's model and
@@ -151,6 +154,62 @@ export interface ScriptedPlace {
   addressComponents?: Array<{ longText: string; types: string[] }>
 }
 
+const harbor = {
+  id: 'e2e-harbor-field',
+  displayName: { text: 'Harbor Field' },
+  formattedAddress: '1 Demo Way, Demo City',
+  location: { latitude: 34, longitude: 13 },
+  primaryType: 'park'
+}
+const features = [
+  {
+    properties: {
+      osm_id: 1,
+      osm_type: 'way',
+      osm_key: 'leisure',
+      name: 'Harbor Field',
+      city: 'Demo City',
+      state: 'Demo Region',
+      country: 'US',
+      street: 'Demo Way',
+      housenumber: '1'
+    },
+    geometry: { type: 'Point', coordinates: [13, 35] }
+  }
+]
+
+type MapMode = 'answer' | 'empty'
+interface MapProviders {
+  mode: MapMode | null
+  google: number
+  photon: number
+}
+export function placesOverride(standIns: StandIns): PlacesOverride {
+  return (method, path, body) => {
+    const state = standIns.mapProviders
+    const pathname = new URL(path, 'http://places').pathname
+    if (
+      method === 'POST' &&
+      pathname === '/v1/places:searchText' &&
+      (body as { textQuery?: unknown } | null)?.textQuery === PLACES_PROBE
+    )
+      return { places: [{ ...harbor, id: STAND_IN_PROBE_ID }] }
+    if (
+      state.mode != null &&
+      method === 'POST' &&
+      pathname === '/v1/places:searchText'
+    ) {
+      state.google++
+      return { places: state.mode === 'empty' ? [] : [harbor] }
+    }
+    if (method === 'GET' && pathname === '/photon/api') {
+      state.photon++
+      return { type: 'FeatureCollection', features }
+    }
+    return scriptedPlacesAnswer(standIns.places, method, path, body)
+  }
+}
+
 /**
  * A lookup's query as the scripted answers key it: the text the server
  * sends (autocomplete's `input`, a text search's or a geocode's
@@ -284,13 +343,22 @@ export interface StandIns {
   forwarded: Forwarded[]
   /** Scripted Places answers, by `placesQueryKey`; null finds no place. */
   places: Map<string, ScriptedPlace | null>
+  mapProviders: MapProviders
+  setMapProfile?: (profile: MapProfile) => boolean
+  readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
   speechUrl: string
   close: () => Promise<void>
 }
 
 /** The scripted model and the recogniser, on their loopback ports. */
 export async function startStandIns(
-  options: { host?: string; modelPort?: number; speechPort?: number } = {}
+  options: {
+    host?: string
+    modelPort?: number
+    speechPort?: number
+    setMapProfile?: (profile: MapProfile) => boolean
+    readLivePlaces?: () => ReturnType<typeof readLivePlacesProfile>
+  } = {}
 ): Promise<StandIns> {
   const host = options.host ?? '127.0.0.1'
   const model = await fakeAnthropic({
@@ -314,6 +382,9 @@ export async function startStandIns(
     refusal: null,
     forwarded: [],
     places: new Map(),
+    mapProviders: { mode: null, google: 0, photon: 0 },
+    setMapProfile: options.setMapProfile,
+    readLivePlaces: options.readLivePlaces,
     eventGates: new Map(),
     speechUrl: recogniser.url,
     close: async () => {
@@ -533,6 +604,45 @@ export function standInRoute(
       }
       standIns.delay = { prefix, ms }
       return { delay: standIns.delay }
+    })
+  } else if (route === 'map-providers' && req.method === 'GET') {
+    const { google, photon } = standIns.mapProviders
+    json(res, 200, { google, photon })
+  } else if (route === 'map-providers' && req.method === 'PUT') {
+    put(body => {
+      const setting = body as { mode?: unknown; reset?: unknown } | null
+      const mode = setting === null ? null : setting?.mode
+      if (mode !== null && mode !== 'answer' && mode !== 'empty')
+        throw new Error(
+          'Choose answer or empty, or null to restore ordinary Places answers'
+        )
+      if (mode === null || setting?.reset === true)
+        standIns.mapProviders = { mode, google: 0, photon: 0 }
+      else standIns.mapProviders.mode = mode
+      const { google, photon } = standIns.mapProviders
+      return { google, photon }
+    })
+  } else if (route === 'map-providers/profile' && req.method === 'GET') {
+    try {
+      json(
+        res,
+        200,
+        standIns.readLivePlaces?.() ?? { live: false, fixture: null }
+      )
+    } catch {
+      json(res, 503, { error: 'The stack’s Places settings could not be read' })
+    }
+  } else if (route === 'map-providers/profile' && req.method === 'PUT') {
+    put(body => {
+      if (
+        (body !== 'keyless' &&
+          body !== 'unconfigured' &&
+          body !== 'google-down' &&
+          body !== 'restore') ||
+        standIns.setMapProfile == null
+      )
+        throw new Error('Choose a map profile on a configured stack')
+      return { changed: standIns.setMapProfile(body) }
     })
   } else if (route === 'places' && req.method === 'PUT') {
     put(body => {

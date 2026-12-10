@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import type { HttpError } from '../../common/errors'
 import { googlePlacesStub } from '../../test/googlePlacesStub'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import { eventGeocoder, photonCoordinates } from './eventGeocoder'
@@ -193,7 +194,7 @@ describe('event address geocoding', function () {
     release()
     await Promise.all(waiting)
   })
-  it('queries Google before old fallback cache and never stores Google coordinates there', async () => {
+  it('asks Google alone, keeping its coordinates out of Photon’s cache', async () => {
     const stub = await googlePlacesStub()
     try {
       await f.h.db
@@ -222,21 +223,24 @@ describe('event address geocoding', function () {
       stub.controls.empty = true
       try {
         await geocoder.lookup('1 Demo Way')
-        expect.fail('no match cannot use fallback')
+        expect.fail('no match is not looked up elsewhere')
       } catch (error) {
         expect(error).property('code', 'notFound')
       }
       stub.controls.empty = false
       stub.controls.fail = true
-      expect(await geocoder.lookup('1 Demo Way')).deep.equals({
-        latitude: 1,
-        longitude: 2
-      })
+      // Google down is not answered from Photon's stored point.
+      try {
+        await geocoder.lookup('1 Demo Way')
+        expect.fail('Google down has no other provider')
+      } catch (error) {
+        expect(error).property('code', 'unavailable')
+      }
     } finally {
       await stub.close()
     }
   })
-  it('coalesces Google work, bounds concurrency and recovers through the fallback provider', async () => {
+  it('coalesces Google work, bounds concurrency and asks no other provider while Google is down', async () => {
     const stub = await googlePlacesStub()
     let fallbackCalls = 0
     try {
@@ -261,11 +265,12 @@ describe('event address geocoding', function () {
       expect(stub.calls).length(1)
       stub.controls.fail = true
       stub.controls.delay = 0
-      expect(await geocoder.lookup('Fallback address')).deep.equals({
-        latitude: 34,
-        longitude: 12
-      })
-      expect(fallbackCalls).equals(1)
+      try {
+        await geocoder.lookup('Outage address')
+        expect.fail('Google down has no other provider')
+      } catch (error) {
+        expect(error).property('code', 'unavailable')
+      }
       stub.controls.fail = false
       stub.controls.delay = 2000
       const outcomes = await Promise.allSettled(
@@ -274,13 +279,21 @@ describe('event address geocoding', function () {
           async (_, i) => await geocoder.lookup(`Bounded address ${i}`)
         )
       )
-      expect(outcomes.filter(row => row.status === 'rejected')).length(2)
+      // Two are refused as busy and eight time out; none goes elsewhere.
+      const busy = 'The map is busy. Try again shortly.'
+      const failures = outcomes.map(row =>
+        row.status === 'rejected' ? (row.reason as HttpError) : undefined
+      )
+      expect(failures.map(failure => failure?.code)).deep.equals(
+        Array(10).fill('unavailable')
+      )
+      expect(failures.filter(failure => failure?.message === busy)).length(2)
       stub.controls.delay = 0
-      expect(await geocoder.lookup('Fallback address')).deep.equals({
+      expect(await geocoder.lookup('Outage address')).deep.equals({
         latitude: 34,
         longitude: 12
       })
-      expect(fallbackCalls).equals(9)
+      expect(fallbackCalls).equals(0)
     } finally {
       await stub.close()
     }

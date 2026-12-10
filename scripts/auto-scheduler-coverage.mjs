@@ -71,6 +71,15 @@ const tsSuites = [
   'src/server/routes/venues.integration.test.ts',
   'src/server/notifications/venueNotifications.integration.test.ts',
   'src/server/location/googlePlaces.test.ts',
+  // No map and no suggestions while Google Places is down, and the
+  // geocoder's own busy refusal kept apart from it.
+  'src/server/location/eventGeocoder.unit.test.ts',
+  'src/server/routes/eventLocation.unit.test.ts',
+  'src/server/routes/location.unit.test.ts',
+  // A phone keeps an event's point through a Google outage.
+  'src/app/sync/cachingClient.test.ts',
+  // A Google outage reported to crash reporting at a slow rate.
+  'src/server/location/googleOutage.unit.test.ts',
   'src/server/media/images.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/jsonBody.integration.test.ts',
@@ -173,6 +182,8 @@ const appSuites = [
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
   'src/app/screens/EventInfoTab.test.tsx',
+  // The event page hands the Info tab's notices to the shell's toast.
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
   'src/app/screens/GameFormScreen.create.test.tsx',
   'src/app/screens/GameFormScreen.edit.test.tsx',
   'src/app/components/EventVenueFields.test.tsx',
