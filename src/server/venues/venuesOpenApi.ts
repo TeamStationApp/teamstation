@@ -1,5 +1,22 @@
 import { FIELD_SIZES } from '../../common/venues'
 
+export const timedBlackoutsSchema = {
+  type: 'array',
+  maxItems: 366,
+  items: {
+    type: 'object',
+    required: ['date', 'start', 'end'],
+    properties: {
+      date: { type: 'string', format: 'date' },
+      start: { type: 'string', pattern: '^(?:[01][0-9]|2[0-3]):(?:00|30)$' },
+      end: {
+        type: 'string',
+        pattern: '^(?:(?:[01][0-9]|2[0-3]):(?:00|30)|24:00)$'
+      }
+    }
+  }
+}
+
 /** The venue registry's paths, merged into `openApiDocument`. */
 export function venuePaths(errorResponse: unknown): Record<string, unknown> {
   const errors = {
@@ -98,6 +115,7 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
         description: 'Null uses the venue’s default hours.'
       },
       blackouts: dates,
+      timedBlackouts: timedBlackoutsSchema,
       photo
     }
   }
@@ -186,6 +204,7 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
             defaultHours: weeklyHours,
             defaultWindows: windows,
             defaultBlackouts: dates,
+            defaultTimedBlackouts: timedBlackoutsSchema,
             photo
           }
         }),
