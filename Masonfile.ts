@@ -35,7 +35,7 @@ import { buildPlan } from './scripts/buttonIconsBuild.mjs'
 // `holdInputStrip` variant, never the default one other test runs install.
 // The slow-motion spec names such a build by the app kinds
 // `teamstation-hold-ios` / `teamstation-hold-android`; until
-// teamstation-devops's runner can ask Mason for a build made with a parameter,
+// the end-to-end runner can ask Mason for a build made with a parameter,
 // it Blocks those kinds `mason-gap:test-build-variant`.
 //
 // `master` publishes `app.teamstation.app`. Any other branch, and any build

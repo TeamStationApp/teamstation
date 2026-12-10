@@ -2,27 +2,34 @@
 //
 //   run <teamstation file> [--scenario s] [--surface s] [--stack <id | e2e-NN>] [--fault f]
 //       [--stage s] [--accept-goldens <checkpoint>…] [--label l] [--build-ref r] [--run-dir d]
-//       [--artifacts d] [--checkout <ts>] [--keep-screens] [--stack-handle <file>] [--run-id id]
+//       [--artifacts d] [--keep-screens] [--stack-handle <file>] [--run-id id]
 //       [--exclude-devices <id>@<node>,…] [--allow-cloud] [--dev-space <bucket>/<region>]
 //       --app <kind>=<id>… [--secrets -]
-//   sweep [--ref r | --checkout <ts>] [--category c] [--only <spec#scenario[@surface]>…] [--stacks K] [--names <e2e-NN>… | --address-label l]
+//   sweep [--category c] [--only <spec#scenario[@surface]>…] [--stacks K] [--names <e2e-NN>… | --address-label l]
 //         [--max-devices ios-phone=1,android-phone=1] [--exclude-devices <id>@<node>,…] [--allow-cloud] [--fault f] [--accept-goldens <checkpoint>…]
 //       [--browser-droplets N] [--browser-slots N] [--size s] [--browser-size s] [--stage s] [--build-ref r] [--app <kind>=<id>…]
 //       --dev-space <bucket>/<region> [--secrets -]
-//   judge-eval --checkout <ts> [--import-from-store <dir>] [--budget-usd n] [--secrets -]
+//   judge-eval [--import-from-store <dir>] [--budget-usd n] [--secrets -]
 //   secrets check [--secrets -]
-//   stack up [--ref r] [--checkout <ts>] [--label l] [--name e2e-NN | --address-label l] [--bench-ip a] [--size s] [--services real-dictation,google-maps,stream-publisher,rtmp-bench]
+//   stack up [--ref r (default: this checkout's HEAD)] [--label l] [--name e2e-NN | --address-label l] [--bench-ip a] [--size s] [--services real-dictation,google-maps,stream-publisher,rtmp-bench]
 //       --dev-space <bucket>/<region> [--secrets -]
 //   stack down <id>
 //   stack status | prune
 //   devices
-//   doctor [--checkout <ts>] [--category c | --only <spec#scenario[@surface]>…]
+//   doctor [--category c | --only <spec#scenario[@surface]>…]
 //   exec [--secret-names a,b] [--secrets -] [--run-dir d] -- <command…>
 //   goldens import --from-store <dir> --manifest <file> --to <stage> [--secrets -]
-//   goldens pins --manifest <file> --checkout <ts>
+//   goldens pins --manifest <file>
 //   goldens merge --from <stage> --to <stage> [--secrets -]
 //   goldens drop --stage <stage> [--secrets -]
-//   goldens prune --checkout <ts> [--dry-run] [--secrets -]
+//   goldens prune [--dry-run] [--secrets -]
+//
+// The runner runs the checkout it is in (load.mjs TEAMSTATION_ROOT): its
+// specs, its harness, its goldens pins and its manifest. `--checkout` is
+// refused, naming the checkout to cd to; to run an older commit, check it
+// out, and that commit's runner runs it. A sweep runs this checkout's HEAD
+// only: `--ref` is refused, as are uncommitted changes to tracked files and
+// a HEAD no branch on origin points at (sweep.mjs checkoutFor).
 //
 // Exit codes: 0 passed, 1 failed, 2 blocked or refused, 3 harness error, 4
 // needs review or unbaselined; `run --fault` exits 0 when the fault was
@@ -45,7 +52,7 @@
 // committed settings, the client, the pinned binary and its drivers/, the
 // runner's daemon home, the tools (tools.mjs checkTools), a local `mason
 // daemon` browser opened and screenshotted, which testing secrets Mason
-// has, and, with a checkout, the Mason shortfalls of the selected scenarios;
+// has, and the Mason shortfalls of this checkout's selected scenarios;
 // exit 0, or 2 when anything is Blocked or fails. `exec` runs one command
 // with what a run hands over (handover.mjs): a run directory, the named
 // testing secrets (or those on stdin), the handover file and environment;
@@ -98,7 +105,7 @@ import {
 } from './held.mjs'
 import { hubSleep } from './hubOutage.mjs'
 import { judgeEval } from './judgeEval.mjs'
-import { loadMasonClient } from './load.mjs'
+import { loadMasonClient, otherCheckout, TEAMSTATION_ROOT } from './load.mjs'
 import {
   BUILD_KEY_ENV,
   buildKeyOf,
@@ -148,7 +155,7 @@ import {
 } from './stacks/pool.mjs'
 import { dumpWorlds } from './stacks/restore.mjs'
 import { readManifest } from './sweep/items.mjs'
-import { runSweep, sweepDefaults } from './sweep/sweep.mjs'
+import { refRefused, runSweep, sweepDefaults } from './sweep/sweep.mjs'
 import {
   checkTestingSecrets,
   partialDownloads,
@@ -307,7 +314,6 @@ async function stackCommand(words, flags, deps, say) {
         '--secrets-file',
         '--secrets',
         '--ref',
-        '--checkout',
         '--label',
         '--name',
         '--bench-ip',
@@ -318,7 +324,6 @@ async function stackCommand(words, flags, deps, say) {
       ],
       'stack up'
     )
-    const exec = deps.exec ?? execFile
     const upArgs = [
       '--ref',
       '--name',
@@ -328,24 +333,25 @@ async function stackCommand(words, flags, deps, say) {
     ].flatMap(flag => (flags[flag] == null ? [] : [flag, flags[flag]]))
     const options = parseUpArgs(upArgs)
     let label = flags['--label']
-    if (flags['--checkout'] != null) {
-      // The checkout's HEAD commit, whether or not --label is given, so a run on the stack installs the Mason build made there.
+    // Without --ref, this checkout's HEAD commit, whether or not --label is given, so a run on the stack installs the Mason build made there.
+    if (flags['--ref'] == null) {
+      const exec = deps.exec ?? execFile
+      const checkout = deps.checkout ?? TEAMSTATION_ROOT
       if (label == null)
         label = labelFromBranch(
           (
             await exec('git', [
               '-C',
-              flags['--checkout'],
+              checkout,
               'rev-parse',
               '--abbrev-ref',
               'HEAD'
             ])
           ).stdout.trim()
         )
-      if (flags['--ref'] == null)
-        options.ref = (
-          await exec('git', ['-C', flags['--checkout'], 'rev-parse', 'HEAD'])
-        ).stdout.trim()
+      options.ref = (
+        await exec('git', ['-C', checkout, 'rev-parse', 'HEAD'])
+      ).stdout.trim()
     }
     if (label == null && !/^[0-9a-f]{40}$/.test(options.ref))
       label = labelFromBranch(options.ref)
@@ -403,8 +409,8 @@ async function goldensCommand(words, flags, deps, say) {
     return flags[name]
   }
   if (action === 'pins') {
-    only(flags, ['--manifest', '--checkout'], 'goldens pins')
-    const checkout = resolve(need('--checkout'))
+    only(flags, ['--manifest'], 'goldens pins')
+    const checkout = deps.checkout ?? TEAMSTATION_ROOT
     writePins({
       manifest: resolve(need('--manifest')),
       checkout,
@@ -454,12 +460,8 @@ async function goldensCommand(words, flags, deps, say) {
     return 0
   }
   if (action === 'prune') {
-    only(
-      flags,
-      ['--checkout', '--dry-run', '--secrets-file', '--secrets'],
-      'goldens prune'
-    )
-    const checkout = resolve(need('--checkout'))
+    only(flags, ['--dry-run', '--secrets-file', '--secrets'], 'goldens prune')
+    const checkout = deps.checkout ?? TEAMSTATION_ROOT
     const suite = readSuite(checkout)
     const { pinned, commits } = await pinnedAtRefs({
       checkout,
@@ -576,7 +578,7 @@ export const DOCTOR_PAGE = `data:text/html,${encodeURIComponent('<!doctype html>
  * before it answered.
  */
 export async function doctor(flags, deps, say) {
-  only(flags, ['--checkout', '--category', '--only'], 'doctor')
+  only(flags, ['--category', '--only'], 'doctor')
   if (flags['--category'] != null && flags['--only'] != null)
     throw new Blocked('give --category or --only, not both')
   const env = deps.env ?? process.env
@@ -758,26 +760,24 @@ export async function doctor(flags, deps, say) {
     })
   }
 
-  // The selected scenarios' shortfalls.
-  if (flags['--checkout'] != null) {
-    await attempt('shortfalls', async () => {
-      const checkout = resolve(flags['--checkout'])
-      const picked = doctorSelection(readManifest(checkout), {
-        category: flags['--category'],
-        only: flags['--only'] ?? []
-      })
-      const rows = picked.flatMap(row =>
-        preflightShortfalls(manifestNeeds(row, checkout), {
-          scenario: row.key,
-          platform: deps.platform ?? process.platform
-        })
-      )
-      say(
-        `shortfalls of ${picked.length} scenario(s) of ${checkout}${flags['--category'] == null ? '' : ` (category ${flags['--category']})`}:`
-      )
-      for (const line of totalLines(shortfallTotals(rows))) say(line)
+  // This checkout's selected scenarios' shortfalls.
+  await attempt('shortfalls', async () => {
+    const checkout = deps.checkout ?? TEAMSTATION_ROOT
+    const picked = doctorSelection(readManifest(checkout), {
+      category: flags['--category'],
+      only: flags['--only'] ?? []
     })
-  }
+    const rows = picked.flatMap(row =>
+      preflightShortfalls(manifestNeeds(row, checkout), {
+        scenario: row.key,
+        platform: deps.platform ?? process.platform
+      })
+    )
+    say(
+      `shortfalls of ${picked.length} scenario(s) of ${checkout}${flags['--category'] == null ? '' : ` (category ${flags['--category']})`}:`
+    )
+    for (const line of totalLines(shortfallTotals(rows))) say(line)
+  })
   say(blocked === 0 ? 'doctor: ready' : `doctor: ${blocked} check(s) blocked`)
   return blocked === 0 ? 0 : 2
 }
@@ -1073,6 +1073,12 @@ export function stopOnSignals({
   }
 }
 
+/** The runner runs the checkout it is in, every command alike: `--checkout` is refused, naming the checkout to cd to. */
+const refuseCheckout = flags => {
+  if (flags['--checkout'] != null)
+    throw new Blocked(otherCheckout(resolve(flags['--checkout'])))
+}
+
 /** One command; answers its exit code. */
 export async function main(argv, deps = {}) {
   const print = deps.print ?? (line => process.stdout.write(`${line}\n`))
@@ -1088,6 +1094,7 @@ export async function main(argv, deps = {}) {
           'exec runs a command after --: npm run e2e -- exec [--secret-names a,b] [--secrets -] [--run-dir d] -- <command…>'
         )
       const { words, flags } = parseFlags(rest)
+      refuseCheckout(flags)
       if (words.length > 0)
         throw new Blocked(
           `exec takes its command after --, not ${words.join(' ')}`
@@ -1095,6 +1102,7 @@ export async function main(argv, deps = {}) {
       return await execCommand(flags, all.slice(split + 1), deps, say)
     }
     const { words, flags } = parseFlags(rest)
+    refuseCheckout(flags)
     if (command === 'run' && words.length === 1) {
       only(
         flags,
@@ -1115,7 +1123,6 @@ export async function main(argv, deps = {}) {
           '--secrets-file',
           '--secrets',
           '--harness',
-          '--checkout',
           '--bench-ip',
           '--size',
           '--keep-screens',
@@ -1166,7 +1173,6 @@ export async function main(argv, deps = {}) {
             apps: parseApps(flags['--app']),
             secretsFile: flags['--secrets'],
             harness: flags['--harness'],
-            checkout: flags['--checkout'],
             keepScreens: flags['--keep-screens'] === true,
             benchIp: flags['--bench-ip'],
             size: sizeFlag(flags, '--size'),
@@ -1202,11 +1208,11 @@ export async function main(argv, deps = {}) {
       return stopped
     }
     if (command === 'sweep' && words.length === 0) {
+      // A sweep runs this checkout's HEAD: a ref is checked out, never named.
+      if (flags['--ref'] != null) throw new Blocked(refRefused(flags['--ref']))
       only(
         flags,
         [
-          '--ref',
-          '--checkout',
           '--category',
           '--only',
           '--stacks',
@@ -1245,9 +1251,7 @@ export async function main(argv, deps = {}) {
       }
       const { code } = await (deps.runSweep ?? runSweep)(
         {
-          ref: flags['--ref'],
-          checkout: flags['--checkout'],
-          // The branch every build is requested on, for a --ref or --checkout that is a commit.
+          // The branch every build is requested on, for a HEAD that is on none.
           ...(flags['--build-ref'] == null
             ? {}
             : { buildRef: flags['--build-ref'] }),
@@ -1307,13 +1311,7 @@ export async function main(argv, deps = {}) {
     if (command === 'judge-eval' && words.length === 0) {
       only(
         flags,
-        [
-          '--checkout',
-          '--import-from-store',
-          '--budget-usd',
-          '--secrets-file',
-          '--secrets'
-        ],
+        ['--import-from-store', '--budget-usd', '--secrets-file', '--secrets'],
         'judge-eval'
       )
       if (flags['--secrets-file'] != null) throw new Blocked(NO_SECRETS_FILE)
@@ -1327,7 +1325,7 @@ export async function main(argv, deps = {}) {
         )
       const { code } = await (deps.judgeEval ?? judgeEval)(
         {
-          checkout: flags['--checkout'],
+          checkout: deps.checkout ?? TEAMSTATION_ROOT,
           importFromStore: flags['--import-from-store'],
           budgetUsd: budget,
           secretsFile: flags['--secrets']
@@ -1375,7 +1373,7 @@ export async function main(argv, deps = {}) {
     if (command === 'doctor' && words.length === 0)
       return await doctor(flags, deps, say)
     say(
-      'usage: npm run e2e -- run <file> … | sweep … | judge-eval … | secrets check | stack up|down|status|prune | devices | doctor | exec … -- <command> | goldens import|pins|merge|drop|prune  (src/e2e/README.md)'
+      'usage: npm run e2e -- run <file> … | sweep … | judge-eval … | secrets check | stack up|down|status|prune | devices | doctor | exec … -- <command> | goldens import|pins|merge|drop|prune  (e2e/runner/README.md)'
     )
     return 2
   } catch (error) {

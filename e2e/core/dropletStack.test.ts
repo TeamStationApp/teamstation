@@ -221,7 +221,7 @@ describe('a droplet stack handle at version 4', function () {
       throw new Error('not refused')
     }
     expect(refusal({ version: 3 })).includes(
-      'has a version 3 handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
+      'has a version 3 handle: take it down and bring it up again: npm run e2e -- stack up'
     )
     expect(refusal({ machine: undefined })).includes(
       'its handle has no machine'

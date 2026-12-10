@@ -16,14 +16,15 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { DOCTOR_PAGE, doctorSelection, main, manifestNeeds } from './cli.mjs'
 import { DEFAULTS, loadConfig } from './config.mjs'
+import { TEAMSTATION_ROOT } from './load.mjs'
 import { DEFAULT_MASON_URL, MASON, NO_TARGET } from './mason.mjs'
 import { Blocked, HarnessFault } from './secrets.mjs'
 import { fakeSecrets } from './test/fakes.mjs'
 
 const TOOLS = {
-  ffmpeg: '/devops/ffmpeg',
-  ffprobe: '/devops/ffprobe',
-  tesseract: '/devops/tesseract.mjs'
+  ffmpeg: '/runner/ffmpeg',
+  ffprobe: '/runner/ffprobe',
+  tesseract: '/runner/tesseract.mjs'
 }
 
 describe('npm run e2e -- exec (U21)', () => {
@@ -59,7 +60,7 @@ describe('npm run e2e -- exec (U21)', () => {
     newRunId: () => 'x1',
     toolPaths: () => TOOLS,
     loadMasonClient: () => ({
-      root: '/devops/node_modules/@edge.app/mason-cli'
+      root: '/runner/node_modules/@edge.app/mason-cli'
     }),
     ...extra
   })
@@ -81,7 +82,7 @@ describe('npm run e2e -- exec (U21)', () => {
     const runDir = join(dir, '.config', 'teamstation-e2e', 'runs', 'exec-x1')
     assert.deepEqual(seen, {
       TS_E2E_HANDOVER: join(runDir, 'handover.json'),
-      MASON_CLI_ROOT: '/devops/node_modules/@edge.app/mason-cli',
+      MASON_CLI_ROOT: '/runner/node_modules/@edge.app/mason-cli',
       MASON_CLI_BIN: env.MASON_CLI_BIN,
       // The run's own Mason homes, under its run directory: never ~/.mason.
       MASON_DAEMON_HOME: join(runDir, 'mason', 'daemon'),
@@ -607,10 +608,11 @@ describe('npm run e2e -- doctor (U25)', () => {
       join(d.config.stateDir, 'local.json'),
       JSON.stringify({ browserSlots: 9 })
     )
-    const code = await main(
-      ['doctor', '--checkout', checkoutWith(), '--category', 'streaming'],
-      d
-    )
+    // The runner's checkout: here a fake one, as deps.checkout names it.
+    const code = await main(['doctor', '--category', 'streaming'], {
+      ...d,
+      checkout: checkoutWith()
+    })
     assert.equal(code, 0, said.join('\n'))
     const runDir = join(d.config.stateDir, 'runs', 'doctor-d1')
     for (const line of [
@@ -743,16 +745,10 @@ describe('npm run e2e -- doctor (U25)', () => {
       masonCliBin: async () => '/given/bin/mason'
     })
     assert.equal(
-      await main(
-        [
-          'doctor',
-          '--checkout',
-          checkoutWith(),
-          '--only',
-          'account/mail/reset#sent@web-chromium'
-        ],
-        d
-      ),
+      await main(['doctor', '--only', 'account/mail/reset#sent@web-chromium'], {
+        ...d,
+        checkout: checkoutWith()
+      }),
       2
     )
     // The build key is reported by its variable, never printed.
@@ -798,6 +794,15 @@ describe('npm run e2e -- doctor (U25)', () => {
       said.join('\n')
     )
     assert.ok(said.some(line => line.startsWith('local browser: opened')))
+    // With no checkout named, the shortfalls are the runner's own checkout's.
+    assert.ok(
+      said.some(
+        line =>
+          line.startsWith('shortfalls of ') &&
+          line.endsWith(` scenario(s) of ${TEAMSTATION_ROOT}:`)
+      ),
+      said.join('\n')
+    )
     said.length = 0
     const refused = deps({
       fetchFn: async () => ({ ok: false, status: 404, json: async () => ({}) })
@@ -881,7 +886,7 @@ describe('npm run e2e -- doctor (U25)', () => {
     assert.equal(await main(['doctor', '--label', 'x'], deps()), 2)
     assert.match(
       said.at(-1),
-      /^blocked: doctor takes --checkout, --category, --only, not --label/
+      /^blocked: doctor takes --category, --only, not --label/
     )
     assert.equal(
       await main(['doctor', '--category', 'a', '--only', 'b'], deps()),

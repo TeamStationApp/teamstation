@@ -28,7 +28,6 @@ import {
   installBuild,
   installNetworkFailure,
   isOrdinaryRun,
-  kindSuffixOf,
   pointAtStack,
   RUN_PARAMS_GAP,
   serverLink,
@@ -58,11 +57,11 @@ import {
 } from './config.mjs'
 import {
   checkoutOf,
-  HANDOFF_VERSIONS,
-  harnessVersionOf,
+  HARNESS,
   loadCheckout,
   loadMasonClient,
-  NEWEST_HANDOFF
+  otherCheckout,
+  TEAMSTATION_ROOT
 } from './load.mjs'
 import { masonHomesOf } from './mason.mjs'
 import { fakeRemote } from './mason/fakeRemote.mjs'
@@ -235,13 +234,13 @@ describe("the runner's settings", () => {
       ],
       [20, 3600, 3, 2, 1, 1]
     )
-    assert.equal(config.sweepRef, 'origin/develop')
-    // The TV's kind names its build platform (teamstation-tvos); the old kind holds the same id for a version-2 checkout's specs.
+    // A sweep names no ref: it runs this checkout's HEAD.
+    assert.equal(config.sweepRef, undefined)
+    // The TV's kind names its build platform (teamstation-tvos).
     assert.deepEqual(config.apps, {
       'teamstation-ios': 'app.teamstation.develop',
       'teamstation-android': 'app.teamstation.develop',
-      'teamstation-tvos': 'app.teamstation.tv',
-      'teamstation-tv': 'app.teamstation.tv'
+      'teamstation-tvos': 'app.teamstation.tv'
     })
     assert.equal(config.mailbox, 'scotty@vtex.net')
     assert.deepEqual(config.seats, {})
@@ -1458,19 +1457,6 @@ describe('the app builds', () => {
       'teamstation-tvos'
     )
     assert.equal(appKindFor(['teamstation-tv'], 'tvos'), undefined)
-    // A version-2 checkout names its TV kind teamstation-tv: its suffix is tv; at 3 it is the build platform itself.
-    assert.equal(kindSuffixOf('tvos', 2), 'tv')
-    assert.equal(
-      appKindFor(
-        ['teamstation-ios', 'teamstation-tv'],
-        kindSuffixOf('tvos', 2)
-      ),
-      'teamstation-tv'
-    )
-    assert.equal(kindSuffixOf('tvos', 3), 'tvos')
-    assert.equal(kindSuffixOf('ios', 2), 'ios')
-    assert.equal(kindSuffixOf('android', 3), 'android')
-    assert.equal(kindSuffixOf(undefined, 3), undefined)
   })
 
   it('needs ids only for the kinds the surface and its device roles run, and every kind with no suffix', () => {
@@ -1492,15 +1478,11 @@ describe('the app builds', () => {
       'button-icons-fixture-android',
       'teamstation-web'
     ])
-    // A TV's kind (-tvos, -tv in a version-2 checkout) is needed only for a TV role.
-    const tv = ['teamstation-ios', 'teamstation-tvos', 'teamstation-tv']
+    // A TV's kind (-tvos) is needed only for a TV role.
+    const tv = ['teamstation-ios', 'teamstation-tvos']
     assert.deepEqual(appsFor(tv, 'ios-app'), ['teamstation-ios'])
     assert.deepEqual(appsFor(tv, 'web-chromium', ['tvos']), [
       'teamstation-tvos'
-    ])
-    assert.deepEqual(appsFor(tv, 'web-chromium', ['ios', 'tv']), [
-      'teamstation-ios',
-      'teamstation-tv'
     ])
     assert.deepEqual(appsFor(undefined, 'ios-app'), [])
     assert.deepEqual(
@@ -2406,8 +2388,8 @@ describe("this machine's browser", () => {
 
 describe('a TeamStation checkout', () => {
   /** A checkout with a stand-in sucrase whose register compiles .ts as plain JavaScript, and records that it ran. */
-  const fakeCheckout = (version = 2, extra = '') => {
-    const ts = join(dir, `ts-${version}`)
+  const fakeCheckout = (name = 'ts', extra = '') => {
+    const ts = join(dir, name)
     mkdirSync(join(ts, 'node_modules', 'sucrase'), { recursive: true })
     mkdirSync(join(ts, 'e2e', 'core'), { recursive: true })
     mkdirSync(join(ts, 'e2e', 'tests', 'a', 'b'), { recursive: true })
@@ -2422,7 +2404,7 @@ describe('a TeamStation checkout', () => {
     )
     writeFileSync(
       join(ts, 'e2e', 'core', 'harness.ts'),
-      `exports.HARNESS_VERSION = ${version}\nexports.runScenario = () => {}\nexports.normalizedNeeds = () => ({})\nexports.handoffProblem = () => undefined\n${extra}`
+      `exports.runScenario = () => {}\nexports.normalizedNeeds = () => ({})\nexports.handoffProblem = () => undefined\n${extra}`
     )
     writeFileSync(
       join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'),
@@ -2431,13 +2413,23 @@ describe('a TeamStation checkout', () => {
     return ts
   }
 
-  it("imports a spec through the checkout's sucrase, and finds the checkout from the file", () => {
+  it('is the checkout the runner is in: two folders up, its harness beside the runner', () => {
+    const here = fileURLToPath(new URL('.', import.meta.url))
+    assert.equal(TEAMSTATION_ROOT, join(here, '..', '..'))
+    assert.equal(HARNESS, join(TEAMSTATION_ROOT, 'e2e', 'core', 'harness.ts'))
+    assert.ok(existsSync(HARNESS))
+    assert.equal(checkoutOf(join(here, 'cli.mjs')), TEAMSTATION_ROOT)
+  })
+
+  it("imports a spec and the harness through the checkout's sucrase, the harness having no version", () => {
     const ts = fakeCheckout()
     const file = join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts')
     assert.equal(checkoutOf(file), ts)
-    const loaded = loadCheckout(file)
+    const loaded = loadCheckout(file, { checkout: ts })
+    assert.equal(loaded.checkout, ts)
     assert.equal(loaded.spec.id, 'a/b/c')
-    assert.equal(loaded.harness.HARNESS_VERSION, 2)
+    assert.equal(typeof loaded.harness.runScenario, 'function')
+    assert.equal(loaded.harness.HARNESS_VERSION, undefined)
     assert.equal(globalThis.sucraseRegistered, true)
     assert.throws(
       () => checkoutOf(join(dir, 'nowhere', 'x.e2e.ts')),
@@ -2445,85 +2437,57 @@ describe('a TeamStation checkout', () => {
     )
   })
 
-  it('loads a harness of version 2 or 3, each as its own', () => {
-    assert.deepEqual(HANDOFF_VERSIONS, [2, 3])
-    assert.equal(NEWEST_HANDOFF, 3)
-    for (const version of HANDOFF_VERSIONS) {
-      const loaded = loadCheckout(
-        join(fakeCheckout(version), 'e2e', 'tests', 'a', 'b', 'c.e2e.ts')
-      )
-      assert.equal(loaded.harness.HARNESS_VERSION, version)
-      assert.equal(loaded.spec.id, 'a/b/c')
-    }
+  it('refuses a test file in another checkout, naming it to cd to, and is a harness error for one in none', () => {
+    const ts = fakeCheckout('other')
+    const file = join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts')
+    assert.equal(
+      otherCheckout(ts),
+      `the runner runs the checkout it is in: cd to ${ts} and run npm run -s e2e there`
+    )
+    assert.throws(
+      () => loadCheckout(file),
+      error => error instanceof Blocked && error.message === otherCheckout(ts)
+    )
+    // The runner's own checkout, named or not, is never another.
+    assert.throws(
+      () => loadCheckout(file, { checkout: join(dir, 'elsewhere') }),
+      error => error instanceof Blocked && error.message === otherCheckout(ts)
+    )
+    const loose = join(dir, 'loose.e2e.ts')
+    writeFileSync(loose, '')
+    assert.throws(
+      () => loadCheckout(loose),
+      error =>
+        error.name === 'HarnessFault' &&
+        /is in no TeamStation checkout/.test(error.message)
+    )
   })
 
-  it("reads a checkout's harness version from its harness file's text, without its node_modules", () => {
-    const ts = join(dir, 'text-only')
-    mkdirSync(join(ts, 'e2e', 'core'), { recursive: true })
-    const harness = join(ts, 'e2e', 'core', 'harness.ts')
-    for (const version of [2, 3]) {
-      writeFileSync(
-        harness,
-        `import { x } from './x'\n\n/** The handoff version. */\nexport const HARNESS_VERSION = ${version}\nexport const OTHER = 4\n`
-      )
-      assert.equal(harnessVersionOf(ts), version)
-    }
-    writeFileSync(
-      harness,
-      'export const HARNESS_VERSIONS = [3]\n// HARNESS_VERSION = 3\n'
-    )
-    assert.throws(
-      () => harnessVersionOf(ts),
-      error =>
-        error.name === 'Blocked' &&
-        error.message ===
-          `${harness} has no \`export const HARNESS_VERSION = <n>\` line`
-    )
-    assert.throws(
-      () => harnessVersionOf(join(dir, 'missing')),
-      error =>
-        error.name === 'Blocked' &&
-        error.message ===
-          `no harness at ${join(dir, 'missing', 'e2e', 'core', 'harness.ts')}`
-    )
-    // Another harness file, as loadCheckout takes one.
-    const other = join(ts, 'other.ts')
-    writeFileSync(other, 'export const HARNESS_VERSION = 2\n')
-    assert.equal(harnessVersionOf(ts, { harness: other }), 2)
-  })
-
-  it('rejects a harness of another version, one missing an entry, a spec with no default, and a checkout with no sucrase', () => {
-    // U19: a version-1 harness (TeamStation's before it reads the handover) is a HarnessFault naming the versions the runner writes; so is a version 4.
-    const v1 = fakeCheckout(1)
-    assert.throws(
-      () => loadCheckout(join(v1, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts')),
-      /^HarnessFault: harness version 1, runner writes 2 or 3$/
-    )
-    const v4 = fakeCheckout(4)
-    assert.throws(
-      () => loadCheckout(join(v4, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts')),
-      /^HarnessFault: harness version 4, runner writes 2 or 3$/
-    )
-    const ts = fakeCheckout()
+  it('rejects a harness missing an entry, a spec with no default, and a checkout with no sucrase', () => {
+    const ts = fakeCheckout('entries')
     const partial = join(ts, 'e2e', 'core', 'partial.ts')
-    writeFileSync(partial, 'exports.HARNESS_VERSION = 2\n')
+    writeFileSync(partial, 'exports.runScenario = () => {}\n')
     assert.throws(
       () =>
         loadCheckout(join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'), {
+          checkout: ts,
           harness: partial
         }),
-      /exports no runScenario/
+      /exports no normalizedNeeds/
     )
     const nothing = join(ts, 'e2e', 'tests', 'a', 'b', 'd.e2e.ts')
     writeFileSync(nothing, 'exports.default = 7\n')
-    assert.throws(() => loadCheckout(nothing), /exports no spec as its default/)
+    assert.throws(
+      () => loadCheckout(nothing, { checkout: ts }),
+      /exports no spec as its default/
+    )
     const bare = join(dir, 'bare')
     mkdirSync(join(bare, 'e2e', 'core'), { recursive: true })
     writeFileSync(join(bare, 'package.json'), '{}')
     writeFileSync(join(bare, 'e2e', 'core', 'harness.ts'), '')
     writeFileSync(join(bare, 'x.e2e.ts'), '')
     assert.throws(
-      () => loadCheckout(join(bare, 'x.e2e.ts')),
+      () => loadCheckout(join(bare, 'x.e2e.ts'), { checkout: bare }),
       /has no node_modules\/sucrase/
     )
   })

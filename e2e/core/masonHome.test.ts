@@ -22,7 +22,8 @@ import { fakeMasonHomes } from './masonHomeFakes'
 import { BlockedError } from './result'
 import { inRun } from './runScope'
 
-const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+const UNDER_RUNNER =
+  'run under the end-to-end runner (npm run e2e -- run | exec)'
 
 function refusal(check: () => unknown): string {
   try {

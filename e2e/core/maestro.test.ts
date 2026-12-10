@@ -216,7 +216,8 @@ async function blocked(run: () => unknown): Promise<string> {
   throw new Error('expected a BlockedError')
 }
 
-const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+const UNDER_RUNNER =
+  'run under the end-to-end runner (npm run e2e -- run | exec)'
 
 describe('the client the runner hands over', function () {
   // The run's Mason homes, as the runner hands them: never ~/.mason.

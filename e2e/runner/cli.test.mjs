@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 
 import { main, parseApps, parseFlags, parseMaxDevices } from './cli.mjs'
 import { objectKey, sha256Of, spaceClient } from './goldens.mjs'
+import { TEAMSTATION_ROOT } from './load.mjs'
 import { serveFakeMason, startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
 import { NO_SECRETS_FILE } from './secrets.mjs'
@@ -34,6 +35,8 @@ import { TESTING_SECRETS } from './testingSecrets.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CLI = join(HERE, 'cli.mjs')
+/** A spec in the runner's own checkout, which a child cli.mjs runs with a fake checkout's harness (--harness). */
+const FIXTURE = join(HERE, 'test', 'fixtures', 'camera-role.e2e.ts')
 const POOL = join(HERE, 'stacks', 'pool.mjs')
 const SUITE = {
   directory: 'teamstation',
@@ -94,8 +97,7 @@ describe('npm run e2e', () => {
     )
     writeFileSync(
       join(ts, 'e2e', 'core', 'harness.ts'),
-      `exports.HARNESS_VERSION = 2
-exports.normalizedNeeds = spec => ({ id: spec.id, stack: 'none', services: [], fixtures: [], apps: [], secrets: [], surfaces: { 'ios-app': { devices: [] } }, scenarios: ['one'], manual: false })
+      `exports.normalizedNeeds = spec => ({ id: spec.id, stack: 'none', services: [], fixtures: [], apps: [], secrets: [], surfaces: { 'ios-app': { devices: [] } }, scenarios: ['one'], manual: false })
 exports.handoffProblem = () => undefined
 exports.runScenario = async (spec, scenario, handoff) => {
   const result = { scenario: spec.id + '#' + scenario, surface: handoff.surface, status: 'passed', checkpoints: [] }
@@ -192,6 +194,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
   it('answers usage, and refusals with exit 2', async () => {
     assert.equal(await main([], { print }), 2)
     assert.match(said.at(-1), /^usage: npm run e2e -- run/)
+    assert.match(said.at(-1), /\(e2e\/runner\/README\.md\)$/)
     assert.equal(await main(['run', 'f', '--bogus', 'x'], { print }), 2)
     assert.match(said.at(-1), /^blocked: run takes .*not --bogus/)
     assert.equal(
@@ -209,7 +212,31 @@ exports.runScenario = async (spec, scenario, handoff) => {
       2
     )
     assert.equal(await main(['goldens', 'pins'], { print }), 2)
-    assert.match(said.at(-1), /goldens pins needs --checkout/)
+    assert.match(said.at(-1), /goldens pins needs --manifest/)
+  })
+
+  it('refuses --checkout on every command with the cd message, exit 2, before anything runs', async () => {
+    const runSweep = async () => assert.fail('no sweep runs')
+    const judgeEval = async () => assert.fail('no judge-eval runs')
+    for (const argv of [
+      ['run', 'e2e/tests/a.e2e.ts', '--checkout', '/elsewhere/ts'],
+      ['sweep', '--checkout', '/elsewhere/ts'],
+      ['stack', 'up', '--checkout', '/elsewhere/ts'],
+      ['doctor', '--checkout', '/elsewhere/ts'],
+      ['goldens', 'prune', '--checkout', '/elsewhere/ts'],
+      ['judge-eval', '--checkout', '/elsewhere/ts'],
+      ['exec', '--checkout', '/elsewhere/ts', '--', 'true']
+    ]) {
+      said = []
+      assert.equal(
+        await main(argv, { print, runSweep, judgeEval }),
+        2,
+        argv.join(' ')
+      )
+      assert.deepEqual(said, [
+        'blocked: the runner runs the checkout it is in: cd to /elsewhere/ts and run npm run -s e2e there'
+      ])
+    }
   })
 
   it("checks the names handed over on stdin and Mason's testing secrets by name, printing no value", async () => {
@@ -340,11 +367,12 @@ exports.runScenario = async (spec, scenario, handoff) => {
         goldens: { 'a/b/c#one/x/w': { sha256: 'a'.repeat(64) } }
       })
     )
+    // Into the runner's checkout: here a fake one, as deps.checkout names it.
     assert.equal(
-      await main(
-        ['goldens', 'pins', '--manifest', manifest, '--checkout', ts],
-        { print }
-      ),
+      await main(['goldens', 'pins', '--manifest', manifest], {
+        print,
+        checkout: ts
+      }),
       0
     )
     assert.equal(
@@ -397,7 +425,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       ['import', '--from-store', dir, '--manifest', 'm', '--to', 'develop'],
       ['merge', '--from', 'a', '--to', 'b'],
       ['drop', '--stage', 'a'],
-      ['prune', '--checkout', dir]
+      ['prune']
     ]) {
       assert.equal(
         await main(['goldens', ...args], {
@@ -461,9 +489,10 @@ exports.runScenario = async (spec, scenario, handoff) => {
       stderr: ''
     })
     assert.equal(
-      await main(['goldens', 'prune', '--checkout', ts, '--dry-run'], {
+      await main(['goldens', 'prune', '--dry-run'], {
         ...deps,
-        exec
+        exec,
+        checkout: ts
       }),
       0
     )
@@ -473,7 +502,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       )
     )
     assert.equal(
-      await main(['goldens', 'prune', '--checkout', ts], { ...deps, exec }),
+      await main(['goldens', 'prune'], { ...deps, exec, checkout: ts }),
       0
     )
     assert.equal(
@@ -640,7 +669,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
     assert.deepEqual(maestro.calls.at(-1), ['close'])
   })
 
-  it("stack up --checkout deploys the checkout's HEAD commit, with or without --label, unless --ref names one", async () => {
+  it("stack up deploys this checkout's HEAD commit, with or without --label, unless --ref names one", async () => {
     const HEAD = 'c0ffee0123456789c0ffee0123456789c0ffee01'
     const ups = []
     const gitCalls = []
@@ -648,6 +677,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       print,
       readStdin: () => '{"mason":"m"}',
       config: { runsDir: dir, file: 'x' },
+      checkout: '/ts',
       exec: async (file, args) => {
         gitCalls.push(args.join(' '))
         return {
@@ -666,10 +696,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
     }
     const labels = []
     const up = async (...flags) =>
-      await main(
-        ['stack', 'up', '--checkout', '/ts', ...flags, '--secrets', '-'],
-        deps
-      )
+      await main(['stack', 'up', ...flags, '--secrets', '-'], deps)
     assert.equal(await up(), 0)
     assert.deepEqual([ups[0].ref, ups[0].label], [HEAD, 'some-branch'])
     assert.equal(said.at(-1), `handle: ${join(dir, 'handle.json')}`)
@@ -678,9 +705,11 @@ exports.runScenario = async (spec, scenario, handoff) => {
     assert.equal(await up('--label', 'my-label'), 0)
     assert.deepEqual([ups[1].ref, ups[1].label], [HEAD, 'my-label'])
     assert.deepEqual(gitCalls, ['-C /ts rev-parse HEAD'])
-    // --ref wins over the checkout's commit.
+    // --ref wins over the checkout's commit, and git is asked nothing.
+    gitCalls.length = 0
     assert.equal(await up('--label', 'my-label', '--ref', 'b'.repeat(40)), 0)
     assert.equal(ups[2].ref, 'b'.repeat(40))
+    assert.deepEqual(gitCalls, [])
     // --address-label: the lane label a stack without --name takes its pair with; none by default.
     assert.equal(await up('--address-label', 'lane-a'), 0)
     assert.deepEqual(labels, [undefined, undefined, undefined, 'lane-a'])
@@ -701,6 +730,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       {
         print,
         run: {
+          checkout: ts,
           env: {
             HOME: dir,
             MASON_API_KEY: 'mason-key-value-22',
@@ -821,7 +851,9 @@ exports.runScenario = async (spec, scenario, handoff) => {
         [
           CLI,
           'run',
-          join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'),
+          FIXTURE,
+          '--harness',
+          join(ts, 'e2e', 'core', 'harness.ts'),
           '--stack',
           'e2e-06',
           '--run-dir',
@@ -929,7 +961,9 @@ exports.runScenario = async (spec, scenario, handoff) => {
         [
           CLI,
           'run',
-          join(ts, 'e2e', 'tests', 'a', 'b', 'c.e2e.ts'),
+          FIXTURE,
+          '--harness',
+          join(ts, 'e2e', 'core', 'harness.ts'),
           '--run-dir',
           join(dir, 'run2'),
           '--secrets-file',
@@ -1062,12 +1096,23 @@ exports.runScenario = async (spec, scenario, handoff) => {
       deps.print('swept')
       return { code: 1 }
     }
+    // A sweep runs this checkout's HEAD: --ref is refused before anything runs.
+    assert.equal(
+      await main(['sweep', '--ref', 'paul/x', '--secrets', '-'], {
+        runSweep,
+        print
+      }),
+      2
+    )
+    assert.equal(
+      said.at(-1),
+      "blocked: a sweep runs this checkout's HEAD, not --ref paul/x: check paul/x out and sweep there"
+    )
+    assert.deepEqual(asked, [])
     assert.equal(
       await main(
         [
           'sweep',
-          '--ref',
-          'paul/x',
           '--only',
           'a/b/c#d',
           'a/b/e#f@ios-app',
@@ -1087,8 +1132,6 @@ exports.runScenario = async (spec, scenario, handoff) => {
       1
     )
     assert.deepEqual(asked[0], {
-      ref: 'paul/x',
-      checkout: undefined,
       category: 'account',
       only: ['a/b/c#d', 'a/b/e#f@ios-app'],
       stacks: 4,
@@ -1104,15 +1147,13 @@ exports.runScenario = async (spec, scenario, handoff) => {
       secretsFile: '-'
     })
     assert.ok(said.includes('swept'))
-    await main(['sweep', '--checkout', '/ts', '--secrets', '-'], {
+    await main(['sweep', '--secrets', '-'], {
       runSweep,
       print
     })
     await main(
       [
         'sweep',
-        '--checkout',
-        '/ts',
         '--size',
         's-8vcpu-16gb',
         '--browser-size',
@@ -1128,26 +1169,18 @@ exports.runScenario = async (spec, scenario, handoff) => {
     )
     asked.pop()
     // The branch a build is requested on, for a ref that is a commit.
-    await main(
-      ['sweep', '--checkout', '/ts', '--build-ref', 'paul/b', '--secrets', '-'],
-      { runSweep, print }
-    )
+    await main(['sweep', '--build-ref', 'paul/b', '--secrets', '-'], {
+      runSweep,
+      print
+    })
     assert.equal(asked.pop().buildRef, 'paul/b')
     // A size is checked when it is read, before the sweep makes anything.
     said = []
     assert.equal(
-      await main(
-        [
-          'sweep',
-          '--checkout',
-          '/ts',
-          '--browser-size',
-          'c-8',
-          '--secrets',
-          '-'
-        ],
-        { runSweep, print }
-      ),
+      await main(['sweep', '--browser-size', 'c-8', '--secrets', '-'], {
+        runSweep,
+        print
+      }),
       2
     )
     assert.ok(
@@ -1160,18 +1193,10 @@ exports.runScenario = async (spec, scenario, handoff) => {
     )
     // A malformed --dev-space is the caller's mistake too: Blocked, exit 2, never a failure.
     assert.equal(
-      await main(
-        [
-          'sweep',
-          '--checkout',
-          '/ts',
-          '--dev-space',
-          'example-bucket',
-          '--secrets',
-          '-'
-        ],
-        { runSweep, print }
-      ),
+      await main(['sweep', '--dev-space', 'example-bucket', '--secrets', '-'], {
+        runSweep,
+        print
+      }),
       2
     )
     assert.equal(
@@ -1189,7 +1214,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
       [2, 2, [], '-']
     )
     // --names alone: the sweep's stacks, plain and with services, take its names.
-    await main(['sweep', '--checkout', '/ts', '--names', 'e2e-06', 'e2e-07'], {
+    await main(['sweep', '--names', 'e2e-06', 'e2e-07'], {
       runSweep,
       print
     })
@@ -1208,11 +1233,11 @@ exports.runScenario = async (spec, scenario, handoff) => {
     )
     // --browser-slots: this sweep's Mac browser scenarios at once; absent, the settings decide.
     asked.length = 0
-    await main(['sweep', '--checkout', '/ts', '--browser-slots', '1'], {
+    await main(['sweep', '--browser-slots', '1'], {
       runSweep,
       print
     })
-    await main(['sweep', '--checkout', '/ts'], { runSweep, print })
+    await main(['sweep'], { runSweep, print })
     assert.deepEqual(
       [asked[0].browserSlots, 'browserSlots' in asked[1]],
       [1, false]
@@ -1258,8 +1283,6 @@ exports.runScenario = async (spec, scenario, handoff) => {
       await main(
         [
           'sweep',
-          '--checkout',
-          '/ts',
           '--fault',
           'drop-socket',
           '--accept-goldens',
@@ -1276,17 +1299,17 @@ exports.runScenario = async (spec, scenario, handoff) => {
       [asked[0].fault, asked[0].acceptGoldens],
       ['drop-socket', ['home', 'menu']]
     )
-    await main(['sweep', '--checkout', '/ts', '--secrets', '-'], {
+    await main(['sweep', '--secrets', '-'], {
       runSweep,
       print
     })
     assert.deepEqual(['fault' in asked[1], asked[1].acceptGoldens], [false, []])
     said = []
     assert.equal(
-      await main(
-        ['sweep', '--checkout', '/ts', '--accept-goldens', '--secrets', '-'],
-        { runSweep, print }
-      ),
+      await main(['sweep', '--accept-goldens', '--secrets', '-'], {
+        runSweep,
+        print
+      }),
       2
     )
     assert.ok(
@@ -1304,8 +1327,6 @@ exports.runScenario = async (spec, scenario, handoff) => {
       await main(
         [
           'sweep',
-          '--checkout',
-          '/ts',
           '--exclude-devices',
           'FAKE13PRO01@node-k,FAKEPIXEL801@node-k',
           '--secrets',
@@ -1319,25 +1340,17 @@ exports.runScenario = async (spec, scenario, handoff) => {
       'FAKE13PRO01@node-k',
       'FAKEPIXEL801@node-k'
     ])
-    await main(['sweep', '--checkout', '/ts', '--secrets', '-'], {
+    await main(['sweep', '--secrets', '-'], {
       runSweep,
       print
     })
     assert.equal('excludeDevices' in asked[1], false)
     said = []
     assert.equal(
-      await main(
-        [
-          'sweep',
-          '--checkout',
-          '/ts',
-          '--exclude-devices',
-          'IPHONE1',
-          '--secrets',
-          '-'
-        ],
-        { runSweep, print }
-      ),
+      await main(['sweep', '--exclude-devices', 'IPHONE1', '--secrets', '-'], {
+        runSweep,
+        print
+      }),
       2
     )
     assert.ok(
@@ -1369,8 +1382,6 @@ exports.runScenario = async (spec, scenario, handoff) => {
       await main(
         [
           'judge-eval',
-          '--checkout',
-          '/ts',
           '--import-from-store',
           '/store',
           '--budget-usd',
@@ -1378,7 +1389,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
           '--secrets',
           '-'
         ],
-        { judgeEval, print }
+        { judgeEval, print, checkout: '/ts' }
       ),
       0
     )
@@ -1389,21 +1400,23 @@ exports.runScenario = async (spec, scenario, handoff) => {
       secretsFile: '-'
     })
     assert.equal(
-      await main(['judge-eval', '--checkout', '/ts', '--budget-usd', '0'], {
+      await main(['judge-eval', '--budget-usd', '0'], {
         judgeEval,
         print
       }),
       2
     )
     assert.equal(
-      await main(['judge-eval', '--checkout', '/ts', '--secrets-file', '/s'], {
+      await main(['judge-eval', '--secrets-file', '/s'], {
         judgeEval,
         print
       }),
       2
     )
     assert.equal(said.at(-1), `blocked: ${NO_SECRETS_FILE}`)
-    await main(['judge-eval', '--checkout', '/ts'], { judgeEval, print })
+    // Without deps.checkout, the checkout the runner is in.
+    await main(['judge-eval'], { judgeEval, print })
     assert.equal(asked[1].budgetUsd, undefined)
+    assert.equal(asked[1].checkout, TEAMSTATION_ROOT)
   })
 })

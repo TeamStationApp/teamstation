@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   existsSync,
@@ -26,6 +27,7 @@ import {
   slugOf
 } from '../harness.mjs'
 import { HeldReleases } from '../held.mjs'
+import { TEAMSTATION_ROOT } from '../load.mjs'
 import { masonHomesOf } from '../mason.mjs'
 import { fakeRemoteFor, startFakeMason } from '../mason/fakeMason.mjs'
 import { fakeRemote } from '../mason/fakeRemote.mjs'
@@ -68,7 +70,9 @@ import {
   summarize
 } from './scheduler.mjs'
 import {
+  checkoutFor,
   claimSweepDir,
+  refRefused,
   RUN_RELEASE_GRACE_MS,
   runSweep,
   SERVER_SIDE,
@@ -131,7 +135,7 @@ describe('the sweep items', () => {
     delete process.env.MASON_DAEMON_HOME
   })
 
-  it('takes each scenario on each surface, less streaming at harness version 2, by category and --only, and refuses an --only that matches nothing', () => {
+  it('takes each scenario on each surface, streaming included, by category and --only, and refuses an --only that matches nothing', () => {
     const scenarios = [
       scenario('app-shell/search/live-jev#real-ranking'),
       scenario('app-shell/splash/phone-launch#frames', {
@@ -148,12 +152,6 @@ describe('the sweep items', () => {
       }),
       scenario('account/sign-in/password#baseline-account')
     ]
-    assert.deepEqual(itemsOf(scenarios, { harnessVersion: 2 }).map(keyOf), [
-      'app-shell/search/live-jev#real-ranking@web-chromium',
-      'app-shell/splash/phone-launch#frames@ios-app',
-      'app-shell/splash/phone-launch#frames@web-chromium',
-      'account/sign-in/password#baseline-account@web-chromium'
-    ])
     assert.deepEqual(itemsOf(scenarios).map(keyOf), [
       'app-shell/search/live-jev#real-ranking@web-chromium',
       'app-shell/splash/phone-launch#frames@ios-app',
@@ -196,7 +194,7 @@ describe('the sweep items', () => {
     )
   })
 
-  it('selects the streaming scenarios at harness version 3, each exclusive and on the Mac, owner-panel included, and leaves them out at 2', () => {
+  it('selects the streaming scenarios, each exclusive and on the Mac, owner-panel included', () => {
     const video = {
       'web-chromium': {
         devices: [],
@@ -236,13 +234,7 @@ describe('the sweep items', () => {
       scenario('account/sign-in/password#baseline-account'),
       ...streaming
     ]
-    // The checkout's own harness file says which: version 3 selects them, version 2 leaves them out.
     const checkout = join(dir, 'ts')
-    mkdirSync(join(checkout, 'e2e', 'core'), { recursive: true })
-    writeFileSync(
-      join(checkout, 'e2e', 'core', 'harness.ts'),
-      'export const HARNESS_VERSION = 3\n'
-    )
     const items = itemsOf(scenarios, { category: 'streaming', checkout })
     assert.deepEqual(items.map(keyOf), [
       'streaming/targeted/owner-panel#unanswered-read@web-chromium',
@@ -255,22 +247,6 @@ describe('the sweep items', () => {
       assert.equal(item.placement, 'mac', keyOf(item))
     }
     assert.deepEqual(items[0].services, ['stream-publisher'])
-    writeFileSync(
-      join(checkout, 'e2e', 'core', 'harness.ts'),
-      'export const HARNESS_VERSION = 2\n'
-    )
-    assert.deepEqual(
-      itemsOf(scenarios, { category: 'streaming', checkout }),
-      []
-    )
-    assert.deepEqual(itemsOf(scenarios, { checkout }).map(keyOf), [
-      'account/sign-in/password#baseline-account@web-chromium'
-    ])
-    // A checkout with no harness file is Blocked naming it.
-    assert.throws(
-      () => itemsOf(scenarios, { checkout: join(dir, 'none') }),
-      /^Blocked: no harness at .*none\/e2e\/core\/harness\.ts$/
-    )
   })
 
   it('places a no-video, no-GPU browser scenario on a droplet, and video, GPU, devices and dump worlds on the Mac', () => {
@@ -2210,7 +2186,6 @@ describe('a sweep', () => {
         commit: 'c0ffee0123456789c0ffee0123456789c0ffee01'
       }),
       readManifest: () => scenarios,
-      harnessVersionOf: () => 3,
       api: async (method, path) => {
         if (method === 'GET' && path.startsWith('/droplets?tag_name='))
           return { droplets: [] }
@@ -2272,7 +2247,6 @@ describe('a sweep', () => {
     })
     const { code } = await runSweep(
       {
-        ref: 'paul/x',
         stacks: 1,
         browserDroplets: 1,
         benchIp: '203.0.113.9',
@@ -2312,7 +2286,6 @@ describe('a sweep', () => {
     const shared = depsOf({ scenarios: [scenario('a/x/one#s')] })
     const refused = await runSweep(
       {
-        ref: 'paul/x',
         stacks: 1,
         browserDroplets: 0,
         stage: 'develop',
@@ -2329,7 +2302,7 @@ describe('a sweep', () => {
     assert.deepEqual(shared.ups, [])
   })
 
-  it("hands every run, the Mac's and the browser droplets', the sweep's ref as its build ref: --ref, else --checkout's branch, else a detached checkout's commit", async () => {
+  it("hands every run, the Mac's and the browser droplets', the sweep's build ref: --build-ref, else the checkout's branch, else a detached checkout's commit", async () => {
     const COMMIT = 'c0ffee0123456789c0ffee0123456789c0ffee01'
     const refsOf = async (options, branch) => {
       const macRuns = []
@@ -2366,20 +2339,17 @@ describe('a sweep', () => {
         deps.ups.map(up => up.ref)
       ]
     }
-    assert.deepEqual(await refsOf({ ref: 'paul/x' }, 'paul/x'), [
-      ['paul/x'],
-      ['paul/x'],
+    assert.deepEqual(await refsOf({ buildRef: 'paul/b' }, 'paul/x'), [
+      ['paul/b'],
+      ['paul/b'],
       [COMMIT]
     ])
-    assert.deepEqual(
-      await refsOf({ checkout: join(dir, 'ts') }, 'paul/fromCheckout'),
-      [['paul/fromCheckout'], ['paul/fromCheckout'], [COMMIT]]
-    )
-    assert.deepEqual(await refsOf({ checkout: join(dir, 'ts') }, 'HEAD'), [
-      [COMMIT],
-      [COMMIT],
+    assert.deepEqual(await refsOf({}, 'paul/fromCheckout'), [
+      ['paul/fromCheckout'],
+      ['paul/fromCheckout'],
       [COMMIT]
     ])
+    assert.deepEqual(await refsOf({}, 'HEAD'), [[COMMIT], [COMMIT], [COMMIT]])
   })
 
   describe('the builds its Mac items install', () => {
@@ -2395,7 +2365,7 @@ describe('a sweep', () => {
     /** Two iPhone items installing the iOS app, at a commit Mason has no build of; `order` the Mason calls and the runs, as they happen. */
     const sweepOf = ({
       branch = 'paul/x',
-      options = { ref: 'paul/x' },
+      options = {},
       runs = { listStatus: 403, publishes: [BUILT] }
     } = {}) => {
       const order = []
@@ -2547,7 +2517,6 @@ describe('a sweep', () => {
         (
           await runSweep(
             {
-              ref: 'paul/x',
               stacks: 1,
               browserDroplets: 0,
               benchIp: '203.0.113.9'
@@ -2616,7 +2585,6 @@ describe('a sweep', () => {
         (
           await runSweep(
             {
-              ref: 'paul/x',
               stacks: 1,
               browserDroplets: 0,
               benchIp: '203.0.113.9'
@@ -2730,7 +2698,6 @@ describe('a sweep', () => {
         (
           await runSweep(
             {
-              ref: 'paul/x',
               stacks: 1,
               browserDroplets: 0,
               benchIp: '203.0.113.9'
@@ -2830,7 +2797,6 @@ describe('a sweep', () => {
       })
       await runSweep(
         {
-          ref: 'paul/x',
           stacks: 1,
           browserDroplets: 0,
           benchIp: '203.0.113.9'
@@ -2871,7 +2837,6 @@ describe('a sweep', () => {
       })
       await runSweep(
         {
-          ref: 'paul/x',
           stacks: 1,
           browserDroplets: 0,
           benchIp: '203.0.113.9'
@@ -2912,7 +2877,6 @@ describe('a sweep', () => {
     deps.config = { ...deps.config, excludeDevices: ['IPHONE1@node-k'] }
     const { code } = await runSweep(
       {
-        ref: 'paul/x',
         stacks: 1,
         browserDroplets: 0,
         excludeDevices: ['PIXEL1@node-k']
@@ -2992,7 +2956,7 @@ describe('a sweep', () => {
       })
     })
     const { summary, dir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     assert.deepEqual(
@@ -3149,7 +3113,7 @@ describe('a sweep', () => {
       'c0ffee0123456789c0ffee0123456789c0ffee01'
     )
     assert.equal(dropletCalls[0].options.stage, 'paul_e2eInfraSplit')
-    // No maestro-d is built on a browser droplet: the packed Mason client comes with devops.
+    // No maestro-d is built on a browser droplet: the packed Mason client comes with the runner's packages.
     assert.equal('maestroRef' in dropletCalls[0].options, false)
     // Every stack is brought up on --dev-space's Space.
     assert.deepEqual(
@@ -3283,7 +3247,7 @@ describe('a sweep', () => {
       deps.clock = () => now
       deps.sleep = async ms => (now += Math.max(ms, 1))
       const { code, summary } = await runSweep(
-        { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+        { stacks: 1, browserDroplets: 0 },
         deps
       )
       assert.equal(code, 0)
@@ -3339,7 +3303,7 @@ describe('a sweep', () => {
               }
       })
       const { code, summary } = await runSweep(
-        { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+        { stacks: 1, browserDroplets: 0 },
         deps
       )
       assert.equal(code, 1)
@@ -3365,7 +3329,7 @@ describe('a sweep', () => {
         code,
         summary,
         dir: sweepDir
-      } = await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, deps)
+      } = await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
       assert.equal(code, 3)
       assert.ok(
         now >= 300_000 && now < 330_000,
@@ -3403,10 +3367,7 @@ describe('a sweep', () => {
       })
       const slept = []
       deps.sleep = async ms => slept.push(ms)
-      const { code } = await runSweep(
-        { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-        deps
-      )
+      const { code } = await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
       assert.equal(code, 3)
       assert.ok(said.includes('the sweep stopped: bad key (FORBIDDEN)'))
       assert.ok(!said.some(line => line.includes('the hub is away')))
@@ -3489,7 +3450,7 @@ describe('a sweep', () => {
         ? await new Promise(resolve => setTimeout(resolve, 50))
         : undefined
     const running = runSweep(
-      { ref: 'paul/x', stacks: 2, browserDroplets: 1, benchIp: '203.0.113.9' },
+      { stacks: 2, browserDroplets: 1, benchIp: '203.0.113.9' },
       deps
     )
     for (let i = 0; i < 20 && signals.listenerCount('SIGTERM') === 0; i++)
@@ -3622,7 +3583,7 @@ describe('a sweep', () => {
       }
     })
     const { code, summary } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     assert.equal(code, 1)
@@ -3651,7 +3612,7 @@ describe('a sweep', () => {
   it('brings each stack up on the pool name --names gives, and refuses names that are not pool names, twice, or not one per stack', async () => {
     const deps = depsOf({ scenarios: [scenario('a/x/one#s')] })
     const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 1, names: ['e2e-06'], browserDroplets: 0 },
+      { stacks: 1, names: ['e2e-06'], browserDroplets: 0 },
       deps
     )
     assert.equal(code, 0)
@@ -3666,7 +3627,7 @@ describe('a sweep', () => {
     )
     // Without it, each stack takes the lowest free name: none is asked for.
     const plain = depsOf({ scenarios: [scenario('a/x/one#s')] })
-    await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, plain)
+    await runSweep({ stacks: 1, browserDroplets: 0 }, plain)
     assert.equal(plain.ups[0].name, undefined)
     assert.deepEqual(stackNames({}), [])
     assert.throws(
@@ -3682,12 +3643,7 @@ describe('a sweep', () => {
     )
     const tooMany = depsOf({ scenarios: [scenario('a/x/one#s')] })
     assert.equal(
-      (
-        await runSweep(
-          { ref: 'paul/x', stacks: 33, browserDroplets: 0 },
-          tooMany
-        )
-      ).code,
+      (await runSweep({ stacks: 33, browserDroplets: 0 }, tooMany)).code,
       2
     )
     assert.deepEqual(tooMany.ups, [])
@@ -3703,7 +3659,7 @@ describe('a sweep', () => {
     assert.equal(
       (
         await runSweep(
-          { ref: 'paul/x', stacks: 1, names: ['nope'], browserDroplets: 0 },
+          { stacks: 1, names: ['nope'], browserDroplets: 0 },
           refused
         )
       ).code,
@@ -3763,10 +3719,7 @@ describe('a sweep', () => {
         )
       return await stackDown(ctx, id)
     }
-    const running = runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      deps
-    )
+    const running = runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     const midStepNow = () => midStep
     for (let i = 0; i < 100 && midStepNow() == null; i++)
       await new Promise(resolve => setImmediate(resolve))
@@ -3838,10 +3791,7 @@ describe('a sweep', () => {
       ms === STACK_STOP_GRACE_MS && graces++ > 0
         ? await new Promise(() => {})
         : undefined
-    const running = runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      deps
-    )
+    const running = runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     for (let i = 0; i < 40 && deps.ups.length === 0; i++)
       await new Promise(resolve => setImmediate(resolve))
     const ledgerFile = join(
@@ -3890,10 +3840,7 @@ describe('a sweep', () => {
         return handleFile('e2e-01', 1)
       }
     })
-    const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 2, browserDroplets: 0 },
-      deps
-    )
+    const { code } = await runSweep({ stacks: 2, browserDroplets: 0 }, deps)
     assert.equal(code, 0)
     assert.deepEqual(deps.downs, ['e2e-stack-x-1'])
     assert.ok(said.includes('a stack did not come up: the deploy failed'))
@@ -3915,10 +3862,7 @@ describe('a sweep', () => {
         scenarios,
         secrets: { ...SECRETS, speech, anthropic }
       })
-      const { code } = await runSweep(
-        { ref: 'paul/x', browserDroplets: 0, ...options },
-        deps
-      )
+      const { code } = await runSweep({ browserDroplets: 0, ...options }, deps)
       return { code, ups: deps.ups.map(row => [row.name, row.services ?? []]) }
     }
     const named = await sweepWith({
@@ -3968,7 +3912,6 @@ describe('a sweep', () => {
     })
     const { code } = await runSweep(
       {
-        ref: 'paul/x',
         stacks: 2,
         names: ['e2e-09', 'e2e-10'],
         browserDroplets: 1
@@ -4066,7 +4009,7 @@ describe('a sweep', () => {
         createdAt: Date.parse('2026-11-26T19:00:00Z')
       })
       const { code } = await runSweep(
-        { ref: 'paul/x', stacks: 1, names, browserDroplets: 1, apps: {} },
+        { stacks: 1, names, browserDroplets: 1, apps: {} },
         deps
       )
       return { code, passMachines, deps }
@@ -4172,7 +4115,7 @@ describe('a sweep', () => {
       return file
     }
     const { dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     const ledger = JSON.parse(
@@ -4209,7 +4152,7 @@ describe('a sweep', () => {
       summary,
       dir: sweepDir
     } = await runSweep(
-      { ref: 'paul/x', stacks: 2, browserDroplets: 1, benchIp: '203.0.113.9' },
+      { stacks: 2, browserDroplets: 1, benchIp: '203.0.113.9' },
       deps
     )
     assert.equal(code, 3)
@@ -4268,7 +4211,7 @@ describe('a sweep', () => {
     deps.hostname = 'bench'
     deps.pid = 4242
     const { code, dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 1, benchIp: '203.0.113.9' },
+      { stacks: 1, browserDroplets: 1, benchIp: '203.0.113.9' },
       deps
     )
     assert.equal(code, 3)
@@ -4329,10 +4272,7 @@ describe('a sweep', () => {
         })
       return await list()
     }
-    const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 1 },
-      deps
-    )
+    const { code } = await runSweep({ stacks: 1, browserDroplets: 1 }, deps)
     assert.equal(code, 3)
     assert.ok(
       said.includes('destroyed tm-late, left by a create that answered late'),
@@ -4351,10 +4291,7 @@ describe('a sweep', () => {
         return handleFile('e2e-05', 5)
       }
     })
-    const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 2, browserDroplets: 0 },
-      deps
-    )
+    const { code } = await runSweep({ stacks: 2, browserDroplets: 0 }, deps)
     assert.equal(code, 0, said.join('\n'))
     assert.deepEqual(deps.downs, ['e2e-stack-x-5'])
     assert.ok(
@@ -4368,8 +4305,7 @@ describe('a sweep', () => {
       stackUp: async () => Promise.reject(new Error('no'))
     })
     assert.equal(
-      (await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, none))
-        .code,
+      (await runSweep({ stacks: 1, browserDroplets: 0 }, none)).code,
       3
     )
     assert.ok(
@@ -4419,7 +4355,7 @@ describe('a sweep', () => {
       code,
       summary,
       dir: sweepDir
-    } = await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 1 }, deps)
+    } = await runSweep({ stacks: 1, browserDroplets: 1 }, deps)
     assert.equal(code, 2, said.join('\n'))
     assert.equal(passes[0].name, 'Blocked')
     assert.equal(passes[0].message, `no stack came up: ${gap.message}`)
@@ -4476,7 +4412,7 @@ describe('a sweep', () => {
       }
     })
     const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 1, benchIp: '203.0.113.9' },
+      { stacks: 1, browserDroplets: 1, benchIp: '203.0.113.9' },
       deps
     )
     assert.equal(code, 3)
@@ -4500,10 +4436,7 @@ describe('a sweep', () => {
       }
     })
     deps.env = { HOME: dir, MASON_CONFIG: join(dir, 'none.json') }
-    const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      deps
-    )
+    const { code } = await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     assert.equal(code, 2)
     assert.ok(
       said.includes(
@@ -4526,272 +4459,196 @@ describe('a sweep', () => {
       scenarios: [scenario('a/x/one#s')],
       secrets: { jev: 'jev-key-value-55' }
     })
-    await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, deps)
+    await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     assert.equal(deps.ups.length, 1)
     assert.ok(
       !said.some(line => line.startsWith('blocked: the caller supplied no'))
     )
-    // A version-2 checkout's streaming specs are left out: here, the whole selection.
-    const empty = depsOf({
-      scenarios: [
-        scenario('streaming/basic/x#s', {
-          file: 'e2e/tests/streaming/basic/x.e2e.ts'
-        })
-      ]
-    })
+    // An empty selection runs nothing and brings nothing up.
+    const empty = depsOf({ scenarios: [] })
     const { code, summary } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...empty, harnessVersionOf: () => 2 }
+      { stacks: 1, browserDroplets: 0 },
+      empty
     )
     assert.equal(code, 0)
     assert.equal(summary.total, 0)
     assert.deepEqual(empty.ups, [])
   })
 
-  it('reads the ref from --checkout, refuses a --ref the checkout is not at, and fetches and installs a --ref without one', async () => {
-    const calls = []
-    const exec = async (file, args, options) => {
-      calls.push([
-        file,
-        ...args,
-        ...(options?.cwd == null ? [] : [`(in ${options.cwd})`])
-      ])
-      if (args.includes('--abbrev-ref'))
-        return { code: 0, stdout: 'paul/e2eInfraSplit\n', stderr: '' }
-      if (args.includes('rev-parse'))
-        return { code: 0, stdout: 'feedface\n', stderr: '' }
-      if (
-        file === 'npm' &&
-        calls.filter(call => call[0] === 'npm').length === 1
-      )
-        return { code: 1, stdout: '', stderr: 'ECONNRESET' }
-      return { code: 0, stdout: '', stderr: '' }
+  /** git, faked: a checkout at `branch` and `commit`, whose tracked changes are `changed` and whose origin's heads are `heads`. */
+  const gitOf = ({
+    branch = 'paul/e2eInfraSplit',
+    commit = 'feedface0123456789feedface0123456789feed',
+    changed = '',
+    heads = [commit],
+    calls = []
+  } = {}) => {
+    return async (file, args) => {
+      calls.push([file, ...args].join(' '))
+      const reply = stdout => ({ code: 0, stdout, stderr: '' })
+      if (args.includes('status')) return reply(changed)
+      if (args.includes('--abbrev-ref')) return reply(`${branch}\n`)
+      if (args.includes('rev-parse')) return reply(`${commit}\n`)
+      if (args.includes('ls-remote'))
+        return reply(
+          heads.map((sha, n) => `${sha}\trefs/heads/b${n}\n`).join('')
+        )
+      return reply('')
     }
+  }
+
+  it("runs this checkout's HEAD: the runner's own checkout, clean and pushed, its branch the ref", async () => {
+    const calls = []
     const base = depsOf({ scenarios: [] })
     delete base.checkoutFor
-    await runSweep(
-      { checkout: join(dir, 'ts'), stacks: 1, browserDroplets: 0 },
-      { ...base, exec }
-    )
-    assert.ok(
-      said.some(line =>
-        line.startsWith('TeamStation paul/e2eInfraSplit at feedfac')
-      )
-    )
-    said = []
-    await runSweep(
-      {
-        checkout: join(dir, 'ts'),
-        ref: 'develop',
-        stacks: 1,
-        browserDroplets: 0
-      },
-      { ...base, exec }
-    )
-    assert.ok(
-      said.some(line =>
-        line.includes('is at paul/e2eInfraSplit, not --ref develop')
-      )
-    )
-    said = []
-    await runSweep({ stacks: 1, browserDroplets: 0 }, { ...base, exec })
-    assert.ok(
-      said.includes(
-        'blocked: sweep takes --ref <teamstation branch> or --checkout <ts>'
-      )
-    )
-    calls.length = 0
-    await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...base, exec }
-    )
-    assert.ok(
-      calls.some(call =>
-        call
-          .join(' ')
-          .includes(
-            'fetch -q --depth 1 https://github.com/TeamStationApp/teamstation.git paul/x'
-          )
-      )
-    )
-    assert.equal(
-      calls.filter(call => call[0] === 'npm').length,
-      2,
-      'npm ci is tried again after it fails'
-    )
-    const failing = async (file, args) =>
-      file === 'git' && args.includes('fetch')
-        ? { code: 128, stdout: '', stderr: 'no such ref' }
-        : { code: 0, stdout: '', stderr: '' }
-    said = []
-    assert.equal(
-      (
-        await runSweep(
-          { ref: 'paul/nope', stacks: 1, browserDroplets: 0 },
-          { ...base, exec: failing }
-        )
-      ).code,
-      3
-    )
-    assert.ok(said.some(line => line.includes('no such ref')))
-    const npmDown = async file =>
-      file === 'npm'
-        ? { code: 1, stdout: '', stderr: 'ETIMEDOUT' }
-        : { code: 0, stdout: 'x\n', stderr: '' }
-    said = []
-    await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...base, exec: npmDown }
-    )
-    assert.ok(said.some(line => line.includes('failed three times: ETIMEDOUT')))
-    // A ref with the chat crypto build script gets its Node addon built after npm ci.
-    let fetched
-    const bringsScript = async (file, args, options) => {
-      if (file === 'git' && args.includes('fetch')) {
-        fetched = args[args.indexOf('-C') + 1]
-        mkdirSync(join(fetched, 'scripts'), { recursive: true })
-        writeFileSync(join(fetched, 'scripts', 'chatCryptoBuild.mjs'), '')
-      }
-      return await exec(file, args, options)
-    }
-    calls.length = 0
-    said = []
-    await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...base, exec: bringsScript }
-    )
-    assert.match(fetched, /\/runs\/e2e-sweep-[\d-]+\/teamstation$/)
-    assert.ok(
-      calls.some(
-        call =>
-          call.join(' ') ===
-          `node scripts/chatCryptoBuild.mjs node (in ${fetched})`
-      )
-    )
-    assert.ok(said.includes('building the chat crypto addon'))
-    const noCargo = async (file, args, options) =>
-      file === 'node'
-        ? { code: 1, stdout: '', stderr: 'cargo: not found' }
-        : await bringsScript(file, args, options)
-    said = []
-    assert.equal(
-      (
-        await runSweep(
-          { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-          { ...base, exec: noCargo }
-        )
-      ).code,
-      3
-    )
-    assert.ok(
-      said.some(line =>
-        line.includes('building the chat crypto addon failed: cargo: not found')
-      )
-    )
-  })
-
-  it("removes the checkout it fetched once it ends or is stopped, keeping its log, ledger, summary and runs' directories, and never a --checkout", async () => {
-    const exec = async (file, args) =>
-      args.includes('rev-parse')
-        ? { code: 0, stdout: 'feedface\n', stderr: '' }
-        : { code: 0, stdout: '', stderr: '' }
-    const runOne = async options => {
-      mkdirSync(options.runDir, { recursive: true })
-      writeFileSync(join(options.runDir, 'result.json'), '{"status":"passed"}')
-      return {
-        code: 0,
-        result: { status: 'passed', runner: { placement: 'mac' } }
-      }
-    }
-    const base = depsOf({
-      scenarios: [scenario('a/x/one#s', { surfaces: deviceSurface(ios()) })],
-      runOne
-    })
-    delete base.checkoutFor
-    // A fetched checkout, its node_modules and all.
-    const sweepDir = join(dir, 'runs', 'e2e-sweep-20261126-200000')
-    const fetched = join(sweepDir, 'teamstation')
-    mkdirSync(join(fetched, 'node_modules', 'x'), { recursive: true })
-    writeFileSync(join(fetched, 'node_modules', 'x', 'index.js'), '')
     const { code } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...base, exec }
+      { stacks: 1, browserDroplets: 0 },
+      { ...base, exec: gitOf({ calls }) }
     )
-    assert.equal(code, 0)
-    assert.equal(existsSync(fetched), false)
-    for (const kept of [
-      'sweep.log',
-      'ledger.json',
-      'summary.json',
-      join('runs', '1-a-x-one-s-ios-app', 'result.json')
-    ])
-      assert.ok(existsSync(join(sweepDir, kept)), kept)
+    assert.equal(code, 0, said.join('\n'))
     assert.ok(
-      said.includes(
-        `removed this sweep's checkout ${fetched}; the runs' directories, sweep.log, ledger.json and summary.json stay (a run's accepted goldens are in its result.json, runner.accepted)`
-      )
+      said.some(line =>
+        line.startsWith(
+          `TeamStation paul/e2eInfraSplit at feedfac (${TEAMSTATION_ROOT})`
+        )
+      ),
+      said.join('\n')
     )
-    // A --checkout is the caller's: never removed, and nothing named teamstation in the sweep's directory is touched.
-    const own = join(dir, 'ts')
-    mkdirSync(own, { recursive: true })
-    rmSync(sweepDir, { recursive: true, force: true })
-    mkdirSync(join(sweepDir, 'teamstation'), { recursive: true })
-    said = []
-    await runSweep(
-      { checkout: own, stacks: 1, browserDroplets: 0 },
-      { ...base, exec }
-    )
-    assert.ok(existsSync(own))
-    assert.ok(existsSync(join(sweepDir, 'teamstation')))
-    assert.ok(!said.some(line => line.startsWith('removed this sweep')))
+    assert.deepEqual(calls, [
+      `git -C ${TEAMSTATION_ROOT} status --porcelain --untracked-files=no`,
+      `git -C ${TEAMSTATION_ROOT} rev-parse HEAD`,
+      `git -C ${TEAMSTATION_ROOT} rev-parse --abbrev-ref HEAD`,
+      `git -C ${TEAMSTATION_ROOT} ls-remote --heads origin`
+    ])
+    // Nothing is fetched or installed: the sweep runs the checkout it is in.
+    assert.ok(!calls.some(call => /fetch|npm/.test(call)))
   })
 
-  it('removes the checkout it fetched when a signal stops it, before it exits', async () => {
-    const { EventEmitter } = await import('node:events')
-    const signals = new EventEmitter()
-    const exits = []
-    let midRun
-    const exec = async (file, args) =>
-      args.includes('rev-parse')
-        ? { code: 0, stdout: 'feedface\n', stderr: '' }
-        : { code: 0, stdout: '', stderr: '' }
-    const base = depsOf({
-      scenarios: [scenario('a/x/one#s', { surfaces: deviceSurface(ios()) })],
-      signals,
-      exit: code => exits.push(code),
-      runOne: async () => {
-        await new Promise(resolve => (midRun = resolve))
-        return { code: 2, result: { status: 'blocked', reason: 'stopped' } }
+  it('refuses --ref, a tree with uncommitted changes to tracked files and an unpushed HEAD, each with exit 2 before anything is brought up', async () => {
+    const base = depsOf({ scenarios: [scenario('a/x/one#s')] })
+    delete base.checkoutFor
+    const refusal = async (options, exec) => {
+      said = []
+      const { code } = await runSweep(
+        { stacks: 1, browserDroplets: 0, ...options },
+        { ...base, exec }
+      )
+      assert.equal(code, 2, said.join('\n'))
+      return said.find(line => line.startsWith('blocked: '))
+    }
+    assert.equal(
+      await refusal({ ref: 'develop' }, gitOf()),
+      `blocked: ${refRefused('develop')}`
+    )
+    assert.equal(
+      refRefused('develop'),
+      "a sweep runs this checkout's HEAD, not --ref develop: check develop out and sweep there"
+    )
+    assert.equal(
+      await refusal(
+        { checkout: '/ts' },
+        gitOf({ changed: ' M e2e/core/cli.ts\nM  package.json\n' })
+      ),
+      'blocked: a sweep runs HEAD only, and /ts has uncommitted changes to tracked files (2): commit or stash them'
+    )
+    assert.equal(
+      await refusal(
+        { checkout: '/ts' },
+        gitOf({ heads: ['0'.repeat(40), 'feedface'] })
+      ),
+      "blocked: no branch on origin points at HEAD feedfac: a sweep's stacks deploy only a pushed commit, so push it first"
+    )
+    assert.deepEqual(base.ups, [])
+    // A git that fails is no refusal: the sweep stops naming it (exit 3).
+    said = []
+    const broken = async () => ({
+      code: 128,
+      stdout: '',
+      stderr: 'not a git repository'
+    })
+    assert.equal(
+      (
+        await runSweep(
+          { checkout: '/ts', stacks: 1, browserDroplets: 0 },
+          { ...base, exec: broken }
+        )
+      ).code,
+      3
+    )
+    assert.ok(said.some(line => line.includes('not a git repository')))
+  })
+
+  it('reads a real checkout: tracked changes and an unpushed HEAD refused, a clean, pushed HEAD taken, untracked files ignored', async () => {
+    const git = (cwd, ...args) => {
+      const ran = spawnSync(
+        'git',
+        [
+          '-C',
+          cwd,
+          '-c',
+          'user.name=e2e',
+          '-c',
+          'user.email=e2e@example.invalid',
+          '-c',
+          'commit.gpgsign=false',
+          ...args
+        ],
+        { encoding: 'utf8' }
+      )
+      assert.equal(ran.status, 0, ran.stderr)
+      return ran.stdout.trim()
+    }
+    const origin = join(dir, 'origin.git')
+    const ts = join(dir, 'real-ts')
+    mkdirSync(origin)
+    mkdirSync(ts)
+    git(origin, 'init', '-q', '--bare')
+    git(ts, 'init', '-q', '-b', 'paul/real')
+    git(ts, 'remote', 'add', 'origin', origin)
+    writeFileSync(join(ts, 'a.txt'), 'one\n')
+    git(ts, 'add', 'a.txt')
+    git(ts, 'commit', '-q', '-m', 'one')
+    await assert.rejects(
+      checkoutFor({ checkout: ts }, { exec: execFile }),
+      /^Blocked: no branch on origin points at HEAD /
+    )
+    git(ts, 'push', '-q', 'origin', 'paul/real')
+    const commit = git(ts, 'rev-parse', 'HEAD')
+    writeFileSync(join(ts, 'untracked.txt'), 'x\n')
+    assert.deepEqual(await checkoutFor({ checkout: ts }, { exec: execFile }), {
+      checkout: ts,
+      branch: 'paul/real',
+      commit
+    })
+    writeFileSync(join(ts, 'a.txt'), 'two\n')
+    await assert.rejects(
+      checkoutFor({ checkout: ts }, { exec: execFile }),
+      /^Blocked: a sweep runs HEAD only, and .* has uncommitted changes to tracked files \(1\)/
+    )
+    git(ts, 'commit', '-q', '-am', 'two')
+    await assert.rejects(
+      checkoutFor({ checkout: ts }, { exec: execFile }),
+      /^Blocked: no branch on origin points at HEAD /
+    )
+  })
+
+  it("hands the droplet pass the sweep's checkout, whose HEAD it archives, and no other root", async () => {
+    const passes = []
+    const deps = depsOf({
+      scenarios: [scenario('a/x/one#s')],
+      runDropletPass: async (shares, pass) => {
+        passes.push(pass)
+        return []
       }
     })
-    delete base.checkoutFor
-    // The scheduler polls while the run holds its device: each wait yields to the event loop.
-    base.sleep = async () => await new Promise(resolve => setImmediate(resolve))
-    const fetched = join(
-      dir,
-      'runs',
-      'e2e-sweep-20261126-200000',
-      'teamstation'
-    )
-    const running = runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
-      { ...base, exec }
-    )
-    const midRunNow = () => midRun
-    for (let i = 0; i < 100 && midRunNow() == null; i++)
-      await new Promise(resolve => setImmediate(resolve))
-    assert.ok(existsSync(fetched))
-    signals.emit('SIGINT', 'SIGINT')
-    for (let i = 0; i < 100 && exits.length === 0; i++)
-      await new Promise(resolve => setTimeout(resolve, 2))
-    assert.deepEqual(exits, [130])
-    assert.equal(existsSync(fetched), false)
-    midRun()
-    await running
-    assert.equal(
-      said.filter(line => line.startsWith("removed this sweep's checkout"))
-        .length,
-      1
+    await runSweep({ stacks: 1, browserDroplets: 1 }, deps)
+    assert.equal(passes.length, 1)
+    assert.equal(passes[0].checkout, join(dir, 'ts'))
+    assert.equal(passes[0].ref, 'c0ffee0123456789c0ffee0123456789c0ffee01')
+    // One root: the checkout. No other repository is archived.
+    assert.deepEqual(
+      Object.keys(passes[0]).filter(key => /root/i.test(key)),
+      []
     )
   })
 
@@ -4809,7 +4666,7 @@ describe('a sweep', () => {
       })
     })
     const { dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     assert.ok(
@@ -4876,7 +4733,7 @@ describe('a sweep', () => {
       }
     })
     const { code, dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 2, browserDroplets: 0 },
+      { stacks: 2, browserDroplets: 0 },
       deps
     )
     assert.equal(code, 0)
@@ -4958,10 +4815,7 @@ describe('a sweep', () => {
           result: { status: 'passed', runner: { placement: 'mac' } }
         })
       })
-      const { code } = await runSweep(
-        { ref: 'paul/x', browserDroplets: 0, ...options },
-        deps
-      )
+      const { code } = await runSweep({ browserDroplets: 0, ...options }, deps)
       return {
         code,
         ups: deps.ups.map(row => [row.services ?? [], row.secrets ?? {}])
@@ -5072,7 +4926,7 @@ describe('a sweep', () => {
       }
     })
     const { code, dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     assert.equal(code, 0)
@@ -5148,7 +5002,7 @@ describe('a sweep', () => {
         anthropic: 'anthropic-dictation-key-value-99'
       }
     })
-    await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, deps)
+    await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     // A plain stack for the two the runner blocks, and one with real-dictation.
     assert.deepEqual(
       deps.ups.map(row => row.services),
@@ -5174,7 +5028,7 @@ describe('a sweep', () => {
       })
     ]
     const deps = depsOf({ scenarios })
-    await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, deps)
+    await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     assert.deepEqual(
       deps.ups.map(row => row.services),
       [undefined]
@@ -5195,7 +5049,7 @@ describe('a sweep', () => {
       })
     ]
     const deps = depsOf({ scenarios, secrets: { ...SECRETS, speech } })
-    await runSweep({ ref: 'paul/x', stacks: 1, browserDroplets: 0 }, deps)
+    await runSweep({ stacks: 1, browserDroplets: 0 }, deps)
     assert.deepEqual(
       deps.ups.map(row => row.services),
       [undefined]
@@ -5220,7 +5074,7 @@ describe('a sweep', () => {
       })
     })
     const { dir: sweepDir } = await runSweep(
-      { ref: 'paul/x', stacks: 1, browserDroplets: 0 },
+      { stacks: 1, browserDroplets: 0 },
       deps
     )
     for (const file of ['sweep.log', 'summary.json']) {
@@ -5289,7 +5143,7 @@ describe('a sweep', () => {
       deps.config = { ...deps.config, stackSlots: 1 }
       deps.sleep = () => new Promise(resolve => setImmediate(resolve))
       const { code, summary } = await runSweep(
-        { ref: 'paul/x', stacks: 1, browserDroplets: 0, fault: 'drop-socket' },
+        { stacks: 1, browserDroplets: 0, fault: 'drop-socket' },
         deps
       )
       assert.deepEqual(order, [
@@ -5390,7 +5244,7 @@ describe('a sweep', () => {
       deps.config = { ...deps.config, stackSlots: 2 }
       deps.sleep = () => new Promise(resolve => setImmediate(resolve))
       const sweeping = runSweep(
-        { ref: 'paul/x', stacks: 1, browserDroplets: 0, fault: 'drop-socket' },
+        { stacks: 1, browserDroplets: 0, fault: 'drop-socket' },
         deps
       )
       for (

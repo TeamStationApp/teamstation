@@ -36,7 +36,7 @@ import { selectScenarios } from './select'
 import { validate } from './validate'
 
 /**
- * `needs <test file | spec id>`: the spec's needs as the devops runner
+ * `needs <test file | spec id>`: the spec's needs as the end-to-end runner
  * reads them, through `normalizedNeeds`, every field.
  */
 export function needsOf(target: string, root = ROOT): unknown {
@@ -327,7 +327,7 @@ export async function main(
 
     case 'dump': {
       // Seeds the world's source on a fresh pool stack, then dumps it there.
-      // The stack is the handle file devops's `npm run e2e -- stack up` writes.
+      // The stack is the handle file `npm run e2e -- stack up` writes.
       const world = subcommand
       const handleFile = values['stack-handle']
       if (world == null || handleFile == null) {

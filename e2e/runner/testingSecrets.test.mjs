@@ -277,7 +277,7 @@ describe('fetching from Mason', () => {
       error =>
         error.name === 'Blocked' &&
         error.message ===
-          'secret places is not a testing secret the runner knows (src/e2e/testingSecrets.mjs)'
+          'secret places is not a testing secret the runner knows (e2e/runner/testingSecrets.mjs)'
     )
   })
 

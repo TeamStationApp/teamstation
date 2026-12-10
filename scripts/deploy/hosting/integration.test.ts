@@ -39,13 +39,13 @@ async function port(): Promise<number> {
   return value
 }
 const enabled =
-  process.env.MASON_TEST_REPO != null && process.env.DEVOPS_TEST_REPO != null
+  process.env.MASON_TEST_REPO != null && process.env.DEPLOY_TEST_REPO != null
 ;(enabled ? it : it.skip)(
-  'routes actual TeamStation OAuth and Mason access through the DevOps Caddy template',
+  'routes actual TeamStation OAuth and Mason access through the deploy repository Caddy template',
   async function () {
     this.timeout(60000)
     const masonRepo = process.env.MASON_TEST_REPO!
-    const devops = process.env.DEVOPS_TEST_REPO!
+    const deployRepo = process.env.DEPLOY_TEST_REPO!
     const root = testRoot('caddy-oauth-')
     const dbName = `TeamStation_buildsHosting_${process.pid}`
     const dbUrl = testDatabaseUrl.replace(/\/[^/]*$/, `/${dbName}`)
@@ -207,7 +207,7 @@ const enabled =
       await once(masonServer, 'listening')
       const backendPort = (masonServer.address() as AddressInfo).port
       const raw = readFileSync(
-        path.join(devops, 'src/deploy/Caddyfile'),
+        path.join(deployRepo, 'src/deploy/Caddyfile'),
         'utf8'
       )
       const parsed = blocks(raw)
@@ -283,7 +283,7 @@ const enabled =
       writeFileSync(caddyFile, candidate)
       assert.equal(candidate.split('import mason-sites/*.caddy').length, 2)
       assert(!candidate.includes(`import ${remote.caddyInclude}`))
-      const helper = path.join(devops, 'src/deploy/installCaddy.sh')
+      const helper = path.join(deployRepo, 'src/deploy/installCaddy.sh')
       execFileSync('bash', [helper, caddyFile, `${root}/InstalledCaddyfile`], {
         env: {
           ...process.env,

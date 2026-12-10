@@ -1,7 +1,7 @@
 import { runVars } from './runScope'
 
 /**
- * The media tools the devops runner hands over by path: `TS_E2E_FFMPEG`,
+ * The media tools the end-to-end runner hands over by path: `TS_E2E_FFMPEG`,
  * `TS_E2E_FFPROBE` and `TS_E2E_TESSERACT`. Outside the runner, the bare
  * name, as before. Nothing else reads these names, and `TS_FFMPEG` (the
  * pinned FFmpeg the stack server uses) keeps its own meaning.

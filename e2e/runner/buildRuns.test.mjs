@@ -787,14 +787,11 @@ describe('the builds a run or a sweep obtains once', () => {
       { appId: 'app.android', platform: 'android' },
       { appId: 'app.tvos', platform: 'tvos' }
     ])
-    // A version-2 checkout names its TV kind teamstation-tv.
+    // A TV's kind ends in its build platform, tvos: the old teamstation-tv names no build.
     const tv = [
       { apps: ['teamstation-tv'], roles: [{ role: 'tv', needs: ['apple-tv'] }] }
     ]
-    assert.deepEqual(buildsOf(tv, apps, { harnessVersion: 2 }), [
-      { appId: 'app.tv', platform: 'tvos' }
-    ])
-    assert.deepEqual(buildsOf(tv, apps, { harnessVersion: 3 }), [])
+    assert.deepEqual(buildsOf(tv, apps), [])
     assert.deepEqual(
       buildsOf([{ roles: [{ needs: ['ios-phone'] }] }], apps),
       []

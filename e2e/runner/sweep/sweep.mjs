@@ -1,4 +1,4 @@
-// npm run e2e -- sweep: every scenario of a TeamStation ref, from the bench.
+// npm run e2e -- sweep: every scenario of this checkout's HEAD, from the bench.
 //
 //   1 secrets   the caller's, read once: the infrastructure keys; and the
 //               Mason target (mason.mjs), which the Mac pass's devices need
@@ -7,12 +7,12 @@
 //               (testingSecrets.mjs) and handed to each run, the Mac's and
 //               the browser droplets', on its secrets; one Mason does not
 //               have is left to the run that needs it, which blocks naming it
-//   2 checkout  the one --checkout names (its branch is the ref), else a
-//               fetch of --ref into the sweep's directory, installed
-//   3 items     each manifest scenario on each surface (a harness of
-//               version 2's less its streaming specs), narrowed by
+//   2 checkout  the one the runner is in, at HEAD only (checkoutFor): no
+//               --ref, no uncommitted changes to tracked files, and a HEAD
+//               a branch on origin points at; its branch is the ref
+//   3 items     each manifest scenario on each surface, narrowed by
 //               --category and --only (items.mjs)
-//   4 stacks    K pool stacks of the ref's commit, brought up at once, while
+//   4 stacks    K pool stacks of HEAD's commit, brought up at once, while
 //               the browser droplets are made and set up. For each set of
 //               services a stack is brought up with that scenarios declare
 //               (real-dictation, google-maps, or both), one stack more,
@@ -56,10 +56,6 @@
 //               of this step it is the harness-error of the Mac
 //               run(s) it came from (contain.mjs), which release what they
 //               hold, and the sweep carries on
-//               A sweep that fetched its own checkout (no --checkout)
-//               removes it, by its own path, once it ends or is stopped;
-//               its directory keeps sweep.log, ledger.json, summary.json
-//               and each run's directory
 //   7 summary   one row per item, every status counted once, and the Mason
 //               shortfalls totalled by tool or capability with the count
 //               of scenarios that met each (shortfalls.mjs), in
@@ -68,16 +64,9 @@
 // The sweep's directory holds sweep.log, ledger.json (every droplet it made:
 // its stacks and its browser droplets), each run's directory and
 // summary.json. Exit 0 when every item passed, 1 otherwise.
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync
-} from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import {
   APP_VARIANTS,
@@ -88,7 +77,6 @@ import {
 import {
   BROWSER_SIZE,
   BROWSER_TAG,
-  CHAT_CRYPTO,
   runDropletPass
 } from '../browserDroplets.mjs'
 import {
@@ -100,13 +88,13 @@ import {
   roleInstalls,
   UNDER_WAY
 } from '../buildRuns.mjs'
-import { applyFlags, loadConfig, REPOSITORY } from '../config.mjs'
+import { applyFlags, loadConfig } from '../config.mjs'
 import { Containment } from '../contain.mjs'
 import { checkAccept, stageOf } from '../goldens.mjs'
 import { appsOf, runItem, slugOf } from '../harness.mjs'
 import { HeldReleases, RUN_RELEASE_GRACE_MS } from '../held.mjs'
 import { HUB_OUTAGE_MS, rideOutHubOutage } from '../hubOutage.mjs'
-import { harnessVersionOf, loadMasonClient } from '../load.mjs'
+import { loadMasonClient, TEAMSTATION_ROOT } from '../load.mjs'
 import {
   buildKeyOf,
   connectTarget,
@@ -155,7 +143,6 @@ import {
   summarize
 } from './scheduler.mjs'
 
-const RUNNER_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 /** A reason's first line, for a one-line row: summary.json keeps it whole. */
 export const firstLine = text => String(text).split('\n')[0].slice(0, 300)
 
@@ -174,70 +161,46 @@ export { RUN_RELEASE_GRACE_MS }
 const stampNow = date =>
   date.toISOString().replace(/[-:]/g, '').slice(0, 15).replace('T', '-')
 
-/** npm ci, three tries with a backoff. */
-async function installed(exec, cwd, { sleep, say }) {
-  for (let attempt = 1; ; attempt++) {
-    const ran = await exec(
-      'npm',
-      ['ci', '--no-audit', '--no-fund', '--loglevel=error'],
-      { cwd }
-    )
-    if (ran.code === 0) return
-    if (attempt === 3)
-      throw new Error(
-        `npm ci in ${cwd} failed three times: ${ran.stderr.trim().split('\n').slice(-3).join(' | ')}`
-      )
-    say(`npm ci in ${cwd} failed (try ${attempt}); again in ${attempt * 20} s`)
-    await sleep(attempt * 20_000)
-  }
-}
+/** The git words that read a checkout's tracked changes: its status, untracked files left out. */
+export const TRACKED_CHANGES = ['status', '--porcelain', '--untracked-files=no']
 
-/** The checkout the sweep reads its specs from, its branch and its commit. */
-async function checkoutFor(options, { exec, dir, sleep, say }) {
-  const git = async (cwd, args) => {
-    const ran = await exec('git', ['-C', cwd, ...args])
+/** Why a sweep refuses `--ref`: it runs this checkout's HEAD, and only HEAD. */
+export const refRefused = ref =>
+  `a sweep runs this checkout's HEAD, not --ref ${ref}: check ${ref} out and sweep there`
+
+/**
+ * The checkout the sweep runs, its branch and its commit: the one the
+ * runner is in, at HEAD, and only HEAD. A sweep's browser machines get an
+ * archive of HEAD's committed files and its stacks deploy HEAD's commit, so
+ * `--ref` is refused, as is a tree with uncommitted changes to tracked files
+ * and a HEAD no branch on origin points at (a stack deploys only a pushed
+ * commit). `options.checkout` names another checkout, for the runner's own
+ * tests.
+ */
+export async function checkoutFor(options, { exec }) {
+  if (options.ref != null) throw new Blocked(refRefused(options.ref))
+  const checkout = resolve(options.checkout ?? TEAMSTATION_ROOT)
+  const git = async args => {
+    const ran = await exec('git', ['-C', checkout, ...args])
     if (ran.code !== 0)
       throw new Error(`git ${args.join(' ')} failed: ${ran.stderr.trim()}`)
     return ran.stdout.trim()
   }
-  if (options.checkout != null) {
-    const checkout = resolve(options.checkout)
-    const branch = await git(checkout, ['rev-parse', '--abbrev-ref', 'HEAD'])
-    if (options.ref != null && options.ref !== branch)
-      throw new Blocked(
-        `--checkout ${checkout} is at ${branch}, not --ref ${options.ref}`
-      )
-    return {
-      checkout,
-      branch,
-      commit: await git(checkout, ['rev-parse', 'HEAD'])
-    }
-  }
-  if (options.ref == null)
+  const changed = await git(TRACKED_CHANGES)
+  if (changed !== '')
     throw new Blocked(
-      'sweep takes --ref <teamstation branch> or --checkout <ts>'
+      `a sweep runs HEAD only, and ${checkout} has uncommitted changes to tracked files (${changed.split('\n').length}): commit or stash them`
     )
-  const checkout = join(dir, 'teamstation')
-  mkdirSync(checkout, { recursive: true })
-  await git(checkout, ['init', '-q'])
-  say(`fetching TeamStation ${options.ref}`)
-  await git(checkout, ['fetch', '-q', '--depth', '1', REPOSITORY, options.ref])
-  await git(checkout, ['checkout', '-q', 'FETCH_HEAD'])
-  await installed(exec, checkout, { sleep, say })
-  // The chat crypto Node addon, which the chat specs load and npm ci does not build; a ref from before it has none.
-  if (existsSync(join(checkout, CHAT_CRYPTO))) {
-    say('building the chat crypto addon')
-    const built = await exec('node', [CHAT_CRYPTO, 'node'], { cwd: checkout })
-    if (built.code !== 0)
-      throw new Error(
-        `building the chat crypto addon failed: ${built.stderr.trim().split('\n').slice(-3).join(' | ')}`
-      )
-  }
-  return {
-    checkout,
-    branch: options.ref,
-    commit: await git(checkout, ['rev-parse', 'HEAD'])
-  }
+  const commit = await git(['rev-parse', 'HEAD'])
+  const branch = await git(['rev-parse', '--abbrev-ref', 'HEAD'])
+  const pushed = (await git(['ls-remote', '--heads', 'origin']))
+    .split('\n')
+    .some(line => line.split(/\s+/)[0] === commit)
+  if (!pushed)
+    throw new Blocked(
+      `no branch on origin points at HEAD ${commit.slice(0, 7)}: a sweep's stacks deploy only a pushed commit, so push it first`
+    )
+  return { checkout, branch, commit }
 }
 
 /**
@@ -443,26 +406,6 @@ export async function runSweep(options, deps = {}) {
   let stopping = false
   // Set once the Mason target is known: what this sweep's runs still hold there, released by label and principal.
   let releaseOnHub
-  // The TeamStation checkout a sweep fetched for itself (never --checkout's): node_modules and all, gigabytes a sweep.
-  // It goes once the sweep ends, by its own path; sweep.log, ledger.json, summary.json and the runs' directories stay.
-  const ownCheckout =
-    options.checkout == null ? join(dir, 'teamstation') : undefined
-  let checkoutRemoved = false
-  const removeOwnCheckout = () => {
-    if (ownCheckout == null || checkoutRemoved || !existsSync(ownCheckout))
-      return
-    checkoutRemoved = true
-    try {
-      rmSync(ownCheckout, { recursive: true, force: true })
-      say(
-        `removed this sweep's checkout ${ownCheckout}; the runs' directories, sweep.log, ledger.json and summary.json stay (a run's accepted goldens are in its result.json, runner.accepted)`
-      )
-    } catch (error) {
-      say(
-        `removing this sweep's checkout ${ownCheckout} failed: ${error.message}`
-      )
-    }
-  }
   // Asks Mason to let go of every lease this sweep's runs still hold, saying what it let go of, or that none was left.
   const releaseLeftOnHub = async when => {
     if (releaseOnHub == null) return
@@ -520,7 +463,6 @@ export async function runSweep(options, deps = {}) {
     }
     // A lease a run was still waiting on (one taken with its attach answers only once the device is attached) may have been granted since.
     await releaseLeftOnHub('before the sweep exits')
-    removeOwnCheckout()
     save()
     ;(deps.exit ?? process.exit)(130)
   }
@@ -538,7 +480,7 @@ export async function runSweep(options, deps = {}) {
   }
   try {
     say(
-      `$ npm run e2e -- sweep${options.ref == null ? '' : ` --ref ${options.ref}`}${options.category == null ? '' : ` --category ${options.category}`}${(options.only ?? []).length === 0 ? '' : ` --only ${options.only.join(' ')}`}${options.stacks == null ? '' : ` --stacks ${options.stacks}`}${(options.names ?? []).length === 0 ? '' : ` --names ${options.names.join(' ')}`} --browser-droplets ${options.browserDroplets}${(options.excludeDevices ?? []).length === 0 ? '' : ` --exclude-devices ${options.excludeDevices.join(',')}`}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.acceptGoldens ?? []).length === 0 ? '' : ` --accept-goldens ${options.acceptGoldens.join(' ')}`}`
+      `$ npm run e2e -- sweep${options.category == null ? '' : ` --category ${options.category}`}${(options.only ?? []).length === 0 ? '' : ` --only ${options.only.join(' ')}`}${options.stacks == null ? '' : ` --stacks ${options.stacks}`}${(options.names ?? []).length === 0 ? '' : ` --names ${options.names.join(' ')}`} --browser-droplets ${options.browserDroplets}${(options.excludeDevices ?? []).length === 0 ? '' : ` --exclude-devices ${options.excludeDevices.join(',')}`}${options.fault == null ? '' : ` --fault ${options.fault}`}${(options.acceptGoldens ?? []).length === 0 ? '' : ` --accept-goldens ${options.acceptGoldens.join(' ')}`}`
     )
     // The devices no run of this sweep leases: the settings' excludeDevices with --exclude-devices added.
     const excludeDevices = [
@@ -578,18 +520,15 @@ export async function runSweep(options, deps = {}) {
     // 2 the checkout, 3 the items
     const { checkout, branch, commit } = await (
       deps.checkoutFor ?? checkoutFor
-    )(options, { exec, dir, sleep, say })
+    )(options, { exec })
     const stage = options.stage ?? stageOf(branch)
     // --accept-goldens writes the sweep's own stage only, as a run's does: refused before anything is brought up.
     const acceptGoldens = options.acceptGoldens ?? []
     checkAccept(stage, { accept: acceptGoldens })
-    // The checkout's harness version, read from its harness file: a version-2 checkout's streaming specs are left out.
-    const harnessVersion = (deps.harnessVersionOf ?? harnessVersionOf)(checkout)
     items = itemsOf((deps.readManifest ?? readManifest)(checkout), {
       category: options.category,
       only: options.only ?? [],
-      checkout,
-      harnessVersion
+      checkout
     })
     const durations = readDurations(config.durations)
     const dropletCount = Math.max(0, options.browserDroplets ?? 0)
@@ -599,10 +538,9 @@ export async function runSweep(options, deps = {}) {
         : items.filter(item => item.placement === 'droplet')
     const toMac = items.filter(item => !toDroplets.includes(item))
     Object.assign(ledger, { ref: branch, commit, stage, items: items.length })
-    // Every run's build ref: --build-ref, else the sweep's --ref, else --checkout's branch, else (a detached checkout) its commit.
+    // Every run's build ref: --build-ref, else the checkout's branch, else (a detached checkout) its commit.
     const buildRef =
       options.buildRef ??
-      options.ref ??
       (branch == null || branch === '' || branch === 'HEAD' ? commit : branch)
     say(
       `TeamStation ${branch} at ${commit.slice(0, 7)} (${checkout}): ${items.length} item(s), ${toDroplets.length} for ${dropletCount} browser droplet(s), ${toMac.length} for the Mac`
@@ -629,12 +567,11 @@ export async function runSweep(options, deps = {}) {
     // 1 (again) each build the Mac's items install, obtained once from now on, beside the stacks, and awaited before the Mac pass.
     const { builds, requested: requestedBuilds } = sweepBuilds(toMac, {
       apps,
-      harnessVersion,
       target,
       env,
       commit,
       buildRef,
-      branch: buildBranchOf(options.buildRef, options.ref, branch),
+      branch: buildBranchOf(options.buildRef, branch),
       stateDir: config.stateDir,
       deps,
       sleep,
@@ -649,7 +586,7 @@ export async function runSweep(options, deps = {}) {
     const variantOf = {
       items: toMac,
       commit,
-      branch: buildBranchOf(options.buildRef, options.ref, branch),
+      branch: buildBranchOf(options.buildRef, branch),
       checkout,
       target,
       env,
@@ -760,7 +697,6 @@ export async function runSweep(options, deps = {}) {
         label,
         stamp,
         dir: join(dir, 'droplets'),
-        devopsRoot: deps.devopsRoot ?? RUNNER_ROOT,
         ledger,
         save,
         say,
@@ -1145,7 +1081,6 @@ export async function runSweep(options, deps = {}) {
     )
     sweepLocal?.release?.()
     uncontain()
-    removeOwnCheckout()
     save()
   }
 
@@ -1317,7 +1252,7 @@ export async function sweepSecrets(
 }
 
 /**
- * Each build `items` install (buildsOf, in `harnessVersion`'s app kinds), at `commit`, obtained once for the
+ * Each build `items` install (buildsOf), at `commit`, obtained once for the
  * whole sweep, as a run would (buildRuns.mjs obtainBuild: found, else
  * requested on `branch` and followed), started now: `{ builds, requested }`,
  * which every Mac run is handed, so no build is asked for twice and no run
@@ -1330,7 +1265,6 @@ export function sweepBuilds(
   items,
   {
     apps,
-    harnessVersion,
     target,
     env,
     commit,
@@ -1345,7 +1279,7 @@ export function sweepBuilds(
 ) {
   const builds = new Map()
   const requested = new Map()
-  const wanted = buildsOf(items, apps, { harnessVersion })
+  const wanted = buildsOf(items, apps)
   const key = buildKeyOf(env)
   if (wanted.length === 0 || target == null || key == null)
     return { builds, requested }

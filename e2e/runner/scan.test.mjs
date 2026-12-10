@@ -1,10 +1,10 @@
-// What src/e2e/ never holds: a native device tool (every device step goes
+// What e2e/runner/ never holds: a native device tool (every device step goes
 // through Mason), or a vault, keychain or 1Password call (the caller
-// passes every secret). And the handoff the runner writes is the one the
-// TeamStation harness reads, when a checkout is at hand to ask.
+// passes every secret). And the handoff the runner writes is the one this
+// checkout's own harness (`../core/harness.ts`) reads.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -40,7 +40,7 @@ const VAULT = new RegExp(
   ].join('|')
 )
 
-describe('src/e2e', () => {
+describe('e2e/runner', () => {
   it('names no native device tool anywhere', () => {
     const found = files(HERE)
       .filter(file => /\.(mjs|ts|json|md)$/.test(file))
@@ -65,77 +65,60 @@ describe('src/e2e', () => {
     assert.deepEqual(found, [])
   })
 
-  const checkout =
-    process.env.TS_E2E_TEST_CHECKOUT ??
-    join(process.env.HOME ?? '', 'git-worktrees', 'teamstation_e2eInfraSplit')
-  const harnessFile = join(checkout, 'e2e', 'core', 'harness.ts')
-  // A checkout whose harness reads this runner's handoff version (2): TeamStation's from the Mason port on.
-  const real =
-    existsSync(harnessFile) &&
-    existsSync(join(checkout, 'node_modules', 'sucrase')) &&
-    /HARNESS_VERSION = 2\b/.test(readFileSync(harnessFile, 'utf8'))
-
-  it(
-    "writes a handoff the checkout's harness accepts",
-    {
-      skip: real
-        ? false
-        : 'no TeamStation checkout on harness version 2 with its node_modules at hand'
-    },
-    async () => {
-      const { loadCheckout } = await import('./load.mjs')
-      const { handoffShapeProblems, stackOfHandle } = await import('./run.mjs')
-      const { spec, harness } = loadCheckout(
-        join(
-          checkout,
-          'e2e',
-          'tests',
-          'platform',
-          'dump-world',
-          'sign-in.e2e.ts'
-        )
-      )
-      const handoff = {
-        version: 2,
-        target: '',
-        surface: 'web-chromium',
-        devices: {},
-        apps: {},
-        browser: { daemon: 'e2e-run-x', placement: 'mac' },
-        stack: stackOfHandle({
+  it("writes a handoff, with no version, that this checkout's own harness accepts", async () => {
+    const { HARNESS, loadCheckout, TEAMSTATION_ROOT } =
+      await import('./load.mjs')
+    const { handoffShapeProblems, stackOfHandle } = await import('./run.mjs')
+    // The harness and the spec of the tree the runner is in: ../core/harness.ts, through its own sucrase.
+    assert.equal(HARNESS, join(HERE, '..', 'core', 'harness.ts'))
+    const { checkout, spec, harness } = loadCheckout(
+      join(HERE, '..', 'tests', 'platform', 'dump-world', 'sign-in.e2e.ts')
+    )
+    assert.equal(checkout, TEAMSTATION_ROOT)
+    assert.equal(spec.id, 'platform/dump-world/sign-in')
+    assert.equal(harness.HARNESS_VERSION, undefined)
+    const handoff = {
+      target: '',
+      surface: 'web-chromium',
+      devices: {},
+      apps: {},
+      browser: { daemon: 'e2e-run-x', placement: 'mac' },
+      stack: {
+        ...stackOfHandle({
           origin: 'https://e2e-06.teamstation.org',
           faults: { url: 'https://e2e-06.teamstation.org/__e2e/', token: 't' },
           services: []
         }),
-        secrets: {},
-        aiBudgetUsd: 1,
-        goldensDir: '/tmp/g',
-        runDir: '/tmp/r',
-        tools: {
-          ffmpeg: '/d/ffmpeg',
-          ffprobe: '/d/ffprobe',
-          tesseract: '/d/tesseract.mjs'
-        },
-        settings: {
-          mailbox: 'scotty@vtex.net',
-          seats: {},
-          seatCommand: '/d/testerSeat.sh',
-          seatManifest: '/s/seat-manifest.json',
-          judgeBudgetUsd: 1
-        }
+        handle: '/s/e2e-06.json'
+      },
+      secrets: {},
+      aiBudgetUsd: 1,
+      goldensDir: '/tmp/g',
+      runDir: '/tmp/r',
+      tools: {
+        ffmpeg: '/d/ffmpeg',
+        ffprobe: '/d/ffprobe',
+        tesseract: '/d/tesseract.mjs'
+      },
+      settings: {
+        mailbox: 'scotty@vtex.net',
+        seats: {},
+        seatCommand: '/d/testerSeat.sh',
+        seatManifest: '/s/seat-manifest.json',
+        judgeBudgetUsd: 1
       }
-      assert.deepEqual(handoffShapeProblems(handoff), [])
-      assert.equal(
-        harness.handoffProblem(harness.normalizedNeeds(spec), handoff),
-        undefined
-      )
-      assert.equal(
-        harness.handoffProblem(harness.normalizedNeeds(spec), {
-          ...handoff,
-          browser: undefined
-        }),
-        'no browser: the runner opened none for web-chromium'
-      )
     }
-  )
+    assert.deepEqual(handoffShapeProblems(handoff), [])
+    assert.equal(
+      harness.handoffProblem(harness.normalizedNeeds(spec), handoff),
+      undefined
+    )
+    assert.equal(
+      harness.handoffProblem(harness.normalizedNeeds(spec), {
+        ...handoff,
+        browser: undefined
+      }),
+      'no browser: the runner opened none for web-chromium'
+    )
+  })
 })

@@ -1,27 +1,32 @@
-// What the runner takes from a TeamStation checkout: the test file and the
-// harness entry, `e2e/core/harness.ts`, both through the checkout's own
+// What the runner takes from the TeamStation checkout it lives in: the test
+// file and the harness entry, `e2e/core/harness.ts`, through the checkout's
 // sucrase (`node_modules/sucrase/register`), so they compile as the
-// checkout's own tools would. TeamStation never imports devops. The harness
-// must read the handoff version this runner writes; another is a harness
-// error. The Mason client is devops's own `@edge.app/mason-cli`, packed
-// from Mason's source into vendor/mason/ and installed by npm ci.
-import { existsSync, readFileSync } from 'node:fs'
+// checkout's own tools would. The runner runs the checkout it is in, so
+// the harness is always this tree's and the handover has no version. The
+// Mason client is the runner's own `@edge.app/mason-cli`, packed from
+// Mason's source into vendor/mason/ and installed by npm run e2e.install.
+import { existsSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { Blocked, HarnessFault } from './secrets.mjs'
 
-/**
- * The handoff versions this runner writes, oldest first: 2, and 3, which
- * adds `stack.handle` (the stack handle file's path). A checkout gets the
- * version its harness reads.
- */
-export const HANDOFF_VERSIONS = [2, 3]
-
-/** The newest handoff version this runner writes. */
-export const NEWEST_HANDOFF = HANDOFF_VERSIONS.at(-1)
+/** The TeamStation checkout this runner is in: two folders above it. */
+export const TEAMSTATION_ROOT = fileURLToPath(
+  new URL('../..', import.meta.url)
+).replace(/[\\/]$/, '')
 
 export const HARNESS_FILE = join('e2e', 'core', 'harness.ts')
+
+/** This checkout's harness entry, beside the runner. */
+export const HARNESS = fileURLToPath(
+  new URL('../core/harness.ts', import.meta.url)
+)
+
+/** Why the runner refuses another checkout: it runs the one it is in. */
+export const otherCheckout = path =>
+  `the runner runs the checkout it is in: cd to ${path} and run npm run -s e2e there`
 
 /** The TeamStation checkout a test file is in: the nearest folder above it holding the harness entry. */
 export function checkoutOf(file) {
@@ -37,40 +42,37 @@ export function checkoutOf(file) {
   }
 }
 
-/**
- * The handoff version a checkout's harness reads, from its harness file's
- * `export const HARNESS_VERSION = <n>` line, without loading the checkout
- * (which needs its node_modules). A harness file that is missing, or has no
- * such line, is Blocked naming it. `harness` names another harness file, for
- * tests.
- */
-export function harnessVersionOf(
-  checkout,
-  { harness = join(checkout, HARNESS_FILE) } = {}
-) {
-  let text
+/** A path with its symbolic links resolved, as far as it exists. */
+const real = path => {
   try {
-    text = readFileSync(harness, 'utf8')
+    return realpathSync(path)
   } catch {
-    throw new Blocked(`no harness at ${harness}`)
+    return resolve(path)
   }
-  const found = /^export const HARNESS_VERSION = (\d+)\b/m.exec(text)
-  if (found == null)
-    throw new Blocked(
-      `${harness} has no \`export const HARNESS_VERSION = <n>\` line`
-    )
-  return Number(found[1])
+}
+
+/** Whether `file` is inside `root`, links resolved. */
+const inside = (root, file) => {
+  const path = relative(real(root), real(file))
+  return path !== '' && path !== '..' && !path.startsWith(`..${sep}`)
 }
 
 /**
- * The checkout's spec and harness: registers its sucrase, requires the test
- * file (its default export is the spec) and the harness entry, and checks
- * the harness's version. `harness` names another harness file, for tests.
+ * The spec and the harness of the checkout the runner is in: registers its
+ * sucrase, requires the test file (its default export is the spec) and the
+ * harness entry beside the runner. A test file in another checkout is
+ * refused (Blocked, naming it), one in no checkout is a harness error.
+ * `checkout` and `harness` name another checkout and harness file, for the
+ * runner's own tests.
  */
 export function loadCheckout(
   file,
-  { checkout = checkoutOf(file), harness = join(checkout, HARNESS_FILE) } = {}
+  { checkout = TEAMSTATION_ROOT, harness = join(checkout, HARNESS_FILE) } = {}
 ) {
+  if (!inside(checkout, file)) {
+    const other = checkoutOf(file)
+    if (real(other) !== real(checkout)) throw new Blocked(otherCheckout(other))
+  }
   const required = createRequire(join(checkout, 'package.json'))
   let register
   try {
@@ -82,11 +84,6 @@ export function loadCheckout(
   }
   required(register)
   const entry = required(resolve(harness))
-  if (!HANDOFF_VERSIONS.includes(entry.HARNESS_VERSION)) {
-    throw new HarnessFault(
-      `harness version ${String(entry.HARNESS_VERSION)}, runner writes ${HANDOFF_VERSIONS.join(' or ')}`
-    )
-  }
   for (const name of ['runScenario', 'normalizedNeeds', 'handoffProblem']) {
     if (typeof entry[name] !== 'function')
       throw new HarnessFault(`${harness} exports no ${name}`)
@@ -98,12 +95,12 @@ export function loadCheckout(
   return { checkout, spec, harness: entry }
 }
 
-/** Where devops's own packages are: the packed Mason client is required from here, never from a checkout or PATH. */
+/** Where the runner's own packages are: the packed Mason client is required from here, never from PATH. */
 export const RUNNER_PACKAGE = new URL('./package.json', import.meta.url)
 
 /**
  * The packed Mason client, `@edge.app/mason-cli` (vendor/mason/), from
- * devops's own node_modules: `{ Mason, root }`, `root` its package
+ * the runner's own node_modules: `{ Mason, root }`, `root` its package
  * directory (handed to TeamStation as MASON_CLI_ROOT). Blocks when it is not
  * installed, or is no client that reaches a hub.
  */

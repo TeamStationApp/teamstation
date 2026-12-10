@@ -13,7 +13,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
-  archiveOwnCommit,
+  ARCHIVE,
+  archiveHead,
   asRunner,
   broughtHome,
   BROWSER_REPORT,
@@ -40,6 +41,7 @@ import { BUILDER_LABEL, imageConfig, imageName } from './images/image.mjs'
 import { MASON, masonHomesOf } from './mason.mjs'
 import { fakeRemoteFor, startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
+import { execFile } from './mason/remote.mjs'
 import { Blocked } from './secrets.mjs'
 import { itemsOf } from './sweep/items.mjs'
 import { ALL_RETIRED, StackSlots } from './sweep/scheduler.mjs'
@@ -165,20 +167,27 @@ describe('browser droplets', () => {
     )
   })
 
-  it('sets a droplet up as runner: devops from the archive (its npm ci brings the packed Mason client), TeamStation at the ref, each npm ci tried three times, no maestro-d and no local.json', () => {
-    const script = setupScript({ ref: 'c0ffee01' })
+  it("sets a droplet up as runner: TeamStation from the one archive, its npm ci and the runner's npm run e2e.install (which brings the packed Mason client) each tried three times, no fetch, no maestro-d and no local.json", () => {
+    const script = setupScript()
     assert.match(
       script,
       /retry\(\) \{ for try in 1 2 3; do "\$@" && return 0; \[ "\$try" = 3 \] && return 1; sleep \$\(\(try \* 20\)\); done; \}/
     )
-    assert.equal(script.match(/retry "\$\{install\[@\]\}"/g).length, 2)
-    assert.match(
-      script,
-      /fetch -q --depth 1 https:\/\/github.com\/TeamStationApp\/teamstation.git 'c0ffee01'/
+    assert.equal(script.match(/retry "\$\{install\[@\]\}"/g).length, 1)
+    assert.match(script, /^runner=\(npm run -s e2e\.install\)$/m)
+    assert.ok(
+      script.search(/retry "\$\{install/) < script.search(/retry "\$\{runner/)
     )
+    // The archive is the only source: nothing is fetched from GitHub, and no other checkout is unpacked.
+    assert.ok(!/git |fetch|github/.test(script), script)
     // No maestro-d is fetched or built, and no settings file is written: the runner reads none.
     assert.ok(!/maestro|local\.json|teamstation-e2e/.test(script), script)
-    assert.match(script, /tar -xzf ~\/devops.tgz -C \/home\/runner\/devops/)
+    assert.equal(ARCHIVE, 'teamstation.tgz')
+    assert.match(
+      script,
+      /^mkdir -p \/home\/runner\/teamstation && tar -xzf ~\/teamstation\.tgz -C \/home\/runner\/teamstation && rm ~\/teamstation\.tgz$/m
+    )
+    assert.equal(script.match(/tar -xzf/g).length, 1)
     assert.match(
       script,
       /if \[ -f scripts\/chatCryptoBuild.mjs \]; then node scripts\/chatCryptoBuild.mjs node; fi/
@@ -205,7 +214,10 @@ describe('browser droplets', () => {
     )
     const root = rootSetupScript()
     assert.match(root, /apt-daily.timer/)
-    assert.match(root, /\/root\/devops.tgz/)
+    assert.match(
+      root,
+      /install -o runner -m 0600 \/root\/teamstation\.tgz \/home\/runner\/teamstation\.tgz && rm \/root\/teamstation\.tgz/
+    )
     assert.equal(
       asRunner("echo 'x'"),
       `runuser -l runner -c 'echo '\\''x'\\'''`
@@ -220,7 +232,7 @@ describe('browser droplets', () => {
     })
     assert.match(
       command,
-      /node src\/e2e\/cli.mjs '\\''run'\\'' '\\''\/home\/runner\/teamstation\/e2e\/tests\/app-shell\/search\/live-jev.e2e.ts'\\''/
+      /cd \/home\/runner\/teamstation && timeout --kill-after=60 \d+ node e2e\/runner\/cli.mjs '\\''run'\\'' '\\''\/home\/runner\/teamstation\/e2e\/tests\/app-shell\/search\/live-jev.e2e.ts'\\''/
     )
     assert.match(
       command,
@@ -317,7 +329,7 @@ describe('browser droplets', () => {
     const root = rootSetupScript()
     // Before the archive is handed over and anything is fetched.
     assert.ok(
-      root.indexOf('zz-public-dns.conf') < root.indexOf('/root/devops.tgz')
+      root.indexOf('zz-public-dns.conf') < root.indexOf('/root/teamstation.tgz')
     )
     assert.match(
       root,
@@ -364,42 +376,21 @@ describe('browser droplets', () => {
     assert.match(outside.stdout, /resolves to 203\.0\.113\.10/)
   })
 
-  it("archives the runner's own commit, or its worktree with untracked files when it differs, through an index of its own", async () => {
+  it("archives TeamStation's HEAD, committed files only, and names the step that failed", async () => {
     const calls = []
-    const exec = tree => async (file, args) => {
+    const exec = async (file, args) => {
       calls.push([file, ...args].join(' '))
-      if (args.includes('HEAD^{tree}'))
-        return { code: 0, stdout: 'aaa111\n', stderr: '' }
-      if (args.includes('rev-parse'))
-        return { code: 0, stdout: 'abc123\n', stderr: '' }
-      if (args.includes('write-tree'))
-        return { code: 0, stdout: `${tree}\n`, stderr: '' }
-      return { code: 0, stdout: '', stderr: '' }
+      return { code: 0, stdout: 'abc123\n', stderr: '' }
     }
-    assert.deepEqual(
-      await archiveOwnCommit(exec('aaa111'), '/devops', '/out.tgz'),
-      { commit: 'abc123', dirty: false }
-    )
-    assert.ok(
-      calls.includes('env GIT_INDEX_FILE=/out.tgz.index git -C /devops add -u')
-    )
-    assert.ok(
-      calls.some(
-        call => call.startsWith('cp ') && call.endsWith(' /out.tgz.index')
-      )
-    )
-    assert.ok(
-      calls.includes(
-        'env GIT_INDEX_FILE=/out.tgz.index git -C /devops archive --format=tar.gz -o /out.tgz aaa111'
-      )
-    )
-    assert.ok(calls.includes('rm -f /out.tgz.index'))
-    assert.deepEqual(
-      await archiveOwnCommit(exec('bbb222'), '/devops', '/out.tgz'),
-      { commit: 'abc123', dirty: true }
-    )
+    assert.deepEqual(await archiveHead(exec, '/ts', '/out.tgz'), {
+      commit: 'abc123'
+    })
+    assert.deepEqual(calls, [
+      'git -C /ts rev-parse HEAD',
+      'git -C /ts archive --format=tar.gz -o /out.tgz abc123'
+    ])
     await assert.rejects(
-      archiveOwnCommit(
+      archiveHead(
         async (file, args) =>
           args.includes('archive')
             ? { code: 128, stdout: '', stderr: 'bad' }
@@ -407,19 +398,57 @@ describe('browser droplets', () => {
         '/d',
         '/o'
       ),
-      /archiving the runner's commit failed: bad/
+      /archiving TeamStation's HEAD failed: bad/
     )
     await assert.rejects(
-      archiveOwnCommit(
-        async file =>
-          file === 'cp'
-            ? { code: 1, stdout: '', stderr: 'no index' }
-            : { code: 0, stdout: 'x', stderr: '' },
+      archiveHead(
+        async () => ({ code: 128, stdout: '', stderr: 'not a git repository' }),
         '/d',
         '/o'
       ),
-      /copying the runner's index failed: no index/
+      /reading TeamStation's HEAD failed: not a git repository/
     )
+  })
+
+  it("archives a real checkout's HEAD: its committed files, never an uncommitted change or an untracked file", async () => {
+    const ts = join(dir, 'archived')
+    mkdirSync(ts)
+    const git = (...args) =>
+      spawnSync(
+        'git',
+        [
+          '-C',
+          ts,
+          '-c',
+          'user.name=e2e',
+          '-c',
+          'user.email=e2e@example.invalid',
+          '-c',
+          'commit.gpgsign=false',
+          ...args
+        ],
+        { encoding: 'utf8' }
+      )
+    git('init', '-q')
+    mkdirSync(join(ts, 'e2e', 'runner'), { recursive: true })
+    writeFileSync(join(ts, 'e2e', 'runner', 'cli.mjs'), 'committed\n')
+    git('add', '.')
+    git('commit', '-q', '-m', 'one')
+    writeFileSync(join(ts, 'e2e', 'runner', 'cli.mjs'), 'changed\n')
+    writeFileSync(join(ts, 'untracked.txt'), 'x\n')
+    const file = join(dir, 'archived.tgz')
+    const { commit } = await archiveHead(execFile, ts, file)
+    assert.equal(commit, git('rev-parse', 'HEAD').stdout.trim())
+    const listed = spawnSync('tar', ['-tzf', file], { encoding: 'utf8' })
+    assert.deepEqual(listed.stdout.split('\n').filter(Boolean).sort(), [
+      'e2e/',
+      'e2e/runner/',
+      'e2e/runner/cli.mjs'
+    ])
+    const read = spawnSync('tar', ['-xzOf', file, 'e2e/runner/cli.mjs'], {
+      encoding: 'utf8'
+    })
+    assert.equal(read.stdout, 'committed\n')
   })
 
   /** Mason, ssh, scp and tar, faked; `setupFails` names a machine whose setup fails. */
@@ -513,7 +542,7 @@ describe('browser droplets', () => {
       label: 'e2e-infra-split',
       stamp: '20261126-200000',
       dir: join(dir, 'droplets'),
-      devopsRoot: '/devops',
+      checkout: '/ts',
       save: () => {},
       ...extra,
       exec
@@ -607,8 +636,10 @@ describe('browser droplets', () => {
     assert.equal(copied.databaseUrl, undefined)
     assert.ok(said.some(line => line.includes('runs no stack')))
     assert.ok(
-      said.some(line =>
-        line.startsWith('browser droplets get teamstation-devops at abc1234')
+      said.some(
+        line =>
+          line ===
+          'browser droplets get one archive: TeamStation at abc1234 (c0ffee01)'
       )
     )
     const log = readFileSync(
@@ -1082,7 +1113,7 @@ describe('browser droplets', () => {
       // 3 × 8 min = 24 min; a 2-minute item gets the 10-minute floor.
       assert.match(
         command,
-        /&& timeout --kill-after=60 1440 node src\/e2e\/cli.mjs /
+        /&& timeout --kill-after=60 1440 node e2e\/runner\/cli.mjs /
       )
       assert.match(
         dropletRunCommand(itemsOf([scenario('a/x/two#s')])[0], {

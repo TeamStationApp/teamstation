@@ -6,9 +6,9 @@
 // runs the dictation interpreter files and Tess's cases with the commands
 // their headers give. The key comes from TS_DICTATION_CONFIG (a file holding
 // `{ "dictation": { "anthropic": { "apiKey": … } } }`), or from the
-// `anthropic` testing secret the devops runner hands over (run it as
-// `npm run e2e -- exec --secret-names anthropic -- npm run test.models` from
-// teamstation-devops), written into such a file, mode 0600, for the run and
+// `anthropic` testing secret the end-to-end runner hands over (run it as
+// `npm run e2e -- exec --secret-names anthropic -- npm run test.models`
+// from this checkout), written into such a file, mode 0600, for the run and
 // removed after. With neither, each
 // file is reported skipped, never passed, and the run exits 2. A file that
 // fails is run once more; one that passes then is reported `passed-on-retry`.
@@ -92,7 +92,7 @@ export function runModels(env, secret, run = spawnSync) {
       code: 2,
       lines: MODEL_TESTS.map(
         test =>
-          `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG, or run under the devops runner's exec with the anthropic testing secret`
+          `skipped\t${test.file}\tno Anthropic key: set TS_DICTATION_CONFIG, or run under the end-to-end runner's exec with the anthropic testing secret`
       )
     }
   }
@@ -126,7 +126,7 @@ export function runModels(env, secret, run = spawnSync) {
 }
 
 /**
- * The `anthropic` testing secret the devops runner handed over: the
+ * The `anthropic` testing secret the end-to-end runner handed over: the
  * `secrets` of the file TS_E2E_HANDOVER names (`e2e/core/settings.ts`), or
  * null. No settings file of its own is read.
  */

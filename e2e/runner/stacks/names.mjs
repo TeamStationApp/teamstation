@@ -77,7 +77,7 @@ export function browserDropletName(label, stamp, index) {
     : `${BROWSER_PREFIX}${clean}-${stamp}-${number}`
 }
 
-/** The label of devops's daily integration machines, which `reap` leaves alone. */
+/** The label of the daily integration run's machines (the deploy repository's), which `reap` leaves alone. */
 export const DAILY_TAG = 'teamstation-daily'
 
 /** A stamp for names: the run's start, to the second, in UTC. */

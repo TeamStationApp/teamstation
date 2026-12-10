@@ -115,7 +115,7 @@ describe('the handed settings', function () {
       }
       expect(error).instanceOf(BlockedError)
       expect((error as Error).message).equals(
-        `secret "${name}" was not handed over: run under the devops runner (npm run e2e -- run | exec)`
+        `secret "${name}" was not handed over: run under the end-to-end runner (npm run e2e -- run | exec)`
       )
       expect(hasSecret(given, name)).equals(false)
     }

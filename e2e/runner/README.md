@@ -5,18 +5,31 @@ their expected results. Everything about where a test runs is here: the
 pool stacks, the devices on Mason's nodes, this machine's browser, the app
 builds, the goldens and the caller's secrets.
 
+The runner runs the checkout it is in. It lives in `e2e/runner/`, has its
+own packages (`npm run e2e.install` installs them), and every command runs
+from the TeamStation checkout through `npm run e2e`, which forwards
+everything but its authoring commands to `node e2e/runner/cli.mjs`. It
+loads this checkout's own harness (`e2e/core/harness.ts`) and specs, so
+the handover has no version. `--checkout` is refused on every command
+(`the runner runs the checkout it is in: cd to <path> and run npm run -s
+e2e there`, exit 2), as is a test file in another checkout: to run an
+older commit, check it out, and that commit's runner runs it. A spec or rig
+never imports the runner (`no-runner-import`, `npm run -s e2e -- validate
+--strict`); the runner reaches `e2e/core` through `load.mjs` alone.
+
 ```
-npm run e2e -- run <teamstation checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
+npm run e2e -- run e2e/tests/<category>/<feature>/<behaviour>.e2e.ts \
   [--scenario s] [--surface s] [--stack <id | e2e-NN>] [--fault <fault>] \
   [--stage <stage>] [--accept-goldens <checkpoint>…] [--label <label>] [--build-ref <ref>] \
-  [--run-dir <dir>] [--artifacts <dir>] [--checkout <ts>] [--keep-screens] \
+  [--run-dir <dir>] [--artifacts <dir>] [--keep-screens] \
   [--stack-handle <file>] [--run-id <id>] [--exclude-devices <id>@<node>,…] \
   [--allow-cloud] [--dev-space <bucket>/<region>] \
   --app <kind>=<app id>… [--secrets -]
 ```
 
-1. It imports the test file and `e2e/core/harness.ts` through the checkout's
-   own sucrase, and refuses a harness of another handoff version (exit 3).
+1. It imports the test file and this checkout's `e2e/core/harness.ts`
+   through the checkout's own sucrase (`load.mjs`); a test file in another
+   checkout is refused (exit 2), one in none is a harness error (exit 3).
 2. It reads the spec's needs through the harness's `normalizedNeeds`.
 3. It checks the caller's DigitalOcean key, fetches the testing secrets
    the scenario needs that the caller did not hand over from Mason by name
@@ -76,12 +89,10 @@ npm run e2e -- run <teamstation checkout>/e2e/tests/<category>/<feature>/<behavi
 
 ## The handoff and the handover
 
-The handoff is version 2 or 3 (`load.mjs` `HANDOFF_VERSIONS`): each
-checkout gets the version its harness's `HARNESS_VERSION` names, and a
-harness of another version is a harness error naming both. Version 3 adds
-`stack.handle`, the path of the stack's handle file (never its contents);
-TeamStation's harness reads the stack's machine and database through it.
-Beside the version it
+The handoff has no version: the runner and the harness are the same
+checkout. A pool stack's handoff names `stack.handle`, the path of the
+stack's handle file (never its contents); the harness reads the stack's
+machine and database through it. It
 carries `target` (the Mason target's origin, never its key; `''` when the
 surface has no device role), `surface`, `devices` (each `{ id:
 '<udid>@<node>', deviceClass, real, cloud?, webcamCrop? }`, `webcamCrop`
@@ -132,7 +143,7 @@ run with what the runner hands over (`npm run test.models`).
 
 ## Tools
 
-ffmpeg, ffprobe and tesseract come with devops and are handed by path, never
+ffmpeg, ffprobe and tesseract come with the runner's packages and are handed by path, never
 looked up on `PATH` (`tools.mjs`): ffmpeg from `ffmpeg-static` 5.3.0 (its
 install script allowed in `package.json` `allowScripts`), ffprobe from
 `ffprobe-static` 3.1.0, and tesseract as `tools/tesseract.mjs`, an
@@ -175,7 +186,7 @@ or capability with their scenario counts.
 ## Doctor
 
 ```
-npm run e2e -- doctor [--checkout <ts>] [--category c | --only <spec#scenario[@surface]>…]
+npm run e2e -- doctor [--category c | --only <spec#scenario[@surface]>…]
 ```
 
 is the preflight. It prints the Mason target's origin and source (never
@@ -190,8 +201,8 @@ run uses it; the runner's daemon home; `checkTools()`; a local `mason daemon` br
 the doctor's own page (`DOCTOR_PAGE`, a `data:` URL with its title in
 large text; the daemon's own Chromium, or `TS_E2E_H264_CHROME`'s
 browser when set), screenshotted as `doctor-browser.png` in its run
-directory and shut down; which mapped testing secrets Mason has; and, with
-a checkout, the Mason shortfalls of the selected scenarios of its
+directory and shut down; which mapped testing secrets Mason has; and the
+Mason shortfalls of the selected scenarios of this checkout's
 `e2e/manifest.json` (streaming's included), totalled. Every check runs
 whatever the ones before it answered. Exit 0, or 2 when any is Blocked or
 fails.
@@ -532,7 +543,7 @@ none of the four.
 
 ## Stacks
 
-`npm run e2e -- stack up [--checkout <ts>] [--label l] [--ref r] [--name e2e-NN] [--bench-ip a] [--services real-dictation,google-maps,stream-publisher,rtmp-bench] --dev-space <bucket>/<region>`,
+`npm run e2e -- stack up [--label l] [--ref r] [--name e2e-NN] [--bench-ip a] [--services real-dictation,google-maps,stream-publisher,rtmp-bench] --dev-space <bucket>/<region>`,
 `stack down <id>`, `stack status`, `stack prune`. `--dev-space` names the
 dev Space that holds the synthetic camera fixtures
 (`e2e-fixtures/synthetic`, which a stack's publisher replays); no value
@@ -560,9 +571,9 @@ database), as TeamStation's `AnalyticsReader` checks before each query,
 named in `serverConfig.json`'s `analyticsReaderUrl`. A stack is
 `e2e-stack-<label>-<YYYYMMDD-HHMMSS>` (`stacks/names.mjs`); the label is
 `--label`, or the checkout's branch without its owner prefix in kebab case.
-`--checkout <ts>` without `--ref` deploys that checkout's `HEAD` commit,
-with or without `--label`, so a run on the stack installs the Mason build
-made at that commit.
+Without `--ref`, `stack up` deploys this checkout's `HEAD` commit, with or
+without `--label`, so a run on the stack installs the Mason build made at
+that commit (`npm run e2e-stack -- up` without `--ref` deploys `develop`).
 A testing name, e2e-NN, is one of Mason's address pairs: the fixed record
 `e2e-NN.teamstation.org` (the testing team's domain, never production's
 teamstation.app) on its reserved IP. The stack's pages stand-in is
@@ -772,33 +783,34 @@ its name with `/` turned into `_`. A TeamStation commit pins each golden in
 - `goldens merge --from <stage> --to <stage>` promotes a stage and records
   `promotions/<from>.json`; `goldens drop --stage <stage>` deletes a stage
   only after that;
-- `goldens prune --checkout <ts>` deletes what no pin of origin/master,
+- `goldens prune` deletes what no pin of origin/master,
   origin/develop (50 first-parent commits each) or an open branch names;
 - `goldens import --from-store <dir> --manifest <file> --to <stage>` and
-  `goldens pins --manifest <file> --checkout <ts>` move the old store in.
+  `goldens pins --manifest <file>` move the old store in, pinning into this
+  checkout.
 
 ## The sweep
 
 ```
-npm run e2e -- sweep (--ref <teamstation branch> | --checkout <ts>) [--category c] \
+npm run e2e -- sweep [--category c] \
   [--only <spec>#<scenario>[@<surface>]…] [--stacks K] [--names <e2e-NN>…] [--browser-droplets N] \
   [--size s] [--browser-size s] [--stage s] [--fault f] [--accept-goldens <checkpoint>…] \
   [--max-devices <class>=<n>,…] [--exclude-devices <id>@<node>,…] [--allow-cloud] \
   [--build-ref <branch>] [--app <kind>=<id>…] --dev-space <bucket>/<region> [--secrets -]
 ```
 
-Every scenario of the ref's `e2e/manifest.json` on each surface it
-declares. A checkout whose harness reads handoff version 2 (read from
-`e2e/core/harness.ts`'s `HARNESS_VERSION` line, `load.mjs`
-`harnessVersionOf`, without its node_modules) still declares its streaming
-specs (`e2e/tests/streaming/`) in the legacy vocabulary, so for it they are
-left out; from version 3 they are items like any other, each on its own
-stack brought up with `stream-publisher`. Without `--checkout`, the ref is fetched into the sweep's
-directory (`<sweep>/teamstation`) and installed; that checkout is removed
-once the sweep ends or is stopped, and the sweep's directory keeps
-`sweep.log`, `ledger.json`, `summary.json` and every run's directory. A
-`--checkout` is never removed. It brings K pool stacks (default 2, at most 16:
-one per pool name) of the ref's commit up, each on the lowest free testing
+Every scenario of this checkout's `e2e/manifest.json` on each surface it
+declares, streaming's included (each on its own stack brought up with
+`stream-publisher`). A sweep runs this checkout's HEAD, and only HEAD
+(`sweep.mjs` `checkoutFor`): `--ref` is refused (check the ref out and
+sweep there), as is a tree with uncommitted changes to tracked files, and a
+HEAD no branch on origin points at (`git ls-remote --heads origin`), since
+its stacks deploy only a pushed commit; each refusal exits 2 before
+anything is made. Its browser droplets get one archive, TeamStation at
+HEAD (`git archive HEAD`: committed files only), and its stacks deploy the
+same commit. The sweep's directory keeps `sweep.log`, `ledger.json`,
+`summary.json` and every run's directory. It brings K pool stacks (default 2, at most 16:
+one per pool name) of HEAD's commit up, each on the lowest free testing
 name Mason lists (with `--address-label`, that lane's), and runs two passes at once against them. With `--names`, every
 stack the sweep brings up takes its name from it, in order: the K plain
 stacks first (without `--stacks`, as many as the names the sets of services
@@ -806,8 +818,8 @@ leave), then one per set of services (below). A `--names` with fewer names
 than those stacks together blocks before anything is brought up, saying how
 many it needs and which sets; the sweep never takes a free name outside it.
 Every run, the Mac's and the browser droplets', gets the sweep's ref as
-its `--build-ref`: `--build-ref`, else `--ref`, else `--checkout`'s branch,
-else (a detached checkout) its commit; each installs the Mason build made
+its `--build-ref`: `--build-ref`, else the checkout's branch, else (a
+detached checkout) its commit; each installs the Mason build made
 at the stacks' commit on that ref. A build Mason lacks is requested on a
 branch only: a sweep whose refs are all commits blocks its device runs
 naming `--build-ref <branch>`.
@@ -827,8 +839,8 @@ here.
   the daily image, labelled `teamstation-e2e-browser`, the sweep's run tag
   and `e2e-browser-<stamp>-<NN>`, reached only through Mason's relay and
   setting no firewall of its own, running maestro-d's
-  stock headless `chromium` and this runner (teamstation-devops at the
-  runner's own commit, sent as an archive), and it reaches its pool stack
+  stock headless `chromium` and this runner (TeamStation at the sweep's
+  HEAD, sent as one archive, `teamstation.tgz`), and it reaches its pool stack
   over HTTPS like any client. Like a client, it resolves names through
   public resolvers (1.1.1.1, 1.0.0.1, 8.8.8.8), not DigitalOcean's, which
   answers the Spaces endpoint with a private address that headless
@@ -838,9 +850,10 @@ here.
   stdin, as the sweep fetched them from Mason: the testing secrets it needs
   (`testingSpace`, its declared names, its stack services'), and `jev` and
   `anthropic` when there; never `mason`, any other Mason key or a fixture
-  secret's path. A droplet installs devops (whose `npm ci` brings the
-  packed Mason client; its runner fetches the pinned linux `mason` binary
-  itself), builds no maestro-d and writes no settings file. Every browser droplet is destroyed when the pass ends;
+  secret's path. A droplet unpacks the archive and runs `npm ci` and
+  `npm run e2e.install` in it (which brings the packed Mason client; the
+  runner fetches the pinned linux `mason` binary itself), then runs
+  `node e2e/runner/cli.mjs` there; it builds no maestro-d and writes no settings file. Every browser droplet is destroyed when the pass ends;
 - **the Mac pass** (`sweep/scheduler.mjs`): everything else, longest
   first, each as soon as all its roles can be met by free physical
   devices on Mason's nodes (or simulators where the spec allows them, `simulatorSlots` at
@@ -958,7 +971,7 @@ writes its summary once the runs still going end.
 ## Judging the AI checks
 
 ```
-npm run e2e -- judge-eval --checkout <ts> [--import-from-store <dir>] [--budget-usd n] [--secrets -]
+npm run e2e -- judge-eval [--import-from-store <dir>] [--budget-usd n] [--secrets -]
 ```
 
 Scores the daemon's AI-check waterfall (Jev, Haiku, Sonnet, Opus) over the image
@@ -968,7 +981,7 @@ its own (under the runner's daemon home, with the pinned binary) whose attaches 
 opened alone on a margin-free page at its own width and height and asked
 its question with `assertWithAI`. Log items are skipped; an `unsure` on a
 defect is a miss. It merges `judges.waterfall` into
-`<ts>/e2e/goldens/judge-bar.json`, keeping the other entries, for the
+this checkout's `e2e/goldens/judge-bar.json`, keeping the other entries, for the
 caller to commit; recall 0.95 and false failures 0.02 are the bar.
 `--import-from-store` first copies the old store's `corpus/` into the
 Space, skipping what is there. It needs `testingSpace`, `jev` and
@@ -985,11 +998,10 @@ state directory, `~/.config/teamstation-e2e/`. A `local.json` there, or
 | Setting | Value |
 | --- | --- |
 | `browserSlots`, `deviceWaitMinutes`, `leaseSeconds`, `stackSlots`, `simulatorSlots`, `aiBudgetUsd`, `judgeBudgetUsd` | 2, 20, 3600, 3, 2, 1, 1; `--browser-slots` sets a sweep's browser slots |
-| `sweepRef` | `origin/develop` |
-| `apps` | `teamstation-ios` and `teamstation-android`: `app.teamstation.develop`; `teamstation-tvos`: `app.teamstation.tv` (and `teamstation-tv`, the same id, for a checkout whose harness reads handoff version 2) |
+| `apps` | `teamstation-ios` and `teamstation-android`: `app.teamstation.develop`; `teamstation-tvos`: `app.teamstation.tv` |
 | `mailbox` | the test mailbox |
 | `seats` | none: the seat droplet holds no tester seat |
-| `seatCommand` | `deploy-tools/src/deploy/testerSeat.sh` in the deploy-tools checkout beside this one |
+| `seatCommand` | none: `TS_E2E_SEAT_COMMAND` or `--seat-command`; without either a seat fixture blocks (`no seat command`) |
 | `seatManifest`, `runsDir`, `ledger`, `durations`, `stateDir` | `seat-manifest.json`, `runs/`, `ledger.jsonl`, `durations.json` and the directory itself, in the state directory |
 | `testingSpace` | the testing Space's endpoint and bucket; its key is the `testingSpace` testing secret |
 | `addressPairLabel` | none: any free address pair; `--address-label` (run, sweep, stack up) |

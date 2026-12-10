@@ -8,11 +8,11 @@
 // recorded in the sweep's ledger as soon as each is asked for. A browser
 // runner serves nothing, so it asks Mason for no public address or name and
 // sets no firewall of its own; Mason reaches it through its relay alone. As `runner`, a setup script
-// unpacks teamstation-devops at the runner's own commit (sent as an archive:
-// the repository is private, and a droplet holds no GitHub credential),
-// fetches TeamStation at the ref, and runs `npm ci` in each, three tries
-// with a backoff. devops's `npm ci` brings the packed Mason client
-// (vendor/mason), and its runner fetches the pinned linux `mason` binary
+// unpacks the one archive the sweep sends, TeamStation at the sweep's HEAD
+// (`git archive HEAD`: its committed files, the runner among them), and
+// runs `npm ci` and `npm run e2e.install` in it, three tries each with a
+// backoff. `e2e.install` brings the runner's packed Mason client
+// (e2e/runner/vendor/mason), and the runner fetches the pinned linux `mason` binary
 // into its own state directory at its first local daemon (mason.mjs): no
 // maestro-d is built, and no settings file is written (config.mjs reads
 // none). The browser is the mason daemon's cdp default, the stock headless
@@ -53,7 +53,6 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { REPOSITORY } from './config.mjs'
 import { readSuite, writePin } from './goldens.mjs'
 import {
   ceilingReason,
@@ -93,13 +92,15 @@ export const CHAT_CRYPTO = 'scripts/chatCryptoBuild.mjs'
 /** The scheduler addon's build script in a TeamStation checkout. */
 export const SCHEDULER = 'scripts/schedulerBuild.mjs'
 
-/** Where a droplet keeps the stacks' handles, the run directories and the checkouts. */
+/** Where a droplet keeps the stacks' handles, the run directories and TeamStation. */
 export const DROPLET_PATHS = {
   stacks: `${HOME}/stacks`,
   runs: `${HOME}/runs`,
-  devops: `${HOME}/devops`,
   teamstation: `${HOME}/teamstation`
 }
+
+/** The archive a browser droplet gets: TeamStation at the sweep's HEAD. */
+export const ARCHIVE = 'teamstation.tgz'
 
 /** The handle a droplet's runner gets: what the harness reaches the stack by, nothing it could reach the droplet with. */
 export function dropletHandle(handle) {
@@ -136,14 +137,8 @@ export function secretsForDroplet(secrets, item = {}) {
   )
 }
 
-/** What `runner` runs once on a fresh droplet: unpack devops, fetch TeamStation, install both. */
-export function setupScript({ ref }) {
-  const fetchAt = (url, at, dir) => [
-    `mkdir -p ${dir}`,
-    `git -C ${dir} init -q`,
-    `git -C ${dir} fetch -q --depth 1 ${url} ${shellQuote(at)}`,
-    `git -C ${dir} checkout -q FETCH_HEAD`
-  ]
+/** What `runner` runs once on a fresh droplet: unpack TeamStation at the sweep's HEAD, install it and the runner's packages, build its addons. */
+export function setupScript() {
   return [
     'set -xeo pipefail',
     'export PATH=/usr/local/go/bin:/opt/node/bin:/opt/rust/cargo/bin:$PATH',
@@ -152,12 +147,11 @@ export function setupScript({ ref }) {
     // npm ci, three tries with a backoff: the registry drops a droplet's connection now and then.
     'retry() { for try in 1 2 3; do "$@" && return 0; [ "$try" = 3 ] && return 1; sleep $((try * 20)); done; }',
     'install=(npm ci --no-audit --no-fund --loglevel=error)',
-    `mkdir -p ${DROPLET_PATHS.devops} && tar -xzf ~/devops.tgz -C ${DROPLET_PATHS.devops} && rm ~/devops.tgz`,
-    `(cd ${DROPLET_PATHS.devops} && retry "\${install[@]}")`,
-    ...fetchAt(REPOSITORY, ref, DROPLET_PATHS.teamstation),
-    // The chat crypto Node addon, which the chat specs' worlds and rigs load; a ref from before it has no script.
-    `(cd ${DROPLET_PATHS.teamstation} && retry "\${install[@]}" && if [ -f ${CHAT_CRYPTO} ]; then node ${CHAT_CRYPTO} node; fi)`,
-    // The scheduler's Node addon, which the auto-scheduler specs' API runs load, as the daily image builds it; a ref from before it has no script.
+    'runner=(npm run -s e2e.install)',
+    `mkdir -p ${DROPLET_PATHS.teamstation} && tar -xzf ~/${ARCHIVE} -C ${DROPLET_PATHS.teamstation} && rm ~/${ARCHIVE}`,
+    // The chat crypto Node addon, which the chat specs' worlds and rigs load.
+    `(cd ${DROPLET_PATHS.teamstation} && retry "\${install[@]}" && retry "\${runner[@]}" && if [ -f ${CHAT_CRYPTO} ]; then node ${CHAT_CRYPTO} node; fi)`,
+    // The scheduler's Node addon, which the auto-scheduler specs' API runs load, as the daily image builds it.
     `(cd ${DROPLET_PATHS.teamstation} && if [ -f ${SCHEDULER} ]; then node ${SCHEDULER} node; fi)`,
     `mkdir -p ${DROPLET_PATHS.runs}`,
     'echo "setup done: node $(node --version)"'
@@ -198,14 +192,14 @@ export function publicDnsLines() {
   ]
 }
 
-/** What root runs first: no package upgrades under the runs, public DNS, and the archive handed to runner. */
+/** What root runs first: no package upgrades under the runs, public DNS, and TeamStation's archive handed to runner. */
 export function rootSetupScript() {
   return [
     'set -e',
     'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service >/dev/null 2>&1 || true',
     ...publicDnsLines(),
     `install -d -o runner -g runner -m 0700 ${DROPLET_PATHS.stacks}`,
-    `install -o runner -m 0600 /root/devops.tgz ${HOME}/devops.tgz && rm /root/devops.tgz`
+    `install -o runner -m 0600 /root/${ARCHIVE} ${HOME}/${ARCHIVE} && rm /root/${ARCHIVE}`
   ].join('\n')
 }
 
@@ -271,7 +265,7 @@ export function dropletRunCommand(
   })
   const seconds = runCeilingMs(item.minutes, 0) / 1000
   return asRunner(
-    `export PATH=/opt/node/bin:$PATH && cd ${DROPLET_PATHS.devops} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} node src/e2e/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
+    `export PATH=/opt/node/bin:$PATH && cd ${DROPLET_PATHS.teamstation} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} node e2e/runner/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
   )
 }
 
@@ -384,52 +378,23 @@ export function steadyHost(host, { sleep, say = () => {} }) {
 }
 
 /**
- * The runner's own commit as a gzipped tar: HEAD's tree, or, when the
- * worktree differs from it, what `git commit -a` would write (tracked and
- * added files; nothing untracked), through a copy of the index, so no ref,
- * file or the worktree's own index is touched.
+ * TeamStation at `checkout`'s HEAD as a gzipped tar: its committed files
+ * only (`git archive HEAD`), the runner among them. The sweep runs a clean,
+ * pushed HEAD (sweep.mjs checkoutFor), so this is the tree it runs. Answers
+ * HEAD's commit.
  */
-export async function archiveOwnCommit(exec, root, file) {
+export async function archiveHead(exec, checkout, file) {
   const git = async (args, what) => {
-    const ran = await exec('env', [
-      `GIT_INDEX_FILE=${file}.index`,
-      'git',
-      '-C',
-      root,
-      ...args
-    ])
+    const ran = await exec('git', ['-C', checkout, ...args])
     if (ran.code !== 0) throw new Error(`${what} failed: ${ran.stderr.trim()}`)
     return ran.stdout.trim()
   }
-  const commit = await git(['rev-parse', 'HEAD'], "reading the runner's commit")
-  const head = await git(
-    ['rev-parse', 'HEAD^{tree}'],
-    "reading the runner's tree"
-  )
-  // A copy of the worktree's index, brought up to the worktree's tracked files: what `git commit -a` would write.
-  const index = (
-    await exec('git', [
-      '-C',
-      root,
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-path',
-      'index'
-    ])
-  ).stdout.trim()
-  const copied = await exec('cp', [index, `${file}.index`])
-  if (copied.code !== 0)
-    throw new Error(
-      `copying the runner's index failed: ${copied.stderr.trim()}`
-    )
-  await git(['add', '-u'], "reading the runner's worktree")
-  const tree = await git(['write-tree'], "writing the runner's worktree")
-  await exec('rm', ['-f', `${file}.index`])
+  const commit = await git(['rev-parse', 'HEAD'], "reading TeamStation's HEAD")
   await git(
-    ['archive', '--format=tar.gz', '-o', file, tree],
-    "archiving the runner's commit"
+    ['archive', '--format=tar.gz', '-o', file, commit],
+    "archiving TeamStation's HEAD"
   )
-  return { commit, dirty: tree !== head }
+  return { commit }
 }
 
 /**
@@ -466,7 +431,6 @@ export async function runDropletPass(
     label = '',
     stamp,
     dir,
-    devopsRoot,
     ledger,
     save,
     say = () => {},
@@ -503,10 +467,10 @@ export async function runDropletPass(
     if (stacksFailed != null) throw stacksFailed
   }
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const archive = join(dir, 'devops.tgz')
-  const own = await archiveOwnCommit(exec, devopsRoot, archive)
+  const archive = join(dir, ARCHIVE)
+  const head = await archiveHead(exec, checkout, archive)
   say(
-    `browser droplets get teamstation-devops at ${own.commit.slice(0, 7)}${own.dirty ? ' (the worktree, uncommitted changes included)' : ''}, TeamStation at ${ref}`
+    `browser droplets get one archive: TeamStation at ${head.commit.slice(0, 7)} (${ref})`
   )
   // Each pool name's droplet handle, written once, when the stacks are up.
   let written
@@ -606,7 +570,7 @@ export async function runDropletPass(
         goingOn()
         const setup = await host.ssh(
           asRunner('bash -s'),
-          setupScript({ ref }),
+          setupScript(),
           'setup'
         )
         note(`$ setup (as runner)\n${setup.stdout}${setup.stderr}`)
@@ -614,7 +578,7 @@ export async function runDropletPass(
           throw new Error(
             `${dropletName}'s setup failed: ${setup.stderr.trim().split('\n').slice(-5).join(' | ')}`
           )
-        say(`${dropletName}: teamstation-devops and TeamStation installed`)
+        say(`${dropletName}: TeamStation and its runner installed`)
         const { stacks, names } = await unlessEnded(stacksUp())
         for (const stackName of names)
           await copy(join(dir, `${stackName}.json`))

@@ -3,7 +3,7 @@
 // `coverage.umpires` runs it). Its combined mode, which merged the browser
 // counters the umpire end-to-end modules recorded under TS_UMPIRE_ARTIFACTS,
 // is retired: those modules are specs under e2e/tests/umpires that run in the
-// devops runner and record no counters here.
+// end-to-end runner and record no counters here.
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -60,7 +60,7 @@ const paths = [
 const uiOnly = process.argv.includes('--ui-only')
 if (!uiOnly && !process.argv.includes('--unit-only'))
   throw new Error(
-    'the combined umpire gate is retired: its specs run in the devops runner; run --unit-only or --ui-only'
+    'the combined umpire gate is retired: its specs run in the end-to-end runner; run --unit-only or --ui-only'
   )
 const unit = createCoverageMap({})
 for (const file of [

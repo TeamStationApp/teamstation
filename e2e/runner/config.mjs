@@ -43,16 +43,12 @@ export const DEFAULTS = {
   aiBudgetUsd: 1,
   /** What the harness's judge may spend in one run. */
   judgeBudgetUsd: 1,
-  /** The ref a sweep runs when given none: TeamStation's base. */
-  sweepRef: 'origin/develop',
   /** The harness's default app ids, kind to id: public bundle and package ids, from each app's source. */
   apps: {
     'teamstation-ios': DEVELOP_APP,
     'teamstation-android': DEVELOP_APP,
     // appletv/ios/TeamStationTV.xcodeproj's PRODUCT_BUNDLE_IDENTIFIER, by the kind's build platform (tvos).
-    'teamstation-tvos': 'app.teamstation.tv',
-    // The same id under the old kind, for a checkout whose harness reads handoff version 2 (its specs name teamstation-tv).
-    'teamstation-tv': 'app.teamstation.tv'
+    'teamstation-tvos': 'app.teamstation.tv'
   },
   /** The test mailbox a seat fixture's accounts are addressed at. */
   mailbox: 'scotty@vtex.net',

@@ -18,6 +18,7 @@ import { stopOnSignals } from './cli.mjs'
 import { DEFAULTS, TESTING_SPACE } from './config.mjs'
 import { objectKey, pinFile, sha256Of, spaceClient } from './goldens.mjs'
 import { ABANDONED, HeldReleases } from './held.mjs'
+import { otherCheckout } from './load.mjs'
 import { startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
 import {
@@ -151,7 +152,6 @@ describe('the runner', () => {
 
   /** The harness entry, recording each call, answering `status`. */
   const harnessOf = ({ status = 'passed', detect, goldens, problem } = {}) => ({
-    HARNESS_VERSION: 2,
     normalizedNeeds: spec => spec.needs,
     handoffProblem: () => problem,
     runScenario: async (spec, scenario, handoff, live) => {
@@ -389,7 +389,7 @@ describe('the runner', () => {
     assert.deepEqual(handoff.apps, {
       'teamstation-ios': 'app.teamstation.develop'
     })
-    assert.equal(handoff.version, 2)
+    assert.equal(Object.hasOwn(handoff, 'version'), false)
     assert.equal(handoff.target, 'https://mason.test')
     assert.equal(handoff.aiBudgetUsd, 0.75)
     assert.deepEqual(handoff.stack, {
@@ -400,7 +400,11 @@ describe('the runner', () => {
         token: 'fault-token-77'
       },
       services: [],
-      pagesOrigin: 'https://pages.e2e-06.teamstation.org'
+      pagesOrigin: 'https://pages.e2e-06.teamstation.org',
+      handle: join(
+        env.TS_E2E_STACKS,
+        'e2e-stack-new-feature-20261126-195000.json'
+      )
     })
     assert.deepEqual(handoffShapeProblems(handoff), [])
     // The stack's machine was asked after, on the caller's Mason.
@@ -2253,10 +2257,10 @@ describe('the runner', () => {
     assert.deepEqual(gap.maestro.calls, [])
   })
 
-  it('is a harness error for a harness of another version', async () => {
+  it('is a harness error for a harness that cannot be loaded, and blocks a spec in another checkout', async () => {
     const deps = depsOf({
       loadCheckout: () => {
-        const error = new Error('harness version 2, runner writes 1')
+        const error = new Error('e2e/core/harness.ts exports no runScenario')
         error.name = 'HarnessFault'
         throw error
       }
@@ -2264,7 +2268,24 @@ describe('the runner', () => {
     const { code, result } = await runOne(options(), deps)
     assert.deepEqual(
       [code, result.status, result.reason],
-      [3, 'harness-error', 'harness version 2, runner writes 1']
+      [3, 'harness-error', 'e2e/core/harness.ts exports no runScenario']
+    )
+    const elsewhere = depsOf({
+      loadCheckout: () => {
+        throw new Blocked(otherCheckout('/elsewhere/ts'))
+      }
+    })
+    const refused = await runOne(
+      options({ runDir: join(dir, 'r2') }),
+      elsewhere
+    )
+    assert.deepEqual(
+      [refused.code, refused.result.status, refused.result.reason],
+      [
+        2,
+        'blocked',
+        'the runner runs the checkout it is in: cd to /elsewhere/ts and run npm run -s e2e there'
+      ]
     )
   })
 
@@ -2531,7 +2552,6 @@ describe('the runner', () => {
         surfaces: { 'web-chromium': { devices: [] } },
         scenarios: ['s']
       })
-    const v3 = () => ({ ...harnessOf(), HARNESS_VERSION: 3 })
     /** A stack handle as up writes it: its database password and fault token among its contents. */
     const handleBody = (id, name) => ({
       version: 4,
@@ -2554,7 +2574,7 @@ describe('the runner', () => {
       services: ['stream-publisher']
     })
 
-    it("hands a version-3 harness the handle file's path (--stack-handle, --stack, or the stack it brought up), never the handle's contents", async () => {
+    it("hands the harness the handle file's path (--stack-handle, --stack, or the stack it brought up), never the handle's contents, in a handoff with no version", async () => {
       const handleFile = join(dir, 'e2e-03.json')
       writeFileSync(
         handleFile,
@@ -2564,14 +2584,14 @@ describe('the runner', () => {
         (
           await runOne(
             options({ apps: {}, stackHandle: handleFile }),
-            depsOf({ needs: web(), harness: v3() })
+            depsOf({ needs: web() })
           )
         ).code,
         0,
         said.join('\n')
       )
       const [{ handoff }] = runs
-      assert.equal(handoff.version, 3)
+      assert.equal(Object.hasOwn(handoff, 'version'), false)
       assert.equal(handoff.stack.handle, handleFile)
       assert.deepEqual(handoffShapeProblems(handoff), [])
       // The handle's own fields stay in its file: no database URL, machine or publisher in the handoff.
@@ -2601,7 +2621,7 @@ describe('the runner', () => {
         (
           await runOne(
             options({ apps: {}, stack: 'e2e-06', runDir: join(dir, 'r2') }),
-            depsOf({ needs: web(), harness: v3() })
+            depsOf({ needs: web() })
           )
         ).code,
         0,
@@ -2621,7 +2641,6 @@ describe('the runner', () => {
       }
       const deps = depsOf({
         needs: web(),
-        harness: v3(),
         poolDeps: { exec: async () => ({ code: 0, stdout: '', stderr: '' }) },
         stackUp: fakeUp,
         stackDown: async () => {}
@@ -2635,27 +2654,7 @@ describe('the runner', () => {
       assert.equal(runs[2].handoff.stack.handle, upFile)
     })
 
-    it('hands a version-2 harness a version-2 handoff, with no handle', async () => {
-      const handleFile = join(dir, 'e2e-03.json')
-      writeFileSync(
-        handleFile,
-        JSON.stringify(handleBody('e2e-stack-x-1', 'e2e-03'))
-      )
-      assert.equal(
-        (
-          await runOne(
-            options({ apps: {}, stackHandle: handleFile }),
-            depsOf({ needs: web() })
-          )
-        ).code,
-        0,
-        said.join('\n')
-      )
-      const [{ handoff }] = runs
-      assert.equal(handoff.version, 2)
-      assert.equal(Object.hasOwn(handoff.stack, 'handle'), false)
-      assert.deepEqual(handoffShapeProblems(handoff), [])
-      // A run with no stack names no handle at version 3 either.
+    it('names no handle for a run with no stack', async () => {
       const none = needsOf({
         apps: [],
         surfaces: { 'web-chromium': { devices: [] } },
@@ -2665,13 +2664,13 @@ describe('the runner', () => {
         (
           await runOne(
             options({ apps: {}, runDir: join(dir, 'r2') }),
-            depsOf({ needs: none, harness: v3() })
+            depsOf({ needs: none })
           )
         ).code,
         0,
         said.join('\n')
       )
-      assert.deepEqual(runs[1].handoff.stack, {
+      assert.deepEqual(runs[0].handoff.stack, {
         kind: 'none',
         origin: '',
         services: []
@@ -2679,7 +2678,7 @@ describe('the runner', () => {
     })
   })
 
-  it("installs a TV's app by its build platform: teamstation-tvos at harness version 3, the old teamstation-tv at 2", async () => {
+  it("installs a TV's app by its build platform: teamstation-tvos", async () => {
     const TV_BUILD = {
       ...IOS_BUILD,
       id: 52,
@@ -2701,7 +2700,6 @@ describe('the runner', () => {
       fakeMaestro({ devices: [meshDevice('TV1', { cls: 'apple-tv' })] })
     const at3 = depsOf({
       needs: tvNeeds(['teamstation-ios', 'teamstation-tvos']),
-      harness: { ...harnessOf(), HARNESS_VERSION: 3 },
       maestro: tv(),
       mason: fakeMason([TV_BUILD])
     })
@@ -2723,31 +2721,6 @@ describe('the runner', () => {
     assert.equal(
       new URL(at3.mason.calls[0].url).searchParams.get('platform'),
       'tvos'
-    )
-    const at2 = depsOf({
-      needs: tvNeeds(['teamstation-ios', 'teamstation-tv']),
-      maestro: tv(),
-      mason: fakeMason([TV_BUILD])
-    })
-    assert.equal(
-      (
-        await runOne(
-          options({
-            apps: {
-              'teamstation-ios': 'app.teamstation.develop',
-              'teamstation-tv': 'app.teamstation.tv'
-            },
-            runDir: join(dir, 'r2')
-          }),
-          at2
-        )
-      ).code,
-      0,
-      said.join('\n')
-    )
-    assert.equal(
-      at2.maestro.calls.find(call => call[0] === 'installApp')[2].appId,
-      'app.teamstation.tv'
     )
   })
 
@@ -3333,7 +3306,6 @@ describe('the runner', () => {
     assert.deepEqual([code, result.reason], [2, 'no device for role "app"'])
     assert.deepEqual(
       handoffShapeProblems({
-        version: 1,
         target: 7,
         surface: 'x',
         runDir: 'r',
@@ -3364,7 +3336,6 @@ describe('the runner', () => {
         }
       }),
       [
-        'version is not 2 or 3',
         'target is not a string',
         'devices.a.real is not a boolean',
         'devices.a.cloud is not a boolean',
@@ -3389,9 +3360,8 @@ describe('the runner', () => {
         'goldensDir is not a string'
       ]
     )
-    // stack.handle: a path, and only from version 3.
+    // stack.handle: a path. The handoff has no version: the runner and the harness are one checkout.
     const shaped = {
-      version: 3,
       target: '',
       surface: 'web-chromium',
       runDir: '/r',
@@ -3422,15 +3392,8 @@ describe('the runner', () => {
       }),
       ['stack.handle is not a string']
     )
-    assert.deepEqual(handoffShapeProblems({ ...shaped, version: 2 }), [
-      'stack.handle is in a version 2 handoff'
-    ])
-    assert.deepEqual(handoffShapeProblems({ ...shaped, version: 4 }), [
-      'version is not 2 or 3'
-    ])
     assert.ok(
       handoffShapeProblems({
-        version: 2,
         target: '',
         surface: 'x',
         runDir: 'r',
@@ -4556,7 +4519,7 @@ describe('the runner', () => {
     assert.ok(said.includes('browser closed'))
   })
 
-  describe('the handoff, version 2, and the handover (U19, U20)', () => {
+  describe('the handoff and the handover (U19, U20)', () => {
     /** A harness that records the handover file and the environment while its scenario runs, answering `status` (or throwing `fails`). */
     const watching = ({ status = 'passed', fails, shortfalls } = {}) => {
       const seen = {}
@@ -4596,12 +4559,12 @@ describe('the runner', () => {
     }
     let deps
     const toolsHere = {
-      ffmpeg: '/devops/node_modules/ffmpeg-static/ffmpeg',
-      ffprobe: '/devops/node_modules/ffprobe-static/bin/ffprobe',
-      tesseract: '/devops/src/e2e/tools/tesseract.mjs'
+      ffmpeg: '/runner/node_modules/ffmpeg-static/ffmpeg',
+      ffprobe: '/runner/node_modules/ffprobe-static/bin/ffprobe',
+      tesseract: '/runner/tools/tesseract.mjs'
     }
 
-    it("hands version 2 with the target, the tools and the settings; the handover file is 0600 with only the named secrets; the run's environment goes in live.env, never this process's", async () => {
+    it("hands the handoff with the target, the tools and the settings; the handover file is 0600 with only the named secrets; the run's environment goes in live.env, never this process's", async () => {
       const needs = needsOf({ secrets: ['jev'], fixtures: ['mail'] })
       const { harness, seen } = watching()
       // A soak block a caller still hands over is neither handed nor a setting.
@@ -4619,8 +4582,8 @@ describe('the runner', () => {
       deps = depsOf({ needs, harness, secrets, toolPaths: () => toolsHere })
       const { code } = await runOne(options({ runId: 'h2' }), deps)
       assert.equal(code, 0, said.join('\n'))
-      // U19: the version-2 handoff is well formed.
-      assert.equal(seen.handoff.version, 2)
+      // U19: the handoff is well formed, and has no version.
+      assert.equal(Object.hasOwn(seen.handoff, 'version'), false)
       assert.deepEqual(handoffShapeProblems(seen.handoff), [])
       assert.equal(seen.handoff.target, 'https://mason.test')
       assert.deepEqual(seen.handoff.tools, toolsHere)

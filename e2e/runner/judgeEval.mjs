@@ -1,8 +1,8 @@
-// npm run e2e -- judge-eval --checkout <ts> [--import-from-store <dir>] [--budget-usd n] [--secrets -]
+// npm run e2e -- judge-eval [--import-from-store <dir>] [--budget-usd n] [--secrets -]
 //
 // Scores the Mason daemon's AI-check waterfall (Jev, then Claude Haiku, Sonnet and
 // Opus) against the labelled corpus on the testing Space, `corpus/`, and
-// merges the score as `judges.waterfall` into the checkout's
+// merges the score as `judges.waterfall` into this checkout's
 // `e2e/goldens/judge-bar.json`, keeping every other entry, for the caller to
 // commit. Until that entry has reached the bar, an `ai` checkpoint's `fail`
 // is `needs-review`.
@@ -26,7 +26,7 @@ import { dirname, join, resolve } from 'node:path'
 import { openLocalBrowser } from './browsers.mjs'
 import { loadConfig } from './config.mjs'
 import { spaceClient } from './goldens.mjs'
-import { loadMasonClient } from './load.mjs'
+import { loadMasonClient, TEAMSTATION_ROOT } from './load.mjs'
 import { masonTarget, readyLocalDaemon } from './mason.mjs'
 import {
   aiKeysOf,
@@ -216,9 +216,8 @@ export async function judgeEval(options, deps = {}) {
   const config = deps.config ?? loadConfig({ env })
   const releases = []
   try {
-    if (options.checkout == null)
-      throw new Blocked('judge-eval needs --checkout <ts>')
-    const checkout = resolve(options.checkout)
+    // The checkout the runner is in, unless a test names another.
+    const checkout = resolve(options.checkout ?? TEAMSTATION_ROOT)
     const given =
       deps.secrets ??
       readSecrets(options.secretsFile, { readStdin: deps.readStdin })

@@ -52,7 +52,7 @@
 // `build` run, a tvOS build its own `tvos` run. A read that fails on the network
 // or meets a gateway's 502, 503 or 504 is asked again (netRetry.mjs); the
 // request itself never is, so a blip cannot request two runs.
-import { appKindFor, findBuild, isOrdinaryRun, kindSuffixOf } from './apps.mjs'
+import { appKindFor, findBuild, isOrdinaryRun } from './apps.mjs'
 import { followForBuild, isVariantKind } from './appVariants.mjs'
 import { needOf, platformOf } from './capabilities.mjs'
 import {
@@ -124,15 +124,14 @@ export function obtainOnce(builds, slot, obtain) {
 /**
 /**
  * The app kinds `item`'s `role` installs, for `platform` (capabilities.mjs
- * platformOf's), in the naming of a checkout whose harness is
- * `harnessVersion` (kindSuffixOf: the build platform's suffix, an Apple TV's
- * `tvos`; the newest naming when not given): the spec's installs for the
- * item's scenario (its first kind and any second), each with that suffix, as
- * a run takes them (run.mjs installsOf); else the one kind of the suffix
- * among the item's `apps` (appKindFor); else none.
+ * platformOf's), each ending in the build platform's suffix (an Apple TV's
+ * `tvos`): the spec's installs for the item's scenario (its first kind and
+ * any second), each with that suffix, as a run takes them (run.mjs
+ * installsOf); else the one kind of the suffix among the item's `apps`
+ * (appKindFor); else none.
  */
-export function roleKindsOf(item, role, platform, { harnessVersion } = {}) {
-  const suffix = kindSuffixOf(platform?.builds, harnessVersion)
+export function roleKindsOf(item, role, platform) {
+  const suffix = platform?.builds
   const named = item.installs?.[item.scenario]?.[role.role]
   if (Array.isArray(named) && suffix != null)
     return named.map(kind => `${kind}-${suffix}`)
@@ -140,8 +139,8 @@ export function roleKindsOf(item, role, platform, { harnessVersion } = {}) {
   return kind == null ? [] : [kind]
 }
 
-/** Each device role of `items` that names one class: `{ item, role, platform, kinds }` (roleKindsOf, in `harnessVersion`'s naming). */
-export function roleInstalls(items, { harnessVersion } = {}) {
+/** Each device role of `items` that names one class: `{ item, role, platform, kinds }` (roleKindsOf). */
+export function roleInstalls(items) {
   const found = []
   for (const item of items) {
     for (const role of item.roles ?? []) {
@@ -156,7 +155,7 @@ export function roleInstalls(items, { harnessVersion } = {}) {
         item,
         role,
         platform,
-        kinds: roleKindsOf(item, role, platform, { harnessVersion })
+        kinds: roleKindsOf(item, role, platform)
       })
     }
   }
@@ -166,13 +165,11 @@ export function roleInstalls(items, { harnessVersion } = {}) {
 /**
  * The builds `items`' device roles install (variant kinds aside), each
  * `{ appId, platform }` (Mason's platform) once: the kinds roleKindsOf names
- * (the scenario's installs, else its `apps`) in the naming of a checkout whose
- * harness is `harnessVersion` (the newest when not given), their ids from
- * `apps`.
+ * (the scenario's installs, else its `apps`), their ids from `apps`.
  */
-export function buildsOf(items, apps, { harnessVersion } = {}) {
+export function buildsOf(items, apps) {
   const found = new Map()
-  for (const { platform, kinds } of roleInstalls(items, { harnessVersion })) {
+  for (const { platform, kinds } of roleInstalls(items)) {
     for (const kind of kinds) {
       // A variant kind's build comes from a run of its own (appVariants.mjs): the sweep starts it (sweep.mjs sweepVariants), and the item's run follows it.
       if (isVariantKind(kind)) continue

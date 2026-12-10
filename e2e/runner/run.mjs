@@ -97,7 +97,6 @@ import {
   appKindFor,
   appsFor,
   installBuild,
-  kindSuffixOf,
   pointAtStack,
   variantGap
 } from './apps.mjs'
@@ -149,7 +148,7 @@ import {
 } from './handover.mjs'
 import { ABANDONED } from './held.mjs'
 import { HubWatch } from './hubOutage.mjs'
-import { HANDOFF_VERSIONS, loadCheckout, loadMasonClient } from './load.mjs'
+import { loadCheckout, loadMasonClient } from './load.mjs'
 import {
   connectTarget,
   devicesUrl,
@@ -300,10 +299,7 @@ export function findStack(
   return readHandle(file)
 }
 
-/** The first handoff version that names the stack's handle file (`stack.handle`). */
-export const HANDLE_IN_HANDOFF = 3
-
-/** The handoff's stack, from a stack handle; the harness reads the rest of it from the handle's file (`stack.handle`, added by the caller at version 3). */
+/** The handoff's stack, from a stack handle; the harness reads the rest of it from the handle's file (`stack.handle`, added by the caller). */
 export function stackOfHandle(handle) {
   return {
     kind: 'isolated',
@@ -328,8 +324,6 @@ export function handoffShapeProblems(handoff) {
   }
   const object = value =>
     value != null && typeof value === 'object' && !Array.isArray(value)
-  if (!HANDOFF_VERSIONS.includes(handoff.version))
-    problems.push(`version is not ${HANDOFF_VERSIONS.join(' or ')}`)
   // The target's origin, or '' when the run has no device role.
   if (typeof handoff.target !== 'string')
     problems.push('target is not a string')
@@ -377,14 +371,9 @@ export function handoffShapeProblems(handoff) {
     problems.push('stack.kind is neither isolated nor none')
   if (!Array.isArray(handoff.stack?.services))
     problems.push('stack.services is not a list')
-  // The handle file's path, from version 3 on; never its contents.
-  if (handoff.stack?.handle != null) {
+  // The handle file's path; never its contents.
+  if (handoff.stack?.handle != null)
     string(handoff.stack.handle, 'stack.handle')
-    if (handoff.version < HANDLE_IN_HANDOFF)
-      problems.push(
-        `stack.handle is in a version ${String(handoff.version)} handoff`
-      )
-  }
   if (handoff.stack?.control != null) {
     string(handoff.stack.control.url, 'stack.control.url')
     string(handoff.stack.control.token, 'stack.control.token')
@@ -971,17 +960,14 @@ async function runScoped(options, deps, containment) {
     remember(given)
 
     // 1 import
+    // The checkout the runner is in (deps.checkout names another, for the runner's own tests).
     const loaded = (deps.loadCheckout ?? loadCheckout)(options.file, {
-      ...(options.checkout == null
-        ? {}
-        : { checkout: resolve(options.checkout) }),
-      ...(options.harness == null ? {} : { harness: options.harness })
+      ...(deps.checkout == null ? {} : { checkout: deps.checkout }),
+      ...(options.harness == null ? {} : { harness: resolve(options.harness) })
     })
     const { checkout, spec, harness } = loaded
     const specPath = relative(checkout, resolve(options.file))
-    say(
-      `import ${specPath} from ${checkout}: ${spec.id}, harness version ${harness.HARNESS_VERSION}`
-    )
+    say(`import ${specPath} from ${checkout}: ${spec.id}`)
     let needs = harness.normalizedNeeds(spec)
     surface =
       options.surface ??
@@ -1056,9 +1042,8 @@ async function runScoped(options, deps, containment) {
 
     // 3 the app ids and the declared secrets, which are the spec's, whichever scenario runs: the kinds the surface
     // and its device roles run (appsFor), a variant kind's from appVariants.mjs when --app does not name it.
-    // A role's kinds end in its build platform's suffix, in the checkout's naming (kindSuffixOf): an Apple TV's `tvos`.
-    const suffixOf = platform =>
-      kindSuffixOf(platform?.builds, harness.HARNESS_VERSION)
+    // A role's kinds end in its build platform's suffix: an Apple TV's `tvos`.
+    const suffixOf = platform => platform?.builds
     const roleSuffix = role => {
       try {
         return suffixOf(platformOf(needOf(role.needs).class))
@@ -1181,7 +1166,7 @@ async function runScoped(options, deps, containment) {
       say
     })
     let handle
-    // The handle's file, which a version-3 handoff names (stack.handle).
+    // The handle's file, which the handoff names (stack.handle).
     let handleFile
     if (options.stackHandle != null) {
       // The stack a sweep brought up and owns: its handle, given whole; the sweep checks it and takes it down.
@@ -1746,10 +1731,8 @@ async function runScoped(options, deps, containment) {
       declared: needs.secrets
     })
     releases.push(async () => handover.remove())
-    // The version the checkout's harness reads (loadCheckout allows only HANDOFF_VERSIONS); from 3 on, the stack names its handle's file.
-    const version = harness.HARNESS_VERSION
+    // The handover this checkout's harness reads: no version, the runner and the harness being the same tree; a pool stack names its handle's file.
     const handoff = {
-      version,
       // The handed target's origin (never its key), or '' when the run needs no Mason client.
       target: handedTarget?.origin ?? '',
       surface,
@@ -1759,10 +1742,7 @@ async function runScoped(options, deps, containment) {
       stack:
         handle == null
           ? { kind: 'none', origin: '', services: [] }
-          : {
-              ...stackOfHandle(handle),
-              ...(version >= HANDLE_IN_HANDOFF ? { handle: handleFile } : {})
-            },
+          : { ...stackOfHandle(handle), handle: handleFile },
       secrets: handed,
       ...(options.fault == null ? {} : { fault: options.fault }),
       aiBudgetUsd: config.aiBudgetUsd,

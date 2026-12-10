@@ -188,7 +188,7 @@ describe('cloud phones', function () {
     )
   })
 
-  it('leaves the clear out of every rig, so the devops scanner keeps none of their specs off the cloud', function () {
+  it('leaves the clear out of every rig, so the end-to-end runner scanner keeps none of their specs off the cloud', function () {
     const rigs = join(ROOT, 'e2e', 'rigs')
     const files = (dir: string): string[] =>
       readdirSync(dir).flatMap(name => {

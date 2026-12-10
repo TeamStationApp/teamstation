@@ -514,7 +514,7 @@ describe('the stack config', function () {
   })
 
   it('leaves narration off on real dictation until speech gets its key too', function () {
-    // Devops' real-dictation writes its sections over the file afterwards.
+    // The runner's real-dictation writes its sections over the file afterwards.
     const dictation = { apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' }
     expect(narration({ ...standInConfig({}, 'h:1'), dictation })).equals(null)
     expect(

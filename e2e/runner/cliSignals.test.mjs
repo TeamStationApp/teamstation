@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import {
   existsSync,
@@ -471,23 +471,12 @@ describe("a lone run's signals, in a child process (cli.mjs run against a fake M
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'e2e-signal-run-'))
-    // A TeamStation checkout of its own: a commit, goldens.json, a sucrase stand-in (Node strips the fixture's types) and a harness whose scenario attaches the phone, which the target never answers.
+    // A fake harness, run with the runner's own checkout's camera-role fixture (--harness): its scenario attaches the phone, which the target never answers.
     checkout = join(dir, 'ts')
-    mkdirSync(join(checkout, 'e2e'), { recursive: true })
-    mkdirSync(join(checkout, 'node_modules', 'sucrase'), { recursive: true })
-    writeFileSync(join(checkout, 'package.json'), '{"name":"ts"}\n')
-    writeFileSync(join(checkout, 'node_modules', 'sucrase', 'register.js'), '')
-    writeFileSync(
-      join(checkout, 'e2e', 'goldens.json'),
-      JSON.stringify({
-        directory: 'teamstation',
-        parents: { '*': ['develop'] }
-      })
-    )
+    mkdirSync(checkout, { recursive: true })
     writeFileSync(
       join(checkout, 'harness.cjs'),
-      `exports.HARNESS_VERSION = 2
-exports.normalizedNeeds = spec => ({ id: spec.id, stack: spec.stack, services: spec.services, fixtures: spec.fixtures, apps: spec.apps, secrets: spec.secrets, surfaces: spec.surfaces, scenarios: Object.keys(spec.scenarios), manual: spec.manual })
+      `exports.normalizedNeeds = spec => ({ id: spec.id, stack: spec.stack, services: spec.services, fixtures: spec.fixtures, apps: spec.apps, secrets: spec.secrets, surfaces: spec.surfaces, scenarios: Object.keys(spec.scenarios), manual: spec.manual })
 exports.handoffProblem = () => undefined
 exports.runScenario = async (spec, scenario, handoff, live) => {
   await live.maestro.attach({ device: handoff.devices.phone.id, platform: 'ios' })
@@ -495,20 +484,6 @@ exports.runScenario = async (spec, scenario, handoff, live) => {
 }
 `
     )
-    const git = args =>
-      execFileSync('git', [
-        '-C',
-        checkout,
-        '-c',
-        'user.name=e2e',
-        '-c',
-        'user.email=e2e@example.invalid',
-        '-c',
-        'commit.gpgsign=false',
-        ...args
-      ])
-    git(['init', '-q'])
-    git(['commit', '-q', '--allow-empty', '-m', 'checkout'])
     prefix = undefined
     target = await startFakeTarget({
       devices: [
@@ -539,8 +514,6 @@ exports.runScenario = async (spec, scenario, handoff, live) => {
         CLI,
         'run',
         FIXTURE,
-        '--checkout',
-        checkout,
         '--harness',
         join(checkout, 'harness.cjs'),
         '--surface',

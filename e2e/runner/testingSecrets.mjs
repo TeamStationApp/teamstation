@@ -284,7 +284,7 @@ export async function fetchTestingSecrets({
   for (const name of wanted) {
     if (!Object.hasOwn(TESTING_SECRETS, name))
       throw new Blocked(
-        `secret ${name} is not a testing secret the runner knows (src/e2e/testingSecrets.mjs)`
+        `secret ${name} is not a testing secret the runner knows (e2e/runner/testingSecrets.mjs)`
       )
   }
   const fetched = {}

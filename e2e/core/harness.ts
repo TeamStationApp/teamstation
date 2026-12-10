@@ -78,17 +78,17 @@ import { disabledReason, disabledScenario } from './spec'
 import { goldensOf } from './visual'
 
 /**
- * The harness entry: the devops runner procures the devices, the stack and
- * the browser, then hands them here by id. This runs one scenario on them
- * and writes `result.json`. It never leases, installs, boots, creates or
- * deletes a device, and drives every device through the client it is
- * handed, loading no Mason client of its own. Version 2: the Mason target
- * replaces the hub, ids arrive qualified, and the handoff carries the
- * runner's tools and the handed settings. Version 3: the handoff may name the
- * pool stack's handle file (`stack.handle`), which the harness opens for the
- * scenario as `ctx.stack.attached`, and a TV role's app kind ends in `-tvos`.
+ * The harness entry: the runner (`e2e/runner/`, in this checkout) procures
+ * the devices, the stack and the browser, then hands them here by id. This
+ * runs one scenario on them and writes `result.json`. It never leases,
+ * installs, boots, creates or deletes a device, and drives every device
+ * through the client it is handed, loading no Mason client of its own. The
+ * runner and this harness are always the same checkout, so the handover has
+ * no version: ids arrive qualified, the handoff carries the runner's tools
+ * and the handed settings, it may name the pool stack's handle file
+ * (`stack.handle`), which the harness opens for the scenario as
+ * `ctx.stack.attached`, and a TV role's app kind ends in `-tvos`.
  */
-export const HARNESS_VERSION = 3
 
 /**
  * What the runner hands one run. Its `target`, `tools` and `settings`, which
@@ -97,7 +97,6 @@ export const HARNESS_VERSION = 3
  * handover.json (`settings.ts` loadSettings), one channel each.
  */
 export interface Handoff {
-  version: number
   /** The surface the scenario runs on. */
   surface: Surface
   devices: Record<
@@ -354,7 +353,7 @@ const KIND_SUFFIX = /-(ios|android)$/
  * suffix (`-ios`, `-android`) is the surface's platform (appLinks'
  * platformOfSurface: a phone browser's surface names its phone's) or one of
  * `platforms` (its device roles'), and every kind with no suffix. The
- * devops runner checks the same kinds (`apps.mjs` `appsFor`), a phone
+ * runner checks the same kinds (`apps.mjs` `appsFor`), a phone
  * browser's platform through the device role that holds the browser.
  */
 export function appsFor(
@@ -964,11 +963,6 @@ async function runScenarioInRun(
   // only for a spec that needs a service the handle carries.
   let opened: OpenedStack | undefined
   try {
-    if (handoff?.version !== HARNESS_VERSION) {
-      throw new HarnessError(
-        `the handoff is version ${String(handoff?.version)}; this harness reads version ${HARNESS_VERSION}`
-      )
-    }
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)

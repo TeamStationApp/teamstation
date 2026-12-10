@@ -148,7 +148,7 @@ export function variantRequest(kind, { commit, branch, stackHost, checkout }) {
   const entry = APP_VARIANTS[kind]
   if (entry == null)
     throw new Blocked(
-      `${kind} is not an app variant the runner knows (src/e2e/appVariants.mjs)`
+      `${kind} is not an app variant the runner knows (e2e/runner/appVariants.mjs)`
     )
   let params = { ...(entry.params ?? {}) }
   if (entry.stackSeat === true) {

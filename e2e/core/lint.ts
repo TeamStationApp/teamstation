@@ -1,3 +1,5 @@
+import { posix } from 'node:path'
+
 import ts from 'typescript'
 
 /** Rules every test and framework file must keep, checked from its source. */
@@ -249,6 +251,53 @@ export function noInfraProblems(file: string, text: string): LintProblem[] {
     const literal = match[0].replace(EMAIL_IN, '')
     const found = literalShape(literal)
     if (found != null) add(match.index, found)
+  }
+  return problems
+}
+
+/** Where the runner lives: a test or rig never reaches it (`no-runner-import`). */
+export const RUNNER_DIR = 'e2e/runner'
+
+/** Every module specifier a source imports, re-exports or requires, with where it is. */
+const SPECIFIER =
+  /(?:\bfrom\s*|\bimport\s*\(\s*|\brequire(?:\.resolve)?\s*\(\s*|^\s*import\s+)['"]([^'"\n]+)['"]/gm
+
+/**
+ * Where a specifier in `file` (a repository path) resolves to, as a
+ * repository path: a relative one from the file's folder, a rooted one
+ * (`e2e/runner/…`) as it is, an absolute one from its `e2e/` on. A package
+ * name resolves to itself, which is never under the runner.
+ */
+function resolvedFrom(file: string, specifier: string): string {
+  if (specifier.startsWith('.'))
+    return posix.normalize(posix.join(posix.dirname(file), specifier))
+  if (specifier.startsWith('/')) {
+    const at = specifier.lastIndexOf(`/${RUNNER_DIR}`)
+    return at < 0 ? specifier : posix.normalize(specifier.slice(at + 1))
+  }
+  return posix.normalize(specifier)
+}
+
+/**
+ * `no-runner-import`: a test or rig never imports or requires the runner
+ * (`e2e/runner/`). The runner reaches `e2e/core` through `load.mjs` alone
+ * (the harness and the spec), and the tests stay apart from it, as they
+ * were when it lived in another repository.
+ */
+export function noRunnerImportProblems(
+  file: string,
+  text: string
+): LintProblem[] {
+  const problems: LintProblem[] = []
+  const code = blankComments(text)
+  for (const match of code.matchAll(SPECIFIER)) {
+    const target = resolvedFrom(file, match[1])
+    if (target !== RUNNER_DIR && !target.startsWith(`${RUNNER_DIR}/`)) continue
+    problems.push({
+      file,
+      rule: 'no-runner-import',
+      detail: `line ${lineAt(code, match.index)}: imports ${match[1]}, the runner's (${target}): a test or rig reaches e2e/core, never the runner`
+    })
   }
   return problems
 }

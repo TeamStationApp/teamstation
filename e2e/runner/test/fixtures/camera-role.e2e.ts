@@ -1,9 +1,8 @@
 /**
  * A runner fixture, not in any manifest: one iPhone role that needs a
- * camera, so it never falls back to a simulator. Run it against a
- * TeamStation checkout's harness with `--checkout <ts>`:
+ * camera, so it never falls back to a simulator. Run it from this checkout:
  *
- *   npm run e2e -- run src/e2e/test/fixtures/camera-role.e2e.ts --checkout <ts> --surface ios-app ...
+ *   npm run e2e -- run e2e/runner/test/fixtures/camera-role.e2e.ts --surface ios-app ...
  *
  * With every free iPhone held it waits config.deviceWaitMinutes and blocks
  * naming the capability and the hubs asked, making no simulator.

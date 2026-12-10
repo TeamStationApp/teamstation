@@ -20,7 +20,7 @@ import { BlockedError, HarnessError } from './result'
 import type { StackHandle } from './spec'
 
 /**
- * A stack on a Mason test machine of its own, as the devops repo's e2e-stack
+ * A stack on a Mason test machine of its own, as the runner's stack (`npm run e2e -- stack up`)
  * makes it (version 4 of the handle): its pool name and origin, the API, the
  * machine's id (`mason ssh <machine>`), the API's log and HLS root on it, its
  * Postgres URL as the machine sees it (`openStack` forwards it here), and the
@@ -40,7 +40,7 @@ export interface DropletHandle extends AttachedHandle {
 export function requireDropletHandle(handle: AttachedHandle): DropletHandle {
   if (handle.version < 4) {
     throw new HarnessError(
-      `stack "${handle.id}" has a version ${handle.version} handle: take it down and bring it up again through teamstation-devops: npm run e2e -- stack up`
+      `stack "${handle.id}" has a version ${handle.version} handle: take it down and bring it up again: npm run e2e -- stack up`
     )
   }
   const missing = [

@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path'
 import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 
-import { noInfraProblems } from './lint'
+import { noInfraProblems, noRunnerImportProblems } from './lint'
 import { importClosure, importsOf, legacyOnlyRigs } from './modules'
 import { askProblems, infraProblems, oldVocabularyProblems } from './validate'
 
@@ -277,5 +277,104 @@ describe('the import graph and the rigs the lint waits on', function () {
       'e2e/rigs/legacyRig.ts: no-infra: line 1: imports child_process',
       'e2e/rigs/orphan.ts: no-infra: line 1: reads process.env'
     ])
+  })
+})
+
+describe('the no-runner-import rule', function () {
+  const flagged = (file: string, text: string): string[] =>
+    noRunnerImportProblems(file, text).map(problem => {
+      expect(problem.rule).equals('no-runner-import')
+      expect(problem.file).equals(file)
+      return problem.detail
+    })
+  const refusal = (line: number, specifier: string, target: string): string =>
+    `line ${line}: imports ${specifier}, the runner's (${target}): a test or rig reaches e2e/core, never the runner`
+
+  it('flags a spec or rig importing or requiring the runner, relative or rooted', function () {
+    expect(
+      flagged(SPEC, "import { main } from '../../../runner/cli.mjs'\n")
+    ).deep.equals([refusal(1, '../../../runner/cli.mjs', 'e2e/runner/cli.mjs')])
+    expect(
+      flagged(
+        RIG,
+        [
+          "const mason = require('../runner/mason.mjs')",
+          "const load = await import('../runner/load.mjs')",
+          "export { up } from '../runner/stacks/pool.mjs'",
+          "import 'e2e/runner/redact.mjs'",
+          "import x from '/srv/ts/e2e/runner/sweep/sweep.mjs'",
+          "import y from '../runner'"
+        ].join('\n')
+      )
+    ).deep.equals([
+      refusal(1, '../runner/mason.mjs', 'e2e/runner/mason.mjs'),
+      refusal(2, '../runner/load.mjs', 'e2e/runner/load.mjs'),
+      refusal(3, '../runner/stacks/pool.mjs', 'e2e/runner/stacks/pool.mjs'),
+      refusal(4, 'e2e/runner/redact.mjs', 'e2e/runner/redact.mjs'),
+      refusal(
+        5,
+        '/srv/ts/e2e/runner/sweep/sweep.mjs',
+        'e2e/runner/sweep/sweep.mjs'
+      ),
+      refusal(6, '../runner', 'e2e/runner')
+    ])
+  })
+
+  it('passes a spec importing e2e/core, a rig, a package and a commented-out runner import', function () {
+    expect(
+      flagged(
+        SPEC,
+        [
+          "import { defineSpec } from '../../../core/spec'",
+          "import { rig } from '../../../rigs/thing'",
+          "import { expect } from 'chai'",
+          "// import { main } from '../../../runner/cli.mjs'",
+          "const runnerish = '../../../runner/cli.mjs'"
+        ].join('\n')
+      )
+    ).deep.equals([])
+    expect(flagged(RIG, "import { a } from './runnerHelpers'\n")).deep.equals(
+      []
+    )
+  })
+
+  it('is reported by validate --strict over every test and rig, unit tests and waiting rigs included', function () {
+    const root = mkdtempSync(join(tmpdir(), 'e2e-runner-import-'))
+    try {
+      const write = (file: string, text: string): void => {
+        mkdirSync(dirname(join(root, file)), { recursive: true })
+        writeFileSync(join(root, file), text)
+      }
+      write('e2e/tests/a/b/c.e2e.ts', "import '../../../core/spec'\n")
+      write(
+        'e2e/rigs/thing.ts',
+        "import { up } from '../runner/stacks/pool.mjs'\n"
+      )
+      write(
+        'e2e/rigs/thing.test.ts',
+        "import { main } from '../runner/cli.mjs'\n"
+      )
+      write('e2e/rigs/waiting.ts', "import '../runner/load.mjs'\n")
+      write('e2e/core/cli.ts', "import '../runner/cli.mjs'\n")
+      expect(
+        infraProblems(
+          root,
+          [
+            'e2e/tests/a/b/c.e2e.ts',
+            'e2e/rigs/thing.ts',
+            'e2e/rigs/thing.test.ts',
+            'e2e/rigs/waiting.ts',
+            'e2e/core/cli.ts'
+          ],
+          new Set(['e2e/rigs/waiting.ts'])
+        )
+      ).deep.equals([
+        `e2e/rigs/thing.ts: no-runner-import: ${refusal(1, '../runner/stacks/pool.mjs', 'e2e/runner/stacks/pool.mjs')}`,
+        `e2e/rigs/thing.test.ts: no-runner-import: ${refusal(1, '../runner/cli.mjs', 'e2e/runner/cli.mjs')}`,
+        `e2e/rigs/waiting.ts: no-runner-import: ${refusal(1, '../runner/load.mjs', 'e2e/runner/load.mjs')}`
+      ])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

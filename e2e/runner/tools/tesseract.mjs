@@ -4,7 +4,7 @@
 //   tesseract <image> stdout [--psm <n>] [-c tessedit_char_whitelist=<chars>]
 //
 // answered by tesseract.js with the English data of @tesseract.js-data/eng,
-// read from devops's own node_modules (never a CDN: no network is asked),
+// read from the runner's own node_modules (never a CDN: no network is asked),
 // its cache under the runner's state directory. The text goes to stdout; an
 // image it cannot read, or a command line it does not take, exits non-zero
 // with the reason on stderr. Handed to the harness as TS_E2E_TESSERACT

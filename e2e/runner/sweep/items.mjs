@@ -1,8 +1,5 @@
-// What a sweep runs: every scenario of a TeamStation checkout's
-// e2e/manifest.json on each surface it declares. A checkout whose harness
-// reads handoff version 2 still declares its streaming specs (under
-// e2e/tests/streaming/) in the legacy vocabulary, so for it those are left
-// out; from version 3 they are items like any other. An item is one
+// What a sweep runs: every scenario of the checkout's e2e/manifest.json on
+// each surface it declares, streaming's included. An item is one
 // scenario on one surface, and it goes to one of two passes:
 //
 //   - the droplet pass: a browser surface with no device role, whose
@@ -17,15 +14,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
-import { harnessVersionOf, NEWEST_HANDOFF } from '../load.mjs'
 import { Blocked } from '../secrets.mjs'
 import { dumpWorlds } from '../stacks/restore.mjs'
-
-/** The streaming specs, which a checkout of harness version 2 declares in the legacy vocabulary. */
-export const STREAMING = 'e2e/tests/streaming/'
-
-/** The first harness version whose streaming specs a sweep runs. */
-export const STREAMING_FROM = 3
 
 /** An item's key: `<spec>#<scenario>@<surface>`. */
 export const keyOf = item => `${item.id}@${item.surface}`
@@ -64,25 +54,10 @@ const named = (only, item) =>
  * Every item of the manifest a sweep runs: `category` keeps one category
  * (the id's first part), `only` the scenarios it names. A name in `only`
  * that matches nothing blocks, so a typo never runs an empty sweep.
- * `harnessVersion` is the checkout's (harnessVersionOf, read from its
- * harness file when `checkout` is given), else the newest the runner
- * writes; below STREAMING_FROM, the streaming specs are left out.
  */
-export function itemsOf(
-  scenarios,
-  {
-    category,
-    only = [],
-    checkout,
-    harnessVersion = checkout == null
-      ? NEWEST_HANDOFF
-      : harnessVersionOf(checkout)
-  } = {}
-) {
+export function itemsOf(scenarios, { category, only = [], checkout } = {}) {
   const items = []
-  const streaming = harnessVersion >= STREAMING_FROM
   for (const scenario of scenarios) {
-    if (!streaming && String(scenario.file).startsWith(STREAMING)) continue
     if (category != null && scenario.id.split('/')[0] !== category) continue
     for (const surface of Object.keys(scenario.surfaces ?? {})) {
       const item = {

@@ -320,7 +320,7 @@ export const COLLECTOR_PORT = 9700
 export const SEARCH_PORT = 9701
 /** The project id an app build's DSN names: develop's, as TeamStation's Masonfile.ts serverLogDsn makes it; stored as app TS. */
 export const LOG_PROJECT = '101'
-/** The project id a web build's DSN names: a seat's, as devops' deployWorktree.sh seat_dsn makes it; stored as app TS web. */
+/** The project id a web build's DSN names: a seat's, as the deploy repository's deployWorktree.sh seat_dsn makes it; stored as app TS web. */
 export const LOG_WEB_PROJECT = '102'
 /** The DSN a stack's web builds post their errors to: the stack's own collector, under the web project. */
 export const dsnOf = site => `https://develop@${site}/${LOG_WEB_PROJECT}`

@@ -21,7 +21,7 @@ import { transformSync } from 'esbuild'
 //   merging measured counters, never percentages. The browser counters are an
 //   istanbul map at coverage/lineupQr/browser.json, when one has been put
 //   there; the lineup QR browser spec (e2e/tests/scoring/lineup-qr/) runs
-//   through the devops runner, which writes none, so the gate is unit-only.
+//   through the end-to-end runner, which writes none, so the gate is unit-only.
 //
 // A changed executable file with no counters fails. The base is
 // TS_COVERAGE_BASE, else origin/master.

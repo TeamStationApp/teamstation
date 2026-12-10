@@ -43,8 +43,8 @@ export function appKindFor(kinds, builds) {
   return found.length === 1 ? found[0] : undefined
 }
 
-/** The platform suffixes an app kind may carry: a phone's, and a TV's (`tvos`, `tv` in a version-2 checkout: kindSuffixOf). */
-const KIND_SUFFIX = /-(ios|android|tvos|tv)$/
+/** The platform suffixes an app kind may carry: a phone's, and a TV's (`tvos`). */
+const KIND_SUFFIX = /-(ios|android|tvos)$/
 
 /** The platform a surface runs on (`ios-app` ios, `android-app` android), else undefined. */
 export const surfacePlatform = surface =>
@@ -89,14 +89,6 @@ export function variantGap(kinds) {
   const params = [...new Set(variants.map(kind => BUILD_VARIANTS[kind]))]
   return `${VARIANT_GAP}: ${variants.join(' and ')} name${variants.length === 1 ? 's' : ''} a Mason build made with ${params.join(' and ')}, which is not an app variant the runner requests a Mason run of (appVariants.mjs)`
 }
-
-/**
- * The suffix a checkout's app kinds end in for a build platform: `builds`
- * itself, except a TV's in a checkout whose harness reads handoff version 2,
- * which names its TV kind `teamstation-tv` (`tv`).
- */
-export const kindSuffixOf = (builds, harnessVersion) =>
-  builds === 'tvos' && harnessVersion < 3 ? 'tv' : builds
 
 /** Mason's error status, which fails the lookup unless it is a gateway's (RETRY_STATUSES). */
 class MasonAnswered extends Blocked {

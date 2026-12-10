@@ -19,7 +19,7 @@ import { STREAMING_BROWSER } from '../../../rigs/streaming/targetedSpec'
  * synthetic camera eight times. It passes when every gate held every time and
  * no device's memory grew. `SOAK_MINUTES=15` compresses it for a dry run.
  *
- * It runs on the pool stack the devops runner hands over, with its publisher
+ * It runs on the pool stack the end-to-end runner hands over, with its publisher
  * machine and its RTMP ingest open to the bench's address (`rtmp-bench`), so
  * the two publishing phones reach it. The stack has no fault proxy, so it
  * proves no fault.
