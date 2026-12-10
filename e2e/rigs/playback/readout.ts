@@ -3,11 +3,12 @@
  * (`useMultiCam`'s `showReadout`), as the suite reads it off the screen's
  * accessibility text:
  *
- *   1st       buf 3.2s  ready 4  at 2729.3  to 2731.0  paused  ok  waits short 4.1s
+ *   1st       buf 3.2s  ready 4  at 2729.3  to 2731.0  end 5630.3  net 2  paused  ok  map hls
  *   clock 812.4s  held  ahead ≤ 30s  heard 1st  gate all-short 4.1s
  *
- * Fields after the fixed ones are read by name, so a line that grows keeps
- * parsing.
+ * Fields between `to` and `playing`/`paused` (`end`, `net`, `seeking`, and
+ * whatever the player adds there next) are skipped, and fields after the
+ * stall are read by name, so a line that grows keeps parsing.
  */
 export interface TileReadout {
   name: string
@@ -34,7 +35,7 @@ export interface Readout {
 }
 
 const TILE =
-  /^(.*?)\s+buf (-?[0-9.]+)s\s+ready (\d)\s+at (-?[0-9.]+)\s+to (-?[0-9.]+|—)\s+(playing|paused)\s+(ok|stalled (-?[0-9.]+)s)(.*)$/
+  /^(.*?)\s+buf (-?[0-9.]+)s\s+ready (\d)\s+at (-?[0-9.]+)\s+to (-?[0-9.]+|—)(?:\s+(?!playing\b|paused\b)\S+)*\s+(playing|paused)\s+(ok|stalled (-?[0-9.]+)s)(.*)$/
 const CLOCK = /^clock (-?[0-9.]+)s\s+(playing|held)(.*)$/
 
 /** One snapshot of the readout's lines; lines that are not readout lines are ignored. */
