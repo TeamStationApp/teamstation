@@ -21,6 +21,7 @@ import {
   Recorder,
   runTargeted,
   safariGameUrl,
+  seekReached,
   spreadMs,
   type StepRecord,
   type TargetedDeps,
@@ -894,6 +895,46 @@ describe('running a targeted scenario', function () {
       })
       expect(r.scrubs).deep.equals([1])
     })
+  })
+
+  it('stops refining a seek once it lands inside its window, and keeps going from outside it', async function () {
+    await withTv(async (session, r) => {
+      const tv = session.watchers[0]
+      await session.sleep(10 * 60_000)
+      const target = T0 + 5 * 60_000
+      const within = { fromMs: target - 8000, toMs: target + 8000 }
+      // 4.5 s off the target but inside the window: reached at once.
+      r.landings.push(target - 4500)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target - 4500,
+        reached: true
+      })
+      expect(r.scrubs).length(1)
+      r.scrubs.length = 0
+      r.landings.push(target + 12_000, target + 5000)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target + 5000,
+        reached: true
+      })
+      expect(r.scrubs).length(2)
+      r.scrubs.length = 0
+      r.landings.push(target + 9000, target - 9000, target + 8500)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target + 8500,
+        reached: false
+      })
+      expect(r.scrubs).length(3)
+    })
+  })
+
+  it('reaches a target within two seconds without a window, anywhere inside one with it', function () {
+    expect(seekReached(1000, 2999)).equals(true)
+    expect(seekReached(1000, 3000)).equals(false)
+    const within = { fromMs: 0, toMs: 10_000 }
+    expect(seekReached(9000, 5000, within)).equals(true)
+    expect(seekReached(10_000, 5000, within)).equals(true)
+    expect(seekReached(10_001, 5000, within)).equals(false)
+    expect(seekReached(-1, 5000, within)).equals(false)
   })
 })
 
