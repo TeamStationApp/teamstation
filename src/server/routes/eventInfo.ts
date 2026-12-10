@@ -1,7 +1,12 @@
 import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { badRequest, notFound, unauthorized } from '../../common/errors'
+import {
+  badRequest,
+  HttpError,
+  notFound,
+  unauthorized
+} from '../../common/errors'
 import { asRsvp, asTeamEventInput } from '../../common/eventInfo'
 import { isRecord } from '../../common/groupCreation'
 import { asUserId } from '../../common/userId'
@@ -14,8 +19,16 @@ import {
   updateEventInfo
 } from '../events/eventInfo'
 import { cleanBody } from '../jsonBody'
-import { type EventGeocoder, eventGeocoder } from '../location/eventGeocoder'
+import {
+  type EventGeocoder,
+  eventGeocoder,
+  isMapBusy
+} from '../location/eventGeocoder'
 import { limitGoogleLookup } from '../location/googleLookupLimits'
+import {
+  type GoogleOutageReport,
+  reportGoogleUnavailable
+} from '../location/googleOutage'
 import type { MediaContext } from '../media/mediaContext'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
@@ -35,10 +48,12 @@ export function eventInfoRoutes(
     geocoder?: EventGeocoder
     tileUrl?: string
     googleMapsApiKey?: string
+    reportGoogleOutage?: GoogleOutageReport
   } = {}
 ): Router {
   const router = Router()
   const geocoder = options.geocoder ?? eventGeocoder(db)
+  const reportOutage = options.reportGoogleOutage ?? reportGoogleUnavailable
   const tileUrl =
     options.tileUrl ??
     process.env.TS_EVENT_MAP_TILES ??
@@ -147,9 +162,34 @@ export function eventInfoRoutes(
       const coordinates =
         location === ''
           ? { latitude: null, longitude: null }
-          : address !== '' && info.latitude != null && info.longitude != null
-            ? { latitude: info.latitude, longitude: info.longitude }
-            : await geocoder.lookup(query)
+          : {
+              ...(hasSavedCoordinates
+                ? { latitude: info.latitude, longitude: info.longitude }
+                : await geocoder.lookup(query).catch((error: unknown) => {
+                    // With Google down the event simply has no map: no
+                    // other provider is asked, and the Info tab shows none.
+                    // The geocoder's own busy refusal is not Google being
+                    // down: it stays a 503, and the Info tab offers Retry
+                    // map.
+                    if (
+                      geocoder.usesGoogle !== true ||
+                      !(error instanceof HttpError) ||
+                      error.code !== 'unavailable' ||
+                      isMapBusy(error)
+                    )
+                      throw error
+                    reportOutage('event map', error)
+                    return {
+                      latitude: null,
+                      longitude: null,
+                      mapUnavailable: true
+                    }
+                  })),
+              // The text the point is resolved from, the outage's too: a
+              // phone keeps a stored point through an outage only for the
+              // same text, so a moved event never shows its old place.
+              resolvedFrom: query
+            }
       res.set('Cache-Control', 'no-store').json({
         ...coordinates,
         tileUrl,

@@ -313,6 +313,41 @@ describe('event Info location and family controls', () => {
       window.open = open
     }
   })
+  it('says directions are unavailable for a venue with no point while Google is down', async () => {
+    const client = clientFor({ ...initial(), venue: 'Demo Park' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    let openedUrl = ''
+    const open = window.open.bind(window)
+    window.open = url => {
+      openedUrl = String(url)
+      return null
+    }
+    try {
+      await render(client)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const card = document.querySelector('[data-testid="event-location"]')!
+      expect(card.querySelector('iframe')).equals(null)
+      expect(card.querySelector('[aria-label="Loading map"]')).equals(null)
+      expect(card.querySelector('[role="alert"]')).equals(null)
+      expect(document.body.textContent).not.includes(
+        'Directions are unavailable right now.'
+      )
+      await click('[data-testid="event-directions"]')
+      expect(openedUrl).equals('')
+      expect(document.body.textContent).includes(
+        'Directions are unavailable right now.'
+      )
+    } finally {
+      window.open = open
+    }
+  })
   it('shows a field-linked game’s warnings under its address, and none without them', async () => {
     const client = clientFor({
       ...initial(),
@@ -605,6 +640,23 @@ describe('event Info location and family controls', () => {
     await click('Retry map')
     expect(mapDocumentOf(document.querySelector('iframe'))).includes('L.map')
     expect(document.body.textContent).not.includes('8:00 PM')
+  })
+  it('shows no map, no loading and no error while Google is down, keeping the address', async () => {
+    const client = clientFor({ ...initial(), address: '1 Demo Way' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    await render(client)
+    const card = document.querySelector('[data-testid="event-location"]')!
+    expect(card.querySelector('iframe')).equals(null)
+    expect(card.querySelector('[aria-label="Loading map"]')).equals(null)
+    expect(card.querySelector('[role="alert"]')).equals(null)
+    expect(card.textContent).not.includes('could not be located')
+    expect(card.textContent).not.includes('Retry map')
+    expect(card.textContent).includes('1 Demo Way')
   })
   it('leaves editing in Settings and places the map after the family cards', async () => {
     const client = clientFor({

@@ -80,6 +80,8 @@ export function EventInfoTab({
   const [notice, setNotice] = useState('')
   const [location, setLocation] = useState<EventLocation>()
   const [mapError, setMapError] = useState('')
+  // Google is down: the event simply has no map, and says nothing about it.
+  const [noMap, setNoMap] = useState(false)
   const [mapRetry, setMapRetry] = useState(0)
   const generation = useRef(0)
   const live = useRef(true)
@@ -172,12 +174,14 @@ export function EventInfoTab({
   useEffect(() => {
     setLocation(undefined)
     setMapError('')
+    setNoMap(false)
     if (address == null || address.trim() === '') return
     let active = true
     client.eventLocation(eventId).then(
       found => {
         if (!active) return
-        if (found.latitude == null || found.longitude == null)
+        if (found.mapUnavailable === true) setNoMap(true)
+        else if (found.latitude == null || found.longitude == null)
           setMapError('The address could not be located.')
         else setLocation(found)
       },
@@ -211,7 +215,12 @@ export function EventInfoTab({
       return
     }
     const venueOnly = (info?.address?.trim() ?? '') === ''
-    if (venueOnly && location == null) return
+    if (venueOnly && location == null) {
+      // While Google is down a venue has no point, and its name alone could
+      // route anywhere: say so rather than open the wrong place.
+      if (noMap) setNotice('Directions are unavailable right now.')
+      return
+    }
     const destination = venueOnly
       ? `${location!.latitude},${location!.longitude}`
       : address
@@ -332,7 +341,7 @@ export function EventInfoTab({
           <Card style={styles.location} testID="event-location">
             {location != null ? (
               <EventMap location={location} />
-            ) : mapError === '' ? (
+            ) : noMap ? null : mapError === '' ? (
               <ActivityIndicator accessibilityLabel="Loading map" />
             ) : (
               <>

@@ -21,9 +21,12 @@ import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { MAIL_PORT } from './mailCapture'
 import {
   captureOf,
+  GOOGLE_DOWN_URL,
   MAIL_CAPTURE_DIR,
   MAIL_FROM,
   makeMailCert,
+  mapSettings,
+  readLivePlacesProfile,
   rewriteConfigFile,
   standInConfig,
   vapidPair,
@@ -42,6 +45,125 @@ describe('a stack’s server config, pointed at the captures', function () {
       chatHoldSeconds: 1
     }
   }
+
+  it('reports only the live provider mode and the allowed runtime location fields', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'places-profile-'))
+    const file = join(dir, 'serverConfig.json')
+    const fixture = {
+      address: 'Demo Park',
+      query: 'Demo field',
+      bounds: { south: 10, north: 20, west: 30, east: 40 }
+    }
+    function profile(
+      googlePlaces: unknown,
+      e2eLivePlaces?: unknown
+    ): ReturnType<typeof readLivePlacesProfile> {
+      writeFileSync(file, JSON.stringify({ googlePlaces }))
+      const fixtureFile = join(dir, 'e2eLivePlaces.json')
+      if (e2eLivePlaces === undefined) rmSync(fixtureFile, { force: true })
+      else writeFileSync(fixtureFile, JSON.stringify(e2eLivePlaces))
+      return readLivePlacesProfile(file)
+    }
+    try {
+      for (const places of [
+        undefined,
+        { apiKey: 'stub' },
+        { apiKey: 'private-key', baseUrl: 'https://stand-in.example.test' }
+      ]) {
+        expect(profile(places, fixture)).deep.equals({
+          live: false,
+          fixture: null
+        })
+      }
+      const live = { apiKey: 'private-key' }
+      expect(profile(live)).deep.equals({ live: true, fixture: null })
+      expect(
+        profile(live, { ...fixture, bounds: { ...fixture.bounds, west: 90 } })
+      ).deep.equals({ live: true, fixture: null })
+      expect(
+        profile(live, {
+          ...fixture,
+          ignored: 'private',
+          bounds: { ...fixture.bounds, ignored: 'private' }
+        })
+      ).deep.equals({ live: true, fixture })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('restores only the provider settings suspended by a keyless or unconfigured run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'map-settings-'))
+    const file = join(dir, 'serverConfig.json')
+    const config = {
+      googleMaps: { webApiKey: 'web' },
+      googlePlaces: { apiKey: 'stub', baseUrl: `http://${PLACES}` },
+      other: 1
+    }
+    try {
+      const set = mapSettings(file, PLACES)
+      for (const profile of ['keyless', 'unconfigured'] as const) {
+        writeFileSync(file, JSON.stringify(config), { mode: 0o600 })
+        expect(set(profile)).equals(true)
+        const stored = JSON.parse(readFileSync(file, 'utf8'))
+        expect(stored.googleMaps).equals(undefined)
+        expect(stored.googlePlaces).deep.equals(
+          profile === 'keyless' ? config.googlePlaces : undefined
+        )
+        expect(set(profile)).equals(false)
+        writeFileSync(file, JSON.stringify({ ...stored, other: 2 }))
+        expect(set('restore')).equals(true)
+        expect(JSON.parse(readFileSync(file, 'utf8'))).deep.equals({
+          ...config,
+          other: 2
+        })
+        expect(set('restore')).equals(false)
+      }
+      writeFileSync(
+        file,
+        JSON.stringify({ ...config, googlePlaces: { apiKey: 'configured' } })
+      )
+      expect(() => set('unconfigured')).throws('stand-in')
+      expect(() => set('google-down')).throws('stand-in')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('takes Google Places down at a refused port and restores the stand-in', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'map-settings-'))
+    const file = join(dir, 'serverConfig.json')
+    const config = {
+      googleMaps: { webApiKey: 'web' },
+      googlePlaces: { apiKey: 'stub', baseUrl: `http://${PLACES}` },
+      other: 1
+    }
+    try {
+      const set = mapSettings(file, PLACES)
+      writeFileSync(file, JSON.stringify(config), { mode: 0o600 })
+      expect(set('google-down')).equals(true)
+      expect(JSON.parse(readFileSync(file, 'utf8'))).deep.equals({
+        ...config,
+        googlePlaces: { apiKey: 'stub', baseUrl: GOOGLE_DOWN_URL }
+      })
+      expect(set('google-down')).equals(false)
+      // Both profiles at once restore both keys.
+      expect(set('keyless')).equals(true)
+      expect(set('restore')).equals(true)
+      expect(JSON.parse(readFileSync(file, 'utf8'))).deep.equals(config)
+      expect(set('google-down')).equals(true)
+      writeFileSync(
+        file,
+        JSON.stringify({ ...config, googlePlaces: { apiKey: 'changed' } })
+      )
+      expect(() => set('restore')).throws('changed during the scenario')
+      writeFileSync(file, JSON.stringify({ other: 1 }))
+      const fresh = mapSettings(file, PLACES)
+      expect(fresh('google-down')).equals(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 
   it('sends mail to the capture and pushes to the log, with no APNs or FCM keys', function () {
     const config = standInConfig(written, PLACES, {

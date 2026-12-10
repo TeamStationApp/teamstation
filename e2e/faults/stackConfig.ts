@@ -1,7 +1,16 @@
 import { createECDH } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
+import type { LivePlacesFixture } from '../fixtures/livePlaces'
 import { MAIL_PORT } from './mailCapture'
 import { selfSignedCert } from './selfSignedCert'
 import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
@@ -51,6 +60,7 @@ export function standInConfig(
   return {
     ...config,
     googlePlaces: { apiKey: 'stub', baseUrl: `http://${places}` },
+    eventGeocoderUrl: `http://${places}/photon/api`,
     tess: {
       ...((config.tess ?? {}) as Record<string, unknown>),
       apiKey: 'stub',
@@ -88,6 +98,130 @@ export function standInConfig(
             logOnly: true
           }
         })
+  }
+}
+
+/** Only return the provider mode and the explicit test fixture, never credentials. */
+export function readLivePlacesProfile(file: string): {
+  live: boolean
+  fixture: LivePlacesFixture | null
+} {
+  const config = JSON.parse(readFileSync(file, 'utf8'))
+  const places = config.googlePlaces
+  const live =
+    typeof places?.apiKey === 'string' &&
+    places.apiKey.trim() !== '' &&
+    places.apiKey.trim() !== 'stub' &&
+    (places.baseUrl === undefined ||
+      places.baseUrl === 'https://places.googleapis.com')
+  const fixtureFile = join(dirname(file), 'e2eLivePlaces.json')
+  if (!live || !existsSync(fixtureFile)) return { live, fixture: null }
+  const { address, query, bounds } =
+    JSON.parse(readFileSync(fixtureFile, 'utf8')) ?? {}
+  if (
+    typeof address !== 'string' ||
+    address.trim() === '' ||
+    address.length > 500 ||
+    typeof query !== 'string' ||
+    query.trim().length < 2 ||
+    query.length > 120 ||
+    bounds == null
+  )
+    return { live, fixture: null }
+  const { south, north, west, east } = bounds
+  if (
+    ![south, north, west, east].every(Number.isFinite) ||
+    south < -90 ||
+    north > 90 ||
+    west < -180 ||
+    east > 180 ||
+    south >= north ||
+    west >= east
+  )
+    return { live, fixture: null }
+  return {
+    live,
+    fixture: { address, query, bounds: { south, north, west, east } }
+  }
+}
+
+/** A loopback port nothing listens on, so every Google Places request is refused. */
+export const GOOGLE_DOWN_URL = 'http://127.0.0.1:9'
+
+export type MapProfile = 'keyless' | 'unconfigured' | 'google-down' | 'restore'
+
+/**
+ * Temporarily changes the keys a map scenario exercises, preserving the
+ * stack's original settings: `keyless` omits the Maps web key,
+ * `unconfigured` both Google keys, and `google-down` points Google Places at
+ * a port that refuses it, as an outage would.
+ */
+export function mapSettings(
+  file: string,
+  address: string
+): (profile: MapProfile) => boolean {
+  // Each key a profile changed: its original value, and what it left there
+  // (undefined when it removed the key).
+  let changed: Record<string, { original: unknown; applied: unknown }> = {}
+  return profile => {
+    const config = JSON.parse(readFileSync(file, 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const next = { ...changed }
+    if (profile === 'restore') {
+      if (Object.keys(changed).length === 0) return false
+      for (const [key, { original, applied }] of Object.entries(changed)) {
+        if (JSON.stringify(config[key]) !== JSON.stringify(applied))
+          throw new Error('The map settings changed during the scenario')
+        config[key] = original
+      }
+    } else {
+      type Places = { apiKey?: string; baseUrl?: string } | undefined
+      const places = config.googlePlaces as Places
+      // Checked as the stack had it, before an earlier profile took it down.
+      const stood = (next.googlePlaces?.original as Places) ?? places
+      if (
+        profile !== 'keyless' &&
+        stood != null &&
+        (stood.apiKey !== 'stub' || stood.baseUrl !== `http://${address}`)
+      )
+        throw new Error('Only the stack’s Places stand-in can be suspended')
+      const values: Record<string, unknown> =
+        profile === 'keyless'
+          ? { googleMaps: undefined }
+          : profile === 'unconfigured'
+            ? { googleMaps: undefined, googlePlaces: undefined }
+            : { googlePlaces: { ...places, baseUrl: GOOGLE_DOWN_URL } }
+      let any = false
+      for (const [key, value] of Object.entries(values)) {
+        if (
+          config[key] == null ||
+          JSON.stringify(config[key]) === JSON.stringify(value)
+        )
+          continue
+        next[key] = {
+          original: next[key]?.original ?? config[key],
+          applied: value
+        }
+        // An undefined value leaves the key out of the file written.
+        config[key] = value
+        any = true
+      }
+      if (!any) return false
+    }
+    const written = file + '.places-' + process.pid
+    try {
+      writeFileSync(written, JSON.stringify(config, null, 2) + '\n', {
+        flag: 'wx',
+        mode: statSync(file).mode & 0o777
+      })
+      renameSync(written, file)
+    } finally {
+      rmSync(written, { force: true })
+    }
+    changed = profile === 'restore' ? {} : next
+    return true
   }
 }
 
