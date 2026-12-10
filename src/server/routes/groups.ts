@@ -66,6 +66,7 @@ import {
   decideRelationshipRequest,
   oweGuardianMail,
   realClock,
+  relationshipRequestForUpdate,
   type SentRequest,
   withdrawRelationshipRequest
 } from '../groups/requests'
@@ -988,11 +989,7 @@ export function groupRoutes(
           `request:${id}`,
           `creation:request:${actor.userId}:${req.body.idempotencyKey}`
         ])
-        const original = await trx
-          .selectFrom('group_requests')
-          .selectAll()
-          .where('id', '=', id)
-          .executeTakeFirstOrThrow()
+        const original = await relationshipRequestForUpdate(trx, id)
         if (
           original.kind === 'guardian' ||
           original.kind === 'membership' ||
