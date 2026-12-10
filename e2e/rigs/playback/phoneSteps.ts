@@ -151,3 +151,142 @@ export async function checkLiveAngles(
   if (extra.length === 0) return null
   return `the game page shows ${extra.join(', ')}, which this run did not send (it sent ${sent.join(', ')}); the live game's cameras: ${describeCameras(await cameras())}`
 }
+
+/**
+ * Where the player's `?debug=1` readout can be read while a step plays.
+ * Chrome's page on Android is cheap to read, so it is polled beside the
+ * pictures. A browser's system tree is read between batches of pictures.
+ * The phone app never draws the readout (`debugFlag.native.ts`), and an
+ * iPhone's tree takes seconds to read: reading it there would only open a
+ * gap in the pictures, and a start falling in that gap would be measured
+ * late, so it is not read at all.
+ */
+export function readoutSource(
+  surface: string,
+  chromePage: boolean
+): 'page' | 'tree' | 'none' {
+  if (surface === 'ios-app' || surface === 'android-app') return 'none'
+  return chromePage ? 'page' : 'tree'
+}
+
+/**
+ * The wait between the inline player's two taps on "Watch full screen": the
+ * first only shows its hidden controls, which hide again `CARD_HIDE_MS`
+ * (2 s) later, and the second, while they show, opens the grid. Short, and
+ * with nothing read between, so the second always lands in time.
+ */
+export const REVEAL_THEN_OPEN_MS = 300
+
+/** Taps the inline player's full-screen button twice, `REVEAL_THEN_OPEN_MS` apart, and nothing between. */
+export async function revealThenOpen(
+  tap: () => Promise<void>,
+  wait: (ms: number) => Promise<void>
+): Promise<void> {
+  await tap()
+  await wait(REVEAL_THEN_OPEN_MS)
+  await tap()
+}
+
+/**
+ * The angle the game page opens on: the first video in the game's order,
+ * whose chip comes first, leftmost, in the row. Null when no angle's chip
+ * is on screen.
+ */
+export function openingAngle(
+  nodes: Found[],
+  angles: readonly string[]
+): string | null {
+  const chips = angles
+    .map(angle => ({ angle, chip: chipFor(nodes, angle) }))
+    .filter((one): one is { angle: string; chip: Found } => one.chip != null)
+    .sort((a, b) => a.chip.rect.x - b.chip.rect.x)
+  return chips[0]?.angle ?? null
+}
+
+/**
+ * The tile the Watch step judges. With one angle sent there are no chips,
+ * and the picture is that angle. With more it is the leftmost chip's angle;
+ * when no chip is on screen the angle cannot be known, and the picture's name
+ * is not judged (`named` false) rather than guessed.
+ */
+export function openingTile(
+  nodes: Found[],
+  sent: readonly string[]
+): { tile: string; named: boolean } {
+  if (sent.length === 1) return { tile: sent[0], named: true }
+  const opening = openingAngle(nodes, sent)
+  return opening == null
+    ? { tile: sent[0], named: false }
+    : { tile: opening, named: true }
+}
+
+/**
+ * The angles the game page's chips are tapped through: each one but the
+ * one it opened on, then back to that one. None for a single angle, which
+ * has no chips.
+ */
+export function angleTour(
+  sent: readonly string[],
+  opening: string | null
+): string[] {
+  if (sent.length < 2) return []
+  const first = opening != null && sent.includes(opening) ? opening : sent[0]
+  return [...sent.filter(angle => angle !== first), first]
+}
+
+/**
+ * Lines of the player's `?debug=1` readouts as the screen's text shows
+ * them: the single player's (`SinglePlayerReadout`: its element, the page's
+ * state, the last media events) and the grid's (`useMultiCam`'s tiles and
+ * clock).
+ */
+const READOUT_TEXT = [
+  /^(playing|paused) ready \d+ net \S+ /,
+  /^recovering (true|false) wants /,
+  /^[a-z]+(×\d+)?@\d+(–\d+)?(\s|$)/,
+  / buf -?[0-9.]+s {2}ready /,
+  /^clock -?[0-9.]+s /
+]
+
+/** The single player's readout's padding around its lines, in points. */
+export const READOUT_PADDING = 4
+
+/**
+ * The box the readout overlay draws over `player`: every readout line on
+ * screen that overlaps it, together, grown by the overlay's padding. Null
+ * when the screen shows none there.
+ */
+export function readoutOverlay(nodes: Found[], player: Rect): Rect | null {
+  const lines = nodes.filter(
+    node =>
+      node.rect.w > 0 &&
+      node.rect.h > 0 &&
+      READOUT_TEXT.some(pattern => pattern.test(node.text.trim())) &&
+      overlap(node.rect, player)
+  )
+  if (lines.length === 0) return null
+  const left = Math.min(...lines.map(line => line.rect.x)) - READOUT_PADDING
+  const top = Math.min(...lines.map(line => line.rect.y)) - READOUT_PADDING
+  const right =
+    Math.max(...lines.map(line => line.rect.x + line.rect.w)) + READOUT_PADDING
+  const bottom =
+    Math.max(...lines.map(line => line.rect.y + line.rect.h)) + READOUT_PADDING
+  return { x: left, y: top, w: right - left, h: bottom - top }
+}
+
+/** Whether two rectangles share any area. */
+function overlap(a: Rect, b: Rect): boolean {
+  return (
+    a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+  )
+}
+
+/**
+ * Whether the readout overlay covers any of the counter's box: its 72 %
+ * black under green text spoils the digits, so the counter there cannot be
+ * read and is not judged. Only where the two provably overlap; anywhere
+ * else the counter is judged as ever.
+ */
+export function counterCovered(counter: Rect, overlay: Rect | null): boolean {
+  return overlay != null && overlap(counter, overlay)
+}

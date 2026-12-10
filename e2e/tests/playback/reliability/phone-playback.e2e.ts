@@ -53,10 +53,16 @@ import {
 } from '../../../rigs/playback/motion'
 import {
   anglesShown,
+  angleTour,
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
   closeAttempt,
+  counterCovered,
+  openingTile,
+  readoutOverlay,
+  readoutSource,
+  revealThenOpen,
   scrollForCard,
   tileAboveBar
 } from '../../../rigs/playback/phoneSteps'
@@ -463,10 +469,12 @@ async function playbackReliability(
     }
     // Where reading the page is cheap (Chrome's page) the readout is read
     // alongside the pictures, four times a second, so a start is seen where
-    // it happens and not at the next picture; where it is the system tree,
-    // between batches of pictures.
+    // it happens and not at the next picture; where it is a browser's system
+    // tree, between batches of pictures; the app has none to read, and its
+    // tree is not read at all, so the pictures keep their pace.
+    const source = readoutSource(ctx.surface, page != null)
     const polling =
-      page == null
+      source !== 'page'
         ? null
         : (async () => {
             while (Date.now() < deadline) {
@@ -493,7 +501,7 @@ async function playbackReliability(
           ))
         )
         rounds++
-        if (polling == null) await readReadout()
+        if (source === 'tree') await readReadout()
       }
     }
     await polling
@@ -555,14 +563,12 @@ async function playbackReliability(
       const rect = toPixels(region.rect, scale)
       const picture = toPixels(region.picture ?? region.rect, scale)
       const diffs = await diffSeries({ pattern: join(dir, '%06d.png') }, rect)
-      const motion = analyzeMotion(
-        samplesOf(
-          shots.map(shot => shot.atMs),
-          diffs
-        ),
-        releaseAtMs,
-        filming ? CAMERA_MOTION_RULES : MOTION_RULES
+      const samples = samplesOf(
+        shots.map(shot => shot.atMs),
+        diffs
       )
+      const rules = filming ? CAMERA_MOTION_RULES : MOTION_RULES
+      let motion = analyzeMotion(samples, releaseAtMs, rules)
       let counter: TileEvidence['counter']
       const readings: CounterReading[] = []
       if (region.counter && motion.startMs != null) {
@@ -583,6 +589,9 @@ async function playbackReliability(
           })
         }
         counter = judgeCounter(readings)
+        // A pair of pictures too alike for the luma, over which the counter
+        // moved on at real speed, played: no freeze there.
+        motion = analyzeMotion(samples, releaseAtMs, rules, readings)
       }
       // Which angle the last pictures of the window show, by the name the
       // pattern draws on it: the tile's own name is the one it should.
@@ -784,9 +793,12 @@ async function playbackReliability(
 
   /**
    * The inline player's picture, waiting for it to show: never the "Watch
-   * full screen" node itself, which is only the player's corner button.
+   * full screen" node itself, which is only the player's corner button. With
+   * it, the screen's nodes it was found among.
    */
-  const playerOnScreen = async (timeoutMs = 15_000): Promise<Rect> => {
+  const playerOnScreen = async (
+    timeoutMs = 15_000
+  ): Promise<{ rect: Rect; nodes: Found[] }> => {
     const until = Date.now() + timeoutMs
     for (;;) {
       const { nodes, root } = await look()
@@ -796,7 +808,7 @@ async function playbackReliability(
           root != null && playerZones(root) != null
             ? 'its gameVideoZones layer'
             : 'four times its Watch full screen button'
-        return rect
+        return { rect, nodes }
       }
       if (Date.now() > until) {
         const base = join(artifacts, `missing-${Date.now()}`)
@@ -805,6 +817,37 @@ async function playbackReliability(
       }
       await pause(500)
     }
+  }
+
+  /**
+   * Why the inline player's counter was not judged on the last step that
+   * looked at it, for that step's notes; null when it was.
+   */
+  let counterSkipped: string | null = null
+
+  /**
+   * The inline player as a step's region. Its counter is judged unless the
+   * `?debug=1` readout overlay, drawn along the bottom of the inline player,
+   * is on screen over the counter's box (Safari on an iPhone, where its lines
+   * wrap): the overlay's own lines in the tree say where it is.
+   */
+  const inlineRegion = (
+    found: { rect: Rect; nodes: Found[] },
+    tile: string,
+    named: boolean
+  ): { tile: string; rect: Rect; counter: boolean; named: boolean } => {
+    const overlay = readoutOverlay(found.nodes, found.rect)
+    const covered = counterCovered(counterBox(contentRect(found.rect)), overlay)
+    counterSkipped = covered
+      ? `${tile}: the counter was not judged, the debug readout covers it (${JSON.stringify(overlay)})`
+      : null
+    return { tile, rect: found.rect, counter: !covered, named }
+  }
+
+  /** A step on the inline player, with why its counter was not judged noted. */
+  const noteSkipped = (verdict: StepVerdict): void => {
+    if (counterSkipped != null) verdict.notes.push(counterSkipped)
+    counterSkipped = null
   }
 
   /** The game page's player and its angle chips, scrolled to where both show. */
@@ -936,6 +979,10 @@ async function playbackReliability(
       undefined,
       false
     )
+    /** The angles this run plays: every one recorded, or the first `count` sent live. */
+    const sent: string[] = live ? ANGLES.slice(0, count) : [...ANGLES]
+    /** The angle the game page opened on, read from its chips; null when unread. */
+    let opening: string | null = null
     const watchStep = await watch(
       `${count}: Watch`,
       async () => {
@@ -949,41 +996,38 @@ async function playbackReliability(
           )
           if (extra != null) throw new Error(extra)
         }
-        return [
-          {
-            tile: 'Primary',
-            rect: await playerOnScreen(),
-            counter: true,
-            named: true
-          }
-        ]
+        // The game opens on its first video, whose chip comes first: the
+        // recorded angles all start together, so which that is is the
+        // server's order, read off the screen rather than assumed.
+        const found = await playerOnScreen()
+        const first = openingTile(found.nodes, sent)
+        opening = first.named ? first.tile : null
+        return [inlineRegion(found, first.tile, first.named)]
       },
       async () => {
         await tapNode(watchButton)
       }
     )
+    noteSkipped(watchStep)
     // Which way the player was found: the app's tree and Safari's can differ.
     watchStep.notes.push(`the player was measured from ${playerFrom}`)
-    // Each angle on the game page, then back to the primary one. A live
-    // game has a chip for each camera sending, and none for one alone.
-    const labels: string[] = [...ANGLES]
-    const chips = live ? labels.slice(1, count) : labels.slice(1)
-    for (const label of chips.length > 0 ? [...chips, 'Primary'] : []) {
+    if (sent.length > 1 && opening == null) {
+      watchStep.notes.push(
+        "no angle's chip was on screen: which angle opened was not judged"
+      )
+    }
+    // Each other angle on the game page, then back to the one it opened on.
+    // A live game has a chip for each camera sending, and none for one alone.
+    for (const label of angleTour(sent, opening)) {
       const target = await chip(label)
-      await watch(
+      const step = await watch(
         `${count}: angle ${label}`,
-        async () => [
-          {
-            tile: label,
-            rect: await playerOnScreen(),
-            counter: true,
-            named: true
-          }
-        ],
+        async () => [inlineRegion(await playerOnScreen(), label, true)],
         async () => {
           await tapNode(target)
         }
       )
+      noteSkipped(step)
     }
     // Full screen: the picture itself for one angle; every angle for more.
     let grid = true
@@ -993,11 +1037,13 @@ async function playbackReliability(
         // A tap that lands while the inline player is still answering a
         // scroll is taken as the player's own; the grid opens on a second.
         for (let tries = 0; tries < 3; tries++) {
-          await tapNode(player)
-          // A hidden fullscreen target reveals first. Check promptly so the
-          // second touch arrives before the shared two-second expiry.
-          await pause(100)
-          if ((await tileRegions()).length === 0) await tapNode(player)
+          // The first tap only shows the hidden controls, which hide again
+          // two seconds later; reading an iPhone's tree takes longer than
+          // that, so the second tap follows at once, with nothing read
+          // between.
+          await revealThenOpen(async () => {
+            await tapNode(player)
+          }, pause)
           await pause(1000)
           await dismissSystemCards()
           const opened = await waitFor(/ angle$/, undefined, 3000).then(
