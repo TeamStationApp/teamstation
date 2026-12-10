@@ -2,6 +2,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
@@ -34,8 +35,10 @@ const NO_MUSIC = { medialibrary: 'unset', storage: 'unset' }
  * player state to the phone's own log, and maestro-d has no command that
  * reads a device's log.
  */
-const NO_DEVICE_LOG =
+const NO_DEVICE_LOG = masonGap(
+  'device-log',
   "the preview's fade and its 0:05–0:20 playback are read from the app's WalkUpMusic lines in the phone's log, and maestro-d reads no device log"
+)
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))

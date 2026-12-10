@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext, HarnessScenario } from '../../../core/spec'
 import {
@@ -244,8 +245,10 @@ const avatarPicturesRefused = (failure: string): string =>
   `needs people whose profile picture is stored on the stack’s Space, one with none and one whose picture is broken (the avatar probe), and the stack’s Space refused the world’s pictures: ${failure}`
 
 /** maestro-d sets no OS accessibility setting; the chat2 fixture carried each phone's observed Settings recipe. */
-const NO_SETTINGS_RECIPE =
+const NO_SETTINGS_RECIPE = masonGap(
+  'appearance-recipes',
   'needs the phone’s observed OS Settings recipes (set, verify and restore) for each appearance and accessibility variant, which no hub device describes'
+)
 
 function chat2Surface(ctx: HarnessContext, layout: WebLayout): Chat2Surface {
   if (ctx.surface === 'ios-app') return 'ios'

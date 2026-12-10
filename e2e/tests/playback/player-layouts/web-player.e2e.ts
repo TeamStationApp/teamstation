@@ -10,6 +10,7 @@ import { currentInning } from '../../../../src/app/player/scoreboardOverlay/line
 import type { LineScoreStep } from '../../../../src/common/api'
 import type { BoardLine } from '../../../../src/common/scoring/boardLineTypes'
 import { mediaAt, wallAt } from '../../../../src/common/wallTimeline'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
@@ -804,7 +805,10 @@ async function rightHeld(): Promise<void> {
   // when it is let go. maestro-d 3.4.0 holds a pointer (holdOn), never a
   // key: its web pressKey presses and lets go at once.
   throw new BlockedError(
-    'needs the Right key held down for 700 ms: maestro-d holds a pointer (holdOn) but no key, and pressKey lets go at once'
+    masonGap(
+      'key-hold',
+      'needs the Right key held down for 700 ms: maestro-d holds a pointer (holdOn) but no key, and pressKey lets go at once'
+    )
   )
 }
 

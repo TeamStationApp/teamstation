@@ -7,6 +7,7 @@ import { BASES, createPlayers } from '../../../src/app/field/fieldModel'
 import { runnerTargets } from '../../../src/app/scoring/runnerDrag'
 import { signedInName, signedOutUnlessAs } from '../../core/accountSession'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
+import { masonGap } from '../../core/masonGap'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits } from '../coach/coachApp'
 import { browserAppOf, openInSafari, type SafariTiming } from '../mobileWeb'
@@ -51,8 +52,10 @@ export const DEFENDERS: Record<string, { x: number; z: number }> =
   )
 
 /** Why a finger cannot stay down while the screen is read. */
-export const HELD_FINGER =
+export const HELD_FINGER = masonGap(
+  'touch-held-read',
   'maestro-d releases every touch it starts; this step reads the screen with the finger still down'
+)
 
 export function flatten(node: Node | undefined): Node[] {
   if (node == null) return []

@@ -8,6 +8,7 @@ import type {
 } from '../../../src/server/dev/fixtures/accounts'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
 import { launchAppFresh } from '../../core/cloudPhone'
+import { masonCommand } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
@@ -206,7 +207,8 @@ export async function requireSystemTabBar(handset: Handset): Promise<void> {
 /**
  * Runs `run` with the system appearance switched through maestro-d, each
  * switch checked, and puts the device back in light appearance afterwards,
- * even if a screenshot assertion fails.
+ * even if a screenshot assertion fails. A device whose driver cannot switch
+ * the appearance (`setDarkMode` unsupported on WDA) is Blocked on it.
  */
 export async function withIosAppearance(
   handset: Handset,
@@ -215,14 +217,22 @@ export async function withIosAppearance(
   ) => Promise<void>
 ): Promise<void> {
   const set = async (appearance: 'light' | 'dark'): Promise<void> => {
-    await handset.setDarkMode({ enabled: appearance === 'dark' })
+    await masonCommand(
+      'ios-dark-mode-device',
+      { commands: ['setDarkMode'] },
+      () => handset.setDarkMode({ enabled: appearance === 'dark' })
+    )
     if (appearance === 'dark') await handset.assertDarkMode()
     else await handset.assertLightMode()
   }
   try {
     await run(set)
   } finally {
-    await handset.setDarkMode({ enabled: false })
+    await masonCommand(
+      'ios-dark-mode-device',
+      { commands: ['setDarkMode'] },
+      () => handset.setDarkMode({ enabled: false })
+    )
     await handset.assertLightMode()
   }
 }

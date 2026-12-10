@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { ROOT } from '../../../core/manifest'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
@@ -196,7 +197,10 @@ export default defineHarness({
         await phone.m.setLocation(FAR_FROM_STAND_IN)
       } catch (error) {
         throw new BlockedError(
-          `this phone cannot be given a location (maestro-d setLocation: ${error instanceof Error ? error.message : String(error)}); a physical iPhone has none to set`
+          masonGap(
+            'set-location-ios',
+            `this phone cannot be given a location (maestro-d setLocation: ${error instanceof Error ? error.message : String(error)}); a physical iPhone has none to set`
+          )
         )
       }
       await relaunch(phone)

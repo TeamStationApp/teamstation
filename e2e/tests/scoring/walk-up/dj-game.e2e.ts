@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
@@ -18,8 +19,10 @@ import {
  * app's stored data. maestro-d's clearState removes all of it (and the
  * session), and no command edits one key of an app's storage.
  */
-const ONE_FLAG =
+const ONE_FLAG = masonGap(
+  'partial-app-state',
   "this scenario resets only the walk-up readiness flag promptShown in the app's stored data, keeping the walkthrough's; maestro-d clears an app's whole state or none of it"
+)
 
 const sleep = async (ms: number): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))

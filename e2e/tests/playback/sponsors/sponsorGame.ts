@@ -25,6 +25,7 @@ import {
 import type { GameSponsors } from '../../../../src/common/sponsors/types'
 import type { Database } from '../../../../src/server/db/database'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { masonCommand, masonGap } from '../../../core/masonGap'
 import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import type {
@@ -626,15 +627,18 @@ export function webScript(web: WebSession): PageScript {
   return async body => String(await web.page.evaluate(`(() => { ${body} })()`))
 }
 
-const NO_READER =
+const NO_READER = masonGap(
+  'ios-safari-page-script',
   "reading the page's <video> volume and muted state every 100 ms needs maestro-d's evalBrowserScript on the phone's browser, which this device does not answer"
+)
 
 /**
  * A phone browser's reader, or blocked when maestro-d gives it none: its
  * JavaScript client has the call for every device, and a driver with no
  * page reader (WebDriverAgent, which drives iPhone Safari) answers that the
  * step is not supported, so it is asked once here, before the scenario
- * touches the page.
+ * touches the page. Only Mason's own refusal (`masonCannot`) is Blocked; any
+ * other error of the probe is the run's failure.
  */
 export async function deviceScript(m: {
   evalBrowserScript?: (options: { script: string }) => Promise<unknown>
@@ -647,14 +651,11 @@ export async function deviceScript(m: {
     } | null
     return typeof answer?.data === 'string' ? answer.data : 'null'
   }
-  try {
-    await run('return JSON.stringify(true)')
-  } catch (error) {
-    const said = String((error as Error)?.message ?? error)
-    if (/unsupported|not supported|unknown step type/i.test(said))
-      throw new BlockedError(`${NO_READER}: ${said.slice(0, 300)}`)
-    throw error
-  }
+  await masonCommand(
+    'ios-safari-page-script',
+    { commands: ['evalBrowserScript'], also: [/unknown step type/i] },
+    async () => await run('return JSON.stringify(true)')
+  )
   return run
 }
 

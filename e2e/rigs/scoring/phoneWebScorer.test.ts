@@ -15,6 +15,7 @@ import {
   fieldGeometry,
   flatten,
   gesture,
+  HELD_FINGER,
   loadBases,
   openPhoneScorer,
   type PhoneScorer,
@@ -123,6 +124,12 @@ function withLabel(text: string): any {
 }
 
 describe('phoneWebScorer', () => {
+  it('says why a finger cannot stay down, as a mason-gap reason', () => {
+    expect(HELD_FINGER).match(
+      /^mason-gap:touch-held-read: maestro-d releases every touch it starts/
+    )
+  })
+
   it('flattens a tree and finds a centre', () => {
     expect(flatten(undefined)).deep.equals([])
     expect(flatten(TREE).map(n => n.text)).deep.equals([
