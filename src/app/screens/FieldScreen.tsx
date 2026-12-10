@@ -318,12 +318,16 @@ export function FieldScreen({
             }}
           />
           <Text style={styles.subhead}>Blackout days</Text>
-          {venue.defaultBlackouts.length > 0 && (
+          {(venue.defaultBlackouts.length > 0 ||
+            venue.defaultTimedBlackouts.length > 0) && (
             <>
               <Text style={styles.sentence}>
                 The venue is also closed on these days:
               </Text>
-              <BlackoutRangeList dates={venue.defaultBlackouts} />
+              <BlackoutRangeList
+                dates={venue.defaultBlackouts}
+                timedValue={venue.defaultTimedBlackouts}
+              />
               <Text style={styles.sentence}>
                 This field’s own blackout days:
               </Text>
@@ -331,6 +335,12 @@ export function FieldScreen({
           )}
           <BlackoutDatesEditor
             value={field.blackouts}
+            timedValue={field.timedBlackouts}
+            onTimedChange={timedBlackouts => {
+              save({ timedBlackouts }, 'Blackout days saved.').catch(
+                () => undefined
+              )
+            }}
             disabled={!editable || busy}
             empty="No blackout days for this field."
             onChange={dates => {

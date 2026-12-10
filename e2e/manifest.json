@@ -51707,6 +51707,42 @@
       "file": "e2e/tests/schedule/auto-scheduler/season-zone.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/timed-blackouts#venue-field-season",
+      "title": "Whole days and timed closures survive a reload and bound published games",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/server/autoScheduler/blackoutBookings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/timed-blackouts",
+      "file": "e2e/tests/schedule/auto-scheduler/timed-blackouts.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/venue-claims#claim-at-google",
       "title": "A league claims a venue found at Google, approved after seven days, and another league co-owns it, leaves it and it is claimed again",
       "kind": "e2e",
