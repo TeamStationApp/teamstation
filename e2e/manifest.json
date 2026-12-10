@@ -52245,6 +52245,40 @@
       "file": "e2e/tests/schedule/league/teams-card.e2e.ts"
     },
     {
+      "id": "schedule/practices/settings#blocks-and-blackouts",
+      "title": "Practice blocks and blackouts persist and overlapping dates are refused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/common/practiceSettings.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/settings",
+      "file": "e2e/tests/schedule/practices/settings.e2e.ts"
+    },
+    {
       "id": "schedule/rsvp/eligibility#roster-removal",
       "title": "RSVP lists only eligible people, and follows a roster removal",
       "kind": "e2e",

@@ -89,6 +89,7 @@ export function AutoSchedulerScreen({
   leagueId,
   leagueName,
   onFieldManager,
+  onOpenPractices,
   onOpenSeason,
   onOpenSeasonPage,
   onOpenPreview
@@ -98,6 +99,7 @@ export function AutoSchedulerScreen({
   leagueName?: string
   onFieldManager: () => void
   /** Opens a season's other scheduling constraints. */
+  onOpenPractices?: (seasonId: string) => void
   onOpenSeason: (seasonId: string) => void
   /** Opens a season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
@@ -553,6 +555,15 @@ export function AutoSchedulerScreen({
                   () => undefined
                 )
               }}
+              onOpenPractices={
+                onOpenPractices == null
+                  ? undefined
+                  : seasonId => {
+                      leave(() => {
+                        onOpenPractices(seasonId)
+                      })
+                    }
+              }
               onOpenSeason={openSeason}
               onOpenSeasonPage={openSeasonPage}
               scrollToKeyboard={(input, gap) => {

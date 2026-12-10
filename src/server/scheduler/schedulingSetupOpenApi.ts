@@ -128,6 +128,101 @@ export function schedulingSetupPaths(
       }
     }
   }
+  const practiceSettings = {
+    type: 'object',
+    properties: {
+      fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
+      practiceMinutes: {
+        type: 'integer',
+        minimum: 30,
+        maximum: 240,
+        multipleOf: 30,
+        default: 90
+      },
+      sameSlot: { type: 'boolean', default: true },
+      blocks: {
+        type: 'array',
+        maxItems: 20,
+        items: {
+          type: 'object',
+          required: [
+            'from',
+            'until',
+            'hours',
+            'weekdayPractices',
+            'weekendPractices'
+          ],
+          properties: {
+            from: { type: 'string', format: 'date' },
+            until: { type: 'string', format: 'date' },
+            hours: {
+              ...weeklyHours,
+              description: 'Practice hours use 30-minute steps in local time.'
+            },
+            weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
+            weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
+            blackouts: settings.properties.blackouts,
+            timedBlackouts: timedBlackoutsSchema
+          }
+        }
+      }
+    }
+  }
+  const fieldIdString = { type: 'string' }
+  const savedField = {
+    type: 'object',
+    required: [
+      'id',
+      'name',
+      'venueId',
+      'venueName',
+      'sizes',
+      'startsOn',
+      'endsOn',
+      'deleted',
+      'ours',
+      'ownerNames'
+    ],
+    properties: {
+      id: fieldIdString,
+      name: fieldIdString,
+      venueId: fieldIdString,
+      venueName: fieldIdString,
+      sizes: {
+        type: 'array',
+        items: { type: 'string', enum: [...FIELD_SIZES] }
+      },
+      startsOn: { type: ['string', 'null'], format: 'date' },
+      endsOn: { type: ['string', 'null'], format: 'date' },
+      deleted: { type: 'boolean' },
+      ours: { type: 'boolean' },
+      ownerNames: { type: 'array', items: fieldIdString }
+    }
+  }
+  const savedPractices = {
+    ...practiceSettings,
+    required: ['fieldIds', 'practiceMinutes', 'sameSlot', 'blocks']
+  }
+  const practiceResponse = (schema: unknown): unknown => ({
+    200: {
+      description: 'The season’s saved practice settings.',
+      content: { 'application/json': { schema } }
+    },
+    ...errors
+  })
+  const practiceReadResponse = practiceResponse({
+    ...savedPractices,
+    required: [...savedPractices.required, 'selectedFields'],
+    properties: {
+      ...practiceSettings.properties,
+      selectedFields: {
+        type: 'array',
+        items: savedField,
+        description:
+          'Registry details for saved fields, including those outside the league’s game setup.'
+      }
+    }
+  })
   const leagueHourProperties = {
     windows: {
       ...settings.properties.windows,
@@ -168,6 +263,21 @@ export function schedulingSetupPaths(
     ...errors
   }
   return {
+    '/seasons/{seasonId}/practice-settings': {
+      get: {
+        summary: 'Read a season’s practice settings',
+        security: [{ bearer: [] }],
+        parameters: [pathId('seasonId')],
+        responses: practiceReadResponse
+      },
+      put: {
+        summary: 'Replace a season’s practice settings',
+        security: [{ bearer: [] }],
+        parameters: [pathId('seasonId')],
+        requestBody: jsonBody(practiceSettings),
+        responses: practiceResponse(savedPractices)
+      }
+    },
     '/seasons/{seasonId}/schedule-settings': {
       get: {
         summary: 'Read a season’s scheduling settings',
