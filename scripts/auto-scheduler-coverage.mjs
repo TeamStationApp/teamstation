@@ -238,6 +238,7 @@ const appSuites = [
   'src/app/components/WideTable.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
   // PS2 lane B: the week's frame and track.
+  'src/app/components/WeekScheduleFrame.test.tsx',
   'src/app/components/WeekScheduleTrack.test.tsx',
   'src/app/components/WeekScheduleTrack.native.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
