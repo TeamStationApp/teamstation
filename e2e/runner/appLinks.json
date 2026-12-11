@@ -1,0 +1,71 @@
+{
+  "productionOrigin": "https://web.teamstation.app",
+  "sourceDefaultOrigin": "https://app.teamstation.app",
+  "seatOrigins": [
+    "https://develop.teamstation.app",
+    "https://develop1.teamstation.app",
+    "https://develop2.teamstation.app",
+    "https://develop3.teamstation.app",
+    "https://develop4.teamstation.app",
+    "https://develop5.teamstation.app",
+    "https://develop6.teamstation.app",
+    "https://develop7.teamstation.app",
+    "https://develop8.teamstation.app"
+  ],
+  "extraLabels": ["www"],
+  "retiredLabels": ["builds"],
+  "appleTeamId": "V4AK4X7A2V",
+  "apps": [
+    {
+      "id": "app",
+      "origin": "https://app.teamstation.app",
+      "tvLogin": true,
+      "apple": { "bundleIds": ["app.teamstation.app"] },
+      "android": {
+        "packageName": "app.teamstation.app",
+        "sha256CertFingerprints": ["2F:03:02:FD:36:05:0F:E4:C2:9F:C6:E8:53:C2:3E:4D:A7:76:BC:77:7E:5F:38:4F:A8:E9:E5:FF:28:BC:BF:81"]
+      }
+    },
+    {
+      "id": "develop",
+      "origin": "https://develop.teamstation.app",
+      "tvLogin": true,
+      "apple": {
+        "bundleIds": [
+          "app.teamstation.develop"
+        ]
+      },
+      "android": {
+        "packageName": "app.teamstation.develop",
+        "sha256CertFingerprints": [
+          "2F:03:02:FD:36:05:0F:E4:C2:9F:C6:E8:53:C2:3E:4D:A7:76:BC:77:7E:5F:38:4F:A8:E9:E5:FF:28:BC:BF:81",
+          "B6:10:7F:04:17:CD:7B:CB:B1:DB:9E:69:C6:C8:70:BA:54:46:08:7E:06:BE:EB:A5:90:D7:71:C4:D3:3D:ED:A0"
+        ]
+      }
+    },
+    {
+      "id": "director",
+      "origin": "https://director.teamstation.app",
+      "apple": { "bundleIds": ["app.teamstation.director"] }
+    },
+    {
+      "id": "cameraman",
+      "origin": "https://cameraman.teamstation.app",
+      "apple": { "bundleIds": ["app.teamstation.cameraman"] },
+      "android": {
+        "packageName": "app.teamstation.cameraman",
+        "sha256CertFingerprints": ["2F:03:02:FD:36:05:0F:E4:C2:9F:C6:E8:53:C2:3E:4D:A7:76:BC:77:7E:5F:38:4F:A8:E9:E5:FF:28:BC:BF:81"]
+      }
+    },
+    {
+      "id": "watcher",
+      "origin": "https://watcher.teamstation.app",
+      "android": {
+        "packageName": "app.teamstation.watcher",
+        "sha256CertFingerprints": ["75:23:A4:A7:EC:B2:93:EE:31:CC:94:E5:F6:7E:6B:8F:09:92:AB:6B:F0:9F:78:93:B4:12:D6:DB:6D:F3:D8:C2"]
+      }
+    },
+    { "id": "preview", "apple": { "bundleIds": ["app.teamstation.preview"] } },
+    { "id": "distributor", "apple": { "bundleIds": ["app.teamstation.distributor"] } }
+  ]
+}

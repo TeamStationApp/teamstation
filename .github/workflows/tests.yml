@@ -35,6 +35,9 @@ jobs:
       - run: npm run typecheck
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+      # The end-to-end runner's own packages and its node --test suite.
+      - run: npm run e2e.install
+      - run: npm run test.e2eRunner
 
   unit:
     name: Unit tests (${{ matrix.shard }} of 2)

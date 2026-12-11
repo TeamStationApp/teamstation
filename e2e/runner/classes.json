@@ -1,0 +1,6 @@
+{
+  "ios-phone": { "platform": "ios", "type": "iPhone 17", "family": "iPhone" },
+  "ipad": { "platform": "ios", "type": "iPad Pro 13-inch (M5)", "family": "iPad" },
+  "android-phone": { "platform": "android", "profile": "pixel_8" },
+  "android-tablet": { "platform": "android", "profile": "pixel_tablet" }
+}

@@ -1,0 +1,95 @@
+{
+  "$about": "The shape of GET <origin>/api/v2/test-devices/devices (Mason 2.1.0), one device per platform and OS: every name, node, id, model and address in it is invented. Mason lists no capabilities for these devices.",
+  "ok": true,
+  "exitCode": 0,
+  "devices": [
+    {
+      "id": "FAKEMASON01@node-a",
+      "hub": "node-a",
+      "localId": "FAKEMASON01",
+      "platform": "android",
+      "kind": "device",
+      "name": "Phone A",
+      "model": "TestPhone 1",
+      "osVersion": "17",
+      "state": "device",
+      "ready": true,
+      "bootedBy": "external",
+      "attached": false,
+      "available": true,
+      "maxSec": 28800,
+      "machine": "node-a",
+      "addresses": [
+        "192.0.2.1",
+        "2001:db8::1"
+      ],
+      "location": "mesh"
+    },
+    {
+      "id": "FAKEMASON02@node-a",
+      "hub": "node-a",
+      "localId": "FAKEMASON02",
+      "platform": "ios",
+      "kind": "device",
+      "name": "Phone B",
+      "model": "iPhone99,1",
+      "osVersion": "27.2.1",
+      "state": "connected",
+      "ready": true,
+      "bootedBy": "external",
+      "attached": false,
+      "available": true,
+      "maxSec": 28800,
+      "machine": "node-a",
+      "addresses": [
+        "192.0.2.2",
+        "2001:db8::2"
+      ],
+      "location": "mesh"
+    },
+    {
+      "id": "FAKEMASON03@node-a",
+      "hub": "node-a",
+      "localId": "FAKEMASON03",
+      "platform": "ios",
+      "kind": "device",
+      "name": "Phone C",
+      "model": "iPhone99,1",
+      "osVersion": "26.5",
+      "state": "connected",
+      "ready": true,
+      "bootedBy": "external",
+      "attached": false,
+      "available": true,
+      "maxSec": 28800,
+      "machine": "node-a",
+      "addresses": [
+        "192.0.2.3",
+        "2001:db8::3"
+      ],
+      "location": "mesh"
+    },
+    {
+      "id": "FAKEMASON04@node-a",
+      "hub": "node-a",
+      "localId": "FAKEMASON04",
+      "platform": "ios",
+      "kind": "device",
+      "name": "Phone D",
+      "model": "iPhone99,1",
+      "osVersion": "27.2.1",
+      "state": "connected",
+      "ready": true,
+      "bootedBy": "external",
+      "attached": false,
+      "available": true,
+      "maxSec": 28800,
+      "machine": "node-a",
+      "addresses": [
+        "192.0.2.4",
+        "2001:db8::4"
+      ],
+      "location": "mesh"
+    }
+  ]
+}

@@ -1,0 +1,667 @@
+import assert from 'node:assert/strict'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, it } from 'node:test'
+
+import {
+  acceptGoldens,
+  chainOf,
+  checkAccept,
+  dropStage,
+  GOLDENS_GAP,
+  importStore,
+  mergeStages,
+  objectKey,
+  parseObjectKey,
+  pinFile,
+  pinnedAtRefs,
+  pinsUnder,
+  prefetch,
+  pruneShared,
+  readSuite,
+  scenarioPrefix,
+  sha256Of,
+  spaceClient,
+  stageOf,
+  storeHistoryReader,
+  writePins
+} from './goldens.mjs'
+import { fakeSpace } from './test/fakes.mjs'
+
+const KEY = {
+  accessKey: 'TESTACCESSKEY0001',
+  secretKey: 'test-secret-key-never-printed'
+}
+const SUITE = {
+  directory: 'teamstation',
+  parents: { develop: ['master'], '*': ['develop', 'master'] }
+}
+const PREFIX = scenarioPrefix(
+  'app-shell/lists/list-screens',
+  'location-row-desktop'
+)
+const GOLDEN = `${PREFIX}videos-list/web-chromium@chromium-1440x900-128`
+const png = text => Buffer.from(`PNG ${text}`)
+
+describe('goldens on the testing Space', () => {
+  let dir
+  let checkout
+  let space
+  let client
+  let clock
+  let said
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'goldens-'))
+    checkout = join(dir, 'ts')
+    mkdirSync(join(checkout, 'e2e'), { recursive: true })
+    writeFileSync(join(checkout, 'e2e', 'goldens.json'), JSON.stringify(SUITE))
+    clock = 1_000_000
+    space = fakeSpace({ clock: () => clock })
+    client = spaceClient({ key: KEY, fetchFn: space.fetchFn })
+    said = []
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const pin = (goldenKey, bytes) => {
+    const file = pinFile(checkout, SUITE, goldenKey)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `${sha256Of(bytes)}\n`)
+  }
+  const store = (stage, goldenKey, bytes) =>
+    space.objects.set(
+      objectKey(stage, 'teamstation', goldenKey, sha256Of(bytes)),
+      { bytes, at: clock }
+    )
+  const say = line => said.push(line)
+
+  it('maps a branch to its stage and each stage to its chain', () => {
+    assert.equal(stageOf('paul/newFeature'), 'paul_newFeature')
+    assert.equal(stageOf('develop'), 'develop')
+    assert.deepEqual(chainOf(SUITE, 'paul_newFeature'), [
+      'paul_newFeature',
+      'develop',
+      'master'
+    ])
+    assert.deepEqual(chainOf(SUITE, 'develop'), ['develop', 'master'])
+    assert.deepEqual(chainOf(SUITE, 'master'), ['master'])
+    assert.deepEqual(readSuite(checkout), SUITE)
+    writeFileSync(
+      join(checkout, 'e2e', 'goldens.json'),
+      '{"directory":"../x","parents":{}}'
+    )
+    assert.throws(() => readSuite(checkout), /names no suite directory/)
+    writeFileSync(join(checkout, 'e2e', 'goldens.json'), 'nope')
+    assert.throws(() => readSuite(checkout), /missing or not JSON/)
+    assert.deepEqual(
+      parseObjectKey(
+        objectKey('develop', 'teamstation', GOLDEN, 'a'.repeat(64)),
+        'develop',
+        'teamstation'
+      ),
+      { goldenKey: GOLDEN, sha: 'a'.repeat(64) }
+    )
+    assert.equal(
+      parseObjectKey(
+        'goldens/develop/teamstation/x.png',
+        'develop',
+        'teamstation'
+      ),
+      undefined
+    )
+    assert.equal(
+      parseObjectKey('corpus/x', 'develop', 'teamstation'),
+      undefined
+    )
+  })
+
+  it('resolves each pin down the chain by its hash, a branch over develop over master, into a folder', async () => {
+    const a = png('a')
+    const b = png('b')
+    const c = png('c')
+    const keyB = `${PREFIX}other/web-chromium@chromium-1440x900-128`
+    const keyC = `${PREFIX}third/web-chromium@chromium-1440x900-128`
+    pin(GOLDEN, a)
+    pin(keyB, b)
+    pin(keyC, c)
+    // A pin elsewhere is not this scenario's.
+    pin('other/spec#s/x/web', png('elsewhere'))
+    store('paul_newFeature', GOLDEN, a)
+    store('develop', GOLDEN, png('stale'))
+    store('develop', keyB, b)
+    store('master', keyB, png('older'))
+    store('master', keyC, c)
+    const into = join(dir, 'in')
+    const got = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_newFeature',
+      prefix: PREFIX,
+      dir: into,
+      say
+    })
+    assert.deepEqual(
+      got.fetched.map(row => [row.goldenKey, row.stage]).sort(),
+      [
+        [GOLDEN, 'paul_newFeature'],
+        [keyB, 'develop'],
+        [keyC, 'master']
+      ].sort()
+    )
+    assert.deepEqual(readFileSync(join(into, `${GOLDEN}.png`)), a)
+    assert.deepEqual(readFileSync(join(into, `${keyC}.png`)), c)
+    assert.equal(existsSync(join(into, 'other')), false)
+    assert.match(
+      said.at(-1),
+      /goldens: 3 under app-shell\/lists\/list-screens#location-row-desktop\//
+    )
+  })
+
+  it('downloads nothing for a scenario with no pin files', async () => {
+    const got = await prefetch(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'develop',
+      prefix: PREFIX,
+      dir: join(dir, 'in'),
+      say
+    })
+    assert.deepEqual(got.fetched, [])
+    assert.deepEqual(space.calls, [])
+    assert.match(said.at(-1), /no pinned goldens/)
+  })
+
+  it('is Blocked as a setup gap (goldens not imported) for a hash in no stage, and refuses bytes that do not match their pin', async () => {
+    pin(GOLDEN, png('a'))
+    await assert.rejects(
+      prefetch(client, {
+        checkout,
+        suite: SUITE,
+        stage: 'paul_x',
+        prefix: PREFIX,
+        dir: join(dir, 'in')
+      }),
+      error => {
+        assert.equal(error.name, 'Blocked')
+        assert.match(
+          error.message,
+          new RegExp(
+            `^${GOLDENS_GAP}: golden ${GOLDEN.replace(/[#@.]/g, '.')} is pinned at ${sha256Of(png('a'))}, which no stage of paul_x > develop > master holds; import the pinned goldens into the testing Space$`
+          )
+        )
+        return true
+      }
+    )
+    space.objects.set(
+      objectKey('develop', 'teamstation', GOLDEN, sha256Of(png('a'))),
+      { bytes: png('tampered'), at: clock }
+    )
+    await assert.rejects(
+      prefetch(client, {
+        checkout,
+        suite: SUITE,
+        stage: 'paul_x',
+        prefix: PREFIX,
+        dir: join(dir, 'in')
+      }),
+      /do not match its pin .*refused/
+    )
+    writeFileSync(pinFile(checkout, SUITE, GOLDEN), 'not a hash\n')
+    assert.throws(() => pinsUnder(checkout, SUITE, PREFIX), /holds no SHA-256/)
+  })
+
+  it("uploads accepted candidates only into the run's stage, rereads them, rewrites their pins, and writes the before and after pair", async () => {
+    const old = png('before')
+    pin(GOLDEN, old)
+    const goldensDir = join(dir, 'in')
+    mkdirSync(dirname(join(goldensDir, `${GOLDEN}.png`)), { recursive: true })
+    writeFileSync(join(goldensDir, `${GOLDEN}.png`), old)
+    const runDir = join(dir, 'run')
+    const candidate = png('after')
+    const missingKey = `${PREFIX}not-accepted/web-chromium@chromium-1440x900-128`
+    for (const [key, bytes] of [
+      [GOLDEN, candidate],
+      [missingKey, png('m')]
+    ]) {
+      mkdirSync(dirname(join(runDir, 'goldens-out', `${key}.png`)), {
+        recursive: true
+      })
+      writeFileSync(join(runDir, 'goldens-out', `${key}.png`), bytes)
+    }
+    const result = { goldens: { differs: [GOLDEN], missing: [missingKey] } }
+    const artifacts = join(dir, 'artifacts')
+    const accepted = await acceptGoldens(client, {
+      checkout,
+      suite: SUITE,
+      stage: 'paul_e2eInfraSplit',
+      prefix: PREFIX,
+      runDir,
+      goldensDir,
+      result,
+      accept: ['videos-list', 'never-ran'],
+      artifacts,
+      say
+    })
+    assert.deepEqual(accepted, [
+      { goldenKey: GOLDEN, sha: sha256Of(candidate), before: sha256Of(old) }
+    ])
+    assert.deepEqual(
+      [...space.objects.keys()],
+      [
+        objectKey(
+          'paul_e2eInfraSplit',
+          'teamstation',
+          GOLDEN,
+          sha256Of(candidate)
+        )
+      ]
+    )
+    assert.ok(
+      space
+        .writes()
+        .every(call =>
+          call.path.startsWith(
+            'testing-bucket/goldens/paul_e2eInfraSplit/teamstation/'
+          )
+        )
+    )
+    assert.equal(
+      readFileSync(pinFile(checkout, SUITE, GOLDEN), 'utf8'),
+      `${sha256Of(candidate)}\n`
+    )
+    const name = GOLDEN.replace(/[^A-Za-z0-9._-]+/g, '_')
+    assert.deepEqual(readFileSync(join(artifacts, `${name}.before.png`)), old)
+    assert.deepEqual(
+      readFileSync(join(artifacts, `${name}.after.png`)),
+      candidate
+    )
+    assert.ok(
+      said.some(line => line.includes('nothing to accept for never-ran'))
+    )
+    // The anonymous listing was asked before the first write, and answered no.
+    assert.deepEqual(space.calls[0], {
+      method: 'GET',
+      path: 'testing-bucket',
+      query: '?list-type=2&max-keys=1',
+      signed: false
+    })
+    // A missing candidate is a harness error.
+    await assert.rejects(
+      acceptGoldens(client, {
+        checkout,
+        suite: SUITE,
+        stage: 's',
+        prefix: PREFIX,
+        runDir: join(dir, 'empty'),
+        result: { goldens: { differs: [GOLDEN], missing: [] } },
+        accept: ['videos-list']
+      }),
+      /no candidate for/
+    )
+  })
+
+  it('never accepts into develop or master', () => {
+    assert.throws(
+      () => checkAccept('develop', { accept: ['x'] }),
+      /never develop/
+    )
+    assert.throws(
+      () => checkAccept('master', { accept: ['x'] }),
+      /never master/
+    )
+    assert.doesNotThrow(() => checkAccept('develop', { accept: [] }))
+    assert.doesNotThrow(() => checkAccept('paul_x', { accept: ['x'] }))
+  })
+
+  it('refuses to write to a bucket that answers an anonymous listing', async () => {
+    const open = fakeSpace({ isPublic: true })
+    const exposed = spaceClient({ key: KEY, fetchFn: open.fetchFn })
+    assert.equal(await exposed.anonymousListing(), 200)
+    await assert.rejects(
+      exposed.put('goldens/x/y.png', png('x')),
+      /answers an anonymous listing; nothing is written/
+    )
+    assert.equal(open.objects.size, 0)
+    assert.equal(await client.anonymousListing(), 403)
+    assert.throws(
+      () => spaceClient({ key: undefined }),
+      /the caller supplied no testingSpace/
+    )
+  })
+
+  it('merges a stage: copies, empties the source, records the promotion, and does nothing more when run again', async () => {
+    store('paul_x', GOLDEN, png('a'))
+    store('paul_x', `${PREFIX}b/w`, png('b'))
+    store('paul_x', `${PREFIX}c/w`, png('c'))
+    store('develop', `${PREFIX}b/w`, png('b'))
+    const at = new Date('2026-11-26T20:00:00Z')
+    const record = await mergeStages(client, {
+      from: 'paul_x',
+      to: 'develop',
+      now: () => at,
+      say
+    })
+    assert.deepEqual(record, {
+      from: 'paul_x',
+      to: 'develop',
+      objects: 3,
+      copied: 2,
+      at: at.toISOString()
+    })
+    assert.deepEqual(
+      [...space.objects.keys()].filter(key =>
+        key.startsWith('goldens/paul_x/')
+      ),
+      []
+    )
+    assert.equal(
+      [...space.objects.keys()].filter(key =>
+        key.startsWith('goldens/develop/')
+      ).length,
+      3
+    )
+    assert.deepEqual(
+      JSON.parse(space.objects.get('promotions/paul_x.json').bytes),
+      record
+    )
+    // An idempotent rerun, and an empty source: nothing to copy, the record written again.
+    const again = await mergeStages(client, {
+      from: 'paul_x',
+      to: 'develop',
+      now: () => at,
+      say
+    })
+    assert.deepEqual([again.objects, again.copied], [0, 0])
+    assert.match(
+      said.at(-1),
+      /empty: nothing to promote; recorded promotions\/paul_x\.json/
+    )
+    const none = await mergeStages(client, {
+      from: 'never_used',
+      to: 'develop',
+      now: () => at
+    })
+    assert.equal(none.objects, 0)
+    assert.ok(space.objects.has('promotions/never_used.json'))
+    await assert.rejects(
+      mergeStages(client, { from: 'develop', to: 'develop' }),
+      /two different stages/
+    )
+  })
+
+  it('drops a stage only after a promotion recorded it and nothing in it is newer, and never develop or master', async () => {
+    await assert.rejects(
+      dropStage(client, { stage: 'develop' }),
+      /never deletes develop/
+    )
+    await assert.rejects(
+      dropStage(client, { stage: 'master' }),
+      /never deletes master/
+    )
+    store('paul_x', GOLDEN, png('a'))
+    await assert.rejects(
+      dropStage(client, { stage: 'paul_x' }),
+      /was never promoted \(no promotions\/paul_x\.json\); it is kept/
+    )
+    await mergeStages(client, {
+      from: 'paul_x',
+      to: 'develop',
+      now: () => new Date(clock)
+    })
+    // An upload after the promotion: kept, and named.
+    clock += 60_000
+    store('paul_x', `${PREFIX}late/w`, png('late'))
+    await assert.rejects(dropStage(client, { stage: 'paul_x' }), error => {
+      assert.match(
+        error.message,
+        /holds 1 object\(s\) newer than its promotion/
+      )
+      assert.ok(
+        error.message.includes(`goldens/paul_x/teamstation/${PREFIX}late/w.`)
+      )
+      return true
+    })
+    await mergeStages(client, {
+      from: 'paul_x',
+      to: 'develop',
+      now: () => new Date(clock)
+    })
+    assert.equal(await dropStage(client, { stage: 'paul_x', say }), 0)
+    assert.match(said.at(-1), /dropped goldens\/paul_x\//)
+  })
+
+  it('imports the old store: each entry by its hash, reread after upload; a bad store file is refused and named; a rerun uploads nothing', async () => {
+    const storeDir = join(dir, 'store')
+    const one = png('one')
+    const two = png('two')
+    mkdirSync(join(storeDir, sha256Of(one).slice(0, 2)), { recursive: true })
+    writeFileSync(
+      join(storeDir, sha256Of(one).slice(0, 2), `${sha256Of(one)}.png`),
+      one
+    )
+    const manifest = join(checkout, 'e2e', 'goldens', 'manifest.json')
+    mkdirSync(dirname(manifest), { recursive: true })
+    const entries = {
+      [GOLDEN]: { sha256: sha256Of(one), size: one.length, masks: [] },
+      [`${PREFIX}two/w`]: { sha256: sha256Of(two), size: two.length, masks: [] }
+    }
+    writeFileSync(manifest, JSON.stringify({ goldens: entries }))
+    // The second is in the store's history only.
+    const fromHistory = sha => (sha === sha256Of(two) ? two : undefined)
+    const first = await importStore(client, {
+      store: storeDir,
+      manifest,
+      to: 'develop',
+      suite: SUITE,
+      readBlob: fromHistory,
+      say
+    })
+    assert.deepEqual(first, { total: 2, uploaded: 2 })
+    assert.deepEqual(
+      space.objects.get(
+        objectKey('develop', 'teamstation', GOLDEN, sha256Of(one))
+      ).bytes,
+      one
+    )
+    assert.ok(
+      said.some(
+        line =>
+          line ===
+          `uploaded ${objectKey('develop', 'teamstation', GOLDEN, sha256Of(one))}, reread ${sha256Of(one)}`
+      )
+    )
+    const writes = space.writes().length
+    assert.deepEqual(
+      await importStore(client, {
+        store: storeDir,
+        manifest,
+        to: 'develop',
+        suite: SUITE,
+        readBlob: fromHistory
+      }),
+      { total: 2, uploaded: 0 }
+    )
+    assert.equal(space.writes().length, writes)
+    // A store file that is not what the manifest says.
+    writeFileSync(
+      join(storeDir, sha256Of(one).slice(0, 2), `${sha256Of(one)}.png`),
+      png('corrupt')
+    )
+    await assert.rejects(
+      importStore(client, {
+        store: storeDir,
+        manifest,
+        to: 'other',
+        suite: SUITE
+      }),
+      error => {
+        assert.match(
+          error.message,
+          new RegExp(
+            `do not match the manifest for .*${PREFIX.replace(/[#/]/g, '.')}`
+          )
+        )
+        return true
+      }
+    )
+    assert.equal(
+      [...space.objects.keys()].some(key => key.startsWith('goldens/other/')),
+      false
+    )
+  })
+
+  it('reads the old store from its git history, master first', () => {
+    const asked = []
+    const run = (cmd, args) => {
+      asked.push(args.slice(2).join(' '))
+      if (args[2] === 'for-each-ref')
+        return { stdout: 'origin/master\norigin/master.2026\n' }
+      return args[3] === `origin/master.2026:ab/${'ab'.repeat(32)}.png`
+        ? { status: 0, stdout: Buffer.from('x') }
+        : { status: 128, stdout: Buffer.alloc(0) }
+    }
+    assert.deepEqual(
+      storeHistoryReader('/store', run)('ab'.repeat(32)),
+      Buffer.from('x')
+    )
+    assert.equal(storeHistoryReader('/store', run)('cd'.repeat(32)), undefined)
+    assert.ok(asked[1].startsWith('show origin/master:'))
+  })
+
+  it('writes a pin file for every manifest entry, leaving the manifest', () => {
+    const manifest = join(dir, 'manifest.json')
+    writeFileSync(
+      manifest,
+      JSON.stringify({
+        goldens: {
+          [GOLDEN]: { sha256: 'a'.repeat(64) },
+          'x/y#z/c/d': { sha256: 'b'.repeat(64) }
+        }
+      })
+    )
+    assert.equal(writePins({ manifest, checkout, suite: SUITE, say }), 2)
+    assert.equal(
+      readFileSync(
+        join(checkout, 'e2e', 'goldens', 'teamstation', `${GOLDEN}.sha256`),
+        'utf8'
+      ),
+      `${'a'.repeat(64)}\n`
+    )
+    assert.deepEqual(
+      pinsUnder(checkout, SUITE).map(row => row.goldenKey),
+      [GOLDEN, 'x/y#z/c/d']
+    )
+    assert.ok(existsSync(manifest))
+    assert.match(said.at(-1), /left for the caller to delete/)
+  })
+
+  it('prunes what no listed ref pins in master and develop, listing it before it deletes', async () => {
+    store('master', GOLDEN, png('kept'))
+    store('develop', GOLDEN, png('stale'))
+    store('develop', `${PREFIX}x/w`, png('kept2'))
+    store('paul_x', GOLDEN, png('branch stage, never pruned'))
+    const pinned = new Set([
+      `${GOLDEN}.${sha256Of(png('kept'))}`,
+      `${PREFIX}x/w.${sha256Of(png('kept2'))}`
+    ])
+    const listed = await pruneShared(client, {
+      suite: SUITE,
+      pinned,
+      dryRun: true,
+      say
+    })
+    assert.deepEqual(listed, [
+      objectKey('develop', 'teamstation', GOLDEN, sha256Of(png('stale')))
+    ])
+    assert.ok(space.objects.has(listed[0]))
+    assert.ok(said.at(-1).includes(listed[0]))
+    await pruneShared(client, { suite: SUITE, pinned, say })
+    assert.equal(space.objects.has(listed[0]), false)
+    assert.equal(space.objects.size, 3)
+    assert.deepEqual(
+      await pruneShared(client, { suite: SUITE, pinned, say }),
+      []
+    )
+    assert.match(said.at(-1), /nothing to prune/)
+  })
+
+  it('reads the pins of the refs prune keeps from git', async () => {
+    const runs = []
+    const exec = async (file, args) => {
+      runs.push(args.slice(2).join(' '))
+      const [command] = args.slice(2)
+      if (command === 'rev-list')
+        return {
+          code: 0,
+          stdout: args.includes('origin/master') ? 'm1\nm2\n' : 'd1\n',
+          stderr: ''
+        }
+      if (command === 'for-each-ref')
+        return { code: 0, stdout: 'b1\nm1\n', stderr: '' }
+      if (command === 'ls-tree')
+        return {
+          code: 0,
+          stdout: `100644 blob blob${args[4]}\te2e/goldens/teamstation/${GOLDEN}.sha256\n100644 blob other\te2e/goldens/teamstation/README.md\n`,
+          stderr: ''
+        }
+      if (command === 'cat-file')
+        return {
+          code: 0,
+          stdout: `${args.at(-1).replace('blob', '').padEnd(64, '0')}\n`,
+          stderr: ''
+        }
+      return { code: 1, stdout: '', stderr: 'unknown' }
+    }
+    const { pinned, commits } = await pinnedAtRefs({
+      checkout,
+      suite: SUITE,
+      exec
+    })
+    assert.equal(commits, 4)
+    assert.ok(pinned.has(`${GOLDEN}.${'m1'.padEnd(64, '0')}`))
+    assert.ok(runs.includes('rev-list --first-parent -n 50 origin/develop'))
+    await assert.rejects(
+      pinnedAtRefs({
+        checkout,
+        suite: SUITE,
+        exec: async () => ({ code: 128, stdout: '', stderr: 'no such ref' })
+      }),
+      /git rev-list .* failed: no such ref/
+    )
+  })
+
+  it('lists every page of a prefix, and prints no key', async () => {
+    for (let i = 0; i < 5; i++)
+      store('develop', `${PREFIX}p${i}/w`, png(String(i)))
+    const rows = await client.list('goldens/develop/')
+    assert.equal(rows.length, 5)
+    assert.ok(
+      rows.every(row => row.size > 0 && Number.isFinite(row.lastModified))
+    )
+    assert.equal(
+      await client.exists(
+        objectKey('develop', 'teamstation', `${PREFIX}p0/w`, sha256Of(png('0')))
+      ),
+      true
+    )
+    assert.equal(await client.exists('goldens/none.png'), false)
+    await client.remove('goldens/none.png')
+    for (const line of said) {
+      assert.ok(!line.includes(KEY.secretKey))
+      assert.ok(!line.includes(KEY.accessKey))
+    }
+    const failing = spaceClient({
+      key: KEY,
+      fetchFn: async () => new Response('', { status: 500 })
+    })
+    await assert.rejects(failing.list('x'), /answered 500 to listing x/)
+  })
+})
