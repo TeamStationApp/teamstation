@@ -49,9 +49,10 @@ export const DEVELOP_APP = 'app.teamstation.develop'
 export const DEVELOP_DISPLAY_NAME = 'TeamStation Develop'
 export const DIRECTOR_APP = 'app.teamstation.director'
 export const CAMERAMAN_APP = 'app.teamstation.cameraman'
-export const DIRECTOR_DEVELOP_APP = 'app.teamstation.director-develop'
 // A dot, not a hyphen: Android package names allow no hyphen, and Mason
-// publishes an APK only under the app id that is its package.
+// publishes an APK only under the app id that is its package. Director and
+// Distributor use the same form.
+export const DIRECTOR_DEVELOP_APP = 'app.teamstation.director.develop'
 export const CAMERAMAN_DEVELOP_APP = 'app.teamstation.cameraman.develop'
 export const DIRECTOR_DEVELOP_NAME = 'Director Develop'
 export const CAMERAMAN_DEVELOP_NAME = 'Cameraman Develop'
@@ -62,7 +63,7 @@ export const CAMERAMAN_DEVELOP_SCHEME = 'tscameraman-develop'
 // TS Speedy has one app id on every branch: no develop build installs beside it.
 export const SPEEDY_APP = 'app.teamstation.speedy'
 export const DISTRIBUTOR_APP = 'app.teamstation.distributor'
-export const DISTRIBUTOR_DEVELOP_APP = 'app.teamstation.distributor-develop'
+export const DISTRIBUTOR_DEVELOP_APP = 'app.teamstation.distributor.develop'
 export const DISTRIBUTOR_NAME = 'TS Distributor'
 export const DISTRIBUTOR_DEVELOP_NAME = 'Distributor Develop'
 // The iOS app's Notification Service Extension, `<app id>.notifications`,
