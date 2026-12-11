@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Serialized page callbacks cannot capture Sucrase's generated helper functions. */
+import { AssertionError } from 'node:assert'
+
 import { expect } from 'chai'
 
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
@@ -206,9 +208,10 @@ export async function contains(web: WebSession, text: string): Promise<void> {
   } catch (error) {
     // Which text never came, and what the page showed instead.
     const shown = await pageText(web).catch(() => '')
-    throw new Error(
-      `"${text}" never showed: ${String(error)}\n${shown.slice(0, 1500)}`
-    )
+    // Text that never showed is a check that failed, not the test breaking.
+    throw new AssertionError({
+      message: `"${text}" never showed: ${String(error)}\n${shown.slice(0, 1500)}`
+    })
   }
 }
 
