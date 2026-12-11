@@ -58,14 +58,22 @@ async function waitFor(
 }
 
 async function tapVideo(web: WebSession): Promise<void> {
+  // The tap goes to the window's own pixels, so the video is brought into
+  // view first: at the phone size it sits below the window's bottom.
   const centre = await web.page.$eval('video', node => {
+    node.scrollIntoView({ block: 'center' })
     const r = node.getBoundingClientRect()
     return {
       x: Math.round(r.x + r.width / 2),
       y: Math.round(r.y + r.height / 2)
     }
   })
-  await web.m.tapOnPoint(centre)
+  const point = `${centre.x},${centre.y}`
+  await web.m.tapOnPoint({ point })
+  // A first tap on a player whose controls are hidden only shows them; a
+  // second, while they show (2 s), plays.
+  await new Promise(resolve => setTimeout(resolve, 400))
+  if ((await videoState(web)).paused) await web.m.tapOnPoint({ point })
 }
 
 export default defineHarness({
