@@ -104,7 +104,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: [],
+  faults: ['api-500', 'api-hang', 'not-saved'],
   manual: false,
   scenarios: {
     'toggle-reverts': async ctx => {
