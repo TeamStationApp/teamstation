@@ -10,6 +10,7 @@ import {
   CLOUD_READ_BACK_MS,
   fieldHolds,
   keyboardTop,
+  keysOf,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -1063,6 +1064,23 @@ describe('typeIntoField with the keyboard over the field, a tap not refused', fu
     expect(calls.slice(3)).deep.equals([
       ['tap', { id: 'login-password' }],
       ['type', { text: 'pw' }]
+    ])
+  })
+})
+
+describe('keysOf', function () {
+  it('types a decomposed accent as one key, and ASCII a key a character', function () {
+    expect(keysOf('Accent parity 9 e\u0301')).has.length(17)
+    expect(keysOf('Accent parity 9 e\u0301').at(-1)).equals('e\u0301')
+    expect(keysOf('Example8')).deep.equals([
+      'E',
+      'x',
+      'a',
+      'm',
+      'p',
+      'l',
+      'e',
+      '8'
     ])
   })
 })
