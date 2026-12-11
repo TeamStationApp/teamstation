@@ -10,8 +10,7 @@ import { currentInning } from '../../../../src/app/player/scoreboardOverlay/line
 import type { LineScoreStep } from '../../../../src/common/api'
 import type { BoardLine } from '../../../../src/common/scoring/boardLineTypes'
 import { mediaAt, wallAt } from '../../../../src/common/wallTimeline'
-import { masonGap } from '../../../core/masonGap'
-import { BlockedError } from '../../../core/result'
+import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -607,6 +606,35 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
   expect(card.muted, 'heard').equals(false)
 }
 
+interface TileTime {
+  t: number
+  paused: boolean
+}
+
+/** Whether the slow-motion badge shows. */
+async function slowShown(web: PlayerWeb): Promise<boolean> {
+  return (await web.page.evaluate(
+    `document.body.innerText.includes(${scriptLiteral(lstrings.player_slow_mo)})`
+  )) as boolean
+}
+
+/** Every tile's time and play state once none is seeking or holding. */
+async function settle(web: PlayerWeb): Promise<TileTime[]> {
+  const { page } = web
+  await page.waitForFunction(
+    `(() => ${GRID_VIDEOS}.every(v => !v.seeking && v.readyState >= 2))()`,
+    { timeout: 30_000 }
+  )
+  // Past the hold that fills every tile at a place outside what they had
+  // buffered: the tiles are playing in these tests.
+  await page.waitForFunction(`(() => ${GRID_VIDEOS}.every(v => !v.paused))()`, {
+    timeout: 30_000
+  })
+  return (await page.evaluate(
+    `(() => ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused })))()`
+  )) as TileTime[]
+}
+
 /**
  * A drag along the bottom row scrubs, a drag above it does nothing, a hold
  * crawls, a hold on a tile picks it up, and (with a mouse) Right tapped
@@ -626,29 +654,8 @@ function gestures(touch: boolean) {
     const { page, m } = web
     await open(web, gridPath(S, 2, 60))
     await gridReady(web, 2, { board: true, box: true })
-    const times = async (): Promise<Array<{ t: number; paused: boolean }>> =>
-      (await page.evaluate(
-        `(() => ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused })))()`
-      )) as Array<{ t: number; paused: boolean }>
-    const slowShown = async (): Promise<boolean> =>
-      (await page.evaluate(
-        `document.body.innerText.includes(${scriptLiteral(lstrings.player_slow_mo)})`
-      )) as boolean
     const point = (x: number, y: number): string =>
       `${Math.round(x)},${Math.round(y)}`
-    const settle = async (): Promise<Array<{ t: number; paused: boolean }>> => {
-      await page.waitForFunction(
-        `(() => ${GRID_VIDEOS}.every(v => !v.seeking && v.readyState >= 2))()`,
-        { timeout: 30_000 }
-      )
-      // Past the hold that fills every tile at a place outside what they
-      // had buffered: the tiles are playing in this test.
-      await page.waitForFunction(
-        `(() => ${GRID_VIDEOS}.every(v => !v.paused))()`,
-        { timeout: 30_000 }
-      )
-      return await times()
-    }
 
     // No transport buttons on the bar.
     for (const label of [
@@ -686,7 +693,7 @@ function gestures(touch: boolean) {
     const blockTop = Math.min(...block.map(rect => rect.y))
     const blockBottom = Math.max(...block.map(rect => rect.y + rect.h))
     const row = blockBottom - (blockBottom - blockTop) * 0.08
-    const before = await settle()
+    const before = await settle(web)
     // Reveal first so the following gesture is allowed to scrub.
     await m.tapOnPoint({
       x: Math.round(line.x + line.w * 0.5),
@@ -709,7 +716,7 @@ function gestures(touch: boolean) {
       `getComputedStyle(document.querySelector('[aria-label="${lstrings.angles_close}"]').parentElement).opacity`
     )) as string
     await dragging
-    const after = await settle()
+    const after = await settle(web)
     expect(Number(barUp), `${what}: the bar shows`).greaterThan(0)
     expect(Number(closeUp), `${what}: controls show together`).greaterThan(0)
     const landed = Number(
@@ -740,7 +747,7 @@ function gestures(touch: boolean) {
       holdDuration: 1,
       duration: 400
     })
-    const still = await settle()
+    const still = await settle(web)
     expect(still[0].t, `${what}: a drag above the line does nothing`).closeTo(
       after[0].t,
       1.5
@@ -755,11 +762,11 @@ function gestures(touch: boolean) {
       duration: 1
     })
     await pause(600)
-    const crawling = await slowShown()
+    const crawling = await slowShown(web)
     await holding
     await pause(200)
     expect(crawling, `${what}: slow motion shows`).equals(true)
-    expect(await slowShown(), `${what}: and goes`).equals(false)
+    expect(await slowShown(web), `${what}: and goes`).equals(false)
 
     // Held still on a tile's left, it is picked up; dropped on the other,
     // the two swap. The press squares are a 4×4 grid over the whole block:
@@ -791,25 +798,50 @@ function gestures(touch: boolean) {
 
     if (!touch) {
       // Right, tapped: ten seconds on.
-      const tapFrom = await settle()
+      const tapFrom = await settle(web)
       await m.pressKey({ key: 'right' })
-      const tapped = await settle()
+      const tapped = await settle(web)
       expect(tapped[0].t - tapFrom[0].t, 'Right tapped').closeTo(10, 0.5)
     }
     await shot(web, `web-gestures-${what}-after.png`)
   }
 }
 
-async function rightHeld(): Promise<void> {
-  // Right held for 700 ms crawls and skips nothing, and slow motion goes
-  // when it is let go. maestro-d 3.4.0 holds a pointer (holdOn), never a
-  // key: its web pressKey presses and lets go at once.
-  throw new BlockedError(
-    masonGap(
-      'key-hold',
-      'needs the Right key held down for 700 ms: maestro-d holds a pointer (holdOn) but no key, and pressKey lets go at once'
-    )
+async function rightHeld(ctx: HarnessContext): Promise<void> {
+  // Opened as the mouse run of `gestures` opens it. Right tapped skips ten
+  // seconds; Right held for 700 ms crawls and skips nothing, and slow motion
+  // goes when it is let go. The hold is the browser's keyDown/keyUp (Mason
+  // 2.1.0); pressKey presses and lets go at once.
+  const { pw, S } = await scoredGame(ctx)
+  const web = await playerWeb(pw, 1280, 720, {
+    touch: false,
+    touchPointer: false
+  })
+  const { m } = web
+  await open(web, gridPath(S, 2, 60))
+  await gridReady(web, 2, { board: true, box: true })
+  const tapFrom = await settle(web)
+  await m.pressKey({ key: 'right' })
+  const tapped = await settle(web)
+  expect(tapped[0].t - tapFrom[0].t, 'Right tapped').closeTo(10, 0.5)
+
+  await masonCommand(
+    'key-hold',
+    { commands: ['keyDown', 'keyUp'] },
+    async () => await m.keyDown({ key: 'right' })
   )
+  let crawling: boolean
+  try {
+    await pause(700)
+    crawling = await slowShown(web)
+  } finally {
+    await m.keyUp({ key: 'right' })
+  }
+  expect(crawling, 'Right held crawls').equals(true)
+  const held = await settle(web)
+  expect(held[0].t - tapped[0].t, 'Right held skips nothing').lessThan(2)
+  expect(await slowShown(web), 'and slow motion goes').equals(false)
+  await shot(web, 'web-right-held-after.png')
 }
 
 async function noHevc(ctx: HarnessContext): Promise<void> {
