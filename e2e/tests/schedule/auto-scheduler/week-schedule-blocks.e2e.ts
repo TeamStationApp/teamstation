@@ -1008,9 +1008,13 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
   await m.assertVisible({ text: 'Field 1', timeout: 20000 })
   await centerOnPhone(m, 'week-block-mon')
   const screen = (await nodesOf(m))[0].bounds!
+  // The phone's hierarchy names a text field by its label, not its text:
+  // Monday's end is read from the block's label, `…: Monday, <start> to <end>`.
   const endText = async (): Promise<string | undefined> =>
-    (await nodeById(m, 'week-end-mon')).text
-  expect(await endText()).equals('12a')
+    String((await nodeById(m, 'week-block-mon')).text)
+      .split(' to ')
+      .pop()
+  expect(await endText()).equals('12:00 AM')
   // A quick swipe over Monday's block scrolls the screen and moves no time.
   const before = (await nodeById(m, 'week-block-mon')).bounds
   const middle = {
@@ -1029,7 +1033,7 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
       readBack: async () => {
         const after = (await nodeById(m, 'week-block-mon')).bounds
         expect(after.y).lessThan(before.y - 20)
-        expect(await endText()).equals('12a')
+        expect(await endText()).equals('12:00 AM')
       }
     },
     m
@@ -1050,7 +1054,7 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     'hold-drags-end',
     {
       readBack: async () => {
-        expect(await endText()).equals('5p')
+        expect(await endText()).equals('5:00 PM')
       }
     },
     m
