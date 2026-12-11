@@ -228,4 +228,18 @@ describe('the week’s frame', () => {
       0, 1, 2, 3, 4, 5, 6
     ])
   })
+
+  it('fits Monday to Thursday whole beside the axis on a 402-point page', async () => {
+    await show()
+    // 402 less 1 rem margins each side and the card's 1-point border.
+    const card = 402 - 32 - 2
+    await measure(card)
+    const column = px(getComputedStyle(node('track-mon').parentElement!).width)
+    const scroller = card - px(style('week-axis').width)
+    // Each column follows a 0.25 rem gap: Thursday ends inside the scroller,
+    // Friday starts past it.
+    expect(4 * (column + 4)).at.most(scroller)
+    expect(5 * (column + 4)).greaterThan(scroller)
+    expect(sideways(node('day-mon'))).equals(sideways(node('day-sun')))
+  })
 })
