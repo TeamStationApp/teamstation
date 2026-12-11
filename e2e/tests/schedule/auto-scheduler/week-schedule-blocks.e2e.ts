@@ -139,6 +139,15 @@ function inside(scope: string, css: string): string {
   return scope === '' ? css : `${scope} ${css}`
 }
 
+/**
+ * `css` outside a hidden scene: a screen opened by its link keeps the
+ * screens above it in the stack mounted and hidden, the venue's week
+ * under a field's among them.
+ */
+function shown(css: string): string {
+  return `${css}:not([aria-hidden="true"] *)`
+}
+
 /** Waits until a day's start and end fields read `start` and `end`. */
 async function fieldsRead(
   web: WebSession,
@@ -156,8 +165,8 @@ async function fieldsRead(
       return read(from) === first && read(to) === last
     },
     { timeout: 15000 },
-    inside(scope, `input[data-testid="week-start-${day}"]`),
-    inside(scope, `input[data-testid="week-end-${day}"]`),
+    shown(inside(scope, `input[data-testid="week-start-${day}"]`)),
+    shown(inside(scope, `input[data-testid="week-end-${day}"]`)),
     start,
     end
   )
@@ -206,10 +215,13 @@ async function keyUntil(
 
 /** Whether a day's button reads on. */
 async function dayOn(web: WebSession, day: string): Promise<boolean> {
-  return await web.page.evaluate((css: string) => {
-    const node = document.querySelector(css)
-    return node !== null && node.getAttribute('aria-checked') === 'true'
-  }, `[data-testid="week-day-${day}"]`)
+  return await web.page.evaluate(
+    (css: string) => {
+      const node = document.querySelector(css)
+      return node !== null && node.getAttribute('aria-checked') === 'true'
+    },
+    shown(`[data-testid="week-day-${day}"]`)
+  )
 }
 
 /** Waits until a day's button reads on, or off. */
@@ -219,22 +231,25 @@ async function dayTurns(
   on: boolean
 ): Promise<void> {
   await web.page.waitForSelector(
-    `[data-testid="week-day-${day}"][aria-checked="${String(on)}"]`,
+    shown(`[data-testid="week-day-${day}"][aria-checked="${String(on)}"]`),
     { timeout: 15000 }
   )
 }
 
 /** The opacity a day's block is drawn at, its ancestors' included. */
 async function blockOpacity(web: WebSession, day: string): Promise<number> {
-  return await web.page.evaluate((css: string) => {
-    let node: Element | null = document.querySelector(css)
-    let opacity = 1
-    while (node !== null) {
-      opacity *= Number(getComputedStyle(node).opacity)
-      node = node.parentElement
-    }
-    return opacity
-  }, `[data-testid="week-block-${day}"]`)
+  return await web.page.evaluate(
+    (css: string) => {
+      let node: Element | null = document.querySelector(css)
+      let opacity = 1
+      while (node !== null) {
+        opacity *= Number(getComputedStyle(node).opacity)
+        node = node.parentElement
+      }
+      return opacity
+    },
+    shown(`[data-testid="week-block-${day}"]`)
+  )
 }
 
 /**
@@ -244,32 +259,33 @@ async function blockOpacity(web: WebSession, day: string): Promise<number> {
 async function scrolled(
   web: WebSession
 ): Promise<{ page: number; week: number }> {
-  return await web.page.evaluate((root: string) => {
-    const scroller = (from: Element | null, axis: 'x' | 'y'): Element => {
-      let node = from
-      while (node !== null && node !== document.body) {
-        const style = getComputedStyle(node)
-        const overflow = axis === 'x' ? style.overflowX : style.overflowY
-        const room =
-          axis === 'x'
-            ? node.scrollWidth > node.clientWidth + 1
-            : node.scrollHeight > node.clientHeight + 1
-        if (room && (overflow === 'auto' || overflow === 'scroll')) return node
-        node = node.parentElement
+  return await web.page.evaluate(
+    ({ root, monday }: { root: string; monday: string }) => {
+      const scroller = (from: Element | null, axis: 'x' | 'y'): Element => {
+        let node = from
+        while (node !== null && node !== document.body) {
+          const style = getComputedStyle(node)
+          const overflow = axis === 'x' ? style.overflowX : style.overflowY
+          const room =
+            axis === 'x'
+              ? node.scrollWidth > node.clientWidth + 1
+              : node.scrollHeight > node.clientHeight + 1
+          if (room && (overflow === 'auto' || overflow === 'scroll'))
+            return node
+          node = node.parentElement
+        }
+        const page = document.scrollingElement
+        if (page === null) return document.documentElement
+        return page
       }
-      const page = document.scrollingElement
-      if (page === null) return document.documentElement
-      return page
-    }
-    const week = document.querySelector(root)
-    return {
-      page: scroller(week, 'y').scrollTop,
-      week: scroller(
-        document.querySelector('[data-testid="week-day-mon"]'),
-        'x'
-      ).scrollLeft
-    }
-  }, WEEK)
+      const week = document.querySelector(root)
+      return {
+        page: scroller(week, 'y').scrollTop,
+        week: scroller(document.querySelector(monday), 'x').scrollLeft
+      }
+    },
+    { root: shown(WEEK), monday: shown('[data-testid="week-day-mon"]') }
+  )
 }
 
 /**
@@ -279,28 +295,33 @@ async function scrolled(
 async function columnsInView(
   web: WebSession
 ): Promise<{ days: string[]; axis: number }> {
-  return await web.page.evaluate(() => {
-    const monday = document.querySelector('[data-testid="week-day-mon"]')
-    let node = monday === null ? null : monday.parentElement
-    while (node !== null && node.scrollWidth <= node.clientWidth + 1)
-      node = node.parentElement
-    let scroller: Element = document.documentElement
-    if (node !== null) scroller = node
-    const frame = scroller.getBoundingClientRect()
-    const days = [
-      ...document.querySelectorAll('[data-testid^="week-day-"]')
-    ].filter(day => {
-      const r = day.getBoundingClientRect()
-      return r.left >= frame.left - 1 && r.right <= frame.right + 1
-    })
-    const axis = document.querySelector('[data-testid="week-axis"]')
-    return {
-      days: days.map(day =>
-        String(day.getAttribute('data-testid')).slice('week-day-'.length)
-      ),
-      axis: axis === null ? -1 : axis.getBoundingClientRect().left
+  return await web.page.evaluate(
+    (css: { monday: string; days: string; axis: string }) => {
+      const monday = document.querySelector(css.monday)
+      let node = monday === null ? null : monday.parentElement
+      while (node !== null && node.scrollWidth <= node.clientWidth + 1)
+        node = node.parentElement
+      let scroller: Element = document.documentElement
+      if (node !== null) scroller = node
+      const frame = scroller.getBoundingClientRect()
+      const days = [...document.querySelectorAll(css.days)].filter(day => {
+        const r = day.getBoundingClientRect()
+        return r.left >= frame.left - 1 && r.right <= frame.right + 1
+      })
+      const axis = document.querySelector(css.axis)
+      return {
+        days: days.map(day =>
+          String(day.getAttribute('data-testid')).slice('week-day-'.length)
+        ),
+        axis: axis === null ? -1 : axis.getBoundingClientRect().left
+      }
+    },
+    {
+      monday: shown('[data-testid="week-day-mon"]'),
+      days: shown('[data-testid^="week-day-"]'),
+      axis: shown('[data-testid="week-axis"]')
     }
-  })
+  )
 }
 
 /** A day's track and the height of one of its hours. */
@@ -495,14 +516,15 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('refused-time', {
     readBack: async () => {
       await web.page.waitForFunction(
-        () => {
-          const error = document.querySelector('[data-testid="week-error"]')
+        (css: string) => {
+          const error = document.querySelector(css)
           return (
             error !== null &&
             String(error.textContent).includes('Type a time such as 4:30 PM')
           )
         },
-        { timeout: 15000 }
+        { timeout: 15000 },
+        shown('[data-testid="week-error"]')
       )
       expect(await focusedId(web)).equals('week-start-thu')
       expect(await fieldHours()).to.deep.include({
@@ -526,20 +548,24 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
       await labelled(web, `${FIELD_WEEK}: Saturday, 8:00 AM to 6:00 PM`)
       expect(await dayOn(web, 'sun'), 'Sunday off').equals(false)
       expect(await blockOpacity(web, 'sun'), 'Sunday greyed').lessThan(1)
-      const look = await web.page.evaluate(() =>
-        [...document.querySelectorAll('[data-testid^="week-"]')]
-          .filter(node =>
-            /^week-(start|end|day)-/.test(
-              String(node.getAttribute('data-testid'))
+      const look = await web.page.evaluate(
+        (css: string) =>
+          [...document.querySelectorAll(css)]
+            .filter(node =>
+              /^week-(start|end|day)-/.test(
+                String(node.getAttribute('data-testid'))
+              )
             )
-          )
-          .map(node => ({
-            id: String(node.getAttribute('data-testid')),
-            readOnly: (node as HTMLInputElement).readOnly,
-            border: getComputedStyle(node).borderTopStyle,
-            disabled: node.getAttribute('aria-disabled')
-          }))
+            .map(node => ({
+              id: String(node.getAttribute('data-testid')),
+              readOnly: (node as HTMLInputElement).readOnly,
+              border: getComputedStyle(node).borderTopStyle,
+              disabled: node.getAttribute('aria-disabled')
+            })),
+        shown('[data-testid^="week-"]')
       )
+      // Seven day buttons and their start and end fields.
+      expect(look.length, 'the week’s parts').equals(21)
       for (const part of look)
         if (part.id.startsWith('week-day-'))
           expect(part.disabled, `${part.id} not pressable`).equals('true')
@@ -554,7 +580,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
             const remove = document.querySelector(css)
             return remove === null ? null : remove.getAttribute('aria-disabled')
           },
-          labelCss(`Remove ${FIELD_WEEK}`)
+          shown(labelCss(`Remove ${FIELD_WEEK}`))
         ),
         'Remove locked'
       ).equals('true')
@@ -858,7 +884,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).season(season))
   await tapText(web, 'Practices')
   const block = '[data-testid="practice-block-1"]'
-  const button = `${block} [data-testid="week-day-mon"]`
+  const button = shown(`${block} [data-testid="week-day-mon"]`)
   await web.page.waitForSelector(button, { timeout: 15000 })
   const monday = await web.page.evaluate(
     (css: string) =>
