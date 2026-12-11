@@ -20,6 +20,8 @@ export interface DropRow {
   disabled?: boolean
   /** A second, smaller line under the label. */
   subtext?: string
+  /** The bases the row's play tags, drawn as a diamond on its right. */
+  bases?: readonly number[]
 }
 
 /** A row's submenu: its rows, its accessibility label and an optional header. */
@@ -185,6 +187,7 @@ export function DropMenuView({
       <ScoringMenuButton
         label={item.label}
         subtext={item.subtext}
+        bases={item.bases}
         disabled={item.disabled}
         submenuRight={item.key in submenus && side === 'left'}
         submenuLeft={item.key in submenus && side === 'right'}

@@ -1,9 +1,11 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { outcomeAvailable } from './battedBall'
+import { DOUBLE_PLAYS, type DoublePlayKind } from './doublePlay'
 import { aimGrace, aimsAt, type Point } from './menuAim'
-import { OUT_TYPES, PRIMARY_OUTCOMES } from './outcomeChoices'
+import { DOUBLE_PLAY, OUT_TYPES, PRIMARY_OUTCOMES } from './outcomeChoices'
 import type { OutcomePickerProps } from './outcomePickerProps'
 import type { Outcome } from './scoringContract'
 import {
@@ -21,11 +23,27 @@ import {
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
+
+const OUT = 'Batter Out'
+
+function isDoublePlay(value: string): value is DoublePlayKind {
+  return (DOUBLE_PLAYS as readonly string[]).includes(value)
+}
+
+/**
+ * Swing in Play's or Bunt in Play's menu in the browser: a tap opens the
+ * outcomes, Batter Out first and Double Play last; a press dragged up opens
+ * them the other way up, nearest the finger first, and chooses on release.
+ * Batter Out and Double Play each open their submenu to the left, one at a
+ * time.
+ */
 export function OutcomePicker({
   disabled,
   contactKind = 'swing',
   hasRunners = true,
+  doublePlays = [],
   onChoose,
+  onDoublePlay,
   onActive
 }: OutcomePickerProps): React.ReactElement {
   const theme = useTheme()
@@ -33,10 +51,17 @@ export function OutcomePicker({
   const available = (value: string): boolean =>
     (contactKind !== 'bunt' || value !== 'Home Run') &&
     outcomeAvailable(value, hasRunners)
-  const outcomes = PRIMARY_OUTCOMES.filter(value => available(value))
+  const doubles = doublePlays.length > 0 && onDoublePlay != null
+  /** The rows that open a submenu: Batter Out, and Double Play when offered. */
+  const parents: readonly string[] = doubles ? [OUT, DOUBLE_PLAY] : [OUT]
+  const outcomes: string[] = [
+    ...PRIMARY_OUTCOMES.filter(value => available(value)),
+    ...(doubles ? [DOUBLE_PLAY] : [])
+  ]
   const trigger = useRef<HTMLButtonElement>(null)
   const [mode, setMode] = useState<'tap' | 'drag'>()
-  const [submenu, setSubmenu] = useState(false)
+  /** The row whose submenu is open, if one is. */
+  const [submenu, setSubmenu] = useState<string>()
   const [hover, setHover] = useState('')
   const [submenuTop, setSubmenuTop] = useState(200)
   const gesture = useRef<{ pointer: number; y: number; drag: boolean } | null>(
@@ -44,8 +69,9 @@ export function OutcomePicker({
   )
   const suppressClick = useRef(false)
   const previousX = useRef(0)
-  // Where a drag last was on Batter Out, and the grace it has to reach the
-  // submenu across other rows (a diagonal to an out type crosses them).
+  // Where a drag last was on the row that opened the submenu, and the grace
+  // it has to reach the submenu across other rows (a diagonal to an out type
+  // or a double play crosses them).
   const aimFrom = useRef<Point | null>(null)
   const lastPointer = useRef<Point | null>(null)
   const grace = useRef(aimGrace()).current
@@ -73,7 +99,7 @@ export function OutcomePicker({
       ? 12
       : Math.max(anchor.deckLeft, mainLeft - MENU_GAP - panelWidth)
   useLayoutEffect(() => {
-    if (!submenu) return
+    if (submenu == null) return
     const measure = (): void => {
       const height =
         outPanel.current?.getBoundingClientRect().height ??
@@ -92,7 +118,7 @@ export function OutcomePicker({
     grace.clear()
     aimFrom.current = null
     setMode(undefined)
-    setSubmenu(false)
+    setSubmenu(undefined)
     setHover('')
     onActive(false)
     trigger.current?.focus()
@@ -110,17 +136,24 @@ export function OutcomePicker({
       grace.clear()
       aimFrom.current = null
       setMode(undefined)
-      setSubmenu(false)
+      setSubmenu(undefined)
       setHover('')
       onActive(false)
     }
   }, [disabled, onActive, grace])
   const select = (value: string): void => {
-    if (disabled || !available(value)) return
-    if (value === 'Batter Out') {
-      setSubmenu(previous => !previous)
+    if (disabled) return
+    if (isDoublePlay(value)) {
+      if (!doubles || !doublePlays.some(row => row.key === value)) return
+      close()
+      onDoublePlay?.(value)
       return
     }
+    if (parents.includes(value)) {
+      setSubmenu(previous => (previous === value ? undefined : value))
+      return
+    }
+    if (!available(value)) return
     close()
     onChoose(value as Outcome)
   }
@@ -148,10 +181,10 @@ export function OutcomePicker({
     const pointer = { x: event.clientX, y: event.clientY }
     lastPointer.current = pointer
     setHover(value)
-    if (value === 'Batter Out' && item != null) {
+    if (parents.includes(value) && item != null) {
       grace.clear()
       aimFrom.current = pointer
-      setSubmenu(true)
+      setSubmenu(value)
       setSubmenuTop(
         Math.max(
           12,
@@ -180,21 +213,21 @@ export function OutcomePicker({
           if (
             resting != null &&
             main.current?.contains(resting) === true &&
-            resting.dataset.outcome !== 'Batter Out'
+            !parents.includes(resting.dataset.outcome ?? '')
           ) {
             aimFrom.current = null
-            setSubmenu(false)
+            setSubmenu(undefined)
           }
         })
       else {
         grace.clear()
         aimFrom.current = null
-        setSubmenu(false)
+        setSubmenu(undefined)
       }
     } else if (movingRight && event.clientX >= mainLeft) {
       grace.clear()
       aimFrom.current = null
-      setSubmenu(false)
+      setSubmenu(undefined)
     } else {
       grace.clear()
       // On the submenu the aim has arrived: a main row reached from there is
@@ -222,8 +255,12 @@ export function OutcomePicker({
       const item = cancel ? undefined : hoverAt(event.clientX, event.clientY)
       const value = item?.dataset.outcome
       close()
-      if (value != null && value !== 'Batter Out' && available(value))
-        onChoose(value as Outcome)
+      if (value == null || parents.includes(value)) {
+        // Released on nothing, or on a row that only opens a submenu.
+      } else if (isDoublePlay(value)) {
+        if (doubles && doublePlays.some(row => row.key === value))
+          onDoublePlay?.(value)
+      } else if (available(value)) onChoose(value as Outcome)
     }
     const capture = event.target as HTMLElement
     if (capture.hasPointerCapture(event.pointerId))
@@ -373,7 +410,7 @@ export function OutcomePicker({
                     ...scoringMenuRow(hover === value)
                   }}
                   onClick={event => {
-                    if (value === 'Batter Out')
+                    if (parents.includes(value))
                       setSubmenuTop(
                         Math.max(
                           12,
@@ -389,18 +426,27 @@ export function OutcomePicker({
                   }}
                 >
                   <ScoringMenuLabel
-                    label={value}
+                    label={
+                      value === DOUBLE_PLAY
+                        ? lstrings.scoring_double_play
+                        : value
+                    }
                     active={hover === value}
-                    chevron={value === 'Batter Out' ? 'left' : undefined}
+                    chevron={parents.includes(value) ? 'left' : undefined}
                   />
                 </button>
               )
             )}
           </div>
-          {submenu && (
+          {submenu != null && (
             <div
+              key={submenu}
               role="menu"
-              aria-label="Batter Out options"
+              aria-label={
+                submenu === DOUBLE_PLAY
+                  ? lstrings.scoring_double_play_menu
+                  : 'Batter Out options'
+              }
               ref={outPanel}
               style={{
                 ...scoringMenuPanel,
@@ -416,34 +462,47 @@ export function OutcomePicker({
                 gap: 0
               }}
             >
-              <OutTypeHeader />
-              {OUT_TYPES.map(value => (
+              {submenu === DOUBLE_PLAY ? null : <OutTypeHeader />}
+              {(submenu === DOUBLE_PLAY
+                ? doublePlays
+                : OUT_TYPES.map(value => ({
+                    key: value,
+                    label: value,
+                    subtext: undefined,
+                    bases: undefined
+                  }))
+              ).map(item => (
                 <button
                   role="menuitem"
-                  key={value}
-                  data-outcome={value}
-                  aria-label={value}
+                  key={item.key}
+                  data-outcome={item.key}
+                  aria-label={item.label}
                   onPointerEnter={() => {
-                    setHover(value)
+                    setHover(item.key)
                   }}
                   onPointerLeave={() => {
                     setHover('')
                   }}
                   onFocus={() => {
-                    setHover(value)
+                    setHover(item.key)
                   }}
                   onBlur={() => {
                     setHover('')
                   }}
                   style={{
-                    ...scoringMenuRow(hover === value)
+                    ...scoringMenuRow(hover === item.key)
                   }}
                   onClick={() => {
                     if (disabled) return
-                    select(value)
+                    select(item.key)
                   }}
                 >
-                  <ScoringMenuLabel label={value} active={hover === value} />
+                  <ScoringMenuLabel
+                    label={item.label}
+                    subtext={item.subtext}
+                    bases={item.bases}
+                    active={hover === item.key}
+                  />
                 </button>
               ))}
             </div>

@@ -8,7 +8,11 @@ import {
 } from '../../../core/spec'
 import { recordScreen } from '../../../core/video'
 import type { Bounds, Node } from '../../../rigs/scoring/phoneScorer'
-import { openScoringField, type ScoringField } from '../runners/runnerField'
+import {
+  openScoringField,
+  type ScoringField,
+  WALK
+} from '../runners/runnerField'
 
 /**
  * The phone app's scoring menus under one press: the finger goes down on
@@ -16,8 +20,9 @@ import { openScoringField, type ScoringField } from '../runners/runnerField'
  * it, onto the row that opens a submenu, then diagonally across the menu's
  * other rows into that submenu, and lets go on an option there. The release
  * chooses it: More's Put Batter on Base puts the batter on the base
- * (its Undo strip shows), and Swing in Play's Batter Out asks where the
- * ball was fielded. Each stroke is one Mason `dragPath`, never a tap, and
+ * (its Undo strip shows), Swing in Play's Batter Out asks where the ball
+ * was fielded, and its Double Play, with a runner on 1st, starts the
+ * double play chosen. Each stroke is one Mason `dragPath`, never a tap, and
  * the screen is recorded around it.
  */
 
@@ -229,9 +234,81 @@ async function swingToOut(ctx: HarnessContext): Promise<void> {
   })
 }
 
+const GROUND = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3'] as const
+
+/**
+ * A runner on 1st: Swing in Play, dragged up through its outcomes onto
+ * Double Play, at their top in a drag, then left into its submenu, released
+ * on 6-4-3. The double play starts: its fielder holds the ball for the
+ * trajectory to be dragged, and Undo takes back Double Play 6-4-3.
+ */
+async function swingToDoublePlay(ctx: HarnessContext): Promise<void> {
+  const field = await openScoringField(ctx, WALK)
+  await field.shown('Ball')
+  // A tap lists Double Play last, after Error, its submenu resting on the
+  // panel's foot; a drag lists it first, its submenu level with it unless
+  // that would run below the panel. Both are read from a tap and turned.
+  const swing = middle(await boundsOf(field, 'Swing in Play'))
+  await field.tap('Swing in Play')
+  await field.shown('Single')
+  await field.m.takeScreenshot({
+    path: ctx.artifact('swing-tapped-open-runner-on-first.png')
+  })
+  await boundsOf(field, 'Double Play')
+  const panel = await rowsOf(field, [...PRIMARY, 'Double Play'])
+  await field.tap('Double Play')
+  await boundsOf(field, '6-4-3')
+  const plays = await rowsOf(field, [...GROUND, 'Caught out'])
+  await field.m.takeScreenshot({
+    path: ctx.artifact('swing-double-play-tapped-open.png')
+  })
+  await dismiss(field, Math.min(panel.top, plays.top), 'Dismiss outcomes')
+
+  const tapped = panel.rows.get('Double Play')!
+  const turnedTop = panel.top + panel.bottom - (tapped.y + tapped.height)
+  const turned = {
+    x: tapped.x + tapped.width / 2,
+    y: turnedTop + tapped.height / 2
+  }
+  // The submenu's top in a drag: level with the row, but not below the
+  // panel's foot, where the tap left it.
+  const shift = Math.min(turnedTop, plays.top) - plays.top
+  const row = middle(plays.rows.get('6-4-3')!)
+  const leaf = { x: row.x, y: row.y + shift }
+  await stroke(ctx, field, 'swing-double-play', [
+    swing,
+    { x: swing.x, y: swing.y - 24 },
+    { x: turned.x, y: (swing.y + turned.y) / 2 },
+    turned,
+    { x: turned.x - 2, y: turned.y },
+    // Left, and a little down, into the submenu.
+    {
+      x: tapped.x - (tapped.x - leaf.x) / 3,
+      y: turned.y + (leaf.y - turned.y) / 3
+    },
+    leaf
+  ])
+
+  const trajectory = 'Drag up and down for ball trajectory.'
+  await field.shown(trajectory)
+  await ctx.checkpoint('double-play-643', {
+    expect: [{ text: trajectory }, { text: 'Undo Double Play 6-4-3' }],
+    readBack: async () => {
+      expect(await field.showing('Double play'), 'submenu closed').equals(false)
+      expect(
+        await field.showing('Swing in Play outcomes'),
+        'menu closed'
+      ).equals(false)
+    }
+  })
+  await field.tap('Undo Double Play 6-4-3')
+  await field.shown('Ball')
+}
+
 const scenarios: Record<string, HarnessScenario> = {
   'more-put-batter-on-base': moreToBase,
-  'swing-batter-out': swingToOut
+  'swing-batter-out': swingToOut,
+  'swing-double-play': swingToDoublePlay
 }
 
 export default defineHarness({
@@ -244,7 +321,8 @@ export default defineHarness({
     'src/app/scoring/DropMenuView.tsx',
     'src/app/scoring/menuAim.ts',
     'src/app/scoring/MoreMenu.native.tsx',
-    'src/app/scoring/OutcomePicker.native.tsx'
+    'src/app/scoring/OutcomePicker.native.tsx',
+    'src/app/scoring/doublePlay.ts'
   ],
   stack: 'isolated',
   fixtures: ['coach-game'],

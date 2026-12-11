@@ -15,3 +15,8 @@ export const OUT_TYPES = [
   'Ball Caught',
   'Batter Interference'
 ] as const
+/**
+ * The row after Error that opens the double plays the bases allow now
+ * (`doublePlayRows`); it is left out, not dimmed, when they allow none.
+ */
+export const DOUBLE_PLAY = 'Double Play'

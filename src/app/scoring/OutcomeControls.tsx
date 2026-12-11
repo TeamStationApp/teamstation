@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { View } from 'react-native'
 
+import type { DoublePlayKind } from './doublePlay'
 import { OutcomePicker } from './OutcomePicker'
 import type { OutcomePickerProps } from './outcomePickerProps'
 import type { ContactKind, Outcome } from './scoringContract'
@@ -10,9 +11,12 @@ import { CONTROL_DECK_HEIGHT, CONTROL_GAP } from './ScoringControlAppearance'
 export function OutcomeControls({
   onActive,
   onChoose,
+  onDoublePlay,
   ...props
-}: Omit<OutcomePickerProps, 'onChoose' | 'contactKind'> & {
+}: Omit<OutcomePickerProps, 'onChoose' | 'onDoublePlay' | 'contactKind'> & {
   onChoose: (outcome: Outcome, contactKind: ContactKind) => void
+  /** A double play from Swing in Play's or Bunt in Play's menu, as that contact. */
+  onDoublePlay?: (kind: DoublePlayKind, contactKind: ContactKind) => void
 }): React.ReactElement {
   const [active, setActive] = useState<ContactKind>()
   useEffect(() => {
@@ -34,6 +38,13 @@ export function OutcomeControls({
           onChoose={outcome => {
             onChoose(outcome, kind)
           }}
+          onDoublePlay={
+            onDoublePlay == null
+              ? undefined
+              : doublePlay => {
+                  onDoublePlay(doublePlay, kind)
+                }
+          }
         />
       ))}
     </View>

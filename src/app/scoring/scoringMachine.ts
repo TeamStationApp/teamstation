@@ -33,7 +33,7 @@ import {
   stealsByBase
 } from './dictatedCompletion'
 import { advanceReel, beginReel, ReelBuilder } from './dictatedReel'
-import { continueDoublePlay, tagBase } from './doublePlay'
+import { continueDoublePlay, startDoublePlay, tagBase } from './doublePlay'
 import { moreEligibility, moreReducer } from './moreActions'
 import { overrideActions } from './overrideModel'
 import {
@@ -817,11 +817,13 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
   )
     return state
   if (
-    ['MORE', 'PITCH', 'OUTCOME'].includes(event.type) &&
+    ['MORE', 'PITCH', 'OUTCOME', 'DOUBLE_PLAY'].includes(event.type) &&
     !bottomActionsAllowed(state)
   )
     return state
   if (event.type === 'MORE') return moreReducer(state, event)
+  if (event.type === 'DOUBLE_PLAY')
+    return startDoublePlay(state, event.kind, event.contactKind)
   if (event.type === 'GESTURE')
     return state.activeGesture === event.active
       ? state
