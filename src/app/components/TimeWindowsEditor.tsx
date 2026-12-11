@@ -17,7 +17,10 @@ import { Button } from './Button'
 import { DangerText } from './DangerText'
 import { CalendarPicker } from './EventScheduleFields'
 import { PickerDialog } from './PickerDialog'
-import { VENUE_OPEN_DEFAULT, WeeklyHoursEditor } from './WeeklyHoursEditor'
+import {
+  WeekScheduleBlocks,
+  type WeekScheduleBlocksProps
+} from './WeekScheduleBlocks'
 
 type Choosing = { index: number; end: 'from' | 'until' } | 'add'
 
@@ -27,10 +30,11 @@ export function TimeWindowsEditor({
   onChange,
   disabled = false,
   readOnly = false,
+  saving = false,
+  scrollToKeyboard,
   today = calendarDateText(new Date())!,
   endDate,
   label = 'Time Windows',
-  openDefault = VENUE_OPEN_DEFAULT,
   requireEnd = false
 }: {
   value: WindowPeriod[]
@@ -42,10 +46,13 @@ export function TimeWindowsEditor({
   disabled?: boolean
   /** The hours can be read and not changed. */
   readOnly?: boolean
+  /** The host's save of the hours is unanswered: marks each week busy. */
+  saving?: boolean
+  /** Scrolls the screen so a week's focused field clears the keyboard. */
+  scrollToKeyboard?: WeekScheduleBlocksProps['scrollToKeyboard']
   today?: string
   endDate?: string
   label?: string
-  openDefault?: { start: string; end: string }
   /**
    * Every window ends on a date, as a season's do: one added without an end
    * runs to the next window, or to `endDate` (today at the earliest), and
@@ -182,11 +189,12 @@ export function TimeWindowsEditor({
               }
             />
           </ActionList>
-          <WeeklyHoursEditor
+          <WeekScheduleBlocks
             label={`${label} from ${dateName(period.from)}`}
             value={period.hours}
-            disabled={readOnly}
-            openDefault={openDefault}
+            readOnly={readOnly}
+            saving={saving}
+            scrollToKeyboard={scrollToKeyboard}
             onChange={hours => {
               changeHours(period.from, hours)
             }}

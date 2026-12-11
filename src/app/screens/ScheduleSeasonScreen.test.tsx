@@ -26,6 +26,16 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayOn,
+  keyboardScrolls,
+  setHours,
+  toggleDay,
+  typeTime,
+  weekBusy,
+  weekProps
+} from '../../test/weekDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { ScheduleSeasonScreen } from './ScheduleSeasonScreen'
@@ -186,15 +196,19 @@ const TUESDAYS: SetupSeason = {
   }
 }
 
-/** A day of the window from March 1 as its row reads it. */
-const day = (name: string, hours = 'Closed'): string =>
-  `Windows from Monday, March 1, 2027: ${name}, ${hours}`
+/** The week of the window from March 1. */
+const WEEK = 'Windows from Monday, March 1, 2027'
 
-/** Turns a closed day of the window from March 1 open, 5:00 PM to 9:00 PM. */
+/** A day of the window from March 1: its times, or Closed. */
+const day = (name: string): string =>
+  dayOn(WEEK, name) ? dayHours(WEEK, name) : 'Closed'
+
+/**
+ * Turns a closed day of the window from March 1 open, types 5:00 PM to
+ * 9:00 PM into it and leaves the week, so its save is asked.
+ */
 async function openDay(name: string): Promise<void> {
-  await tapLabel(day(name))
-  await tapText('Open')
-  await tapText('Done')
+  await setHours(WEEK, name, '5pm', '9pm')
 }
 
 const evening = (weekday: number): (typeof EVENINGS)[number] => ({
@@ -469,11 +483,11 @@ describe('a season of the next schedule', () => {
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-07-31', hours: [] }
     ])
-    await press('Windows from Monday, March 1, 2027: Saturday, Closed')
-    await tapText('Open')
-    await tapText('Done')
-    await settle(20)
-    const open = [{ weekday: 6, start: '17:00', end: '21:00' }]
+    // A day turned on is open all day, saved after the idle.
+    await toggleDay(WEEK, 'Saturday')
+    expect(day('Saturday')).equals('12:00 AM to 12:00 AM')
+    await settle(1600)
+    const open = [{ weekday: 6, start: '00:00', end: '24:00' }]
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-07-31', hours: open }
     ])
@@ -876,8 +890,10 @@ describe('a season of the next schedule', () => {
       ...EVENINGS,
       evening(6)
     ])
-    expect(hasLabel(day('Monday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(day('Monday')).equals('5:00 PM to 9:00 PM')
     expect(text()).includes('TIME WINDOWS1')
+    expect(weekProps(WEEK).saving).equals(true)
+    expect(weekBusy(WEEK)).equals(true)
     await saves[0].answer()
     // The two asked meanwhile go as one save after it.
     expect(saves).length(2)
@@ -889,7 +905,9 @@ describe('a season of the next schedule', () => {
     ])
     await saves[1].answer()
     expect(text()).includes('Time windows saved.')
-    expect(hasLabel(day('Sunday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(day('Sunday')).equals('5:00 PM to 9:00 PM')
+    expect(weekProps(WEEK).saving).equals(false)
+    expect(weekBusy(WEEK)).equals(false)
   })
 
   it('keeps an exhibition team toggled during a windows save, whichever answers last', async () => {
@@ -908,7 +926,7 @@ describe('a season of the next schedule', () => {
     expect(text()).includes('Demo Hawks saved.')
     await saves[0].answer()
     expect(text()).includes('Time windows saved.')
-    expect(hasLabel(day('Saturday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(day('Saturday')).equals('5:00 PM to 9:00 PM')
     expect(
       document
         .querySelector('[aria-label="Demo Hawks"]')!
@@ -962,19 +980,87 @@ describe('a season of the next schedule', () => {
     // in an editor drawn anew.
     expect(saves).length(1)
     expect(starts.isConnected).equals(false)
-    expect(hasLabel(day('Tuesday', '6:00 PM – 9:00 PM'))).equals(true)
-    expect(hasLabel(day('Sunday'))).equals(true)
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(day('Sunday')).equals('Closed')
     await saves[0].answer()
     expect(saves[1].body.windows).deep.equals(summer.settings.windows)
     // Refused, it leaves the windows as last saved, with its error.
     await saves[1].answer(new Error('Copy refused'))
     expect(text()).includes('Copy refused')
-    expect(hasLabel(day('Saturday', '5:00 PM – 9:00 PM'))).equals(true)
-    expect(hasLabel(day('Tuesday', '5:30 PM – 9:00 PM'))).equals(true)
+    expect(day('Saturday')).equals('5:00 PM to 9:00 PM')
+    expect(day('Tuesday')).equals('5:30 PM to 9:00 PM')
+    expect(weekProps(WEEK).saving).equals(false)
     await copy()
     await saves[2].answer()
     expect(text()).includes('Game windows copied from Demo Summer.')
-    expect(hasLabel(day('Tuesday', '6:00 PM – 9:00 PM'))).equals(true)
-    expect(hasLabel(day('Saturday'))).equals(true)
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(day('Saturday')).equals('Closed')
+  })
+
+  it('drops a time still being typed when a copy replaces the windows, then and on leaving', async () => {
+    const summer: SetupSeason = {
+      ...SEASON,
+      id: 'sea_summer',
+      name: 'Demo Summer',
+      settings: {
+        ...SEASON.settings,
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+      }
+    }
+    const { client, saves } = heldClient(TUESDAYS, [summer])
+    await show(client)
+    // A phone's order: the press on Copy leaves the typed field focused.
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await tapText('Copy from another season')
+    await tapLabel('Demo Summer')
+    await tapLabel('Replace game windows')
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(saves.map(save => save.body.windows)).deep.equals([
+      summer.settings.windows
+    ])
+    await saves[0].answer()
+    expect(text()).includes('Game windows copied from Demo Summer.')
+    await unmount()
+    await settle(0)
+    expect(saves).length(1)
+  })
+
+  it('passes the week the screen’s scroll', async () => {
+    await show(fakeClient(TUESDAYS).client)
+    expect(await keyboardScrolls(WEEK)).deep.equals([
+      [
+        document.querySelector(`input[aria-label="${WEEK}: Monday starts"]`),
+        16,
+        true
+      ]
+    ])
+  })
+
+  it('saves the week’s burst pending as the screen goes, typed or toggled', async () => {
+    const fake = fakeClient(TUESDAYS)
+    // A typed time, its field still focused.
+    await show(fake.client)
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await unmount()
+    await settle(0)
+    expect(fake.saves.map(save => save.windows[0].hours)).deep.equals([
+      [{ weekday: 2, start: '17:30', end: '22:00' }]
+    ])
+    // A day turned off, within the idle.
+    await show(fake.client)
+    await toggleDay(WEEK, 'Tuesday')
+    await unmount()
+    await settle(0)
+    expect(fake.saves).length(2)
+    expect(fake.saves[1].windows[0].hours).deep.equals([])
+  })
+
+  it('drops a burst in a window removed while its field has the focus', async () => {
+    const fake = fakeClient(TUESDAYS)
+    await show(fake.client)
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await tapLabel('Remove Windows from Monday, March 1, 2027')
+    await settle(20)
+    expect(fake.saves.map(save => save.windows)).deep.equals([[]])
   })
 })

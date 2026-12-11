@@ -6,13 +6,22 @@ import React, { act, useState } from 'react'
 
 import { periodOn } from '../../common/fieldAvailability'
 import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
-import { mount, text, unmount } from '../../test/gameFormDom'
+import { mount, settle, text, unmount } from '../../test/gameFormDom'
 import {
   chooseCalendarDate,
   hasLabel,
   tapLabel,
   tapText
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayLocked,
+  leaveWeek,
+  toggleDay,
+  typeTime,
+  weekField,
+  weekProps
+} from '../../test/weekDom'
 import { TimeWindowsEditor } from './TimeWindowsEditor'
 
 const hours = [{ weekday: 6, start: '08:00', end: '18:00' }]
@@ -168,7 +177,7 @@ describe('dated time window editing', () => {
   })
   it('locks only the date controls when disabled, and only the hours when read-only', async () => {
     const changes: WindowPeriod[][] = []
-    const day = 'Time Windows from Existing hours: Saturday, 8:00 AM – 6:00 PM'
+    const week = 'Time Windows from Existing hours'
     await mount(
       <TimeWindowsEditor
         value={weeklyWindow(hours)}
@@ -191,12 +200,19 @@ describe('dated time window editing', () => {
         ...document.querySelectorAll('[data-testid="relationship-action-row"]')
       ].map(row => row.textContent)
     ).deep.equals(['StartsExisting hours', 'EndsNo end date'])
-    // A save in flight locks the date controls; the hours stay open.
-    expect(locked(day)).equals(false)
-    await tapLabel(day)
-    await tapText('Closed')
-    await tapText('Done')
-    expect(changes).deep.equals([[{ from: '0001-01-01', hours: [] }]])
+    // A save in flight locks the date controls; the week stays open.
+    expect(weekProps(week).readOnly).equals(false)
+    expect(dayLocked(week, 'Saturday')).equals(false)
+    await typeTime(week, 'Saturday', 'ends', '4pm')
+    await leaveWeek()
+    expect(changes).deep.equals([
+      [
+        {
+          from: '0001-01-01',
+          hours: [{ weekday: 6, start: '08:00', end: '16:00' }]
+        }
+      ]
+    ])
     await unmount()
     await mount(
       <TimeWindowsEditor
@@ -206,11 +222,54 @@ describe('dated time window editing', () => {
         onChange={next => changes.push(next)}
       />
     )
-    expect(locked(day)).equals(true)
+    expect(weekProps(week).readOnly).equals(true)
+    expect(dayLocked(week, 'Saturday')).equals(true)
+    expect(weekField(week, 'Saturday', 'starts').readOnly).equals(true)
     expect(locked('Remove Time Windows from Existing hours')).equals(false)
     expect(
       hasLabel('Change the start of Time Windows from Existing hours')
     ).equals(true)
+  })
+  it('passes each week its save in flight and the screen’s scroll, and turns a day on all day', async () => {
+    const changes: WindowPeriod[][] = []
+    const scrolled: number[] = []
+    const scrollToKeyboard = (_input: unknown, gap: number): void => {
+      scrolled.push(gap)
+    }
+    const windows = [
+      { from: '2027-03-01', hours },
+      { from: '2027-05-01', hours: [] }
+    ]
+    await mount(
+      <TimeWindowsEditor
+        value={windows}
+        saving
+        scrollToKeyboard={scrollToKeyboard}
+        today="2027-03-01"
+        onChange={next => changes.push(next)}
+      />
+    )
+    for (const week of [
+      'Time Windows from Monday, March 1, 2027',
+      'Time Windows from Saturday, May 1, 2027'
+    ]) {
+      expect(weekProps(week).saving).equals(true)
+      expect(weekProps(week).scrollToKeyboard).equals(scrollToKeyboard)
+    }
+    // No open default: a day turned on is open all day.
+    const week = 'Time Windows from Saturday, May 1, 2027'
+    await toggleDay(week, 'Tuesday')
+    expect(dayHours(week, 'Tuesday')).equals('12:00 AM to 12:00 AM')
+    await unmount()
+    expect(changes).deep.equals([
+      [
+        windows[0],
+        {
+          from: '2027-05-01',
+          hours: [{ weekday: 2, start: '00:00', end: '24:00' }]
+        }
+      ]
+    ])
   })
   it('lands a week’s hours on its window by start, in the windows as they are now', async () => {
     let saved: WindowPeriod[] = [
@@ -235,13 +294,16 @@ describe('dated time window editing', () => {
       )
     }
     await mount(<Editor />)
-    await tapLabel('Time Windows from Saturday, May 1, 2027: Saturday, Closed')
-    await tapText('Open')
-    // A window added before it while its day is open moves it down a place.
+    const may1 = 'Time Windows from Saturday, May 1, 2027'
+    await toggleDay(may1, 'Saturday')
+    await typeTime(may1, 'Saturday', 'starts', '9am')
+    await typeTime(may1, 'Saturday', 'ends', '5pm')
+    // A window added before it while its week is being typed in moves it
+    // down a place.
     await act(async () => {
       insert()
     })
-    await tapText('Done')
+    await leaveWeek()
     expect(saved).deep.equals([
       { from: '2027-02-01', hours: [] },
       { from: '2027-03-01', hours },
@@ -261,11 +323,10 @@ describe('dated time window editing', () => {
       '2027-03-01',
       '2027-05-08'
     ])
-    await tapLabel(
-      'Time Windows from Saturday, May 8, 2027: Saturday, 9:00 AM – 5:00 PM'
-    )
-    await tapText('Closed')
-    await tapText('Done')
+    const may8 = 'Time Windows from Saturday, May 8, 2027'
+    expect(dayHours(may8, 'Saturday')).equals('9:00 AM to 5:00 PM')
+    await toggleDay(may8, 'Saturday')
+    await settle(1600)
     expect(saved[2]).deep.equals({ from: '2027-05-08', hours: [] })
     expect(saved[1]).deep.equals({ from: '2027-03-01', hours })
     // Moved again, then refused a start another window has.
@@ -282,6 +343,42 @@ describe('dated time window editing', () => {
       '2027-02-01',
       '2027-03-01',
       '2027-05-15'
+    ])
+  })
+  it('lands hours typed before a window’s re-date on the re-dated window', async () => {
+    const changes: WindowPeriod[][] = []
+    function Editor(): React.ReactElement {
+      const [value, setValue] = useState<WindowPeriod[]>([
+        { from: '2027-05-01', hours: [] }
+      ])
+      return (
+        <TimeWindowsEditor
+          value={value}
+          today="2027-03-01"
+          onChange={next => {
+            changes.push(next)
+            setValue(next)
+          }}
+        />
+      )
+    }
+    await mount(<Editor />)
+    const week = 'Time Windows from Saturday, May 1, 2027'
+    await toggleDay(week, 'Monday')
+    await typeTime(week, 'Monday', 'starts', '4pm')
+    // The tap on Starts leaves the typed field focused, as on a phone.
+    await tapLabel(
+      'Change the start of Time Windows from Saturday, May 1, 2027'
+    )
+    await chooseCalendarDate('2027-05-08')
+    expect(changes).deep.equals([
+      [{ from: '2027-05-08', hours: [] }],
+      [
+        {
+          from: '2027-05-08',
+          hours: [{ weekday: 1, start: '16:00', end: '24:00' }]
+        }
+      ]
     ])
   })
 })

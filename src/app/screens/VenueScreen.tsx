@@ -1,5 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ActivityIndicator,
+  Pressable,
+  type ScrollView,
+  Text,
+  View
+} from 'react-native'
 
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
@@ -29,6 +35,7 @@ import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
@@ -144,6 +151,8 @@ export function VenueScreen({
   })
   const { outside, save } = venue
   const detail = venue.latest
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const [revision, setRevision] = useState(0)
   const [choosingLeague, setChoosingLeague] = useState<'claim' | 'request'>()
   const [addingField, setAddingField] = useState(false)
@@ -197,7 +206,9 @@ export function VenueScreen({
   )
   if (detail == null)
     return (
-      <Screen>
+      // The loaded screen's own Screen, which keeps the scroll ref it
+      // mounted with.
+      <Screen scrollRef={page}>
         {error === '' ? (
           <ActivityIndicator accessibilityLabel="Loading venue" />
         ) : (
@@ -267,7 +278,7 @@ export function VenueScreen({
     )
   }
   return (
-    <Screen>
+    <Screen scrollRef={page}>
       <View style={styles.page}>
         <Card style={styles.hero}>
           <PlacePhoto uri={detail.photoUrl} label={`${detail.name} photo`} />
@@ -541,6 +552,10 @@ export function VenueScreen({
               label="Default hours"
               value={detail.defaultWindows ?? weeklyWindow(detail.defaultHours)}
               disabled={busy}
+              saving={
+                venue.pending != null && 'defaultWindows' in venue.pending
+              }
+              scrollToKeyboard={scrollPageToKeyboard(page)}
               onChange={windows => {
                 save({ defaultWindows: windows }, 'Hours saved.').catch(
                   () => undefined

@@ -1,5 +1,11 @@
-import React, { useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  ActivityIndicator,
+  Pressable,
+  type ScrollView,
+  Text,
+  View
+} from 'react-native'
 
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
@@ -28,6 +34,7 @@ import {
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
 import { DateRangePicker } from '../components/DateRangePicker'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
@@ -121,6 +128,9 @@ export function FieldScreen({
     }
   })
   const { outside, snapshot } = queue
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scrollToKeyboard = scrollPageToKeyboard(page)
   const save = (change: FieldChange, done: string): void => {
     queue.save(change, done).catch(() => undefined)
   }
@@ -145,7 +155,9 @@ export function FieldScreen({
   )
   if (venue == null || field == null)
     return (
-      <Screen>
+      // The loaded screen's own Screen, which keeps the scroll ref it
+      // mounted with.
+      <Screen scrollRef={page}>
         {venue != null ? (
           <View style={styles.page}>
             <Text style={styles.sentence}>
@@ -184,7 +196,7 @@ export function FieldScreen({
       ? weeklyWindow(field.hours)
       : (venue.defaultWindows ?? weeklyWindow(venue.defaultHours)))
   return (
-    <Screen>
+    <Screen scrollRef={page}>
       <View style={styles.page}>
         <Card style={styles.hero}>
           <PlacePhoto uri={field.photoUrl} label={`${field.name} photo`} />
@@ -361,6 +373,8 @@ export function FieldScreen({
             value={fieldWindows}
             disabled={!editable || !ownHours}
             readOnly={!editable || !ownHours}
+            saving={queue.pending != null && 'windows' in queue.pending}
+            scrollToKeyboard={scrollToKeyboard}
             onChange={windows => {
               // Once the field is on the venue's hours, a save its week
               // asks is dropped.
@@ -405,6 +419,7 @@ export function FieldScreen({
             leagueId={leagueId}
             fieldId={fieldId}
             fieldWindows={fieldWindows}
+            scrollToKeyboard={scrollToKeyboard}
           />
         )}
       </View>
@@ -442,12 +457,15 @@ function LeagueHoursSection({
   client,
   leagueId,
   fieldId,
-  fieldWindows
+  fieldWindows,
+  scrollToKeyboard
 }: {
   client: TeamStationClient
   leagueId: string
   fieldId: string
   fieldWindows: WindowPeriod[]
+  /** The field screen's: a week's focused field clears the keyboard. */
+  scrollToKeyboard: ReturnType<typeof scrollPageToKeyboard>
 }): React.ReactElement | null {
   const styles = getStyles(useTheme())
   const [name, setName] = useState('')
@@ -528,6 +546,8 @@ function LeagueHoursSection({
             <TimeWindowsEditor
               label="League hours"
               value={hours.windows}
+              saving={league.pending != null && 'windows' in league.pending}
+              scrollToKeyboard={scrollToKeyboard}
               onChange={windows => {
                 // Once Use league hours is off, a save its week asks is
                 // dropped.

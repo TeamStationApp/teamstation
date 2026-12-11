@@ -25,6 +25,16 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayOn,
+  keyboardScrolls,
+  setHours,
+  toggleDay,
+  typeTime,
+  weekBusy,
+  weekProps
+} from '../../test/weekDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { approvalLabel, VenueScreen } from './VenueScreen'
@@ -131,18 +141,20 @@ const existing = (
   hours: VenueDetail['defaultHours']
 ): NonNullable<VenueDetail['defaultWindows']> => [{ from: '0001-01-01', hours }]
 
-/** Turns a closed day of the venue's default hours open. */
+/** The venue's week of default hours. */
+const HOURS = 'Default hours from Existing hours'
+
+/**
+ * Turns a closed day of the venue's default hours open, types 9:00 AM to
+ * 5:00 PM into it and leaves the week, so its save is asked.
+ */
 async function openDay(day: string): Promise<void> {
-  await press(`Default hours from Existing hours: ${day}, Closed`)
-  await tapText('Open')
-  await tapText('Done')
+  await setHours(HOURS, day, '9am', '5pm')
 }
 
 /** Whether the default hours show this day open 9:00 AM to 5:00 PM. */
 function showsOpen(day: string): boolean {
-  return hasLabel(
-    `Default hours from Existing hours: ${day}, 9:00 AM – 5:00 PM`
-  )
+  return dayOn(HOURS, day) && dayHours(HOURS, day) === '9:00 AM to 5:00 PM'
 }
 
 const busyButtons = (): Element[] => [
@@ -194,10 +206,10 @@ describe('the venue screen', () => {
     expect(rowTextColor('Approve')).equals('rgb(36, 113, 61)')
     // The settings card and the week's hours are shared cards too.
     expect(rowTextColor('Size switch time')).equals('rgb(31, 36, 24)')
-    const monday = [...document.querySelectorAll<HTMLElement>('*')].find(
-      node => node.children.length === 0 && node.textContent === 'Monday'
-    )!
-    expect(getComputedStyle(monday).color).equals('rgb(31, 36, 24)')
+    const midnight = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="week-axis"] *')
+    ].find(node => node.children.length === 0 && node.textContent === '12a')!
+    expect(getComputedStyle(midnight).color).equals('rgb(31, 36, 24)')
   })
   afterEach(unmount)
 
@@ -646,13 +658,10 @@ describe('the venue screen', () => {
     await fill('Minutes', '30')
     await tapText('Save')
     await settle()
-    await press('Default hours from Existing hours: Tuesday, Closed')
-    await tapText('Open')
-    // A day turned open starts at 9:00 AM to 5:00 PM.
-    expect(hasLabel('Opens 9:00 AM')).equals(true)
-    expect(hasLabel('Closes 5:00 PM')).equals(true)
-    await tapText('Done')
-    await settle()
+    // A day turned on is open all day, saved after the idle.
+    await toggleDay(HOURS, 'Tuesday')
+    expect(dayHours(HOURS, 'Tuesday')).equals('12:00 AM to 12:00 AM')
+    await settle(1600)
     // Its blackouts list as ranges; a new range joins them.
     expect(text()).includes('Jul 3 – Jul 5 · 3 days')
     await press('Add blackout dates')
@@ -674,7 +683,7 @@ describe('the venue screen', () => {
             {
               from: '0001-01-01',
               hours: [
-                { weekday: 2, start: '09:00', end: '17:00' },
+                { weekday: 2, start: '00:00', end: '24:00' },
                 { weekday: 6, start: '08:00', end: '18:00' }
               ]
             }
@@ -716,6 +725,8 @@ describe('the venue screen', () => {
     ])
     expect(showsOpen('Wednesday')).equals(true)
     expect(showsOpen('Thursday')).equals(true)
+    expect(weekProps(HOURS).saving).equals(true)
+    expect(weekBusy(HOURS)).equals(true)
     await held[0].answer({
       ...venue,
       defaultWindows: existing([opened(2), SATURDAY])
@@ -729,12 +740,15 @@ describe('the venue screen', () => {
       }
     ])
     expect(showsOpen('Thursday')).equals(true)
+    expect(weekProps(HOURS).saving).equals(true)
     await held[1].answer({
       ...venue,
       defaultWindows: existing([opened(2), opened(3), opened(4), SATURDAY])
     })
     expect(text()).includes('Hours saved.')
     expect(showsOpen('Tuesday')).equals(true)
+    expect(weekProps(HOURS).saving).equals(false)
+    expect(weekBusy(HOURS)).equals(false)
   })
 
   it('keeps a blackout save and an hours save both, the second built on the first’s answer', async () => {
@@ -756,8 +770,11 @@ describe('the venue screen', () => {
     // The blackout shows gone at once, and adding one stays open.
     expect(text()).not.includes('Jul 3 – Jul 5')
     expect(find('Add blackout dates')).not.equals(undefined)
+    // A blackout's save marks nothing on the week.
+    expect(weekProps(HOURS).saving).equals(false)
     await openDay('Tuesday')
     expect(held).length(1)
+    expect(weekProps(HOURS).saving).equals(true)
     // The blackout's answer carries the old hours: the week keeps the new.
     await held[0].answer({ ...venue, defaultBlackouts: [] })
     expect(showsOpen('Tuesday')).equals(true)
@@ -922,5 +939,91 @@ describe('the venue screen', () => {
     expect(text()).includes('Too long')
     // Back on the time as last saved.
     expect(text()).includes('30 minutes to change a field')
+  })
+
+  it('passes the week the screen’s scroll, and fails an hours save back to the saved hours', async () => {
+    const venue = venueDetail({ rights: owner() })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(await keyboardScrolls(HOURS)).deep.equals([
+      [
+        document.querySelector(`input[aria-label="${HOURS}: Monday starts"]`),
+        16,
+        true
+      ]
+    ])
+    await openDay('Tuesday')
+    expect(weekProps(HOURS).saving).equals(true)
+    await held[0].answer(new Error('Hours refused'))
+    expect(text()).includes('Hours refused')
+    expect(weekProps(HOURS).saving).equals(false)
+    expect(weekBusy(HOURS)).equals(false)
+    expect(dayOn(HOURS, 'Tuesday')).equals(false)
+  })
+
+  it('saves the week’s burst pending as the screen goes, typed or toggled', async () => {
+    const venue = venueDetail({ rights: owner() })
+    const { client, calls } = fakeClient(venue)
+    const show = async (): Promise<void> => {
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+    }
+    await show()
+    // A typed time, its field still focused.
+    await typeTime(HOURS, 'Saturday', 'ends', '4pm')
+    await unmount()
+    await settle(0)
+    expect(calls.updateVenue).deep.equals([
+      [
+        'ven_demo',
+        {
+          defaultWindows: existing([
+            { weekday: 6, start: '08:00', end: '16:00' }
+          ])
+        }
+      ]
+    ])
+    // A day turned off, within the idle.
+    await show()
+    await toggleDay(HOURS, 'Saturday')
+    await unmount()
+    await settle(0)
+    expect(calls.updateVenue).length(2)
+    expect(calls.updateVenue[1]).deep.equals([
+      'ven_demo',
+      { defaultWindows: existing([]) }
+    ])
+  })
+
+  it('drops a burst in a window removed while its field has the focus', async () => {
+    const venue = venueDetail({ rights: owner() })
+    const { client, calls } = fakeClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await typeTime(HOURS, 'Saturday', 'ends', '4pm')
+    await press('Remove Default hours from Existing hours')
+    await settle(0)
+    expect(calls.updateVenue).deep.equals([
+      ['ven_demo', { defaultWindows: [] }]
+    ])
   })
 })

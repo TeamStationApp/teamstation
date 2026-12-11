@@ -24,6 +24,19 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayLocked,
+  dayOn,
+  keyboardScrolls,
+  leaveWeek,
+  setHours,
+  toggleDay,
+  typeTime,
+  weekBusy,
+  weekField,
+  weekProps
+} from '../../test/weekDom'
 import { datesLabel, FieldScreen } from './FieldScreen'
 
 function fakeClient(
@@ -117,11 +130,14 @@ const existing = (
   { from: '0001-01-01', hours }
 ]
 
-/** Opens a day's hours in a week and sets it open or closed. */
-async function setDay(row: string, choice: 'Open' | 'Closed'): Promise<void> {
-  await tapLabel(row)
-  await tapText(choice)
-  await tapText('Done')
+/** The field's own week, and the league's. */
+const FIELD = 'Field hours from Existing hours'
+const LEAGUE = 'League hours from Existing hours'
+
+/** Turns a day off with its day button, saved after the week's idle. */
+async function closeDay(label: string, day: string): Promise<void> {
+  await toggleDay(label, day)
+  await settle(1600)
 }
 
 /** Whether the control labelled exactly so is drawn locked. */
@@ -282,12 +298,7 @@ describe('the field screen', () => {
     expect(writes[1].windows).deep.equals([
       { from: '0001-01-01', hours: venue.defaultHours }
     ])
-    await tapLabel(
-      'League hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
-    )
-    await tapText('Closed')
-    await tapText('Done')
-    await settle()
+    await closeDay(LEAGUE, 'Saturday')
     expect(writes[2].windows?.[0].hours).deep.equals([])
     await tapLabel('Use league hours')
     await settle()
@@ -478,18 +489,13 @@ describe('the field screen', () => {
     // Its own hours, starting from the venue's.
     await tapText('Its own hours')
     await settle()
-    await press('Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM')
-    await tapLabel('Closes 6:00 PM')
-    await tapLabel('Hour 10')
-    await tapText('Use time')
-    await tapText('Done')
+    await typeTime(FIELD, 'Saturday', 'ends', '10pm')
+    await leaveWeek()
     await settle()
-    // A closed day turned open starts at 9:00 AM to 5:00 PM.
-    await press('Field hours from Existing hours: Monday, Closed')
-    await tapText('Open')
-    expect(hasLabel('Opens 9:00 AM')).equals(true)
-    await tapText('Done')
-    await settle()
+    // A day turned on is open all day.
+    await toggleDay(FIELD, 'Monday')
+    expect(dayHours(FIELD, 'Monday')).equals('12:00 AM to 12:00 AM')
+    await settle(1600)
     await tapText('Venue hours')
     await settle()
     await press('Add blackout dates')
@@ -523,7 +529,7 @@ describe('the field screen', () => {
           {
             from: '0001-01-01',
             hours: [
-              { weekday: 1, start: '09:00', end: '17:00' },
+              { weekday: 1, start: '00:00', end: '24:00' },
               { weekday: 6, start: '08:00', end: '22:00' }
             ]
           }
@@ -537,10 +543,11 @@ describe('the field screen', () => {
 
   it('reads its hours only, with their date controls locked, for a viewer and on the venue’s hours', async () => {
     const own = existing([SATURDAY])
-    const saturday =
-      'Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
     const checkLocked = (): void => {
-      expect(locked(saturday)).equals(true)
+      expect(weekProps(FIELD).readOnly).equals(true)
+      expect(dayLocked(FIELD, 'Saturday')).equals(true)
+      expect(weekField(FIELD, 'Saturday', 'starts').readOnly).equals(true)
+      expect(dayHours(FIELD, 'Saturday')).equals('8:00 AM to 6:00 PM')
       expect(locked('Remove Field hours from Existing hours')).equals(true)
       expect(locked('Add another time window')).equals(true)
       expect(
@@ -578,10 +585,11 @@ describe('the field screen', () => {
     await mount(
       <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
     )
-    await setDay(saturday, 'Closed')
+    await closeDay(FIELD, 'Saturday')
     expect(held).length(1)
-    const closed = 'Field hours from Existing hours: Saturday, Closed'
-    expect(locked(closed)).equals(false)
+    expect(weekProps(FIELD).readOnly).equals(false)
+    expect(weekProps(FIELD).saving).equals(true)
+    expect(dayLocked(FIELD, 'Saturday')).equals(false)
     expect(locked('Remove Field hours from Existing hours')).equals(false)
     expect(
       hasLabel('Change the start of Field hours from Existing hours')
@@ -589,6 +597,8 @@ describe('the field screen', () => {
     expect(locked('Add photo')).equals(false)
     expect(locked('55/80')).equals(false)
     await held[0].answer(owned({ windows: existing([]) }))
+    expect(weekProps(FIELD).saving).equals(false)
+    expect(weekBusy(FIELD)).equals(false)
   })
 
   it('sends one field save at a time, joining the hours and a size asked meanwhile, and ends on both', async () => {
@@ -598,18 +608,13 @@ describe('the field screen', () => {
     await mount(
       <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
     )
-    await setDay(
-      'Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM',
-      'Closed'
-    )
-    await setDay('Field hours from Existing hours: Monday, Closed', 'Open')
-    await setDay('Field hours from Existing hours: Tuesday, Closed', 'Open')
+    await closeDay(FIELD, 'Saturday')
+    await setHours(FIELD, 'Monday', '9am', '5pm')
+    await setHours(FIELD, 'Tuesday', '9am', '5pm')
     await tapLabel('55/80')
     // One request in flight, and every change shown from its press.
     expect(held.map(each => each.body)).deep.equals([{ windows: existing([]) }])
-    expect(
-      hasLabel('Field hours from Existing hours: Tuesday, 9:00 AM – 5:00 PM')
-    ).equals(true)
+    expect(dayHours(FIELD, 'Tuesday')).equals('9:00 AM to 5:00 PM')
     expect(
       document
         .querySelector('[aria-label="55/80"]')!
@@ -630,9 +635,7 @@ describe('the field screen', () => {
       })
     )
     expect(text()).includes('Sizes saved.')
-    expect(
-      hasLabel('Field hours from Existing hours: Monday, 9:00 AM – 5:00 PM')
-    ).equals(true)
+    expect(dayHours(FIELD, 'Monday')).equals('9:00 AM to 5:00 PM')
     expect(
       document
         .querySelector('[aria-label="55/80"]')!
@@ -647,31 +650,57 @@ describe('the field screen', () => {
     await mount(
       <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
     )
-    await setDay(
-      'Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM',
-      'Closed'
-    )
+    // The web's order: the press on the pill blurs the typed field first.
+    await typeTime(FIELD, 'Saturday', 'ends', '4pm')
+    await leaveWeek()
     await tapText('Venue hours')
     // Never two in flight: the switch waits for the week's save.
-    expect(held.map(each => each.body)).deep.equals([{ windows: existing([]) }])
-    const venueHours =
-      'Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
+    const typed = existing([{ weekday: 6, start: '08:00', end: '16:00' }])
+    expect(held.map(each => each.body)).deep.equals([{ windows: typed }])
     const pill = (label: string): string | null | undefined =>
       [...document.querySelectorAll('[role="tab"]')]
         .find(tab => tab.textContent === label)
         ?.getAttribute('aria-selected')
-    expect(pill('Venue hours')).equals('true')
-    expect(locked(venueHours)).equals(true)
-    await held[0].answer(owned({ windows: existing([]) }))
-    expect(locked(venueHours)).equals(true)
+    const onVenueHours = (): void => {
+      expect(pill('Venue hours')).equals('true')
+      expect(weekProps(FIELD).readOnly).equals(true)
+      expect(dayHours(FIELD, 'Saturday')).equals('8:00 AM to 6:00 PM')
+    }
+    onVenueHours()
+    // The switch writes the field's windows: the week reads its save.
+    expect(weekProps(FIELD).saving).equals(true)
+    await held[0].answer(owned({ windows: typed }))
+    onVenueHours()
     expect(held.map(each => each.body)).deep.equals([
-      { windows: existing([]) },
+      { windows: typed },
       { windows: null }
     ])
     await held[1].answer(owned({ windows: null }))
     expect(text()).includes('This field now uses the venue’s hours.')
-    expect(pill('Venue hours')).equals('true')
-    expect(locked(venueHours)).equals(true)
+    onVenueHours()
+    expect(weekProps(FIELD).saving).equals(false)
+    // A save its week asks now, on the venue's hours, sends nothing.
+    await act(async () => {
+      weekProps(FIELD).onChange([])
+    })
+    await settle(0)
+    expect(held).length(2)
+  })
+
+  it('drops the week’s burst when the field switches to the venue’s hours with the field focused', async () => {
+    const { client, held } = heldClient(
+      owned({ windows: existing([SATURDAY]) })
+    )
+    await mount(
+      <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
+    )
+    // A phone's order: the press leaves the typed field focused.
+    await typeTime(FIELD, 'Saturday', 'ends', '4pm')
+    await tapText('Venue hours')
+    expect(weekProps(FIELD).readOnly).equals(true)
+    await leaveWeek()
+    await unmount()
+    expect(held.map(each => each.body)).deep.equals([{ windows: null }])
   })
 
   it('keeps Save name in view and busy until its own change answers, and shows it again when refused', async () => {
@@ -723,44 +752,147 @@ describe('the field screen', () => {
         leagueId="lea_a"
       />
     )
-    await setDay(
-      'League hours from Existing hours: Saturday, 8:00 AM – 6:00 PM',
-      'Closed'
-    )
+    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
+    await leaveWeek()
+    const typed = existing([{ weekday: 6, start: '08:00', end: '16:00' }])
+    expect(weekProps(LEAGUE).saving).equals(true)
     // A blackout day added while the week's save is in flight waits for it.
     expect(locked('Use league hours')).equals(false)
     await press('Add blackout dates')
     await chooseDateRange('2027-03-10', '2027-03-10')
     expect(held.map(each => each.body)).deep.equals([
-      { windows: existing([]), blackouts: [], timedBlackouts: [] }
+      { windows: typed, blackouts: [], timedBlackouts: [] }
     ])
     expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(true)
     await answer(0)
     expect(held[1].body).deep.equals({
-      windows: existing([]),
+      windows: typed,
       blackouts: ['2027-03-10'],
       timedBlackouts: []
     })
+    // Only the blackout's save is left: the week reads nothing in flight.
+    expect(weekProps(LEAGUE).saving).equals(false)
     await answer(1)
     expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(true)
-    expect(
-      hasLabel('League hours from Existing hours: Saturday, Closed')
-    ).equals(true)
+    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 4:00 PM')
     // The reverse: a blackout save in flight, then the week's.
     await press('Remove blackout Wednesday, March 10, 2027')
-    await setDay('League hours from Existing hours: Saturday, Closed', 'Open')
+    await typeTime(LEAGUE, 'Saturday', 'ends', '5pm')
+    await leaveWeek()
     expect(held).length(3)
     await answer(2)
     expect(held[3].body).deep.equals({
-      windows: existing([opened(6)]),
+      windows: existing([{ weekday: 6, start: '08:00', end: '17:00' }]),
       blackouts: [],
       timedBlackouts: []
     })
     await answer(3)
     expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(false)
-    expect(
-      hasLabel('League hours from Existing hours: Saturday, 9:00 AM – 5:00 PM')
-    ).equals(true)
+    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 5:00 PM')
     expect(record.updates).deep.equals([])
+  })
+
+  it('passes both weeks the screen’s scroll', async () => {
+    const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
+    record.client.group = async () => leagueDetail(true)
+    record.client.leagueFieldHours = async () => ({
+      fieldId: 'fld_one',
+      windows: existing([SATURDAY]),
+      blackouts: [],
+      timedBlackouts: []
+    })
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    for (const week of [FIELD, LEAGUE])
+      expect(await keyboardScrolls(week)).deep.equals([
+        [weekField(week, 'Monday', 'starts'), 16, true]
+      ])
+  })
+
+  it('saves a burst pending as the screen goes, in the field’s week and the league’s', async () => {
+    const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
+    record.client.group = async () => leagueDetail(true)
+    record.client.leagueFieldHours = async () => ({
+      fieldId: 'fld_one',
+      windows: existing([SATURDAY]),
+      blackouts: [],
+      timedBlackouts: []
+    })
+    const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
+    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
+      league.push(body)
+      return { fieldId, ...body }
+    }
+    const show = async (): Promise<void> => {
+      await mount(
+        <FieldScreen
+          client={record.client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+          leagueId="lea_a"
+        />
+      )
+    }
+    const typed = existing([{ weekday: 6, start: '08:00', end: '16:00' }])
+    // A typed time, its field still focused.
+    await show()
+    await typeTime(FIELD, 'Saturday', 'ends', '4pm')
+    await unmount()
+    await show()
+    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
+    await unmount()
+    // A day turned off, within the idle.
+    await show()
+    await toggleDay(FIELD, 'Saturday')
+    await unmount()
+    await show()
+    await toggleDay(LEAGUE, 'Saturday')
+    await unmount()
+    await settle(0)
+    expect(record.updates).deep.equals([
+      { windows: typed },
+      { windows: existing([]) }
+    ])
+    expect(league).deep.equals([
+      { windows: typed, blackouts: [], timedBlackouts: [] },
+      { windows: existing([]), blackouts: [], timedBlackouts: [] }
+    ])
+  })
+
+  it('drops the league week’s burst when Use league hours is turned off', async () => {
+    const record = fakeClient(owned())
+    record.client.group = async () => leagueDetail(true)
+    record.client.leagueFieldHours = async () => ({
+      fieldId: 'fld_one',
+      windows: existing([SATURDAY]),
+      blackouts: [],
+      timedBlackouts: []
+    })
+    const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
+    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
+      league.push(body)
+      return { fieldId, ...body }
+    }
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
+    await tapLabel('Use league hours')
+    await settle(0)
+    expect(league).deep.equals([
+      { windows: null, blackouts: [], timedBlackouts: [] }
+    ])
+    expect(dayOn(FIELD, 'Saturday')).equals(true)
   })
 })

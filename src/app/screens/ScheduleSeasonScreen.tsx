@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Switch, Text, View } from 'react-native'
+import {
+  ActivityIndicator,
+  type ScrollView,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { seasonFields } from '../../common/autoScheduler/seasonZones'
@@ -30,8 +36,8 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
-import { WINDOW_OPEN_DEFAULT } from '../components/WeeklyHoursEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -94,6 +100,8 @@ export function ScheduleSeasonScreen({
       active.current = false
     }
   }, [leagueId, seasonId])
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const { headerHeight } = useHeaderSlot()
   const handoff = useHandoff(headerHeight)
   const progress = handoff.progress
@@ -221,7 +229,9 @@ export function ScheduleSeasonScreen({
   )
   if (season == null)
     return (
-      <Screen>
+      // The loaded screen's own Screen, which keeps the scroll ref it
+      // mounted with.
+      <Screen scrollRef={page}>
         <View style={styles.page}>
           {season === null ? (
             <Text style={styles.meta}>
@@ -293,7 +303,7 @@ export function ScheduleSeasonScreen({
       .catch(() => undefined)
   }
   return (
-    <Screen onScroll={handoff.handleScroll}>
+    <Screen scrollRef={page} onScroll={handoff.handleScroll}>
       <View style={styles.page}>
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -321,13 +331,14 @@ export function ScheduleSeasonScreen({
         <TimeWindowsEditor
           key={copied}
           label="Windows"
-          openDefault={WINDOW_OPEN_DEFAULT}
           value={windows}
           today={settings.startsOn}
           // The season's own last day: its settings' dates are its windows'.
           endDate={season.seasonDates?.endsOn ?? settings.endsOn}
           requireEnd
           disabled={busy}
+          saving={windowsSave.pending != null}
+          scrollToKeyboard={scrollPageToKeyboard(page)}
           onChange={periods => {
             if (copies.current !== copied) return
             setWindows(periods, 'Time windows saved.')

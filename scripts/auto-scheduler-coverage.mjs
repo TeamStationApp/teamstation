@@ -82,13 +82,13 @@ const tsSuites = [
   'src/server/events/teamEventSeasons.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
-  // PS2 lane B: the week's geometry.
+  // Practice Scheduling 2: the week of schedule blocks' geometry.
   'src/app/components/weekScheduleGeometry.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
   'src/common/clockText.test.ts',
-  // PS2 lane A: the week's pure helpers.
+  // Practice Scheduling 2: the week of schedule blocks' draft and its bursts.
   'src/app/components/weekScheduleDraft.test.ts',
   'src/server/venues/leagueFieldWindows.unit.test.ts',
   'src/server/routes/schedulingSetupRoutes.unit.test.ts',
@@ -213,9 +213,8 @@ const appSuites = [
   'src/app/screens/FieldScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
-  'src/app/components/WeeklyHoursEditor.test.tsx',
   'src/app/components/TimeWindowsEditor.test.tsx',
-  // PS2 lane A: the week's root, its days and fields.
+  // Practice Scheduling 2: the week of schedule blocks.
   'src/app/components/WeekScheduleBlocks.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
@@ -240,7 +239,7 @@ const appSuites = [
   'src/app/components/WideTable.test.tsx',
   'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
-  // PS2 lane B: the week's frame and track.
+  // Practice Scheduling 2: the week of schedule blocks' frame and track.
   'src/app/components/WeekScheduleFrame.test.tsx',
   'src/app/components/WeekScheduleTrack.test.tsx',
   'src/app/components/WeekScheduleTrack.native.test.tsx',
