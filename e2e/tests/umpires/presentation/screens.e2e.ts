@@ -34,6 +34,7 @@ import {
   tapCss,
   textOf,
   umpireGolden,
+  until,
   type Web
 } from '../../../rigs/umpires/web'
 
@@ -144,7 +145,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 6,
   guards: [],
-  faults: [],
+  faults: ['layout-shift', 'missing-font', 'hidden-element', 'socket-drop'],
   manual: false,
   scenarios: {
     // The before capture's screens (umpireBefore): Home's header wide and
@@ -177,6 +178,25 @@ export default defineHarness({
         'game-screen',
         { expect: [{ text: 'Demo Hawks' }], golden: umpireGolden() },
         wide.m
+      )
+      // A change to the game reaches the open screen over its socket, as the
+      // server announces a game's writes (`notifyGameChange`): it moves an
+      // hour later, and the screen follows with no reload.
+      const later = (at: string): string =>
+        new Date(Date.parse(at) - 86_400_000 + 3_600_000).toISOString()
+      await sql('update games set start_at = $1, end_at = $2 where id = $3', [
+        later(start),
+        later(end),
+        game
+      ])
+      await sql("select pg_notify('game_changes', $1)", [
+        JSON.stringify({ game, kind: 'game' })
+      ])
+      // The time reads with narrow no-break spaces and an en dash.
+      await until(
+        wide,
+        (shown: string) => new RegExp(shown).test(document.body.innerText),
+        String.raw`6:00\sPM\s.\s8:00\sPM`
       )
       const narrow = await open(ctx, world, 'ada', NARROW)
       await openPath(ctx, narrow, '/', 'Home')
