@@ -84,7 +84,7 @@ export function locationRoutes(
               throw error
             // With Google down there are simply no suggestions: no other
             // provider is asked, and the field stays free text.
-            reportOutage(error)
+            reportOutage('venue and address suggestions', error)
             return undefined
           })
         res.set('Cache-Control', 'no-store').json({

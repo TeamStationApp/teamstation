@@ -182,7 +182,7 @@ export function eventInfoRoutes(
                       isMapBusy(error)
                     )
                       throw error
-                    reportOutage(error)
+                    reportOutage('event map', error)
                     return {
                       latitude: null,
                       longitude: null,

@@ -4,13 +4,13 @@ import { expect } from 'chai'
 import type { Request, Response, Router } from 'express'
 import { afterEach, describe, it } from 'mocha'
 
-import { HttpError, invalidLocation, unavailable } from '../../common/errors'
+import { HttpError, invalidLocation } from '../../common/errors'
 import type { EventPlace } from '../../common/eventPlaces'
 import { withQueryReplies } from '../../test/queryReplies'
 import { EVENT_PLACE_ATTRIBUTION } from '../location/eventPlaces'
 import * as limits from '../location/googleLookupLimits'
 import { googleOutageReporter } from '../location/googleOutage'
-import type { GooglePlaces } from '../location/googlePlaces'
+import { type GooglePlaces, GoogleUnavailable } from '../location/googlePlaces'
 import { locationRoutes } from './location'
 
 const actor = { userId: 'manager', isAdmin: false, scopes: [] }
@@ -130,11 +130,11 @@ describe('event venue and address suggestions HTTP route', () => {
     ])
     expect(search.calls).deep.equals([])
   })
-  it('answers no places and no attribution while Google is down, never asks Photon, and reports it once in five minutes without the query (2.harness-review.2)', async () => {
+  it('answers no places and no attribution while Google is down, never asks Photon, and reports it once in five minutes, by lookup and status, without the query (2.harness-review.2, 3.harness-review.2)', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
     const search = photon()
     const stand = google(async () => {
-      throw unavailable('City lookup is unavailable')
+      throw new GoogleUnavailable('City lookup is unavailable', 'status 403')
     })
     const captured: Error[] = []
     const warned: string[] = []
@@ -167,7 +167,7 @@ describe('event venue and address suggestions HTTP route', () => {
     ])
     expect(search.calls).deep.equals([])
     expect(captured.map(error => error.message)).deep.equals([
-      'Google Places is unavailable: City lookup is unavailable'
+      'Google Places unavailable for venue and address suggestions: status 403'
     ])
     expect(warned).deep.equals(captured.map(error => error.message))
   })
@@ -185,7 +185,7 @@ describe('event venue and address suggestions HTTP route', () => {
       const router = locationRoutes(search, {
         db,
         googlePlaces: stand.googlePlaces,
-        reportGoogleOutage: error => reported.push(error)
+        reportGoogleOutage: (_lookup, error) => reported.push(error)
       })
       const error = await places(router, {
         kind: 'venue',

@@ -19,6 +19,7 @@ import {
 } from '../location/eventGeocoder'
 import * as limits from '../location/googleLookupLimits'
 import { googleOutageReporter } from '../location/googleOutage'
+import { GoogleUnavailable } from '../location/googlePlaces'
 import type { MediaContext } from '../media/mediaContext'
 import { eventInfoRoutes } from './eventInfo'
 
@@ -109,7 +110,7 @@ const teamRow: [string, unknown[]] = [
 
 /** A Google outage reporter on a clock the test moves, and what it sent. */
 function outageReports(): {
-  report: (error: Error) => void
+  report: ReturnType<typeof googleOutageReporter>
   captured: Error[]
   warned: string[]
   clock: { at: number }
@@ -133,7 +134,7 @@ describe('event location HTTP route', () => {
     const limit = mock.method(limits, 'limitGoogleLookup', async () => {})
     event()
     const google = geocoder(true, async () => {
-      throw unavailable('Google Places is unavailable')
+      throw new GoogleUnavailable('Map lookup is unavailable', 'status 403')
     })
     const outage = outageReports()
     await withQueryReplies([teamRow], async db => {
@@ -159,15 +160,17 @@ describe('event location HTTP route', () => {
     expect(limit.mock.calls.map(call => call.arguments.slice(1))).deep.equals([
       ['manager', true]
     ])
+    // A revoked or unbilled key reads as such, under the event map
+    // (3.harness-review.2).
     expect(outage.warned).deep.equals([
-      'Google Places is unavailable: Google Places is unavailable'
+      'Google Places unavailable for event map: status 403'
     ])
   })
   it('reports Google being down once across two Info reads within five minutes, without the address (2.harness-review.2)', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
     event()
     const google = geocoder(true, async () => {
-      throw unavailable('Map lookup is unavailable')
+      throw new GoogleUnavailable('City lookup is unavailable', 'timeout')
     })
     const outage = outageReports()
     await withQueryReplies([teamRow, teamRow], async db => {
@@ -186,7 +189,7 @@ describe('event location HTTP route', () => {
     })
     expect(google.calls).deep.equals([address, address])
     expect(outage.captured.map(error => error.message)).deep.equals([
-      'Google Places is unavailable: Map lookup is unavailable'
+      'Google Places unavailable for event map: timeout'
     ])
     expect(outage.warned).deep.equals(
       outage.captured.map(error => error.message)
@@ -237,7 +240,7 @@ describe('event location HTTP route', () => {
         geocoder: google,
         tileUrl,
         googleMapsApiKey: '',
-        reportGoogleOutage: error => reported.push(error)
+        reportGoogleOutage: (_lookup, error) => reported.push(error)
       })
       const error = await location(router).catch((e: unknown) => e)
       expect(error).equals(refused)
@@ -260,7 +263,7 @@ describe('event location HTTP route', () => {
         geocoder: google,
         tileUrl,
         googleMapsApiKey: '',
-        reportGoogleOutage: error => reported.push(error)
+        reportGoogleOutage: (_lookup, error) => reported.push(error)
       })
       // The route answers no body at all, so nothing says mapUnavailable.
       const error = await location(router).catch((e: unknown) => e)

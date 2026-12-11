@@ -1,6 +1,11 @@
 import { asArray, asNumber, asObject, asOptional, asString } from 'cleaners'
 
-import { invalidLocation, notFound, unavailable } from '../../common/errors'
+import {
+  HttpError,
+  invalidLocation,
+  notFound,
+  unavailable
+} from '../../common/errors'
 import type { EventPlace, EventPlaceKind } from '../../common/eventPlaces'
 import {
   asLocality,
@@ -9,6 +14,31 @@ import {
 } from '../../common/locality'
 import { coordinateTimezone } from './coordinateTimezone'
 import type { Coordinates } from './eventGeocoder'
+
+/**
+ * Google Places gave no usable answer. API clients are sent the plain
+ * `unavailable` it always was: the same code and message, and no details.
+ * The failure's kind (`status 403`, `timeout`, `no answer`, `unreadable
+ * reply`, `invalid coordinates`) is kept on `failure` for the outage report
+ * alone; it is not in `details`, so `toApiError` never sends it.
+ */
+export class GoogleUnavailable extends HttpError {
+  readonly failure: string
+
+  constructor(message: string, failure: string) {
+    super('unavailable', message)
+    this.failure = failure
+  }
+}
+
+/** Whether a fetch failed because its `AbortSignal.timeout` ran out. */
+function timedOut(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { name?: unknown }).name === 'TimeoutError'
+  )
+}
 
 export interface GooglePlaces {
   autocomplete: (query: string, session: string) => Promise<CitySuggestion[]>
@@ -151,15 +181,25 @@ export function googlePlaces({
         body: body == null ? undefined : JSON.stringify(body),
         signal: AbortSignal.timeout(timeoutMs)
       })
-    } catch {
-      throw unavailable('City lookup is unavailable')
+    } catch (error) {
+      throw new GoogleUnavailable(
+        'City lookup is unavailable',
+        timedOut(error) ? 'timeout' : 'no answer'
+      )
     }
     if (response.status === 404) throw notFound()
-    if (!response.ok) throw unavailable('City lookup is unavailable')
+    if (!response.ok)
+      throw new GoogleUnavailable(
+        'City lookup is unavailable',
+        `status ${response.status}`
+      )
     try {
       return await response.json()
-    } catch {
-      throw unavailable('City lookup is unavailable')
+    } catch (error) {
+      throw new GoogleUnavailable(
+        'City lookup is unavailable',
+        timedOut(error) ? 'timeout' : 'unreadable reply'
+      )
     }
   }
   return {
@@ -248,7 +288,10 @@ export function googlePlaces({
           }))
       } catch (error) {
         if (error instanceof TypeError)
-          throw unavailable('Place lookup is unavailable')
+          throw new GoogleUnavailable(
+            'Place lookup is unavailable',
+            'unreadable reply'
+          )
         throw error
       }
     },
@@ -271,11 +314,17 @@ export function googlePlaces({
           Math.abs(point.latitude) > 90 ||
           Math.abs(point.longitude) > 180
         )
-          throw unavailable('The map provider returned invalid coordinates')
+          throw new GoogleUnavailable(
+            'The map provider returned invalid coordinates',
+            'invalid coordinates'
+          )
         return point
       } catch (error) {
         if (error instanceof TypeError)
-          throw unavailable('Map lookup is unavailable')
+          throw new GoogleUnavailable(
+            'Map lookup is unavailable',
+            'unreadable reply'
+          )
         throw error
       }
     },
