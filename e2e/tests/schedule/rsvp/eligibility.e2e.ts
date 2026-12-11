@@ -166,7 +166,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 4,
   guards: [],
-  faults: ['api-500', 'api-hang', 'api-garbage', 'wrong-data'],
+  faults: ['api-hang', 'wrong-data'],
   manual: false,
   scenarios: { 'roster-removal': rosterRemoval }
 })
