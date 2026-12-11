@@ -1,3 +1,5 @@
+import { AssertionError } from 'node:assert'
+
 import { expect } from 'chai'
 import { WebSocket } from 'ws'
 
@@ -153,12 +155,22 @@ export function view(ctx: HarnessContext, gameId: string): Viewer {
     socket,
     states: [],
     times: [],
-    open: new Promise(resolve =>
+    // A socket the server closes before it opens is a viewer who never
+    // sees the board: a check that failed, not a wait that never ends.
+    open: new Promise((resolve, reject) => {
       socket.once('open', () => {
         resolve()
       })
-    )
+      socket.once('close', code => {
+        reject(
+          new AssertionError({
+            message: `a viewer's board socket closed (${code}) before it opened`
+          })
+        )
+      })
+    })
   }
+  viewer.open.catch(() => undefined)
   socket.on('message', data => {
     viewer.states.push(JSON.parse((data as Buffer).toString('utf8')))
     viewer.times.push(Date.now())
@@ -207,7 +219,7 @@ export async function publishAt(
   await new Promise((resolve, reject) => {
     socket.once('open', resolve)
     socket.once('close', code => {
-      reject(new Error(`publish socket closed ${code}`))
+      reject(new AssertionError({ message: `publish socket closed ${code}` }))
     })
   })
   const sentAt = Date.now()
