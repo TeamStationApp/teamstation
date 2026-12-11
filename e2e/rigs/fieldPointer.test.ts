@@ -192,7 +192,7 @@ describe('fieldPointer', function () {
         'eval',
         { script: 'return JSON.stringify([1, 2])', output: 'fieldProbe' }
       ],
-      ['tap', { x: 1, y: 3 }],
+      ['tap', { point: '1,3' }],
       ['drag', { from: { point: '1,2' }, to: { point: '3,5' }, duration: 600 }]
     ])
   })

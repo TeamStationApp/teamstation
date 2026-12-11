@@ -476,7 +476,7 @@ describe('scoringBrowser', function () {
       await browser.tap('Save')
       const names = fake.calls.map(call => call[0])
       expect(names.filter(name => name === 'evalBrowserScript')).length(1)
-      expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { x: 5, y: 40 }])
+      expect(fake.calls.at(-1)).deep.equals(['tapOnPoint', { point: '5,40' }])
     })
 
     it('reads the page', async function () {

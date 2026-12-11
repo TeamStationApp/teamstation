@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 
 import type { MaestroDevice } from '../../core/maestro'
+import { tapPoint } from '../tapPoint'
 
 /** What the soak's sign-ins need from the stack: its API and the mirror of its log. */
 export interface SignInStack {
@@ -217,10 +218,7 @@ async function tapExactly(device: LinkDevice, text: string): Promise<void> {
   const found = onScreen((await device.hierarchy()) as Node, text)
   if (found?.bounds == null) throw new Error(`no "${text}" on screen`)
   const { x, y, width, height } = found.bounds
-  await device.tapOnPoint({
-    x: Math.round(x + width / 2),
-    y: Math.round(y + height / 2)
-  })
+  await device.tapOnPoint(tapPoint({ x: x + width / 2, y: y + height / 2 }))
 }
 
 /**

@@ -39,7 +39,7 @@ export interface MaestroField {
     output: string
   }) => Promise<unknown>
   vars: () => Promise<Record<string, string>>
-  tapOnPoint: (options: { x: number; y: number }) => Promise<unknown>
+  tapOnPoint: (options: { point: string }) => Promise<unknown>
   dragAndDrop: (options: {
     from: { point: string }
     to: { point: string }
@@ -57,8 +57,8 @@ export function maestroDriver(m: MaestroField): FieldDriver {
       })
       return JSON.parse((await m.vars()).fieldProbe) as T
     },
-    tap: async ([x, y]) => {
-      await m.tapOnPoint({ x: Math.round(x), y: Math.round(y) })
+    tap: async at => {
+      await m.tapOnPoint({ point: point(at) })
     },
     drag: async (from, to) => {
       await m.dragAndDrop({

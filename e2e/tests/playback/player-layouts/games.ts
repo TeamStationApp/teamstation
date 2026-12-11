@@ -28,6 +28,7 @@ import {
   untilBroadcast
 } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * What the player-layouts, playback-controls and live-angles scenarios
@@ -826,8 +827,7 @@ export async function tapIn(
   y = 0.5
 ): Promise<void> {
   await web.m.tapOnPoint({
-    x: Math.round(box.x + box.w * x),
-    y: Math.round(box.y + box.h * y),
+    ...tapPoint({ x: box.x + box.w * x, y: box.y + box.h * y }),
     waitToSettleTimeoutMs: 0
   })
 }

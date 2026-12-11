@@ -3,6 +3,7 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness, type E2eContext } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 import {
   FIELD,
   MIC,
@@ -136,10 +137,7 @@ async function schedule(web: TessWeb): Promise<void> {
     })
     expect(point, 'the team Schedule pill').not.equals(null)
   }, 15000)
-  await web.m.tapOnPoint({
-    x: Math.round(point!.x),
-    y: Math.round(point!.y)
-  })
+  await web.m.tapOnPoint(tapPoint(point!))
   await web.shown('to play')
   await scrollPaneToTop(web)
 }
@@ -225,7 +223,7 @@ async function focusPage(web: TessWeb): Promise<void> {
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
   })
   expect(point, 'text on the pane to press').not.equals(null)
-  await web.m.tapOnPoint({ x: Math.round(point!.x), y: Math.round(point!.y) })
+  await web.m.tapOnPoint(tapPoint(point!))
   await web.m.evalBrowserScript({
     script: `const active = document.activeElement
       if (active instanceof HTMLElement && active !== document.body) active.blur()`

@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 import {
   addLevel,
   rows,
@@ -283,7 +284,7 @@ export default defineHarness({
         const r = n.getBoundingClientRect()
         return { x: Math.round(r.x + 2), y: Math.round(r.y + r.height / 2) }
       })
-      await web.m.tapOnPoint(padded)
+      await web.m.tapOnPoint(tapPoint(padded))
       expect(await attribute(web, season, 'aria-checked')).equals('true')
       await web.m.pressKey({ key: 'space' })
       await until(

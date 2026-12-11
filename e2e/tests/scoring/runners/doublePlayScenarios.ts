@@ -15,6 +15,7 @@ import {
 } from '../../../rigs/fieldPointer'
 import { nativeRunnerGeometry } from '../../../rigs/scoring/runnerFieldGeometry'
 import { windowOf } from '../../../rigs/scoring/scorerSheets'
+import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
 import { plateOf } from './runnerObservations'
 
@@ -259,7 +260,7 @@ export async function tapFielder(
   position: string
 ): Promise<void> {
   const at = (await field.field()).fielder(position, 5)
-  await field.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+  await field.m.tapOnPoint(tapPoint(at))
 }
 
 /** Holds the runner standing on `base` and lets go on the Out beside him. */

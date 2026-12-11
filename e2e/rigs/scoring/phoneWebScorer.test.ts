@@ -201,7 +201,7 @@ describe('phoneWebScorer', () => {
       0
     )
     expect(steps).deep.equals([
-      ['tapOnPoint', { x: 1, y: 3 }],
+      ['tapOnPoint', { point: '1,3' }],
       [
         'dragAndDrop',
         {

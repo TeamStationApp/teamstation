@@ -9,6 +9,7 @@ import { expect } from 'chai'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 const WIDTH = 402
 const HEIGHT = 874
@@ -167,7 +168,7 @@ export default defineHarness({
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
       })
       const point = `${Math.round(mic.x)},${Math.round(mic.y)}`
-      await m.tapOnPoint({ x: Math.round(mic.x), y: Math.round(mic.y) })
+      await m.tapOnPoint(tapPoint(mic))
       const status = async (text: string): Promise<void> => {
         await page.waitForFunction(
           (wanted: string, selector: string) => {

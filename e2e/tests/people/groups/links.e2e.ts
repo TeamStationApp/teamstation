@@ -9,6 +9,7 @@ import {
   rows
 } from '../../../rigs/people/creationWeb'
 import { containing } from '../../../rigs/people/creationWebLogic'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Linking the `league-pair` world's groups: a season adopting a team it
@@ -210,10 +211,7 @@ async function participationInvite(ctx: HarnessContext): Promise<void> {
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }, leave)
     expect(point, `the sheet's ${leave}`).not.equals(undefined)
-    await team.m.tapOnPoint({
-      x: Math.round(point!.x),
-      y: Math.round(point!.y)
-    })
+    await team.m.tapOnPoint(tapPoint(point!))
     // Gone from the settings on top; a covered screen may still hold its own.
     await team.gone(`[data-scene-role="top"] [aria-label="${leave}"]`)
     await ctx.checkpoint(

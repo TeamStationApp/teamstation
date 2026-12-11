@@ -217,8 +217,8 @@ describe('controls-and-layout-b rig', function () {
     await tap({ m, page }, 'Ball')
     await press({ m, page }, '[aria-label^="Undo "]')
     expect(steps.filter(([name]) => name === 'tapOnPoint')).deep.equals([
-      ['tapOnPoint', { x: 25, y: 40 }],
-      ['tapOnPoint', { x: 25, y: 40 }]
+      ['tapOnPoint', { point: '25,40' }],
+      ['tapOnPoint', { point: '25,40' }]
     ])
   })
 
@@ -370,7 +370,7 @@ describe('controls-and-layout-b rig', function () {
     const driver = field({ m, page })
     expect(await driver.evaluate('1')).deep.equals([7, 8])
     await driver.tap([1, 2])
-    expect(steps.at(-1)).deep.equals(['tapOnPoint', { x: 1, y: 2 }])
+    expect(steps.at(-1)).deep.equals(['tapOnPoint', { point: '1,2' }])
   })
 
   it('puts players on bases through Overrides', async function () {

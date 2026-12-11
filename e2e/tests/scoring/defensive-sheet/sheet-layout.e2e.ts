@@ -9,6 +9,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { scorePath, tapUntil } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The defensive sheet over the web scoring screen, portrait and landscape,
@@ -77,15 +78,19 @@ async function sheet(
       const v = new Vector3(player.position.x, 5, player.position.z).project(
         camera
       )
-      await m.tapOnPoint({
-        x: point.x + ((v.x + 1) * point.width) / 2,
-        y: point.y + ((1 - v.y) * point.height) / 2
-      })
+      await m.tapOnPoint(
+        tapPoint({
+          x: point.x + ((v.x + 1) * point.width) / 2,
+          y: point.y + ((1 - v.y) * point.height) / 2
+        })
+      )
     } else
-      await m.tapOnPoint({
-        x: point.x + point.width / 2,
-        y: point.y + point.height / 2
-      })
+      await m.tapOnPoint(
+        tapPoint({
+          x: point.x + point.width / 2,
+          y: point.y + point.height / 2
+        })
+      )
   }
   const shows = async (text: string): Promise<boolean> => {
     try {
@@ -157,7 +162,7 @@ async function sheet(
     output: 'point'
   })
   const cancel = JSON.parse((await m.vars()).point) as { x: number; y: number }
-  await m.tapOnPoint({ x: cancel.x, y: cancel.y })
+  await m.tapOnPoint(tapPoint(cancel))
   await m.assertVisible({ text: '^Assign pitcher$' })
   await tap('Create Player')
   await m.waitForAnimationToEnd({ timeout: 3000 })
@@ -174,7 +179,7 @@ async function sheet(
     output: 'point'
   })
   const create = JSON.parse((await m.vars()).point) as { x: number; y: number }
-  await m.tapOnPoint({ x: create.x, y: create.y })
+  await m.tapOnPoint(tapPoint(create))
   await m.assertVisible({ text: '^Assign pitcher$' })
   await m.assertNotVisible({ text: '^First Name$' })
   await m.assertVisible({ text: 'Assign P #22 Clayton K' })

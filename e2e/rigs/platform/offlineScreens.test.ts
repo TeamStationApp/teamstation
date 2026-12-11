@@ -177,7 +177,7 @@ describe('the offline screens rig', function () {
 
   describe('tapTopButton', function () {
     it("presses the sheet's button, not the row of the same name behind it", async function () {
-      const taps: Array<{ x: number; y: number }> = []
+      const taps: Array<{ point: string }> = []
       const button = (y: number, height: number): Record<string, unknown> => ({
         type: 'Button',
         text: 'Create Player',
@@ -198,13 +198,13 @@ describe('the offline screens rig', function () {
             button(535, 48)
           ]
         }),
-        tapOnPoint: async (point: { x: number; y: number }) => {
+        tapOnPoint: async (point: { point: string }) => {
           taps.push(point)
         }
       }
       const phone = new OfflinePhone({} as any, m, 'app', 'ios', {} as any)
       await phone.tapTopButton(/^Create Player$/)
-      expect(taps).deep.equals([{ x: 197, y: 559 }])
+      expect(taps).deep.equals([{ point: '197,559' }])
     })
   })
 })

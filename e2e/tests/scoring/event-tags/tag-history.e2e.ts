@@ -20,6 +20,7 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Tagging scoring events from the scoring screen's history, in Safari and
@@ -63,7 +64,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       return
     }
     const at = centre(match.bounds)
-    await m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+    await m.tapOnPoint(tapPoint(at))
   }
   // A history row's label reads what the row draws: its title (a completed
   // play's in its own wording), its description and its tag. The rows keep
@@ -106,7 +107,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
         new RegExp(`, tagged ${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)
       )
     const point = centre(row.bounds!)
-    await m.tapOnPoint({ x: Math.round(point.x), y: Math.round(point.y) })
+    await m.tapOnPoint(tapPoint(point))
   }
   const hold = async (): Promise<void> => {
     const undo = (await flat()).find(node =>
@@ -114,11 +115,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
     )
     expect(undo?.bounds, 'Undo control must be visible').to.not.equal(undefined)
     const at = centre(undo!.bounds!)
-    await m.tapOnPoint({
-      x: Math.round(at.x),
-      y: Math.round(at.y),
-      duration: 2200
-    })
+    await m.tapOnPoint({ ...tapPoint(at), duration: 2200 })
     await m.assertVisible({
       text: 'Tap event to assign a tag.',
       timeout: 10000
@@ -182,10 +179,12 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       node => node.text?.includes('Open debugger to view warnings.') === true
     )
     if (warning?.bounds != null)
-      await m.tapOnPoint({
-        x: Math.round(warning.bounds.x + warning.bounds.width - 24),
-        y: Math.round(warning.bounds.y + warning.bounds.height / 2)
-      })
+      await m.tapOnPoint(
+        tapPoint({
+          x: warning.bounds.x + warning.bounds.width - 24,
+          y: warning.bounds.y + warning.bounds.height / 2
+        })
+      )
   }
   try {
     await open(gameIds[0], true)
@@ -263,7 +262,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
         )
     })
     await shot('history')
-    await m.tapOnPoint({ x: 20, y: 200 })
+    await m.tapOnPoint(tapPoint({ x: 20, y: 200 }))
     await m.assertNotVisible({
       text: 'Tap event to assign a tag.',
       timeout: 10000
@@ -514,7 +513,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       "The game's Videos pill must be on screen"
     ).to.not.equal(undefined)
     const pill = centre(videos.bounds!)
-    await m.tapOnPoint({ x: Math.round(pill.x), y: Math.round(pill.y) })
+    await m.tapOnPoint(tapPoint(pill))
     // Host 01 in full to a viewer who may see full names, `Host 0` otherwise.
     await m.assertVisible({ text: 'Strikeout: Host 0.*', timeout: 20000 })
     // In points, kept clear of the screen's edges: a short phone's 700 sits
@@ -598,7 +597,7 @@ async function tagHistory(ctx: HarnessContext): Promise<void> {
       'Tagged highlight card must have visible bounds'
     ).to.not.equal(undefined)
     const at = centre(card!.bounds!)
-    await m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+    await m.tapOnPoint(tapPoint(at))
     await m.assertVisible({ text: 'Top 1st:.*great catch', timeout: 10000 })
     await shot('highlight')
     log(

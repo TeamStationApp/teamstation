@@ -321,7 +321,7 @@ describe('controls-and-layout-a', function () {
     expect(field.page).equals(page)
     expect(typeof field.field.tap).equals('function')
     await field.click('Ball')
-    expect(steps.at(-1)).deep.equals(['tapOnPoint', { x: 25, y: 40 }])
+    expect(steps.at(-1)).deep.equals(['tapOnPoint', { point: '25,40' }])
     await field.press('[aria-label^="Undo "]', 'Undo')
     await field.press('[aria-label="x"]')
     await field.shown('a')

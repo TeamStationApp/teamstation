@@ -1,5 +1,6 @@
 import { masonCannot } from '../../core/masonCannot'
 import { BlockedError } from '../../core/result'
+import { tapPoint } from '../tapPoint'
 
 /**
  * The slow-motion scenario's gestures and capture
@@ -44,7 +45,7 @@ export interface GestureDevice {
 function tapAt(point: Point): Record<string, unknown> {
   return {
     tapOnPoint: {
-      ...point,
+      ...tapPoint(point),
       waitToSettleTimeoutMs: 0,
       retryTapIfNoChange: false
     }

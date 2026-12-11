@@ -8,6 +8,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The header's two menus on a stack's own web build, at a phone's width and
@@ -248,7 +249,9 @@ export default defineHarness({
         })
 
         // An outside tap closes it.
-        await m.tapOnPoint({ x: PHONE.width / 2, y: PHONE.height - 60 })
+        await m.tapOnPoint(
+          tapPoint({ x: PHONE.width / 2, y: PHONE.height - 60 })
+        )
         await waitGone(page, PANEL)
 
         // Escape closes it and gives focus back to the picture.

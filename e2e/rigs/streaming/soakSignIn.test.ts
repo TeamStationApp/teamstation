@@ -173,7 +173,7 @@ describe('the soak sign-ins', function () {
         ]
       }),
       tapOnPoint: (arg: unknown) => {
-        if ((arg as { y: number }).y === 120) state = 'out'
+        if ((arg as { point: string }).point === '60,120') state = 'out'
       },
       openLink: () => {
         if (linkWorks) state = 'in'
@@ -213,10 +213,7 @@ describe('the soak sign-ins', function () {
     expect(held.state()).equals('out')
     expect(
       held.calls.filter(call => call[0] === 'tapOnPoint').map(call => call[1])
-    ).deep.equals([
-      { x: 60, y: 40 },
-      { x: 60, y: 120 }
-    ])
+    ).deep.equals([{ point: '60,40' }, { point: '60,120' }])
     expect(held.calls.find(call => call[0] === 'tapOn')![1]).deep.equals({
       text: 'Account, Clayton Kershaw'
     })
@@ -252,9 +249,9 @@ describe('the soak sign-ins', function () {
         ]
       }),
       tapOnPoint: (arg: unknown) => {
-        const { y } = arg as { y: number }
-        if (y === 120) state = 'asking'
-        if (y === 320 && state === 'asking') state = 'out'
+        const { point } = arg as { point: string }
+        if (point === '60,120') state = 'asking'
+        if (point === '60,320' && state === 'asking') state = 'out'
       }
     })
     await signOutApp(pending.device, 0)
@@ -356,7 +353,7 @@ describe('the account page', function () {
     await signOutApp(device, 0)
     expect(calls.filter(([name]) => name === 'tapOnPoint').at(-1)).deep.equals([
       'tapOnPoint',
-      { x: 200, y: 620 }
+      { point: '200,620' }
     ])
   })
 

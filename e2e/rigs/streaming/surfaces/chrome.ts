@@ -1,5 +1,6 @@
 import type { MaestroDevice } from '../../../core/maestro'
 import { BlockedError } from '../../../core/result'
+import { tapPoint } from '../../tapPoint'
 import { readClock, type TileClock } from '../clockReader'
 import type { ProbeTile } from '../soakRecords'
 import { playerBlock } from './hierarchy'
@@ -365,7 +366,7 @@ export class ChromeSurface implements SoakSurfaceDriver {
           throw error
       }
       if (attempt === 0) {
-        await this.device.tapOnPoint(this.gridPoint(block, 1, 0))
+        await this.device.tapOnPoint(tapPoint(this.gridPoint(block, 1, 0)))
       } else {
         await this.device.evalBrowserScript({
           script:
@@ -444,14 +445,16 @@ export class ChromeSurface implements SoakSurfaceDriver {
   /** Pauses or plays: a click on the grid's centre squares, the toggle. */
   async togglePause(): Promise<void> {
     const block = await this.player()
-    await this.device.tapOnPoint(this.gridPoint(block, 1, 1))
+    await this.device.tapOnPoint(tapPoint(this.gridPoint(block, 1, 1)))
   }
 
   /** Ten-second steps: clicks on the grid's back and forward squares, as on a phone. */
   async skip(steps: number[] = DEFAULT_SKIPS): Promise<void> {
     const block = await this.player()
     for (const step of steps) {
-      await this.device.tapOnPoint(this.gridPoint(block, step < 0 ? 0 : 3, 1))
+      await this.device.tapOnPoint(
+        tapPoint(this.gridPoint(block, step < 0 ? 0 : 3, 1))
+      )
       await this.sleep(400)
     }
   }

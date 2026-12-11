@@ -14,6 +14,7 @@ import {
 } from '../../src/test/rasterImage'
 import { keyboardOnScreen } from '../core/keyboard'
 import { Chat2Blocked, digest, need } from '../fixtures/chat2Fixture'
+import { tapPoint } from './tapPoint'
 
 export type Args = Record<string, unknown>
 export interface Chat2Device {
@@ -482,10 +483,7 @@ export async function queryExactTap(
     const box = bounds(object(object(found).element).bounds)
     if (box == null || box.width <= 0 || box.height <= 0) throw error
     return await tapOnPoint(
-      {
-        x: Math.round(box.x + box.width / 2),
-        y: Math.round(box.y + box.height / 2)
-      },
+      tapPoint({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
       options
     )
   }
@@ -551,7 +549,7 @@ export async function queryExactInput(
     x: Math.round(box.x + box.width / 2),
     y: Math.round(box.y + box.height / 2)
   }
-  await tapOnPoint(point, options)
+  await tapOnPoint(tapPoint(point), options)
   record({
     name: 'iOS input field found by its exact identifier query',
     id,

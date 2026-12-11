@@ -161,7 +161,7 @@ export interface HeldPointer {
 /** The parts of a Mason browser the scoring page is driven through. */
 export interface FieldDevice {
   openLink: (options: { link: string }) => Promise<unknown>
-  tapOnPoint: (options: { x: number; y: number }) => Promise<unknown>
+  tapOnPoint: (options: { point: string }) => Promise<unknown>
   pointerDown: (options: Record<string, unknown>) => Promise<unknown>
   pointerMove: (options: Record<string, unknown>) => Promise<unknown>
   pointerUp: (options: Record<string, unknown>) => Promise<unknown>
