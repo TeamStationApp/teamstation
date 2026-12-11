@@ -961,6 +961,35 @@ function percent(point: Point, screen: Box): string {
   return `${x}%,${y}%`
 }
 
+/**
+ * Scrolls the phone's screen until the node `id` sits in its middle fifth,
+ * by slow swipes along the left margin: a swipe from the middle of the
+ * screen, as `scrollUntilVisible` makes, lands on the field's map and pans
+ * the map instead.
+ */
+async function centerOnPhone(m: any, id: string): Promise<void> {
+  for (let swipe = 0; swipe < 16; swipe++) {
+    const all = await nodesOf(m)
+    const screen = all[0].bounds!
+    const node = all.find(item => item.id === id && item.bounds != null)
+    const off =
+      node == null
+        ? screen.height
+        : node.bounds!.y + node.bounds!.height / 2 - screen.height / 2
+    if (Math.abs(off) <= screen.height / 10) return
+    const along = Math.min(0.3, Math.max(0.08, Math.abs(off) / screen.height))
+    const from = off > 0 ? 0.5 + along / 2 : 0.5 - along / 2
+    const to = off > 0 ? 0.5 - along / 2 : 0.5 + along / 2
+    await m.swipe({
+      start: `3%,${Math.round(from * 100)}%`,
+      end: `3%,${Math.round(to * 100)}%`,
+      duration: 1000
+    })
+    await m.waitForAnimationToEnd()
+  }
+  throw new Error(`Could not bring ${id} to the middle of the screen`)
+}
+
 /** E22, in the phone app on the `setup` stage. */
 async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
   const { m, ids, visit } = await openStageApp(ctx, 'setup')
@@ -976,12 +1005,8 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
     ]
   )
   await visit(stagePaths(ids).field)
-  await m.scrollUntilVisible({
-    element: { id: 'week-block-mon' },
-    centerElement: true,
-    timeout: 20000
-  })
-  await m.waitForAnimationToEnd()
+  await m.assertVisible({ text: 'Field 1', timeout: 20000 })
+  await centerOnPhone(m, 'week-block-mon')
   const screen = (await nodesOf(m))[0].bounds!
   const endText = async (): Promise<string | undefined> =>
     (await nodeById(m, 'week-end-mon')).text
