@@ -7,6 +7,7 @@ import {
   unionTimedBlackouts
 } from '../../common/blackouts'
 import { monthDay } from '../../common/calendarDates'
+import { clockLabel } from '../../common/clockText'
 import {
   blackoutRanges,
   type DateRange,
@@ -24,7 +25,6 @@ import { PickerDialog } from './PickerDialog'
 import { RadioMark } from './RadioMark'
 import { settingRowStyles } from './settings/settingRowStyles'
 import { SettingToggleRow } from './settings/SettingToggleRow'
-import { clockLabel } from './WeeklyHoursEditor'
 
 /** "2027-07-04" as "Sunday, July 4, 2027". */
 export function dateLabel(date: string): string {
