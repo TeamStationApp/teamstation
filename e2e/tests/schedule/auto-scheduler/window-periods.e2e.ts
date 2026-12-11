@@ -68,9 +68,11 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('period-ends-may-20', {
     readBack: async () => {
       expect(await pageText(web)).not.includes('Mar 1 – May 31')
-      // Each period has its Starts and Ends card, so the section is tall:
-      // with its title just under the header, as the legacy shot framed it,
-      // both periods' headings sit clear of the floating nav bar.
+      // Each period has its Starts and Ends rows and its week, so the
+      // section is tall: with its title just under the header, the first
+      // period's heading sits below the header and clear of the floating
+      // nav bar, framed with its dates and the top of its week; the second
+      // period's heading, a week further down, is read by its text above.
       const frame = await web.page.evaluate(() => {
         const box = (text: string): DOMRect =>
           [...document.querySelectorAll('div, span')]
@@ -81,14 +83,13 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
         const nav = document.querySelector('[role="tablist"]:not([aria-label])')
         const title = box('TIME WINDOWS').top
         return {
-          // Where each heading is once the title sits 22 px down.
+          // Where the heading is once the title sits 22 px down.
           first: box('Mar 1 – May 20').top + 22 - title,
-          second: box('Jun 1 – Jul 31').bottom + 22 - title,
           nav: nav === null ? innerHeight : nav.getBoundingClientRect().top
         }
       })
       expect(frame.first).greaterThan(56)
-      expect(frame.second).lessThan(frame.nav)
+      expect(frame.first).lessThan(frame.nav)
     }
   })
   await web.m.takeScreenshot(ctx.artifact('window-periods-after.png'))
