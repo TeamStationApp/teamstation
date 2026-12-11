@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 
 import type { HarnessContext } from '../../../core/spec'
+import type { GoldenOptions } from '../../../core/visual'
+import { STATUS_BAR_VARIES } from '../../../rigs/platform/existingPlayerNative'
 import {
   GAME_ROW,
   isBannerColour,
@@ -30,6 +32,7 @@ import {
   otherScheduleRead,
   teamGameReads
 } from '../../../rigs/platform/requestLog'
+import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 /**
  * The offline cache on a real phone: the screens opened online paint again
@@ -41,6 +44,43 @@ import {
  */
 
 const golden = { mask: OFFLINE_MASK }
+
+/** The initials tiles the online screens draw: the scorer, Bruce Bochy, and the world's teams, league and season. */
+const INITIALS = ['BB', 'OO', 'OF', 'OH', 'OD']
+
+/** The texts of an online screen that follow the run's clock: times, days, months. */
+const CLOCK_TEXTS = [
+  /\d{1,2}:\d{2}.*/,
+  // Only the names and their abbreviations: "Marlins" or "Sunset" is no date.
+  /.*\b(Mon(day)?|Tue(s|sday)?|Wed(nesday)?|Thu(rs|rsday)?|Fri(day)?|Sat(urday)?|Sun(day)?)\b.*/,
+  /.*\b(Jan(uary)?|Feb(ruary)?|Mar(ch)?|Apr(il)?|May|June?|July?|Aug(ust)?|Sept?(ember)?|Oct(ober)?|Nov(ember)?|Dec(ember)?)\b.*/
+]
+
+/**
+ * An online screen's golden, read off the phone just before the checkpoint:
+ * a mask for each drawn text the run's clock or world makes (none asked for
+ * that is not drawn, which a real phone fails as not found), the season's
+ * row, whose dates (a month back to three ahead of the run) a phone reads
+ * only inside the row's own label, and the phone's own status bar, which no
+ * selector reaches.
+ */
+async function onlineGolden(
+  phone: OfflinePhone,
+  world: OfflineWorld
+): Promise<GoldenOptions> {
+  return {
+    ...(await seedGolden(phone.m, {
+      nonce: world.manifest.nonce,
+      // The season's row reads its run-relative dates under this one label;
+      // the initials tiles take their tint from the world's ids.
+      texts: [`Open ${NAMES.season}`, ...INITIALS],
+      // The past game's poster is the frame the player stopped on.
+      ids: ['emblem', 'gameVideoZones'],
+      patterns: CLOCK_TEXTS
+    })),
+    ...STATUS_BAR_VARIES
+  }
+}
 const ROW = { text: `.*${GAME_ROW.source}.*` }
 
 /** The season's own Home row: a team row's subtitle starts with its name too. */
@@ -178,13 +218,20 @@ export default offlineSpec({
       const phone = await openOfflinePhone(ctx, 'scorer')
       await phone.openTabRoot('schedule')
       await phone.schedulePill('Upcoming')
+      // The masks are read off the screen, so it has drawn its rows first.
+      await phone.waitFor(GAME_ROW, SLOW, phone.aboveTabBar)
       await ctx.checkpoint(
         'upcoming-online',
-        { expect: [ROW], golden },
+        { expect: [ROW], golden: await onlineGolden(phone, world) },
         phone.m
       )
       await phone.schedulePill('Past')
-      await ctx.checkpoint('past-online', { expect: [ROW], golden }, phone.m)
+      await phone.waitFor(GAME_ROW, SLOW, phone.aboveTabBar)
+      await ctx.checkpoint(
+        'past-online',
+        { expect: [ROW], golden: await onlineGolden(phone, world) },
+        phone.m
+      )
       const lit = await pastGameVideos(phone)
       await ctx.checkpoint(
         'past-video-online',
@@ -193,7 +240,7 @@ export default offlineSpec({
           readBack: async () => {
             expect(lit, 'the past game’s poster is drawn').greaterThan(0.2)
           },
-          golden
+          golden: await onlineGolden(phone, world)
         },
         phone.m
       )
@@ -201,9 +248,13 @@ export default offlineSpec({
         new RegExp(`^${NAMES.league}$`),
         `leagues/${world.league}`
       )
+      await phone.waitFor(new RegExp(`^Open ${NAMES.season}$`), 20000)
       await ctx.checkpoint(
         'league-online',
-        { expect: [{ text: `Open ${NAMES.season}` }], golden },
+        {
+          expect: [{ text: `Open ${NAMES.season}` }],
+          golden: await onlineGolden(phone, world)
+        },
         phone.m
       )
       await scoringOnline(phone)
