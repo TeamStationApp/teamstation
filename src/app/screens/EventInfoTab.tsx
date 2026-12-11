@@ -74,8 +74,9 @@ export function EventInfoTab({
   /**
    * Shows a passing notice (the address copied, or directions that cannot
    * open) over the page, as the app's toast: it never pushes the tab down.
+   * A failure comes with the error tone, so it never reads as a confirmation.
    */
-  onNotice?: (message: string) => void
+  onNotice?: (message: string, tone?: 'error') => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -205,7 +206,8 @@ export function EventInfoTab({
   const directionsFailed = (error: unknown): void => {
     if (live.current)
       onNotice?.(
-        error instanceof Error ? error.message : 'Directions could not open.'
+        error instanceof Error ? error.message : 'Directions could not open.',
+        'error'
       )
   }
   const directions = (): void => {
@@ -223,7 +225,7 @@ export function EventInfoTab({
     if (venueOnly && location == null) {
       // While Google is down a venue has no point, and its name alone could
       // route anywhere: say so rather than open the wrong place.
-      if (noMap) onNotice?.('Directions are unavailable right now.')
+      if (noMap) onNotice?.('Directions are unavailable right now.', 'error')
       return
     }
     const destination = venueOnly
@@ -239,7 +241,7 @@ export function EventInfoTab({
       },
       () => {
         if (live.current)
-          onNotice?.('The address could not be copied. Try again.')
+          onNotice?.('The address could not be copied. Try again.', 'error')
       }
     )
   }

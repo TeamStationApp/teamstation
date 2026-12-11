@@ -156,6 +156,8 @@ async function longPress(selector: string): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 0))
   })
 }
+/** Each notice the tab raised, with the tone it raised it in. */
+let raised: Array<{ message: string; tone?: 'error' }> = []
 /** The tab beside the shell's toast, which its notices go to. */
 function InfoWithToast({
   client
@@ -169,8 +171,9 @@ function InfoWithToast({
         client={client}
         eventId="g1"
         event={EVENT}
-        onNotice={message => {
-          setNotice({ id: Date.now(), message })
+        onNotice={(message, tone) => {
+          raised.push({ message, tone })
+          setNotice({ id: Date.now(), message, tone })
         }}
       />
       <SuccessToast notice={notice} />
@@ -178,6 +181,7 @@ function InfoWithToast({
   )
 }
 async function renderWithToast(client: TeamStationClient): Promise<void> {
+  raised = []
   const host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -196,11 +200,17 @@ const toast = (): HTMLElement | undefined =>
   )
 /**
  * The notice shows in the toast, which floats over the page, and nowhere in
- * the tab: no line of the tab's own pushes its cards down.
+ * the tab: no line of the tab's own pushes its cards down. A failure is
+ * raised with the error tone and drawn on the danger colour; a confirmation
+ * has no tone and keeps the blue tint.
  */
-function expectOverlaid(message: string): void {
+function expectOverlaid(message: string, tone?: 'error'): void {
+  expect(raised[raised.length - 1]).deep.equals({ message, tone })
   const shown = toast()
   expect(shown?.textContent).equals(message)
+  expect(getComputedStyle(shown!.parentElement!).backgroundColor).equals(
+    tone === 'error' ? 'rgba(186, 26, 26, 0.82)' : 'rgba(23, 105, 210, 0.82)'
+  )
   let floating: HTMLElement | null = shown!
   while (floating != null && getComputedStyle(floating).position !== 'absolute')
     floating = floating.parentElement
@@ -412,7 +422,7 @@ describe('event Info location and family controls', () => {
       expect(toast()).equals(undefined)
       await click('[data-testid="event-directions"]')
       expect(openedUrl).equals('')
-      expectOverlaid('Directions are unavailable right now.')
+      expectOverlaid('Directions are unavailable right now.', 'error')
     } finally {
       window.open = open
     }
@@ -439,7 +449,7 @@ describe('event Info location and family controls', () => {
       expectOverlaid('Address copied')
       refuse = true
       await longPress('[data-testid="event-directions"]')
-      expectOverlaid('The address could not be copied. Try again.')
+      expectOverlaid('The address could not be copied. Try again.', 'error')
     } finally {
       if (clipboard == null)
         delete (navigator as unknown as Record<string, unknown>).clipboard
@@ -611,7 +621,7 @@ describe('event Info location and family controls', () => {
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0))
       })
-      expectOverlaid('Pop-ups are blocked.')
+      expectOverlaid('Pop-ups are blocked.', 'error')
     } finally {
       window.open = open
       console.info = info

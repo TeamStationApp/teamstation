@@ -212,12 +212,12 @@ describe('the event page’s automatic and explicit sections', () => {
       tileUrl: 'https://example.test/{z}/{x}/{y}',
       mapUnavailable: true
     })
-    const shown: string[] = []
+    const shown: Array<[string, 'error' | undefined]> = []
     await render({
       client,
       gameId: 'g1',
-      onNotice: message => {
-        shown.push(message)
+      onNotice: (message, tone) => {
+        shown.push([message, tone])
       }
     })
     await act(async () => {
@@ -228,7 +228,9 @@ describe('the event page’s automatic and explicit sections', () => {
         .querySelector<HTMLElement>('[data-testid="event-directions"]')!
         .click()
     })
-    expect(shown).deep.equals(['Directions are unavailable right now.'])
+    expect(shown).deep.equals([
+      ['Directions are unavailable right now.', 'error']
+    ])
   })
 
   it('keeps hero button dimensions fixed as capabilities change and opens DJ separately', async () => {

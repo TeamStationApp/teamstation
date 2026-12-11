@@ -726,9 +726,12 @@ function Shell(props: AppProps): React.ReactElement {
   // whatever was linked to, and every move writes the new address.
   const [tab, setTab] = useState<NavTabId>(() => tabOf(currentRoute()))
   const [successNotice, setSuccessNotice] = useState<SuccessNotice>()
-  /** A screen's passing notice, in the shell's toast over the page. */
-  const notify = useCallback((message: string): void => {
-    setSuccessNotice({ id: Date.now(), message })
+  /**
+   * A screen's passing notice, in the shell's toast over the page; a failure
+   * comes with the error tone.
+   */
+  const notify = useCallback((message: string, tone?: 'error'): void => {
+    setSuccessNotice({ id: Date.now(), message, tone })
   }, [])
   /**
    * The address the app is on, as state rather than as a reading.

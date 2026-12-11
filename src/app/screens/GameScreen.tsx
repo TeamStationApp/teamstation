@@ -270,8 +270,11 @@ export interface GameScreenProps {
     name: string,
     from?: { seasonId?: string; teamId?: string; onTeam?: string }
   ) => void
-  /** Shows the Info tab's passing notices in the shell's toast. */
-  onNotice?: (message: string) => void
+  /**
+   * Shows the Info tab's passing notices in the shell's toast, failures with
+   * the error tone.
+   */
+  onNotice?: (message: string, tone?: 'error') => void
 }
 
 type Tab = 'info' | 'boxScore' | 'watch'

@@ -10,9 +10,15 @@ import { useBreakpoint } from './useBreakpoint'
 export interface SuccessNotice {
   id: number
   message: string
+  /** A failure: drawn on the danger colour, never as a confirmation. */
+  tone?: 'error'
 }
 
-/** Shell-level confirmation survives the screen that submitted the change. */
+/**
+ * Shell-level confirmation survives the screen that submitted the change.
+ * It carries confirmations on the blue tint, and failures, when the notice's
+ * `tone` is `'error'`, in the same pill on the theme's danger colour.
+ */
 export function SuccessToast({
   notice,
   bannerHeight = 0,
@@ -71,7 +77,13 @@ export function SuccessToast({
       ]}
     >
       <GlassView radius={theme.rem(2)} androidBlur style={styles.glass}>
-        <View style={styles.tint}>
+        <View
+          style={
+            notice.tone === 'error'
+              ? [styles.tint, styles.errorTint]
+              : styles.tint
+          }
+        >
           <Text
             accessibilityLiveRegion="polite"
             accessibilityRole="alert"
@@ -105,6 +117,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
     paddingHorizontal: theme.rem(1.5),
     paddingVertical: theme.rem(0.8)
   },
+  // A failure: the danger colour at the blue tint's opacity, rimmed in pale red.
+  errorTint: {
+    backgroundColor: translucent(theme.dangerColor, 0.82),
+    borderColor: 'rgba(255, 218, 214, 0.65)'
+  },
   text: {
     color: '#ffffff',
     fontFamily: theme.semiBoldTextFont,
@@ -112,3 +129,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     textAlign: 'center'
   }
 }))
+
+/** A theme's `#rrggbb` colour at an opacity, as CSS rgba(). */
+function translucent(hex: string, alpha: number): string {
+  const [r, g, b] = [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16))
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`
+}
