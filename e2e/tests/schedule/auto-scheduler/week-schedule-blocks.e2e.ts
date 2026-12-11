@@ -685,11 +685,9 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   await showMonday()
   before = await scrolled(web)
   const button = await boxOf(web, '[data-testid="week-day-mon"]')
-  await flick(
-    web.m,
-    { x: button.x + button.width / 2, y: button.y - 8 },
-    { x: 0, y: -200 }
-  )
+  const above = { x: button.x + button.width / 2, y: button.y - 8 }
+  // Up to 200 points, ending inside the page's viewport.
+  await flick(web.m, above, { x: 0, y: -Math.min(200, above.y - 8) })
   await ctx.checkpoint('flick-above-days-scrolls', {
     readBack: async () => {
       expect((await scrolled(web)).page).greaterThan(before.page)
