@@ -17,7 +17,11 @@ import {
   publishPracticeRun,
   selectSeasons
 } from '../../../rigs/schedule/practiceRuns'
-import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  DESKTOP,
+  tapUncovered,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   fillLabel,
@@ -81,6 +85,16 @@ async function verifyPublishedTeamCalendars(
   })
   await web.m.waitForAnimationToEnd()
   await web.m.takeScreenshot(ctx.artifact('practice-preview.png'))
+  // The preview's foot at the desktop size, before it is published: its last
+  // week and the space below.
+  await toPageEnd(web)
+  await ctx.checkpoint('preview-page-end', {
+    expect: [
+      { text: 'Loading practice preview', absent: true },
+      { text: 'Could not load the practice preview.', absent: true }
+    ]
+  })
+  await web.m.takeScreenshot(ctx.artifact('preview-page-end.png'))
   const before = await api(web, 'GET', '/me/notifications')
   const notices = await sqlRows(
     ctx,
