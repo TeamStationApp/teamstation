@@ -1,4 +1,5 @@
 import type { MaestroDevice } from '../../../core/maestro'
+import { tapPoint } from '../../tapPoint'
 import { readClock, type TileClock } from '../clockReader'
 import {
   centre,
@@ -107,7 +108,7 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
       // The block as the guard last measured it, when the tiles are hidden too.
       const block = playerBlock(readScreen(root)) ?? this.block
       if (block != null) {
-        await this.device.tapOnPoint(this.gridPoint(block, 1, 0))
+        await this.device.tapOnPoint(tapPoint(this.gridPoint(block, 1, 0)))
       }
       await this.sleep(500)
       root = await this.hierarchy()
@@ -198,7 +199,7 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
           )
         )
       )
-    await this.device.tapOnPoint(row)
+    await this.device.tapOnPoint(tapPoint(row))
     await this.sleep(300)
     await this.device.swipe({
       startX: at(from),
@@ -231,14 +232,16 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
    */
   async togglePause(): Promise<void> {
     const { block } = await this.player()
-    await this.device.tapOnPoint(this.gridPoint(block, 1, 1))
+    await this.device.tapOnPoint(tapPoint(this.gridPoint(block, 1, 1)))
   }
 
   /** Ten-second steps: taps on the grid's back and forward squares, which act unseen. */
   async skip(steps: number[] = DEFAULT_SKIPS): Promise<void> {
     const { block } = await this.player()
     for (const step of steps) {
-      await this.device.tapOnPoint(this.gridPoint(block, step < 0 ? 0 : 3, 1))
+      await this.device.tapOnPoint(
+        tapPoint(this.gridPoint(block, step < 0 ? 0 : 3, 1))
+      )
       await this.sleep(400)
     }
   }
@@ -250,7 +253,7 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
     const hold = Math.min(holdMs, this.options.maxHoldMs ?? holdMs)
     if (hold < holdMs) this.notes.push(`held ${hold} ms of ${holdMs}`)
     await this.device.tapOnPoint({
-      ...point,
+      ...tapPoint(point),
       longPress: true,
       duration: hold
     })
@@ -258,12 +261,12 @@ export abstract class TouchSurface implements SoakSurfaceDriver {
 
   async jumpToPresent(): Promise<void> {
     await this.player()
-    await this.device.tapOnPoint(await this.control(LABELS.jump))
+    await this.device.tapOnPoint(tapPoint(await this.control(LABELS.jump)))
   }
 
   async exitAndReenter(waitMs = 10000): Promise<void> {
     await this.player()
-    await this.device.tapOnPoint(await this.control(LABELS.close))
+    await this.device.tapOnPoint(tapPoint(await this.control(LABELS.close)))
     await this.sleep(waitMs)
     await this.openAngles()
   }

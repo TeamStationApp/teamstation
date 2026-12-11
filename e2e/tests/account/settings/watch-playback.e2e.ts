@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness, type WebSession } from '../../../core/spec'
 import { stackMedia } from '../../../rigs/media/stackSpace'
+import { tapPoint } from '../../../rigs/tapPoint'
 import {
   control,
   DESKTOP,
@@ -65,7 +66,7 @@ async function tapVideo(web: WebSession): Promise<void> {
       y: Math.round(r.y + r.height / 2)
     }
   })
-  await web.m.tapOnPoint(centre)
+  await web.m.tapOnPoint(tapPoint(centre))
 }
 
 export default defineHarness({

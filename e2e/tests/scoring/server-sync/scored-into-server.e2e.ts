@@ -44,6 +44,7 @@ import {
   waitSaved as waitScorerSaved,
   type WebScorer
 } from '../../../rigs/scoring/webScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The scoring screen against the stack's API, with nothing intercepted:
@@ -209,7 +210,7 @@ class Page {
       this.pointer.from = undefined
       if (from == null) return
       if (from[0] === at[0] && from[1] === at[1]) {
-        await this.m.tapOnPoint({ x: Math.round(at[0]), y: Math.round(at[1]) })
+        await this.m.tapOnPoint(tapPoint({ x: at[0], y: at[1] }))
         return
       }
       await this.m.dragAndDrop({
@@ -235,7 +236,7 @@ class Page {
         const r = node.getBoundingClientRect()
         return [r.x + r.width / 2, r.y + r.height / 2]
       })
-      await this.m.tapOnPoint({ x: Math.round(box[0]), y: Math.round(box[1]) })
+      await this.m.tapOnPoint(tapPoint({ x: box[0], y: box[1] }))
     }
     return {
       click,

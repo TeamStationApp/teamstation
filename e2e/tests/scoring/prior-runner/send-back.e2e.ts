@@ -27,6 +27,7 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Sending a runner back to the base he held before the prior play, on the
@@ -185,11 +186,7 @@ async function openField(ctx: HarnessContext): Promise<Field> {
           JSON.stringify({ p, size })
         ).to.equal(true)
       if (points.length === 1) {
-        await m.tapOnPoint({
-          x: Math.round(points[0].x),
-          y: Math.round(points[0].y),
-          duration: hold
-        })
+        await m.tapOnPoint({ ...tapPoint(points[0]), duration: hold })
         return
       }
       if (points.length > 2) {

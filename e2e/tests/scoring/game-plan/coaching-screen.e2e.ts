@@ -12,6 +12,7 @@ import {
 } from '../../../core/spec'
 import { stackSql } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Coach Game end to end on the web: the coaching screen's tabs, roster bar
@@ -743,10 +744,7 @@ class Web {
 
   /** A click at a point of the page. */
   async clickAt(point: Point): Promise<void> {
-    await this.m.tapOnPoint({
-      x: Math.round(point.x),
-      y: Math.round(point.y)
-    })
+    await this.m.tapOnPoint(tapPoint(point))
   }
 
   /**

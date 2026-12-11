@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 import { certify, rows, stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn } from '../../../rigs/umpires/session'
 import {
@@ -147,7 +148,7 @@ export default defineHarness({
         const r = n.getBoundingClientRect()
         return { x: Math.round(r.x + 2), y: Math.round(r.y + 2) }
       })
-      await web.m.tapOnPoint(point)
+      await web.m.tapOnPoint(tapPoint(point))
       await until(
         web,
         (css: string, old: string | null) =>

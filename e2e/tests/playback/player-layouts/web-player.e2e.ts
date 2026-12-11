@@ -13,6 +13,7 @@ import { mediaAt, wallAt } from '../../../../src/common/wallTimeline'
 import { masonCommand } from '../../../core/masonGap'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 import {
   GRID_VIDEOS,
   gridPath,
@@ -696,8 +697,7 @@ function gestures(touch: boolean) {
     const before = await settle(web)
     // Reveal first so the following gesture is allowed to scrub.
     await m.tapOnPoint({
-      x: Math.round(line.x + line.w * 0.5),
-      y: Math.round(row),
+      ...tapPoint({ x: line.x + line.w * 0.5, y: row }),
       waitToSettleTimeoutMs: 0
     })
     // The drag, read while the finger is still moving: the bar fades in,

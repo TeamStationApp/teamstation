@@ -12,6 +12,7 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The scoring screen's polish, on Safari on an iPhone and in the develop app
@@ -511,8 +512,10 @@ async function tagsAndExit(run: Sheets): Promise<void> {
       .at(-1)?.bounds
     assert(target != null)
     await s.m.tapOnPoint({
-      x: Math.round(target.x + target.width / 2),
-      y: Math.round(target.y + target.height / 2),
+      ...tapPoint({
+        x: target.x + target.width / 2,
+        y: target.y + target.height / 2
+      }),
       longPress: true,
       duration: s.native ? 2200 : 650
     })

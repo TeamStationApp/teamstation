@@ -6,12 +6,15 @@ import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
+import type { Chat2UI } from '../../../../src/test/chat2Ui'
+import type { Chat2Fixture } from '../../../fixtures/chat2Fixture'
 import {
   ANDROID_COMPOSER_CURSOR,
   androidComposerPairStable,
   compareComposerFrames,
   compareIosComposerFrames,
-  IOS_COMPOSER_CURSOR
+  IOS_COMPOSER_CURSOR,
+  Scenarios
 } from './conversationScenarios'
 
 const directory = mkdtempSync(join(tmpdir(), 'composer-frames-'))
@@ -226,5 +229,140 @@ describe('an adjacent pair of raw Android frames', function () {
         focused
       )
     ).equals(false)
+  })
+})
+
+/** A one-viewer fixture: all the Scenarios constructor reads. */
+const viewerFixture = {
+  conversations: { group: { id: 'group-1' } },
+  scenarioViewers: {},
+  viewers: { web: 'viewer', ios: 'viewer' },
+  actors: { viewer: { userId: 'user-1' } }
+} as unknown as Chat2Fixture
+
+describe('a tap the device driver acts on', function () {
+  it('taps a pinch-zoomed control at its visual-viewport point', async function () {
+    const taps: unknown[] = []
+    const scripts: string[] = []
+    const ui = {
+      surface: 'web',
+      scenario: 'zoomed',
+      native: false,
+      deadline: new AbortController().signal,
+      async dom(script: string): Promise<Record<string, unknown>> {
+        scripts.push(script)
+        if (script.includes('visualViewport'))
+          return { x: 120.4, y: 80.6, scale: 2, offsetLeft: 10, offsetTop: 20 }
+        if (script.includes('listening:true')) return { listening: true }
+        if (script.includes('seen:state.seen'))
+          return { seen: [{ type: 'pointerdown', x: 120, y: 81 }] }
+        return { focused: true }
+      },
+      device: {
+        async tapOnPoint(args: unknown): Promise<void> {
+          taps.push(args)
+        }
+      }
+    } as unknown as Chat2UI
+    const scenarios = new Scenarios(viewerFixture, ui)
+    await scenarios.tapZoomedWebControl({
+      name: 'composer',
+      css: '[data-testid="composer"]'
+    })
+    expect(taps).deep.equals([{ point: '120,81' }])
+    expect(scripts.some(s => s.includes('removeEventListener'))).equals(true)
+    expect(scenarios.observations.at(-1)).include({
+      zoomedWebTap: 'composer',
+      focused: true
+    })
+  })
+
+  it("touches an iPhone's status bar to reach the history's start", async function () {
+    this.timeout(10000)
+    const taps: unknown[] = []
+    const history = {
+      id: 'chat-message-history',
+      bounds: { x: 0, y: 100, width: 400, height: 500 }
+    }
+    const ui = {
+      surface: 'ios',
+      scenario: 'oldest',
+      native: true,
+      physical: true,
+      async nodes(): Promise<unknown[]> {
+        return taps.length === 0
+          ? [history, { id: 'chat-bubble-late', bounds: { y: 300 } }]
+          : [history, { id: 'chat-bubble-first', bounds: { y: 150 } }]
+      },
+      device: {
+        async tapOnPoint(args: unknown): Promise<void> {
+          taps.push(args)
+        }
+      }
+    } as unknown as Chat2UI
+    const scenarios = new Scenarios(viewerFixture, ui)
+    const found = await scenarios.nativeLoadedTarget(
+      { id: 'first' } as unknown as Parameters<
+        Scenarios['nativeLoadedTarget']
+      >[0],
+      new AbortController().signal,
+      'older'
+    )
+    expect(found).equals(true)
+    expect(taps).deep.equals([{ point: '60,20' }])
+    expect(scenarios.observations.at(-1)).include({ statusBarStart: 1 })
+  })
+
+  it("taps iOS's Cancel reply at its centre and sees the context row go", async function () {
+    const runDir = mkdtempSync(join(tmpdir(), 'cancel-reply-'))
+    const taps: unknown[] = []
+    let tapped = false
+    const band = (): Record<string, unknown> => ({
+      id: 'chat-composer-band',
+      bounds: tapped
+        ? { x: 0, y: 570, width: 400, height: 80 }
+        : { x: 0, y: 500, width: 400, height: 150 }
+    })
+    const png = PNG.sync.write(new PNG({ width: 2, height: 2 }))
+    const ui = {
+      surface: 'ios',
+      scenario: 'reply',
+      native: true,
+      runDir,
+      async iosRead(query: { id?: string }): Promise<Record<string, unknown>> {
+        if (query.id === 'chat-composer-band') return band()
+        if (query.id === 'chat-composer')
+          return {
+            id: 'chat-composer',
+            type: 'TextView',
+            enabled: true,
+            text: 'draft',
+            bounds: { x: 10, y: 580, width: 380, height: 60 }
+          }
+        return {
+          type: 'Button',
+          label: 'Cancel reply',
+          enabled: true,
+          bounds: { x: 300, y: 510, width: 80, height: 40 }
+        }
+      },
+      device: {
+        async tapOnPoint(args: unknown): Promise<void> {
+          taps.push(args)
+          tapped = true
+        },
+        async screenshot(): Promise<Uint8Array> {
+          return png
+        }
+      }
+    } as unknown as Chat2UI
+    try {
+      const scenarios = new Scenarios(viewerFixture, ui)
+      await scenarios.cancelReply(5000)
+      expect(taps).deep.equals([{ point: '340,530' }])
+      expect(scenarios.observations.at(-1)).include({ outcome: 'passed' })
+    } finally {
+      rmSync(runDir, { recursive: true, force: true })
+    }
   })
 })

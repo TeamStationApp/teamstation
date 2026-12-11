@@ -28,6 +28,7 @@ import {
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
 import { until } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The current defensive scoring setup on the web scorer, in a phone-wide
@@ -247,7 +248,7 @@ class Page {
 
   readonly mouse = {
     click: async (x: number, y: number): Promise<void> => {
-      await this.driver.tapOnPoint({ x, y })
+      await this.driver.tapOnPoint(tapPoint({ x, y }))
     }
   }
 

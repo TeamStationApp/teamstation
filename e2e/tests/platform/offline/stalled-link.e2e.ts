@@ -37,6 +37,7 @@ import {
   SWAP_MS,
   withinBudget
 } from '../../../rigs/platform/timing'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The scorer on a stalled link: the phone's traffic held 30 s each way
@@ -218,10 +219,12 @@ export default offlineSpec({
         )
         if (nested != null) await phone.tapNode(nested)
         else
-          await phone.m.tapOnPoint({
-            x: Math.round(phone.screen.width / 2),
-            y: Math.round(phone.screen.height * 0.12)
-          })
+          await phone.m.tapOnPoint(
+            tapPoint({
+              x: phone.screen.width / 2,
+              y: phone.screen.height * 0.12
+            })
+          )
         await pauseMs(1500)
         const all = await phone.nodes()
         const refreshing = all.some(n =>

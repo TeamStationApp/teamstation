@@ -27,6 +27,7 @@ import {
   waitInMapFrame
 } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The Info tab of a game with a whole team around it, in a desktop browser
@@ -186,7 +187,7 @@ async function info(
       point?.clear,
       `The ${JSON.stringify(selector)} control must be unobstructed`
     ).to.equal(true)
-    await m.tapOnPoint({ x: Math.round(point!.x), y: Math.round(point!.y) })
+    await m.tapOnPoint(tapPoint(point!))
   }
   const open = async (
     route: string,
@@ -647,7 +648,7 @@ export default defineHarness({
       await shot('map-tiles-retry.png')
       await m.clearNetworkMocks()
       const retry = await pointInMapFrame(web.page, '#retry-map-tiles')
-      await m.tapOnPoint({ x: Math.round(retry.x), y: Math.round(retry.y) })
+      await m.tapOnPoint(tapPoint(retry))
       await waitInMapFrame(
         web.page,
         `document.querySelector('#error').style.display==='none'`
@@ -912,7 +913,7 @@ export default defineHarness({
       const blocked = await web.evaluate<{ x: number; y: number }>(
         `(()=>{const rect=document.querySelector('[data-testid="event-type-0"]').getBoundingClientRect();return{x:rect.x+rect.width/2,y:rect.y+rect.height/2}})()`
       )
-      await m.tapOnPoint({ x: Math.round(blocked.x), y: Math.round(blocked.y) })
+      await m.tapOnPoint(tapPoint(blocked))
       expect(
         await web.evaluate(
           `document.querySelector('[data-testid="event-type-2"]').getAttribute('aria-checked')`

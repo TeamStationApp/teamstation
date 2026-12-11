@@ -37,7 +37,7 @@ export interface Device {
   hierarchy: () => Promise<unknown>
   evalBrowserScript: (params: Record<string, unknown>) => Promise<unknown>
   vars: () => Promise<Record<string, string>>
-  tapOnPoint: (params: { x: number; y: number }) => Promise<unknown>
+  tapOnPoint: (params: { point: string }) => Promise<unknown>
   dragAndDrop: (params: {
     from: { point: string }
     to: { point: string }

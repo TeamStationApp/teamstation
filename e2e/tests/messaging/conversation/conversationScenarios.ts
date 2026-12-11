@@ -59,6 +59,7 @@ import {
   until
 } from '../../../rigs/chat2Maestro'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /** A chat engine acting for one fixture person, with that person's own API session. */
 export interface ConversationPeer {
@@ -3275,7 +3276,9 @@ export class Scenarios {
         assert(climb.length < 20, 'Earlier control must mount near the start')
         climb.push({ rows })
         proof.earlierControlClimb = climb.length
-        await ui.device.tapOnPoint({ x: 60, y: 20 }, { signal: signal() })
+        await ui.device.tapOnPoint(tapPoint({ x: 60, y: 20 }), {
+          signal: signal()
+        })
         await new Promise(resolve => setTimeout(resolve, 1500))
       }
     }
@@ -3439,7 +3442,7 @@ export class Scenarios {
         const before = distance()
         const point = { x: 60, y: 20 }
         proof.statusBarScrollToTop = statusBar
-        await ui.device.tapOnPoint(point, { signal: signal() })
+        await ui.device.tapOnPoint(tapPoint(point), { signal: signal() })
         for (let reads = 0; reads < 5; reads++) {
           await new Promise(resolve => setTimeout(resolve, 1000))
           let next: Awaited<ReturnType<typeof read>>
@@ -3801,7 +3804,7 @@ export class Scenarios {
       ;(proof.pages as unknown[]).push(sample)
       signal.throwIfAborted()
       await ui.device.tapOnPoint(
-        { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+        tapPoint({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
         { signal }
       )
       // One iOS read of a long history takes seconds; the page load itself
@@ -3905,7 +3908,7 @@ export class Scenarios {
         while (touches < 20) {
           touches += 1
           const before = bubbles(nodes)
-          await ui.device.tapOnPoint({ x: 60, y: 20 }, { signal })
+          await ui.device.tapOnPoint(tapPoint({ x: 60, y: 20 }), { signal })
           await new Promise(resolve => setTimeout(resolve, 1500))
           nodes = await ui.nodes(undefined, signal)
           if (nodes.some(node => node.id === id) || bubbles(nodes) === before)
@@ -4502,7 +4505,7 @@ export class Scenarios {
       )
       const api = ui.device as unknown as {
         tapOnPoint: (
-          args: { x: number; y: number },
+          args: { point: string },
           options: { signal: AbortSignal }
         ) => Promise<unknown>
         screenshot: (options: { signal: AbortSignal }) => Promise<Uint8Array>
@@ -4512,7 +4515,7 @@ export class Scenarios {
         y: control.y + control.height / 2
       }
       proof.tap = tap
-      await api.tapOnPoint(tap, { signal })
+      await api.tapOnPoint(tapPoint(tap), { signal })
       const same = (a: number, b: number): boolean => Math.abs(a - b) <= 1
       const cleared = (after: Awaited<ReturnType<typeof measure>>): boolean => {
         const next = box(after.band)
@@ -9477,7 +9480,7 @@ export class Scenarios {
       `const key=${scriptLiteral(key)},seen=[];const on=e=>seen.push({type:e.type,x:e.clientX,y:e.clientY});for(const t of ['pointerdown','mousedown'])addEventListener(t,on,{capture:true});window[key]={seen,on};return {listening:true}`
     )
     try {
-      await ui.device.tapOnPoint(point, {
+      await ui.device.tapOnPoint(tapPoint(point), {
         signal: AbortSignal.any([ui.deadline, AbortSignal.timeout(15000)])
       })
     } finally {

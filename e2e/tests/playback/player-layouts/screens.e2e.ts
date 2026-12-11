@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 import {
   GRID_VIDEOS,
   gridPath,
@@ -60,8 +61,7 @@ function gridReady(count: number) {
         const r = icon.getBoundingClientRect()
         return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
       })()`)) as { x: number; y: number } | null
-      if (at != null)
-        await web.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+      if (at != null) await web.m.tapOnPoint(tapPoint(at))
       await pause(400)
     }
   }
@@ -113,7 +113,7 @@ const SHOTS: Shot[] = [
     ready: async web => {
       await gridReady(2)(web)
       // The bar comes up for the pointer at the bottom of the grid.
-      await web.m.tapOnPoint({ x: 640, y: 700 })
+      await web.m.tapOnPoint(tapPoint({ x: 640, y: 700 }))
       await pause(500)
     }
   }

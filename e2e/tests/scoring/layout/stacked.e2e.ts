@@ -18,6 +18,7 @@ import {
 import { measuredBoard } from '../../../rigs/fieldPointerLegacy'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
+import { tapPoint } from '../../../rigs/tapPoint'
 import { toneWav } from '../../../rigs/tessWeb'
 
 const cover = '[data-testid="rotate-to-portrait"]'
@@ -139,7 +140,7 @@ async function sideways(
         cover
       )
     ).equals(true)
-    await m.tapOnPoint({ x: Math.round(ball.x), y: Math.round(ball.y) })
+    await m.tapOnPoint(tapPoint(ball))
     await new Promise(resolve => setTimeout(resolve, 1500))
     expect(await pitches(page)).equals(before)
     writeFileSync(

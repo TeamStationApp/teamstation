@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import type { HarnessContext, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
 import { pressControl } from '../../../rigs/scoring/webScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 import { until } from '../scoreboard-server/boardSockets'
 
 /**
@@ -162,8 +163,7 @@ export async function longPress(
   const box = await target?.boundingBox()
   if (box == null) throw new Error(`${label} has no box`)
   await session.m.tapOnPoint({
-    x: Math.round(box.x + box.width / 3),
-    y: Math.round(box.y + box.height / 2),
+    ...tapPoint({ x: box.x + box.width / 3, y: box.y + box.height / 2 }),
     longPress: true,
     duration: 800
   })

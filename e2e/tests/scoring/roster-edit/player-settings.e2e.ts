@@ -26,6 +26,7 @@ import {
   textOf,
   until
 } from '../../../rigs/scoring/scorerSheets'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The scorekeeper's roster editor on the scoring screen, on Safari on an
@@ -1298,8 +1299,7 @@ async function regressions(run: Roster): Promise<void> {
   if (undo == null) await keepBook()
   assert(undo != null, 'The Undo strip still reads Ball once at rest')
   await s.m.tapOnPoint({
-    x: Math.round(undo.x + undo.width / 2),
-    y: Math.round(undo.y + undo.height / 2),
+    ...tapPoint({ x: undo.x + undo.width / 2, y: undo.y + undo.height / 2 }),
     longPress: true,
     duration: 650
   })

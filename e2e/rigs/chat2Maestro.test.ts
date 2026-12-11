@@ -10,6 +10,8 @@ import {
   flattenPublicHierarchy,
   namesTab,
   type PublicNode,
+  queryExactInput,
+  queryExactTap,
   readAndroidComposerKeyboard,
   tapImportedPhoto,
   tapSectionChip,
@@ -514,5 +516,53 @@ describe('reading the focused Android composer and its keyboard', function () {
     )
     expect(read.geometry).deep.equals({ composer, band, keyboard })
     expect(read.viewport).deep.equals(viewport)
+  })
+})
+
+describe('queryExact taps', function () {
+  const failed = (): Error =>
+    Object.assign(new Error('Element not found'), { code: 'COMMAND_FAILED' })
+
+  it('taps a text the snapshot left out at its centre, in the point form', async function () {
+    const taps: Args[] = []
+    await queryExactTap(
+      async () => {
+        throw failed()
+      },
+      async () => ({
+        element: {
+          text: 'Send',
+          bounds: { x: 10, y: 20, width: 41, height: 31 }
+        }
+      }),
+      async args => {
+        taps.push(args)
+      },
+      { text: '^Send$' }
+    )
+    expect(taps).deep.equals([{ point: '31,36' }])
+  })
+
+  it('taps a capped input field at its centre, in the point form, before typing', async function () {
+    const calls: Args[] = []
+    await queryExactInput(
+      async args => {
+        calls.push({ input: args })
+      },
+      async args => {
+        if (args.timeout === 1) throw failed()
+        return {
+          element: {
+            id: 'chat-composer',
+            bounds: { x: 0, y: 700, width: 390, height: 45 }
+          }
+        }
+      },
+      async args => {
+        calls.push(args)
+      },
+      { id: 'chat-composer', text: 'hi' }
+    )
+    expect(calls).deep.equals([{ point: '195,723' }, { input: { text: 'hi' } }])
   })
 })

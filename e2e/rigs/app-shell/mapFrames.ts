@@ -6,6 +6,7 @@ import { ROOT } from '../../core/manifest'
 import { readJson } from '../../core/readback'
 import type { HarnessContext, WebSession } from '../../core/spec'
 import { scriptLiteral } from '../pageScript'
+import { tapPoint } from '../tapPoint'
 import { jsonAnswer, keyedVenue, type VenueRead } from './mapFramesLogic'
 
 /**
@@ -209,7 +210,7 @@ export async function tapInMapFrame(
 ): Promise<void> {
   const { pointInMapFrame } = await import('../../../src/test/mapFrameProbe')
   const point = await pointInMapFrame(run.page, selector)
-  await run.m.tapOnPoint({ x: Math.round(point.x), y: Math.round(point.y) })
+  await run.m.tapOnPoint(tapPoint(point))
 }
 
 /** Waits for the app's own panel over a map frame that never started. */

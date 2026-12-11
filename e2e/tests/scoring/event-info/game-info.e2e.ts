@@ -17,6 +17,7 @@ import {
   sql,
   waitInMapFrame
 } from '../../../rigs/eventWeb'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * A game's Info tab and a team's events in a desktop browser: the map, the
@@ -231,7 +232,7 @@ export default defineHarness({
       await web.shot('map-tiles-retry.png')
       await m.clearNetworkMocks()
       const retry = await pointInMapFrame(page, '#retry-map-tiles')
-      await m.tapOnPoint({ x: Math.round(retry.x), y: Math.round(retry.y) })
+      await m.tapOnPoint(tapPoint(retry))
       await waitInMapFrame(
         page,
         `document.querySelector('#error').style.display==='none'`

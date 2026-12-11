@@ -7,6 +7,7 @@ import { STILL_MS } from '../../core/typeInto'
 import { navTab } from '../app/navTab'
 import { appLink, pointAtStack } from '../app/pointAtStack'
 import type { Scorer } from '../scoring/scorerSheets'
+import { tapPoint } from '../tapPoint'
 
 /**
  * The offline specs' phone: the caller's TeamStation build on the leased
@@ -244,8 +245,7 @@ export class OfflinePhone {
     const b = n.bounds
     if (b == null) throw new Error(`"${label(n)}" has no bounds to tap`)
     await this.m.tapOnPoint({
-      x: Math.round(b.x + b.width / 2),
-      y: Math.round(b.y + b.height / 2),
+      ...tapPoint({ x: b.x + b.width / 2, y: b.y + b.height / 2 }),
       ...(duration == null ? {} : { duration })
     })
   }

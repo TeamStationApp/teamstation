@@ -26,6 +26,7 @@ import {
 import { fakeMicrophone } from '../../../rigs/fakeMicrophone'
 import { dragLineupRow } from '../../../rigs/rosterDrag'
 import { maestroPage, playClip } from '../../../rigs/scoring/maestroPage'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * The roster screen and lineup dictation end to end, as the scorekeeper, in
@@ -771,7 +772,7 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       const r = node.getBoundingClientRect()
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
     })
-    await session.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+    await session.m.tapOnPoint(tapPoint(at))
     await page.waitForSelector('[aria-label="First Name"]', { hidden: true })
     expect(await page.$('[aria-label="Cancel"]')).not.equals(null)
     await tap('Cancel')

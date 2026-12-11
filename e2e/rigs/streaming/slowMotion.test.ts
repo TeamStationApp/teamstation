@@ -92,8 +92,7 @@ describe('slow motion on a leased phone', function () {
         },
         {
           tapOnPoint: {
-            x: 170,
-            y: 400,
+            point: '170,400',
             waitToSettleTimeoutMs: 0,
             retryTapIfNoChange: false
           }

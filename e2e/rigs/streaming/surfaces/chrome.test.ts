@@ -186,8 +186,8 @@ describe('the Chrome surface', function () {
     calls.length = 0
     await surface.skip()
     // The grid's back and forward squares over the 1440 × 810 block of videos.
-    const back = { x: 180, y: 304 }
-    const forward = { x: 1260, y: 304 }
+    const back = { point: '180,304' }
+    const forward = { point: '1260,304' }
     expect(calls.map(call => call[1])).deep.equals([
       back,
       back,
@@ -270,7 +270,7 @@ describe('the Chrome surface', function () {
       'tapOnPoint',
       'tapOn'
     ])
-    expect(calls[1][1]).deep.equals({ x: 540, y: 101 })
+    expect(calls[1][1]).deep.equals({ point: '540,101' })
     // Still down after the press: Tab shows them.
     calls.length = 0
     refusals = 2
@@ -422,7 +422,7 @@ describe('the Chrome surface', function () {
     const { surface, calls } = chrome([read()])
     await surface.togglePause()
     // The second column of the second row over the 1440 × 810 block of videos.
-    expect(calls).deep.equals([['tapOnPoint', { x: 540, y: 304 }]])
+    expect(calls).deep.equals([['tapOnPoint', { point: '540,304' }]])
   })
 
   it('rejoins a player it finds closed, notes it, and says when it stays closed', async function () {

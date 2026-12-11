@@ -11,6 +11,7 @@ import {
   sql
 } from '../../../rigs/eventWeb'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Create Game and Game Settings, end to end: the team suggestions API, then
@@ -112,7 +113,7 @@ async function scene(ctx: HarnessContext): Promise<Scene> {
       await new Promise(resolve => setTimeout(resolve, 120))
     }
     expect(point.clear, `${label} must be unobstructed`).to.equal(true)
-    await m.tapOnPoint({ x: Math.round(point.x), y: Math.round(point.y) })
+    await m.tapOnPoint(tapPoint(point))
   }
   const fill = async (label: string, text: string): Promise<void> => {
     const css = `[aria-label=${JSON.stringify(label)}]`

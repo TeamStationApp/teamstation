@@ -309,9 +309,8 @@ describe('the native app surface', function () {
     // The press grid's back and forward squares, in the second row of four
     // over the block of videos, which ends above the controls.
     const block = { x: 0, y: 0, width: 1024, height: 700 }
-    const square = (column: number): { x: number; y: number } => ({
-      x: Math.round(block.x + (block.width * (column + 0.5)) / 4),
-      y: Math.round(block.y + (block.height * 1.5) / 4)
+    const square = (column: number): { point: string } => ({
+      point: `${Math.round(block.x + (block.width * (column + 0.5)) / 4)},${Math.round(block.y + (block.height * 1.5) / 4)}`
     })
     expect(taps).deep.equals([
       ...DEFAULT_SKIPS.slice(0, 3).map(() => square(0)),
@@ -332,7 +331,7 @@ describe('the native app surface', function () {
     // The second column of the second row over the 1024 × 700 block of videos.
     expect(
       calls.filter(call => call[0] === 'tapOnPoint').map(call => call[1])
-    ).deep.equals([{ x: 384, y: 263 }])
+    ).deep.equals([{ point: '384,263' }])
   })
 
   it('brings hidden controls back with a tap on the view, and says when they never come', async function () {
@@ -350,8 +349,8 @@ describe('the native app surface', function () {
     ).deep.equals([
       // The grid's top-centre square over the block of videos, never its
       // centre, which would pause the picture.
-      { x: 384, y: 88 },
-      { x: 930, y: 662 }
+      { point: '384,88' },
+      { point: '930,662' }
     ])
     const never = appSurface({ hierarchy: {} })
     expect(
@@ -470,8 +469,7 @@ describe('the native app surface', function () {
     const { surface, calls } = appSurface({ hierarchy: sideways })
     await surface.scrub(0)
     expect(calls.find(call => call[0] === 'tapOnPoint')![1]).deep.equals({
-      x: 480,
-      y: 945
+      point: '480,945'
     })
     expect(calls.find(call => call[0] === 'swipe')![1]).deep.equals({
       startX: 1200,

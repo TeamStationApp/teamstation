@@ -8,6 +8,7 @@ import {
   type FieldGeometry,
   withPhoneScorer
 } from '../../../rigs/scoring/phoneWebScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /** The centre of the Safe target for a runner going to `base`. */
 function safeTarget(g: FieldGeometry, base: number): { x: number; y: number } {
@@ -172,10 +173,7 @@ async function fielded(
     if (outcome === 'Ground Out') {
       await s.visible('Tap or drag the next defender')
       const receiver = g.project(DEFENDERS['1B'].x, DEFENDERS['1B'].z, 6)
-      await s.m.tapOnPoint({
-        x: Math.round(receiver.x),
-        y: Math.round(receiver.y)
-      })
+      await s.m.tapOnPoint(tapPoint(receiver))
       await s.tap('Finish defensive play')
     }
     if (caught || outcome === 'Ground Out') await s.visible('Batter Player 2')
