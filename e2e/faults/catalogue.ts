@@ -57,6 +57,11 @@ export const EXCUSED: Record<string, Record<string, string>> = {
       'people plays no stream: no video element or audio track on its screens; the video category covers both.',
     'no-audio':
       'people plays no stream: no video element or audio track on its screens; the video category covers both.'
+  },
+  // The sponsor sample and reel preview are schedule's only videos.
+  schedule: {
+    'no-audio':
+      'Schedule plays its only videos, the sponsor sample and the reel preview, muted, and its sponsor spec asserts it, so a missing audio track changes nothing a person hears.'
   }
 }
 
