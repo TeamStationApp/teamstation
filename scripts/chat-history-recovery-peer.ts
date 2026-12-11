@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path'
 
 import { Agent, fetch as undiciFetch } from 'undici'
 
+import { nodePasswordKdf } from '../e2e/rigs/passwordKdfStub'
 import { ChatEngine } from '../src/app/chat/engine/engine'
 import {
   type ChatKeyStore,
@@ -19,8 +20,6 @@ import {
   recordToJson
 } from '../src/app/chat/keyRecord'
 import { TeamStationClient } from '../src/common/api'
-import { passwordBytes } from '../src/common/passwordProtocol'
-import { nativeArgon } from '../src/server/auth/passwords'
 import type { RecoveryFixtureOwner } from '../src/test/chatRecoveryFixtureContract'
 
 async function main(): Promise<void> {
@@ -67,8 +66,7 @@ async function main(): Promise<void> {
         ...init,
         dispatcher: connections
       })) as unknown as typeof fetch,
-    passwordKdf: async (password, parameters) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   await client.signInWithPassword(author.email, author.password)
   const store: ChatKeyStore = {

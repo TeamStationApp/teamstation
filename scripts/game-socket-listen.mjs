@@ -23,8 +23,7 @@ const require = createRequire(import.meta.url)
 require('sucrase/register')
 const { GameSocket } = require('../src/common/gameSocket.ts')
 const { TeamStationClient } = require('../src/common/api.ts')
-const { passwordBytes } = require('../src/common/passwordProtocol.ts')
-const { nativeArgon } = require('../src/server/auth/passwords.ts')
+const { nodePasswordKdf } = require('../e2e/rigs/passwordKdfStub.ts')
 
 const { values } = parseArgs({
   options: {
@@ -51,8 +50,7 @@ async function signIn() {
   }
   const client = new TeamStationClient({
     baseUrl: values.api,
-    passwordKdf: async (password, parameters) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   return (await client.signInWithPassword(values.email, values.password)).token
 }

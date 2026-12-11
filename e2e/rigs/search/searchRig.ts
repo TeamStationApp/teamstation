@@ -13,6 +13,7 @@ import {
   type StackControl,
   type WebSession
 } from '../../core/spec'
+import { nodePasswordKdf } from '../passwordKdfStub'
 
 /**
  * What the search scenarios share: a phone-sized browser on the stack's
@@ -210,12 +211,9 @@ export async function apiClient(
   account: FixtureAccount
 ): Promise<any> {
   const { TeamStationClient } = await import('../../../src/common/api')
-  const { passwordBytes } = await import('../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: apiBase(ctx),
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   await client.signInWithPassword(account.email, account.password)
   return client
