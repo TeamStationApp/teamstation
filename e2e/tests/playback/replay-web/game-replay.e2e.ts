@@ -32,6 +32,7 @@ import {
 } from '../../../rigs/fieldPointer'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * The replay in a browser at a phone's size (and a tablet's and a desktop's
@@ -346,6 +347,25 @@ async function pills(m: Device): Promise<void> {
   ] as const) {
     if (!wanted.includes(name)) continue
     await openGame(m, gameId)
+    // The final game's page reads the same every run, so its golden is what
+    // a lost font or a shifted page is caught by; its pictures, and its hero
+    // card (the fixture's game is set from today, so its date and time run
+    // over one line or two), are masked.
+    if (name === 'final')
+      await run().ctx.checkpoint(
+        'final-game',
+        {
+          expect: [{ text: 'Box score' }],
+          golden: {
+            mask: [
+              ...EMBLEMS,
+              { css: 'video', every: true },
+              { css: '[data-testid="event-hero"]' }
+            ]
+          }
+        },
+        m
+      )
     const labels = await pillLabels(m)
     console.log(`${name} pills: ${labels.join(', ')}`)
     assert.ok(labels.length >= 2, `${name}: no pills read`)
@@ -2849,7 +2869,16 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: [
+    'api-500',
+    'api-hang',
+    'api-garbage',
+    'wrong-data',
+    'missing-font',
+    'layout-shift',
+    'hidden-element',
+    'blank-screen'
+  ],
   manual: false,
   sendsNoMail: true,
   quarantine: {

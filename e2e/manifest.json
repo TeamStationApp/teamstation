@@ -29,7 +29,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "account/api-keys/channels",
       "file": "e2e/tests/account/api-keys/channels.e2e.ts"
@@ -63,7 +65,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "account/api-keys/channels",
       "file": "e2e/tests/account/api-keys/channels.e2e.ts"
@@ -97,7 +101,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "account/api-keys/channels",
       "file": "e2e/tests/account/api-keys/channels.e2e.ts"
@@ -1751,7 +1757,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -1792,7 +1800,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -1833,7 +1843,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -1874,7 +1886,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -1915,7 +1929,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -1956,7 +1972,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "hidden-element"
+      ],
       "manual": false,
       "spec": "account/settings/hero-and-gears",
       "file": "e2e/tests/account/settings/hero-and-gears.e2e.ts"
@@ -2649,7 +2667,10 @@
       "costUsd": 0,
       "minutes": 8,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "blank-screen"
+      ],
       "manual": false,
       "spec": "account/settings/pinned-sections",
       "file": "e2e/tests/account/settings/pinned-sections.e2e.ts"
@@ -2685,7 +2706,10 @@
       "costUsd": 0,
       "minutes": 8,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "blank-screen"
+      ],
       "manual": false,
       "spec": "account/settings/pinned-sections",
       "file": "e2e/tests/account/settings/pinned-sections.e2e.ts"
@@ -2721,7 +2745,10 @@
       "costUsd": 0,
       "minutes": 8,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "blank-screen"
+      ],
       "manual": false,
       "spec": "account/settings/pinned-sections",
       "file": "e2e/tests/account/settings/pinned-sections.e2e.ts"
@@ -2759,7 +2786,11 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "account/settings/profile-and-photo",
       "file": "e2e/tests/account/settings/profile-and-photo.e2e.ts"
@@ -2797,7 +2828,11 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "account/settings/profile-and-photo",
       "file": "e2e/tests/account/settings/profile-and-photo.e2e.ts"
@@ -2835,7 +2870,11 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "account/settings/profile-and-photo",
       "file": "e2e/tests/account/settings/profile-and-photo.e2e.ts"
@@ -3335,7 +3374,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3379,7 +3421,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3423,7 +3468,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3467,7 +3515,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3511,7 +3562,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3555,7 +3609,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "account/settings/team-settings",
       "file": "e2e/tests/account/settings/team-settings.e2e.ts"
@@ -3822,7 +3879,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "missing-font"
+      ],
       "manual": false,
       "spec": "account/sign-in/password",
       "file": "e2e/tests/account/sign-in/password.e2e.ts"
@@ -3882,7 +3941,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "missing-font"
+      ],
       "manual": false,
       "spec": "account/sign-in/password",
       "file": "e2e/tests/account/sign-in/password.e2e.ts"
@@ -3942,7 +4003,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "missing-font"
+      ],
       "manual": false,
       "spec": "account/sign-in/password",
       "file": "e2e/tests/account/sign-in/password.e2e.ts"
@@ -4002,7 +4065,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "missing-font"
+      ],
       "manual": false,
       "spec": "account/sign-in/password",
       "file": "e2e/tests/account/sign-in/password.e2e.ts"
@@ -4062,7 +4127,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "missing-font"
+      ],
       "manual": false,
       "spec": "account/sign-in/password",
       "file": "e2e/tests/account/sign-in/password.e2e.ts"
@@ -45215,7 +45282,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "frozen-video",
+        "no-audio"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/live-outage/viewers-ride-through",
@@ -45259,7 +45329,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "frozen-video",
+        "no-audio"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/live-outage/viewers-ride-through",
@@ -47764,7 +47837,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -47812,7 +47894,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -47860,7 +47951,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -47908,7 +48008,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -47956,7 +48065,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48004,7 +48122,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48052,7 +48179,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48100,7 +48236,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48148,7 +48293,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48196,7 +48350,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48244,7 +48407,16 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "missing-font",
+        "layout-shift",
+        "hidden-element",
+        "blank-screen"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "quarantine": {
@@ -48581,7 +48753,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "not-saved"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-log/change-log",
@@ -49101,7 +49275,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49136,7 +49312,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49171,7 +49349,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49206,7 +49386,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49241,7 +49423,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49276,7 +49460,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49311,7 +49497,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop"
+      ],
       "manual": false,
       "sendsNoMail": true,
       "spec": "playback/scoreboard-server/viewers",
@@ -49653,6 +49841,7 @@
       "minutes": 40,
       "guards": [],
       "faults": [
+        "app-crash",
         "blank-screen",
         "hidden-element"
       ],
@@ -50254,7 +50443,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50297,7 +50489,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50340,7 +50535,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50383,7 +50581,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50426,7 +50627,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50469,7 +50673,10 @@
       "guards": [],
       "faults": [
         "api-500",
-        "blank-screen"
+        "blank-screen",
+        "hidden-element",
+        "layout-shift",
+        "missing-font"
       ],
       "manual": false,
       "spec": "schedule/auto-scheduler/build-modal",
@@ -50509,7 +50716,11 @@
       "costUsd": 0,
       "minutes": 10,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-hang",
+        "api-garbage",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "schedule/auto-scheduler/constraint-saves",
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
@@ -50548,7 +50759,11 @@
       "costUsd": 0,
       "minutes": 10,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-hang",
+        "api-garbage",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "schedule/auto-scheduler/constraint-saves",
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
@@ -50587,7 +50802,11 @@
       "costUsd": 0,
       "minutes": 10,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-hang",
+        "api-garbage",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "schedule/auto-scheduler/constraint-saves",
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
@@ -52605,7 +52824,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52648,7 +52870,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52691,7 +52916,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52734,7 +52962,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52777,7 +53008,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52820,7 +53054,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52863,7 +53100,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52906,7 +53146,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52949,7 +53192,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -52992,7 +53238,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53035,7 +53284,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53078,7 +53330,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53121,7 +53376,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53164,7 +53422,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53207,7 +53468,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53250,7 +53514,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53293,7 +53560,10 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "socket-drop",
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "schedule/season/pages-and-game-settings",
       "file": "e2e/tests/schedule/season/pages-and-game-settings.e2e.ts"
@@ -53340,7 +53610,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53388,7 +53659,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53436,7 +53708,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53484,7 +53757,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53532,7 +53806,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53580,7 +53855,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -53628,7 +53904,8 @@
       "guards": [],
       "faults": [
         "blank-screen",
-        "hidden-element"
+        "hidden-element",
+        "frozen-video"
       ],
       "manual": false,
       "spec": "schedule/sponsors/admin",
@@ -76362,7 +76639,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76396,7 +76677,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76430,7 +76715,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76464,7 +76753,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76498,7 +76791,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76532,7 +76829,11 @@
       "costUsd": 0,
       "minutes": 4,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "not-saved"
+      ],
       "manual": false,
       "spec": "umpires/editing/certifications",
       "file": "e2e/tests/umpires/editing/certifications.e2e.ts"
@@ -76733,7 +77034,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76764,7 +77067,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76795,7 +77100,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76826,7 +77133,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76857,7 +77166,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76888,7 +77199,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -76919,7 +77232,9 @@
       "costUsd": 0,
       "minutes": 2,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "wrong-data"
+      ],
       "manual": false,
       "spec": "umpires/leaderboard/pages",
       "file": "e2e/tests/umpires/leaderboard/pages.e2e.ts"
@@ -77666,7 +77981,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77704,7 +78024,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77742,7 +78067,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77780,7 +78110,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77818,7 +78153,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77856,7 +78196,12 @@
       "costUsd": 0,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "layout-shift",
+        "missing-font",
+        "hidden-element",
+        "socket-drop"
+      ],
       "manual": false,
       "spec": "umpires/presentation/screens",
       "file": "e2e/tests/umpires/presentation/screens.e2e.ts"
@@ -77963,7 +78308,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78000,7 +78347,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78037,7 +78386,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78074,7 +78425,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78111,7 +78464,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78148,7 +78503,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78185,7 +78542,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78222,7 +78581,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78259,7 +78620,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78296,7 +78659,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78333,7 +78698,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78370,7 +78737,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78407,7 +78776,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78444,7 +78815,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78481,7 +78854,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78518,7 +78893,9 @@
       "costUsd": 0,
       "minutes": 12,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "api-garbage"
+      ],
       "manual": false,
       "spec": "umpires/schedule/layout",
       "file": "e2e/tests/umpires/schedule/layout.e2e.ts"
@@ -78552,7 +78929,9 @@
       "costUsd": 0,
       "minutes": 3,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "blank-screen"
+      ],
       "manual": false,
       "spec": "umpires/schedule/navigation",
       "file": "e2e/tests/umpires/schedule/navigation.e2e.ts"
