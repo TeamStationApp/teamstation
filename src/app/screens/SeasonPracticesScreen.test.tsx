@@ -7,6 +7,7 @@ import {
   asPracticeSettings,
   type PracticeSettings
 } from '../../common/practiceSettings'
+import { formatDateRange } from '../../common/seasonTimeFrames'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
   chooseDateRange,
@@ -119,6 +120,40 @@ describe('season practice settings', () => {
     expect(hasLabel('Practice hours: Monday, 5:00 PM – 9:00 PM')).equals(true)
     await tapLabel('Remove date window 2')
     expect(read().blocks).length(1)
+  })
+  it('keeps a date window’s range row title whole beside its range', async () => {
+    const { client } = fixture(
+      asPracticeSettings({
+        blocks: [
+          {
+            from: '2027-02-02',
+            until: '2027-03-06',
+            hours: [],
+            weekdayPractices: 1,
+            weekendPractices: 0
+          }
+        ]
+      })
+    )
+    await show(client)
+    const range = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="practice-block-1"] [role="button"] *'
+      )
+    ].find(
+      node =>
+        node.children.length === 0 &&
+        node.textContent === formatDateRange('2027-02-02', '2027-03-06')
+    )
+    expect(range).not.equals(undefined)
+    // The row's title column (ListRow's `flex: 1`) and the range split what
+    // the row leaves them in half. A range taking up to 60% of the window's
+    // inset card left the title too little and cut it on a phone.
+    const column = getComputedStyle(range!.parentElement!.firstElementChild!)
+    const value = getComputedStyle(range!)
+    expect(value.flexGrow).equals(column.flexGrow)
+    expect(value.flexBasis).equals(column.flexBasis)
+    expect(Number(value.flexGrow)).greaterThan(0)
   })
   it('lists previously selected fields and adds a practice-only registry field outside the league', async () => {
     const { client, read } = fixture(

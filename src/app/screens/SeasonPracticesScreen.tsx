@@ -57,7 +57,7 @@ function PracticeBlockCard({
           title="Date range"
           accessibilityLabel="Date range"
           end={
-            <Text style={styles.value}>
+            <Text style={[styles.value, styles.range]}>
               {formatDateRange(block.from, block.until)}
             </Text>
           }
@@ -442,6 +442,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
+  // A window's card is inset in its own box, narrower than the page's: the
+  // range shares what the row leaves with the title's column, half each, so
+  // the title stays whole on a phone and the range wraps in its own half.
+  range: { flex: 1 },
   page: { gap: theme.rem(1) },
   block: {
     gap: theme.rem(0.75),
