@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Text, View } from 'react-native'
 
 import { daysBetween, monthDay } from '../../common/calendarDates'
@@ -26,6 +26,7 @@ export function TimeWindowsEditor({
   value,
   onChange,
   disabled = false,
+  readOnly = false,
   today = calendarDateText(new Date())!,
   endDate,
   label = 'Time Windows',
@@ -34,7 +35,13 @@ export function TimeWindowsEditor({
 }: {
   value: WindowPeriod[]
   onChange: (windows: WindowPeriod[]) => void
+  /**
+   * Locks the date controls: Remove, Starts, Ends and Add. A save in flight
+   * never locks the hours, which only `readOnly` does.
+   */
   disabled?: boolean
+  /** The hours can be read and not changed. */
+  readOnly?: boolean
   today?: string
   endDate?: string
   label?: string
@@ -49,15 +56,39 @@ export function TimeWindowsEditor({
   const styles = getStyles(useTheme())
   const [choosing, setChoosing] = useState<Choosing | null>(null)
   const [error, setError] = useState('')
-  const change = (changed: WindowPeriod[]): void => {
+  // The windows as last given, read when a week's hours come in after the
+  // render it was drawn in (its unmount), so they land on what the host
+  // holds now.
+  const latest = useRef(value)
+  latest.current = value
+  // Each start a Starts row moved, to the window's start now: a week keyed
+  // by the old start still lands on its window.
+  const moved = useRef(new Map<string, string>())
+  const change = (changed: WindowPeriod[]): boolean => {
     const windows = requireEnd ? ended(changed) : changed
     try {
       asWindowPeriods(windows)
       setError('')
       onChange(windows)
+      return true
     } catch (failure) {
       setError(`${(failure as Error).message}.`)
+      return false
     }
+  }
+  // A week's hours land on its window by start, in the windows as they
+  // are now; a removed window's are dropped.
+  const changeHours = (from: string, hours: WindowPeriod['hours']): void => {
+    const windows = latest.current
+    const start = windows.some(period => period.from === from)
+      ? from
+      : moved.current.get(from)
+    if (start == null || !windows.some(period => period.from === start)) return
+    change(
+      windows.map(period =>
+        period.from === start ? { ...period, hours } : period
+      )
+    )
   }
   // A window without an end runs to the next one. The last runs to
   // `endDate` when that is after its start; one added after it runs as long
@@ -154,14 +185,10 @@ export function TimeWindowsEditor({
           <WeeklyHoursEditor
             label={`${label} from ${dateName(period.from)}`}
             value={period.hours}
-            disabled={disabled}
+            disabled={readOnly}
             openDefault={openDefault}
             onChange={hours => {
-              change(
-                value.map((each, i) =>
-                  i === index ? { ...each, hours } : each
-                )
-              )
+              changeHours(period.from, hours)
             }}
           />
         </View>
@@ -203,8 +230,9 @@ export function TimeWindowsEditor({
                   return
                 }
                 change(addWindowPeriod(value, date))
-              } else
-                change(
+              } else {
+                const from = value[choosing.index].from
+                const kept = change(
                   value
                     .map((period, i) =>
                       i === choosing.index
@@ -213,6 +241,12 @@ export function TimeWindowsEditor({
                     )
                     .sort((a, b) => a.from.localeCompare(b.from))
                 )
+                if (kept && choosing.end === 'from' && date !== from) {
+                  for (const [old, now] of moved.current)
+                    if (now === from) moved.current.set(old, date)
+                  moved.current.set(from, date)
+                }
+              }
             }}
             other={
               choosing !== 'add' && choosing.end === 'until' && !requireEnd

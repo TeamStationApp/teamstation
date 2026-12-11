@@ -315,6 +315,7 @@ export function FieldScreen({
             label="Field hours"
             value={fieldWindows}
             disabled={!editable || !ownHours || busy}
+            readOnly={!editable || !ownHours}
             onChange={windows => {
               save({ windows }, 'Time windows saved.').catch(() => undefined)
             }}
