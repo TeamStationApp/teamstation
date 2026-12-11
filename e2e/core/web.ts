@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import {
   applyEmulation,
   browserFor,
+  browserWindowSize,
   connectToMaestroChromium,
   deviceMetricsResizer,
-  type Emulation
+  type Emulation,
+  openAtRequestedSize
 } from './browserCdp'
 import { browserClassOf } from './goldens'
 import { attachDevice, connectDaemon, type MaestroDevice } from './maestro'
@@ -52,7 +54,7 @@ export async function openWebSession(
       appId: blank,
       extra: {
         browser: await browserFor(emulation),
-        windowSize: `${size.width}x${size.height}`,
+        windowSize: browserWindowSize(size, emulation),
         headed: false,
         userDataDir: profile
       }
@@ -64,6 +66,7 @@ export async function openWebSession(
     )
     const { browser, page } = connected
     await applyEmulation(page, emulation)
+    await openAtRequestedSize(page, size, emulation)
     return {
       m,
       page,

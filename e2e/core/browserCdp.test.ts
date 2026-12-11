@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
-import { browserFor, deviceMetricsResizer, resizeViewport } from './browserCdp'
+import {
+  browserFor,
+  browserWindowSize,
+  deviceMetricsResizer,
+  openAtRequestedSize,
+  resizeViewport
+} from './browserCdp'
 
 describe('the browser a scenario opens', function () {
   const was = process.env.TS_E2E_H264_CHROME
@@ -89,5 +95,69 @@ describe('resizing a web session', function () {
         { width: 430, height: 932, deviceScaleFactor: 1, mobile: true }
       ]
     ])
+  })
+})
+
+describe('the window a harness browser opens at', function () {
+  it('opens at the requested size unless the session names a wider one', function () {
+    expect(browserWindowSize({ width: 390, height: 844 })).equals('390x844')
+    expect(
+      browserWindowSize(
+        { width: 390, height: 844 },
+        { widest: { width: 1440, height: 900 } }
+      )
+    ).equals('1440x900')
+    expect(
+      browserWindowSize(
+        { width: 390, height: 3000 },
+        { widest: { width: 1440, height: 900 } }
+      )
+    ).equals('1440x3000')
+  })
+
+  const recorder = (): {
+    sent: Array<[string, unknown]>
+    page: Parameters<typeof openAtRequestedSize>[0]
+  } => {
+    const sent: Array<[string, unknown]> = []
+    return {
+      sent,
+      page: {
+        createCDPSession: async () => ({
+          send: async (method, params) => {
+            sent.push([method, params])
+          }
+        })
+      }
+    }
+  }
+
+  it('shrinks a session that names its widest size to the size it opened at', async function () {
+    const { sent, page } = recorder()
+    await openAtRequestedSize(
+      page,
+      { width: 390, height: 844 },
+      { widest: { width: 1440, height: 900 } }
+    )
+    expect(sent).deep.equals([
+      [
+        'Emulation.setDeviceMetricsOverride',
+        { width: 390, height: 844, deviceScaleFactor: 1, mobile: false }
+      ]
+    ])
+  })
+
+  it('leaves every other session, and a touch session, as it opened', async function () {
+    const { sent, page } = recorder()
+    await openAtRequestedSize(page, { width: 390, height: 844 })
+    await openAtRequestedSize(
+      page,
+      { width: 390, height: 844 },
+      {
+        widest: { width: 1440, height: 900 },
+        touch: { width: 390, height: 844 }
+      }
+    )
+    expect(sent).deep.equals([])
   })
 })

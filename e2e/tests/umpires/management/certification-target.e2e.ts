@@ -48,8 +48,12 @@ export default defineHarness({
       const { ids, accounts } = world
       const sql = stackSql(ctx)
       await certify(sql, accounts.uma.userId, ids.majors, ids.field)
+      // mason-gap:browser-resize-tap-bounds: Mason checks a tap against the
+      // window the session opened at, so the window opens at the widest size
+      // this scenario resizes to and the page starts NARROW inside it.
       const web = await signedIn(ctx, world, 'ada', NARROW, {
-        path: `/groups/league/${ids.league}/umpires`
+        path: `/groups/league/${ids.league}/umpires`,
+        widest: { width: 1440, height: 900 }
       })
       await element(web, '[data-testid="umpire-management-table"]')
       for (const width of [1440, 390]) {

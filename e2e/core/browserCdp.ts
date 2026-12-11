@@ -34,6 +34,14 @@ export interface Emulation {
   h264?: boolean
   /** Subscribe to requests and responses for scenarios that verify or hold real traffic. */
   observeNetwork?: boolean
+  /**
+   * The widest size this session will be resized to, when that is larger than
+   * the size it opens at: the window opens this large and the page is shrunk to
+   * the opening size (mason-gap:browser-resize-tap-bounds; see
+   * `browserWindowSize`). Mason's screenshots, and so goldens and AI checks,
+   * capture the whole window, so a session that sets it takes none.
+   */
+  widest?: { width: number; height: number }
 }
 
 /**
@@ -159,6 +167,42 @@ export async function resizeViewport(
     deviceScaleFactor: size.deviceScaleFactor ?? 1,
     mobile: size.mobile ?? false
   })
+}
+
+/**
+ * The `windowSize` a browser opens at. Mason's browser driver checks every
+ * tapOnPoint against the window it opened, not the size a later
+ * `resizeViewport` set, so a tap after growing past that window is refused
+ * ("x coordinate N out of screen bounds"): mason-gap:browser-resize-tap-bounds.
+ * Until Mason follows the page's size, a session that will grow names its
+ * widest size (`Emulation.widest`) and opens at that window, and
+ * `openAtRequestedSize` shrinks the page to the size it asked for, so the
+ * session only ever shrinks inside Mason's bounds. Without `widest` the window
+ * is the requested size, as before.
+ */
+export function browserWindowSize(
+  size: { width: number; height: number },
+  emulation: Emulation = {}
+): string {
+  const widest = emulation.widest ?? size
+  const width = Math.max(size.width, widest.width)
+  const height = Math.max(size.height, widest.height)
+  return `${width}x${height}`
+}
+
+/**
+ * Sets a freshly opened page to the size its scenario asked for, inside the
+ * larger window `browserWindowSize` opened for `Emulation.widest`
+ * (mason-gap:browser-resize-tap-bounds). Nothing to do without `widest`; a
+ * touch session already has its size from `applyEmulation`.
+ */
+export async function openAtRequestedSize(
+  page: ResizablePage,
+  size: { width: number; height: number },
+  emulation: Emulation = {}
+): Promise<void> {
+  if (emulation.widest == null || emulation.touch != null) return
+  await resizeViewport(page, { ...size, mobile: false })
 }
 
 /**

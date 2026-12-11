@@ -1769,6 +1769,8 @@ describe('the harness entry', function () {
   })
 
   it('runs platform/dump-world/sign-in on its dump world account, in the local browser', async function () {
+    const attached: any[] = []
+    const metrics: Array<[string, unknown]> = []
     const spec = loadSpec('e2e/tests/platform/dump-world/sign-in.e2e.ts', ROOT)
     const seen: string[] = []
     const browserDevice = {
@@ -1797,7 +1799,14 @@ describe('the harness entry', function () {
         apps: {},
         browser: { daemon: 'local', placement: 'droplet' }
       }),
-      { maestro: { attach: async () => browserDevice as any } },
+      {
+        maestro: {
+          attach: async (options: any) => {
+            attached.push(options)
+            return browserDevice as any
+          }
+        }
+      },
       {
         ...deps,
         connectPage: (async () => ({
@@ -1805,11 +1814,21 @@ describe('the harness entry', function () {
             version: async () => 'HeadlessChrome/128.0.0.0',
             disconnect: async () => undefined
           },
-          page: {}
+          page: {
+            createCDPSession: async () => ({
+              send: async (method: string, params: unknown) => {
+                metrics.push([method, params])
+              }
+            })
+          }
         })) as any
       }
     )
     expect(result.status).equals('passed')
+    // Without Emulation.widest the window is the size the scenario asked for,
+    // and the page is not resized (mason-gap:browser-resize-tap-bounds).
+    expect(attached[0].extra.windowSize).equals('402x874')
+    expect(metrics).deep.equals([])
     const coach = JSON.parse(
       readFileSync(
         join(ROOT, 'e2e/fixtures/dumps/coach-season-dump.accounts.json'),
