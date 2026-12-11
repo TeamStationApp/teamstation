@@ -58,6 +58,20 @@ describe('the week of schedule blocks', () => {
     await act(async () => {
       root!.render(<ThemeProvider>{element}</ThemeProvider>)
     })
+    // A desk's width, as the browser would measure it, so each column is
+    // wide enough for the full times; jsdom lays nothing out.
+    const frame = document.querySelector<
+      Element & {
+        __reactLayoutHandler?: (event: {
+          nativeEvent: { layout: { width: number; height: number } }
+        }) => void
+      }
+    >('[data-testid="week-frame"]')
+    await act(async () => {
+      frame?.__reactLayoutHandler?.({
+        nativeEvent: { layout: { width: 1200, height: 0 } }
+      })
+    })
   }
   async function mount(
     props: Partial<Omit<WeekScheduleBlocksProps, 'onChange'>> = {}
@@ -786,6 +800,42 @@ describe('the week of schedule blocks', () => {
     await wait(1600)
     expect(calls).deep.equals([
       [{ weekday: 1, start: '09:00', end: '18:30' }, WEDNESDAY]
+    ])
+  })
+
+  it('follows a mouse drag through the track on the web, and saves its times once after the idle', async () => {
+    await mount()
+    /** A mouse's pointer event, at `clientY` points down the track. */
+    async function pointer(
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      clientY: number
+    ): Promise<void> {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY,
+        button: 0
+      })
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+      await act(async () => {
+        ;(type === 'pointerdown' ? el('week-track-mon') : window).dispatchEvent(
+          event
+        )
+      })
+    }
+    // 16 points an hour: Monday's block ends at 5:00 PM, 272 points down.
+    await pointer('pointerdown', 272 + 4)
+    await pointer('pointermove', 272 + 4 + 8)
+    expect(field('end', 'mon').value).equals('5:30 PM')
+    expect(busy()).equals('true')
+    await pointer('pointermove', 272 + 4 + 16)
+    await pointer('pointerup', 272 + 4 + 16)
+    expect(field('end', 'mon').value).equals('6:00 PM')
+    expect(calls).deep.equals([])
+    await wait(1600)
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '09:00', end: '18:00' }, WEDNESDAY]
     ])
   })
 
