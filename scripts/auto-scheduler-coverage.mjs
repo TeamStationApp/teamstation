@@ -83,6 +83,7 @@ const tsSuites = [
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
   // PS2 lane B: the week's geometry.
+  'src/app/components/weekScheduleGeometry.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
