@@ -5,7 +5,7 @@ import { expect } from 'chai'
 
 import type { Emulation } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, isPageWaitTimeout } from '../../../core/result'
 import type {
   HarnessContext,
   StackControl,
@@ -112,6 +112,9 @@ export async function contains(
       text
     )
   } catch (error) {
+    // Only the wait running out is a check that failed: a closed page, a
+    // protocol error or a broken predicate is the test breaking, as it came.
+    if (!isPageWaitTimeout(error)) throw error
     const shown = await web.page
       .evaluate(() => document.body.innerText)
       .catch(() => '')

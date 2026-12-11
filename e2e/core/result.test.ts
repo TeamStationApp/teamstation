@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { isAssertion } from './result'
+import { isAssertion, isPageWaitTimeout } from './result'
 
 /** An error with puppeteer's name and message. */
 function named(name: string, message: string): Error {
@@ -11,7 +11,7 @@ function named(name: string, message: string): Error {
 }
 
 describe('telling a failed check from a broken test', function () {
-  it('takes assertions, maestro-d refusals and checkpoints as checks', function () {
+  it('takes assertions, maestro-d and Mason refusals and checkpoints as checks', function () {
     expect(
       isAssertion(named('AssertionError', 'expected 1 to equal 2'))
     ).equals(true)
@@ -19,6 +19,16 @@ describe('telling a failed check from a broken test', function () {
       true
     )
     expect(isAssertion(new Error('Checkpoint "home" differs'))).equals(true)
+    const refused = Object.assign(
+      named('MasonError', 'tapOn: Failed to find element (COMMAND_FAILED)'),
+      { code: 'COMMAND_FAILED' }
+    )
+    expect(isAssertion(refused)).equals(true)
+    const gone = Object.assign(
+      named('MasonError', 'daemon unavailable (DAEMON_UNAVAILABLE)'),
+      { code: 'DAEMON_UNAVAILABLE' }
+    )
+    expect(isAssertion(gone)).equals(false)
     expect(
       isAssertion(new Error('Cannot read properties of undefined'))
     ).equals(false)
@@ -44,5 +54,20 @@ describe('telling a failed check from a broken test', function () {
     expect(isAssertion(new Error('Waiting failed: 20000ms exceeded'))).equals(
       false
     )
+  })
+
+  it('knows a page wait that ran out from any other error a wait throws', function () {
+    expect(
+      isPageWaitTimeout(
+        named('TimeoutError', 'Waiting failed: 20000ms exceeded')
+      )
+    ).equals(true)
+    for (const other of [
+      named('TargetCloseError', 'Protocol error: Target closed'),
+      named('Error', 'Execution context was destroyed'),
+      named('TypeError', 'document.body is null'),
+      'Waiting failed: 20000ms exceeded'
+    ])
+      expect(isPageWaitTimeout(other)).equals(false)
   })
 })
