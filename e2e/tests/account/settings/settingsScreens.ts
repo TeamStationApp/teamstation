@@ -1,4 +1,6 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
+import { AssertionError } from 'node:assert'
+
 import { expect } from 'chai'
 
 import type { Emulation } from '../../../core/browserCdp'
@@ -113,9 +115,10 @@ export async function contains(
     const shown = await web.page
       .evaluate(() => document.body.innerText)
       .catch(() => '')
-    throw new Error(
-      `"${text}" never showed: ${String(error)}\n${shown.slice(0, 2000)}`
-    )
+    // Text that never showed is a check that failed, not the test breaking.
+    throw new AssertionError({
+      message: `"${text}" never showed: ${String(error)}\n${shown.slice(0, 2000)}`
+    })
   }
 }
 

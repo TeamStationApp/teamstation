@@ -673,7 +673,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
@@ -728,7 +730,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
@@ -783,7 +787,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
@@ -838,7 +844,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
@@ -893,7 +901,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
@@ -948,7 +958,9 @@
       "costUsd": 0,
       "minutes": 5,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "app-crash"
+      ],
       "manual": false,
       "spec": "account/password/native-form",
       "file": "e2e/tests/account/password/native-form.e2e.ts"
