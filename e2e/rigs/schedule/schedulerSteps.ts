@@ -439,6 +439,38 @@ export async function wheel(
   await new Promise(resolve => setTimeout(resolve, settleMs))
 }
 
+/**
+ * Wheels the page down as far as it goes, then waits for the scroller the
+ * wheel turned to hold at its end and for the page to stop moving: a page's
+ * foot, its last card and the space below it.
+ */
+export async function toPageEnd(web: WebSession): Promise<void> {
+  await wheel(web.m, 100_000)
+  await web.page.waitForFunction(
+    () => {
+      let node = document.elementFromPoint(innerWidth / 2, innerHeight * 0.7)
+      while (
+        node !== null &&
+        node !== document.body &&
+        !(
+          node.scrollHeight > node.clientHeight &&
+          /auto|scroll/.test(getComputedStyle(node).overflowY)
+        )
+      )
+        node = node.parentElement
+      const scroller =
+        node === null || node === document.body
+          ? document.documentElement
+          : node
+      return (
+        scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
+      )
+    },
+    { timeout: 15000 }
+  )
+  await web.m.waitForAnimationToEnd()
+}
+
 /** An API call as the signed-in page makes it, through maestro-d. */
 export interface PageAnswer {
   status: number

@@ -13,7 +13,8 @@ import {
   DESKTOP,
   pickTime,
   tapTarget,
-  tapUncovered
+  tapUncovered,
+  toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
@@ -202,6 +203,12 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
     }
   })
   await web.m.takeScreenshot(ctx.artifact('season-practices.png'))
+  // The page's foot at the desktop size: its last card and the space below.
+  await toPageEnd(web)
+  await ctx.checkpoint('practices-page-end', {
+    expect: [{ text: 'Add date window', timeout: 20000 }]
+  })
+  await web.m.takeScreenshot(ctx.artifact('practices-page-end.png'))
 }
 async function setCount(
   web: WebSession,
