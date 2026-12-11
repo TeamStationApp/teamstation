@@ -543,6 +543,12 @@ export interface E2eSpec {
    * the scenario's needs carry them (`e2e/core/scenarioNeeds.ts`).
    */
   scenarioNeeds?: Record<string, string[]>
+  /**
+   * Scenario name → the only surfaces it runs on, among the spec's own: a
+   * case that cannot happen on the others (no iOS keyboard sends a combining
+   * mark alone). The manifest lists it on these alone.
+   */
+  scenarioOn?: Record<string, Surface[]>
 }
 
 const ID = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/

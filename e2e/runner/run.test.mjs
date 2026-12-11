@@ -3607,6 +3607,36 @@ describe('the runner', () => {
       ).result.reason,
       'manual: a person must act'
     )
+    const kept = needsOf({
+      scenarios: ['a', 'b'],
+      surfaces: { 'ios-app': { devices: [] }, 'android-app': { devices: [] } }
+    })
+    const keptTo = await runOne(
+      options({ runDir: join(dir, 'r5'), scenario: 'b', surface: 'ios-app' }),
+      depsOf({
+        needs: kept,
+        harness: {
+          ...harnessOf(),
+          normalizedNeeds: (spec, scenario) =>
+            scenario === 'b'
+              ? {
+                  ...spec.needs,
+                  surfaces: {
+                    'android-app': spec.needs.surfaces['android-app']
+                  }
+                }
+              : spec.needs
+        }
+      })
+    )
+    assert.deepEqual(
+      [keptTo.code, keptTo.result.status, keptTo.result.reason],
+      [
+        3,
+        'harness-error',
+        'app-shell/splash/phone-launch#b runs on android-app, not ios-app; name one of those with --surface'
+      ]
+    )
     const crash = await runOne(
       options({ runDir: join(dir, 'r4') }),
       depsOf({
