@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { clockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/venues'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
@@ -22,12 +23,8 @@ export const WEEKDAYS = [
   'Saturday'
 ] as const
 
-/** "17:00" as "5:00 PM"; "24:00" is midnight. */
-export function clockLabel(time: string): string {
-  const [hour, minute] = time.split(':').map(Number)
-  const h = hour % 24
-  return `${h % 12 === 0 ? 12 : h % 12}:${String(minute).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
-}
+/** `clockLabel` lives in `src/common/clockText.ts`; the editor's importers still reach it here. */
+export { clockLabel }
 
 /** A day's hours as a row reads them. */
 export function hoursLabel(entry: WeekdayHours | undefined): string {

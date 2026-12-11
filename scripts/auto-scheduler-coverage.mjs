@@ -85,6 +85,7 @@ const tsSuites = [
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
+  'src/common/clockText.test.ts',
   'src/server/venues/leagueFieldWindows.unit.test.ts',
   'src/server/routes/schedulingSetupRoutes.unit.test.ts',
   'src/server/autoScheduler/blackoutBookings.unit.test.ts',
