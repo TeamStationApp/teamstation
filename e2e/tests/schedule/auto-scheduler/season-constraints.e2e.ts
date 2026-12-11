@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -278,8 +279,14 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
         { text: 'Season Scheduling Constraints' }
       ],
       readBack: async () => {
-        const after = await storedSettings(ctx, ids.season)
-        expect(after?.windows.length).greaterThan(settings!.windows.length)
+        // The screen shows the window from the tap, before its save
+        // answers: read until its row is stored.
+        await eventually(async () => {
+          const after = await storedSettings(ctx, ids.season)
+          expect(after?.windows.length, 'stored windows').greaterThan(
+            settings!.windows.length
+          )
+        })
       }
     },
     m
