@@ -6,6 +6,7 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
+  centerOnPhone,
   labelCss,
   labelled,
   literal,
@@ -176,12 +177,13 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).season(ids.playoffs))
   await m.assertVisible({ text: literal(NO_WINDOWS), timeout: 20000 })
   const copy = async (): Promise<void> => {
-    await m.scrollUntilVisible({
-      element: { text: 'Copy from another season' },
-      centerElement: true,
-      timeout: 20000
-    })
-    await m.waitForAnimationToEnd()
+    // Once the playoffs have a period, its week fills the middle of the
+    // screen, and a swipe from there holds instead of scrolling.
+    await centerOnPhone(
+      m,
+      node => node.text === 'Copy from another season',
+      'Copy from another season'
+    )
     await m.tapOn({ text: 'Copy from another season', timeout: 15000 })
     await m.waitForAnimationToEnd()
     await m.assertVisible({ text: 'Copy game windows from', timeout: 20000 })
@@ -226,13 +228,8 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
   // The notice is under the title, above where the second copy scrolled to.
-  await m.scrollUntilVisible({
-    element: { text: copiedText },
-    direction: 'UP',
-    maxScrolls: 10,
-    timeout: 20000
-  })
-  await m.waitForAnimationToEnd()
+  const notice = `Game windows copied from ${names.regular}.`
+  await centerOnPhone(m, node => node.text === notice, 'the notice')
   await ctx.checkpoint(
     'windows-replaced',
     {
