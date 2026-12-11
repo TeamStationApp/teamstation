@@ -47275,13 +47275,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "disabled": {
-        "issue": "https://github.com/TeamStationApp/teamstation/issues/242",
-        "reason": "in Safari a single-angle grid stays held after a seek: a paused Safari element buffers 0.4-0.8 s, under the 1 s the gate waits for",
-        "surfaces": [
-          "web-safari-ios"
-        ]
-      },
       "spec": "playback/reliability/phone-playback",
       "file": "e2e/tests/playback/reliability/phone-playback.e2e.ts"
     },
@@ -47359,13 +47352,6 @@
       "faults": [],
       "manual": false,
       "sendsNoMail": true,
-      "disabled": {
-        "issue": "https://github.com/TeamStationApp/teamstation/issues/242",
-        "reason": "in Safari a single-angle grid stays held after a seek: a paused Safari element buffers 0.4-0.8 s, under the 1 s the gate waits for",
-        "surfaces": [
-          "web-safari-ios"
-        ]
-      },
       "spec": "playback/reliability/phone-playback",
       "file": "e2e/tests/playback/reliability/phone-playback.e2e.ts"
     },
