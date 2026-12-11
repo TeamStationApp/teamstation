@@ -135,11 +135,22 @@ export function counterPlayed(
  * had not — what was actually seen standing still, never the gap to the next
  * sample — longer than `freezeMs`. Only the stretch after the start is judged.
  *
- * `readings`, the burned-in counter read from the same pictures, clear a
- * pair of pictures the luma calls the same: where the counter in them moved
- * on at about real speed (`counterPlayed`), the picture played and its
- * change was too small to measure, so that interval is no freeze. Where the
- * counter was not read, or stood still, the luma decides as before.
+ * `readings`, the burned-in counter read from the same pictures, say more
+ * than the luma can, both ways (`counterStart`):
+ *
+ * - where the counter is read in a picture and the next, the start is where
+ *   it says: picture `i` begins the play when the frame number moved on from
+ *   it at no more than `PLAYING_ADVANCE.max` of real time and `sustain`
+ *   changes follow, and the play began the counter's advance before the next
+ *   picture, at real speed — so the take's first frame or the landing held
+ *   while the rest arrives is no start however much the picture changed,
+ *   and a tile already playing in the first picture after the release
+ *   started there, not a whole screenshot later;
+ * - a pair of pictures the luma calls the same, over which the counter moved
+ *   on at about real speed (`counterPlayed`), played, and its change was too
+ *   small to measure, so that interval is no freeze.
+ *
+ * Where the counter was not read, the luma decides as before.
  */
 export function analyzeMotion(
   samples: MotionSample[],
@@ -150,23 +161,36 @@ export function analyzeMotion(
 ): MotionVerdict {
   const moved = (sample: MotionSample | undefined): boolean =>
     sample?.diff != null && sample.diff > rules.stillAtOrBelow
-  let startIndex = -1
-  for (let i = 0; i < samples.length; i++) {
-    if (samples[i].atMs < releaseAtMs) continue
-    let run = 0
-    while (run < rules.sustain && moved(samples[i + run])) run++
-    if (run === rules.sustain) {
-      startIndex = i
-      break
-    }
-  }
-  if (startIndex < 0) return { startMs: null, freezes: [], longestFreezeMs: 0 }
-
   const frames = new Map(readings.map(reading => [reading.atMs, reading.frame]))
   /** Picture `i` changed from the one before it, by its luma or its counter. */
   const changed = (i: number): boolean =>
     moved(samples[i]) ||
-    (i > 0 && counterPlayed(frames, samples[i - 1].atMs, samples[i].atMs, fps))
+    (i > 0 &&
+      i < samples.length &&
+      counterPlayed(frames, samples[i - 1].atMs, samples[i].atMs, fps))
+  let startIndex = -1
+  let startAtMs = 0
+  for (let i = 0; i < samples.length && startIndex < 0; i++) {
+    if (samples[i].atMs < releaseAtMs) continue
+    const counted = counterStart(frames, samples, i, fps)
+    if (counted === undefined) {
+      let run = 0
+      while (run < rules.sustain && moved(samples[i + run])) run++
+      if (run === rules.sustain) {
+        startIndex = i
+        startAtMs = samples[i].atMs
+      }
+    } else if (counted != null) {
+      let run = 0
+      while (run < rules.sustain && changed(i + 1 + run)) run++
+      if (run === rules.sustain) {
+        startIndex = i
+        startAtMs = counted
+      }
+    }
+  }
+  if (startIndex < 0) return { startMs: null, freezes: [], longestFreezeMs: 0 }
+
   const freezes: Freeze[] = []
   let lastChangeMs = samples[startIndex].atMs
   for (let i = startIndex + 1; i < samples.length; i++) {
@@ -182,13 +206,54 @@ export function analyzeMotion(
     pushFreeze(freezes, lastChangeMs, samples[lastIndex].atMs, rules)
   }
   return {
-    startMs: samples[startIndex].atMs - releaseAtMs,
+    startMs: Math.round(startAtMs - releaseAtMs),
     freezes,
     longestFreezeMs: freezes.reduce(
       (most, freeze) => Math.max(most, freeze.toMs - freeze.fromMs),
       0
     )
   }
+}
+
+/**
+ * What the counter says of picture `i` as a start: undefined when it was
+ * not read there and in the next picture, so it cannot say; null when it
+ * was and the picture did not begin the play — the frame number stood
+ * still, went back, or leapt on faster than `PLAYING_ADVANCE.max` of real
+ * time, as a landing or the take's first frame does; else when the play
+ * began: the next picture's time less the counter's advance at real speed,
+ * and never before picture `i`, where the frame shown was not yet moving on
+ * at real speed.
+ */
+export function counterStart(
+  frames: ReadonlyMap<number, number | null>,
+  samples: readonly MotionSample[],
+  i: number,
+  fps: number
+): number | null | undefined {
+  const here = samples[i]
+  const next = samples[i + 1]
+  if (here == null || next == null || next.atMs <= here.atMs) return undefined
+  const from = frames.get(here.atMs)
+  const to = frames.get(next.atMs)
+  if (from == null || to == null) return undefined
+  const advance = to - from
+  const rate = advance / (((next.atMs - here.atMs) / 1000) * fps)
+  if (advance <= 0 || rate > PLAYING_ADVANCE.max) return null
+  return Math.max(here.atMs, next.atMs - (advance / fps) * 1000)
+}
+
+/**
+ * The pictures the start and freeze checks judge: every one taken at or
+ * after the release, to the end of the step. The counter is read in each of
+ * them, so that no stretch the freeze check judges is left to the luma
+ * alone, and the counter is judged over the same stretch.
+ */
+export function judgedShots<T extends { atMs: number }>(
+  shots: readonly T[],
+  releaseAtMs: number
+): T[] {
+  return shots.filter(shot => shot.atMs >= releaseAtMs)
 }
 
 function pushFreeze(

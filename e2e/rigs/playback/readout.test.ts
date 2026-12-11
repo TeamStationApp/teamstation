@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 
 import { describe, it } from 'mocha'
 
-import { judgeReadout, parseReadout, type Readout } from './readout'
+import {
+  judgeReadout,
+  parseReadout,
+  type Readout,
+  readoutLines,
+  SINGLE_PLAYER
+} from './readout'
 
 function tile(name: string, atSec: number, playing = true): string {
   return `${name.padEnd(9)} buf 3.2s  ready 4  at ${atSec.toFixed(1)}  to ${atSec.toFixed(1)}  ${playing ? 'playing' : 'paused'}  ok`
@@ -199,5 +205,59 @@ describe('playback probe: readout', function () {
     assert.equal(verdict.pass, false)
     assert.deepEqual(verdict.reasons, ['no readout lines'])
     assert.equal(judgeReadout(snapshots([100])).rates['1st'], null)
+  })
+
+  it("reads the game page's own player's position, as Safari on an iPhone draws it over the counter", function () {
+    const texts = [
+      'Harbor Hawks',
+      'playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf 24.3–96.0',
+      'recovering false wants true suspended false',
+      'play@0 waiting@0 seeking@0 seeked@1 canplay@1 playing@1'
+    ]
+    const lines = readoutLines(texts)
+    assert.deepEqual(lines, [texts[1]])
+    const readout = parseReadout(lines, 1000)
+    assert.deepEqual(readout.tiles, [
+      {
+        name: SINGLE_PLAYER,
+        bufSec: 96.0 - 29.1,
+        ready: 4,
+        atSec: 29.1,
+        toSec: null,
+        playing: true,
+        stalledSec: null,
+        parked: null,
+        leftOut: false
+      }
+    ])
+    assert.equal(readout.clock, null)
+    const seeking = parseReadout(
+      ['paused ready 1 net 2 seeking at 0.0 seekable — buf — error 4'],
+      0
+    ).tiles[0]
+    assert.equal(seeking.playing, false)
+    assert.equal(seeking.bufSec, 0)
+    assert.equal(seeking.atSec, 0)
+  })
+
+  it("judges the page's own player from its position, and leaves it out under a grid", function () {
+    const at = (sec: number, playing = 'playing'): string =>
+      `${playing} ready 4 net 2 at ${sec.toFixed(1)} seekable 0.0–5630.3 buf 0.0–90.0`
+    const steady = [0, 1, 2, 3, 4, 5].map(index =>
+      parseReadout([at(29 + index * 2)], index * 2000)
+    )
+    assert.equal(judgeReadout(steady).pass, true)
+    const stuck = [0, 1, 2, 3, 4, 5].map(index =>
+      parseReadout([at(index < 2 ? 29 + index * 2 : 31)], index * 2000)
+    )
+    const verdict = judgeReadout(stuck)
+    assert.equal(verdict.pass, false)
+    assert.match(verdict.reasons.join(), /player stood still for 8000 ms/)
+    // Under the grid, the page's player waits paused: only the grid counts.
+    const under = parseReadout([at(31, 'paused'), tile('1st', 12)], 0)
+    assert.deepEqual(
+      under.tiles.map(one => one.name),
+      ['1st']
+    )
   })
 })
