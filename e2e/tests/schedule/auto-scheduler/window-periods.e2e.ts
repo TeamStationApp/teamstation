@@ -191,8 +191,8 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
   await copy()
   // The seasons start together, and the Regular season's June period starts
   // after the playoffs end, so only its first, open-ended period comes
-  // across.
-  const copied = [{ from: '2027-03-01', until: undefined }]
+  // across; the save cuts it at the playoffs' last day.
+  const copied = [{ from: '2027-03-01', until: '2027-05-31' }]
   await ctx.checkpoint(
     'windows-copied',
     {
