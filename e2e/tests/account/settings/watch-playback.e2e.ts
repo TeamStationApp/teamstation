@@ -57,23 +57,47 @@ async function waitFor(
   }
 }
 
-async function tapVideo(web: WebSession): Promise<void> {
-  // The tap goes to the window's own pixels, so the video is brought into
-  // view first: at the phone size it sits below the window's bottom.
-  const centre = await web.page.$eval('video', node => {
-    node.scrollIntoView({ block: 'center' })
-    const r = node.getBoundingClientRect()
-    return {
-      x: Math.round(r.x + r.width / 2),
-      y: Math.round(r.y + r.height / 2)
+async function tapVideo(web: WebSession, width: number): Promise<void> {
+  // After a resize the page lays out again for the new width: the video's
+  // centre is read once it has and stands still for two frames. The tap
+  // goes to the window's own pixels, and the page is not scrolled, which
+  // the pinned-pills check after the tap starts from.
+  await web.page.waitForFunction(
+    (wanted: number) => {
+      const video = document.querySelector('video')
+      return (
+        innerWidth === wanted &&
+        video !== null &&
+        video.getBoundingClientRect().right <= innerWidth
+      )
+    },
+    {},
+    width
+  )
+  const centre = await web.page.$eval('video', async node => {
+    let last = ''
+    for (let i = 0; i < 60; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const r = node.getBoundingClientRect()
+      const now = [r.x, r.y, r.width, r.height].join(',')
+      if (now === last) break
+      last = now
     }
+    const r = node.getBoundingClientRect()
+    const x = Math.round(r.x + r.width / 2)
+    const y = Math.round(r.y + r.height / 2)
+    const hit = document.elementFromPoint(x, y)
+    const layer =
+      hit === null ? null : hit.closest('[data-testid="gameVideoZones"]')
+    return { x, y, onPlayer: layer !== null }
   })
-  const point = `${centre.x},${centre.y}`
-  await web.m.tapOnPoint({ point })
-  // A first tap on a player whose controls are hidden only shows them; a
-  // second, while they show (2 s), plays.
-  await new Promise(resolve => setTimeout(resolve, 400))
-  if ((await videoState(web)).paused) await web.m.tapOnPoint({ point })
+  if (!centre.onPlayer) {
+    throw new Error(
+      `The video's centre (${centre.x}, ${centre.y}) is not on the player's tap layer`
+    )
+  }
+  // The centre plays or pauses, whether the controls show or not.
+  await web.m.tapOnPoint({ point: `${centre.x},${centre.y}` })
 }
 
 export default defineHarness({
@@ -139,7 +163,7 @@ export default defineHarness({
       await web.m.startRecording({ path: ctx.artifact('watch-pinning.mp4') })
       try {
         await web.resize(PHONE)
-        await tapVideo(web)
+        await tapVideo(web, PHONE.width)
         await waitFor(web, state => state.time > 0.5, 'started')
         await web.m.scroll({ direction: 'DOWN' })
         await web.m.waitForAnimationToEnd().catch(() => undefined)
@@ -201,7 +225,7 @@ export default defineHarness({
         await tap(web, 'Box score', 'tab')
         await tap(web, 'Videos', 'tab')
         await waitFor(web, state => state.ready >= 2, 'loaded again')
-        if ((await videoState(web)).paused) await tapVideo(web)
+        if ((await videoState(web)).paused) await tapVideo(web, PHONE.width)
         const returnedAt = (await videoState(web)).time
         await waitFor(
           web,
