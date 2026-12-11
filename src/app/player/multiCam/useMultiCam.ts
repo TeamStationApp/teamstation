@@ -2125,6 +2125,8 @@ export function useMultiCam(
     }
     setWaiting(false)
 
+    // Measurement only (never in a PR): redraw the readout while paused.
+    if (debug && !playing && instant != null) showReadout(instant, AHEAD_SEC)
     if (wallMs == null) return
 
     // Ended is a property of the moment as well as of the tiles: at the end
