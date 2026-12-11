@@ -138,6 +138,99 @@ export function withoutMisreads(
 }
 
 /**
+ * The readings with every misread (`withoutMisreads`) turned unread, the
+ * rest as they were, one for each picture: what the start, the freeze check
+ * and the counter's judge all go by, so that none of them takes a misread
+ * digit for a jump the others threw out.
+ */
+export function cleanReadings(
+  readings: readonly CounterReading[],
+  fps: number = PATTERN_FPS
+): CounterReading[] {
+  const kept = new Set(
+    withoutMisreads(
+      readings.filter(
+        (reading): reading is { atMs: number; frame: number } =>
+          reading.frame != null
+      ),
+      fps
+    )
+  )
+  return readings.map(reading =>
+    reading.frame == null ||
+    kept.has(reading as { atMs: number; frame: number })
+      ? reading
+      : { atMs: reading.atMs, frame: null }
+  )
+}
+
+/**
+ * Which angle's name the pictures showed first that is `want`: the time of
+ * the first read that names it, or null when none did. On a filmed angle
+ * switch, the old angle plays on until the new one arrives; a picture still
+ * showing the old name is not the new angle starting.
+ */
+export function firstShowing(
+  seen: ReadonlyArray<{ atMs: number; angle: string | null }>,
+  want: string
+): number | null {
+  return seen.find(one => one.angle === want)?.atMs ?? null
+}
+
+/**
+ * How long before the take's last frame the player is let stop: the app
+ * stops a quarter second short of its end (`END_SLACK_SEC`, `isFinished` in
+ * `src/app/player/multiCam/align.ts`), and a picture is read a little after
+ * it is shown.
+ */
+export const TAKE_END_SLACK_MS = 250
+
+/**
+ * When a play that began at `startAtMs` reaches the take's end, whose last
+ * frame is `lastFrame`: from the first reading at or after the start, at
+ * real speed, less `TAKE_END_SLACK_MS`. Null when no reading after the start
+ * was read.
+ */
+export function takeEndAt(
+  readings: readonly CounterReading[],
+  startAtMs: number,
+  lastFrame: number,
+  fps: number = PATTERN_FPS
+): number | null {
+  const landed = readings.find(
+    reading => reading.atMs >= startAtMs && reading.frame != null
+  )
+  if (landed?.frame == null) return null
+  return (
+    landed.atMs + ((lastFrame - landed.frame) / fps) * 1000 - TAKE_END_SLACK_MS
+  )
+}
+
+/**
+ * Whether a player that reached the take's end at `endAtMs` stopped there:
+ * every reading a second or more after it shows the last frame, give or
+ * take a second's frames. One that shows elsewhere — looped to the start,
+ * or stopped short — says why not; null when it stopped, or nothing was
+ * read after the end.
+ */
+export function stoppedAtEnd(
+  readings: readonly CounterReading[],
+  endAtMs: number,
+  lastFrame: number,
+  fps: number = PATTERN_FPS
+): string | null {
+  const wrong = readings.find(
+    reading =>
+      reading.atMs >= endAtMs + 1000 &&
+      reading.frame != null &&
+      Math.abs(reading.frame - lastFrame) > fps
+  )
+  return wrong == null
+    ? null
+    : `did not stop at the take's end (frame ${lastFrame}): showed frame ${String(wrong.frame)} ${Math.round(wrong.atMs - endAtMs)} ms after it`
+}
+
+/**
  * Where steady playback begins: the first reading from which the frame
  * number rises, at half real speed or better, at every one of the next `run`
  * readings. Before it, a picture that has just landed can still show the last
@@ -172,18 +265,27 @@ export function steadyFrom(
  * picture that stood still for at least the time between them. The rate is
  * measured from the first readable sample to the last, so the screenshot's
  * own jitter of a frame or two averages out over the window.
+ *
+ * `options.cleaned`: the readings went through `cleanReadings` already, as
+ * the start and freeze checks took them; they are judged as they are, not
+ * cleaned again. `options.rateUntilMs`: the rate is measured only up to
+ * then, the play window's end, while the repeats, the steps
+ * back and the readable count take every reading given: a screenshot that
+ * took seconds to come back after the window says nothing of the play's
+ * speed, but a frame standing still there is still a freeze.
  */
 export function judgeCounter(
   readings: CounterReading[],
   rules: CounterRules = COUNTER_RULES,
-  fps: number = PATTERN_FPS
+  fps: number = PATTERN_FPS,
+  options: { cleaned?: boolean; rateUntilMs?: number } = {}
 ): CounterVerdict {
-  const read = withoutMisreads(
-    readings.filter(
-      (reading): reading is { atMs: number; frame: number } =>
-        reading.frame != null
-    )
+  const cleaned = options.cleaned === true
+  const numbered = readings.filter(
+    (reading): reading is { atMs: number; frame: number } =>
+      reading.frame != null
   )
+  const read = cleaned ? numbered : withoutMisreads(numbered, fps)
   const readable = read.slice(steadyFrom(read))
   const repeats: CounterVerdict['repeats'] = []
   let backwards = 0
@@ -201,10 +303,13 @@ export function judgeCounter(
       backwards++
     }
   }
-  const first = readable[0]
-  const last = readable[readable.length - 1]
+  const timed = readable.filter(
+    reading => reading.atMs <= (options.rateUntilMs ?? Infinity)
+  )
+  const first = timed[0]
+  const last = timed[timed.length - 1]
   const rate =
-    readable.length >= 2 && last.atMs > first.atMs
+    timed.length >= 2 && last.atMs > first.atMs
       ? (last.frame - first.frame) / (((last.atMs - first.atMs) / 1000) * fps)
       : null
   const reasons: string[] = []

@@ -27,22 +27,29 @@ export function writeReport(dir: string, report: RunReport): string {
 
 export function markdownOf(report: RunReport): string {
   const passed = report.steps.filter(step => step.pass).length
+  const unmeasured = report.steps.filter(
+    step => !step.pass && step.reasons.length === 0
+  ).length
   const lines = [
     `# Playback reliability — ${report.target}, ${report.content}`,
     '',
     `$ ${report.command}`,
     '',
-    `${report.startedAt} → ${report.finishedAt}: ${passed} of ${report.steps.length} steps passed.`,
+    `${report.startedAt} → ${report.finishedAt}: ${passed} of ${report.steps.length} steps passed${unmeasured > 0 ? `, ${unmeasured} not measured` : ''}.`,
     '',
     '| Step | Result | Start | Why |',
     '| --- | --- | --- | --- |'
   ]
   for (const step of report.steps) {
-    const why = [...step.reasons, ...step.notes.map(note => `note: ${note}`)]
+    const why = [
+      ...step.reasons,
+      ...(step.unmeasured ?? []),
+      ...step.notes.map(note => `note: ${note}`)
+    ]
       .join('; ')
       .replace(/\|/g, '\\|')
     lines.push(
-      `| ${step.step} | ${step.pass ? 'pass' : '**FAIL**'} | ${step.startMs == null ? '—' : `${step.startMs} ms`} | ${why} |`
+      `| ${step.step} | ${step.pass ? 'pass' : step.reasons.length === 0 ? 'not measured' : '**FAIL**'} | ${step.startMs == null ? '—' : `${step.startMs} ms`} | ${why} |`
     )
   }
   return lines.join('\n') + '\n'

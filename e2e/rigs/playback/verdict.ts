@@ -56,16 +56,84 @@ export interface StepEvidence {
   landing?: { wantSec: number; gotSec: number | null; toleranceSec: number }
   /** The browser's own count of each tile's frames over the step, dropped and all. */
   frames?: Array<{ tile: string; dropped: number; total: number }>
+  /**
+   * Where a scrub landed within the play window of the take's end: the
+   * player should stop there, and why it did not (`stoppedAtEnd`), or null
+   * when it did.
+   */
+  takeEnd?: { tile: string; problem: string | null }
 }
 
 export interface StepVerdict {
   step: string
+  /** Every detector measured the step and none failed it. */
   pass: boolean
   /** The slowest tile's start, in ms after the release; null when one never started. */
   startMs: number | null
   reasons: string[]
   /** Findings from detectors that did not decide the verdict on their own. */
   notes: string[]
+  /**
+   * Why the step could not be measured: the pictures came too few or too far
+   * apart to see whether it started in time. Such a step is not a pass and
+   * not an app failure; when nothing else failed it, the scenario is blocked
+   * (`scenarioOutcome`). Absent or empty when every start was measured.
+   */
+  unmeasured?: string[]
+}
+
+/**
+ * Whether the pictures could see a tile's start: they could not when too
+ * few came after the release for any start to show, or a gap wider than the
+ * motion rules' `freezeMs × 4` opened inside the start budget and before the
+ * start found (anywhere inside the budget, when none was), so the start may
+ * have fallen inside it. Null when they could, or the reason they could not:
+ * the longest such gap.
+ */
+export function unseenStart(
+  motion: MotionVerdict,
+  rules: StepRules = STEP_RULES
+): string | null {
+  const coverage = motion.coverage
+  if (coverage == null) return null
+  const start = motion.startMs
+  if (start != null && start <= rules.startBudgetMs) return null
+  const gaps = coverage.gaps.filter(
+    gap =>
+      gap.afterMs < rules.startBudgetMs &&
+      (start == null || gap.afterMs + gap.tookMs <= start)
+  )
+  if (gaps.length > 0) {
+    const longest = Math.max(...gaps.map(gap => gap.tookMs))
+    return `not measured: screenshots took ${(longest / 1000).toFixed(1)} s`
+  }
+  if (coverage.tooFew) {
+    return `not measured: only ${coverage.shots} screenshots after the release`
+  }
+  return null
+}
+
+/**
+ * A scenario's steps sorted for its outcome: those that failed, by their
+ * reasons, and those that could not be measured. Any failure fails the
+ * scenario; with none, any unmeasured step makes it blocked — the rig could
+ * not see, which is no pass and no fault of the app.
+ */
+export function scenarioOutcome(steps: readonly StepVerdict[]): {
+  failed: string[]
+  unmeasured: string[]
+} {
+  return {
+    failed: steps
+      .filter(step => !step.pass && step.reasons.length > 0)
+      .map(step => `${step.step}: ${step.reasons.join('; ')}`),
+    unmeasured: steps
+      .filter(step => !step.pass && step.reasons.length === 0)
+      .map(
+        step =>
+          `${step.step}: ${(step.unmeasured ?? ['not measured']).join('; ')}`
+      )
+  }
 }
 
 /**
@@ -85,10 +153,16 @@ export function judgeStep(
 ): StepVerdict {
   const reasons: string[] = []
   const notes: string[] = []
+  const unmeasured: string[] = []
   let startMs: number | null = 0
   for (const tile of evidence.tiles) {
     const start = tile.motion.startMs
-    if (start == null) {
+    const unseen = unseenStart(tile.motion, rules)
+    if (unseen != null) {
+      // Not "never started" nor "late": the pictures could not see.
+      unmeasured.push(`${tile.tile} ${unseen}`)
+      startMs = null
+    } else if (start == null) {
       reasons.push(`${tile.tile} never started moving`)
       startMs = null
     } else {
@@ -145,6 +219,9 @@ export function judgeStep(
       )
     }
   }
+  if (evidence.takeEnd?.problem != null) {
+    reasons.push(`${evidence.takeEnd.tile} ${evidence.takeEnd.problem}`)
+  }
   for (const { tile, dropped, total } of evidence.frames ?? []) {
     if (total > 0 && dropped / total > rules.maxDroppedShare) {
       reasons.push(
@@ -170,9 +247,10 @@ export function judgeStep(
   }
   return {
     step: evidence.step,
-    pass: reasons.length === 0,
+    pass: reasons.length === 0 && unmeasured.length === 0,
     startMs,
     reasons,
-    notes
+    notes,
+    unmeasured
   }
 }

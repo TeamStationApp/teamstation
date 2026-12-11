@@ -14,11 +14,15 @@ import {
   type VideoFrames
 } from '../../../rigs/playback/chrome'
 import {
+  cleanReadings,
   type CounterReading,
+  firstShowing,
   judgeCounter,
   namesAngle,
   readCounter,
-  readLabel
+  readLabel,
+  stoppedAtEnd,
+  takeEndAt
 } from '../../../rigs/playback/counter'
 import {
   centre,
@@ -50,6 +54,7 @@ import {
   diffSeries,
   judgedShots,
   MOTION_RULES,
+  playWindow,
   type Rect,
   samplesOf
 } from '../../../rigs/playback/motion'
@@ -91,6 +96,7 @@ import {
 import {
   type Content,
   judgeStep,
+  scenarioOutcome,
   STEP_RULES,
   type StepVerdict,
   type TileEvidence
@@ -122,6 +128,8 @@ const READOUT_POLL_MS = 250
 const SCRUBS = [0.25, 0.7, 0.4, 0.9, 0.1, 0.55]
 /** The take's very end and start. */
 const END_SCRUBS = [0.997, 0, 0.997, 0]
+/** The recorded take's last frame, where the player stops (`isFinished`). */
+const LAST_FRAME = Math.round(DURATION_SEC * PATTERN_FPS) - 1
 /** A recording's pictures a second, when the phone is filmed for a step. */
 const FILM_FPS = 10
 /** How long a live angle is sent for: longer than any scenario plays it. */
@@ -453,7 +461,12 @@ async function playbackReliability(
     /** For a scrub: where on the bar's clock it should land, in seconds. */
     landing?: { wantSec: number; toleranceSec: number },
     /** The action is a touch, whose lifting the page will report. */
-    expectsPointer = true
+    expectsPointer = true,
+    /**
+     * The take's last frame, for a recorded game's scrub: a landing within
+     * the play window of it plays only to there, and must stop there.
+     */
+    lastFrame?: number
   ): Promise<StepVerdict> => {
     const slug = `${steps.length + 1}-${name.replace(/[^A-Za-z0-9]+/g, '-')}`
     const dir = join(artifacts, 'shots', slug)
@@ -605,13 +618,20 @@ async function playbackReliability(
       return verdict
     }
     // A filmed step's pictures judge motion, as the bench camera's did; the
-    // browser's own frame counts and the readout judge the playing.
+    // browser's own frame counts and the readout judge the playing. Its
+    // frames are the screen's own pixels, so a single player's name is read
+    // on them, only to start the play where the new angle shows.
+    const namedOnFilm = new Set<string>()
     if (filming) {
       for (const region of watched) {
+        if (region.named === true) namedOnFilm.add(region.tile)
         region.counter = false
         region.named = false
       }
     }
+    /** Where a scrub reaches the take's end, for the takeEnd evidence. */
+    let takeEnd:
+      { tile: string; problem: string | null; atMs: number } | undefined
     for (const region of watched) {
       const rect = toPixels(region.rect, scale)
       const picture = toPixels(region.picture ?? region.rect, scale)
@@ -621,7 +641,33 @@ async function playbackReliability(
         diffs
       )
       const rules = filming ? CAMERA_MOTION_RULES : MOTION_RULES
-      let motion = analyzeMotion(samples, releaseAtMs, rules)
+      // A filmed angle switch: the start is no earlier than the first frame
+      // showing the new angle's name (`firstShowing`), read frame by frame
+      // from the release until one does.
+      let filmedAngle: TileEvidence['angle']
+      let notBeforeMs: number | undefined
+      if (namedOnFilm.has(region.tile)) {
+        const seen: Array<{ atMs: number; angle: string | null }> = []
+        for (const shot of judgedShots(shots, releaseAtMs)) {
+          const text = await readLabel(
+            shot.file,
+            labelBox(contentRect(picture)),
+            `${shot.file}.${region.tile.replace(/[^A-Za-z0-9]+/g, '-')}.label.png`
+          )
+          seen.push({ atMs: shot.atMs, angle: namesAngle(text, [...ANGLES]) })
+          if (firstShowing(seen, region.tile) != null) break
+        }
+        notBeforeMs = firstShowing(seen, region.tile) ?? undefined
+        // The last three read, as the screenshots' check takes: the new
+        // name, when it showed; else what the step ended on.
+        filmedAngle = {
+          want: region.tile,
+          seen: seen.slice(-3).map(one => one.angle)
+        }
+      }
+      let motion = analyzeMotion(samples, releaseAtMs, rules, [], PATTERN_FPS, {
+        notBeforeMs
+      })
       let counter: TileEvidence['counter']
       const readings: CounterReading[] = []
       if (region.counter) {
@@ -640,12 +686,45 @@ async function playbackReliability(
             )
           })
         }
+        // Misreads thrown out once, over the whole step: the start, the
+        // freeze check and the counter's judge all go by the same readings.
+        const clean = cleanReadings(readings)
         // Where the counter says the play began, and pictures too alike for
         // the luma over which it moved on at real speed: no freeze there.
-        motion = analyzeMotion(samples, releaseAtMs, rules, readings)
+        motion = analyzeMotion(samples, releaseAtMs, rules, clean)
         if (motion.startMs != null) {
           const from = releaseAtMs + motion.startMs
-          counter = judgeCounter(readings.filter(one => one.atMs >= from))
+          // A landing within the play window of the take's end plays to
+          // there and stops, as the app should (`isFinished`).
+          const endAt =
+            lastFrame == null ? null : takeEndAt(clean, from, lastFrame)
+          const stops = endAt != null && endAt < from + PLAY_MS
+          if (stops && lastFrame != null) {
+            motion = analyzeMotion(
+              samples,
+              releaseAtMs,
+              rules,
+              clean,
+              PATTERN_FPS,
+              { stopsAtMs: endAt }
+            )
+            takeEnd = {
+              tile: region.tile,
+              problem: stoppedAtEnd(clean, endAt, lastFrame),
+              atMs: endAt
+            }
+          }
+          // The rate over the play window alone, never its tail; every
+          // reading after the start for its freezes and steps back, but
+          // none after the take's end, where it should stand still.
+          counter = judgeCounter(
+            stops
+              ? playWindow(clean, from, endAt - from)
+              : clean.filter(one => one.atMs >= from),
+            undefined,
+            PATTERN_FPS,
+            { cleaned: true, rateUntilMs: from + PLAY_MS }
+          )
         }
       }
       // Which angle the last pictures of the window show, by the name the
@@ -663,6 +742,7 @@ async function playbackReliability(
         }
         angle = { want: region.tile, seen }
       }
+      angle ??= filmedAngle
       tiles.push({
         tile: region.tile,
         motion,
@@ -716,8 +796,17 @@ async function playbackReliability(
     const last = snapshots.findLast(snapshot => snapshot.clock != null)
     // Without a readout (the app has none), the pattern's own frame number
     // says where the pictures are: its frames count the game's seconds.
+    // Played to the take's end and stopped, the last reading says nothing of
+    // the landing: the first after the start does.
     const counted = tiles
-      .map(tile => tile.readings?.findLast(reading => reading.frame != null))
+      .map(tile =>
+        takeEnd != null
+          ? tile.readings?.find(
+              reading =>
+                reading.frame != null && reading.atMs >= releaseAtMs + startMs
+            )
+          : tile.readings?.findLast(reading => reading.frame != null)
+      )
       .filter(
         (reading): reading is { atMs: number; frame: number } =>
           reading?.frame != null
@@ -733,10 +822,12 @@ async function playbackReliability(
         : counted.length > 0
           ? counted.sort((a, b) => a - b)[Math.floor(counted.length / 2)]
           : null
+    // The play window, ended at the take's end where the scrub landed near it.
     const windowed = snapshots.filter(
       s =>
         s.atMs >= releaseAtMs + startMs &&
-        s.atMs <= releaseAtMs + startMs + PLAY_MS
+        s.atMs <=
+          Math.min(releaseAtMs + startMs + PLAY_MS, takeEnd?.atMs ?? Infinity)
     )
     const verdict = judgeStep({
       step: name,
@@ -748,6 +839,9 @@ async function playbackReliability(
           : undefined,
       readoutStartMs,
       frames,
+      ...(takeEnd == null
+        ? {}
+        : { takeEnd: { tile: takeEnd.tile, problem: takeEnd.problem } }),
       // Filmed with no readout (the app), nothing can say where a scrub
       // landed: the counter is not read from a filmed step. Not judged, and
       // said so, rather than failed.
@@ -1253,7 +1347,10 @@ async function playbackReliability(
             : {
                 wantSec: target * (totalNow() ?? total),
                 toleranceSec: Math.max(60, (totalNow() ?? total) * 0.02)
-              }
+              },
+          true,
+          // A recorded take ends; a live one runs on.
+          live ? undefined : LAST_FRAME
         )
         from = target
       }
@@ -1283,11 +1380,13 @@ async function playbackReliability(
       // Closed: the game page is back.
       if (!browserSurface) await waitFor('Watch full screen')
     }
-    // Every step of this scenario passed, or it fails with their reasons.
-    const failed = steps.slice(first).filter(step => !step.pass)
-    expect(
-      failed.map(step => `${step.step}: ${step.reasons.join('; ')}`)
-    ).deep.equals([])
+    // Every step of this scenario passed, or it fails with their reasons;
+    // with no failure, a step the pictures could not see blocks it.
+    const outcome = scenarioOutcome(steps.slice(first))
+    expect(outcome.failed).deep.equals([])
+    if (outcome.unmeasured.length > 0) {
+      throw new BlockedError(outcome.unmeasured.join(' | '))
+    }
   } finally {
     const report: RunReport = {
       target: ctx.surface,

@@ -51,6 +51,41 @@ export interface MotionVerdict {
   startMs: number | null
   freezes: Freeze[]
   longestFreezeMs: number
+  /**
+   * How thinly the pictures covered the step (`coverageOf`), so that a start
+   * the pictures could not see is reported as not measured, not as a late
+   * or missing start.
+   */
+  coverage?: Coverage
+}
+
+/** How many pictures a step had after its release, and its gaps too wide to judge. */
+export interface Coverage {
+  /** Pictures taken at or after the release. */
+  shots: number
+  /** Fewer than `sustain + 1`: too few for any start to be seen. */
+  tooFew: boolean
+  /**
+   * Gaps between consecutive pictures, the release counting as the first,
+   * longer than `freezeMs × 4`: in ms after the release, and how long each was.
+   */
+  gaps: Array<{ afterMs: number; tookMs: number }>
+}
+
+/** Options for `analyzeMotion` beyond its pictures and rules. */
+export interface MotionOptions {
+  /**
+   * No picture before this is a start: on a filmed angle switch, the first
+   * picture that shows the new angle's name (`firstShowing`); the old angle
+   * playing on until it arrives is not the new one starting.
+   */
+  notBeforeMs?: number
+  /**
+   * The player is expected to stop here, at the take's end (`takeEndAt`):
+   * pictures after it are not judged for freezes, as one standing still on
+   * the take's last frame is the player doing what it should.
+   */
+  stopsAtMs?: number
 }
 
 /**
@@ -150,15 +185,28 @@ export function counterPlayed(
  *   on at about real speed (`counterPlayed`), played, and its change was too
  *   small to measure, so that interval is no freeze.
  *
- * Where the counter was not read, the luma decides as before.
+ * Where the counter was not read, the luma decides as before. `readings`
+ * are the counter's cleaned readings (`cleanReadings`), the same its judge
+ * keeps: a misread digit is no start and no jump.
+ *
+ * `options.notBeforeMs` holds the start back to the first picture showing
+ * the new angle; `options.stopsAtMs` ends the freeze check where the take
+ * ends. `coverage` says how thinly the pictures covered the step.
  */
 export function analyzeMotion(
   samples: MotionSample[],
   releaseAtMs: number,
   rules: MotionRules = MOTION_RULES,
   readings: readonly FrameReading[] = [],
-  fps: number = PATTERN_FPS
+  fps: number = PATTERN_FPS,
+  options: MotionOptions = {}
 ): MotionVerdict {
+  const coverage = coverageOf(
+    samples.map(sample => sample.atMs),
+    releaseAtMs,
+    rules
+  )
+  const from = Math.max(releaseAtMs, options.notBeforeMs ?? releaseAtMs)
   const moved = (sample: MotionSample | undefined): boolean =>
     sample?.diff != null && sample.diff > rules.stillAtOrBelow
   const frames = new Map(readings.map(reading => [reading.atMs, reading.frame]))
@@ -171,7 +219,7 @@ export function analyzeMotion(
   let startIndex = -1
   let startAtMs = 0
   for (let i = 0; i < samples.length && startIndex < 0; i++) {
-    if (samples[i].atMs < releaseAtMs) continue
+    if (samples[i].atMs < from) continue
     const counted = counterStart(frames, samples, i, fps)
     if (counted === undefined) {
       let run = 0
@@ -189,11 +237,22 @@ export function analyzeMotion(
       }
     }
   }
-  if (startIndex < 0) return { startMs: null, freezes: [], longestFreezeMs: 0 }
+  if (startIndex < 0) {
+    return { startMs: null, freezes: [], longestFreezeMs: 0, coverage }
+  }
 
   const freezes: Freeze[] = []
   let lastChangeMs = samples[startIndex].atMs
-  for (let i = startIndex + 1; i < samples.length; i++) {
+  // Up to where the player should stop, when it should (the take's end).
+  let lastIndex = samples.length - 1
+  while (
+    options.stopsAtMs != null &&
+    lastIndex > startIndex &&
+    samples[lastIndex].atMs > options.stopsAtMs
+  ) {
+    lastIndex--
+  }
+  for (let i = startIndex + 1; i <= lastIndex; i++) {
     if (changed(i)) {
       if (!changed(i - 1)) {
         pushFreeze(freezes, lastChangeMs, samples[i - 1].atMs, rules)
@@ -201,8 +260,7 @@ export function analyzeMotion(
       lastChangeMs = samples[i].atMs
     }
   }
-  const lastIndex = samples.length - 1
-  if (!changed(lastIndex)) {
+  if (lastIndex > startIndex && !changed(lastIndex)) {
     pushFreeze(freezes, lastChangeMs, samples[lastIndex].atMs, rules)
   }
   return {
@@ -211,19 +269,46 @@ export function analyzeMotion(
     longestFreezeMs: freezes.reduce(
       (most, freeze) => Math.max(most, freeze.toMs - freeze.fromMs),
       0
-    )
+    ),
+    coverage
   }
 }
 
 /**
+ * How well pictures taken at `timesMs` cover a step released at
+ * `releaseAtMs`: how many came at or after it, whether that is fewer than
+ * the `sustain + 1` any start needs, and every gap between consecutive ones
+ * (the release counting as the first) longer than `freezeMs × 4`, inside
+ * which a start, or the play's first seconds, went unseen.
+ */
+export function coverageOf(
+  timesMs: readonly number[],
+  releaseAtMs: number,
+  rules: MotionRules = MOTION_RULES
+): Coverage {
+  const after = timesMs.filter(atMs => atMs >= releaseAtMs)
+  const gaps: Coverage['gaps'] = []
+  let before = releaseAtMs
+  for (const atMs of after) {
+    if (atMs - before > rules.freezeMs * 4) {
+      gaps.push({ afterMs: before - releaseAtMs, tookMs: atMs - before })
+    }
+    before = atMs
+  }
+  return { shots: after.length, tooFew: after.length < rules.sustain + 1, gaps }
+}
+
+/**
  * What the counter says of picture `i` as a start: undefined when it was
- * not read there and in the next picture, so it cannot say; null when it
+ * not read there and in a later picture, so it cannot say; null when it
  * was and the picture did not begin the play — the frame number stood
  * still, went back, or leapt on faster than `PLAYING_ADVANCE.max` of real
  * time, as a landing or the take's first frame does; else when the play
- * began: the next picture's time less the counter's advance at real speed,
- * and never before picture `i`, where the frame shown was not yet moving on
- * at real speed.
+ * began: the next read picture's time less the counter's advance at real
+ * speed, and never before picture `i`, where the frame shown was not yet
+ * moving on at real speed. The next read picture, as `frames` holds the
+ * readings the counter's judge keeps: one it threw out as a misread (or
+ * could not read) is passed over, not taken for a jump.
  */
 export function counterStart(
   frames: ReadonlyMap<number, number | null>,
@@ -232,11 +317,16 @@ export function counterStart(
   fps: number
 ): number | null | undefined {
   const here = samples[i]
-  const next = samples[i + 1]
-  if (here == null || next == null || next.atMs <= here.atMs) return undefined
+  if (here == null) return undefined
   const from = frames.get(here.atMs)
-  const to = frames.get(next.atMs)
-  if (from == null || to == null) return undefined
+  if (from == null) return undefined
+  let next: MotionSample | undefined
+  let to: number | null | undefined
+  for (let j = i + 1; j < samples.length && to == null; j++) {
+    next = samples[j]
+    to = frames.get(next.atMs)
+  }
+  if (next == null || to == null || next.atMs <= here.atMs) return undefined
   const advance = to - from
   const rate = advance / (((next.atMs - here.atMs) / 1000) * fps)
   if (advance <= 0 || rate > PLAYING_ADVANCE.max) return null
@@ -247,13 +337,29 @@ export function counterStart(
  * The pictures the start and freeze checks judge: every one taken at or
  * after the release, to the end of the step. The counter is read in each of
  * them, so that no stretch the freeze check judges is left to the luma
- * alone, and the counter is judged over the same stretch.
+ * alone; its rate is judged over the play window only (`judgeCounter`'s
+ * `rateUntilMs`).
  */
 export function judgedShots<T extends { atMs: number }>(
   shots: readonly T[],
   releaseAtMs: number
 ): T[] {
   return shots.filter(shot => shot.atMs >= releaseAtMs)
+}
+
+/**
+ * What was taken from the start to `playMs` after it: a play that reaches
+ * the take's end is judged to there (`takeEndAt`), and no further, where
+ * the player stands still on the last frame as it should.
+ */
+export function playWindow<T extends { atMs: number }>(
+  items: readonly T[],
+  startAtMs: number,
+  playMs: number
+): T[] {
+  return items.filter(
+    item => item.atMs >= startAtMs && item.atMs <= startAtMs + playMs
+  )
 }
 
 function pushFreeze(
