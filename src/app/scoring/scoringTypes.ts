@@ -107,7 +107,7 @@ export interface PendingPlay {
   /** Who fielded it: a player, or a stand-in at an empty position. */
   fielder?: FielderRef
   /**
-   * The More menu's Double Play this ball in play was started from;
+   * The Double Play this ball in play was started from, in Swing or Bunt;
    * `throws` the relay has drawn so far, and `chained` once its relay is
    * over and the runners it left were asked; `doubled` once a Caught out
    * has begun putting out the runner who did not tag.
@@ -406,6 +406,8 @@ export type ScoringEvent =
       generation: number
     }
   | { type: 'OUTCOME'; outcome: Outcome; contactKind?: ContactKind }
+  /** A Double Play row of Swing in Play's or Bunt in Play's menu. */
+  | { type: 'DOUBLE_PLAY'; kind: DoublePlayKind; contactKind: ContactKind }
   | {
       type: 'FIELDER'
       id: FielderRef

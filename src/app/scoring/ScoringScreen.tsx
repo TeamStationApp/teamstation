@@ -123,6 +123,7 @@ import {
   rosterReply
 } from './dictatedRoster'
 import { useDictationControls } from './DictationButton'
+import { doublePlayRows } from './doublePlay'
 import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
@@ -3846,6 +3847,22 @@ function ScoringPanel(props: {
             // Closed with the choice, so the field takes input the moment it asks.
             setOutcomeMenu(false)
             dispatch({ type: 'OUTCOME', outcome, contactKind })
+          }}
+          doublePlays={doublePlayRows(readableState)}
+          onDoublePlay={(kind, contactKind) => {
+            if (
+              fingerDown.current ||
+              !actionsAllowed ||
+              menu ||
+              sheet != null ||
+              moreOpen ||
+              tiebreaker.active
+            )
+              return
+            scoringAudio.unlock()
+            setHint(false)
+            setOutcomeMenu(false)
+            dispatch({ type: 'DOUBLE_PLAY', kind, contactKind })
           }}
         />
       }

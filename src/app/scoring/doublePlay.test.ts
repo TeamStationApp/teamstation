@@ -17,7 +17,7 @@ import {
   startDoublePlay
 } from './doublePlay'
 import { gameFixture } from './isUnscoredGame.test'
-import { moreEligibility } from './moreActions'
+import { MORE_GROUPS } from './moreActions'
 import { chainBackError, chainOutError } from './runnerChain'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { scoringFieldPlayers } from './scoringMotion'
@@ -44,7 +44,7 @@ function standing(position: Position): { x: number; z: number } {
   return createPlayers().find(player => player.id === position)!.position
 }
 
-describe('Double Play in More', function () {
+describe('Double Play in Swing in Play and Bunt in Play', function () {
   it('offers its rows for every base mask at 0, 1 and 2 outs', function () {
     for (const outs of [0, 1, 2])
       for (let mask = 0; mask < 8; mask++) {
@@ -56,22 +56,15 @@ describe('Double Play in More', function () {
               ? [...DOUBLE_PLAYS]
               : ['caught']
         expect(choices, `mask ${mask}, ${outs} out`).deep.equals(expected)
-        expect(
-          moreEligibility(initial(mask, outs), 'Double Play'),
-          `mask ${mask}, ${outs} out`
-        ).equals(
-          expected.length === 0
-            ? 'Requires fewer than two outs and a runner on base'
-            : undefined
-        )
       }
+    // More no longer offers it: a double play is a ball in play.
+    expect(
+      MORE_GROUPS.flatMap(group => [...group.actions] as string[])
+    ).not.include('Double Play')
   })
   it('offers nothing while the play is not settled, the game is over or nobody bats', function () {
     const busy = { ...initial(1), phase: 'trajectory' as const }
     expect(doublePlayChoices(busy)).deep.equals([])
-    expect(moreEligibility(busy, 'Double Play')).equals(
-      'Finish the current play first'
-    )
     const gesture = { ...initial(1), activeGesture: true }
     expect(doublePlayChoices(gesture)).deep.equals([])
     const final = initial(1)
@@ -89,6 +82,12 @@ describe('Double Play in More', function () {
       ...GROUND,
       'Caught out'
     ])
+    // Each ground row shows the bases it tags, second and first; Caught out
+    // shows none.
+    expect(doublePlayRows(initial(1)).map(row => row.bases)).deep.equals([
+      ...GROUND.map(() => [0, 1]),
+      undefined
+    ])
     expect(doublePlayPositions('6-4-3')).deep.equals(['SS', '2B', '1B'])
     expect(doublePlayPositions('1-4-3')).deep.equals(['P', '2B', '1B'])
     expect(doublePlayPositions('caught')).deep.equals([])
@@ -99,8 +98,9 @@ describe('Double Play in More', function () {
       const position = doublePlayPositions(kind)[0]
       const fielder = before.session.liveData.linescore.defense[position]!.id
       const started = scoringReducer(before, {
-        type: 'MORE',
-        input: { action: 'Double Play', doublePlay: kind }
+        type: 'DOUBLE_PLAY',
+        kind,
+        contactKind: 'swing'
       })
       expect(started.phase).equals('trajectory')
       expect(started.pendingPlay).deep.equals({
@@ -122,6 +122,25 @@ describe('Double Play in More', function () {
       expect(undone.pendingPlay == null).equals(true)
       expect(undone.session).deep.equals(before.session)
     })
+  it('records a double play from Bunt in Play as a bunt in play, in one Undo step', function () {
+    for (const kind of ['4-6-3', 'caught'] as const) {
+      const before = initial(1)
+      const started = scoringReducer(before, {
+        type: 'DOUBLE_PLAY',
+        kind,
+        contactKind: 'bunt'
+      })
+      expect(started.pendingPlay?.contactKind, kind).equals('bunt')
+      expect(started.pendingPlay?.doublePlay).deep.equals({ kind })
+      expect(started.log.slice(before.log.length)).deep.equals([
+        { type: 'ballInPlay', contact: 'bunt' }
+      ])
+      expect(started.past.length).equals(before.past.length + 1)
+      const undone = scoringReducer(started, { type: 'UNDO' })
+      expect(undone.phase).equals('ready')
+      expect(undone.session).deep.equals(before.session)
+    }
+  })
   it('assumes a stand-in at an empty position', function () {
     const state = initial(1)
     state.session.liveData.linescore.defense.SS = null
@@ -169,8 +188,9 @@ describe('Double Play in More', function () {
   it('starts Caught out as a Ball Caught whose fielder the scorer places', function () {
     const before = initial(4)
     const started = scoringReducer(before, {
-      type: 'MORE',
-      input: { action: 'Double Play', doublePlay: 'caught' }
+      type: 'DOUBLE_PLAY',
+      kind: 'caught',
+      contactKind: 'swing'
     })
     expect(started.phase).equals('locateFielder')
     expect(started.pendingPlay).deep.equals({
@@ -186,7 +206,11 @@ describe('Double Play in More', function () {
     const second = initial(2)
     expect(startDoublePlay(second, '6-4-3')).equals(second)
     expect(
-      scoringReducer(second, { type: 'MORE', input: { action: 'Double Play' } })
+      scoringReducer(second, {
+        type: 'DOUBLE_PLAY',
+        kind: '6-4-3',
+        contactKind: 'bunt'
+      })
     ).equals(second)
     const twoOuts = initial(1, 2)
     expect(startDoublePlay(twoOuts, 'caught')).equals(twoOuts)
@@ -237,8 +261,9 @@ function menuPlay(
   kind: DoublePlayKind = '6-4-3'
 ): ScoringState {
   const started = scoringReducer(before, {
-    type: 'MORE',
-    input: { action: 'Double Play', doublePlay: kind }
+    type: 'DOUBLE_PLAY',
+    kind,
+    contactKind: 'swing'
   })
   return played(
     scoringReducer(started, {
@@ -616,8 +641,9 @@ function caughtPlay(
   angle = 20
 ): ScoringState {
   let state = scoringReducer(before, {
-    type: 'MORE',
-    input: { action: 'Double Play', doublePlay: 'caught' }
+    type: 'DOUBLE_PLAY',
+    kind: 'caught',
+    contactKind: 'swing'
   })
   state = scoringReducer(state, {
     type: 'FIELDER',

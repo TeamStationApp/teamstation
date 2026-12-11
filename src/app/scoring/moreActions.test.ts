@@ -32,26 +32,15 @@ function resolveHomes(state: ScoringState): ScoringState {
   return state
 }
 describe('More local scoring actions', function () {
-  it('heads the menu with Double Play, which the screen decides, not the game', function () {
-    expect(MORE_GROUPS[0]).deep.equals({
-      label: 'Ball in play',
-      actions: ['Double Play']
-    })
-    expect(moreEligibility(initial(), 'Double Play')).equals(
-      'Requires fewer than two outs and a runner on base'
-    )
-    expect(moreEligibility(initial(1), 'Double Play')).equals(undefined)
-    const started = more(initial(1), {
-      action: 'Double Play',
-      doublePlay: '5-4-3'
-    })
-    expect(started.phase).equals('trajectory')
-    expect(moreEligibility(started, 'Double Play')).equals(
-      'Finish the current play first'
-    )
-    expect(more(initial(), { action: 'Double Play', doublePlay: 'caught' }))
-      .property('phase')
-      .equals('ready')
+  it('offers no Double Play: a double play is a ball in play, in Swing and Bunt', function () {
+    expect(MORE_GROUPS.map(group => group.label)).not.include('Ball in play')
+    expect(
+      MORE_GROUPS.flatMap(group => [...group.actions] as string[])
+    ).not.include('Double Play')
+    const state = initial(1)
+    expect(
+      more(state, { action: 'Double Play' } as unknown as MoreInput)
+    ).equals(state)
   })
   for (const action of [
     'Hit by Pitch',

@@ -1,8 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
-import { DOUBLE_PLAYS, type DoublePlayKind, doublePlayRows } from './doublePlay'
 import {
   MORE_GROUPS,
   type MoreAction,
@@ -22,19 +20,13 @@ import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
-const DOUBLE = 'Double Play'
 /** The rows that open a submenu to their right. */
-const SUBMENUS: readonly string[] = [BASE, DOUBLE]
+const SUBMENUS: readonly string[] = [BASE]
 
-/**
- * What a More row's key asks for: an action, a base for Put Batter on Base,
- * or a Double Play's kind.
- */
+/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
 function inputOf(key: string): MoreInput {
   const base = Number(key)
   if ([1, 2, 3].includes(base)) return { action: BASE, base }
-  if ((DOUBLE_PLAYS as readonly string[]).includes(key))
-    return { action: DOUBLE, doublePlay: key as DoublePlayKind }
   return { action: key as MoreAction }
 }
 
@@ -361,22 +353,11 @@ export function MoreMenu({
                   {group.actions
                     .filter(
                       action =>
-                        ![
-                          'Dropped Third Strike',
-                          BASE,
-                          'Balk',
-                          DOUBLE
-                        ].includes(action) ||
-                        moreEligibility(state, action) == null
+                        !['Dropped Third Strike', BASE, 'Balk'].includes(
+                          action
+                        ) || moreEligibility(state, action) == null
                     )
-                    .map(action =>
-                      row(
-                        action === DOUBLE
-                          ? lstrings.scoring_double_play
-                          : action,
-                        action
-                      )
-                    )}
+                    .map(action => row(action, action))}
                 </React.Fragment>
               ))}
             </div>
@@ -385,11 +366,7 @@ export function MoreMenu({
             <div
               key={child}
               role="menu"
-              aria-label={
-                child === DOUBLE
-                  ? lstrings.scoring_double_play_menu
-                  : 'Batter base'
-              }
+              aria-label="Batter base"
               ref={childPanel}
               style={{
                 ...scoringMenuPanel,
@@ -401,13 +378,9 @@ export function MoreMenu({
                 width: panelWidth ?? 'calc(50vw - 16px)'
               }}
             >
-              {child === DOUBLE
-                ? doublePlayRows(state).map(item =>
-                    row(item.label, item.key, item.subtext)
-                  )
-                : ['First', 'Second', 'Third'].map((label, index) =>
-                    row(label, String(index + 1))
-                  )}
+              {['First', 'Second', 'Third'].map((label, index) =>
+                row(label, String(index + 1))
+              )}
             </div>
           )}
         </>

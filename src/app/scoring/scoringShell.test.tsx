@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { Platform } from 'react-native'
 
 import { DICTATION_MODELS, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
@@ -12,7 +13,7 @@ import { pageOf } from '../../test/pageOf'
 import { scoringRoster } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { App, stackFor } from '../App'
-import { BaseballScreen } from '../field/BaseballScreen'
+import { BaseballScreen, controlsAboveStyle } from '../field/BaseballScreen'
 import { compactToastBounds } from '../field/fieldSafeArea'
 import { StandaloneField } from '../field/StandaloneField'
 import { parseRoute } from '../navigation/routes'
@@ -706,6 +707,52 @@ describe('scoring shell and exit', function () {
       root?.render(<ThemeProvider>{screen(false)}</ThemeProvider>)
     })
     expect(z(controls())).lessThan(z(hint()))
+  })
+  it('keeps the controls where they are on a phone while a menu opens, so a drag from its button goes on', async function () {
+    // On a phone the menu draws in a modal above everything; a zIndex
+    // changed under the finger reorders the native views and cancels the
+    // press that is opening the menu by a drag.
+    expect(controlsAboveStyle(true, 'web')).deep.equals({ zIndex: 2 })
+    expect(controlsAboveStyle(false, 'web')).equals(undefined)
+    expect(controlsAboveStyle(true, 'ios')).equals(undefined)
+    expect(controlsAboveStyle(true, 'android')).equals(undefined)
+    const os = Platform.OS
+    try {
+      Platform.OS = 'ios'
+      const screen = (controlsAbove: boolean): React.ReactElement => (
+        <BaseballScreen
+          field={{
+            players: [],
+            selected: '',
+            onSelect: () => undefined,
+            view: 'home',
+            zoom: 1
+          }}
+          onMenu={() => undefined}
+          onUndo={() => undefined}
+          onPitch={() => undefined}
+          canPitch
+          summary="Game"
+          moreControl={<button aria-label="More" />}
+          controlsAbove={controlsAbove}
+        />
+      )
+      const z = (): string =>
+        getComputedStyle(
+          document.querySelector('[data-testid="scoring-controls"]')!
+        ).zIndex
+      await render(screen(false))
+      const closed = z()
+      const more = document.querySelector('[aria-label="More"]')
+      await act(async () => {
+        root?.render(<ThemeProvider>{screen(true)}</ThemeProvider>)
+      })
+      expect(z()).equals(closed)
+      // The same button, never taken out and put back.
+      expect(document.querySelector('[aria-label="More"]')).equals(more)
+    } finally {
+      Platform.OS = os
+    }
   })
   it('leaves the controls, mic and Done with them, under the compact toast while the walk-up notice shows', async function () {
     const song = {

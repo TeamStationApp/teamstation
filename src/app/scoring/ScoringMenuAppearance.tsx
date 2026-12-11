@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
+import { BaseDiamond } from '../components/BaseDiamond'
 import { ButtonIcon } from '../components/ButtonIcon'
 import { lstrings } from '../locales/strings'
 import { scoringSurface } from '../theme/scoringSurface'
@@ -28,6 +29,7 @@ const decorations: Record<
   { badge: string; tone: keyof typeof badgeColors } | { icon: MenuIconKind }
 > = {
   'Batter Out': { badge: 'OUT', tone: 'red' },
+  'Double Play': { badge: 'OUT', tone: 'red' },
   Single: { badge: '1B', tone: 'green' },
   Double: { badge: '2B', tone: 'green' },
   Triple: { badge: '3B', tone: 'green' },
@@ -51,13 +53,17 @@ const decorations: Record<
   Third: { badge: '3B', tone: 'green' }
 }
 
+/** The rows that open a submenu of outs to their left: lit, they show a dot. */
+const SUBMENU_ROWS = ['Batter Out', 'Double Play']
+
 /** Presentation only: the calling menu owns the available actions and handlers. */
 export function ScoringMenuLabel({
   label,
   active = false,
   chevron,
   danger = false,
-  subtext
+  subtext,
+  bases
 }: {
   label: string
   active?: boolean
@@ -65,6 +71,11 @@ export function ScoringMenuLabel({
   danger?: boolean
   /** A second, smaller line under the label, as the tiebreaker's has. */
   subtext?: string
+  /**
+   * The bases a play tags, drawn as a small diamond on the right with
+   * them filled in the OUT badge's red: a Double Play row's.
+   */
+  bases?: readonly number[]
 }): React.ReactElement {
   const theme = useTheme()
   const decoration = decorations[label]
@@ -160,7 +171,15 @@ export function ScoringMenuLabel({
         aria-hidden
         style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}
       >
-        {active && label === 'Batter Out' ? (
+        {bases != null && (
+          <BaseDiamond
+            filled={bases}
+            color={theme.scoringSurface.badges.red.text}
+            outline={theme.scoringSurface.mutedText}
+            square={7}
+          />
+        )}
+        {active && SUBMENU_ROWS.includes(label) ? (
           <View
             style={{
               width: 8,
@@ -289,11 +308,14 @@ export function ScoringMenuButton({
   danger = false,
   highlighted = false,
   subtext,
+  bases,
   onPress
 }: {
   label: string
   /** A second line under the label; the accessibility label stays `label`. */
   subtext?: string
+  /** The bases the row's play tags, as a diamond (`ScoringMenuLabel`). */
+  bases?: readonly number[]
   disabled?: boolean
   submenuRight?: boolean
   /** The submenu opens to the left, as Batter Out's does. */
@@ -343,6 +365,7 @@ export function ScoringMenuButton({
       <ScoringMenuLabel
         label={label}
         subtext={subtext}
+        bases={bases}
         danger={danger}
         active={active && !disabled}
         chevron={submenuRight ? 'right' : submenuLeft ? 'left' : undefined}

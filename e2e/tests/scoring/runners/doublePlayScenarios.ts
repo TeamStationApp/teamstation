@@ -19,8 +19,9 @@ import type { ScoringField } from './runnerField'
 import { plateOf } from './runnerObservations'
 
 /**
- * More offers Double Play while fewer than two are out and a runner is on:
- * a row heading the menu whose submenu opens to its right, with the six
+ * Swing in Play's menu offers Double Play while fewer than two are out and a
+ * runner is on: a row after Error, with Batter Out's red OUT badge, whose
+ * submenu opens to its left, with the six
  * ground-ball double plays when a runner is on 1st and Caught out ("Did not
  * tag") with a runner on any base. Choosing a ground double play starts the
  * ball in play with its fielder assumed where he stands and the trajectory
@@ -71,10 +72,10 @@ export async function subtextShown(
   )) as boolean
 }
 
-/** Opens More and, when it is there, its Double Play submenu. */
+/** Opens Swing in Play's menu and, when it is there, its Double Play submenu. */
 export async function openDoublePlays(field: ScoringField): Promise<boolean> {
-  await field.tap('More')
-  await field.shown('Hit by Pitch')
+  await field.tap('Swing in Play')
+  await field.shown('Single')
 
   if (!(await field.showing('Double Play'))) return false
   await field.tap('Double Play')
@@ -85,6 +86,21 @@ export async function openDoublePlays(field: ScoringField): Promise<boolean> {
 
 export async function dismissMore(field: ScoringField): Promise<void> {
   await field.tap('Dismiss More')
+  await field.shown('Ball')
+}
+
+/**
+ * Closes Swing in Play's menu. On a phone the backdrop is tapped high on the
+ * screen, above the menu and its submenu: its centre can fall on a panel.
+ */
+export async function dismissOutcomes(field: ScoringField): Promise<void> {
+  if (field.web) await field.tap('Dismiss outcomes')
+  else {
+    const backdrop = await field.app.find('Dismiss outcomes')
+    const b = backdrop?.bounds
+    if (b == null) throw new Error('Dismiss outcomes is not on screen')
+    await field.app.point(b.x + b.width / 2, b.y + b.height * 0.25)
+  }
   await field.shown('Ball')
 }
 
@@ -228,7 +244,7 @@ export async function dragTrajectory(
   })
 }
 
-/** More, Double Play, then `kind`. */
+/** Swing in Play, Double Play, then `kind`. */
 export async function chooseDoublePlay(
   field: ScoringField,
   kind: string

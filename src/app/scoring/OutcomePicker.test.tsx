@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import type { DoublePlayKind, DoublePlayRow } from './doublePlay'
 import { OutcomeControls } from './OutcomeControls'
 import { OutcomePicker, PRIMARY_OUTCOMES } from './OutcomePicker'
 import { OutcomePicker as NativePicker } from './OutcomePicker.native'
@@ -591,5 +592,191 @@ describe('swing and bunt paired controls', () => {
     await click('Swing in Play')
     await click('Home Run')
     expect(choices.at(-1)).equals('swing:Home Run')
+  })
+})
+
+describe('Double Play in Swing in Play and Bunt in Play', () => {
+  const GROUND = ['6-4-3', '4-6-3', '5-4-3', '3-6-3', '1-6-3', '1-4-3']
+  const ROWS: DoublePlayRow[] = [
+    ...GROUND.map(key => ({
+      key: key as DoublePlayKind,
+      label: key,
+      bases: [0, 1]
+    })),
+    { key: 'caught', label: 'Caught out', subtext: 'Did not tag' }
+  ]
+  async function mountWith(
+    native: boolean,
+    doublePlays: DoublePlayRow[],
+    played: string[],
+    chosen: string[] = []
+  ): Promise<void> {
+    const Picker = native ? NativePicker : OutcomePicker
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root!.render(
+        <Picker
+          disabled={false}
+          doublePlays={doublePlays}
+          onChoose={value => chosen.push(value)}
+          onDoublePlay={kind => played.push(kind)}
+          onActive={() => undefined}
+        />
+      )
+    })
+  }
+  /** The labels of the rows in the panel labelled `panel`, top to bottom. */
+  const rowsOf = (panel: string): string[] =>
+    [...button(panel).querySelectorAll('[aria-label]')]
+      .map(node => node.getAttribute('aria-label')!)
+      .filter(label => label !== panel)
+  for (const native of [false, true]) {
+    const surface = native ? 'native' : 'web'
+    it(`lists Double Play last on a tap, like Batter Out, and opens the double plays to its left on ${surface}`, async () => {
+      const played: string[] = []
+      const chosen: string[] = []
+      await mountWith(native, ROWS, played, chosen)
+      await click('Swing in Play')
+      const rows = rowsOf('Swing in Play outcomes')
+      expect(rows.at(-1)).equals('Double Play')
+      expect(rows.at(-2)).equals('Error')
+      // Batter Out's red OUT badge and its left chevron.
+      const row = button('Double Play')
+      expect(row.textContent).includes('OUT')
+      expect(row.textContent).includes('‹')
+      expect(row.querySelector('[data-testid="base-diamond"]')).equals(null)
+      await click('Double Play')
+      expect(rowsOf('Double play')).deep.equals([...GROUND, 'Caught out'])
+      // Each ground row tags second and first; Caught out has no diamond.
+      for (const kind of GROUND) {
+        const diamond = button(kind).querySelector(
+          '[data-testid="base-diamond"]'
+        )
+        expect(diamond, kind).not.equals(null)
+        expect(
+          diamond!.querySelectorAll('[data-testid="base-filled"]'),
+          kind
+        ).has.length(2)
+        expect(
+          diamond!.querySelectorAll('[data-testid="base-empty"]'),
+          kind
+        ).has.length(1)
+      }
+      expect(
+        button('Caught out').querySelector('[data-testid="base-diamond"]')
+      ).equals(null)
+      expect(button('Caught out').textContent).includes('Did not tag')
+      // One submenu at a time: Batter Out's takes the Double Play's place.
+      await click('Batter Out')
+      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+      expect(button('Ground Out')).not.equals(null)
+      await click('Double Play')
+      expect(document.querySelector('[aria-label="Ground Out"]')).equals(null)
+      // A second tap on the row closes its submenu.
+      await click('Double Play')
+      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+      await click('Double Play')
+      await click('6-4-3')
+      expect(played).deep.equals(['6-4-3'])
+      expect(chosen).deep.equals([])
+      expect(document.querySelector('[aria-label="Single"]')).equals(null)
+      await click('Swing in Play')
+      await click('Double Play')
+      await click('Caught out')
+      expect(played).deep.equals(['6-4-3', 'caught'])
+    })
+    it(`hides Double Play, not dims it, when the bases allow none on ${surface}`, async () => {
+      const played: string[] = []
+      await mountWith(native, [], played)
+      await click('Swing in Play')
+      expect(rowsOf('Swing in Play outcomes').at(-1)).equals('Error')
+      expect(document.querySelector('[aria-label="Double Play"]')).equals(null)
+      await act(async () => {
+        root?.unmount()
+      })
+      // Only Caught out, with a runner on 2nd alone.
+      await mountWith(native, ROWS.slice(-1), played)
+      await click('Swing in Play')
+      await click('Double Play')
+      expect(rowsOf('Double play')).deep.equals(['Caught out'])
+      expect(played).deep.equals([])
+    })
+  }
+  it('lists Double Play first when the web menu is dragged open, and chooses a double play on release', async () => {
+    const played: string[] = []
+    await mountWith(false, ROWS, played)
+    // eslint-disable-next-line @typescript-eslint/unbound-method
+    const hitTest = document.elementsFromPoint
+    let hit: Element[] = []
+    document.elementsFromPoint = () => hit
+    const pointer = async (
+      type: string,
+      x: number,
+      y: number
+    ): Promise<void> => {
+      await act(async () => {
+        const event = new window.MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          clientX: x,
+          clientY: y
+        })
+        Object.defineProperty(event, 'pointerId', { value: 1 })
+        button('Swing in Play').dispatchEvent(event)
+      })
+    }
+    try {
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      const rows = rowsOf('Swing in Play outcomes')
+      expect(rows[0]).equals('Double Play')
+      expect(rows.at(-1)).equals('Batter Out')
+      hit = [button('Double Play')]
+      await pointer('pointermove', 900, 300)
+      expect(rowsOf('Double play')).has.length(7)
+      // Released on its own row, nothing is chosen.
+      await pointer('pointerup', 900, 300)
+      expect(played).deep.equals([])
+      await pointer('pointerdown', 900, 800)
+      await pointer('pointermove', 900, 700)
+      hit = [button('Double Play')]
+      await pointer('pointermove', 900, 300)
+      hit = [button('4-6-3')]
+      await pointer('pointermove', 700, 320)
+      await pointer('pointerup', 700, 320)
+      expect(played).deep.equals(['4-6-3'])
+      expect(document.querySelector('[aria-label="Double play"]')).equals(null)
+    } finally {
+      document.elementsFromPoint = hitTest
+    }
+  })
+  it('hands the contact on with the double play: a bunt from Bunt in Play', async () => {
+    const played: Array<[string, string]> = []
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    await act(async () => {
+      root!.render(
+        <OutcomeControls
+          disabled={false}
+          doublePlays={ROWS}
+          onChoose={() => undefined}
+          onDoublePlay={(kind, contact) => played.push([kind, contact])}
+          onActive={() => undefined}
+        />
+      )
+    })
+    await click('Bunt in Play')
+    await click('Double Play')
+    await click('4-6-3')
+    await click('Swing in Play')
+    await click('Double Play')
+    await click('Caught out')
+    expect(played).deep.equals([
+      ['4-6-3', 'bunt'],
+      ['caught', 'swing']
+    ])
   })
 })

@@ -367,7 +367,7 @@ describe('scoring screen field wiring', function () {
       )
     await step(() => field().onBaseProjection?.(projection))
     expect(labels()).deep.equals([])
-    await press('More')
+    await press('Swing in Play')
     await press('Double Play')
     await press('Caught out')
     await step(() =>

@@ -721,8 +721,9 @@ describe('runner decisions', function () {
           index + 2
         )
       state = scoringReducer(state, {
-        type: 'MORE',
-        input: { action: 'Double Play', doublePlay: '6-4-3' }
+        type: 'DOUBLE_PLAY',
+        kind: '6-4-3',
+        contactKind: 'swing'
       })
       state = completeMotions(
         scoringReducer(state, {

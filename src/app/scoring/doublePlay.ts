@@ -5,6 +5,7 @@ import { BASES, type GroundPoint, tagBaseAt } from '../field/fieldModel'
 import { lstrings } from '../locales/strings'
 import { fieldPlayersFor, withStandIns } from './fieldAdapter'
 import type { ChainRunner } from './runnerChain'
+import type { ContactKind } from './scoringContract'
 import {
   accepted,
   act,
@@ -17,12 +18,13 @@ import { baseIds, fielderName, playSettled } from './scoringSelectors'
 import type { FielderRef, ScoringState } from './scoringTypes'
 
 /**
- * The More menu's Double Play: six ground-ball double plays, named by the
- * scorer's numbers (the fielder who played it, the baseman at 2nd, and so
- * on), and a runner caught off base after a catch (`caught`, "Did not
- * tag"). Choosing one starts the ball in play the scorer would otherwise
- * start from Ball in Play: a ground kind with its fielder assumed, at his
- * position, and the trajectory to drag; `caught` as a Ball Caught.
+ * Swing in Play's and Bunt in Play's Double Play: six ground-ball double
+ * plays, named by the scorer's numbers (the fielder who played it, the
+ * baseman at 2nd, and so on), and a runner caught off base after a catch
+ * (`caught`, "Did not tag"). Choosing one starts the ball in play, as a
+ * swing or a bunt by the menu it came from: a ground kind with its fielder
+ * assumed, at his position, and the trajectory to drag; `caught` as a Ball
+ * Caught.
  */
 export const DOUBLE_PLAYS = [
   '6-4-3',
@@ -69,10 +71,21 @@ export function doublePlayChoices(state: ScoringState): DoublePlayKind[] {
   )
 }
 
+/** The bases a ground double play tags: second, then first (0 is first). */
+export const DOUBLE_PLAY_BASES: readonly number[] = [0, 1]
+
+/** One row of the Double Play submenu. */
+export interface DoublePlayRow {
+  key: DoublePlayKind
+  label: string
+  /** Caught out's "Did not tag". */
+  subtext?: string
+  /** The bases a ground double play tags, drawn as a diamond; Caught out has none. */
+  bases?: readonly number[]
+}
+
 /** The Double Play submenu's rows that apply now; Caught out says how. */
-export function doublePlayRows(
-  state: ScoringState
-): Array<{ key: DoublePlayKind; label: string; subtext?: string }> {
+export function doublePlayRows(state: ScoringState): DoublePlayRow[] {
   return doublePlayChoices(state).map(kind =>
     kind === 'caught'
       ? {
@@ -80,7 +93,7 @@ export function doublePlayRows(
           label: lstrings.scoring_caught_out,
           subtext: lstrings.scoring_did_not_tag
         }
-      : { key: kind, label: kind }
+      : { key: kind, label: kind, bases: DOUBLE_PLAY_BASES }
   )
 }
 
@@ -90,23 +103,25 @@ function playerAt(state: ScoringState, position: Position): FielderRef {
 }
 
 /**
- * Starts the Double Play `kind` as one Undo step: the ball in play, then a
- * ground kind's fielder, assumed at his position holding the ball, and the
- * trajectory to drag; `caught` the fielder to place, as a Ball Caught.
+ * Starts the Double Play `kind` as one Undo step: the ball in play, swung
+ * at or bunted (`contact`), then a ground kind's fielder, assumed at his
+ * position holding the ball, and the trajectory to drag; `caught` the
+ * fielder to place, as a Ball Caught.
  */
 export function startDoublePlay(
   state: ScoringState,
-  kind: DoublePlayKind
+  kind: DoublePlayKind,
+  contact: ContactKind = 'swing'
 ): ScoringState {
   if (!doublePlayChoices(state).includes(kind)) return state
   const label =
     kind === 'caught' ? 'Double Play: caught out' : `Double Play ${kind}`
   return accepted(state, label, next => {
-    act(next, { type: 'ballInPlay', contact: 'swing' })
+    act(next, { type: 'ballInPlay', contact })
     if (kind === 'caught') {
       next.pendingPlay = {
         outcome: 'Ball Caught',
-        contactKind: 'swing',
+        contactKind: contact,
         trajectoryAccepted: false,
         doublePlay: { kind }
       }
@@ -123,7 +138,7 @@ export function startDoublePlay(
     )
     next.pendingPlay = {
       outcome: 'Ground Out',
-      contactKind: 'swing',
+      contactKind: contact,
       trajectoryAccepted: false,
       doublePlay: { kind },
       fielder,
