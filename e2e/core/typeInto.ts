@@ -559,6 +559,80 @@ async function isAndroid(device: any): Promise<boolean> {
 /** How long a covered field's scroll into view may take. */
 const SCROLL_MS = 10000
 
+type Bounds = NonNullable<FocusNode['bounds']>
+
+/**
+ * Where the on-screen keyboard's top edge is, in the app's points, or
+ * nothing when the tree shows no keyboard. On an iPad in landscape
+ * XCUITest lists the keyboard in the portrait axes (370 wide and 1210 tall
+ * in a 1210 by 834 app), so a keyboard taller than the screen is read
+ * turned: its width is its height, and it sits on the screen's bottom.
+ */
+export function keyboardTop(
+  screen: Bounds | undefined,
+  nodes: FocusNode[]
+): number | undefined {
+  const keyboard = nodes.find(
+    node => node.type === 'Keyboard' && node.bounds != null
+  )?.bounds
+  if (keyboard == null || screen == null) return undefined
+  if (keyboard.height > screen.height + 1)
+    return screen.y + screen.height - keyboard.width
+  return keyboard.y
+}
+
+/**
+ * Drags the form up until the field `selector` names sits above the
+ * on-screen keyboard, at most three drags, each by what is still covered
+ * plus twice the field's height. A keyboard that rose for the e-mail field
+ * covers the password field on an iPad in landscape (L110), and Mason taps
+ * there without refusing: the tap lands on the keyboard and the password
+ * goes into the e-mail field. The drag starts two fifths of the way down to
+ * the keyboard, clear of the shortcut bar the tree lists apart from it (on
+ * the iPad the bar's 58 points above the Keyboard node took the first
+ * drag); on the sign-in card, shorter than the screen, the drag puts the
+ * keyboard away (Screen's `keyboardDismissMode`). A device whose tree shows
+ * no keyboard, or cannot drag, is left as it is.
+ */
+async function dragAboveKeyboard(
+  device: any,
+  selector: { id?: string; text?: string }
+): Promise<void> {
+  if (typeof device.swipe !== 'function') return
+  for (let drag = 0; drag < 3; drag++) {
+    const nodes = await treeOf(device)
+    if (nodes == null || nodes.length === 0) return
+    const screen = nodes[0].bounds
+    const top = keyboardTop(screen, nodes)
+    const field = nodes.find(
+      node =>
+        node.bounds != null &&
+        node.type !== 'Keyboard' &&
+        (selector.id != null
+          ? node.id === selector.id
+          : node.id === selector.text ||
+            node.accessibilityText === selector.text ||
+            node.text === selector.text)
+    )?.bounds
+    if (screen == null || top == null || field == null) return
+    const bottom = field.y + field.height
+    if (bottom < top - 8) return
+    const x = Math.round(screen.x + screen.width / 2)
+    const from = Math.round(screen.y + (top - screen.y) * 0.4)
+    await device.swipe({
+      startX: x,
+      startY: from,
+      endX: x,
+      endY: Math.max(
+        Math.round(screen.y + 1),
+        Math.round(from - (bottom - top) - field.height * 2)
+      ),
+      duration: 1000
+    })
+    await wait(500)
+  }
+}
+
 /**
  * Taps `selector`, and when maestro-d refuses because the keyboard is over
  * the field, gets it out of the way and taps again: on Android by hiding
@@ -567,7 +641,11 @@ const SCROLL_MS = 10000
  * the form before the password is in it, so there it only scrolls. A tap
  * that is still refused fails with the first refusal.
  */
-async function tapUncovered(device: any, selector: object): Promise<void> {
+async function tapUncovered(
+  device: any,
+  selector: { id?: string; text?: string }
+): Promise<void> {
+  await dragAboveKeyboard(device, selector)
   let covered: unknown
   try {
     await device.tapOn(selector)
