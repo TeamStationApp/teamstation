@@ -82,10 +82,12 @@ const tsSuites = [
   'src/server/events/teamEventSeasons.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
+  // PS2 lane B: the week's geometry.
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
   'src/common/clockText.test.ts',
+  // PS2 lane A: the week's pure helpers.
   'src/server/venues/leagueFieldWindows.unit.test.ts',
   'src/server/routes/schedulingSetupRoutes.unit.test.ts',
   'src/server/autoScheduler/blackoutBookings.unit.test.ts',
@@ -211,6 +213,7 @@ const appSuites = [
   'src/app/components/MapFrame.test.tsx',
   'src/app/components/WeeklyHoursEditor.test.tsx',
   'src/app/components/TimeWindowsEditor.test.tsx',
+  // PS2 lane A: the week's root, its days and fields.
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
@@ -233,6 +236,7 @@ const appSuites = [
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
+  // PS2 lane B: the week's frame and track.
   'src/app/screens/LeaguePage.test.tsx',
   // Fixes M4: blackout ranges.
   'src/app/components/BlackoutDatesEditor.test.tsx',
