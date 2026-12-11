@@ -214,6 +214,8 @@ const appSuites = [
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
   'src/app/screens/EventInfoTab.test.tsx',
+  // The event page hands the Info tab's notices to the shell's toast.
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
   'src/app/screens/GameFormScreen.create.test.tsx',
   'src/app/screens/GameFormScreen.edit.test.tsx',
   'src/app/components/EventVenueFields.test.tsx',
