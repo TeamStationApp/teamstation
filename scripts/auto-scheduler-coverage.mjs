@@ -232,6 +232,7 @@ const appSuites = [
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
+  'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
   // Fixes M4: blackout ranges.
