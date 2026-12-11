@@ -347,6 +347,20 @@ async function within<T>(
 }
 
 /**
+ * The keys `text` is typed as, one a grapheme: a decomposed accent (e and
+ * U+0301) is one key, as a keyboard sends it. Sent apart, the iOS driver
+ * typed the lone combining mark as nothing the app took ("Wrong e-mail or
+ * password" for 'Accent parity 9 e\u0301', iPhone 15, 2026-12-10). ASCII
+ * text gives a key a character, as before.
+ */
+export function keysOf(text: string): string[] {
+  return Array.from(
+    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text),
+    part => part.segment
+  )
+}
+
+/**
  * Types `text` one key at a time, and gives the field up once `slow` runs
  * out. Where the field can be read, the first key is read back before the
  * next is typed: a field that neither shows it nor grows holds no focus,
@@ -361,17 +375,18 @@ async function typeSlowly(
   slow: SlowTyping
 ): Promise<void> {
   const until = Date.now() + slow.ms
+  const keys = keysOf(text)
   let typed = 0
   const late = (): Error =>
     neverTookText(
       name,
-      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${text.length} keys in`
+      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${keys.length} keys in`
     )
   const before =
     slow.readBack == null
       ? undefined
       : await within(slow.readBack(), until - Date.now(), late)
-  for (const character of text) {
+  for (const character of keys) {
     if (Date.now() >= until) throw late()
     await within(
       Promise.resolve(device.inputText({ text: character })),
