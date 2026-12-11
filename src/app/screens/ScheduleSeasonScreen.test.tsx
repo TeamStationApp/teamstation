@@ -131,6 +131,78 @@ function fakeClient(
   return record
 }
 
+/** One write the screen sent, answered or refused when the test says. */
+interface Held<Body> {
+  body: Body
+  answer: (failure?: Error) => Promise<void>
+}
+
+/**
+ * A client whose season loads at once and whose settings saves and team
+ * flags wait for the test; a save answers the settings it was sent.
+ */
+function heldClient(
+  season: SetupSeason,
+  others: SetupSeason[] = []
+): {
+  client: TeamStationClient
+  saves: Array<Held<ScheduleSettings>>
+  flags: Array<Held<[string, boolean]>>
+} {
+  const saves: Array<Held<ScheduleSettings>> = []
+  const flags: Array<Held<[string, boolean]>> = []
+  const hold = async <Body, Answer>(
+    list: Array<Held<Body>>,
+    body: Body,
+    answer: Answer
+  ): Promise<Answer> =>
+    await new Promise((resolve, reject) => {
+      list.push({
+        body,
+        answer: async failure => {
+          await act(async () => {
+            if (failure != null) reject(failure)
+            else resolve(answer)
+          })
+          await settle(0)
+        }
+      })
+    })
+  const { client } = fakeClient(season, { others })
+  client.saveScheduleSettings = async (seasonId, settings) =>
+    await hold(saves, settings, { seasonId, saved: true, settings })
+  client.setExhibitionTeam = async (_seasonId, teamId, exhibition) => {
+    await hold(flags, [teamId, exhibition], undefined)
+  }
+  return { client, saves, flags }
+}
+
+/** The season's one window, from March 1, of Tuesday evenings. */
+const TUESDAYS: SetupSeason = {
+  ...SEASON,
+  settings: {
+    ...SEASON.settings,
+    windows: [{ from: '2027-03-01', until: '2027-07-31', hours: EVENINGS }]
+  }
+}
+
+/** A day of the window from March 1 as its row reads it. */
+const day = (name: string, hours = 'Closed'): string =>
+  `Windows from Monday, March 1, 2027: ${name}, ${hours}`
+
+/** Turns a closed day of the window from March 1 open, 5:00 PM to 9:00 PM. */
+async function openDay(name: string): Promise<void> {
+  await tapLabel(day(name))
+  await tapText('Open')
+  await tapText('Done')
+}
+
+const evening = (weekday: number): (typeof EVENINGS)[number] => ({
+  weekday,
+  start: '17:00',
+  end: '21:00'
+})
+
 const show = async (
   client: TeamStationClient,
   seasonId = 'sea_a'
@@ -791,5 +863,118 @@ describe('a season of the next schedule', () => {
     await unmount()
     await show(fakeClient({ ...SEASON, teams: [] }).client)
     expect(text()).includes('This season has no teams yet.')
+  })
+
+  it('sends one windows save at a time, joining those asked meanwhile, and shows each change at once', async () => {
+    const { client, saves } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    await openDay('Sunday')
+    await openDay('Monday')
+    expect(saves).length(1)
+    expect(saves[0].body.windows[0].hours).deep.equals([
+      ...EVENINGS,
+      evening(6)
+    ])
+    expect(hasLabel(day('Monday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(text()).includes('TIME WINDOWS1')
+    await saves[0].answer()
+    // The two asked meanwhile go as one save after it.
+    expect(saves).length(2)
+    expect(saves[1].body.windows[0].hours).deep.equals([
+      evening(0),
+      evening(1),
+      ...EVENINGS,
+      evening(6)
+    ])
+    await saves[1].answer()
+    expect(text()).includes('Time windows saved.')
+    expect(hasLabel(day('Sunday', '5:00 PM – 9:00 PM'))).equals(true)
+  })
+
+  it('keeps an exhibition team toggled during a windows save, whichever answers last', async () => {
+    const { client, saves, flags } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    // A windows save sets no busy: the exhibition rows stay usable.
+    expect(
+      document
+        .querySelector('[aria-label="Demo Hawks"]')!
+        .getAttribute('aria-disabled')
+    ).not.equals('true')
+    await tapLabel('Demo Hawks')
+    expect(flags.map(each => each.body)).deep.equals([['tem_hawks', true]])
+    await flags[0].answer()
+    expect(text()).includes('Demo Hawks saved.')
+    await saves[0].answer()
+    expect(text()).includes('Time windows saved.')
+    expect(hasLabel(day('Saturday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(
+      document
+        .querySelector('[aria-label="Demo Hawks"]')!
+        .getAttribute('aria-checked')
+    ).equals('true')
+    expect(text()).includes('EXHIBITION TEAMS2')
+  })
+
+  it('still sends a windows save waiting when the screen closes', async () => {
+    const { client, saves } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    await openDay('Sunday')
+    // The screen's own effect cleanup runs: it is no longer active.
+    await unmount()
+    await saves[0].answer()
+    expect(saves).length(2)
+    expect(saves[1].body.windows[0].hours).deep.equals([
+      evening(0),
+      ...EVENINGS,
+      evening(6)
+    ])
+    await saves[1].answer()
+    expect(saves).length(2)
+  })
+
+  it('asks a copy from another season through the windows’ queue, over a change still waiting, and remounts the editor', async () => {
+    const summer: SetupSeason = {
+      ...SEASON,
+      id: 'sea_summer',
+      name: 'Demo Summer',
+      settings: {
+        ...SEASON.settings,
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+      }
+    }
+    const { client, saves } = heldClient(TUESDAYS, [summer])
+    await show(client)
+    const copy = async (): Promise<void> => {
+      await tapText('Copy from another season')
+      await tapLabel('Demo Summer')
+      await tapLabel('Replace game windows')
+    }
+    await openDay('Saturday')
+    await openDay('Sunday')
+    const starts = document.querySelector(
+      '[aria-label="Change the start of Windows from Monday, March 1, 2027"]'
+    )!
+    await copy()
+    // The copy takes the place of the change still waiting, shown at once
+    // in an editor drawn anew.
+    expect(saves).length(1)
+    expect(starts.isConnected).equals(false)
+    expect(hasLabel(day('Tuesday', '6:00 PM – 9:00 PM'))).equals(true)
+    expect(hasLabel(day('Sunday'))).equals(true)
+    await saves[0].answer()
+    expect(saves[1].body.windows).deep.equals(summer.settings.windows)
+    // Refused, it leaves the windows as last saved, with its error.
+    await saves[1].answer(new Error('Copy refused'))
+    expect(text()).includes('Copy refused')
+    expect(hasLabel(day('Saturday', '5:00 PM – 9:00 PM'))).equals(true)
+    expect(hasLabel(day('Tuesday', '5:30 PM – 9:00 PM'))).equals(true)
+    await copy()
+    await saves[2].answer()
+    expect(text()).includes('Game windows copied from Demo Summer.')
+    expect(hasLabel(day('Tuesday', '6:00 PM – 9:00 PM'))).equals(true)
+    expect(hasLabel(day('Saturday'))).equals(true)
   })
 })
