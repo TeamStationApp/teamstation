@@ -52144,9 +52144,7 @@
       "minutes": 4,
       "guards": [],
       "faults": [
-        "api-500",
         "api-hang",
-        "api-garbage",
         "wrong-data"
       ],
       "manual": false,

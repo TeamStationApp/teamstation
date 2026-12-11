@@ -11,7 +11,7 @@ function named(name: string, message: string): Error {
 }
 
 describe('telling a failed check from a broken test', function () {
-  it('takes assertions, maestro-d refusals and checkpoints as checks', function () {
+  it('takes assertions, maestro-d and Mason refusals and checkpoints as checks', function () {
     expect(
       isAssertion(named('AssertionError', 'expected 1 to equal 2'))
     ).equals(true)
@@ -19,6 +19,16 @@ describe('telling a failed check from a broken test', function () {
       true
     )
     expect(isAssertion(new Error('Checkpoint "home" differs'))).equals(true)
+    const refused = Object.assign(
+      named('MasonError', 'tapOn: Failed to find element (COMMAND_FAILED)'),
+      { code: 'COMMAND_FAILED' }
+    )
+    expect(isAssertion(refused)).equals(true)
+    const gone = Object.assign(
+      named('MasonError', 'daemon unavailable (DAEMON_UNAVAILABLE)'),
+      { code: 'DAEMON_UNAVAILABLE' }
+    )
+    expect(isAssertion(gone)).equals(false)
     expect(
       isAssertion(new Error('Cannot read properties of undefined'))
     ).equals(false)

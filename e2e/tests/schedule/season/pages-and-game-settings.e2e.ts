@@ -351,7 +351,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: ['socket-drop', 'wrong-data'],
   manual: false,
   scenarios: {
     'public-scheduled-game': async ctx => {
@@ -392,6 +392,13 @@ export default defineHarness({
         admin,
         'Find leagues, seasons, teams and people. Public profiles show location, parent organizations, schedules and results.'
       )
+      // Search answers over its socket: the admin's own league comes back.
+      await fill(
+        admin,
+        'Search leagues, seasons, teams and people',
+        s.names.leagueA
+      )
+      await contains(admin, s.names.leagueA)
       await visit(ctx, admin, `/groups/league/${s.ids.league}`)
       await contains(admin, s.names.leagueA)
       await tap(admin, 'League settings')
