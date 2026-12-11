@@ -236,6 +236,7 @@ const appSuites = [
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
+  'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
   // PS2 lane B: the week's frame and track.
   'src/app/components/WeekScheduleFrame.test.tsx',
