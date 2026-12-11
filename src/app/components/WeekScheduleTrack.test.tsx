@@ -122,15 +122,42 @@ async function pointer(
   return event
 }
 
+/**
+ * A finger's move as the track's own listener sees it. It goes no further:
+ * React Native Web's responder, on the document, wants a whole touch.
+ */
 async function touchMove(): Promise<Event> {
-  const event = new window.Event('touchmove', {
-    bubbles: true,
-    cancelable: true
-  })
+  const event = new window.Event('touchmove', { cancelable: true })
   await act(async () => {
-    window.dispatchEvent(event)
+    track().dispatchEvent(event)
   })
   return event
+}
+
+/** Each listener added during a render: its node, type and options. */
+type Added = Array<{ node: EventTarget; type: string; options: unknown }>
+
+/** Renders `element`, keeping every listener added while it mounts. */
+async function renderNoting(element: React.ReactElement): Promise<Added> {
+  const added: Added = []
+  const prototype = window.EventTarget.prototype
+  const add = Object.getOwnPropertyDescriptor(prototype, 'addEventListener')!
+  Object.defineProperty(prototype, 'addEventListener', {
+    ...add,
+    value: function (
+      this: EventTarget,
+      ...args: Parameters<EventTarget['addEventListener']>
+    ) {
+      added.push({ node: this, type: args[0], options: args[2] })
+      Reflect.apply(add.value, this, args)
+    }
+  })
+  try {
+    await render(element)
+  } finally {
+    Object.defineProperty(prototype, 'addEventListener', add)
+  }
+  return added
 }
 
 describe('the week’s track on the web', () => {
@@ -336,6 +363,50 @@ describe('the week’s track on the web', () => {
   })
 
   describe('a finger', () => {
+    it('is the track’s from its start, which cancels the moves of a held touch and not a flick’s', async () => {
+      const told = heard()
+      const added = await renderNoting(
+        <Host heard={told} start="00:00" end="24:00" />
+      )
+      // Before any touch: a blocking touchmove listener, so the browser makes
+      // every touch on the track cancelable from its start, and a click
+      // listener, so Chrome's touch adjustment keeps a press near the time
+      // fields on the track rather than moving it onto a field.
+      const own = (type: string): unknown[] =>
+        added
+          .filter(entry => entry.node === track() && entry.type === type)
+          .map(entry => entry.options)
+      expect(own('touchmove')).deep.equals([{ passive: false }])
+      expect(own('click')).length(1)
+      const clock = manualClock(250)
+      try {
+        // A flick: it moves before the hold, so its moves scroll the page.
+        await pointer('pointerdown', at('24:00') - 2, { pointerType: 'touch' })
+        expect((await touchMove()).defaultPrevented).equals(false)
+        await pointer('pointermove', at('24:00') - 2 - 40, {
+          pointerType: 'touch'
+        })
+        await clock.advance(300)
+        expect((await touchMove()).defaultPrevented).equals(false)
+        await pointer('pointerup', 0, { pointerType: 'touch' })
+        expect(told.starts).equals(0)
+        // Held 250 ms 2 points inside the bottom edge of a block that ends
+        // at midnight: its moves drag the edge, and none scrolls the page.
+        await pointer('pointerdown', at('24:00') - 2, { pointerType: 'touch' })
+        await clock.advance(250)
+        expect((await touchMove()).defaultPrevented).equals(true)
+        await pointer('pointermove', at('24:00') - 2 - 7 * 16, {
+          pointerType: 'touch'
+        })
+        expect((await touchMove()).defaultPrevented).equals(true)
+        await pointer('pointerup', 0, { pointerType: 'touch' })
+        expect(told.ends).deep.equals([['00:00', '17:00']])
+        expect((await touchMove()).defaultPrevented).equals(false)
+      } finally {
+        clock.restore()
+      }
+    })
+
     it('drags only after a 250 ms hold, then keeps the page from scrolling', async () => {
       const clock = manualClock(250)
       // The web gives no haptic tick, at the hold or at a snap.

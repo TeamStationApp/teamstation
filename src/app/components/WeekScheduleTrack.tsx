@@ -66,6 +66,31 @@ export function WeekScheduleTrack({
     if (disabled) stop.current?.()
   }, [disabled])
 
+  // A finger's press stays on the track, and once a hold has picked the block
+  // up the finger drags it rather than scrolling the page. A click listener of
+  // its own makes the track a tap target to Chrome's touch adjustment, which
+  // otherwise moves a press near the time field under or over the track onto
+  // the field: an edge at midnight could not be taken. Its `touchmove`
+  // listener blocks from mount, as a browser may settle at a touch's start
+  // whether its moves can be cancelled, and cancels one only while held.
+  const node = useRef<React.ComponentRef<typeof View>>(null)
+  const holding = useRef(false)
+  useEffect(() => {
+    const track = node.current as unknown as HTMLElement
+    const tap = (): void => {
+      // The pointer handler takes the press.
+    }
+    const keep = (moved: TouchEvent): void => {
+      if (holding.current && moved.cancelable) moved.preventDefault()
+    }
+    track.addEventListener('click', tap)
+    track.addEventListener('touchmove', keep, { passive: false })
+    return () => {
+      track.removeEventListener('click', tap)
+      track.removeEventListener('touchmove', keep)
+    }
+  }, [])
+
   /** A press at `x`, `y` in the window, followed there until it lets go. */
   const follow = (x: number, y: number, touch: boolean): void => {
     stop.current?.()
@@ -81,14 +106,9 @@ export function WeekScheduleTrack({
     const letGo = (): void => {
       cleanUp()
     }
-    // Once the hold has picked the block up, the finger drags it rather than
-    // scrolling the page.
-    const keep = (moved: TouchEvent): void => {
-      if (moved.cancelable) moved.preventDefault()
-    }
     const pickUp = (): void => {
       held = true
-      if (touch) window.addEventListener('touchmove', keep, { passive: false })
+      holding.current = touch
       drag.begin()
     }
     const timer = touch ? setTimeout(pickUp, HOLD_MS) : undefined
@@ -97,7 +117,7 @@ export function WeekScheduleTrack({
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', letGo)
       window.removeEventListener('pointercancel', letGo)
-      window.removeEventListener('touchmove', keep)
+      holding.current = false
       stop.current = undefined
       drag.release()
     }
@@ -122,6 +142,7 @@ export function WeekScheduleTrack({
       } as unknown as ViewStyle)
   return (
     <View
+      ref={node}
       testID={`week-track-${day.key}`}
       style={[styles.track, styles.pans, off && styles.off]}
       onPointerDown={event => {
