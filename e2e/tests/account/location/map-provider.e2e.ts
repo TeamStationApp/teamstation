@@ -200,9 +200,11 @@ export default defineHarness({
     'src/app/components/eventMapDocument.ts',
     'src/app/screens/GameFormScreen.tsx',
     'src/app/screens/EventInfoTab.tsx',
+    'src/app/sync/documentKeys.ts',
     'src/common/eventInfo.ts',
     'src/server/location/googlePlaces.ts',
     'src/server/location/eventGeocoder.ts',
+    'src/server/location/googleOutage.ts',
     'src/server/routes/location.ts',
     'src/server/routes/eventInfo.ts'
   ],
