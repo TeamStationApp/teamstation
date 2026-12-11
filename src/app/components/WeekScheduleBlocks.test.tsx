@@ -146,6 +146,18 @@ describe('the week of schedule blocks', () => {
       unknown
     >
   }
+  /** The opacity an ancestor of `node` (or `node` itself) draws it at. */
+  function dimmed(node: Element): number {
+    return pathTo(node)
+      .filter(fiber => typeof fiber.type !== 'string')
+      .map(fiber => {
+        const style = fiber.memoizedProps?.style
+        if (style == null || typeof style === 'function') return 1
+        const flat = StyleSheet.flatten(style) as { opacity?: number }
+        return flat?.opacity ?? 1
+      })
+      .reduce((a, b) => a * b, 1)
+  }
   function track(key: string): {
     start: string
     end: string
@@ -362,7 +374,8 @@ describe('the week of schedule blocks', () => {
     expect(start.readOnly).equals(true)
     expect(start.getAttribute('tabindex')).equals('-1')
     expect(start.value).equals('9:00 AM')
-    expect(styleOf(start).opacity).equals(0.5)
+    expect(dimmed(start)).equals(0.5)
+    expect(styleOf(start).opacity).equals(undefined)
     expect(track('mon')).deep.include({
       start: '09:00',
       end: '17:00',
@@ -382,7 +395,7 @@ describe('the week of schedule blocks', () => {
     expect(field('start', 'thu').value).equals('12:00 AM')
     expect(field('end', 'thu').value).equals('12:00 AM')
     expect(field('end', 'thu').readOnly).equals(true)
-    expect(styleOf(field('end', 'thu')).opacity).equals(0.5)
+    expect(dimmed(field('end', 'thu'))).equals(0.5)
     expect(track('thu')).deep.include({
       start: '00:00',
       end: '24:00',
@@ -657,6 +670,18 @@ describe('the week of schedule blocks', () => {
     }
   })
 
+  it('drops the text of a field whose day is turned off while it has focus', async () => {
+    await mount()
+    await typeInto('start', 'mon', 'abc')
+    await key(field('start', 'mon'), 'Enter')
+    expect(alert()).not.equals(null)
+    // A phone's tap on the day button leaves the field focused.
+    await press(el('week-day-mon'))
+    expect(alert()).equals(null)
+    expect(field('start', 'mon').value).equals('9:00 AM')
+    expect(field('start', 'mon').readOnly).equals(true)
+  })
+
   it('ignores the submit on the web, where Enter moves on', async () => {
     await mount()
     await typeInto('start', 'mon', '7')
@@ -720,7 +745,8 @@ describe('the week of schedule blocks', () => {
       borderStyle: 'dashed',
       borderWidth: 1
     })
-    expect(styleOf(start).opacity).equals(undefined)
+    expect(dimmed(start)).equals(1)
+    expect(dimmed(field('start', 'tue'))).equals(0.5)
     expect(track('mon')).deep.include({ readOnly: true, off: false })
     expect(track('tue')).deep.include({ readOnly: true, off: true })
     expect(tabbables().filter(id => id.startsWith('week-'))).deep.equals([])

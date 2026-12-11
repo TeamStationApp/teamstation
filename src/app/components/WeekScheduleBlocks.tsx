@@ -537,34 +537,36 @@ export function WeekTimeField({
   const hold = useWideTableHold()
   const editable = !readOnly && !off
   return (
-    <TextInput
-      ref={inputRef}
-      testID={`week-${role}-${day.key}`}
-      accessibilityLabel={`${label}: ${day.name} ${role === 'start' ? 'starts' : 'ends'}`}
-      value={text}
-      editable={editable}
-      {...(editable ? {} : { tabIndex: -1 as const })}
-      autoCorrect={false}
-      autoCapitalize="none"
-      selectTextOnFocus
-      returnKeyType={last ? 'done' : 'next'}
-      submitBehavior={last ? 'blurAndSubmit' : 'submit'}
-      onFocus={() => {
-        // Android's sideways scroll view can jump as a field opens in it.
-        hold?.keep(undefined)
-        onFocus()
-      }}
-      onBlur={onBlur}
-      onChangeText={onChangeText}
-      onSubmitEditing={onSubmitEditing}
-      {...(Platform.OS === 'web' ? { onKeyPress } : {})}
-      style={[
-        styles.field,
-        focused && styles.fieldFocused,
-        readOnly && styles.fieldLocked,
-        off && styles.inert
-      ]}
-    />
+    // An off day greys the field's wrapper, so the input keeps its own look.
+    <View style={off && styles.inert}>
+      <TextInput
+        ref={inputRef}
+        testID={`week-${role}-${day.key}`}
+        accessibilityLabel={`${label}: ${day.name} ${role === 'start' ? 'starts' : 'ends'}`}
+        value={text}
+        editable={editable}
+        {...(editable ? {} : { tabIndex: -1 as const })}
+        autoCorrect={false}
+        autoCapitalize="none"
+        selectTextOnFocus
+        returnKeyType={last ? 'done' : 'next'}
+        submitBehavior={last ? 'blurAndSubmit' : 'submit'}
+        onFocus={() => {
+          // Android's sideways scroll view can jump as a field opens in it.
+          hold?.keep(undefined)
+          onFocus()
+        }}
+        onBlur={onBlur}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmitEditing}
+        {...(Platform.OS === 'web' ? { onKeyPress } : {})}
+        style={[
+          styles.field,
+          focused && styles.fieldFocused,
+          readOnly && styles.fieldLocked
+        ]}
+      />
+    </View>
   )
 }
 
