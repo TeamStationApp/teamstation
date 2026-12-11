@@ -5,7 +5,6 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 
-import { argon2id, hash } from 'argon2'
 import {
   asArray,
   asBoolean,
@@ -31,6 +30,7 @@ import {
 import { TeamStationClient } from '../../src/common/api'
 import { asUserId } from '../../src/common/userId'
 import { stackFetch } from '../rigs/chat/stackFetch'
+import { nodePasswordKdf } from '../rigs/passwordKdfStub'
 
 export const CHAT2_SURFACES = [
   'web-wide',
@@ -776,18 +776,7 @@ export async function fixtureClient(
             })
           }
         }),
-    passwordKdf: async (password, costs) =>
-      (
-        await hash(password, {
-          type: argon2id,
-          salt: Buffer.from(costs.salt, 'hex'),
-          memoryCost: costs.memoryKiB,
-          timeCost: costs.iterations,
-          parallelism: costs.parallelism,
-          hashLength: costs.hashLength,
-          raw: true
-        })
-      ).toString('hex')
+    passwordKdf: nodePasswordKdf
   })
   if (token == null)
     await client.signInWithPassword(actor.email, actor.password)

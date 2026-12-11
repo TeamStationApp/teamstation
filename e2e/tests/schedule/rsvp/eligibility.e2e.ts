@@ -7,6 +7,7 @@ import {
   type HarnessContext,
   type StackControl
 } from '../../../core/spec'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /** The stack's API as one account, signed in with its password as the app does. */
 async function apiAs(
@@ -16,14 +17,10 @@ async function apiAs(
   (method: string, path: string, body?: unknown) => Promise<Response>
 > {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const api = `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`
   const client = new TeamStationClient({
     baseUrl: api,
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const { token } = await client.signInWithPassword(
     account.email,
