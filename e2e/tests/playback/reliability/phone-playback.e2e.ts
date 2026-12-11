@@ -47,7 +47,6 @@ import {
   statusBarBottomOf,
   toPixels
 } from '../../../rigs/playback/device'
-import { SAFARI_SEEK_HELD } from '../../../rigs/playback/knownAppBugs'
 import {
   analyzeMotion,
   CAMERA_MOTION_RULES,
@@ -1466,11 +1465,6 @@ export default defineHarness({
   faults: [],
   manual: false,
   sendsNoMail: true,
-  // Switched off in Safari for app bug #242; delete an entry to run it again.
-  disabled: {
-    'recorded-one-angle': SAFARI_SEEK_HELD,
-    'recorded-one-angle-take-ends': SAFARI_SEEK_HELD
-  },
   scenarios: {
     'recorded-one-angle': recorded(1),
     'recorded-two-angles': recorded(2),
