@@ -45,7 +45,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 3,
   guards: [],
-  faults: [],
+  faults: ['blank-screen'],
   manual: false,
   scenarios: {
     'links-and-ranks': async ctx => {
