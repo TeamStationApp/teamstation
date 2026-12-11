@@ -215,4 +215,44 @@ describe('season practice settings', () => {
     await tapLabel('Practice area')
     expect(read().fieldIds).deep.equals([])
   })
+  it('keeps a window’s hours when its Date range moves it, and lands later hours on it', async () => {
+    const monday = { weekday: 1, start: '17:00', end: '21:00' }
+    const { client, read } = fixture(
+      asPracticeSettings({
+        blocks: [
+          {
+            from: '2027-02-02',
+            until: '2027-02-08',
+            hours: [monday],
+            weekdayPractices: 1,
+            weekendPractices: 0
+          }
+        ]
+      })
+    )
+    await show(client)
+    await press('Date range')
+    await chooseDateRange('2027-02-03', '2027-02-09')
+    expect(read().blocks[0]).deep.include({
+      from: '2027-02-03',
+      until: '2027-02-09',
+      hours: [monday]
+    })
+    await press('Practice hours: Tuesday, Closed')
+    await tapText('Open')
+    await tapText('Done')
+    expect(read().blocks[0].hours).deep.equals([
+      monday,
+      { ...monday, weekday: 2 }
+    ])
+    // Moved again, it keeps them all.
+    await press('Date range')
+    await chooseDateRange('2027-02-04', '2027-02-10')
+    expect(read().blocks).length(1)
+    expect(read().blocks[0]).deep.include({
+      from: '2027-02-04',
+      until: '2027-02-10',
+      hours: [monday, { ...monday, weekday: 2 }]
+    })
+  })
 })

@@ -154,6 +154,12 @@ export function SeasonPracticesScreen({
       }
     | undefined
   >(undefined)
+  // The session the effect's cleanup closed, so a save asked in a cleanup
+  // (a week's, as the screen goes) still goes out.
+  const closed = useRef<typeof session.current>(undefined)
+  // Each start a window's Date range moved, to the window's start now: a
+  // week keyed by the old start still lands on its window.
+  const moved = useRef(new Map<string, string>())
   useEffect(() => {
     let active = true
     setSettings(undefined)
@@ -191,14 +197,20 @@ export function SeasonPracticesScreen({
       })
     return () => {
       active = false
+      closed.current = session.current
       session.current = undefined
     }
   }, [client, leagueId, seasonId, retry])
+  /**
+   * Saves the draft with `change` made, whether the screen is still open
+   * or not; a change that leaves the draft as it is saves nothing. Whether
+   * the change was kept.
+   */
   const persist = (
     change: (before: PracticeSettings) => PracticeSettings
-  ): void => {
-    const target = session.current
-    if (target == null) return
+  ): boolean => {
+    const target = session.current ?? closed.current
+    if (target == null) return false
     const showError = (cause: unknown): void => {
       setError(
         cause instanceof Error
@@ -208,10 +220,12 @@ export function SeasonPracticesScreen({
     }
     let next: PracticeSettings
     try {
-      next = asPracticeSettings(change(target.draft))
+      const changed = change(target.draft)
+      if (changed === target.draft) return false
+      next = asPracticeSettings(changed)
     } catch (cause) {
       showError(cause)
-      return
+      return false
     }
     target.draft = next
     setSettings(next)
@@ -232,6 +246,7 @@ export function SeasonPracticesScreen({
         }
       }
     )
+    return true
   }
   const toggle = (field: Field): void => {
     const id = field.id
@@ -339,12 +354,29 @@ export function SeasonPracticesScreen({
                 block={block}
                 index={index}
                 update={patch => {
-                  persist(before => ({
-                    ...before,
-                    blocks: before.blocks.map(item =>
-                      item.from === block.from ? { ...item, ...patch } : item
+                  // By the window's start in the settings as they are now,
+                  // or the start its Date range moved it to; a removed
+                  // window's change is dropped.
+                  const kept = persist(before => {
+                    const start = before.blocks.some(
+                      item => item.from === block.from
                     )
-                  }))
+                      ? block.from
+                      : moved.current.get(block.from)
+                    if (!before.blocks.some(item => item.from === start))
+                      return before
+                    return {
+                      ...before,
+                      blocks: before.blocks.map(item =>
+                        item.from === start ? { ...item, ...patch } : item
+                      )
+                    }
+                  })
+                  if (kept && patch.from != null && patch.from !== block.from) {
+                    for (const [old, now] of moved.current)
+                      if (now === block.from) moved.current.set(old, patch.from)
+                    moved.current.set(block.from, patch.from)
+                  }
                 }}
                 remove={() => {
                   persist(before => ({
