@@ -30,6 +30,8 @@ import {
   dayOn,
   keyboardScrolls,
   leaveWeek,
+  pressTab,
+  scrollPage,
   setHours,
   toggleDay,
   typeTime,
@@ -862,6 +864,45 @@ describe('the field screen', () => {
     expect(league).deep.equals([
       { windows: typed, blackouts: [], timedBlackouts: [] },
       { windows: existing([]), blackouts: [], timedBlackouts: [] }
+    ])
+  })
+
+  it('keeps Tab’s focus on the day’s end as the page scrolls it into view, and saves once the week is left', async () => {
+    const allDay = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+      weekday,
+      start: '00:00',
+      end: '24:00'
+    }))
+    const record = fakeClient(owned({ windows: existing(allDay) }))
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    await typeTime(FIELD, 'Monday', 'starts', '4')
+    expect(await pressTab()).equals(true)
+    // The end sits below a desk's fold: the browser scrolls the page to it.
+    await scrollPage(FIELD)
+    const end = weekField(FIELD, 'Monday', 'ends')
+    expect(document.activeElement).equals(end)
+    expect([end.selectionStart, end.selectionEnd]).deep.equals([
+      0,
+      end.value.length
+    ])
+    expect(dayHours(FIELD, 'Monday')).equals('4:00 AM to 12:00 AM')
+    // Still in the week: its burst waits.
+    expect(record.updates).deep.equals([])
+    await leaveWeek()
+    expect(record.updates).deep.equals([
+      {
+        windows: existing(
+          allDay.map(day =>
+            day.weekday === 1 ? { ...day, start: '04:00' } : day
+          )
+        )
+      }
     ])
   })
 
