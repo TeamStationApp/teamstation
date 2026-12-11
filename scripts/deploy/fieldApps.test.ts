@@ -200,14 +200,14 @@ describe('field app builds', function () {
         { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
         { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
       ])
-      assert.equal(workflows.director?.stages[0]?.xcode, '26.6')
+      assert.equal(workflows.director?.stages[0]?.xcode, '>=27.0 <27.3')
       assert.equal(workflows.cameraman?.parallel, true)
       assert.equal(workflows.cameraman?.ios?.apple?.app, cameraApp)
       assert.deepEqual(workflows.cameraman?.ios?.on, [
         { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
         { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
       ])
-      assert.equal(workflows.cameraman?.ios?.tools?.xcode, '26.6')
+      assert.equal(workflows.cameraman?.ios?.tools?.xcode, '>=27.0 <27.3')
       // Only the sign stage gets the release key, and only it publishes.
       assert.deepEqual(workflows.cameraman?.android, [
         {
