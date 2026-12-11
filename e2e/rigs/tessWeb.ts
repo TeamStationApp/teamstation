@@ -17,6 +17,7 @@ import type {
 import { toWire } from '../faults/standIns'
 import { fakeMicrophone } from './fakeMicrophone'
 import { stackMedia } from './media/stackSpace'
+import { nodePasswordKdf } from './passwordKdfStub'
 
 /**
  * Tess in this machine's browser, on the pool stack's web build: each
@@ -398,12 +399,9 @@ export async function withTess(
       throw new BlockedError(`the tess world has no account "${role}"`)
     }
     const { TeamStationClient } = await import('../../src/common/api')
-    const { passwordBytes } = await import('../../src/common/passwordProtocol')
-    const { nativeArgon } = await import('../../src/server/auth/passwords')
     const client = new TeamStationClient({
       baseUrl: `${origin}/api/v1`,
-      passwordKdf: async (password: string, parameters: any) =>
-        await nativeArgon(passwordBytes(password), parameters)
+      passwordKdf: nodePasswordKdf
     })
     const what = `signing ${role} (${account.email}) in on ${origin}`
     const session = await retryWhileBusy(

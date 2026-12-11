@@ -4,6 +4,7 @@ import { retryWhileBusy } from '../../../core/busyRetry'
 import { BlockedError } from '../../../core/result'
 import type { E2eContext, StackControl, WebSession } from '../../../core/spec'
 import type { Page } from '../../../core/web'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * What the map-provider specs share: a team's event at Harbor Field, the
@@ -65,13 +66,9 @@ export async function coachToken(
   coach: { email: string; password: string }
 ): Promise<string> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     'signing the coach in on the API',

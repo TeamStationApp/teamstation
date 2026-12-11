@@ -7,6 +7,7 @@ import { BlockedError } from '../core/result'
 import type { HarnessContext } from '../core/spec'
 import { toWire } from '../faults/standIns'
 import { pointAtStack } from './app/pointAtStack'
+import { nodePasswordKdf } from './passwordKdfStub'
 
 /**
  * Tess in the phone or tablet app, against the run's stack: the `tess` world
@@ -39,12 +40,9 @@ async function apiClient(
   account: FixtureAccount
 ): Promise<any> {
   const { TeamStationClient } = await import('../../src/common/api')
-  const { passwordBytes } = await import('../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/$/, '')}/api/v1`,
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   await client.signInWithPassword(account.email, account.password)
   return client
