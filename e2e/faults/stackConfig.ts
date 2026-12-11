@@ -97,8 +97,19 @@ export function vapidPair(): { publicKey: string; privateKey: string } {
   ecdh.generateKeys()
   return {
     publicKey: ecdh.getPublicKey('base64url'),
-    privateKey: ecdh.getPrivateKey('base64url')
+    privateKey: fixedLength(ecdh.getPrivateKey(), 32).toString('base64url')
   }
+}
+
+/**
+ * `bytes` left-padded with zeros to `length`. `getPrivateKey` drops a P-256
+ * key's leading zero bytes (about one key in 256 comes back 31 bytes long),
+ * and Web Push refuses a private key that is not 32.
+ */
+export function fixedLength(bytes: Buffer, length: number): Buffer {
+  return bytes.length >= length
+    ? bytes
+    : Buffer.concat([Buffer.alloc(length - bytes.length), bytes])
 }
 
 /** The config's `webPush` when complete, else a pair of the stack's own. */
