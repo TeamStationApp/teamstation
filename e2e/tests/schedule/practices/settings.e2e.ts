@@ -206,7 +206,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   // The page's foot at the desktop size: its last card and the space below.
   await toPageEnd(web)
   await ctx.checkpoint('practices-page-end', {
-    expect: [{ text: 'Add block', timeout: 20000 }]
+    expect: [{ text: 'Add date window', timeout: 20000 }]
   })
   await web.m.takeScreenshot(ctx.artifact('practices-page-end.png'))
 }
