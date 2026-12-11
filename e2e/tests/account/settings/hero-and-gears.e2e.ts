@@ -218,7 +218,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: ['hidden-element'],
   manual: false,
   scenarios: {
     'team-hero-layout': async ctx => {
