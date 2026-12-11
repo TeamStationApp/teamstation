@@ -55,6 +55,7 @@ import {
   appBug,
   defineE2e,
   defineHarness,
+  disabledOn,
   disabledReason,
   disabledScenario,
   type E2eSpec,
@@ -288,6 +289,29 @@ describe('the harness entry', function () {
     expect(said).deep.equals([
       'WARNING disabled: a/b/c#off — app bug https://example.test/bug (https://example.test/bug)'
     ])
+  })
+
+  it('switches a scenario off on the surfaces its entry names, and nowhere else', function () {
+    const said: string[] = []
+    const spec = {
+      id: 'a/b/c',
+      disabled: {
+        off: { ...appBug(242, 'held'), surfaces: ['web-safari-ios' as const] }
+      }
+    }
+    expect(
+      disabledScenario(spec, 'off', line => said.push(line), 'ios-app')
+    ).equals(undefined)
+    expect(
+      disabledScenario(spec, 'off', line => said.push(line), 'web-safari-ios')
+    ).equals(
+      'disabled: known app bug #242 (https://github.com/TeamStationApp/teamstation/issues/242): held'
+    )
+    expect(said).deep.equals([
+      'WARNING disabled: a/b/c#off@web-safari-ios — app bug #242 (https://github.com/TeamStationApp/teamstation/issues/242)'
+    ])
+    expect(disabledOn(spec.disabled.off)).equals(true)
+    expect(disabledOn({ ...appBug(1, 'r') }, 'ios-app')).equals(true)
   })
 
   it('blocks on a missing role, app, service or secret, naming it', async function () {
@@ -2436,6 +2460,28 @@ describe('the needs vocabulary', function () {
     expect(
       normalizedNeeds(specWith(async () => undefined)).disabled
     ).deep.equals({})
+  })
+
+  it('leaves a surface-scoped disable out of the needs, and names a surface the spec does not run on', function () {
+    const scoped = {
+      ...appBug(242, 'held'),
+      surfaces: ['web-safari-ios' as const]
+    }
+    expect(
+      normalizedNeeds(
+        specWith(async () => undefined, { disabled: { go: scoped } })
+      ).disabled
+    ).deep.equals({})
+    expect(
+      needProblems({
+        surfaces: { 'web-chromium': { devices: [] } },
+        services: [],
+        scenarios: { go: async () => undefined },
+        disabled: { go: scoped }
+      })
+    ).deep.equals([
+      'disabled: "go" names web-safari-ios, which it does not run on'
+    ])
   })
 
   it("still validates 'seat' and the old service names in M2", function () {

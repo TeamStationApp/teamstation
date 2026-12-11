@@ -97,12 +97,15 @@ export interface Quarantine {
 /**
  * A scenario switched off for a known app bug: it never runs, and every run
  * of it warns and finishes blocked, naming the issue, so it is never a pass
- * and never silently gone. Re-enabling it is deleting its entry.
+ * and never silently gone. Re-enabling it is deleting its entry. With
+ * `surfaces`, only its runs on those surfaces are switched off.
  */
 export interface Disabled {
   /** The app bug's GitHub issue URL (`…/issues/<n>`). */
   issue: string
   reason: string
+  /** The surfaces the bug shows on; every surface when absent. */
+  surfaces?: Surface[]
 }
 
 /** Where TeamStation's app bugs are filed. */
@@ -133,20 +136,30 @@ export function disabledReason(off: Disabled): string {
   return `disabled: known app bug ${issueLabel(off.issue)} (${off.issue}): ${off.reason}`
 }
 
+/** Whether `off` switches off a run on `surface` (any surface when not given). */
+export function disabledOn(off: Disabled, surface?: Surface): boolean {
+  return (
+    off.surfaces == null || surface == null || off.surfaces.includes(surface)
+  )
+}
+
 /**
- * When `scenario` of `spec` is disabled: prints its warning and answers its
- * blocked reason, for the caller to finish the run with.
+ * When `scenario` of `spec` is disabled on `surface`: prints its warning and
+ * answers its blocked reason, for the caller to finish the run with.
  */
 export function disabledScenario(
   spec: { id: string; disabled?: Record<string, Disabled> },
   scenario: string,
   warn: (line: string) => void = line => {
     console.warn(line)
-  }
+  },
+  surface?: Surface
 ): string | undefined {
   const off = spec.disabled?.[scenario]
-  if (off == null) return undefined
-  warn(disabledWarning(spec.id + '#' + scenario, off))
+  if (off == null || !disabledOn(off, surface)) return undefined
+  const row =
+    spec.id + '#' + scenario + (off.surfaces == null ? '' : '@' + surface)
+  warn(disabledWarning(row, off))
   return disabledReason(off)
 }
 

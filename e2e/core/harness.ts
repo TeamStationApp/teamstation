@@ -253,7 +253,11 @@ export interface NormalizedNeeds {
   scenarios: string[]
   /** Scenario → the features it adds to every device role (`E2eSpec.scenarioNeeds`). */
   scenarioNeeds: Record<string, string[]>
-  /** Scenario → why it is switched off (`E2eSpec.disabled`): a runner procures nothing for it. */
+  /**
+   * Scenario → why it is switched off on every surface (`E2eSpec.disabled`):
+   * a runner procures nothing for it. One switched off on some surfaces only
+   * is not here; its runs on those surfaces block before they start.
+   */
   disabled: Record<string, string>
   manual: boolean
   exclusive: boolean
@@ -333,10 +337,9 @@ export function normalizedNeeds(
       ])
     ),
     disabled: Object.fromEntries(
-      Object.entries(spec.disabled ?? {}).map(([name, off]) => [
-        name,
-        disabledReason(off)
-      ])
+      Object.entries(spec.disabled ?? {})
+        .filter(([, off]) => off.surfaces == null)
+        .map(([name, off]) => [name, disabledReason(off)])
     ),
     manual: spec.manual,
     exclusive: spec.exclusive,
@@ -972,7 +975,7 @@ async function runScenarioInRun(
     const run = spec.scenarios[scenario] as HarnessScenario | undefined
     if (run == null)
       throw new HarnessError(`${spec.id} has no scenario "${scenario}"`)
-    const off = disabledScenario(spec, scenario)
+    const off = disabledScenario(spec, scenario, undefined, handoff.surface)
     if (off != null) throw new BlockedError(off)
     const needs = normalizedNeeds(spec, scenario)
     const problem = handoffProblem(needs, handoff)
