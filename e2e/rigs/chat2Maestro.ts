@@ -785,6 +785,7 @@ export async function readAndroidComposerKeyboard(
 ): Promise<{
   nodes: PublicNode[]
   geometry: Record<'composer' | 'band' | 'keyboard', Bounds>
+  viewport: { width: number; height: number }
 }> {
   const api = ui.device as unknown as {
     assertVisible: (
@@ -868,7 +869,11 @@ export async function readAndroidComposerKeyboard(
     'Android composer band must be above the observed IME'
   )
   remaining()
-  return { nodes, geometry: { composer, band, keyboard: ime.bounds } }
+  return {
+    nodes,
+    geometry: { composer, band, keyboard: ime.bounds },
+    viewport: ime.viewport
+  }
 }
 
 /** A history gutter stays outside measured chrome and composer controls. */
@@ -1937,6 +1942,17 @@ export function androidDismissReference(
   })
 }
 
+/**
+ * Whether an Android node's text is a tab's: its name, or its name with what
+ * the tab says after it (the app's Chat tab reads "Chat, Unread" while its
+ * unread dot shows), as a control is matched on the web.
+ */
+export function namesTab(text: unknown, tab: string): boolean {
+  return (
+    typeof text === 'string' && (text === tab || text.startsWith(tab + ', '))
+  )
+}
+
 export function androidClosedCaptureGeometry(
   raw: unknown,
   before: AndroidDismissReference
@@ -1956,7 +1972,7 @@ export function androidClosedCaptureGeometry(
   const navigation = ['Home', 'Videos', 'Schedule', 'Search', 'Chat'].map(
     text => {
       const found = entries.filter(
-        ({ node }) => node.type === 'View' && node.text === text
+        ({ node }) => node.type === 'View' && namesTab(node.text, text)
       )
       assert(
         found.length === 1 &&

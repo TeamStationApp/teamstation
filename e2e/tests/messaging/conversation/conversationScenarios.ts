@@ -1011,6 +1011,56 @@ export async function observeSpotlightCaptureReady(
   }
 }
 
+/**
+ * A platform's text cursor, for the composer frame comparison: the widest and
+ * tallest changed stripe it may make, in raster pixels (the width given the
+ * raster's scale over the viewport), whether the glass outside the field may
+ * shimmer, and, where its pixels can be told by colour, its colour and which
+ * of its pixels read as the cursor itself.
+ */
+export interface ComposerCursor {
+  platform: 'ios' | 'android'
+  maximumStripeWidthPixels: (scale: number) => number
+  maximumStripeHeightPixels?: number
+  glassShimmer: boolean
+  colour?: {
+    rgb: readonly number[]
+    strong: (pixel: Uint8Array) => boolean
+  }
+}
+
+export const IOS_COMPOSER_CURSOR: ComposerCursor = {
+  platform: 'ios',
+  // Two native units plus one raster pixel allow only caret edge rounding/antialiasing.
+  maximumStripeWidthPixels: scale => Math.ceil(2 * scale) + 1,
+  glassShimmer: true,
+  colour: {
+    // Observed scene caret RGB; a blink may blend over dark glyph ink as well as the field.
+    rgb: [66, 107, 242],
+    strong: ([red, green, blue]) =>
+      blue >= 200 && blue - red >= 80 && blue - green >= 60
+  }
+}
+
+/**
+ * Android's cursor, matched by its shape alone: one thin vertical stripe
+ * inside the composer, no wider than a 2 dp cursor and no taller than one
+ * composer text line (Composer.tsx's lineHeight, 1.25 rem, 20 dp). Android
+ * draws the caret beneath the glyphs' anti-aliasing, so where it meets the
+ * text its pixels are the glyph's edge over the caret and cannot be told
+ * from text by colour; no colour is checked. The viewport here is in screen
+ * pixels, so the scale says nothing of dp: the fixed bounds, 2 dp and 20 dp at
+ * xxxhdpi (4x) plus one pixel, 9 px and 81 px, stand in for Mason's missing
+ * display density (driver item 14, the plan's M8, `display-density`). M8
+ * replaces them with the real density.
+ */
+export const ANDROID_COMPOSER_CURSOR: ComposerCursor = {
+  platform: 'android',
+  maximumStripeWidthPixels: () => 2 * 4 + 1,
+  maximumStripeHeightPixels: 20 * 4 + 1,
+  glassShimmer: false
+}
+
 /** Static stills require outgoing overlays to finish without changing UI timing. */
 /** Compare whole, unmodified frames; only a blue caret-sized editable stripe may vary. */
 export function compareIosComposerFrames(input: {
@@ -1019,12 +1069,59 @@ export function compareIosComposerFrames(input: {
   composer: NonNullable<PublicNode['bounds']>
   viewport: { width: number; height: number }
 }): Json {
+  return compareComposerFrames({ ...input, cursor: IOS_COMPOSER_CURSOR })
+}
+
+/**
+ * Whether two adjacent raw Android frames show the composer settled: the same
+ * bytes, or, with the focused composer's geometry and viewport, two PNGs
+ * that differ only by its blinking cursor (recorded as `current.comparison`).
+ */
+export function androidComposerPairStable(
+  previous: Json & { path: string },
+  current: Json & { path: string },
+  focused?: {
+    geometry: { composer: NonNullable<PublicNode['bounds']> }
+    viewport: { width: number; height: number }
+  }
+): boolean {
+  if (
+    previous.sha256 === current.sha256 &&
+    previous.width === current.width &&
+    previous.height === current.height
+  )
+    return true
+  if (
+    focused == null ||
+    !previous.path.endsWith('.png') ||
+    !current.path.endsWith('.png')
+  )
+    return false
+  current.comparison = compareComposerFrames({
+    previous: previous.path,
+    current: current.path,
+    composer: focused.geometry.composer,
+    viewport: focused.viewport,
+    cursor: ANDROID_COMPOSER_CURSOR
+  })
+  return (current.comparison as Json).accepted === true
+}
+
+/** Compare whole, unmodified frames; only a caret-sized editable stripe of the platform's cursor may vary. */
+export function compareComposerFrames(input: {
+  previous: string
+  current: string
+  composer: NonNullable<PublicNode['bounds']>
+  viewport: { width: number; height: number }
+  cursor: ComposerCursor
+}): Json {
   try {
     return compareComposerRasters(
       decodeRaster(readFileSync(input.previous)),
       decodeRaster(readFileSync(input.current)),
       input.composer,
-      input.viewport
+      input.viewport,
+      input.cursor
     )
   } catch (error) {
     throw new Error(
@@ -1034,12 +1131,13 @@ export function compareIosComposerFrames(input: {
   }
 }
 
-/** Observed scene caret RGB; a blink may blend over dark glyph ink as well as the field. */
-const CARET_RGB = [66, 107, 242]
-
-function blendsTowardCaret(start: Uint8Array, end: Uint8Array): boolean {
-  const vector = CARET_RGB.map((target, index) => target - start[index])
-  const delta = CARET_RGB.map((_, index) => end[index] - start[index])
+function blendsTowardCaret(
+  caret: readonly number[],
+  start: Uint8Array,
+  end: Uint8Array
+): boolean {
+  const vector = caret.map((target, index) => target - start[index])
+  const delta = caret.map((_, index) => end[index] - start[index])
   const norm = vector.reduce((sum, value) => sum + value * value, 0)
   if (norm === 0) return false
   const opacity =
@@ -1057,7 +1155,8 @@ function compareComposerRasters(
   a: Raster,
   b: Raster,
   composer: NonNullable<PublicNode['bounds']>,
-  viewport: { width: number; height: number }
+  viewport: { width: number; height: number },
+  cursor: ComposerCursor
 ): Json {
   assert(
     a.format === 'PNG' && b.format === 'PNG',
@@ -1122,6 +1221,7 @@ function compareComposerRasters(
       // levels from frame to frame over still content; a moving control
       // changes far more. Outside the field, that shimmer is not motion.
       if (
+        cursor.glassShimmer &&
         !inEditable(column, row) &&
         before[3] === after[3] &&
         [0, 1, 2].every(
@@ -1140,8 +1240,7 @@ function compareComposerRasters(
     }
   }
   const box = changedPixels === 0 ? null : [left, top, right, bottom]
-  // Two native units plus one raster pixel allow only caret edge rounding/antialiasing.
-  const limit = Math.ceil(2 * scaleX) + 1
+  const limit = cursor.maximumStripeWidthPixels(scaleX)
   const out = {
     accepted: box == null,
     reason:
@@ -1155,7 +1254,9 @@ function compareComposerRasters(
     scale: scaleX,
     editableRasterBounds: editable,
     maximumStripeWidthPixels: limit,
-    caretRgb: CARET_RGB,
+    cursor: cursor.platform,
+    caretRgb: cursor.colour == null ? null : [...cursor.colour.rgb],
+    maximumStripeHeightPixels: cursor.maximumStripeHeightPixels ?? null,
     maximumChannelRounding: 3,
     diffBounds: box,
     changedPixels,
@@ -1170,7 +1271,8 @@ function compareComposerRasters(
     right <= editable[2] &&
     editable[1] <= top &&
     bottom <= editable[3] &&
-    right - left <= limit
+    right - left <= limit &&
+    bottom - top <= (cursor.maximumStripeHeightPixels ?? Infinity)
   ) {
     const rows = new Set<number>()
     for (let row = top; row < bottom; row++) {
@@ -1179,21 +1281,21 @@ function compareComposerRasters(
         const after = pixelAt(b, column, row)
         if (Buffer.compare(before, after) === 0) continue
         rows.add(row)
-        const strong = [before, after].some(
-          ([red, green, blue]) =>
-            blue >= 200 && blue - red >= 80 && blue - green >= 60
-        )
+        const colour = cursor.colour
+        if (colour == null) continue
         const blended =
-          blendsTowardCaret(before, after) || blendsTowardCaret(after, before)
+          blendsTowardCaret(colour.rgb, before, after) ||
+          blendsTowardCaret(colour.rgb, after, before)
         if (before[3] !== after[3] || !blended) out.invalidCaretPixels++
-        if (strong) out.strongBluePixels++
+        if ([before, after].some(colour.strong)) out.strongBluePixels++
       }
     }
     out.accepted =
-      out.invalidCaretPixels === 0 &&
-      out.strongBluePixels > 0 &&
+      (cursor.colour == null ||
+        (out.invalidCaretPixels === 0 && out.strongBluePixels > 0)) &&
       rows.size === bottom - top
-    if (out.accepted) out.reason = 'blue editable caret-sized stripe only'
+    if (out.accepted)
+      out.reason = cursor.platform + ' cursor editable caret-sized stripe only'
   }
   return out
 }
@@ -1583,17 +1685,19 @@ export async function observeComposerCaptureReady(
               bytes: bytes.length,
               ...raster
             }
-            const recorded: Json = { ...frame, at: new Date().toISOString() }
+            const recorded: Json & { path: string } = {
+              ...frame,
+              at: new Date().toISOString()
+            }
             frames.push(recorded)
             if (frames.length > 12) frames.splice(1, 1)
             sample.image = frame
             sample.raster = raster
             if (previous != null && at - previousAt >= 200) {
               recorded.comparedWith = previous.path
+              // The focused composer's cursor blinks between the two frames.
               if (
-                previous.sha256 === frame.sha256 &&
-                previous.width === frame.width &&
-                previous.height === frame.height
+                androidComposerPairStable(previous, recorded, androidPositive)
               ) {
                 sample.rawPairStable = true
                 sample.rawPairStableForMs = at - previousAt
