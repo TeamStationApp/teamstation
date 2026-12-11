@@ -2,7 +2,17 @@ import assert from 'node:assert/strict'
 
 import { describe, it } from 'mocha'
 
-import { type CounterReading, judgeCounter, withoutMisreads } from './counter'
+import {
+  cleanReadings,
+  type CounterReading,
+  firstShowing,
+  judgeCounter,
+  stoppedAtEnd,
+  TAKE_END_SLACK_MS,
+  takeEndAt,
+  withoutMisreads
+} from './counter'
+import { playWindow } from './motion'
 
 /** Readings `stepMs` apart from 0. */
 function apart(frames: number[], stepMs: number): CounterReading[] {
@@ -125,5 +135,125 @@ describe('playback probe: counter misreads', function () {
       ]).map(read => read.frame),
       [1000, 1030, 1060]
     )
+  })
+
+  it('turns misreads unread and keeps one reading for each picture', function () {
+    const raw: CounterReading[] = [
+      { atMs: 0, frame: null },
+      { atMs: 1000, frame: 1000 },
+      { atMs: 2000, frame: 1060 },
+      { atMs: 3000, frame: 1520 },
+      { atMs: 4000, frame: 1180 },
+      { atMs: 5000, frame: 1240 }
+    ]
+    const clean = cleanReadings(raw)
+    assert.equal(clean.length, raw.length)
+    assert.deepEqual(
+      clean.map(one => one.frame),
+      [null, 1000, 1060, null, 1180, 1240]
+    )
+    // Judged as cleaned, the same as judged raw: nothing thrown out twice.
+    assert.deepEqual(
+      judgeCounter(clean, undefined, 60, { cleaned: true }),
+      judgeCounter(raw)
+    )
+  })
+
+  it('judges the rate over the play window, not a slow screenshot after it, as a live iPhone Watch showed', function () {
+    // run-20261211-022717-98945, 2-3-Watch, in ms after the first shot:
+    // 0.91–1.09× for 10 s, then one screenshot took 2.6 s.
+    const readings = recorded([
+      [1559, 4801],
+      [2240, 2836],
+      [2879, 2871],
+      [3417, 2902],
+      [3940, 2935],
+      [4478, 2969],
+      [5019, 2998],
+      [5539, 3030],
+      [6050, 3061],
+      [6677, 3102],
+      [7321, 3136],
+      [7844, 3169],
+      [8355, 3199],
+      [8968, 3238],
+      [9587, 3273],
+      [10108, 3304],
+      [10623, 3335],
+      [11237, 3373],
+      [11844, 3409],
+      [12611, 3439],
+      [15209, 3512]
+    ])
+    const start = 2240
+    const tail = judgeCounter(readings.filter(one => one.atMs >= start))
+    assert.deepEqual(tail.reasons, ['played at 0.87× real time'])
+    const after = readings.filter(one => one.atMs >= start)
+    const window = judgeCounter(after, undefined, 60, {
+      rateUntilMs: start + 10_000
+    })
+    assert.equal(window.pass, true)
+    assert.ok(window.rate != null && window.rate > 0.9)
+    // The tail still counts for its readings and any frame standing still.
+    assert.equal(window.readable, after.length)
+    const stood = [...after, { atMs: 16_000, frame: 3512 }]
+    assert.equal(
+      judgeCounter(stood, undefined, 60, { rateUntilMs: start + 10_000 })
+        .repeats.length,
+      1
+    )
+    // A slow play in the window still fails.
+    const slow = readings.map(one => ({
+      atMs: one.atMs,
+      frame: 2836 + Math.round((one.atMs - start) * 0.05)
+    }))
+    assert.equal(
+      judgeCounter(slow, undefined, 60, { rateUntilMs: start + 10_000 }).pass,
+      false
+    )
+  })
+
+  it('plays a landing near the take end to there, and wants it stopped, as an Android scrub to 100 % showed', function () {
+    // run-20261211-031420-19385, 8-1-scrub-1-to-100-: 337815 is the last
+    // frame the app shows.
+    const readings = recorded([
+      [0, 6907],
+      [1277, 337517],
+      [2676, 337586],
+      [4068, 337676],
+      [5478, 337760],
+      [6929, 337815],
+      [8256, 337815],
+      [9526, 337815],
+      [10810, 337815],
+      [12121, 337815]
+    ])
+    const last = 337817
+    const endAt = takeEndAt(readings, 1277, last)
+    assert.equal(endAt, 1277 + 5000 - TAKE_END_SLACK_MS)
+    assert.equal(stoppedAtEnd(readings, endAt ?? 0, last), null)
+    const played = judgeCounter(playWindow(readings, 1277, (endAt ?? 0) - 1277))
+    assert.equal(played.pass, true)
+    // The same readings judged for 10 s stand still at the end.
+    assert.equal(judgeCounter(playWindow(readings, 1277, 10_000)).pass, false)
+    // Looped back to the start, or stopped short, it did not stop there.
+    const looped = [...readings, { atMs: 13_000, frame: 120 }]
+    assert.equal(
+      stoppedAtEnd(looped, endAt ?? 0, last),
+      "did not stop at the take's end (frame 337817): showed frame 120 6973 ms after it"
+    )
+    // Nothing read after the start: nothing to say.
+    assert.equal(takeEndAt(readings, 13_000, last), null)
+  })
+
+  it('finds the first picture showing the chosen angle', function () {
+    const seen = [
+      { atMs: 0, angle: 'Primary' },
+      { atMs: 100, angle: null },
+      { atMs: 200, angle: '3rd' },
+      { atMs: 300, angle: '3rd' }
+    ]
+    assert.equal(firstShowing(seen, '3rd'), 200)
+    assert.equal(firstShowing(seen, 'Home'), null)
   })
 })

@@ -5,7 +5,12 @@ import { describe, it } from 'mocha'
 import { judgeCounter } from './counter'
 import type { MotionVerdict } from './motion'
 import { judgeReadout, parseReadout } from './readout'
-import { judgeStep, type TileEvidence } from './verdict'
+import {
+  judgeStep,
+  scenarioOutcome,
+  type TileEvidence,
+  unseenStart
+} from './verdict'
 
 function motion(startMs: number | null, freezeMs = 0): MotionVerdict {
   return {
@@ -245,5 +250,123 @@ describe('playback probe: step verdict', function () {
     assert.deepEqual(unknown.reasons, [
       'no readout to say where the scrub landed'
     ])
+  })
+
+  it('says a start is not measured, not missing, where the screenshots came too far apart, as three Android scrubs showed', function () {
+    // run-20261211-032026-99835, 8-2-scrub-1-to-25-: three shots, 6.8 s apart.
+    const sparse: MotionVerdict = {
+      ...motion(null),
+      coverage: {
+        shots: 3,
+        tooFew: true,
+        gaps: [
+          { afterMs: 300, tookMs: 6796 },
+          { afterMs: 7096, tookMs: 3455 }
+        ]
+      }
+    }
+    assert.equal(unseenStart(sparse), 'not measured: screenshots took 6.8 s')
+    const step = judgeStep({
+      step: 'scrub 1',
+      content: 'tp+',
+      tiles: tiles(sparse)
+    })
+    assert.equal(step.pass, false)
+    assert.deepEqual(step.reasons, [])
+    assert.deepEqual(step.unmeasured, [
+      'angle 1 not measured: screenshots took 6.8 s'
+    ])
+    assert.equal(step.startMs, null)
+    // Too few, with no wide gap.
+    assert.equal(
+      unseenStart({
+        ...motion(null),
+        coverage: { shots: 2, tooFew: true, gaps: [] }
+      }),
+      'not measured: only 2 screenshots after the release'
+    )
+  })
+
+  it('still fails a start the screenshots saw was late or missing', function () {
+    const covered = { shots: 30, tooFew: false, gaps: [] }
+    assert.equal(unseenStart({ ...motion(null), coverage: covered }), null)
+    // In time is measured, whatever the gaps after it.
+    const gapAfter = {
+      shots: 10,
+      tooFew: false,
+      gaps: [{ afterMs: 3000, tookMs: 2600 }]
+    }
+    assert.equal(unseenStart({ ...motion(1200), coverage: gapAfter }), null)
+    // Late, with the gap before the start: it may have started inside it.
+    assert.equal(
+      unseenStart({ ...motion(6000), coverage: gapAfter }),
+      'not measured: screenshots took 2.6 s'
+    )
+    // Late, with every gap after the budget: provably late.
+    const late = {
+      shots: 10,
+      tooFew: false,
+      gaps: [{ afterMs: 4500, tookMs: 2600 }]
+    }
+    const step = judgeStep({
+      step: 'angle 3rd',
+      content: 'tp+',
+      tiles: tiles({ ...motion(7100), coverage: late })
+    })
+    assert.deepEqual(step.reasons, ['angle 1 started after 7100 ms'])
+    assert.deepEqual(step.unmeasured, [])
+    // No coverage said: judged as ever.
+    assert.equal(unseenStart(motion(null)), null)
+  })
+
+  it('fails a scrub to the take end that did not stop there', function () {
+    const stopped = judgeStep({
+      step: 'scrub 1',
+      content: 'tp+',
+      tiles: tiles(motion(1500)),
+      takeEnd: { tile: 'Primary', problem: null }
+    })
+    assert.equal(stopped.pass, true)
+    const looped = judgeStep({
+      step: 'scrub 1',
+      content: 'tp+',
+      tiles: tiles(motion(1500)),
+      takeEnd: { tile: 'Primary', problem: 'did not stop at the take end' }
+    })
+    assert.deepEqual(looped.reasons, ['Primary did not stop at the take end'])
+  })
+
+  it('fails a scenario on any failed step, and blocks it on an unmeasured one', function () {
+    const pass = {
+      step: 'Watch',
+      pass: true,
+      startMs: 900,
+      reasons: [],
+      notes: []
+    }
+    const unmeasured = {
+      step: 'scrub 1',
+      pass: false,
+      startMs: null,
+      reasons: [],
+      notes: [],
+      unmeasured: ['Home not measured: screenshots took 6.8 s']
+    }
+    const failed = {
+      step: 'angle 3rd',
+      pass: false,
+      startMs: 6513,
+      reasons: ['3rd started after 6513 ms'],
+      notes: []
+    }
+    assert.deepEqual(scenarioOutcome([pass, unmeasured, failed]), {
+      failed: ['angle 3rd: 3rd started after 6513 ms'],
+      unmeasured: ['scrub 1: Home not measured: screenshots took 6.8 s']
+    })
+    assert.deepEqual(scenarioOutcome([pass]), { failed: [], unmeasured: [] })
+    assert.deepEqual(
+      scenarioOutcome([{ ...unmeasured, unmeasured: undefined }]).unmeasured,
+      ['scrub 1: not measured']
+    )
   })
 })
