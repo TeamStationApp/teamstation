@@ -741,9 +741,12 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   // A sideways scroll reaches Sunday, the axis staying put.
   const start = await columnsInView(web)
   for (let flicks = 0; flicks < 6; flicks++) {
-    if ((await columnsInView(web)).days.includes('sun')) break
-    const tuesday = await grip(web, 'tue', 'middle')
-    await flick(web.m, tuesday, { x: -160, y: 0 })
+    const { days } = await columnsInView(web)
+    if (days.includes('sun')) break
+    // From the middle of the last whole column in view, up to 160 points
+    // left, ending inside the page.
+    const from = await grip(web, days[days.length - 1], 'middle')
+    await flick(web.m, from, { x: -Math.min(160, from.x - 8), y: 0 })
   }
   await ctx.checkpoint('phone-week', {
     readBack: async () => {
