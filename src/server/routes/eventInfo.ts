@@ -166,27 +166,34 @@ export function eventInfoRoutes(
       const coordinates =
         location === ''
           ? { latitude: null, longitude: null }
-          : hasSavedCoordinates
-            ? { latitude: info.latitude, longitude: info.longitude }
-            : await geocoder.lookup(query).catch((error: unknown) => {
-                // With Google down the event simply has no map: no other
-                // provider is asked, and the Info tab shows none. The
-                // geocoder's own busy refusal is not Google being down: it
-                // stays a 503, and the Info tab offers Retry map.
-                if (
-                  geocoder.usesGoogle !== true ||
-                  !(error instanceof HttpError) ||
-                  error.code !== 'unavailable' ||
-                  isMapBusy(error)
-                )
-                  throw error
-                reportOutage(error)
-                return {
-                  latitude: null,
-                  longitude: null,
-                  mapUnavailable: true
-                }
-              })
+          : {
+              ...(hasSavedCoordinates
+                ? { latitude: info.latitude, longitude: info.longitude }
+                : await geocoder.lookup(query).catch((error: unknown) => {
+                    // With Google down the event simply has no map: no
+                    // other provider is asked, and the Info tab shows none.
+                    // The geocoder's own busy refusal is not Google being
+                    // down: it stays a 503, and the Info tab offers Retry
+                    // map.
+                    if (
+                      geocoder.usesGoogle !== true ||
+                      !(error instanceof HttpError) ||
+                      error.code !== 'unavailable' ||
+                      isMapBusy(error)
+                    )
+                      throw error
+                    reportOutage(error)
+                    return {
+                      latitude: null,
+                      longitude: null,
+                      mapUnavailable: true
+                    }
+                  })),
+              // The text the point is resolved from, the outage's too: a
+              // phone keeps a stored point through an outage only for the
+              // same text, so a moved event never shows its old place.
+              resolvedFrom: query
+            }
       res.set('Cache-Control', 'no-store').json({
         ...coordinates,
         tileUrl,

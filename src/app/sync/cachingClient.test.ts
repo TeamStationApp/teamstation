@@ -34,6 +34,7 @@ import {
   GAMES_UPCOMING_PAGE,
   GAMES_VIDEOS_PAGE,
   isProviderOutage,
+  keepsPointThrough,
   networkOnly,
   rosterKey
 } from './documentKeys'
@@ -1253,12 +1254,14 @@ describe('CachingClient', function () {
 
   it('answers an event’s map outage as it is, and keeps the point (or none) stored before it for a read with no signal (2.harness-review.1)', async function () {
     const tileUrl = 'https://tiles.example.test/{z}/{x}/{y}.png'
-    const point = { latitude: 40.5, longitude: -73.5, tileUrl }
+    const resolvedFrom = '1 Demo Way, Demo City'
+    const point = { latitude: 40.5, longitude: -73.5, tileUrl, resolvedFrom }
     const outage = {
       latitude: null,
       longitude: null,
       mapUnavailable: true,
-      tileUrl
+      tileUrl,
+      resolvedFrom
     }
     const routes: Record<string, Answer> = {
       '/events/evt_mapped/location': { body: point },
@@ -1285,6 +1288,55 @@ describe('CachingClient', function () {
       .eventLocation('evt_unmapped')
       .catch((error: unknown) => error)
     expect(failure).property('code', 'offline')
+  })
+  it('forgets an event’s stored point when the map outage names other text, so a read with no signal shows no old place (3.harness-review.1)', async function () {
+    const tileUrl = 'https://tiles.example.test/{z}/{x}/{y}.png'
+    const before = '1 Demo Way, Demo City'
+    const after = '2 Demo Way, Demo City'
+    const point = (resolvedFrom?: string): Record<string, unknown> => ({
+      latitude: 40.5,
+      longitude: -73.5,
+      tileUrl,
+      ...(resolvedFrom == null ? {} : { resolvedFrom })
+    })
+    const outage = {
+      latitude: null,
+      longitude: null,
+      mapUnavailable: true,
+      tileUrl,
+      resolvedFrom: after
+    }
+    const routes: Record<string, Answer> = {
+      // Stored for the address before the event moved.
+      '/events/evt_moved/location': { body: point(before) },
+      // Stored by an older server, which names no text.
+      '/events/evt_unnamed/location': { body: point() }
+    }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    for (const id of ['evt_moved', 'evt_unnamed'])
+      await client.eventLocation(id)
+    expect(
+      await client.cached('/events/evt_moved/location', raw => raw)
+    ).deep.equals(point(before))
+    routes['/events/evt_moved/location'] = { body: outage }
+    routes['/events/evt_unnamed/location'] = { body: outage }
+    // Online, the outage is still the answer: the Info tab shows no map.
+    for (const id of ['evt_moved', 'evt_unnamed'])
+      expect(await client.eventLocation(id)).deep.equals(outage)
+    for (const id of ['evt_moved', 'evt_unnamed'])
+      expect(await client.cached(`/events/${id}/location`, raw => raw)).equals(
+        undefined
+      )
+
+    net.offline = true
+    for (const id of ['evt_moved', 'evt_unnamed']) {
+      const failure = await client
+        .eventLocation(id)
+        .catch((error: unknown) => error)
+      expect(failure).property('code', 'offline')
+    }
   })
   describe('the schedule set', function () {
     const game = (
@@ -2051,6 +2103,31 @@ describe('document keys', function () {
     )
     expect(isProviderOutage('/events/e1/info', outage)).equals(false)
     expect(isProviderOutage('/events/e1/location?x=1', outage)).equals(false)
+  })
+  it('keeps a stored event point through an outage only for the text both were resolved from (3.harness-review.1)', function () {
+    const outage = { mapUnavailable: true, resolvedFrom: 'Harbor Field' }
+    const stored = (body: unknown): string => JSON.stringify(body)
+    expect(
+      keepsPointThrough(
+        stored({ latitude: 1, resolvedFrom: 'Harbor Field' }),
+        outage
+      )
+    ).equals(true)
+    expect(
+      keepsPointThrough(
+        stored({ latitude: 1, resolvedFrom: 'Bay Field' }),
+        outage
+      )
+    ).equals(false)
+    expect(keepsPointThrough(stored({ latitude: 1 }), outage)).equals(false)
+    expect(
+      keepsPointThrough(stored({ latitude: 1 }), { mapUnavailable: true })
+    ).equals(false)
+    expect(keepsPointThrough(stored(null), outage)).equals(false)
+    expect(
+      keepsPointThrough(stored({ resolvedFrom: 'Harbor Field' }), null)
+    ).equals(false)
+    expect(keepsPointThrough('not json', outage)).equals(false)
   })
 })
 

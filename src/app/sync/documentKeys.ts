@@ -199,8 +199,12 @@ export function documentKeyOf(path: string): string | undefined {
 
 /**
  * Whether `raw`, the answer to a GET of `path`, is an event location's
- * outage answer (`mapUnavailable`). Google Places was down; the event did not
- * move, so the answer is shown but never replaces the point the phone kept.
+ * outage answer (`mapUnavailable`). Google Places was down, so the answer is
+ * shown but never stored. The point the phone kept stays only when it was
+ * resolved from the text the outage names (`resolvedFrom`): otherwise the
+ * event's address or venue changed since, or the kept point names none, and
+ * it is forgotten, so a read with no signal shows no map rather than the old
+ * place (`keepsPointThrough`).
  */
 export function isProviderOutage(path: string, raw: unknown): boolean {
   return (
@@ -209,6 +213,26 @@ export function isProviderOutage(path: string, raw: unknown): boolean {
     raw !== null &&
     (raw as { mapUnavailable?: unknown }).mapUnavailable === true
   )
+}
+
+/**
+ * Whether the stored event location `body` stays through the outage answer
+ * `outage`: both name the same text they were resolved from. A body that
+ * cannot be read, or either side naming none, keeps nothing.
+ */
+export function keepsPointThrough(body: string, outage: unknown): boolean {
+  const resolvedFrom = (raw: unknown): unknown =>
+    typeof raw === 'object' && raw !== null
+      ? (raw as { resolvedFrom?: unknown }).resolvedFrom
+      : undefined
+  let stored: unknown
+  try {
+    stored = JSON.parse(body)
+  } catch {
+    return false
+  }
+  const kept = resolvedFrom(stored)
+  return typeof kept === 'string' && kept === resolvedFrom(outage)
 }
 
 /**

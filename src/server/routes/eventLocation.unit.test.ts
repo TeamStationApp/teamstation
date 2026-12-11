@@ -129,7 +129,7 @@ describe('event location HTTP route', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('answers null coordinates and mapUnavailable while Google is down, and asks no other provider', async () => {
+  it('answers null coordinates, mapUnavailable and the text it looked up while Google is down, and asks no other provider (3.harness-review.1)', async () => {
     const limit = mock.method(limits, 'limitGoogleLookup', async () => {})
     event()
     const google = geocoder(true, async () => {
@@ -148,6 +148,7 @@ describe('event location HTTP route', () => {
           latitude: null,
           longitude: null,
           mapUnavailable: true,
+          resolvedFrom: address,
           tileUrl,
           googleMapsApiKey: 'placeholder-key'
         },
@@ -191,19 +192,35 @@ describe('event location HTTP route', () => {
       outage.captured.map(error => error.message)
     )
   })
-  it('answers Google’s point for an address with none saved', async () => {
+  it('answers Google’s point for an address with none saved, naming the text it looked up (3.harness-review.1)', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
-    event()
+    const resolve = mock.method(events, 'resolveEvent', resolved({}))
     const google = geocoder(true, async () => point)
-    await withQueryReplies([teamRow], async db => {
+    await withQueryReplies([teamRow, teamRow], async db => {
       const router = eventInfoRoutes(db, media, {
         geocoder: google,
         tileUrl,
         googleMapsApiKey: ''
       })
-      expect((await location(router)).body).deep.equals({ ...point, tileUrl })
+      expect((await location(router)).body).deep.equals({
+        ...point,
+        resolvedFrom: address,
+        tileUrl
+      })
+      // A venue alone is looked up, and named, with the team's locality.
+      resolve.mock.mockImplementation(
+        resolved({ address: '', venue: 'Harbor Field' })
+      )
+      expect((await location(router)).body).deep.equals({
+        ...point,
+        resolvedFrom: 'Harbor Field, Demo City, Demo State, US',
+        tileUrl
+      })
     })
-    expect(google.calls).deep.equals([address])
+    expect(google.calls).deep.equals([
+      address,
+      'Harbor Field, Demo City, Demo State, US'
+    ])
   })
   it('passes on any other Google failure as an error', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
@@ -303,8 +320,10 @@ describe('event location HTTP route', () => {
       )
       answers.push((await location(router)).body)
     })
+    // A saved point names the address it belongs to; an empty location and
+    // a registry field's point name none.
     expect(answers).deep.equals([
-      { ...point, tileUrl },
+      { ...point, resolvedFrom: address, tileUrl },
       { latitude: null, longitude: null, tileUrl },
       { latitude: 41.25, longitude: -72.75, tileUrl }
     ])
