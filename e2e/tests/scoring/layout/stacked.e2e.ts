@@ -18,10 +18,12 @@ import {
 } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { catcherFixture, remotePitch } from '../../../rigs/scoringLayout'
-import { tapPoint } from '../../../rigs/tapPoint'
+import { tapResized } from '../../../rigs/tapPoint'
 import { toneWav } from '../../../rigs/tessWeb'
 
 const cover = '[data-testid="rotate-to-portrait"]'
+/** The window web-sizes' session opens at, before it is resized. */
+const OPENED = { width: 320, height: 568 }
 
 /**
  * Before the page's own scripts: the scene probe the board is measured
@@ -140,7 +142,11 @@ async function sideways(
         cover
       )
     ).equals(true)
-    await m.tapOnPoint(tapPoint(ball))
+    await tapResized(
+      ball,
+      { opened: OPENED, page: { width, height } },
+      async at => await m.tapOnPoint(at)
+    )
     await new Promise(resolve => setTimeout(resolve, 1500))
     expect(await pitches(page)).equals(before)
     writeFileSync(
@@ -220,10 +226,7 @@ export default defineHarness({
   scenarios: {
     'web-sizes': async ctx => {
       const world = await ctx.fixture('coach-game')
-      const session = await ctx.browser(
-        { width: 320, height: 568 },
-        { beforeLoad: BEFORE_LOAD }
-      )
+      const session = await ctx.browser(OPENED, { beforeLoad: BEFORE_LOAD })
       const { m, page } = session
       try {
         await m.openLink({ link: ctx.stack.origin })

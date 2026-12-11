@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { tapPoint } from '../../../rigs/tapPoint'
+import { tapResized } from '../../../rigs/tapPoint'
 import {
   GRID_VIDEOS,
   gridPath,
@@ -25,6 +25,9 @@ import {
 
 /** A moment in the take, a minute in, when the board has a few innings. */
 const AT = 60
+
+/** The window every shot's session opens at, before it is resized. */
+const OPENED = { width: 402, height: 874 }
 
 interface Shot {
   name: string
@@ -59,9 +62,14 @@ function gridReady(count: number) {
         const icon = [...document.querySelectorAll('[data-testid="zoneIcon-pause"]')].find(n => n.closest('#root') == null)
         if (icon == null) return null
         const r = icon.getBoundingClientRect()
-        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
-      })()`)) as { x: number; y: number } | null
-      if (at != null) await web.m.tapOnPoint(tapPoint(at))
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2, width: innerWidth, height: innerHeight }
+      })()`)) as { x: number; y: number; width: number; height: number } | null
+      if (at != null)
+        await tapResized(
+          at,
+          { opened: OPENED, page: at },
+          async point => await web.m.tapOnPoint(point)
+        )
       await pause(400)
     }
   }
@@ -113,7 +121,11 @@ const SHOTS: Shot[] = [
     ready: async web => {
       await gridReady(2)(web)
       // The bar comes up for the pointer at the bottom of the grid.
-      await web.m.tapOnPoint(tapPoint({ x: 640, y: 700 }))
+      await tapResized(
+        { x: 640, y: 700 },
+        { opened: OPENED, page: { width: 1280, height: 720 } },
+        async point => await web.m.tapOnPoint(point)
+      )
       await pause(500)
     }
   }
@@ -123,7 +135,7 @@ async function shots(ctx: HarnessContext): Promise<void> {
   const pw = await playerWorld(ctx)
   const { games } = await recordedGames(pw, ['S', 'L'], { quick: true })
   const both = games as Record<'S' | 'L', PlayerGame>
-  const web = await playerWeb(pw, 402, 874)
+  const web = await playerWeb(pw, OPENED.width, OPENED.height)
   const failed: string[] = []
   for (const one of SHOTS) {
     await web.session.resize({ width: one.size[0], height: one.size[1] })

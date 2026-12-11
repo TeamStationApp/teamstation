@@ -9,7 +9,7 @@ import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { clearSignInLimits } from '../../../rigs/coach/coachApp'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { scorePath, tapUntil } from '../../../rigs/scoring/phoneScorer'
-import { tapPoint } from '../../../rigs/tapPoint'
+import { tapPoint, tapResized } from '../../../rigs/tapPoint'
 
 /**
  * The defensive sheet over the web scoring screen, portrait and landscape,
@@ -37,6 +37,10 @@ async function sheet(
   await m.openLink({ link: `${ctx.stack.origin}/` })
   await ctx.signIn('scorer', m)
   if (mode === 'landscape') await session.resize(LANDSCAPE)
+  const sizes = {
+    opened: PORTRAIT,
+    page: mode === 'landscape' ? LANDSCAPE : PORTRAIT
+  }
   const capture = async (name: string): Promise<void> => {
     await m.takeScreenshot({ path: ctx.artifact(`${name}.png`) })
     writeFileSync(
@@ -78,18 +82,19 @@ async function sheet(
       const v = new Vector3(player.position.x, 5, player.position.z).project(
         camera
       )
-      await m.tapOnPoint(
-        tapPoint({
+      await tapResized(
+        {
           x: point.x + ((v.x + 1) * point.width) / 2,
           y: point.y + ((1 - v.y) * point.height) / 2
-        })
+        },
+        sizes,
+        async at => await m.tapOnPoint(at)
       )
     } else
-      await m.tapOnPoint(
-        tapPoint({
-          x: point.x + point.width / 2,
-          y: point.y + point.height / 2
-        })
+      await tapResized(
+        { x: point.x + point.width / 2, y: point.y + point.height / 2 },
+        sizes,
+        async at => await m.tapOnPoint(at)
       )
   }
   const shows = async (text: string): Promise<boolean> => {
