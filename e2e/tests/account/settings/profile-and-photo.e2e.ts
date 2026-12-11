@@ -93,7 +93,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 6,
   guards: [],
-  faults: [],
+  faults: ['api-500', 'api-hang', 'not-saved'],
   manual: false,
   scenarios: {
     'name-and-photo': async ctx => {
