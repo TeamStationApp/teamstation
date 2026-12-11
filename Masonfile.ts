@@ -447,7 +447,7 @@ export function setup(m: Setup): void {
     w => {
       w.stage('archive', {
         on: APPLE,
-        tools: { node: '24', xcode: '26.6', brew: ['xcodegen'] },
+        tools: { node: '24', xcode: NOMAC_XCODE, brew: ['xcodegen'] },
         timeout: '6h',
         apple: { distribution: 'adHoc', app: directorApp },
         publishes: [directorApp],
@@ -471,7 +471,7 @@ export function setup(m: Setup): void {
             {
               name: 'archive',
               on: APPLE,
-              tools: { node: '24', xcode: '26.6', brew: ['xcodegen'] },
+              tools: { node: '24', xcode: NOMAC_XCODE, brew: ['xcodegen'] },
               timeout: '6h',
               apple: { distribution: 'adHoc', app: cameramanApp },
               publishes: [cameramanApp],
