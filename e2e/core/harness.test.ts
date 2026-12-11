@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -20,6 +21,7 @@ import {
   appsFor,
   buildPlatformOf,
   CONTROL_TIMEOUTS_MS,
+  endsWithScenario,
   type Handoff,
   handoffProblem,
   holdScenarioFetch,
@@ -36,6 +38,8 @@ import {
   retryNavigation,
   runScenario,
   SCENARIO_RATE_LIMIT_SCALE,
+  scenarioCeilingMs,
+  settledWithin,
   stackBuilds,
   stackControl
 } from './harness'
@@ -45,7 +49,7 @@ import type { MachineRemote } from './machine'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
-import { BlockedError, type RunResult } from './result'
+import { BlockedError, HarnessError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
@@ -161,6 +165,56 @@ function specWith(
     ...overrides
   })
 }
+
+describe('a scenario held to its ceiling', function () {
+  it("is the sweep's run ceiling: three times the minutes, at least ten", function () {
+    expect(scenarioCeilingMs(1)).equals(600_000)
+    expect(scenarioCeilingMs(5)).equals(900_000)
+  })
+
+  it('answers what the work answered, and fails as a harness error past the ceiling', async function () {
+    expect(await settledWithin(Promise.resolve(7), 1000, 'quick')).equals(7)
+    const late = await settledWithin(
+      new Promise(() => undefined),
+      20,
+      'the scenario go'
+    ).catch((error: unknown) => error)
+    expect(late).instanceOf(HarnessError)
+    expect((late as Error).message).equals(
+      'the scenario go ran past its ceiling of 20 ms'
+    )
+  })
+
+  it("refuses a control's calls, its groups' too, once its scenario ended", async function () {
+    let ended = false
+    const control = endsWithScenario(
+      {
+        name: 'kept',
+        list: [1],
+        none: null,
+        call: async (what: string) => `called ${what}`,
+        jev: { read: async () => 'read' }
+      },
+      () => {
+        if (ended) throw new HarnessError('ended')
+      }
+    )
+    expect([control.name, control.list, control.none]).deep.equals([
+      'kept',
+      [1],
+      null
+    ])
+    expect(await control.call('x')).equals('called x')
+    expect(await control.jev.read()).equals('read')
+    ended = true
+    expect(() => {
+      control.call('y').catch(() => undefined)
+    }).throws(HarnessError, 'ended')
+    expect(() => {
+      control.jev.read().catch(() => undefined)
+    }).throws(HarnessError, 'ended')
+  })
+})
 
 describe('the harness entry', function () {
   // The run's Mason homes, as the runner hands them: never ~/.mason.
@@ -1025,6 +1079,132 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.detect?.caughtBy).equals('expect')
+  })
+
+  it('ends a scenario that never settles at its ceiling, with a result, and clears its fault', async function () {
+    const faults: unknown[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      if (url.endsWith('/fault'))
+        faults.push(JSON.parse(String(init.body)).fault)
+      if (url.includes('/errors')) {
+        return new Response(JSON.stringify({ errors: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const given = handoff({
+      fault: 'socket-drop',
+      stack: {
+        kind: 'isolated',
+        origin: 'https://stack.example.test',
+        services: [],
+        control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+      }
+    })
+    const result = await runScenario(
+      // A socket the fault closed before it opened: nothing holds the wait.
+      specWith(async () => {
+        await new Promise(() => undefined)
+      }),
+      'go',
+      given,
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn, scenarioCeilingMs: 50 }
+    )
+    expect(result.status).equals('harness-error')
+    expect(result.reason).includes('the scenario go ran past its ceiling')
+    expect(faults).deep.equals(['socket-drop', null])
+    expect(existsSync(join(given.runDir, 'result.json'))).equals(true)
+  })
+
+  it('refuses what a scenario resumed past its ceiling asks, and closes a browser it was opening', async function () {
+    const calls: string[] = []
+    const routes: string[] = []
+    const fetchFn = (async (url: string) => {
+      routes.push(url.slice('https://stack.example.test/__e2e/'.length))
+      if (url.includes('/errors')) {
+        return new Response(JSON.stringify({ errors: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const wait = async (ms: number): Promise<void> => {
+      await new Promise(resolve => setTimeout(resolve, ms))
+    }
+    const late: unknown[] = []
+    let resumed: Promise<void> | undefined
+    // The browser's page connects only after the ceiling has passed.
+    const connectPage = (async () => {
+      await wait(150)
+      return {
+        browser: {
+          version: async () => 'HeadlessChrome/131.0.6778.0',
+          disconnect: async () => {
+            calls.push('disconnect')
+          }
+        },
+        page: {
+          createCDPSession: async () => ({ send: async () => undefined })
+        }
+      }
+    }) as any
+    const result = await runScenario(
+      specWith(
+        async ctx => {
+          // A slow call that comes back after the ceiling, and the scenario
+          // carries on from there.
+          const opening = ctx.browser({ width: 10, height: 10 })
+          resumed = (async () => {
+            late.push(await opening.catch((error: unknown) => error))
+            await wait(100)
+            for (const asks of [
+              async () => await ctx.browser({ width: 10, height: 10 }),
+              async () =>
+                await ctx.stack.control.call('PUT', 'rules', { class: 'x' }),
+              async () => await ctx.stack.control.jev.read(),
+              async () => {
+                await ctx.checkpoint('late', {})
+              }
+            ])
+              late.push(await asks().catch((error: unknown) => error))
+          })()
+          await opening
+        },
+        { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+      ),
+      'go',
+      handoff({
+        surface: 'web-chromium',
+        devices: {},
+        browser: { daemon: 'local', placement: 'droplet' },
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      }),
+      { maestro: fakeClient(['hub']), browser: fakeClient(calls) },
+      { ...deps, fetchFn, connectPage, scenarioCeilingMs: 50 }
+    )
+    expect(result.status).equals('harness-error')
+    const routesAtEnd = routes.length
+    await resumed
+    expect(late).has.length(5)
+    for (const error of late) expect(error).instanceOf(HarnessError)
+    expect((late[0] as Error).message).equals(
+      'the scenario go asked to open a browser after it ended'
+    )
+    expect((late[2] as Error).message).equals(
+      'the scenario go asked to use the stack after it ended'
+    )
+    expect((late[4] as Error).message).equals(
+      'the scenario go asked to take the checkpoint "late" after it ended'
+    )
+    // The browser it was opening was closed, and no other was opened.
+    expect(calls.filter(call => call.startsWith('attach'))).has.length(1)
+    expect(calls.slice(-2)[0]).equals('disconnect')
+    expect(calls.at(-1)).match(/^detach web-/)
+    // Nothing reached the stack after the run ended.
+    expect(routes.length).equals(routesAtEnd)
   })
 
   it("deletes the request rules a run left behind, by id, after a throw, and no other run's", async function () {
