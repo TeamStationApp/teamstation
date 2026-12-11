@@ -47279,6 +47279,83 @@
       "file": "e2e/tests/playback/reliability/phone-playback.e2e.ts"
     },
     {
+      "id": "playback/reliability/phone-playback#recorded-one-angle-paused-ahead",
+      "title": "On a phone, every start of a game’s video moves within 4 s and plays 10 s clean, through every angle, the grid and six scrubs",
+      "kind": "e2e",
+      "covers": [
+        "src/app/player/**",
+        "src/app/screens/HomeScreen.tsx",
+        "src/app/components/GameHeroCard.tsx",
+        "src/server/routes/media.ts",
+        "src/server/routes/live.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "production-shape"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-safari-ios": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "web-chrome-android": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 120,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "playback/reliability/phone-playback",
+      "file": "e2e/tests/playback/reliability/phone-playback.e2e.ts"
+    },
+    {
       "id": "playback/reliability/phone-playback#recorded-one-angle-take-ends",
       "title": "On a phone, every start of a game’s video moves within 4 s and plays 10 s clean, through every angle, the grid and six scrubs",
       "kind": "e2e",

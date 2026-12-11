@@ -3,6 +3,7 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 
+import { WATCHDOG_MS } from '../../../../src/app/player/multiCam/align'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
@@ -127,6 +128,12 @@ const FILM_FPS = 10
 const LIVE_SECONDS = 3600
 /** The pattern, test pattern with the real game's structure (plays, box score). */
 const CONTENT: Content = 'tp+'
+/** The paused-buffer probe's scrub, as a fraction of the take. */
+const PROBE_SCRUB = 0.4
+/** How long the probe waits for the readout to say a tap paused or played. */
+const PROBE_STATE_MS = 5000
+/** How long the probe's player stays paused after its scrub. */
+const PROBE_PAUSED_MS = 30_000
 
 type Device = DeviceDriver & {
   startRecording: (options: { path: string }) => Promise<unknown>
@@ -145,6 +152,12 @@ interface Options {
    */
   sampling: 'screenshots' | 'recording'
   scrubs: number[]
+  /**
+   * The paused-buffer probe, after full screen: pause, scrub to
+   * `PROBE_SCRUB`, stay paused `PROBE_PAUSED_MS` reading the tile's `buf`,
+   * then play, filmed. Reads the `?debug=1` readout, so a browser's only.
+   */
+  pausedAhead?: boolean
 }
 
 const pause = async (ms: number): Promise<void> => {
@@ -425,6 +438,20 @@ async function playbackReliability(
   }
 
   /**
+   * One read of the `?debug=1` readout, stamped at the middle of the read:
+   * an iPhone's tree takes a second or two to come back, and the end of that
+   * is not when it was seen. Null when no readout line was on screen.
+   */
+  const readSnapshot = async (): Promise<Readout | null> => {
+    const asked = Date.now()
+    const lines = readoutLines(
+      page != null ? await page.readout() : (await tree()).map(n => n.text)
+    )
+    const seenAt = Math.round((asked + Date.now()) / 2)
+    return lines.length > 0 ? parseReadout(lines, seenAt) : null
+  }
+
+  /**
    * Does `action`, then watches `regions` (screen points) for the start
    * budget and a play window, and records the step's verdict.
    */
@@ -452,7 +479,9 @@ async function playbackReliability(
     /** For a scrub: where on the bar's clock it should land, in seconds. */
     landing?: { wantSec: number; toleranceSec: number },
     /** The action is a touch, whose lifting the page will report. */
-    expectsPointer = true
+    expectsPointer = true,
+    /** This step's own `sampling`, over the scenario's. */
+    step: { sampling?: Options['sampling'] } = {}
   ): Promise<StepVerdict> => {
     const slug = `${steps.length + 1}-${name.replace(/[^A-Za-z0-9]+/g, '-')}`
     const dir = join(artifacts, 'shots', slug)
@@ -460,7 +489,7 @@ async function playbackReliability(
     mkdirSync(dir, { recursive: true })
     // Filmed: the phone's own recording runs from before the action to the
     // end of the play window.
-    const filming = sampling === 'recording'
+    const filming = (step.sampling ?? sampling) === 'recording'
     // Asked for before the call: the recording runs from about then, and
     // the call can take a second or two to answer (`filmStart`).
     const filmAskedMs = Date.now()
@@ -500,15 +529,9 @@ async function playbackReliability(
     const early = page != null ? await page.videos() : undefined
     const deadline = releaseAtMs + STEP_RULES.startBudgetMs + PLAY_MS
     const snapshots: Readout[] = []
-    // Stamped at the middle of the read: an iPhone's tree takes a second or
-    // two to come back, and the end of that is not when it was seen.
     const readReadout = async (): Promise<void> => {
-      const asked = Date.now()
-      const lines = readoutLines(
-        page != null ? await page.readout() : (await tree()).map(n => n.text)
-      )
-      const seenAt = Math.round((asked + Date.now()) / 2)
-      if (lines.length > 0) snapshots.push(parseReadout(lines, seenAt))
+      const snapshot = await readSnapshot()
+      if (snapshot != null) snapshots.push(snapshot)
     }
     // Where reading the page is cheap (Chrome's page) the readout is read
     // alongside the pictures, four times a second, so a start is seen where
@@ -1230,6 +1253,144 @@ async function playbackReliability(
         total == null
           ? undefined
           : total + (live ? (Date.now() - totalReadAt) / 1000 : 0)
+      if (options.pausedAhead === true) {
+        // The press grid's centre squares toggle, the controls shown or
+        // hidden (`pressGrid.ts`), so each pause and each play is one tap,
+        // never repeated: a second tap would only undo the first. The point
+        // is read once, so the tap is not behind a read of the tree.
+        const toggle = await gridRow(1)
+        /** A probe step that failed, recorded, as the error that ends the run. */
+        const probeFailure = (
+          step: string,
+          reason: string,
+          evidence: unknown
+        ): Error => {
+          steps.push({
+            step,
+            pass: false,
+            startMs: null,
+            reasons: [reason],
+            notes: [],
+            evidence
+          })
+          return new Error(`${step}: ${reason}`)
+        }
+        /**
+         * The first read stamped `WATCHDOG_MS` or more after the tap (the
+         * readout is redrawn on the watchdog's next pass) whose tile line
+         * says `playing` or `paused`, as wanted; null when none came within
+         * `PROBE_STATE_MS` of the tap.
+         */
+        const stateAfter = async (
+          tappedAt: number,
+          playing: boolean,
+          reads: Readout[]
+        ): Promise<Readout | null> => {
+          while (Date.now() < tappedAt + PROBE_STATE_MS) {
+            const read = await readSnapshot()
+            if (read != null) {
+              reads.push(read)
+              if (
+                read.atMs >= tappedAt + WATCHDOG_MS &&
+                read.tiles.length > 0 &&
+                read.tiles.every(tile => tile.playing === playing)
+              ) {
+                return read
+              }
+            }
+            await pause(READOUT_POLL_MS)
+          }
+          return null
+        }
+        const pausing = `${count}: pause`
+        await device.tapOn({ point: toggle })
+        const pausedAt = Date.now()
+        const pauseReads: Readout[] = []
+        const paused = await stateAfter(pausedAt, false, pauseReads)
+        if (paused == null) {
+          throw probeFailure(
+            pausing,
+            `no read ${WATCHDOG_MS} ms or more after the tap said paused within ${PROBE_STATE_MS} ms`,
+            { readout: pauseReads }
+          )
+        }
+        steps.push({
+          step: pausing,
+          pass: true,
+          startMs: null,
+          reasons: [],
+          notes: [`read paused ${paused.atMs - pausedAt} ms after the tap`],
+          evidence: { readout: pauseReads }
+        })
+        // The scrub, as the scrubs below make it, while paused.
+        await callControls()
+        await device.swipe(
+          dragAlong(track, from, PROBE_SCRUB, {
+            width: screenWidth,
+            height: screenHeight
+          })
+        )
+        from = PROBE_SCRUB
+        const scrubbedAt = Date.now()
+        // Paused where it landed: the tile line read all along, and any read
+        // saying playing ends the run, so no playing tile's `buf` is counted.
+        const held = `${count}: paused ${PROBE_PAUSED_MS / 1000} s after a scrub to ${Math.round(PROBE_SCRUB * 100)} %`
+        const heldReads: Readout[] = []
+        while (Date.now() < scrubbedAt + PROBE_PAUSED_MS) {
+          const read = await readSnapshot()
+          if (read != null) {
+            heldReads.push(read)
+            if (read.tiles.some(tile => tile.playing)) {
+              throw probeFailure(
+                held,
+                `the tile said playing ${read.atMs - scrubbedAt} ms after the scrub, while paused`,
+                { readout: heldReads }
+              )
+            }
+          }
+          await pause(READOUT_POLL_MS)
+        }
+        const buf = heldReads
+          .filter(read => read.tiles.length > 0)
+          .map(read => ({
+            afterScrubMs: read.atMs - scrubbedAt,
+            bufSec: read.tiles[0].bufSec,
+            ready: read.tiles[0].ready,
+            atSec: read.tiles[0].atSec
+          }))
+        const final = buf.at(-1)
+        if (final == null) {
+          throw probeFailure(held, 'no tile line was read while paused', {
+            readout: heldReads
+          })
+        }
+        const maxBuf = Math.max(...buf.map(one => one.bufSec))
+        steps.push({
+          step: held,
+          pass: final.ready >= 3,
+          startMs: null,
+          reasons:
+            final.ready >= 3
+              ? []
+              : [`the tile reported ready ${final.ready} at the end, under 3`],
+          notes: [
+            `paused buf after ${PROBE_PAUSED_MS / 1000} s: max ${maxBuf.toFixed(1)} s, final ${final.bufSec.toFixed(1)} s`
+          ],
+          evidence: { buf, ready: final.ready, readout: heldReads }
+        })
+        // Play, filmed: the resume is judged by the camera's motion rules,
+        // the start budget and the readout's holds.
+        await watch(
+          `${count}: play after ${PROBE_PAUSED_MS / 1000} s paused`,
+          pictureAboveBar,
+          async () => {
+            await device.tapOn({ point: toggle })
+          },
+          undefined,
+          true,
+          { sampling: 'recording' }
+        )
+      }
       for (const [index, target] of options.scrubs.entries()) {
         await watch(
           `${count}: scrub ${index + 1} to ${Math.round(target * 100)} %`,
@@ -1380,6 +1541,22 @@ export default defineHarness({
         live: false,
         sampling: 'recording',
         scrubs: SCRUBS
+      })
+    },
+    // The paused-buffer probe: how much a paused tile buffers after a seek,
+    // then the resume, filmed. Reads the `?debug=1` readout.
+    'recorded-one-angle-paused-ahead': async ctx => {
+      if (ctx.surface === 'ios-app' || ctx.surface === 'android-app') {
+        throw new BlockedError(
+          'the paused-buffer probe reads the ?debug=1 readout, which only a browser page shows'
+        )
+      }
+      await playbackReliability(ctx, {
+        count: 1,
+        live: false,
+        sampling: 'screenshots',
+        scrubs: [],
+        pausedAhead: true
       })
     },
     'live-one-angle': liveGame(1),
