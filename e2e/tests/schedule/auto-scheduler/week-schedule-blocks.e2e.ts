@@ -1048,7 +1048,9 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/components/WeekSchedule*.tsx',
+    'src/app/components/WeekScheduleBlocks.tsx',
     'src/app/components/weekScheduleDays.ts',
+    'src/app/hooks/useLatestSave.ts',
     'src/app/components/TimeWindowsEditor.tsx',
     'src/common/clockText.ts',
     'src/app/screens/FieldScreen.tsx',
