@@ -67837,6 +67837,120 @@
       "file": "e2e/tests/scoring/more-menu/submenu-bridge.e2e.ts"
     },
     {
+      "id": "scoring/native-drag-menus/submenu-one-drag#more-put-batter-on-base",
+      "title": "One press dragged through More or Swing in Play and into a submenu chooses where it is let go",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/dropMenu.ts",
+        "src/app/scoring/DropMenuView.tsx",
+        "src/app/scoring/menuAim.ts",
+        "src/app/scoring/MoreMenu.native.tsx",
+        "src/app/scoring/OutcomePicker.native.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/native-drag-menus/submenu-one-drag",
+      "file": "e2e/tests/scoring/native-drag-menus/submenu-one-drag.e2e.ts"
+    },
+    {
+      "id": "scoring/native-drag-menus/submenu-one-drag#swing-batter-out",
+      "title": "One press dragged through More or Swing in Play and into a submenu chooses where it is let go",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/dropMenu.ts",
+        "src/app/scoring/DropMenuView.tsx",
+        "src/app/scoring/menuAim.ts",
+        "src/app/scoring/MoreMenu.native.tsx",
+        "src/app/scoring/OutcomePicker.native.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "ios-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "ios-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios",
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/native-drag-menus/submenu-one-drag",
+      "file": "e2e/tests/scoring/native-drag-menus/submenu-one-drag.e2e.ts"
+    },
+    {
       "id": "scoring/next-batter/on-base-after-strikeout#waits-then-repairs-through-overrides",
       "title": "Scoring waits when the next lineup batter is on base, and Overrides repairs it",
       "kind": "e2e",
