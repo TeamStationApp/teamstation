@@ -4016,17 +4016,6 @@
             "needs": []
           }
         },
-        "ios-app": {
-          "devices": [
-            {
-              "role": "user",
-              "needs": [
-                "ios-phone"
-              ],
-              "simulator": "allowed"
-            }
-          ]
-        },
         "android-app": {
           "devices": [
             {
