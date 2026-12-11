@@ -1577,9 +1577,19 @@ function convertPlay(
   const ended = endOf(play, want)
   const batter = idOf(play.matchup?.batter)
   const pitcher = idOf(play.matchup?.pitcher) ?? onMound
-  // An action with no event of its own is taken when the play was recorded:
-  // its end, as an imported board steps, else its start.
-  const time = endTimeOf(play.about) ?? timeOf(play.about)
+  // An action with no event of its own is taken at the event before it
+  // (`Converting.take`). One before every event, such as the batter or the
+  // pitcher a play puts in place, is taken at the play's first event: the
+  // board steps through the actions in order and never back in time, so a
+  // later time there would hold every pitch of the play until it. A play
+  // with no timed event is taken when it was recorded: its end, as an
+  // imported board steps, else its start.
+  const time =
+    eventsOf(play)
+      .map(event => timeOf(event))
+      .find(at => at != null) ??
+    endTimeOf(play.about) ??
+    timeOf(play.about)
   const attempt = (full: boolean): Converting => {
     const game = new Converting(start, time)
     if (!isTurnAtBat(play) || batter == null) {

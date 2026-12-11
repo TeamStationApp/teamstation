@@ -938,6 +938,45 @@ describe('records for imported plays', function () {
     expect(bare.records.get(0)?.actionTimes).equals(undefined)
   })
 
+  it('times the actions that set up a play no later than its first event', function () {
+    const first = play({
+      index: 0,
+      batter: 1,
+      eventType: 'single',
+      outs: 0,
+      events: [pitch('B'), pitch('X')],
+      runners: [runner({ id: 1, end: '1B' })]
+    })
+    // 23 pitches with no substitution recorded, so the play puts him on the
+    // mound before its pitches. It ends a minute after the last of them.
+    const setUp = play({
+      index: 1,
+      batter: 2,
+      pitcher: 23,
+      eventType: 'strikeout',
+      outs: 1,
+      strikes: 3,
+      events: [pitch('C'), pitch('S'), pitch('C')],
+      runners: [runner({ id: 2, out: true, event: 'strikeout' })]
+    })
+    const lastPitch = eventsOf(setUp).at(-1)?.startTime as string
+    const ended = asGumboPlay({
+      ...setUp,
+      about: {
+        ...setUp.about,
+        endTime: new Date(Date.parse(lastPitch) + 60_000).toISOString()
+      }
+    })
+    const record = convert([first, ended]).records.get(1)
+    const times = record?.actionTimes ?? []
+    expect(times).to.have.length(record?.actions.length ?? -1)
+    expect(record?.actions[0].type).not.equals('pitch')
+    times.slice(1).forEach((time, index) => {
+      expect(time >= times[index], `action ${index + 1}`).equals(true)
+    })
+    expect(times[0]).equals(eventsOf(ended)[0].startTime)
+  })
+
   it('ends a final game with its last converted play', function () {
     const converted = convert(halfInning(), true)
     expect(converted.records.get(3)?.actions.at(-1)).deep.equals({
