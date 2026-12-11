@@ -216,7 +216,12 @@ export function EventInfoTab({
       return
     }
     const venueOnly = (info?.address?.trim() ?? '') === ''
-    if (venueOnly && location == null) return
+    if (venueOnly && location == null) {
+      // While Google is down a venue has no point, and its name alone could
+      // route anywhere: say so rather than open the wrong place.
+      if (noMap) setNotice('Directions are unavailable right now.')
+      return
+    }
     const destination = venueOnly
       ? `${location!.latitude},${location!.longitude}`
       : address

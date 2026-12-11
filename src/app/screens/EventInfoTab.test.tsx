@@ -313,6 +313,41 @@ describe('event Info location and family controls', () => {
       window.open = open
     }
   })
+  it('says directions are unavailable for a venue with no point while Google is down', async () => {
+    const client = clientFor({ ...initial(), venue: 'Demo Park' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    let openedUrl = ''
+    const open = window.open.bind(window)
+    window.open = url => {
+      openedUrl = String(url)
+      return null
+    }
+    try {
+      await render(client)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const card = document.querySelector('[data-testid="event-location"]')!
+      expect(card.querySelector('iframe')).equals(null)
+      expect(card.querySelector('[aria-label="Loading map"]')).equals(null)
+      expect(card.querySelector('[role="alert"]')).equals(null)
+      expect(document.body.textContent).not.includes(
+        'Directions are unavailable right now.'
+      )
+      await click('[data-testid="event-directions"]')
+      expect(openedUrl).equals('')
+      expect(document.body.textContent).includes(
+        'Directions are unavailable right now.'
+      )
+    } finally {
+      window.open = open
+    }
+  })
   it('shows a field-linked game’s warnings under its address, and none without them', async () => {
     const client = clientFor({
       ...initial(),
