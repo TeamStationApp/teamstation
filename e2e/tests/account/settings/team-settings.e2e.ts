@@ -126,7 +126,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: ['api-garbage', 'wrong-data'],
   manual: false,
   scenarios: {
     'name-and-add-people': async ctx => {
