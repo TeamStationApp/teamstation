@@ -33,6 +33,7 @@ import {
   GAMES_PAST,
   GAMES_UPCOMING_PAGE,
   GAMES_VIDEOS_PAGE,
+  isProviderOutage,
   networkOnly,
   rosterKey
 } from './documentKeys'
@@ -1249,6 +1250,42 @@ describe('CachingClient', function () {
       await client.cached('/me/groups?role=admin', raw => raw)
     ).deep.equals([])
   })
+
+  it('answers an event’s map outage as it is, and keeps the point (or none) stored before it for a read with no signal (2.harness-review.1)', async function () {
+    const tileUrl = 'https://tiles.example.test/{z}/{x}/{y}.png'
+    const point = { latitude: 40.5, longitude: -73.5, tileUrl }
+    const outage = {
+      latitude: null,
+      longitude: null,
+      mapUnavailable: true,
+      tileUrl
+    }
+    const routes: Record<string, Answer> = {
+      '/events/evt_mapped/location': { body: point },
+      '/events/evt_unmapped/location': { body: outage }
+    }
+    const net = server(routes)
+    const client = clientOf(net.fetch)
+    client.openFor('usr_1')
+    expect(await client.eventLocation('evt_mapped')).deep.equals(point)
+    routes['/events/evt_mapped/location'] = { body: outage }
+    // Online, the outage is the answer: the Info tab shows no map.
+    expect(await client.eventLocation('evt_mapped')).deep.equals(outage)
+    expect(await client.eventLocation('evt_unmapped')).deep.equals(outage)
+    expect(
+      await client.cached('/events/evt_mapped/location', raw => raw)
+    ).deep.equals(point)
+    expect(
+      await client.cached('/events/evt_unmapped/location', raw => raw)
+    ).equals(undefined)
+
+    net.offline = true
+    expect(await client.eventLocation('evt_mapped')).deep.equals(point)
+    const failure = await client
+      .eventLocation('evt_unmapped')
+      .catch((error: unknown) => error)
+    expect(failure).property('code', 'offline')
+  })
   describe('the schedule set', function () {
     const game = (
       id: string,
@@ -1995,6 +2032,25 @@ describe('document keys', function () {
     expect(networkOnly('/games/g/plans')).equals(false)
     expect(fallbackKeyOf('roster.full.t')).equals('roster.t')
     expect(fallbackKeyOf('roster.t')).equals(undefined)
+  })
+  it('tells only an event location’s mapUnavailable answer as a map outage', function () {
+    const outage = { latitude: null, longitude: null, mapUnavailable: true }
+    expect(isProviderOutage('/events/e1/location', outage)).equals(true)
+    expect(
+      isProviderOutage('/events/e1/location', {
+        ...outage,
+        mapUnavailable: false
+      })
+    ).equals(false)
+    expect(
+      isProviderOutage('/events/e1/location', { latitude: 1, longitude: 2 })
+    ).equals(false)
+    expect(isProviderOutage('/events/e1/location', null)).equals(false)
+    expect(isProviderOutage('/events/e1/location', 'mapUnavailable')).equals(
+      false
+    )
+    expect(isProviderOutage('/events/e1/info', outage)).equals(false)
+    expect(isProviderOutage('/events/e1/location?x=1', outage)).equals(false)
   })
 })
 

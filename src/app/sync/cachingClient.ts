@@ -46,6 +46,7 @@ import {
   foundWords,
   gameKey,
   HOME_TEAMS,
+  isProviderOutage,
   OFFLINE_SET,
   PLACEHOLDER_TEAMS,
   PLACEHOLDERS_KEPT
@@ -1426,6 +1427,8 @@ export class CachingClient extends TeamStationClient {
         withFoundWords(value, candidatesQueryOf(path))
       )
     if (answered?.raw === undefined) return value
+    // A map outage is answered as it is, and the stored point (or none) stays.
+    if (isProviderOutage(path, answered.raw)) return value
     const kept = await this.storeTo(opened.store, key, {
       body: JSON.stringify(answered.raw),
       // Answers carry no revision; the column stays for phones' files.

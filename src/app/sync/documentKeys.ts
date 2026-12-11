@@ -198,6 +198,20 @@ export function documentKeyOf(path: string): string | undefined {
 }
 
 /**
+ * Whether `raw`, the answer to a GET of `path`, is an event location's
+ * outage answer (`mapUnavailable`). Google Places was down; the event did not
+ * move, so the answer is shown but never replaces the point the phone kept.
+ */
+export function isProviderOutage(path: string, raw: unknown): boolean {
+  return (
+    /^\/events\/[^/?]+\/location$/.test(path) &&
+    typeof raw === 'object' &&
+    raw !== null &&
+    (raw as { mapUnavailable?: unknown }).mapUnavailable === true
+  )
+}
+
+/**
  * The document that stands in for `key` when it is missing offline: a team's
  * plain roster for its full-name one. The full names are only ever stored
  * for a team the person manages.

@@ -107,6 +107,8 @@ const tsSuites = [
   'src/server/location/eventGeocoder.unit.test.ts',
   'src/server/routes/eventLocation.unit.test.ts',
   'src/server/routes/location.unit.test.ts',
+  // A phone keeps an event's point through a Google outage.
+  'src/app/sync/cachingClient.test.ts',
   'src/server/media/images.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/jsonBody.integration.test.ts',
