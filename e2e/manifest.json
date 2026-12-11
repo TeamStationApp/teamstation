@@ -52050,6 +52050,80 @@
       "file": "e2e/tests/schedule/auto-scheduler/week-parts.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#hours-before",
+      "title": "Before the week of schedule blocks: hours as per-day rows opening a sheet, Sunday first",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeeklyHoursEditor.tsx",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#practice-hours-before",
+      "title": "Before the week of schedule blocks: hours as per-day rows opening a sheet, Sunday first",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeeklyHoursEditor.tsx",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/window-periods#end-and-copy",
       "title": "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
       "kind": "e2e",
