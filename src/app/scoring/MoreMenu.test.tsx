@@ -13,6 +13,7 @@ import { MoreMenu } from './MoreMenu'
 import { MoreMenu as NativeMoreMenu } from './MoreMenu.native'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
+import type { ScoringState } from './scoringTypes'
 let root: Root | undefined
 const inputs: MoreInput[] = []
 function button(label: string): HTMLElement {
@@ -28,11 +29,13 @@ async function click(label: string): Promise<void> {
 async function mount(
   native = false,
   occupied = false,
-  pristine = false
+  pristine = false,
+  edit?: (state: ScoringState) => void
 ): Promise<void> {
   let state = initialScoringState(scoringSession(gameFixture))
   if (occupied)
     state.session.liveData.linescore.offense.first = playerRef(state.session, 2)
+  edit?.(state)
   if (!pristine) {
     state = scoringReducer(state, { type: 'PITCH', kind: 'called' })
     state = scoringReducer(state, { type: 'PITCH', kind: 'called' })
@@ -312,6 +315,28 @@ describe('More menu over the deck', () => {
         expect(childLeft).closeTo(width / 2 + 8, 0.01)
       await click('Dismiss More')
     })
+})
+
+describe('More without Double Play', () => {
+  for (const native of [false, true]) {
+    const surface = native ? 'native' : 'web'
+    it(`leaves Double Play to Swing and Bunt, with a runner on 1st, on ${surface}`, async () => {
+      await mount(native, true)
+      await click('More')
+      expect(document.querySelector('[aria-label="Double Play"]')).equals(null)
+      await click('Dismiss More')
+      await act(async () => {
+        root?.unmount()
+      })
+      // Put Batter on Base is its only submenu.
+      await mount(native)
+      await click('More')
+      await click('Put Batter on Base')
+      expect(button('Batter base')).not.equals(null)
+      await click('Dismiss More')
+      expect(inputs).has.length(0)
+    })
+  }
 })
 
 describe('More drag boundary', () => {

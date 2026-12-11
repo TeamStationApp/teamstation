@@ -1,0 +1,750 @@
+import { inflateSync } from 'node:zlib'
+
+import { expect } from 'chai'
+import { JSDOM } from 'jsdom'
+import { describe, it } from 'mocha'
+
+import * as world from '../../../src/server/dev/fixtures/autoSchedulerSeason'
+import { BlockedError } from '../../core/result'
+import type { HarnessContext } from '../../core/spec'
+import { scriptLiteral } from '../pageScript'
+import {
+  apiScript,
+  at,
+  boxTexts,
+  BUTTON_ROLES,
+  byLabel,
+  calendarTo,
+  centerScript,
+  chooseDate,
+  containing,
+  COVERED,
+  cssString,
+  disabled,
+  element,
+  FIELD_ONE_HOURS,
+  fill,
+  firstRejectLabel,
+  gone,
+  holds,
+  lastSegment,
+  literal,
+  loadEngine,
+  markScript,
+  monthsToOctober2026,
+  overlapsOn,
+  pageApi,
+  pageApiOk,
+  pageText,
+  pickTime,
+  prepareAndBuild,
+  readAnswer,
+  scrollTo,
+  SEASON_A_SETTINGS,
+  SEASON_A_WINDOWS,
+  SEASON_ENDS_ON,
+  SEASON_STARTS_ON,
+  setDay,
+  setNumber,
+  shown,
+  signedIn,
+  solidPng,
+  type Sql,
+  sqlOf,
+  storedPreview,
+  tapLabel,
+  tapLast,
+  tapLastLabel,
+  tapTarget,
+  tapText,
+  tapUncovered,
+  until,
+  visit,
+  wheel,
+  wheelScript,
+  WORLD,
+  worldNames
+} from './schedulerSteps'
+
+type Call = [string, unknown]
+
+/** A maestro-d device that records its commands; scripts answer `answers` in turn. */
+function device(answers: unknown[] = []): {
+  m: any
+  calls: Call[]
+} {
+  const calls: Call[] = []
+  const record =
+    (name: string) =>
+    async (args: unknown): Promise<unknown> => {
+      calls.push([name, args])
+      return undefined
+    }
+  return {
+    calls,
+    m: {
+      tapOn: record('tapOn'),
+      inputText: record('inputText'),
+      pressKey: record('pressKey'),
+      scrollAt: record('scrollAt'),
+      openLink: record('openLink'),
+      evalBrowserScript: async (args: { script: string }) => {
+        calls.push(['evalBrowserScript', args.script])
+        return { data: answers.length > 1 ? answers.shift() : answers[0] }
+      }
+    }
+  }
+}
+
+/** A page whose evaluations answer `answers` in turn, the last one forever. */
+function page(answers: unknown[], url = 'https://app.test/'): any {
+  const seen: string[] = []
+  return {
+    seen,
+    url: () => url,
+    evaluate: async (script: string) => {
+      seen.push(script)
+      return answers.length > 1 ? answers.shift() : answers[0]
+    }
+  }
+}
+
+/** A page made of `html`, evaluating scripts in it; innerText as textContent. */
+function domPage(html: string, url = 'https://app.test/'): any {
+  const dom = new JSDOM(`<body>${html}</body>`, { runScripts: 'outside-only' })
+  Object.defineProperty(dom.window.HTMLElement.prototype, 'innerText', {
+    get() {
+      return (this as HTMLElement).textContent
+    }
+  })
+  dom.window.HTMLElement.prototype.scrollIntoView = function () {}
+  dom.window.scrollBy = () => undefined
+  return {
+    dom,
+    url: () => url,
+    evaluate: async (script: string) => dom.window.eval(script),
+    /** Runs a maestro-d script, a function body, in the page. */
+    run: (script: string) => dom.window.eval(`(() => {${script}})()`)
+  }
+}
+
+describe('scheduler steps: the world', function () {
+  it('names what the world names, from its nonce', function () {
+    const ours = worldNames('1a2b3c4d')
+    const theirs = world.names('1a2b3c4d')
+    for (const stage of world.STAGES)
+      expect(ours.league(stage)).equals(theirs.league(stage))
+    expect(ours.league('base')).equals('Base League 1a2b3c4d')
+    for (const key of [
+      'neighbour',
+      'regular',
+      'playoffs',
+      'park',
+      'harbor'
+    ] as const)
+      expect(ours[key]).equals(theirs[key])
+    expect(ours.team('Hawks')).equals(theirs.team('Hawks'))
+    expect(WORLD).equals(world.WORLD)
+  })
+
+  it('holds the world’s field hours and season settings', function () {
+    expect(FIELD_ONE_HOURS).deep.equals(world.FIELD_ONE_HOURS)
+    expect(SEASON_A_WINDOWS).deep.equals(world.SEASON_A_WINDOWS)
+    expect(SEASON_A_SETTINGS).deep.equals(world.SEASON_A_SETTINGS)
+    expect([SEASON_STARTS_ON, SEASON_ENDS_ON]).deep.equals([
+      world.SEASON_STARTS_ON,
+      world.SEASON_ENDS_ON
+    ])
+  })
+})
+
+describe('scheduler steps: selectors', function () {
+  it('quotes text for maestro-d regexes and CSS strings', function () {
+    expect(literal('Field 1 (50/70) $5.')).equals('Field 1 \\(50/70\\) \\$5\\.')
+    expect(containing('a.b')).deep.equals({ text: '.*a\\.b.*', timeout: 15000 })
+    expect(containing('x', 5)).deep.equals({ text: '.*x.*', timeout: 5 })
+    expect(cssString('say "hi" \\')).equals('say \\"hi\\" \\\\')
+    expect(byLabel('Open "A"')).equals('[aria-label="Open \\"A\\""]')
+  })
+
+  it('marks the first or last match, by text and enabled, and counts them', function () {
+    const web = domPage(`
+      <div role="button" id="a">Save</div>
+      <div role="button" id="b" aria-disabled="true">Save</div>
+      <div role="tab" id="c">Save</div>
+      <div role="button" id="d">Other</div>`)
+    const document = web.dom.window.document as Document
+    const marked = (): string | null =>
+      document.querySelector('[data-e2e-tap]')?.id ?? null
+    expect(
+      web.run(markScript({ css: '[role="button"]', text: 'Save' }, 'x'))
+    ).equals('2')
+    expect(marked()).equals('a')
+    expect(
+      web.run(
+        markScript({ css: '[role="button"]', text: 'Save', last: true }, 'y')
+      )
+    ).equals('2')
+    expect(marked()).equals('b')
+    expect(document.querySelectorAll('[data-e2e-tap]')).lengthOf(1)
+    expect(
+      web.run(
+        markScript(
+          { css: BUTTON_ROLES, text: 'Save', enabled: true, last: true },
+          'z'
+        )
+      )
+    ).equals('2')
+    expect(marked()).equals('c')
+    expect(web.run(markScript({ css: '[role="link"]' }, 'w'))).equals('0')
+    expect(marked()).equals(null)
+  })
+
+  it('taps the mark once there is one, and gives up after its time', async function () {
+    const { m, calls } = device(['0', '1'])
+    await tapTarget(m, { css: 'div' }, 5000, 1)
+    expect(calls.filter(([name]) => name === 'evalBrowserScript')).lengthOf(2)
+    const [name, args] = calls.at(-1)!
+    expect(name).equals('tapOn')
+    expect((args as { css: string }).css).matches(/^\[data-e2e-tap="t\w+"\]$/)
+    const none = device(['0'])
+    let message = ''
+    await tapTarget(none.m, { css: 'p' }, 0, 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Nothing to tap: {"css":"p"}')
+  })
+
+  it('taps by label, the last button, enabled text and the last label', async function () {
+    const { m, calls } = device(['1'])
+    await tapLabel(m, 'Hour 08')
+    expect(calls[0]).deep.equals([
+      'tapOn',
+      { css: '[aria-label="Hour 08"]', timeout: 15000 }
+    ])
+    await tapLast(m, 'Leave')
+    await tapText(m, 'Use time')
+    await tapText(m, 'Fairness', '[role="tab"]')
+    await tapLastLabel(m, 'Hawks 1')
+    const scripts = calls
+      .filter(([name]) => name === 'evalBrowserScript')
+      .map(([, script]) => String(script))
+    expect(scripts[0]).includes('"text":"Leave","last":true')
+    expect(scripts[1]).includes('"enabled":true')
+    expect(scripts[2]).includes('"css":"[role=\\"tab\\"]"')
+    expect(scripts[3]).includes('[aria-label=\\"Hawks 1\\"]')
+  })
+})
+
+describe('scheduler steps: a covered control', function () {
+  it('centres a control the tab bar covers, and taps it again', async function () {
+    const calls: Call[] = []
+    let refusals = 1
+    const m = {
+      tapOn: async (args: unknown) => {
+        calls.push(['tapOn', args])
+        if (refusals-- > 0)
+          throw new Error(
+            'Click on css="[aria-label="Field"]" blocked by overlay (<div> "Schedule")'
+          )
+      },
+      evalBrowserScript: async (args: { script: string }) => {
+        calls.push(['evalBrowserScript', args.script])
+        return { data: 'centered' }
+      }
+    }
+    await tapUncovered(m, '[aria-label="Field"]', 5000, 0)
+    expect(calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'evalBrowserScript',
+      'tapOn'
+    ])
+    expect(calls[2][1]).deep.equals({
+      css: '[aria-label="Field"]',
+      timeout: 5000
+    })
+    expect(String(calls[1][1])).includes('[aria-label=\\"Field\\"]')
+  })
+
+  it('passes any other refusal on, untouched', async function () {
+    const calls: string[] = []
+    const m = {
+      tapOn: async () => {
+        calls.push('tapOn')
+        throw new Error('element not found')
+      },
+      evalBrowserScript: async () => {
+        calls.push('evalBrowserScript')
+        return { data: '' }
+      }
+    }
+    let message = ''
+    await tapUncovered(m, 'p', 5000, 0).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('element not found')
+    expect(calls).deep.equals(['tapOn'])
+  })
+
+  it('brings the first match to the middle, or says there is none', function () {
+    const web = domPage('<div id="a" class="x"></div><div class="x"></div>')
+    const window = web.dom.window
+    const centred: string[] = []
+    window.HTMLElement.prototype.scrollIntoView = function (
+      this: HTMLElement,
+      options: ScrollIntoViewOptions
+    ) {
+      centred.push(`${this.id}:${options.block}:${options.inline}`)
+    }
+    expect(web.run(centerScript('.x'))).equals('centered')
+    expect(centred).deep.equals(['a:center:nearest'])
+    expect(web.run(centerScript('.none'))).equals('none')
+    expect('Click blocked by overlay (<div>)').includes(COVERED)
+  })
+})
+
+describe('scheduler steps: reading the page', function () {
+  it('waits until an expression is true, or says what never was', async function () {
+    const reader = page([false, false, true])
+    await until(reader, 'x', 5000, 'x', 1)
+    expect(reader.seen).lengthOf(3)
+    let message = ''
+    await until(page([false]), 'y', 0, 'the y', 1).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('Never true: the y')
+  })
+
+  it('reads texts, elements, buttons, boxes and labels from the page', async function () {
+    const web = domPage(`
+      <div role="button" aria-disabled="true">Recalculate</div>
+      <div role="button">Build schedule</div>
+      <div data-testid="preview-game">Hawks at Owls</div>
+      <div data-testid="preview-game">Bears at Comets</div>
+      <div aria-label="Reject Hawks at Owls">✕</div>
+      <p>Claim pending</p>`)
+    await shown(web, 'Claim pending')
+    await gone(web, 'Option 1')
+    expect(await holds(web, 'Claim pending')).equals(true)
+    expect(await holds(web, 'Unclaimed')).equals(false)
+    await element(web, '[data-testid="preview-game"]')
+    await element(web, '[data-testid="preview-week"]', true)
+    expect(await pageText(web)).includes('Bears at Comets')
+    expect(await disabled(web, 'Recalculate')).equals(true)
+    expect(await disabled(web, 'Build schedule')).equals(false)
+    expect(await boxTexts(web)).deep.equals([
+      'Hawks at Owls',
+      'Bears at Comets'
+    ])
+    expect(await firstRejectLabel(web)).equals('Reject Hawks at Owls')
+    expect(await firstRejectLabel(domPage('<p>none</p>'))).equals('')
+  })
+
+  it('waits for the address bar, and reads its last segment', async function () {
+    expect(
+      await at(
+        page([], 'https://app.test/venues/ven_1?tab=a'),
+        /^\/venues\/ven_/
+      )
+    ).equals('/venues/ven_1')
+    let message = ''
+    await at(page([], 'https://app.test/home'), /\/scheduler$/, 0, 1).catch(
+      (error: unknown) => {
+        message = (error as Error).message
+      }
+    )
+    expect(message).equals('Never at /\\/scheduler$/: at /home')
+    expect(lastSegment('/a/previews/sp%3A1')).equals('sp:1')
+  })
+})
+
+describe('scheduler steps: scrolling', function () {
+  it('scrolls a text or an element into view, under the header at start', async function () {
+    const web = domPage(
+      '<div id="outer" style="height:10px"><span>FIELD SIZES</span></div><i id="x"></i>'
+    )
+    const { m, calls } = device(['scrolled'])
+    await scrollTo(m, { text: 'FIELD SIZES' }, 'start', 0)
+    await scrollTo(m, { css: '#x' }, 'center', 0)
+    await scrollTo(m, { text: 'Nowhere' }, 'center', 0)
+    const scripts = calls.map(([, script]) => String(script))
+    expect(web.run(scripts[0])).equals('scrolled')
+    expect(web.run(scripts[1])).equals('scrolled')
+    expect(web.run(scripts[2])).equals('none')
+  })
+
+  it('turns the wheel over the scroller under the pointer, or the page', async function () {
+    const { m, calls } = device(['0'])
+    await wheel(m, 300, 0)
+    await wheel(m, -5000, 0)
+    const scripts = calls.map(([, script]) => String(script))
+    expect(scripts[0]).includes('deltaY: 300')
+    expect(scripts[1]).includes('scrollBy(0, -5000)')
+    expect(wheelScript(30)).includes('scrollBy(0, 30)')
+    const web = domPage(
+      '<div id="list" style="overflow-y: auto"><p>a</p></div>'
+    )
+    const window = web.dom.window
+    const list = window.document.getElementById('list')
+    const scrolled: string[] = []
+    window.Element.prototype.scrollBy = function (this: Element) {
+      scrolled.push(this.id === '' ? this.tagName : this.id)
+    }
+    Object.defineProperty(list, 'scrollHeight', { value: 500 })
+    Object.defineProperty(list, 'clientHeight', { value: 100 })
+    window.document.elementFromPoint = () => list!.firstElementChild
+    expect(web.run(wheelScript(30))).equals('0')
+    window.document.elementFromPoint = () => window.document.body
+    web.run(wheelScript(30))
+    expect(scrolled).deep.equals(['list', 'HTML'])
+  })
+})
+
+describe('scheduler steps: the API from the page', function () {
+  it('fetches as the page, with or without a body', async function () {
+    const sent: Array<[string, RequestInit]> = []
+    const fetch = async (
+      url: string,
+      init: RequestInit
+    ): Promise<{ status: number; text: () => Promise<string> }> => {
+      sent.push([url, init])
+      return { status: 201, text: async () => '{"id":"x"}' }
+    }
+    const run = async (script: string): Promise<string> =>
+      // The script runs as maestro-d runs it: a function body, in the page.
+      // eslint-disable-next-line no-new-func, @typescript-eslint/no-implied-eval
+      await new Function('fetch', `return (async () => {${script}})()`)(fetch)
+    expect(
+      JSON.parse(await run(apiScript('POST', '/venues', { a: 1 })))
+    ).deep.equals({ status: 201, text: '{"id":"x"}' })
+    await run(apiScript('GET', '/me'))
+    expect(sent[0][0]).equals('/api/v1/venues')
+    expect(sent[0][1]).include({ method: 'POST', body: '{"a":1}' })
+    expect(sent[1][1].body).equals(undefined)
+  })
+
+  it('reads an answer, JSON or not', function () {
+    expect(readAnswer('{"status":200,"text":"{\\"a\\":1}"}')).deep.equals({
+      status: 200,
+      text: '{"a":1}',
+      json: { a: 1 }
+    })
+    expect(readAnswer('{"status":204,"text":""}').json).equals(null)
+    expect(readAnswer('{"status":500,"text":"oops"}').json).equals(null)
+  })
+
+  it('calls through maestro-d, and fails on an answer that is not 2xx', async function () {
+    const ok = device([JSON.stringify({ status: 200, text: '{"b":2}' })])
+    expect(await pageApi(ok.m, 'GET', '/x')).deep.equals({
+      status: 200,
+      text: '{"b":2}',
+      json: { b: 2 }
+    })
+    expect(await pageApiOk(ok.m, 'GET', '/x')).deep.equals({ b: 2 })
+    const refused = device([JSON.stringify({ status: 409, text: 'no' })])
+    let message = ''
+    await pageApiOk(refused.m, 'POST', '/y', {}).catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('POST /y: 409 no')
+  })
+
+  it('prepares, builds with the engine and completes, as a device does', async function () {
+    const engine = {
+      buildSchedule: async (request: { input: unknown }) => ({
+        built: request.input
+      }),
+      engineResult: (build: unknown) => ({ result: build }),
+      loadAddon: () => undefined
+    }
+    const answers = [
+      JSON.stringify({
+        status: 201,
+        text: JSON.stringify({ id: 'sp_1', input: 'in', solverLimitMs: 5 })
+      }),
+      JSON.stringify({ status: 200, text: '{"id":"sp_1","options":[]}' })
+    ]
+    const ok = device(answers)
+    const done = await prepareAndBuild(ok.m, engine, 'lea_1', { mode: 'full' })
+    expect(done.status).equals(201)
+    expect(done.json).deep.equals({ id: 'sp_1', options: [] })
+    // The URL as the page script spells it: a literal with '/' escaped.
+    expect(String(ok.calls[1][1])).includes(
+      scriptLiteral('/api/v1/schedule-previews/sp_1/result')
+    )
+    expect(String(ok.calls[1][1])).includes('result')
+    const refused = device([JSON.stringify({ status: 409, text: 'existing' })])
+    expect(
+      (await prepareAndBuild(refused.m, engine, 'lea_1', {})).status
+    ).equals(409)
+    const failed = device([
+      JSON.stringify({ status: 201, text: '{"id":"sp_2","input":1}' }),
+      JSON.stringify({ status: 400, text: 'bad' })
+    ])
+    expect(
+      (await prepareAndBuild(failed.m, engine, 'lea_1', {})).status
+    ).equals(400)
+  })
+
+  it('loads the engine, or blocks naming how to build its addon', async function () {
+    const engine = {
+      buildSchedule: async () => null,
+      engineResult: () => null,
+      loadAddon: () => undefined
+    }
+    expect(await loadEngine(async () => engine)).equals(engine)
+    let caught: unknown
+    await loadEngine(async () => ({
+      ...engine,
+      loadAddon: () => {
+        throw new Error('The scheduler addon is missing')
+      }
+    })).catch((error: unknown) => {
+      caught = error
+    })
+    expect(caught).instanceOf(BlockedError)
+    expect((caught as Error).message).includes('schedulerBuild.mjs node')
+    let thrown: unknown
+    await loadEngine(async () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error
+      throw 'no module'
+    }).catch((error: unknown) => {
+      thrown = error
+    })
+    expect((thrown as Error).message).includes('no module')
+  })
+})
+
+describe('scheduler steps: forms and pickers', function () {
+  it('sets a grid cell: tap, type over the selection, Enter', async function () {
+    const { m, calls } = device()
+    await setNumber(m, page([true]), 'Regular 1 Exhibition games: 0', '1')
+    expect(calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'inputText',
+      'pressKey'
+    ])
+    expect(calls[0][1]).deep.equals({
+      css: '[aria-label="Regular 1 Exhibition games: 0"]',
+      timeout: 15000
+    })
+  })
+
+  it('picks a time on the twelve-hour picker', async function () {
+    const evening = device(['1'])
+    await pickTime(evening.m, '17:30')
+    const midnight = device(['1'])
+    await pickTime(midnight.m, '00:00')
+    const labels = (calls: Call[]): string[] =>
+      calls
+        .filter(([name]) => name === 'tapOn')
+        .map(([, args]) => (args as { css: string }).css)
+    expect(labels(evening.calls).slice(0, 3)).deep.equals([
+      '[aria-label="Hour 05"]',
+      '[aria-label="Minute 30"]',
+      '[aria-label="Period PM"]'
+    ])
+    expect(labels(midnight.calls).slice(0, 3)).deep.equals([
+      '[aria-label="Hour 12"]',
+      '[aria-label="Minute 00"]',
+      '[aria-label="Period AM"]'
+    ])
+  })
+
+  it('opens a closed day before setting its hours, and not an open one', async function () {
+    const closed = device(['1'])
+    await setDay(closed.m, page([true]), 'Windows', 'Monday', '17:30', '21:00')
+    const open = device(['1'])
+    await setDay(
+      open.m,
+      page([true, false, true]),
+      'W',
+      'Saturday',
+      '08:00',
+      '18:00'
+    )
+    const opened = (calls: Call[]): boolean =>
+      calls.some(
+        ([name, script]) =>
+          name === 'evalBrowserScript' &&
+          String(script).includes('"text":"Open"')
+      )
+    expect(opened(closed.calls)).equals(true)
+    expect(opened(open.calls)).equals(false)
+    expect(closed.calls[0][1]).deep.equals({
+      css: '[aria-label^="Windows: Monday, "]',
+      timeout: 15000
+    })
+  })
+
+  it('fills a field on the top scene, clearing what it held first', async function () {
+    const empty = device()
+    await fill(empty.m, page([true, true]), 'Year', '2027')
+    expect(empty.calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'inputText'
+    ])
+    expect((empty.calls[0][1] as { css: string }).css).equals(
+      '[data-scene-role="top"] [aria-label="Year"]:is(input, textarea)'
+    )
+    const held = device()
+    await fill(held.m, page([false, false, true]), 'Field name', 'Field 1')
+    expect(held.calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'tapOn',
+      'tapOn',
+      'inputText'
+    ])
+    expect(held.calls[1][1]).deep.equals({
+      text: 'Clear Field name',
+      role: 'button',
+      timeout: 15000
+    })
+  })
+
+  it('chooses a date: year, month, day, Use date', async function () {
+    const { m, calls } = device(['1'])
+    await chooseDate(m, page([true]), '2027-06-01')
+    const css = calls
+      .filter(([name]) => name === 'tapOn')
+      .map(([, args]) => (args as { css: string }).css)
+    expect(css).includes('[aria-label="June"]')
+    expect(css).includes('[aria-label="Choose 2027-06-01"]')
+  })
+
+  it('moves a calendar month by month to a date, or says it never showed', async function () {
+    const { m, calls } = device()
+    await calendarTo(m, page([false, false, true]), '2026-10-01', true)
+    expect(calls.map(([, args]) => (args as { css: string }).css)).deep.equals([
+      '[aria-label="Previous month"]',
+      '[aria-label="Previous month"]'
+    ])
+    let message = ''
+    await calendarTo(device().m, page([false]), '2027-09-30', false, 2).catch(
+      (error: unknown) => {
+        message = (error as Error).message
+      }
+    )
+    expect(message).equals('The calendar never showed 2027-09-30')
+    expect(monthsToOctober2026(new Date(2026, 11, 1))).equals(-2)
+    expect(monthsToOctober2026(new Date(2026, 0, 15))).equals(9)
+  })
+})
+
+describe('scheduler steps: a photo', function () {
+  it('makes a valid PNG of one colour', function () {
+    const png = solidPng(4, 2, [0x3f, 0x7f, 0x2f])
+    expect([...png.subarray(0, 8)]).deep.equals([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a
+    ])
+    expect(png.subarray(12, 16).toString('ascii')).equals('IHDR')
+    expect(png.readUInt32BE(16)).equals(4)
+    expect(png.readUInt32BE(20)).equals(2)
+    // IHDR's CRC, as zlib's crc32 computes it.
+    const zlib = require('node:zlib') as { crc32?: (data: Buffer) => number }
+    if (zlib.crc32 != null)
+      expect(png.readUInt32BE(29)).equals(zlib.crc32(png.subarray(12, 29)))
+    const idatLength = png.readUInt32BE(33)
+    expect(png.subarray(37, 41).toString('ascii')).equals('IDAT')
+    const raw = inflateSync(png.subarray(41, 41 + idatLength))
+    expect(raw).lengthOf(2 * (1 + 4 * 3))
+    expect([...raw.subarray(0, 4)]).deep.equals([0, 0x3f, 0x7f, 0x2f])
+    expect(png.subarray(-8, -4).toString('ascii')).equals('IEND')
+  })
+})
+
+describe('scheduler steps: the stack', function () {
+  it('reads the stack’s database, or blocks without its control routes', async function () {
+    let message = ''
+    try {
+      const stack: Partial<HarnessContext['stack']> = {}
+      sqlOf({ stack: stack as HarnessContext['stack'] })
+    } catch (error) {
+      expect(error).instanceOf(BlockedError)
+      message = (error as Error).message
+    }
+    expect(message).includes('no control routes')
+    const asked: unknown[] = []
+    const sql = sqlOf({
+      stack: {
+        control: {
+          sql: async (text: string, values?: unknown[]) => {
+            asked.push([text, values])
+            return { rows: [{ n: 1 }], rowCount: 1 }
+          }
+        }
+      } as unknown as HarnessContext['stack']
+    })
+    expect((await sql('select 1', [2])).rows).deep.equals([{ n: 1 }])
+    expect(asked).deep.equals([['select 1', [2]]])
+  })
+
+  it('opens a browser signed in as a role, and visits paths', async function () {
+    const { m, calls } = device()
+    const asked: unknown[] = []
+    const web = { m }
+    const ctx = {
+      stack: { origin: 'https://stack.test' },
+      browser: async (size: unknown, emulation: unknown) => {
+        asked.push(['browser', size, emulation])
+        return web
+      },
+      signIn: async (role: string, on: unknown) => {
+        asked.push(['signIn', role, on === m])
+        return {}
+      }
+    } as unknown as HarnessContext
+    expect(await signedIn(ctx, 'setupAdmin')).equals(web)
+    await visit(ctx, web as any, '/notifications')
+    expect(asked).deep.equals([
+      ['browser', { width: 402, height: 874 }, {}],
+      ['signIn', 'setupAdmin', true]
+    ])
+    expect(calls).deep.equals([
+      ['openLink', { link: 'https://stack.test' }],
+      ['openLink', { link: 'https://stack.test/notifications' }]
+    ])
+  })
+
+  it('reads a stored preview, its options as JSON or text', async function () {
+    const rows: Array<Record<string, unknown>> = [
+      { options: '[{"games":[]}]', blocking: null, status: 'open' }
+    ]
+    const sql: Sql = async () => ({ rows, rowCount: rows.length })
+    expect(await storedPreview(sql, 'sp_1')).deep.equals({
+      options: [{ games: [] }],
+      blocking: null,
+      status: 'open'
+    })
+    rows[0] = { options: [], blocking: 'why', status: 'open' }
+    expect((await storedPreview(sql, 'sp_1')).blocking).equals('why')
+    rows.pop()
+    let message = ''
+    await storedPreview(sql, 'sp_2').catch((error: unknown) => {
+      message = (error as Error).message
+    })
+    expect(message).equals('No preview sp_2')
+  })
+
+  it('finds games on a field that overlap', async function () {
+    const rows = [
+      {
+        id: 'a',
+        start_at: '2027-04-10T14:00:00Z',
+        end_at: '2027-04-10T16:00:00Z'
+      },
+      {
+        id: 'b',
+        start_at: '2027-04-10T16:00:00Z',
+        end_at: '2027-04-10T18:00:00Z'
+      },
+      {
+        id: 'c',
+        start_at: '2027-04-10T17:00:00Z',
+        end_at: '2027-04-10T19:00:00Z'
+      }
+    ]
+    const sql: Sql = async () => ({ rows, rowCount: rows.length })
+    expect(await overlapsOn(sql, 'fld_1')).deep.equals(['b and c'])
+  })
+})

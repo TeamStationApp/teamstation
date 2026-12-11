@@ -48,11 +48,14 @@ describe('selecting a lower tab with a drag', () => {
         expect(host.textContent).equals('3')
         expect(haptics).equals(1)
         expect(requests).deep.equals([])
+        // The press a release sends lands before the next frame, as a
+        // browser's click follows its pointerup: in the same turn, as a
+        // loaded machine can run a frame between two acts.
         await act(async () => {
           bar.gesture.onDeactivate({ x: 280, y, canceled })
           bar.gesture.onFinalize()
+          bar.press('home')
         })
-        bar.press('home')
         expect(requests).deep.equals(expected == null ? [] : [expected])
         expect(host.textContent).equals('rest')
       }

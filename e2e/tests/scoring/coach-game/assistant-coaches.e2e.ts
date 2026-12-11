@@ -1,8 +1,9 @@
 import { expect } from 'chai'
 
 import { readJson } from '../../../core/readback'
+import { defineHarness } from '../../../core/spec'
 import {
-  defineCoachSpec,
+  COACH_APP,
   openCoachApp,
   openPlanTab,
   savePlan,
@@ -14,10 +15,11 @@ import {
  * page offers Coach, and Coach Game opens on the whole plan. A scorekeeper
  * who neither coaches nor assists is offered Score and no Coach.
  */
-export default defineCoachSpec({
+export default defineHarness({
   id: 'scoring/coach-game/assistant-coaches',
   title:
     "A team's assistant is offered Coach on its game and reads the whole plan; a scorekeeper is not",
+  kind: 'e2e',
   covers: [
     'src/server/access.ts',
     'src/server/routes/teams.ts',
@@ -26,8 +28,30 @@ export default defineCoachSpec({
     'src/app/screens/CoachGameScreen.tsx',
     'src/app/scoring/plan/**'
   ],
+  stack: 'isolated',
+  fixtures: ['coach-game'],
+  exclusive: false,
+  surfaces: {
+    // It covers the scoring screens' plan, so every role has a GPU: the
+    // Mac's Chrome and a physical iPhone.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    },
+    'ios-app': {
+      devices: [
+        { role: 'device', needs: ['ios-phone', 'gpu'], simulator: 'never' }
+      ]
+    }
+  },
+  services: [],
+  apps: [COACH_APP],
+  secrets: [],
+  costUsd: 0,
   minutes: 5,
+  guards: [],
   faults: ['api-500', 'hidden-element'],
+  manual: false,
   scenarios: {
     'assistant-opens-plan': async ctx => {
       const world = await ctx.fixture('coach-game')

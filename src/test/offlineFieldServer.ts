@@ -16,6 +16,13 @@ export interface Post {
   body: Record<string, unknown>
 }
 
+/** A read as it set out, and when its refusal went back, by `Date.now()`. */
+export interface Read {
+  path: string
+  sentAt: number
+  refusedAt?: number
+}
+
 /**
  * The server of one upcoming game, `g1`, between the Owls (away) and the
  * Hawks (home), scored by a scorekeeper of both: its game, rosters, lineups
@@ -44,6 +51,8 @@ export function fieldServer(stored: {
   writes: string[]
   /** Each read's path as it set out, before any hold or drop. */
   requested: string[]
+  /** Each read as it set out, and when, if `refused` refused it. */
+  reads: Read[]
   /** Reads refused with their status while listed: 503 as a deploy would. */
   refused: Map<string, number>
   /** While set, the plans answer differs: another device saved a plan. */
@@ -244,6 +253,7 @@ export function fieldServer(stored: {
     posts: [] as Post[],
     writes: [] as string[],
     requested: [] as string[],
+    reads: [] as Read[],
     refused: new Map<string, number>(),
     planNote: undefined as string | undefined,
     refuseTags: false,
@@ -252,8 +262,17 @@ export function fieldServer(stored: {
     underWay: false,
     external: false,
     fetch: (async (url: unknown, init?: RequestInit) => {
-      if (init?.method == null || init.method === 'GET')
-        state.requested.push(String(url).replace('http://x/api/v1', ''))
+      const read: Read | undefined =
+        init?.method == null || init.method === 'GET'
+          ? {
+              path: String(url).replace('http://x/api/v1', ''),
+              sentAt: Date.now()
+            }
+          : undefined
+      if (read != null) {
+        state.requested.push(read.path)
+        state.reads.push(read)
+      }
       if (state.hold != null) {
         await state.hold
         // A stalled link the phone gave up on never delivered it.
@@ -406,13 +425,15 @@ export function fieldServer(stored: {
         return json(404, { code: 'notFound', message: 'Not found' })
       }
       const refusal = state.refused.get(path)
-      if (refusal != null)
+      if (refusal != null) {
+        if (read != null) read.refusedAt = Date.now()
         return json(
           refusal,
           refusal === 403
             ? { code: 'forbidden', message: 'Not yours' }
             : { code: 'unavailable', message: 'Restarting' }
         )
+      }
       if (state.external && path.startsWith('/teams/away/'))
         return json(404, { code: 'notFound', message: 'Not found' })
       const route = routes[path]

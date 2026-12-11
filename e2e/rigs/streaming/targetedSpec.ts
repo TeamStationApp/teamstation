@@ -1,15 +1,49 @@
 import { ROOT } from '../../core/manifest'
-import { defineE2e, type E2eSpec } from '../../core/spec'
+import { runEnv } from '../../core/runScope'
+import {
+  type BrowserNeed,
+  defineHarness,
+  type DeviceNeed,
+  type Disabled,
+  type HarnessSpec
+} from '../../core/spec'
 import { runTargeted, type TargetedOutcome, type WatcherRole } from './targeted'
 import type { TargetedScenario } from './targetedScenarios'
 
+type DeviceWatcher = Exclude<WatcherRole, 'chrome'>
+
 /** What each watcher role needs of its device, as the suite's device catalogue names it. */
-const NEEDS: Record<Exclude<WatcherRole, 'chrome'>, string[]> = {
+const NEEDS: Record<DeviceWatcher, string[]> = {
   iphone: ['ios-phone'],
   safari: ['ios-phone'],
   android: ['android-phone'],
   ipad: ['ipad'],
-  tv: ['apple-tv']
+  // Every look at the TV reads its picture beside its hierarchy (`surfaces/tv.ts` `probe`).
+  tv: ['apple-tv', 'tv-picture']
+}
+
+/** The watchers whose app's memory Mason samples, when a scenario samples memory. */
+const SAMPLED: DeviceWatcher[] = ['iphone', 'android', 'ipad', 'tv']
+
+/** The app kind each watcher's device runs; Safari and Chrome need none. */
+const APPS: Partial<Record<DeviceWatcher, string>> = {
+  iphone: 'teamstation-ios',
+  ipad: 'teamstation-ios',
+  android: 'teamstation-android',
+  tv: 'teamstation-tvos'
+}
+
+/** The kinds in the order every streaming spec lists them. */
+const APP_ORDER = ['teamstation-ios', 'teamstation-android', 'teamstation-tvos']
+
+/**
+ * The browser every streaming row opens: Chrome plays the game's live
+ * cameras (the owner in owner-panel included), and the Chrome memory sampler
+ * reads the runner's own browser processes. `video` places it on the Mac.
+ */
+export const STREAMING_BROWSER: BrowserNeed = {
+  role: 'browser',
+  needs: ['video']
 }
 
 /** Every watcher a targeted scenario can have. */
@@ -30,7 +64,7 @@ const ROLES: WatcherRole[] = [
  */
 export function targetedWatchers(
   watchers: WatcherRole[],
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = runEnv()
 ): WatcherRole[] {
   const asked = env.TARGETED_WATCHERS?.split(',')
     .map(role => role.trim())
@@ -47,9 +81,39 @@ export function targetedWatchers(
 }
 
 /**
+ * The device roles for a scenario's watchers: one per watcher but Chrome,
+ * never a simulator, with `memory-profiling` on each sampled app when the
+ * scenario samples memory.
+ */
+export function watcherRoles(
+  watchers: WatcherRole[],
+  options: { memory?: boolean } = {}
+): DeviceNeed[] {
+  return watchers
+    .filter((role): role is DeviceWatcher => role !== 'chrome')
+    .map(role => ({
+      role,
+      needs: [
+        ...NEEDS[role],
+        ...(options.memory === true && SAMPLED.includes(role)
+          ? ['memory-profiling']
+          : [])
+      ],
+      simulator: 'never' as const
+    }))
+}
+
+/** The app kinds the watchers' devices run, each once. */
+export function watcherApps(watchers: WatcherRole[]): string[] {
+  const kinds = new Set(watchers.map(role => APPS[role as DeviceWatcher]))
+  return APP_ORDER.filter(kind => kinds.has(kind))
+}
+
+/**
  * A targeted streaming scenario as the suite runs it: one `web-chromium`
- * surface (Chrome is the browser it opens), with a device role for each other
- * watcher, on an attached stack.
+ * surface (Chrome is the browser it opens, on the Mac), with a device role
+ * for each other watcher, on a pool stack with the publisher and its
+ * synthetic cameras.
  */
 export function defineTargeted(options: {
   /** The id's middle part: `targeted`, or `basic` for the basic soak. */
@@ -60,14 +124,18 @@ export function defineTargeted(options: {
   minutes: number
   covers: string[]
   steps: TargetedScenario
+  /** Features every device role needs for this scenario (`E2eSpec.scenarioNeeds`). */
+  scenarioNeeds?: string[]
+  /** The known app bug this scenario is switched off for (`E2eSpec.disabled`); delete it to run the scenario again. */
+  disabled?: Disabled
   /** The scenario's pass criterion, stated in its own file. */
   judge: (outcome: TargetedOutcome) => void
-}): E2eSpec {
+}): HarnessSpec {
   const setup = {
     ...options.steps.setup,
     watchers: targetedWatchers(options.steps.setup.watchers)
   }
-  return defineE2e({
+  return defineHarness({
     id: `streaming/${options.group ?? 'targeted'}/${options.behaviour}`,
     title: options.title,
     kind: 'e2e',
@@ -77,25 +145,24 @@ export function defineTargeted(options: {
     exclusive: true,
     surfaces: {
       'web-chromium': {
-        devices: setup.watchers
-          .filter(
-            (role): role is Exclude<WatcherRole, 'chrome'> => role !== 'chrome'
-          )
-          .map(role => ({
-            role,
-            needs: NEEDS[role],
-            hardware: 'required' as const
-          }))
+        devices: watcherRoles(setup.watchers, { memory: setup.memory }),
+        browser: STREAMING_BROWSER
       }
     },
-    services: ['web', 'api'],
-    apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tv'],
+    services: ['stream-publisher'],
+    apps: watcherApps(setup.watchers),
     secrets: [],
     costUsd: 0,
     minutes: options.minutes,
     guards: [],
     faults: [],
     manual: false,
+    ...(options.scenarioNeeds == null
+      ? {}
+      : { scenarioNeeds: { [options.scenario]: options.scenarioNeeds } }),
+    ...(options.disabled == null
+      ? {}
+      : { disabled: { [options.scenario]: options.disabled } }),
     scenarios: {
       [options.scenario]: async ctx => {
         options.judge(await runTargeted(ctx, ROOT, setup, options.steps.run))

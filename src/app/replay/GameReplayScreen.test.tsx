@@ -2219,21 +2219,30 @@ describe('the replay screen', function () {
       let stored = await scored([...actions.slice(0, inPlay), bare])
       const key = replayTimelineOf(stored, replayContext()).steps.at(-1)!.key
       const game = gameOf({ status: 'inProgress' })
+      let reads = 0
+      // A poll a second: under coverage on a slow machine a read and its
+      // render outlast a shorter interval, and act() never settles.
       await show(
         game,
         stored,
         fakeClient(
           async () => game,
-          async () => stored
+          async () => {
+            reads++
+            return stored
+          }
         ),
-        { pollMs: 60 }
+        { pollMs: 1000 }
       )
       await showCatcher()
       await press(UNMUTE)
+      reads = 0
       for (let i = 0; i < 5; i++) {
         now += 5000
-        await wait(60)
+        await wait(500)
       }
+      // At least two polls read the ball in play before it is placed.
+      expect(reads).greaterThanOrEqual(2)
       expect(announcer.asked).not.includes(key)
       expect(card()).not.includes('in play')
       stored = await scored([
@@ -2251,16 +2260,17 @@ describe('the replay screen', function () {
 
     it('with no socket, reads the game until it is over', async function () {
       resize(402, 874)
-      const game = await following(undefined, 60)
-      await wait(200)
-      expect(game.reads()).greaterThan(1)
+      // A poll a second, as above.
+      const game = await following(undefined, 1000)
+      await wait(2500)
+      expect(game.reads()).greaterThanOrEqual(2)
       game.setStatus('final')
       now = 100
-      await wait(300)
+      await wait(1500)
       expect(byLabel('Pause replay')).equals(undefined)
-      // Over: it stops reading.
+      // Over: it stops reading, through a whole poll interval.
       const done = game.reads()
-      await wait(300)
+      await wait(1500)
       expect(game.reads()).equals(done)
     })
   })

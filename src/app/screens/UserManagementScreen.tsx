@@ -25,6 +25,7 @@ import {
   useHeaderHandoff,
   useHeaderSlot
 } from '../components'
+import { listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { PersonSearchRow } from '../components/PersonSearchRow'
@@ -70,6 +71,8 @@ const TABS: Array<{ id: UserManagementTab; label: string }> = [
 
 /** A row's height before it has been measured: a phone's stacks three lines. */
 const ROW_HEIGHT = { narrow: 104, wide: 60 }
+/** A list's space between its cards; the page ends at its last card. */
+const ROW_GAP = listGap(theme => theme.spaceSmRem)
 /** How long typing pauses before the search is asked. */
 const SEARCH_PAUSE_MS = 500
 
@@ -205,7 +208,6 @@ function UserManagement(props: UserManagementScreenProps): React.ReactElement {
               }
             />
           )}
-          <View />
         </PinnedContent>
       </TabPages>
       <PinnedSpacer part={pinned.spacer} />
@@ -243,6 +245,7 @@ function ActivityList(props: {
         renderItem={renderRow}
         extraData={extraData}
         estimatedItemSize={narrow ? ROW_HEIGHT.narrow : ROW_HEIGHT.wide}
+        separator={ROW_GAP}
         empty={
           <PagedListEmpty
             list={list}

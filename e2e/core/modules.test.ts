@@ -27,20 +27,15 @@ async function capture(run: () => Promise<number>): Promise<string[]> {
 describe('moduleOf', function () {
   const assigned: Array<[string, string]> = [
     ['src/app/passwordForm.e2e.ts', 'account'],
-    ['src/app/uiTweaks.e2e.ts', 'app-shell'],
     ['src/app/tess/tessSpaceHold.e2e.ts', 'assistant'],
     ['src/server/tess/tess.integration.ts', 'assistant'],
     ['src/app/chat/chat.e2e.ts', 'messaging'],
-    ['src/app/playerNamePrivacy.e2e.ts', 'people'],
-    ['src/app/screens/expandedStats.e2e.ts', 'people'],
-    ['src/app/screens/teamPlayers.e2e.ts', 'people'],
     ['mobile/test/offlineSync.e2e.ts', 'platform'],
     ['scripts/e2e/playerLayouts/capture.ts', 'playback'],
     ['src/app/autoScheduler.e2e.ts', 'schedule'],
     ['src/app/field/defensivePositionFontFit.e2e.ts', 'scoring'],
     ['src/app/quietStreamNative.e2e.ts', 'streaming'],
     ['src/app/stream/streamSettings.e2e.ts', 'streaming'],
-    ['src/test/gameHeroActions.e2e.ts', 'app-shell'],
     ['src/app/umpireManagement.e2e.ts', 'umpires']
   ]
 
@@ -55,7 +50,7 @@ describe('moduleOf', function () {
     'mobile/apps/tsCameraman/e2e/sentry.e2e.ts',
     'mobile/apps/tsDirector/e2e/programmeCut.e2e.ts',
     'appletv/e2e/auth.e2e.ts',
-    'src/test/longListsFixture.e2e.ts',
+    'src/test/navigationFixture.e2e.ts',
     'src/app/oauth/oauthWeb.e2e.ts'
   ]
 
@@ -112,24 +107,19 @@ describe('moduleOf', function () {
     // check: `validate()` lists files with git (core.integration.test.ts).
   })
 
-  it('a category list is the unfiltered ids for that module, then its legacy paths', async function () {
+  it('a category list is the unfiltered ids for that module, and no legacy path', async function () {
     const all = await capture(async () => await main(['list']))
-    const streaming = await capture(
-      async () => await main(['list', '--category', 'streaming'])
-    )
-    const ids = all.filter(line => !line.startsWith('legacy '))
-    const streamingIds = streaming.filter(line => !line.startsWith('legacy '))
-    expect(streamingIds.length).is.greaterThan(0)
-    for (const id of streamingIds) {
-      expect(ids).includes(id)
-      expect(id.startsWith('streaming/')).equals(true)
+    expect(all.some(line => line.startsWith('legacy '))).equals(false)
+    for (const category of ['streaming', 'messaging', 'playback', 'scoring']) {
+      const listed = await capture(
+        async () => await main(['list', '--category', category])
+      )
+      expect(listed.length, category).is.greaterThan(0)
+      for (const line of listed) {
+        expect(all).includes(line)
+        expect(line.startsWith(`${category}/`), line).equals(true)
+      }
     }
-    const legacy = streaming.filter(line => line.startsWith('legacy '))
-    expect(legacy.length).is.greaterThan(0)
-    const scoring = await capture(
-      async () => await main(['list', '--category', 'scoring'])
-    )
-    expect(scoring.some(line => line.startsWith('legacy '))).equals(true)
     const json = await capture(async () => await main(['list', '--json']))
     expect(json.some(line => line.includes('legacy '))).equals(false)
     expect(MODULES).includes('scoring')

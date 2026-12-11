@@ -4,9 +4,8 @@ import {
   DESTINATIONS,
   type ScoringAction
 } from './actions'
-import { applyAction } from './apply'
+import { type Applied, applyAction } from './apply'
 import { baseIds } from './lineup'
-import { previousRunnerError } from './rules'
 import { copyState, type GamePlay, type GameState } from './state'
 
 export interface PriorRunner {
@@ -57,7 +56,7 @@ export function priorRunners(state: GameState): PriorRunner[] {
   })
 }
 
-/** Rewrites the closed segment; the current at-bat's actions remain identical. */
+/** Rewrites the closed segment and preserves later references to its pitches. */
 export function returnPriorRunner(
   opening: GameState,
   log: readonly ScoringAction[],
@@ -78,7 +77,8 @@ export function returnPriorRunner(
   let close = -1
   let start = 0
   const starts: number[] = []
-  const errorGroups = new Map<number, string>()
+  const errorSources = new Map<number, string>()
+  const pitchSources = new Map<number, string>()
   const priorIndex = state.liveData.plays.allPlays.at(-1)!.about.atBatIndex
   const priorPlay = (game: GameState): GamePlay | null =>
     game.liveData.plays.allPlays.find(
@@ -87,29 +87,77 @@ export function returnPriorRunner(
     (game.liveData.plays.currentPlay?.about.atBatIndex === priorIndex
       ? game.liveData.plays.currentPlay
       : null)
-  const createdEvents: number[][] = []
+  // Identify each event by the original action and its position within that
+  // action. Use the filing map on both replays: either play may discard a
+  // reservation, and a discarded event no longer has a tag target.
+  const replayAction = (
+    game: GameState,
+    action: ScoringAction,
+    source: number | undefined,
+    history: boolean,
+    eventSources: Array<string | undefined>
+  ): Applied => {
+    const first = priorPlay(game)?.playEvents.length ?? 0
+    const applied = applyAction(game, action, {
+      inPlace: true,
+      replay: history
+    })
+    if (applied.problems.length > 0) return applied
+    const play = priorPlay(applied.state)
+    // One action throws at most one pitch, even when the number of runner
+    // events it reserves before that pitch changes during the correction.
+    const sourceOf = (before: number, after = before): string | undefined =>
+      source == null
+        ? undefined
+        : `${source}:${play?.playEvents[after]?.isPitch === true ? 'pitch' : before - first}`
+    const filed = applied.filedEventIndexes
+    if (filed?.atBatIndex === priorIndex) {
+      const beforeClose = eventSources.slice()
+      eventSources.length = filed.indexes.size
+      for (const [before, after] of filed.indexes)
+        eventSources[after] =
+          before < first ? beforeClose[before] : sourceOf(before, after)
+    } else {
+      const end = play?.playEvents.length ?? 0
+      for (let i = first; i < end; i++) eventSources[i] = sourceOf(i)
+    }
+    return applied
+  }
+  const openingSources =
+    priorPlay(opening)?.playEvents.map(event => `opening:${event.index}`) ?? []
+  const originalSources: Array<string | undefined> = [...openingSources]
   for (let i = 0; i < log.length; i++) {
+    const action = log[i]
+    if (
+      action.type === 'runnerMovement' &&
+      action.pitchReference?.atBatIndex === priorIndex
+    ) {
+      const source = originalSources[action.pitchReference.index]
+      if (source == null) return null
+      pitchSources.set(i, source)
+    }
+    // After filing, references into this play use its compacted indexes.
+    // The following at-bat cannot add events to the filed play.
+    if (close >= 0) continue
     starts[i] = baseIds(replay).indexOf(runner) + 1
     const before = replay.liveData.plays.allPlays.length
-    const action = log[i]
     const atBat = replay.liveData.plays.currentPlay?.about.atBatIndex
-    const eventCount = priorPlay(replay)?.playEvents.length ?? 0
-    const applied = applyAction(replay, action, { inPlace: true, replay: true })
+    if (
+      atBat === priorIndex &&
+      action.type === 'runnerMovement' &&
+      action.errorEvent != null
+    ) {
+      // A fielder may be charged twice before the next pitch. Keep the
+      // specific event this runner joined, including a pitch reservation.
+      const source = originalSources[action.errorEvent]
+      if (source != null) errorSources.set(i, source)
+    }
+    const applied = replayAction(replay, action, i, true, originalSources)
     if (applied.problems.length > 0) return null
     replay = applied.state
-    createdEvents[i] =
-      priorPlay(replay)
-        ?.playEvents.slice(eventCount)
-        .map(event => event.index) ?? []
-    if (action.type === 'runnerMovement' && action.error != null) {
-      const event = previousRunnerError(replay, action.reason, action.error)
-      if (event != null) errorGroups.set(i, `${atBat}:${event}`)
-    }
     if (replay.liveData.plays.allPlays.length === count && before < count) {
       close = i
-      break
-    }
-    if (replay.liveData.plays.allPlays.length > before) start = i + 1
+    } else if (replay.liveData.plays.allPlays.length > before) start = i + 1
   }
   if (
     close < 0 ||
@@ -198,58 +246,71 @@ export function returnPriorRunner(
       }
     }
   ])
+  const originalIndexes = new Map<string, number>()
+  originalSources.forEach((source, index) => {
+    if (source != null) originalIndexes.set(source, index)
+  })
   for (const edited of options) {
     const nextLog: ScoringAction[] = []
-    const retainedEvents: Array<{
-      atBatIndex: number
-      before: number
-      after: number
-    }> = []
+    const editedSources: Array<string | undefined> = [...openingSources]
     // Each attempt owns one disposable copy. Invalid attempts never touch the
     // caller, and completed plays are not deep-copied again for every pitch.
     let next = copyState(opening)
-    const events = new Map<string, number>()
+    const promotedErrors = new Map<string, number>()
     let failed = false
     for (const entry of [...edited, ...entries.slice(close)]) {
       let action = entry.action
-      const group =
-        entry.source == null ? undefined : errorGroups.get(entry.source)
+      const pitchSource =
+        entry.source == null ? undefined : pitchSources.get(entry.source)
       if (
         action.type === 'runnerMovement' &&
-        action.errorEvent != null &&
-        group != null
+        action.pitchReference != null &&
+        pitchSource != null
       ) {
-        const errorEvent = events.get(group)
-        if (errorEvent !== action.errorEvent) action = { ...action, errorEvent }
-        // If the originating advance was removed, the first retained runner
-        // now owns the same error; subsequent runners still share its event.
-        if (action.errorEvent == null) delete action.errorEvent
+        const index = editedSources.indexOf(pitchSource)
+        // A missing target stays -1 so the scorer rejects this edit instead
+        // of using a different pitch at the old index or the latest pitch.
+        if (index !== action.pitchReference.index)
+          action = {
+            ...action,
+            pitchReference: { atBatIndex: priorIndex, index }
+          }
       }
-      const eventCount = priorPlay(next)?.playEvents.length ?? 0
-      const applied = applyAction(next, action, {
-        inPlace: true,
+      const errorSource =
+        entry.source == null ? undefined : errorSources.get(entry.source)
+      if (action.type === 'runnerMovement' && errorSource != null) {
+        const index =
+          promotedErrors.get(errorSource) ?? editedSources.indexOf(errorSource)
+        if (index < 0) {
+          // The original charge was removed. Its first remaining runner
+          // records the charge for the rest of the group.
+          action = { ...action }
+          delete action.errorEvent
+        } else if (index !== action.errorEvent)
+          action = { ...action, errorEvent: index }
+      }
+      const applied = replayAction(
+        next,
+        action,
+        entry.source,
         // Saved history keeps the rules it originally replayed under. Only
         // the correction itself is a newly authored scoring decision.
-        replay: entry.source != null && entry.action === log[entry.source]
-      })
+        entry.source != null && entry.action === log[entry.source],
+        editedSources
+      )
       if (applied.problems.length > 0) {
         failed = true
         break
       }
       next = applied.state
-      const added = priorPlay(next)?.playEvents.slice(eventCount) ?? []
-      const originalEvents =
-        entry.source == null ? [] : (createdEvents[entry.source] ?? [])
-      for (let i = 0; i < Math.min(added.length, originalEvents.length); i++)
-        retainedEvents.push({
-          atBatIndex: priorIndex,
-          before: originalEvents[i],
-          after: added[i].index
-        })
       nextLog.push(action)
-      if (group != null && action.type === 'runnerMovement') {
-        const event = previousRunnerError(next, action.reason, action.error)
-        if (event != null) events.set(group, event)
+      if (
+        errorSource != null &&
+        action.type === 'runnerMovement' &&
+        action.errorEvent == null
+      ) {
+        const index = priorPlay(next)?.runners.at(-1)?.details.playIndex
+        if (index != null) promotedErrors.set(errorSource, index)
       }
     }
     if (failed || baseIds(next)[to - 1] !== runner) continue
@@ -270,6 +331,10 @@ export function returnPriorRunner(
       JSON.stringify(current.playEvents) !== JSON.stringify(original.playEvents)
     )
       continue
+    const retainedEvents = editedSources.flatMap((source, after) => {
+      const before = source == null ? undefined : originalIndexes.get(source)
+      return before == null ? [] : [{ atBatIndex: priorIndex, before, after }]
+    })
     return { log: nextLog, state: next, retainedEvents }
   }
   return null

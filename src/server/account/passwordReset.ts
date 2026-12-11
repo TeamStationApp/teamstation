@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { badRequest } from '../../common/errors'
 import type { ResetAuthorization } from '../../common/passwordProtocol'
 import { createEmailCode } from '../auth/emailCodes'
+import { credentialKey } from '../auth/passwords'
 import { hashEmailCode, hashToken, tokensMatch } from '../auth/tokens'
 import type { Database } from '../db/database'
 
@@ -23,7 +24,10 @@ export async function requestPasswordReset(
       'Add and verify an email address before resetting your password'
     )
   const pending = await createEmailCode(db, address.email, 'reset', {
-    next: JSON.stringify({ userId, credential: hashToken(stored ?? '') })
+    next: JSON.stringify({
+      userId,
+      credential: hashToken(credentialKey(stored))
+    })
   })
   return { id: pending.id, code: pending.code, email: address.email }
 }
@@ -56,9 +60,13 @@ export async function confirmPasswordReset(
   } catch {
     return false
   }
+  // A code is for the credential it was asked under (`credentialKey`, so a
+  // record only marked canonical since is the same one). A code asked for
+  // before codes were bound that way, in the minutes before this release,
+  // is refused: asking for another one works.
   if (
     context?.userId !== userId ||
-    context.credential !== hashToken(stored ?? '')
+    context.credential !== hashToken(credentialKey(stored))
   )
     return false
   const owner = await db

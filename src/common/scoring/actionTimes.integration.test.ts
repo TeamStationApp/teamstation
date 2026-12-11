@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { leastCpuMs } from '../../test/cpuTime'
 import { game, TEAMS } from '../../test/scoringGames'
 import { HttpError } from '../errors'
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
@@ -813,7 +814,9 @@ describe('the time each scoring action was taken', function () {
     })
   })
 
-  it('matches a 300-action displaced tail in under 10 ms (U42)', function () {
+  // CPU time, not wall time: a loaded machine stretches the wall clock, not
+  // the work.
+  it('matches a 300-action displaced tail in under 10 ms of CPU (U42)', function () {
     const scored = longGame()
     const keys = scored.map(keyOf)
     const times = keys.map((_, i) => new Date(START + i * 1000).toISOString())
@@ -821,11 +824,11 @@ describe('the time each scoring action was taken', function () {
     applied[49] = keyOf(strike)
     const stamped = keys.map(() => new Date(START + 7200_000).toISOString())
     const shown = { keys, times, cutAt: stamped }
-    matchTimes(applied, stamped, shown, undefined)
-    const started = performance.now()
-    const matched = matchTimes(applied, stamped, shown, undefined)
-    const took = performance.now() - started
-    expect(matched.times).deep.equals(times)
-    expect(took).lessThan(10)
+    expect(matchTimes(applied, stamped, shown, undefined).times).deep.equals(
+      times
+    )
+    expect(
+      leastCpuMs(() => matchTimes(applied, stamped, shown, undefined))
+    ).lessThan(10)
   })
 })

@@ -239,6 +239,11 @@ export const asServerConfig = asObject({
    * code is only written to the log — which is fine in development and is a
    * locked door in production, since many of the migrated accounts have no
    * password and a code is their only way in.
+   *
+   * `caFile` is a PEM file of the certificates the relay's is checked
+   * against, in place of the system's: for a relay whose certificate no
+   * public authority signed, such as an end-to-end stack's mail capture
+   * (`e2e/faults/mailCapture.ts`). Empty, the system's are used.
    */
   smtp: asOptional(
     asObject({
@@ -248,7 +253,8 @@ export const asServerConfig = asObject({
       user: asOptional(asString, ''),
       password: asOptional(asString, ''),
       fromAddress: asOptional(asString, ''),
-      fromName: asOptional(asString, 'TeamStation')
+      fromName: asOptional(asString, 'TeamStation'),
+      caFile: asOptional(asString, '')
     }),
     {
       host: '',
@@ -257,7 +263,8 @@ export const asServerConfig = asObject({
       user: '',
       password: '',
       fromAddress: '',
-      fromName: 'TeamStation'
+      fromName: 'TeamStation',
+      caFile: ''
     }
   ),
 
@@ -459,7 +466,8 @@ export const asServerConfig = asObject({
    * once Apple has granted the notification-filtering entitlement: group
    * messages then go to iPhones as alerts the app may hide, rather than as
    * background pushes. `logFile` also writes every message, one JSON line
-   * each, for a development seat or an end-to-end test to replay.
+   * each, for a development seat or an end-to-end test to replay;
+   * `logOnly` writes them there and sends none on, for an end-to-end stack.
    * `chatHoldSeconds` is how long a chat post waits before it wakes anybody,
    * so a member who reads it in the app meanwhile is not notified; an
    * end-to-end stack sets it low.
@@ -490,6 +498,7 @@ export const asServerConfig = asObject({
       ),
       iosFiltering: asOptional(asBoolean, false),
       logFile: asOptional(asString, ''),
+      logOnly: asOptional(asBoolean, false),
       chatHoldSeconds: asOptional(asNumber, 15)
     })
   ),

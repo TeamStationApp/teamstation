@@ -149,11 +149,11 @@ fake cameras (`scripts/markedRtspCameras.js`) carry a camera and frame barcode, 
 
 ```bash
 # The regular check, about two minutes on the iPad, after anything on the programme path
-MAESTRO_D=<daemon> DIRECTOR_DEVICE_UDID=<udid> MAESTRO_D_TEAM_ID=<team> socket npm run test:programme-cut
+MASON_DAEMON=<daemon> DIRECTOR_DEVICE_UDID=<udid> socket npm run test:programme-cut
 
 # The whole thing, when the programme, the compositor or a camera's timing changed: cuts, replays,
 # and cuts faster than the live delay; then with one camera's clock 300 ms behind, each way round
-MAESTRO_D=<daemon> DIRECTOR_DEVICE_UDID=<udid> MAESTRO_D_TEAM_ID=<team> \
+MASON_DAEMON=<daemon> DIRECTOR_DEVICE_UDID=<udid> \
   node -r sucrase/register mobile/apps/tsDirector/e2e/programmeCut.e2e.ts
 CUT_REPORTED_AGE=0,300 … ; CUT_REPORTED_AGE=300,0 …
 ```

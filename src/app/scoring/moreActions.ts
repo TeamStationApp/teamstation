@@ -3,12 +3,15 @@ import { moreEligibility as gameEligibility } from '../../common/scoring/rules'
 import { moreEvents } from './scoringContract'
 import { accepted, act, settleRunners } from './scoringFlow'
 import { checkpointsFor, draftAt } from './scoringMachine'
+import { playSettled } from './scoringSelectors'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
 
 /**
  * The "more" menu: the things that happen at the plate or between pitches
  * without a ball in play. The game decides what each one does; the screen
  * adds its own reason to wait, and drafts the runner a wild pitch moved.
+ * Double Play is a ball in play, so it is in Swing in Play's and Bunt in
+ * Play's menus (`doublePlay`), not here.
  */
 export const MORE_GROUPS = [
   { label: 'Between pitches', actions: ['Balk'] },
@@ -41,14 +44,7 @@ export function moreEligibility(
   state: ScoringState,
   action: MoreAction
 ): string | undefined {
-  if (
-    state.phase !== 'ready' ||
-    state.moreDraft != null ||
-    state.runnerDraft != null ||
-    state.activeGesture === true ||
-    state.motions.some(m => !m.complete)
-  )
-    return 'Finish the current play first'
+  if (!playSettled(state)) return 'Finish the current play first'
   return gameEligibility(state.session, action)
 }
 export function moreReducer(

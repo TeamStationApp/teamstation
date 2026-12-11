@@ -2,11 +2,13 @@ import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import type { NamedPerson } from '../../common/names'
 import {
+  assignedScore,
   compareMatches,
   fold,
   type Matchable,
   type MatchScore,
   matchScore,
+  ownWords,
   type ScoredMatch,
   wordsOf
 } from '../../common/search/match'
@@ -20,7 +22,7 @@ import {
   type CandidateTarget,
   candidateTarget,
   heldSql,
-  shownMatches
+  shownMatchWords
 } from '../users/rosterCandidates'
 import { cityCoordinates, countrySpellings, regionSpellings } from './locations'
 import { type SearchReach, searchReach } from './reach'
@@ -43,9 +45,10 @@ import type { ReaderReads } from './readerCache'
  * People are found only inside the reader's reach (`searchReach`), or
  * through the reader's own guardian links, and only with no pill, by the
  * name the reader is shown (`readerNaming`), or by their stored first and
- * last names typed whole (`shownMatches`). Mode `people` with `forTeam`
- * (Add Existing Player) lists them with nothing typed too, nearest first by
- * `tier`.
+ * last names typed whole (`shownMatchWords`). Mode `people` with `forTeam`
+ * (Add Existing Player) finds only somebody every typed word finds, each in
+ * a name word of its own (`keepsPerson`, `ownWords`), and lists them with
+ * nothing typed too, nearest first by `tier`.
  */
 export const PER_KIND = 20
 /** The most people mode `people` gathers: as many as mode `all`'s four kinds. */
@@ -109,7 +112,8 @@ export interface PersonCandidate extends Matchable {
   tier: PersonTier | null
   /**
    * The typed words (folded) that found this person: each matched one of
-   * the names the reader may find them by. None with nothing typed.
+   * the names the reader may find them by. None with nothing typed; every
+   * typed word in mode `people` with `forTeam`.
    */
   matched: string[]
 }
@@ -427,10 +431,54 @@ interface PersonRow {
   tier: number | null
 }
 
+/** The folded stored names of `u`, the users row a people query reads. */
+const STORED_NAMES = sql`ts_name_fold(concat_ws(' ', u.first_name, u.last_name, u.display_name))`
+
+/** Whether `word` is in the stored names of `u`. */
+function storedHit(word: string): RawBuilder<boolean> {
+  return sql<boolean>`(${STORED_NAMES} like '%' || ts_name_fold(${literal(word)}) || '%')`
+}
+
 /**
- * The people inside the reach whose stored names hold any typed word (with
- * no typed word, everybody in it), `PREFILTER_ROWS` of them from `offset`
- * on, leaving out who the target holds already.
+ * Whether the stored names of `u` hold any one of the typed words, or with
+ * `every` each of them; with no typed word, true. Add Existing Player (a
+ * target) asks for every word: it keeps only somebody every typed word finds
+ * (`keepsPerson`), and a word found in the name the reader is shown is in
+ * the stored names too, so a row missing one is never kept, and reading it
+ * would only page on through rows it then drops.
+ */
+export function storedNamesFound(
+  typed: readonly string[],
+  every: boolean
+): RawBuilder<boolean> {
+  if (typed.length === 0) return sql<boolean>`true`
+  return sql<boolean>`(${sql.join(
+    typed.map(storedHit),
+    every ? sql` and ` : sql` or `
+  )})`
+}
+
+/**
+ * How many of the typed words the stored names of `u` hold, to read the rows
+ * that hold most first; 0 with no typed word, and with `every`, where
+ * `storedNamesFound` has asked for rows that hold them all.
+ */
+export function storedHits(
+  typed: readonly string[],
+  every: boolean
+): RawBuilder<number> {
+  if (typed.length === 0 || every) return sql<number>`0`
+  return sql<number>`(${sql.join(
+    typed.map(word => sql`(case when ${storedHit(word)} then 1 else 0 end)`),
+    sql` + `
+  )})`
+}
+
+/**
+ * The people inside the reach whose stored names hold any typed word, or for
+ * a target every typed word (with no typed word, everybody in it),
+ * `PREFILTER_ROWS` of them from `offset` on, leaving out who the target
+ * holds already.
  *
  * Inside the reach is a membership or a role on a reach team, on a team of
  * a reach season or league, or on a reach season or league itself; or a
@@ -454,16 +502,7 @@ async function peopleRows(
   const leagues = [...reach.leagueIds]
   if (teams.length + seasons.length + leagues.length + guarded.length === 0)
     return []
-  const stored = sql`ts_name_fold(concat_ws(' ', u.first_name, u.last_name, u.display_name))`
-  const hit = (word: string): RawBuilder<boolean> =>
-    sql<boolean>`(${stored} like '%' || ts_name_fold(${literal(word)}) || '%')`
-  const hits =
-    typed.length === 0
-      ? sql`0`
-      : sql`(${sql.join(
-          typed.map(word => sql`(case when ${hit(word)} then 1 else 0 end)`),
-          sql` + `
-        )})`
+  const hits = storedHits(typed, target != null)
   const tiers =
     target == null
       ? sql``
@@ -583,7 +622,7 @@ async function peopleRows(
       where u.id in (select id from resolved)
         and u.merged_into is null and u.disabled_at is null
         and u.deleted_at is null
-        ${typed.length === 0 ? sql`` : sql`and (${sql.join(typed.map(hit), sql` or `)})`}
+        and ${storedNamesFound(typed, target != null)}
         ${target == null ? sql`` : sql`and u.id not in (select id from held where id is not null)`}
     )
     select id, first_name, last_name, display_name, avatar_path, bats, throws,
@@ -597,6 +636,89 @@ async function peopleRows(
     limit ${PREFILTER_ROWS} offset ${offset}
   `.execute(db)
   return rows
+}
+
+/**
+ * Whether a person the typed words found (`matched`, the typed words that
+ * found them, each with a name word of its own: `ownWords`) stays in the
+ * answer. Add Existing Player (`forTeam`, a target) keeps only somebody
+ * every typed word found, so a stranger's whole name never lists somebody in
+ * reach who shares his first name; the search elsewhere keeps anybody one
+ * found, best first by how many. With nothing typed, everybody stays.
+ */
+export function keepsPerson(
+  typed: readonly string[],
+  matched: readonly string[],
+  forTeam: boolean
+): boolean {
+  if (typed.length === 0) return true
+  return forTeam ? matched.length === typed.length : matched.length > 0
+}
+
+/**
+ * A person's name words, each once it is in their names: the first and last
+ * names' words, then those of the display name the first and last names do
+ * not already hold. A roster player's display name is "First Last", and
+ * read twice his names would let two typed words share one (`ownWords`).
+ */
+export function nameWords(
+  first: string | null,
+  last: string | null,
+  display: string
+): string[] {
+  const words = wordsOf([first, last].join(' '))
+  const unheld = [...words]
+  const added = wordsOf(display).filter(word => {
+    const at = unheld.indexOf(word)
+    if (at < 0) return true
+    unheld.splice(at, 1)
+    return false
+  })
+  return [...words, ...added]
+}
+
+/**
+ * How a person ranks for the typed words: by the name the reader is shown
+ * (`shownWords`), or, for somebody the reader reads in full, by the stored
+ * names when they match more. Add Existing Player (`forTeam`) ranks on the
+ * words that decide whom it keeps: the person's name words once each
+ * (`nameWords`), each typed word on one of its own (`assignedScore`), so a
+ * display name that repeats the first and last names lifts nobody. The
+ * search elsewhere ranks each typed word in turn on all three names
+ * (`matchScore`). Somebody Add Existing Player keeps by the stored names
+ * typed whole although the reader is shown less (`shownMatchWords`) ranks on
+ * the words that kept him (`found`), as if read in full.
+ */
+export function personScore(
+  typed: readonly string[],
+  shownWords: readonly string[],
+  row: {
+    first_name: string | null
+    last_name: string | null
+    display_name: string
+  },
+  full: boolean,
+  forTeam: boolean,
+  found: readonly string[] | null = null
+): MatchScore {
+  const onShown = forTeam
+    ? assignedScore(typed, shownWords)
+    : matchScore(typed, { name: shownWords })
+  const onStored = !full
+    ? forTeam && found != null
+      ? assignedScore(typed, found)
+      : NO_MATCH
+    : forTeam
+      ? assignedScore(
+          typed,
+          nameWords(row.first_name, row.last_name, row.display_name)
+        )
+      : matchScore(typed, {
+          name: wordsOf(
+            [row.first_name, row.last_name, row.display_name].join(' ')
+          )
+        })
+  return onStored.matched > onShown.matched ? onStored : onShown
 }
 
 /** Every name of `page` added to `into`. */
@@ -673,28 +795,34 @@ async function gatherPeople(
     else addNaming(naming, page)
     for (const row of rows) {
       const shown = page.names.get(row.id) ?? ''
-      const onShown = matchScore(typed, { name: wordsOf(shown) })
+      const shownWords = wordsOf(shown)
       // A stored name is a finder only for somebody the reader reads in
       // full (any of the first, last and display names), or typed whole: no
       // word confirms a surname the row hides. Typed whole, every typed word
       // found them.
       const full = page.readsFull.has(row.id)
-      const onStored = full
-        ? matchScore(typed, {
-            name: wordsOf(
-              [row.first_name, row.last_name, row.display_name].join(' ')
-            )
-          })
-        : NO_MATCH
-      const score = onStored.matched > onShown.matched ? onStored : onShown
-      const found = typed.filter(
-        (_, at) => onShown.words[at] != null || onStored.words[at] != null
+      const ownShown = ownWords(typed, shownWords)
+      const ownStored = full
+        ? ownWords(
+            typed,
+            nameWords(row.first_name, row.last_name, row.display_name)
+          )
+        : []
+      const found = ownStored.length > ownShown.length ? ownStored : ownShown
+      const byShown =
+        !full && found.length < typed.length
+          ? shownMatchWords(typed, shown, row)
+          : null
+      const matched = byShown != null ? typed : found
+      const score = personScore(
+        typed,
+        shownWords,
+        row,
+        full,
+        target != null,
+        byShown
       )
-      const matched =
-        !full && found.length < typed.length && shownMatches(typed, shown, row)
-          ? typed
-          : found
-      if (typed.length > 0 && matched.length === 0) continue
+      if (!keepsPerson(typed, matched, target != null)) continue
       people.push({
         candidate: {
           kind: 'person',

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "source": {
+    "endpoint": "https://sfo3.digitaloceanspaces.com",
+    "prefix": "e2e-fixtures/stack-media/655f27be9aedc86fa70b053d4ca0641c8f6d98e8c4e07483b04d4d7078220fcc"
+  },
+  "index": {
+    "sha256": "655f27be9aedc86fa70b053d4ca0641c8f6d98e8c4e07483b04d4d7078220fcc",
+    "bytes": 212741
+  }
+}

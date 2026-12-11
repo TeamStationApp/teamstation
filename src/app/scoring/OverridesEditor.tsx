@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { shortName } from '../../common/names'
+import { BaseDiamond } from '../components/BaseDiamond'
 import { CancelAction } from '../components/CancelAction'
 import { ListCard } from '../components/ListCard'
 import { PickerDialog } from '../components/PickerDialog'
@@ -349,34 +350,15 @@ export function OverridesEditor({
   )
 }
 
+/** Where the runner stands: his base filled in the lineup's text colour. */
 function RunnerBases({ base }: { base: number }): React.ReactElement {
   const theme = useTheme()
   return (
-    <View
+    <BaseDiamond
+      filled={[base]}
+      color={theme.primaryTextColor}
       accessibilityLabel={`On ${['first', 'second', 'third'][base]} base`}
-      style={{ width: 40, height: 30 }}
-    >
-      {[
-        { left: 27, top: 17 },
-        { left: 15, top: 3 },
-        { left: 3, top: 17 }
-      ].map((position, index) => (
-        <View
-          key={index}
-          style={{
-            position: 'absolute',
-            ...position,
-            width: 10,
-            height: 10,
-            transform: [{ rotate: '45deg' }],
-            borderWidth: 1,
-            borderColor: theme.primaryTextColor,
-            backgroundColor:
-              base === index ? theme.primaryTextColor : 'transparent'
-          }}
-        />
-      ))}
-    </View>
+    />
   )
 }
 

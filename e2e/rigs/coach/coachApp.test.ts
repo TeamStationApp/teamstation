@@ -13,6 +13,8 @@ import {
   savePlan,
   scrollTo,
   serverKeptOnHubPhone,
+  signedInName,
+  signedOutUnlessAs,
   stackSql,
   teamPath
 } from './coachApp'
@@ -73,7 +75,118 @@ function sheetApp(options: { web?: boolean; shareAt: number; step: number }): {
   }
 }
 
+/**
+ * A screen signed in as `name` (none: the sign-in form) whose account page's
+ * Sign out takes it to the form, unless `stuck`; it records what is done.
+ */
+function accountScreen(
+  name: string | undefined,
+  options: {
+    stuck?: boolean
+    menu?: boolean
+    confirm?: boolean
+    // Moved past the top of the screen by the swipe clear of the bar.
+    offTop?: boolean
+  } = {}
+): { m: any; steps: string[] } {
+  const steps: string[] = []
+  let signedIn = name
+  const labels = (): string[] =>
+    signedIn == null
+      ? ['Sign in to TeamStation', 'Use a password instead']
+      : [`Account, ${signedIn}, notifications waiting`, 'Home']
+  const m = {
+    hierarchy: async () => ({
+      children: labels().map(text => ({ accessibilityText: text }))
+    }),
+    assertVisible: async ({ text }: { text: string }) => {
+      if (text === '^Account$' && options.menu === true) return
+      if (text === '^Sign out$' && signedIn != null && options.offTop !== true)
+        return
+      if (text === '^Sign Out\\?$' && options.confirm === true) return
+      throw new Error(`not visible: ${text}`)
+    },
+    tapOn: async ({ text }: { text: string }) => {
+      steps.push(`tap ${text}`)
+      if (text === (options.confirm === true ? '^Sign Out$' : '^Sign out$'))
+        if (options.stuck !== true) signedIn = undefined
+    },
+    scrollUntilVisible: async ({ direction }: { direction: string }) => {
+      steps.push(`scroll ${direction}`)
+    },
+    swipe: async ({ start, end }: { start: string; end: string }) => {
+      steps.push(`swipe ${start} ${end}`)
+    }
+  }
+  return { m, steps }
+}
+
+const QUICK = { lookMs: 5, signOutMs: 5, pollMs: 1 }
+
 describe('the game plan rig', function () {
+  it('reads who the screen has signed in from its account button', async function () {
+    expect(await signedInName(accountScreen('Dave Roberts').m, 5, 1)).equals(
+      'Dave Roberts'
+    )
+    expect(await signedInName(accountScreen(undefined).m, 5, 1)).equals(
+      undefined
+    )
+    // A button whose name the hierarchy leaves out: someone, unnamed.
+    const unnamed = {
+      hierarchy: async () => ({ children: [] }),
+      assertVisible: async () => undefined
+    }
+    expect(await signedInName(unnamed, 5, 1)).equals('')
+  })
+
+  it('signs out another account before the sign-in, and keeps the one wanted', async function () {
+    // The wanted account already in: nothing to do, and no form to fill.
+    const same = accountScreen('Dave Roberts')
+    expect(await signedOutUnlessAs(same.m, 'Dave Roberts', QUICK)).equals(true)
+    expect(same.steps).deep.equals([])
+    // Nobody in: straight to the form.
+    const none = accountScreen(undefined)
+    expect(await signedOutUnlessAs(none.m, 'Dave Roberts', QUICK)).equals(false)
+    expect(none.steps).deep.equals([])
+    // Someone else, through the phone header's menu and the app's own ask.
+    const other = accountScreen('Someone Else', { menu: true, confirm: true })
+    expect(await signedOutUnlessAs(other.m, 'Dave Roberts', QUICK)).equals(
+      false
+    )
+    expect(other.steps).deep.equals([
+      'tap ^Account, (.+?)(, notifications waiting)?$',
+      'tap ^Account$',
+      'scroll DOWN',
+      // Clear of the tab bar, Safari's bar and the offline banner first.
+      'swipe 50%,60% 50%,35%',
+      'tap ^Sign out$',
+      'tap ^Sign Out$'
+    ])
+    // A swipe that took Sign out past the top scrolls back to it.
+    const past = accountScreen('Someone Else', { offTop: true })
+    expect(await signedOutUnlessAs(past.m, 'Dave Roberts', QUICK)).equals(false)
+    expect(past.steps.slice(-3)).deep.equals([
+      'swipe 50%,60% 50%,35%',
+      'scroll UP',
+      'tap ^Sign out$'
+    ])
+    // A role with no name: whoever is in goes.
+    const anyone = accountScreen('Dave Roberts')
+    expect(await signedOutUnlessAs(anyone.m, undefined, QUICK)).equals(false)
+    expect(anyone.steps).includes('tap ^Sign out$')
+    // A Sign out that never takes is said so.
+    const stuck = accountScreen('Someone Else', { stuck: true })
+    let failure: Error | undefined
+    try {
+      await signedOutUnlessAs(stuck.m, 'Dave Roberts', QUICK)
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).equals(
+      'Still signed in as Someone Else after Sign out'
+    )
+  })
+
   it("points a hub phone at the stack the runner's way: the server link, the settle, a fresh launch, and no wait on a screen", async function () {
     const steps: string[] = []
     const m = {

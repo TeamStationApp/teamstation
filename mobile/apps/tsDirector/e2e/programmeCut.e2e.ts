@@ -20,7 +20,7 @@ import { attach } from '../../../test/maestroD'
  *
  * Install a build first (`LAUNCH=0 bash scripts/build-device.sh`), then:
  *
- *   MAESTRO_D=programme-cut DIRECTOR_DEVICE_UDID=<udid> MAESTRO_D_TEAM_ID=<team> \
+ *   MASON_DAEMON=programme-cut DIRECTOR_DEVICE_UDID=<udid> \
  *     node -r sucrase/register mobile/apps/tsDirector/e2e/programmeCut.e2e.ts
  *
  * CUT_MAX_HELD_MS is the longest the outgoing picture may stay on at a cut
@@ -43,7 +43,7 @@ const { lanAddress } = require_(path.join(ROOT, 'scripts/markedRtspCameras.js'))
 const { newestProgram, programNames, pullProgram } = require_(path.join(ROOT, 'scripts/verifyProgram.js'))
 
 const device = process.env.DIRECTOR_DEVICE_UDID
-const daemon = process.env.MAESTRO_D ?? 'programme-cut'
+const daemon = process.env.MASON_DAEMON ?? 'programme-cut'
 const maxHeldMs = Number(process.env.CUT_MAX_HELD_MS ?? 50)
 const scenario = process.env.CUT_SCENARIO ?? 'full'
 const artifactDir =

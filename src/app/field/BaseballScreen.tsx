@@ -122,6 +122,11 @@ export interface BaseballScreenProps {
   ballInPlayControl?: React.ReactNode
   moreControl?: React.ReactNode
   /**
+   * Something in the controls must draw above the compact toast and the
+   * switch-hitter hint: an open outcome menu or an open More menu.
+   */
+  controlsAbove?: boolean
+  /**
    * The batter's walk-up note, in a row of its own directly above the row
    * More starts. Only a phone passes one.
    */
@@ -388,6 +393,19 @@ function useKeptField(
   return relay != null
 }
 
+/**
+ * The controls' lift while a menu is open in them: above the compact toast
+ * and the switch-hitter hint on the web, and never on a phone, where a
+ * changed zIndex moves the native view under the finger and cancels a drag
+ * from More or Ball in Play as it opens their menu.
+ */
+export function controlsAboveStyle(
+  above: boolean,
+  os: string
+): { zIndex: number } | undefined {
+  return above && os === 'web' ? { zIndex: 2 } : undefined
+}
+
 /** Immersive scoring surface, with one fixed responsive camera. */
 export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
   const [historyBounds, setHistoryBounds] = useState<HistoryBounds | null>(null)
@@ -610,7 +628,8 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         {props.children}
         <View
           pointerEvents="box-none"
-          style={
+          testID="scoring-controls"
+          style={[
             frame == null
               ? undefined
               : {
@@ -618,8 +637,19 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                   top: frame.deckTop,
                   left: row.left,
                   right: row.right
-                }
-          }
+                },
+            // A compact toast and the switch-hitter hint draw above the
+            // controls (zIndex 1). On the web a menu opened in them stays in
+            // their stacking context, so while one is open the controls, menu
+            // and all, go above both. Nothing else lifts them: the whole deck
+            // (the dictation mic, Done) would cover the toast's Finish and
+            // the tiebreaker's Cancel. Only the web: a phone's menus draw in
+            // a modal above everything, and a zIndex changed there reorders
+            // the native views, which takes the view under the finger out
+            // and puts it back, cancelling the press that is opening the
+            // menu by a drag.
+            controlsAboveStyle(props.controlsAbove === true, Platform.OS)
+          ]}
         >
           {(props.walkUpControl != null ||
             props.dictationControl != null ||

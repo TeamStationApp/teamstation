@@ -3,8 +3,8 @@ import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
-import type { BrowserSession } from '../../e2e/rigs/refinementsMaestro'
-import { browserSession, log, maestro } from '../../e2e/rigs/refinementsMaestro'
+import type { BrowserSession } from './refinementsMaestro'
+import { browserSession, log, maestro } from './refinementsMaestro'
 
 const LOCK = join(tmpdir(), 'teamstation-user-ids-browser.lock')
 const SEAT = 'https://develop7.teamstation.app'
@@ -190,7 +190,7 @@ export async function withUserIdsBrowser<T>(
       'browser-cleanup.log',
       `$ launch ${device}: exclusive browser lock acquired`
     )
-    daemon = await maestro(process.env.MAESTRO_D ?? 'userIds')
+    daemon = await maestro(process.env.MASON_DAEMON ?? 'userIds')
     session = await browserSession(
       daemon,
       device,

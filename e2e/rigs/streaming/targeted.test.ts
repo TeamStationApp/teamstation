@@ -8,11 +8,8 @@ import { describe, it } from 'mocha'
 import { BlockedError } from '../../core/result'
 import type { E2eContext } from '../../core/spec'
 import { benchClock, type TileClock } from './clockReader'
-import {
-  type SoakSettings,
-  type StreamingWorld,
-  TvSignInError
-} from './streamingSession'
+import { type StreamingWorld, TvSignInError } from './streamingSession'
+import { READ_SCRIPT } from './surfaces/chrome'
 import { awaitable, type Call, fakeDevice, png } from './surfaces/fakes.test'
 import type { SurfaceProbe } from './surfaces/surface'
 import {
@@ -24,6 +21,7 @@ import {
   Recorder,
   runTargeted,
   safariGameUrl,
+  seekReached,
   spreadMs,
   type StepRecord,
   type TargetedDeps,
@@ -319,7 +317,6 @@ interface Rig {
 
 function rig(
   options: {
-    settings?: Partial<SoakSettings>
     androidJoinFails?: boolean
   } = {}
 ): Rig {
@@ -336,7 +333,20 @@ function rig(
       return {
         m: chrome.device,
         page: {
-          evaluate: async (script: string) => `evaluated ${script}`,
+          // The player is up once joined: one tile playing under the bar.
+          evaluate: async (script: string) =>
+            script === READ_SCRIPT
+              ? JSON.stringify({
+                  tiles: [{ angle: 'SynthA', frames: 30, readyState: 4 }],
+                  bar: {
+                    now: 1,
+                    max: 2,
+                    rect: { x: 0, y: 0, width: 1, height: 1 }
+                  },
+                  visible: true,
+                  signIn: false
+                })
+              : `evaluated ${script}`,
           createCDPSession: async () => ({
             send: async (method: string) => {
               log.push(`cdp ${method}`)
@@ -363,14 +373,6 @@ function rig(
       }
     }
   } as unknown as E2eContext
-  const settings: SoakSettings = {
-    tvRemote: { command: ['remote'], env: {} },
-    ndiCapture: { command: ['ndi'] },
-    tvJoinSteps: [],
-    shaper: '/Users/dev/.config/teamstation-e2e/shaper.mjs',
-    shapedIps: { iphone: '192.0.2.1' },
-    ...options.settings
-  }
   const world = {
     handle: {
       version: 1,
@@ -383,7 +385,6 @@ function rig(
         token: 'pt'
       }
     },
-    settings,
     world: {
       gameId: 'g1',
       streams: [
@@ -451,7 +452,22 @@ function rig(
       remote: async steps => {
         log.push(`remote ${steps.join(' ')}`)
         return 'dump'
-      }
+      },
+      device: async () => ({
+        stopApp: async ({ appId }) => {
+          log.push(`tv stopApp ${appId}`)
+        },
+        launchApp: async ({ appId, stopApp }) => {
+          log.push(`tv launchApp ${appId} ${String(stopApp)}`)
+        },
+        startSampler: async ({ appId }) => {
+          log.push(`tv startSampler ${appId}`)
+        },
+        stopSampler: async () => {
+          log.push('tv stopSampler')
+          return { samples: [] }
+        }
+      })
     }),
     signInTv: async () => {
       log.push('tv signed in')
@@ -481,9 +497,6 @@ function rig(
         // The rig's readings are drawn on the bench clock.
         clockBase: () => benchClock()
       }
-    },
-    run: async (command, args) => {
-      log.push(`run ${command} ${args.join(' ')}`)
     },
     now: () => time.t,
     sleep: async ms => {
@@ -528,10 +541,12 @@ describe('running a targeted scenario', function () {
         )
         expect(session.takeStartMs).equals(T0)
         expect(session.now()).equals(T0 + 60_000)
-        expect(session.shaper).equals(
-          '/Users/dev/.config/teamstation-e2e/shaper.mjs'
-        )
-        expect(session.shapedIps).deep.equals({ iphone: '192.0.2.1' })
+        // Each phone watcher carries its leased device; Chrome and the TV do not.
+        expect(session.watchers.map(w => w.device != null)).deep.equals([
+          false,
+          false,
+          true
+        ])
         expect(session.clockBase('SynthA')).deep.equals(benchClock())
         expect(session.clockBase('SynthZ')).equals(undefined)
         expect(session.streamId('SynthB')).equals('st-b')
@@ -567,14 +582,15 @@ describe('running a targeted scenario', function () {
     )
     expect(r.log).includes('cdp Fetch.enable')
     expect(r.log).includes('cdp on Fetch.requestPaused')
-    // Once before the TV joins, so its home lists the live game, and once by the scenario.
+    // Once before the TV joins, so its home lists the live game, and once by
+    // the scenario: stopped, then launched, on the leased TV.
+    const coldLaunch = [
+      'tv stopApp app.teamstation.tv',
+      'tv launchApp app.teamstation.tv false'
+    ]
     expect(
-      r.log.filter(
-        line =>
-          line ===
-          'run xcrun devicectl device process launch --device id-tv --terminate-existing app.teamstation.tv'
-      )
-    ).length(2)
+      r.log.filter(line => /^tv (?:stop|launch)App /.test(line))
+    ).deep.equals([...coldLaunch, ...coldLaunch])
     expect(r.log).includes('remote app:app.teamstation.tv wait:1 dump')
     expect(r.log.filter(line => line === 'tv signed in')).length(2)
     expect(r.log.slice(-4)).deep.equals([
@@ -607,20 +623,21 @@ describe('running a targeted scenario', function () {
       verdict: 'blocked',
       screenshot: 'join-android-1.png'
     })
-    expect(
-      existsSync(join(tmpdir(), `targeted-rtmp-${process.pid}-SynthA`))
-    ).equals(false)
+    // The camera's key went through the run directory, and is gone from it.
+    expect(existsSync(join(r.dir, 'targeted-rtmp-SynthA'))).equals(false)
   })
 
   it('samples memory for each watcher and the stack when asked, and writes into the run directory', async function () {
-    const r = rig()
+    const r = rig({ androidJoinFails: false })
     let names: string[] = []
     await runTargeted(
       r.ctx,
       '/repo',
-      { ...ALL, watchers: ['chrome', 'iphone', 'android'], memory: true },
+      { ...ALL, watchers: ['chrome', 'iphone', 'android', 'tv'], memory: true },
       async session => {
         names = (session.memory ?? []).map(sampler => sampler.name)
+        // The TV's sampler runs on the TV attached through Mason, for TeamStation TV.
+        await session.memory!.find(s => s.name === 'tv-memory')!.start!()
         // Chrome's sampler reads through the browser's and the page's DevTools sessions.
         const chrome = session.memory!.find(s => s.name === 'chrome')!
         expect(await chrome.sample!(T0)).deep.equals([])
@@ -631,10 +648,12 @@ describe('running a targeted scenario', function () {
     )
     expect(names).deep.equals([
       'chrome',
-      'iphone-xctrace',
-      'android-meminfo',
+      'iphone-memory',
+      'android-memory',
+      'tv-memory',
       'stack'
     ])
+    expect(r.log).includes('tv startSampler app.teamstation.tv')
     expect(readFileSync(join(r.dir, 'note.txt'), 'utf8')).equals('hello')
     expect(r.log).includes('browser cdp SystemInfo.getProcessInfo')
     expect(r.log).includes('cdp Performance.getMetrics')
@@ -654,14 +673,29 @@ describe('running a targeted scenario', function () {
     )
   })
 
-  it('samples an iPad with time to save its recording, and leaves Chrome out without its sessions', function () {
-    const r = rig()
+  it('samples a leased iPad through Mason, and leaves out Chrome without its sessions and a watcher with no device, the TV included', async function () {
+    const ipad = fakeDevice()
     const samplers = memorySamplers(
-      r.ctx,
-      { handle: JSON.parse('{"ssh": "o@h"}') },
-      ['ipad', 'chrome', 'tv']
+      { handle: JSON.parse('{"machine": "tm-abcdefghij"}') },
+      [
+        { role: 'ipad', device: awaitable(ipad.device) },
+        { role: 'chrome' },
+        { role: 'tv' },
+        { role: 'iphone' }
+      ]
     )
-    expect(samplers.map(s => s.name)).deep.equals(['ipad-xctrace', 'stack'])
+    expect(samplers.map(s => s.name)).deep.equals(['ipad-memory', 'stack'])
+    await samplers[0].start!()
+    expect(ipad.calls).deep.equals([
+      [
+        'startSampler',
+        {
+          kind: 'memory',
+          appId: 'app.teamstation.develop',
+          intervalMs: 10_000
+        }
+      ]
+    ])
   })
 
   it('hands back the watchers that failed a step, with the summary written', async function () {
@@ -841,24 +875,77 @@ describe('running a targeted scenario', function () {
       await session.sleep(10 * 60_000)
       const target = T0 + 5 * 60_000
       r.landings.push(target + 8000, target + 3000, target + 500)
-      expect(await session.seekTo(tv, target)).equals(target + 500)
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 500,
+        reached: true
+      })
       expect(r.scrubs).length(3)
       expect(r.scrubs[0]).closeTo(5 / 11, 0.001)
       expect(r.scrubs[1]).lessThan(r.scrubs[0])
       expect(r.scrubs[2]).lessThan(r.scrubs[1])
       r.scrubs.length = 0
       r.landings.push(target + 1000)
-      expect(await session.seekTo(tv, target)).equals(target + 1000)
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 1000,
+        reached: true
+      })
       expect(r.scrubs).length(1)
       r.scrubs.length = 0
       r.landings.push(target + 9000, target + 9000, target + 9000)
-      expect(await session.seekTo(tv, target)).equals(target + 9000)
+      // Three tries and never within two seconds: it says it did not get there.
+      expect(await session.seekTo(tv, target)).deep.equals({
+        landed: target + 9000,
+        reached: false
+      })
       expect(r.scrubs).length(3)
       r.scrubs.length = 0
       r.clocks.fail = true
-      expect(await session.seekTo(tv, T0 + 99 * 60_000)).equals(null)
+      expect(await session.seekTo(tv, T0 + 99 * 60_000)).deep.equals({
+        landed: null,
+        reached: false
+      })
       expect(r.scrubs).deep.equals([1])
     })
+  })
+
+  it('stops refining a seek once it lands inside its window, and keeps going from outside it', async function () {
+    await withTv(async (session, r) => {
+      const tv = session.watchers[0]
+      await session.sleep(10 * 60_000)
+      const target = T0 + 5 * 60_000
+      const within = { fromMs: target - 8000, toMs: target + 8000 }
+      // 4.5 s off the target but inside the window: reached at once.
+      r.landings.push(target - 4500)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target - 4500,
+        reached: true
+      })
+      expect(r.scrubs).length(1)
+      r.scrubs.length = 0
+      r.landings.push(target + 12_000, target + 5000)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target + 5000,
+        reached: true
+      })
+      expect(r.scrubs).length(2)
+      r.scrubs.length = 0
+      r.landings.push(target + 9000, target - 9000, target + 8500)
+      expect(await session.seekTo(tv, target, within)).deep.equals({
+        landed: target + 8500,
+        reached: false
+      })
+      expect(r.scrubs).length(3)
+    })
+  })
+
+  it('reaches a target within two seconds without a window, anywhere inside one with it', function () {
+    expect(seekReached(1000, 2999)).equals(true)
+    expect(seekReached(1000, 3000)).equals(false)
+    const within = { fromMs: 0, toMs: 10_000 }
+    expect(seekReached(9000, 5000, within)).equals(true)
+    expect(seekReached(10_000, 5000, within)).equals(true)
+    expect(seekReached(10_001, 5000, within)).equals(false)
+    expect(seekReached(-1, 5000, within)).equals(false)
   })
 })
 
@@ -887,8 +974,8 @@ describe('a TV that never signs in', function () {
   it('keeps what its screen last held and a picture of it', async function () {
     const r = rig()
     const kit = r.deps.tvKit
-    r.deps.tvKit = (ctx, settings) => ({
-      ...kit(ctx, settings),
+    r.deps.tvKit = ctx => ({
+      ...kit(ctx),
       capture: async () => png(2, 2)
     })
     r.deps.signInTv = async () => {

@@ -1,13 +1,22 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { expect } from 'chai'
-import { describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import {
   attachDevice,
   connectDaemon,
+  devicesUrl,
+  handedClient,
+  handedLive,
   HUB_LEASE_SEC,
   hubDaemon,
   isHubDevice,
@@ -15,7 +24,9 @@ import {
   type MaestroHubClient,
   routingDaemon
 } from './maestro'
+import { withFakeMasonHomes } from './masonHomeFakes'
 import { BlockedError } from './result'
+import { inRun } from './runScope'
 
 function fakeHub(): { hub: MaestroHubClient; calls: unknown[][] } {
   const calls: unknown[][] = []
@@ -65,17 +76,6 @@ describe('maestro-d through a hub', function () {
             noAppInstall: true
           }
         }
-      ]
-    ])
-  })
-
-  it('adds the hub’s defaults, such as an iPhone’s signing team, under the caller’s options', async function () {
-    const { hub, calls } = fakeHub()
-    await hubDaemon(hub, { teamId: 'TEAM' }).attach({ device: 'p@hub' })
-    expect(calls).deep.equals([
-      [
-        'lease',
-        { device: 'p@hub', ttlSec: HUB_LEASE_SEC, attach: { teamId: 'TEAM' } }
       ]
     ])
   })
@@ -166,7 +166,7 @@ describe('maestro-d through a hub', function () {
       }),
       close: async () => undefined
     }
-    const daemon = hubDaemon(hub, {}, 5)
+    const daemon = hubDaemon(hub, 5)
     await daemon.attach({ device: 'PHONE-UDID@hub' })
     await new Promise(resolve => setTimeout(resolve, 30))
     await daemon.shutdown()
@@ -181,73 +181,235 @@ describe('maestro-d through a hub', function () {
     await hubDaemon(hub).shutdown()
     expect(calls).deep.equals([['close']])
   })
+})
 
-  it('blocks a run whose hub token file is missing', async function () {
-    let error: unknown
-    try {
-      const daemon = await connectDaemon(
-        {
-          maestroHub: {
-            address: '192.0.2.1:7433',
-            tokenFile: '/nowhere/token'
-          }
-        },
-        'test'
-      )
-      await daemon.attach({ device: 'PHONE-UDID@hub' })
-    } catch (caught) {
-      error = caught
-    }
+/** A stand-in `@edge.app/mason-cli` package whose `Mason.connect` is `connect`. */
+function standInClient(
+  dir: string,
+  connect: (options: Record<string, unknown>) => Promise<unknown>
+): string {
+  const root = join(dir, 'mason-cli')
+  mkdirSync(join(root, 'dist', 'cjs'), { recursive: true })
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: '@edge.app/mason-cli',
+      main: 'dist/cjs/index.js',
+      exports: './dist/cjs/index.js'
+    })
+  )
+  writeFileSync(
+    join(root, 'dist', 'cjs', 'index.js'),
+    'module.exports = { Mason: { connect: async o => globalThis.__masonConnect(o) } }'
+  )
+  ;(globalThis as Record<string, unknown>).__masonConnect = connect
+  return root
+}
+
+async function blocked(run: () => unknown): Promise<string> {
+  try {
+    await run()
+  } catch (error) {
     expect(error).instanceOf(BlockedError)
-    expect(String(error)).includes('/nowhere/token')
+    return String(error)
+  }
+  throw new Error('expected a BlockedError')
+}
+
+const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+
+describe('the client the runner hands over', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  const masonHomes = withFakeMasonHomes()
+  let dir: string
+  let env: NodeJS.ProcessEnv
+  beforeEach(function () {
+    dir = mkdtempSync(join(tmpdir(), 'mason-handed-'))
+    env = { ...masonHomes }
+  })
+  afterEach(function () {
+    Reflect.deleteProperty(globalThis, '__masonConnect')
+    rmSync(dir, { recursive: true, force: true })
   })
 
-  it('connects to the hub with its address and token, spawning nothing', async function () {
-    const dir = mkdtempSync(join(tmpdir(), 'hub-client-'))
-    try {
-      const token = join(dir, 'token')
-      writeFileSync(token, 'secret-token\n')
-      const client = join(dir, 'client')
-      const connected: unknown[] = []
-      const { hub } = fakeHub()
-      // A stand-in client checkout, as `maestroClientRoot` names one.
-      const cjs = join(client, 'dist', 'cjs')
-      mkdirSync(cjs, { recursive: true })
-      writeFileSync(
-        join(client, 'package.json'),
-        JSON.stringify({
-          name: 'maestro-d',
-          main: 'dist/cjs/index.js',
-          exports: './dist/cjs/index.js'
-        })
-      )
-      writeFileSync(
-        join(cjs, 'index.js'),
-        'module.exports = { MaestroD: { connect: async o => globalThis.__hubConnect(o) } }'
-      )
-      ;(globalThis as Record<string, unknown>).__hubConnect = async (
-        options: unknown
-      ) => {
-        connected.push(options)
-        return hub
-      }
-      const daemon = await connectDaemon(
-        {
-          maestroClientRoot: client,
-          maestroBin: join(dir, 'no-binary'),
-          maestroHub: { address: '192.0.2.1:7433', tokenFile: token }
-        },
-        'test'
-      )
-      expect(connected, 'nothing until a hub device attaches').deep.equals([])
-      await daemon.attach({ device: 'PHONE-UDID@hub' })
-      expect(connected).deep.equals([
-        { hub: '192.0.2.1:7433', token: 'secret-token' }
-      ])
-      expect(daemon.attach).a('function')
-    } finally {
-      Reflect.deleteProperty(globalThis, '__hubConnect')
-      rmSync(dir, { recursive: true, force: true })
+  it('prefers the registered client, else MASON_CLI_ROOT, else blocks', async function () {
+    expect(await blocked(() => handedClient(env))).includes(
+      `no Mason client was handed over: ${UNDER_RUNNER}`
+    )
+    env.MASON_CLI_ROOT = join(dir, 'empty')
+    expect(await blocked(() => handedClient(env))).includes(
+      `no built @edge.app/mason-cli client at ${join(dir, 'empty')}`
+    )
+    env.MASON_CLI_ROOT = standInClient(dir, async () => 'from-root')
+    expect(await handedClient(env).Mason.connect({})).equals('from-root')
+    const registered = {
+      connect: async () => 'registered' as unknown as MaestroDaemon
     }
+    inRun({ live: { Mason: registered } }, () => {
+      expect(handedClient(env).Mason).equals(registered)
+      expect(handedLive()?.Mason).equals(registered)
+    })
+    expect(handedLive()).equals(undefined)
+    expect(await handedClient(env).Mason.connect({})).equals('from-root')
+  })
+
+  it("checks the run's Mason homes before any client connects, and refuses a process whose MASON_DAEMON_HOME is not the run's", async function () {
+    const connected: unknown[] = []
+    const root = standInClient(dir, async options => {
+      connected.push(options)
+      return {}
+    })
+    // No homes: refused, whatever client was handed.
+    expect(
+      await blocked(() => handedClient({ MASON_CLI_ROOT: root }))
+    ).includes(`MASON_DAEMON_HOME is not set: ${UNDER_RUNNER}`)
+    // The run's daemon home is not this process's, which the client reads.
+    const other = {
+      ...env,
+      MASON_CLI_ROOT: root,
+      MASON_CLI_BIN: '/runner/mason',
+      MASON_URL: 'https://mason.example.test',
+      MASON_API_KEY: 'key-1',
+      MASON_DAEMON_HOME: join(dir, 'other', 'daemon')
+    }
+    const refused = `this process's MASON_DAEMON_HOME (${masonHomes.MASON_DAEMON_HOME}), not the run's (${other.MASON_DAEMON_HOME})`
+    expect(await blocked(() => handedClient(other))).includes(refused)
+    const daemon = await connectDaemon('run-homes', { env: other })
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'web-1' }))
+    ).includes(refused)
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'P@node-a' }))
+    ).includes(refused)
+    // Nor through a client the runner handed, inside a run with its own home.
+    const none: MaestroDaemon = {
+      attach: async () => ({}) as any,
+      shutdown: async () => undefined
+    }
+    const registered = { connect: async () => none }
+    expect(
+      await blocked(() =>
+        inRun(
+          {
+            env: { MASON_DAEMON_HOME: other.MASON_DAEMON_HOME },
+            live: { Mason: registered }
+          },
+          () => handedClient()
+        )
+      )
+    ).includes(refused)
+    expect(connected, 'nothing connected').deep.equals([])
+    // The same directory through a symlink (one to where it will be) is the run's own.
+    const link = join(dir, 'daemon-link')
+    symlinkSync(masonHomes.MASON_DAEMON_HOME, link)
+    expect(
+      await handedClient({ ...other, MASON_DAEMON_HOME: link }).Mason.connect(
+        {}
+      )
+    ).deep.equals({})
+    expect(connected).deep.equals([{}])
+  })
+
+  it('routes a qualified id to the target and a local name to { daemon, hub: false }', async function () {
+    const connected: unknown[] = []
+    const { hub, calls } = fakeHub()
+    env.MASON_CLI_ROOT = standInClient(dir, async options => {
+      connected.push(options)
+      return options.url == null
+        ? {
+            attach: async (o: unknown) => {
+              calls.push(['local', o])
+              return {}
+            },
+            shutdown: async () => calls.push(['local shutdown'])
+          }
+        : hub
+    })
+    env.MASON_CLI_BIN = '/runner/mason'
+    env.MASON_URL = 'https://mason.example.test/'
+    env.MASON_API_KEY = 'key-1'
+    const opened: unknown[] = []
+    const daemon = await connectDaemon('run-1', {
+      env,
+      holder: 'nav run-1',
+      local: { idleTimeout: 0 },
+      opened: local => opened.push(local)
+    })
+    expect(connected, 'nothing until a device attaches').deep.equals([])
+    await daemon.attach({ device: 'web-1', platform: 'web' })
+    await daemon.attach({ device: 'PHONE-UDID@node-a', appId: 'a' })
+    await daemon.shutdown()
+    expect(connected).deep.equals([
+      { idleTimeout: 0, daemon: 'run-1', hub: false, bin: '/runner/mason' },
+      { url: 'https://mason.example.test/api/v2/test-devices', token: 'key-1' }
+    ])
+    expect(opened).length(1)
+    expect(calls).deep.equals([
+      ['local', { device: 'web-1', platform: 'web' }],
+      [
+        'lease',
+        {
+          device: 'PHONE-UDID@node-a',
+          ttlSec: HUB_LEASE_SEC,
+          attach: { appId: 'a' },
+          holder: 'nav run-1'
+        }
+      ],
+      ['close'],
+      ['local shutdown']
+    ])
+    expect(devicesUrl('https://m.example.test')).equals(
+      'https://m.example.test/api/v2/test-devices'
+    )
+  })
+
+  it('blocks a qualified id without MASON_URL and MASON_API_KEY, and a local daemon without MASON_CLI_BIN', async function () {
+    env.MASON_CLI_ROOT = standInClient(dir, async () => ({}))
+    const daemon = await connectDaemon('run-2', { env })
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'P@node-a' }))
+    ).includes(`MASON_URL and MASON_API_KEY are not set; ${UNDER_RUNNER}`)
+    env.MASON_URL = 'https://mason.example.test'
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'P@node-a' }))
+    ).includes('MASON_API_KEY are not set')
+    expect(
+      await blocked(async () => await daemon.attach({ device: 'web-1' }))
+    ).includes(`MASON_CLI_BIN is not set: ${UNDER_RUNNER}`)
+    const original = console.error
+    console.error = () => undefined
+    try {
+      await daemon.shutdown()
+    } finally {
+      console.error = original
+    }
+  })
+
+  it('attaches a qualified id through the runner’s own client while one is handed over, closing nothing of it', async function () {
+    const calls: unknown[][] = []
+    await inRun(
+      {
+        live: {
+          maestro: {
+            attach: async options => {
+              calls.push(['runner', options])
+              return {} as any
+            }
+          }
+        }
+      },
+      async () => {
+        const daemon = await connectDaemon('run-3', { env })
+        await daemon.attach({
+          device: 'PHONE-UDID@node-a',
+          flowDir: '/runs/1',
+          appId: 'a'
+        })
+        await daemon.shutdown()
+      }
+    )
+    expect(calls).deep.equals([
+      ['runner', { device: 'PHONE-UDID@node-a', appId: 'a' }]
+    ])
   })
 })

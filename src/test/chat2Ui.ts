@@ -1,9 +1,11 @@
 /**
- * The legacy chat2 harness's device runtime: the device, browser and
- * recording it owns for the chat2 legacy modules (`src/app/chat/chat2.e2e.ts`,
- * `chat2Actions.integration.test.ts`). It moved here from
- * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers a harness
- * spec uses; the messaging category's commit converts these modules.
+ * The chat2 UI's readers and actions, which the conversation scenarios
+ * (`e2e/tests/messaging/conversation/conversationScenarios.ts`) drive and
+ * `chat2Actions.integration.test.ts` tests. A harness spec uses it through
+ * `conversationUi.ts`, which replaces its start-up and every step that
+ * reaches past maestro-d; the rest of this file's own start-up and teardown
+ * served the retired chat2 legacy module. It moved here from
+ * `e2e/rigs/chat2Maestro.ts`, which keeps the public-UI readers.
  */
 import assert from 'node:assert/strict'
 import {
@@ -30,6 +32,9 @@ import { basename, dirname, join, resolve } from 'node:path'
 
 import puppeteer, { type Browser, type CDPSession, TargetType } from 'puppeteer'
 
+import { masonChildEnv } from '../../e2e/core/masonHome'
+import { BlockedError } from '../../e2e/core/result'
+import { requireMasonBin, requireMasonRoot } from '../../e2e/core/settings'
 import {
   Chat2Blocked,
   type Chat2Fixture,
@@ -84,10 +89,14 @@ import {
   readAndroidComposerKeyboard,
   readIosComposerKeyboard,
   saveCapture,
+  tapSelectAll,
   until
 } from '../../e2e/rigs/chat2Maestro'
 import { dismissNotificationAskOn } from './notificationAsk'
 import { decodeRaster, type Raster, roundHalfEven } from './rasterImage'
+
+/** iOS's notification prompt's refusal, with either apostrophe. */
+const DONT_ALLOW = "^Don[\u2019']t Allow$"
 
 function lockTree(path: string): void {
   if (!existsSync(path)) return
@@ -182,6 +191,8 @@ export class Chat2UI {
   }
 
   private webZoom?: CaptureViewport
+  /** Whether a large-text variant set the emulated OS text scale. */
+  private osTextScaled = false
   private reportsDir?: string
   private connectCleanup?: () => Promise<Daemon>
   private webClipboardKey?: string
@@ -209,8 +220,8 @@ export class Chat2UI {
     outsideCheckout(this.root, this.artifactRoot)
     this.binding = sourceBinding(this.root, fixture, surface)
     this.daemonName = need(
-      process.env.MAESTRO_D,
-      'Each run requires its own explicit MAESTRO_D name'
+      process.env.MASON_DAEMON,
+      'Each run requires its own explicit MASON_DAEMON name'
     )
     assert(
       this.daemonName.startsWith(fixture.ownershipId + '-') &&
@@ -232,24 +243,24 @@ export class Chat2UI {
   }
 
   async start(): Promise<void> {
-    const bin = process.env.MAESTRO_D_BIN ?? 'maestro-d'
-    const inventory = execFileSync(bin, ['ps'], {
+    const bin = requireMasonBin()
+    const inventory = execFileSync(bin, ['daemon', 'ps'], {
       encoding: 'utf8',
-      timeout: 8000
+      timeout: 8000,
+      env: masonChildEnv()
     })
     writeFileSync(join(this.runDir, 'daemon-inventory.txt'), inventory, {
       mode: 0o600
     })
-    const clientRoot = need(
-      process.env.MAESTRO_D_CLIENT_ROOT,
-      'MAESTRO_D_CLIENT_ROOT must identify the installed/built client'
-    )
-    const { MaestroD } = createRequire(
-      join(resolve(clientRoot), 'package.json')
-    )('maestro-d') as { MaestroD: { connect: (args: Args) => Promise<Daemon> } }
+    const clientRoot = requireMasonRoot()
+    const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
+      '@edge.app/mason-cli'
+    ) as {
+      Mason: { connect: (args: Args) => Promise<Daemon> }
+    }
     this.connectCleanup = async () =>
-      await MaestroD.connect({ name: this.daemonName, bin, spawn: false })
-    this.daemon = await MaestroD.connect({
+      await Mason.connect({ name: this.daemonName, bin, spawn: false })
+    this.daemon = await Mason.connect({
       name: this.daemonName,
       bin,
       idleTimeout: 0,
@@ -688,10 +699,14 @@ export class Chat2UI {
       deviceScaleFactor: metrics.dpr,
       mobile: metrics.coarse
     })
-    await this.cdp.send('Emulation.setTouchEmulationEnabled', {
-      enabled: metrics.coarse,
-      maxTouchPoints: 1
-    })
+    // Only a touch frame emulates touch. Turning touch emulation off sends
+    // a headless Linux browser back to the pointer it detected, none, which
+    // hides the app's hover controls and turns Enter into a newline.
+    if (metrics.coarse)
+      await this.cdp.send('Emulation.setTouchEmulationEnabled', {
+        enabled: true,
+        maxTouchPoints: 1
+      })
     const actual = await this.dom(
       'return {width:innerWidth,height:innerHeight,coarse:matchMedia("(pointer:coarse)").matches,dpr:devicePixelRatio}'
     )
@@ -715,6 +730,17 @@ export class Chat2UI {
       matches,
       'Actual viewport/pointer/pixel scale differs from requested surface'
     )
+    // A mouse surface relies on the app's hover controls, which it shows
+    // only to a browser that reports a fine pointer.
+    if (!metrics.coarse) {
+      const pointer = await this.dom(
+        'return {fine:matchMedia("(any-pointer: fine)").matches}'
+      )
+      if (pointer.fine !== true)
+        throw new BlockedError(
+          'this browser reports no fine pointer ((any-pointer: fine) is false), so the app hides the hover controls a mouse surface uses; it needs a browser with a mouse'
+        )
+    }
     this.webFrame = { ...metrics }
   }
 
@@ -870,12 +896,19 @@ export class Chat2UI {
     }
   }
 
-  /** Starts a real new app workspace, preserving ordinary device keys and login. */
-  async coldOpen(path: string, beforeLaunch?: () => void): Promise<void> {
+  /**
+   * Starts a real new app workspace, preserving ordinary device keys and
+   * login. `beforeLaunch` runs, and is awaited, while no app runs: on a
+   * phone between stopping and launching it, in the browser on `about:blank`.
+   */
+  async coldOpen(
+    path: string,
+    beforeLaunch?: () => void | Promise<void>
+  ): Promise<void> {
     const at = new Date().toISOString()
     if (this.native) {
       await this.device.stopApp({ appId: this.fixture.appId })
-      beforeLaunch?.()
+      await beforeLaunch?.()
       await this.device.launchApp({
         appId: this.fixture.appId,
         ...(this.surface === 'ios'
@@ -886,7 +919,7 @@ export class Chat2UI {
     } else {
       // Full navigation through Maestro destroys the previous JS workspace.
       await this.device.openLink({ link: 'about:blank' })
-      beforeLaunch?.()
+      await beforeLaunch?.()
       await this.device.openLink({
         link: this.fixture.webUrl.replace(/\/$/, '') + path
       })
@@ -1832,23 +1865,27 @@ export class Chat2UI {
         options: { signal: AbortSignal }
       ) => Promise<unknown>
     }
-    const raw = await api.hierarchyRaw({ signal })
-    const path = join(
-      this.runDir,
-      'ios-public-read-' + Date.now() + '-' + randomUUID() + '.json'
-    )
-    writeFileSync(path, raw, { mode: 0o600, flag: 'wx' })
-    const read = iosPublicRead(raw, selected, expectedType)
-    this.lastIosReadNodes = read.nodes
-    this.steps.push({
-      name: 'Passive iOS public element read',
-      rawHierarchy: path,
-      sha256: createHash('sha256').update(raw).digest('hex'),
-      selector: selected,
-      expectedType,
-      foundInSnapshot: read.element != null
-    })
-    if (read.element != null) return read.element
+    const snapshot = async (name: string): Promise<IosReadNode | undefined> => {
+      const raw = await api.hierarchyRaw({ signal })
+      const path = join(
+        this.runDir,
+        'ios-public-read-' + Date.now() + '-' + randomUUID() + '.json'
+      )
+      writeFileSync(path, raw, { mode: 0o600, flag: 'wx' })
+      const read = iosPublicRead(raw, selected, expectedType)
+      this.lastIosReadNodes = read.nodes
+      this.steps.push({
+        name,
+        rawHierarchy: path,
+        sha256: createHash('sha256').update(raw).digest('hex'),
+        selector: selected,
+        expectedType,
+        foundInSnapshot: read.element != null
+      })
+      return read.element
+    }
+    const first = await snapshot('Passive iOS public element read')
+    if (first != null) return first
     let query: Args
     let literal: string | undefined
     if (typeof selected.id === 'string' && selected.text == null)
@@ -1876,6 +1913,18 @@ export class Chat2UI {
       object(await api.assertVisible({ ...query, timeout: 120 }, { signal }))
         .element
     )
+    if (typeof selected.id === 'string' && element.id == null)
+      // maestro-d's page-source answer carries neither id nor class, and its
+      // id filter is a pattern (`chat-composer` also matches
+      // `chat-composer-band`). A phone answers that way when WebDriverAgent's
+      // native find still searched SpringBoard as a system alert closed (the
+      // first read above held only "… Would Like to Send You Notifications").
+      // The element is on screen now: read the tree once more and require
+      // the exact identifier there.
+      return need(
+        await snapshot('Passive iOS public element re-read'),
+        'Exact returned native public identifier required'
+      )
     if (typeof selected.id === 'string')
       assert(
         exactIdAnswer(element, selected.id),
@@ -2367,6 +2416,8 @@ export class Chat2UI {
     }
     const recipe = this.fixture.variants?.[this.surface + ':' + name]
     let browserZoomAttempted = false
+    // The browser's zoom modifier: Cmd on the Mac, Ctrl on the Linux droplet.
+    let zoomModifier = 'Cmd'
     const nativeTextBefore = this.native
       ? await this.publicBounds('chat-composer')
       : undefined
@@ -2468,10 +2519,23 @@ export class Chat2UI {
           'Emulation.setEmulatedMedia',
           { features }
         )
-        await need(this.cdp, 'Owned CDP environment required').send(
-          'Emulation.setEmulatedOSTextScale',
-          { scale: name === 'large-text' ? 1.5 : 1 }
-        )
+        // Only large text needs the OS text scale, which only a recent
+        // Chrome emulates; the other variants never touch it.
+        if (name === 'large-text') {
+          try {
+            await need(this.cdp, 'Owned CDP environment required').send(
+              'Emulation.setEmulatedOSTextScale',
+              { scale: 1.5 }
+            )
+          } catch (error) {
+            if (!/setEmulatedOSTextScale.*wasn.t found/.test(String(error)))
+              throw error
+            throw new BlockedError(
+              'this browser does not emulate the OS text scale (CDP Emulation.setEmulatedOSTextScale); large text needs a Chrome that does'
+            )
+          }
+          this.osTextScaled = true
+        }
         const observe = async (): Promise<Args> =>
           await this.dom(
             'const n=document.querySelector(\'[data-testid="chat-composer"]\');return {dark:matchMedia("(prefers-color-scheme:dark)").matches,motion:matchMedia("(prefers-reduced-motion:reduce)").matches,transparency:matchMedia("(prefers-reduced-transparency:reduce)").matches,font:n?parseFloat(getComputedStyle(n).fontSize):0,height:n?.getBoundingClientRect().height,scale:visualViewport?.scale??1,dpr:devicePixelRatio,viewportWidth:visualViewport?.width??innerWidth}'
@@ -2489,8 +2553,14 @@ export class Chat2UI {
             Number(actual.height) > Number(before?.height)
           )) {
             browserZoomAttempted = true
-            await this.device.pressKey({ key: 'Cmd+=' })
-            await this.device.pressKey({ key: 'Cmd+=' })
+            // Zoom keys reach a focused composer as text when the browser
+            // does not take them (the Linux droplet's ignore Cmd+=).
+            const { mac } = await this.dom(
+              'document.activeElement?.blur?.();return {mac:/Mac/.test(navigator.platform)}'
+            )
+            zoomModifier = mac === true ? 'Cmd' : 'Ctrl'
+            await this.device.pressKey({ key: zoomModifier + '+=' })
+            await this.device.pressKey({ key: zoomModifier + '+=' })
             actual = await observe()
             const pixelFont = (value: Args | undefined): number =>
               Number(value?.font) * Number(value?.scale) * Number(value?.dpr)
@@ -2576,12 +2646,18 @@ export class Chat2UI {
           await this.returnFromSettings()
         }
       } else {
-        if (browserZoomAttempted) await this.device.pressKey({ key: 'Cmd+0' })
+        if (browserZoomAttempted) {
+          await this.dom('document.activeElement?.blur?.();return {}')
+          await this.device.pressKey({ key: zoomModifier + '+0' })
+        }
         await this.cdp?.send('Emulation.setPageScaleFactor', {
           pageScaleFactor: 1
         })
         await this.cdp?.send('Emulation.setEmulatedMedia', { features: [] })
-        await this.cdp?.send('Emulation.setEmulatedOSTextScale', { scale: 1 })
+        if (this.osTextScaled) {
+          await this.cdp?.send('Emulation.setEmulatedOSTextScale', { scale: 1 })
+          this.osTextScaled = false
+        }
         this.webZoom = undefined
       }
       row.restoredAt = new Date().toISOString()
@@ -2776,6 +2852,16 @@ export class Chat2UI {
    */
   async notNow(): Promise<void> {
     await dismissNotificationAskOn(this.device)
+    // On iOS the app's ask can be followed by the system's own prompt
+    // ("… Would Like to Send You Notifications"), which takes the screen and
+    // can arrive only after the ask has closed, hence the short look. It is
+    // answered Allow: Don't Allow would deny notifications to the app on
+    // that phone until it is reinstalled, failing later notification rows.
+    if (
+      this.surface === 'ios' &&
+      (await this.visible({ text: DONT_ALLOW }, 2000))
+    )
+      await this.device.tapOn({ text: '^Allow$' })
   }
 
   async absent(id: string): Promise<void> {
@@ -3966,7 +4052,7 @@ export class Chat2UI {
     }
     this.steps.push(proof)
     await this.device.longPressOn({ id: 'chat-composer', duration: 600 })
-    await this.device.tapOn({ text: '^Select all$' })
+    await tapSelectAll(this.device)
     // The driver's eraseText clears through the field's setText, which this
     // field can miss; the Delete key goes through the keyboard.
     await this.device.pressKey({ key: 'backspace' })
@@ -4630,9 +4716,10 @@ export class Chat2UI {
         )
       }
       const daemonStatus = spawnSync(
-        process.env.MAESTRO_D_BIN ?? 'maestro-d',
-        ['status', '--daemon', this.daemonName, '--json'],
-        { encoding: 'utf8', timeout: 5000 }
+        requireMasonBin(),
+        ['daemon', 'status', '--daemon', this.daemonName, '--json'],
+        // In the run's daemon home, checked: never ~/.mason's.
+        { encoding: 'utf8', timeout: 5000, env: masonChildEnv() }
       )
       this.cleanup.daemonAbsence = {
         name: this.daemonName,

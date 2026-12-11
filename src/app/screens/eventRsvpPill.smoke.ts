@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 
+import { requireInProcessMasonHome } from '../../../e2e/core/masonHome'
 import {
   pickerWheels,
   turnWheel,
@@ -27,15 +28,20 @@ async function main(): Promise<void> {
   const device = required('TEST_DEVICE')
   const appId = required('TEST_APP_ID')
   const artifacts = resolve(required('EVENT_INFO_ARTIFACTS'))
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
   const load = createRequire(
-    join(resolve(required('MAESTRO_D_CLIENT_ROOT')), 'package.json')
+    join(resolve(required('MASON_CLI_ROOT')), 'package.json')
   )
-  const { MaestroD } = load('maestro-d')
-  execFileSync(required('MAESTRO_D_BIN'), ['ps'], { stdio: 'inherit' })
+  const { Mason } = load('@edge.app/mason-cli')
+  execFileSync(required('MASON_CLI_BIN'), ['daemon', 'ps'], {
+    stdio: 'inherit'
+  })
   console.log(`${platform} pill smoke device: ${device}`)
-  const daemon = await MaestroD.connect({
-    name: required('MAESTRO_D'),
-    bin: required('MAESTRO_D_BIN')
+  const daemon = await Mason.connect({
+    name: required('MASON_DAEMON'),
+    bin: required('MASON_CLI_BIN')
   })
   let iosRecording: ReturnType<typeof watchSmokeRecorder> | undefined
   let androidControl: ReturnType<typeof androidSmokeRecording> | undefined

@@ -105,6 +105,35 @@ describe('a substitution said on the scoring screen', function () {
     ).deep.equals({ problem: FINISH_THE_PLAY })
   })
 
+  it('takes a misheard name for the one player it nearly names, and refuses one that names nobody', function () {
+    const state = play(opening(), walk)
+    // The recogniser heard "Freeman pinch hits" one letter short.
+    const reply = rosterReply(
+      state,
+      'Freemn pinch hits',
+      [],
+      [{ type: 'pinchHitter', player: { name: 'Freemn' } }],
+      true
+    )
+    if (reply == null || !('dictated' in reply))
+      throw new Error(`expected the sheet, got ${JSON.stringify(reply)}`)
+    const sheet = dictatedSheet(state, reply.dictated)
+    if ('problem' in sheet) throw new Error(sheet.problem)
+    expect(sheet.chat?.[0].lines.map(line => line.text).join(' ')).includes(
+      'Freeman'
+    )
+    // Nobody within one letter: the screen says so in its log.
+    expect(
+      rosterReply(
+        state,
+        'Rodriguez pinch hits',
+        [],
+        [{ type: 'pinchHitter', player: { name: 'Rodriguez' } }],
+        true
+      )
+    ).deep.equals({ problem: 'No player named Rodriguez on the Owls' })
+  })
+
   it('refuses what does not apply to the game, opening nothing', function () {
     // Nobody has batted: there is no pinch hitter yet.
     expect(

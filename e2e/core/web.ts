@@ -6,11 +6,11 @@ import {
   applyEmulation,
   browserFor,
   connectToMaestroChromium,
+  deviceMetricsResizer,
   type Emulation
 } from './browserCdp'
 import { browserClassOf } from './goldens'
 import { attachDevice, connectDaemon, type MaestroDevice } from './maestro'
-import type { LocalSettings } from './settings'
 import type { WebSession } from './spec'
 
 /**
@@ -20,17 +20,17 @@ import type { WebSession } from './spec'
 export type { HTTPRequest, HTTPResponse, Page } from 'puppeteer'
 
 /**
- * A Chromium that maestro-d owns and drives, sized for the scenario. `page` reads
- * what maestro-d cannot, and is never used to act on the UI.
+ * A Chromium that a local Mason daemon owns and drives, sized for the
+ * scenario, through the client the runner hands over. `page` reads what
+ * Mason cannot, and is never used to act on the UI.
  */
 export async function openWebSession(
-  settings: LocalSettings,
   runDir: string,
   size: { width: number; height: number },
   emulation: Emulation = {}
 ): Promise<WebSession> {
   const device = `web-${randomUUID().slice(0, 8)}`
-  const daemon = await connectDaemon(settings, `e2e-${device}`)
+  const daemon = await connectDaemon(`e2e-${device}`)
   let m: MaestroDevice | undefined
   let connected:
     Awaited<ReturnType<typeof connectToMaestroChromium>> | undefined
@@ -68,9 +68,7 @@ export async function openWebSession(
       m,
       page,
       deviceClass: browserClassOf(await browser.version(), size),
-      resize: async next => {
-        await page.setViewport(next)
-      },
+      resize: deviceMetricsResizer(page, emulation),
       close
     }
   } catch (error) {

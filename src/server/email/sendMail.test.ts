@@ -18,7 +18,8 @@ const smtp: SmtpSettings = {
   user: '',
   password: '',
   fromAddress: 'mail@example.com',
-  fromName: 'TeamStation'
+  fromName: 'TeamStation',
+  caFile: ''
 }
 const invitation = {
   playerName: 'Ben C',

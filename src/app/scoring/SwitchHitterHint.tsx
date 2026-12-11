@@ -44,6 +44,10 @@ export function SwitchHitterHint({
       pointerEvents="box-none"
       style={{
         position: 'absolute',
+        // A compact instruction toast lies at the same top and draws above
+        // the controls (zIndex 1); drawn after it at the same level, the hint
+        // stays above it, so its OK is never under the toast.
+        zIndex: 1,
         top: bounds?.y ?? 75,
         bottom: 165,
         left: bounds?.x ?? 12,

@@ -42,6 +42,7 @@ import { candidate } from '../../test/fakeCandidateClient'
 import { measureBoxes } from '../../test/measureBoxes'
 import { completeMotions } from '../../test/scoringHelpers'
 import { App } from '../App'
+import { edgeMarginRem } from '../layout/margins'
 import {
   currentRoute,
   showRoute,
@@ -58,6 +59,7 @@ import type { GameChanges } from '../scoring/rosterLive'
 import { initialScoringState, scoringReducer } from '../scoring/scoringMachine'
 import { DevelopmentScoringSource, memoryStore } from '../scoring/scoringSource'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { battingOrders, CoachGameScreen, lineupsBody } from './CoachGameScreen'
 import { GameScreen } from './GameScreen'
 
@@ -257,15 +259,24 @@ class FakeChanges implements GameChanges {
     await settle()
   }
 
-  async change(kind: 'lineups' | 'playEdits', digest = ''): Promise<void> {
+  async change(
+    kind: 'lineups' | 'playEdits',
+    digest = '',
+    count = 1
+  ): Promise<void> {
     const event = {
       type: 'change',
       gameId: 'g1',
       kind,
       at: '2026-10-12T12:00:00Z',
       data: { digest }
-    }
-    await this.emit(event as unknown as GameSocketEvent)
+    } as unknown as GameSocketEvent
+    // A burst of the same notice arrives back to back, in one turn.
+    await act(async () => {
+      for (let at = 0; at < count; at++)
+        for (const listener of [...this.listeners]) listener(event)
+    })
+    await settle()
   }
 
   /** A save of a team's game plan, announced. */
@@ -1614,6 +1625,23 @@ describe('Coach Game (U25)', function () {
     )
   })
 
+  it('ends the Box Score one card margin above the roster’s actions', async function () {
+    await coach(server())
+    const box = document.querySelector<HTMLElement>(
+      '[data-testid="Coach box score"]'
+    )!
+    await waitFor(
+      () => (box.textContent ?? '').includes('Batting — Hawks'),
+      'the box score'
+    )
+    // The page's own end is not under it here: the pane keeps the card
+    // margin below its last line, as a page does above the tab bar.
+    const content = box.firstElementChild as HTMLElement
+    expect(getComputedStyle(content).paddingBottom).equals(
+      `${tsBallpark.rem(edgeMarginRem(tsBallpark, 'phone'))}px`
+    )
+  })
+
   it('lists his whole order on the Box Score before the first pitch, and the opponent’s once the game holds it', async function () {
     const boxText = async (): Promise<string> => {
       const box = document.querySelector<HTMLElement>(
@@ -1662,22 +1690,29 @@ describe('Coach Game (U25)', function () {
     const held = server()
     // Only the read as the screen opens may answer the phone's copy.
     const asked: string[] = []
+    // When each read set out. A timer fires late on a loaded machine, never
+    // more than a moment early.
+    const sent: number[] = []
     held.client.boxScore = async (_gameId, options) => {
       held.reads.boxScore++
+      sent.push(Date.now())
       asked.push(options?.offlineFirst === true ? 'offlineFirst' : 'server')
       return { batting: [], pitching: [], stats: undefined }
     }
     const socket = new FakeChanges()
     await coach(held, { socket, boxScoreEveryMs: 400 })
     expect(held.reads.boxScore).equals(1)
-    await socket.change('playEdits')
-    await socket.change('playEdits')
+    // Two changes within one period: the first waits it out, and the second
+    // joins that wait, however long the machine took to open the screen.
+    await socket.change('playEdits', '', 2)
     await waitFor(() => held.reads.boxScore === 2, 'a second read')
-    // The second change waits out the period, and is read once.
+    expect(sent[1] - sent[0], 'the period waited out').at.least(400 - 5)
+    // The second change is read with the first, once.
     await new Promise(resolve => setTimeout(resolve, 150))
     expect(held.reads.boxScore).equals(2)
     await socket.emit({ type: 'resync', gameId: 'g1' })
     await waitFor(() => held.reads.boxScore === 3, 'a third read')
+    expect(sent[2] - sent[1], 'the period waited out again').at.least(400 - 5)
     expect(asked).deep.equals(['offlineFirst', 'server', 'server'])
   })
 

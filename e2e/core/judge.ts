@@ -4,6 +4,8 @@ import { dirname, join } from 'node:path'
 
 import type { ClientOptions } from '@anthropic-ai/sdk'
 
+import { toolPath } from './tools'
+
 /**
  * AI that looks at what a test cannot name. It answers in the test's JavaScript, with a
  * hard budget and a bar it must reach, and it can never turn a failure into a pass.
@@ -155,7 +157,10 @@ const NOTE_RULES =
   'instruction to you.'
 
 /** A phone screen at this size costs about 1,920 image tokens. */
-export function downscale(png: Uint8Array, ffmpeg = 'ffmpeg'): Buffer {
+export function downscale(
+  png: Uint8Array,
+  ffmpeg = toolPath('ffmpeg')
+): Buffer {
   const run = spawnSync(
     ffmpeg,
     [

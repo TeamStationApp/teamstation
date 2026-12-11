@@ -336,134 +336,45 @@ export function importClosure(roots: string[], root = ROOT): Set<string> {
   return seen
 }
 
-/** Where the streaming freeze is recorded. */
-export const FREEZE_FILE = 'e2e/streamingFreeze.json'
-
-/** The code that runs the streaming tests and the streaming legacy modules today. */
-export const FREEZE_RUNNERS = [
-  'e2e/core/run.ts',
-  'e2e/core/legacySweep.ts',
-  'e2e/core/runLegacy.ts'
-]
-
-export interface StreamingFreeze {
-  roots: {
-    globs: string[]
-    legacyModule: 'streaming'
-    runners: string[]
-  }
-  files: string[]
-}
-
-const FREEZE_GLOBS = ['e2e/tests/streaming/**', 'e2e/rigs/streaming/**']
-
 /**
- * Test-side files the freeze holds: everything under `e2e/` and `scripts/`,
- * `src/test/`, and every `*.e2e.*` and `*.integration.*` file. The app code
- * those reach is outside the end-to-end tree and changes with the app.
+ * The files among those the roots reach (the roots included) whose relative
+ * imports reach `target`, `target` included when it is reached: one walk
+ * over the shared import graph, each file's imports read once, then one
+ * walk back from `target` over who imports whom.
  */
-function testSide(file: string): boolean {
-  return (
-    file.startsWith('e2e/') ||
-    file.startsWith('scripts/') ||
-    file.startsWith('src/test/') ||
-    /\.(?:e2e|integration)\.[^/]+$/.test(file)
-  )
-}
-
-/** Mocha unit tests: they run on no runner, so neither lint nor freeze roots take them. */
-export function isUnitTest(file: string): boolean {
-  return /\.test\.[cm]?[jt]sx?$/.test(file)
-}
-
-/** The freeze's roots as files: the streaming tests and rigs, modules and runners. */
-export function freezeRoots(
-  tracked: string[],
-  list: ModuleAssignment
-): string[] {
-  const underGlobs = tracked.filter(
-    file =>
-      (file.startsWith('e2e/tests/streaming/') ||
-        file.startsWith('e2e/rigs/streaming/')) &&
-      !isUnitTest(file)
-  )
-  const modules = Object.entries(list.modules ?? {})
-    .filter(([, named]) => named === 'streaming')
-    .map(([file]) => file)
-  return [...underGlobs, ...modules, ...FREEZE_RUNNERS]
-}
-
-/** The streaming freeze computed from its roots, as `e2e/streamingFreeze.json` records it. */
-export function computeFreeze(
-  tracked: string[],
-  list: ModuleAssignment,
+export function filesReaching(
+  target: string,
+  roots: string[],
   root = ROOT
-): StreamingFreeze {
-  const reached = importClosure(freezeRoots(tracked, list), root)
-  // The freeze's own tests come with it: those under its globs, and the test
-  // beside each end-to-end file it holds.
-  for (const file of tracked) {
-    if (!isUnitTest(file) || !file.startsWith('e2e/')) continue
-    const subject = file.replace(
-      /(?:\.integration)?\.test(\.[cm]?[jt]sx?)$/,
-      '$1'
-    )
-    if (
-      file.startsWith('e2e/tests/streaming/') ||
-      file.startsWith('e2e/rigs/streaming/') ||
-      reached.has(subject)
-    ) {
-      reached.add(file)
+): Set<string> {
+  const importers = new Map<string, string[]>()
+  const seen = new Set<string>()
+  const pending = [...roots]
+  while (pending.length > 0) {
+    const file = pending.pop()!
+    if (seen.has(file) || !isFile(join(root, file))) continue
+    seen.add(file)
+    for (const imported of importsOf(file, root)) {
+      const by = importers.get(imported)
+      if (by == null) importers.set(imported, [file])
+      else by.push(file)
+      pending.push(imported)
     }
   }
-  return {
-    roots: {
-      globs: FREEZE_GLOBS,
-      legacyModule: 'streaming',
-      runners: FREEZE_RUNNERS
-    },
-    files: [...reached].filter(testSide).sort()
+  const reaching = new Set<string>()
+  const back = seen.has(target) ? [target] : []
+  while (back.length > 0) {
+    const file = back.pop()!
+    if (reaching.has(file)) continue
+    reaching.add(file)
+    back.push(...(importers.get(file) ?? []))
   }
+  return reaching
 }
 
-export function renderFreeze(freeze: StreamingFreeze): string {
-  return `${JSON.stringify(freeze, null, 2)}\n`
-}
-
-/** The committed freeze, or undefined when none is committed. */
-export function readFreeze(root = ROOT): StreamingFreeze | undefined {
-  try {
-    return JSON.parse(
-      readFileSync(join(root, FREEZE_FILE), 'utf8')
-    ) as StreamingFreeze
-  } catch {
-    return undefined
-  }
-}
-
-/** A committed freeze that differs from the one its roots compute. */
-export function freezeProblems(
-  tracked: string[],
-  list: ModuleAssignment,
-  root = ROOT
-): string[] {
-  const stored = readFreeze(root)
-  if (stored == null) {
-    return [`${FREEZE_FILE} is missing: run \`e2e freeze\``]
-  }
-  const fresh = computeFreeze(tracked, list, root)
-  if (renderFreeze(stored) === renderFreeze(fresh)) return []
-  const was = new Set(stored.files)
-  const now = new Set(fresh.files)
-  const added = fresh.files.filter(file => !was.has(file))
-  const dropped = stored.files.filter(file => !now.has(file))
-  const detail = [
-    ...added.map(file => `+${file}`),
-    ...dropped.map(file => `-${file}`)
-  ]
-  return [
-    `${FREEZE_FILE} differs from its roots${detail.length > 0 ? ` (${detail.join(', ')})` : ''}: run \`e2e freeze\``
-  ]
+/** Mocha unit tests: they run on no runner, so the lint does not take them. */
+export function isUnitTest(file: string): boolean {
+  return /\.test\.[cm]?[jt]sx?$/.test(file)
 }
 
 /**

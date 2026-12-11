@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs'
 
-import { navTab, navTabId } from '../../../src/test/navTab.e2e'
+import { launchAppFresh } from '../../core/cloudPhone'
 import type { HarnessContext } from '../../core/spec'
 import { frames, recordScreen, videoSize } from '../../core/video'
 import {
@@ -8,6 +8,7 @@ import {
   type Node as CoachNode
 } from '../coach/coachApp'
 import { fieldTopPerFrame, motionOf, restRow } from './keyboardMotion'
+import { navTab, navTabId } from './navTab'
 import { pointAtStack } from './pointAtStack'
 
 /**
@@ -172,7 +173,7 @@ export async function openSearch(
 ): Promise<void> {
   const appId = appOf(ctx)
   if (options.signedOut === true) {
-    await device.launchApp({ appId, stopApp: true, clearState: true })
+    await launchAppFresh(device, { appId, stopApp: true })
     await pointAtStack(device, ctx.stack.origin, appId)
   } else await device.launchApp({ appId, stopApp: true })
   await device.assertVisible({ text: 'Search', timeout: 30000 })

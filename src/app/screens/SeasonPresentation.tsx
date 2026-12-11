@@ -55,6 +55,7 @@ import {
 import { ActionList } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { FollowButton } from '../components/FollowButton'
+import { AfterRows, listGap } from '../components/listGap'
 import { PagedList } from '../components/PagedList'
 import { PagedListEmpty, PagedListEnd } from '../components/PagedListEnd'
 import { useSceneReveals } from '../components/sceneShown'
@@ -206,6 +207,10 @@ const LIST_QUERY: Record<ListId, GamesPageQuery> = {
 
 /** A row's height before it has been measured, as each list draws them. */
 const ROW_HEIGHT = { schedule: 140, videos: 130 }
+/** A list's space between its cards; the page ends at its last card. */
+const SCHEDULE_GAP = listGap(theme => theme.spaceLgRem)
+/** Between lines of video cards: the old 0.25 rem below each card (the cell keeps the 0.25 above). */
+const VIDEO_GAP = listGap(() => 0.25)
 
 const gameId = (game: { id: string }): string => game.id
 const scheduleKey = keyWithSponsored(gameId)
@@ -1164,18 +1169,17 @@ function SeasonGames(props: {
   const renderRow = useCallback(
     (game: WithSponsored<ScheduleGame>) =>
       isSponsored(game) ? (
-        <View style={styles.row} testID="sponsored-row-cell">
+        <View testID="sponsored-row-cell">
           <SponsoredScheduleRow {...game.row} tracked={game.row} />
         </View>
       ) : (
         <View
-          style={styles.row}
-          testID={nonMemberView ? `public-game-${game.id}` : undefined}
+          testID={nonMemberView ? `public-game-${game.id}` : 'season-game-cell'}
         >
           <SeasonGameCard game={game} onOpenGame={onOpenGame} />
         </View>
       ),
-    [onOpenGame, styles.row, nonMemberView]
+    [onOpenGame, nonMemberView]
   )
   return (
     <PagedList
@@ -1183,6 +1187,7 @@ function SeasonGames(props: {
       keyOf={scheduleKey}
       renderItem={renderRow}
       estimatedItemSize={ROW_HEIGHT.schedule}
+      separator={SCHEDULE_GAP}
       onViewableKeys={rowViews}
       // A list that could not be read says so above the pills.
       empty={
@@ -1202,7 +1207,11 @@ function SeasonGames(props: {
       footer={
         <>
           <PagedListEnd list={list} />
-          {footer}
+          {/* A member's or visitor's season has no actions: `false`, not
+              a footer, and no gap for one. */}
+          {footer != null && typeof footer !== 'boolean' && footer !== '' && (
+            <AfterRows gap={SCHEDULE_GAP}>{footer}</AfterRows>
+          )}
         </>
       }
       onEndReached={() => {
@@ -1236,6 +1245,7 @@ function SeasonVideos(props: {
       renderItem={renderRow}
       numColumns={columns}
       estimatedItemSize={ROW_HEIGHT.videos}
+      separator={VIDEO_GAP}
       empty={
         <PagedListEmpty
           list={list}
@@ -1376,7 +1386,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     justifyContent: 'center',
     backgroundColor: theme.containerBackgroundColor
   },
-  // A list's rows are placed one by one, so its gap is on each of them.
-  row: { paddingBottom: theme.rem(theme.spaceLgRem) },
-  videoCell: { padding: theme.rem(0.25) }
+  // Its cards' own sides and top, as before; the rest of the gap between
+  // lines of them is the separator.
+  videoCell: {
+    paddingHorizontal: theme.rem(0.25),
+    paddingTop: theme.rem(0.25)
+  }
 }))

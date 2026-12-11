@@ -20,6 +20,11 @@ export interface PagedListProps<T> {
   header?: Part
   footer?: Part
   empty?: Part
+  /**
+   * Drawn between rows (Legend List's `ItemSeparatorComponent`), never after
+   * the last line of them, so a list's spacing ends at its last row.
+   */
+  separator?: React.ComponentType<{ leadingItem: T }>
   /** A row's height before it has been measured. */
   estimatedItemSize: number
   /** Rows kept drawn wherever the page is. */
@@ -41,4 +46,12 @@ export interface PagedListProps<T> {
    * kept off screen.
    */
   onViewableKeys?: (keys: string[]) => void
+}
+
+/**
+ * Where a list's last line starts: its last row in a list of one column, the
+ * first cell of its last line in a grid of `columns`.
+ */
+export function lastLineStart(length: number, columns: number): number {
+  return length - (length % columns === 0 ? columns : length % columns)
 }

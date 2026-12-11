@@ -3,15 +3,35 @@ import type {
   OnViewableItemsChangedInfo,
   ViewabilityConfig
 } from '@legendapp/list/react-native'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  createElement,
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
 import { useWindowDimensions } from 'react-native'
 
-import type { PagedListProps } from './pagedListProps'
+import { lastLineStart, type PagedListProps } from './pagedListProps'
 import type { PageScrollSource } from './pageScroll'
 import { usePageActive } from './TabPages'
 
 /** Screens of rows from an end at which the next page is read. */
 export const EDGE_SCREENS = 1.5
+
+/**
+ * Screens of rows from the top at which an older page is read: further than a
+ * fling carries the page (15 to 17 rows on a Pixel 8, about three screens). A
+ * page above the reader lands only at rest, so one read any later can still
+ * be on its way when a fling from rest runs into the top, and the fling stops
+ * there.
+ */
+export const START_SCREENS = 4
 
 /** Moves smaller than this are rounding, not a row that shifted. */
 const SHIFT_PX = 0.5
@@ -19,6 +39,58 @@ const SHIFT_PX = 0.5
 // The scroller is the screen's, and knows nothing of a row resizing. What
 // anchoring it needs is the position keeper's.
 const NO_POSITION_KEEPING = { size: false, data: false }
+
+/**
+ * The keys of a grid's last line, for its cells' gaps to read: a page that
+ * lands or a row that leaves moves the last line, and only the gaps of the
+ * cells it passes draw again, never the cells. By key, not place: Legend List
+ * draws a cell again for a new item, not for a new place in the list.
+ */
+interface LastLine {
+  keys: ReadonlySet<string>
+  get: () => ReadonlySet<string>
+  subscribe: (heard: () => void) => () => void
+  /** Takes the last line's keys as committed, and tells the gaps if they moved. */
+  take: (keys: ReadonlySet<string>) => void
+}
+
+function lastLineOf(keys: ReadonlySet<string>): LastLine {
+  const listeners = new Set<() => void>()
+  const line: LastLine = {
+    keys,
+    get: () => line.keys,
+    subscribe: heard => {
+      listeners.add(heard)
+      return () => {
+        listeners.delete(heard)
+      }
+    },
+    take: next => {
+      if (
+        next.size === line.keys.size &&
+        [...next].every(key => line.keys.has(key))
+      )
+        return
+      line.keys = next
+      for (const heard of listeners) heard()
+    }
+  }
+  return line
+}
+
+/** A grid cell's gap below it, drawn while the cell is above the last line. */
+function GridCellGap<T>(props: {
+  line: LastLine
+  keyOf: (item: T) => string
+  gap: ComponentType<{ leadingItem: T }>
+  item: T
+}): React.ReactElement | null {
+  const { line, keyOf, gap, item } = props
+  const last = useSyncExternalStore(line.subscribe, line.get, line.get)
+  return last.has(keyOf(item))
+    ? null
+    : createElement(gap, { leadingItem: item })
+}
 
 /** A row is on screen when at least half of it is. */
 const VIEWABILITY: ViewabilityConfig = { itemVisiblePercentThreshold: 50 }
@@ -135,6 +207,7 @@ export interface PagedFollow<T> {
     ListHeaderComponent: PagedListProps<T>['header']
     ListFooterComponent: PagedListProps<T>['footer']
     ListEmptyComponent: PagedListProps<T>['empty']
+    ItemSeparatorComponent: PagedListProps<T>['separator']
     maintainVisibleContentPosition: typeof NO_POSITION_KEEPING
     recycleItems: false
     onEndReached: (() => void) | undefined
@@ -299,24 +372,66 @@ export function usePagedFollow<T>(
 
   // Stable, or Legend List would work out its pinned rows on every render.
   const keyExtractor = useCallback((item: T) => latest.current.keyOf(item), [])
+  // A grid (a wide window's) lays a line out as tall as its tallest cell, and
+  // Legend List leaves the separator off its last `numColumns` items rather
+  // than its last line, so a short last line would take the gap from cells
+  // above it: there each cell above the last line keeps its gap below it,
+  // and the last line ends the list. A phone's list is one column, and its
+  // gap is between rows alone.
+  const columns = numColumns ?? 1
+  const gridGap = columns > 1 ? props.separator : undefined
+  // Every cell is drawn the same way wherever the last line is, so a cell the
+  // last line passes keeps its element and only its gap draws again. The
+  // line is taken as each render commits; a cell drawn on the way reads the
+  // line as it stood and draws again if that has moved.
+  const lastKeys = (): ReadonlySet<string> =>
+    new Set(data.slice(lastLineStart(data.length, columns)).map(keyExtractor))
+  const lastLine = useRef<LastLine | null>(null)
+  lastLine.current ??= lastLineOf(lastKeys())
+  const line = lastLine.current
+  useLayoutEffect(() => {
+    line.take(lastKeys())
+  })
+  // A mounted row is drawn again only for a new item or `extraData`: a list
+  // that turns into a grid, or back, draws its rows again with or without
+  // their gaps.
+  const drawWith = useMemo(
+    () => ({ extraData, grid: gridGap != null }),
+    [extraData, gridGap]
+  )
   const window = useWindowDimensions()
-  const screenOfRows =
-    Math.ceil(window.height / estimatedItemSize) * (numColumns ?? 1)
+  const screenOfRows = Math.ceil(window.height / estimatedItemSize) * columns
 
   return {
     legend: {
       ref: list,
       data,
-      extraData,
+      extraData: drawWith,
       numColumns,
       estimatedItemSize,
       keyExtractor,
-      renderItem: ({ item, index }) => renderItem(item, index),
+      renderItem: ({ item, index }) => {
+        const row = renderItem(item, index)
+        return gridGap == null || row == null
+          ? row
+          : createElement(
+              Fragment,
+              null,
+              row,
+              createElement(GridCellGap<T>, {
+                line,
+                keyOf: keyExtractor,
+                gap: gridGap,
+                item
+              })
+            )
+      },
       alwaysRender: { top: screenOfRows, keys: alwaysRenderKeys },
       dataVersion: pinned.current.version,
       ListHeaderComponent: props.header,
       ListFooterComponent: props.footer,
       ListEmptyComponent: props.empty,
+      ItemSeparatorComponent: gridGap == null ? props.separator : undefined,
       maintainVisibleContentPosition: NO_POSITION_KEEPING,
       recycleItems: false,
       // An edge heard with nothing to act on it would latch Legend List's
@@ -324,7 +439,7 @@ export function usePagedFollow<T>(
       onEndReached: active ? onEndReached : undefined,
       onStartReached: keeping ? reachedStart : undefined,
       onEndReachedThreshold: EDGE_SCREENS,
-      onStartReachedThreshold: EDGE_SCREENS,
+      onStartReachedThreshold: START_SCREENS,
       viewabilityConfig: watchesViews ? VIEWABILITY : undefined,
       onViewableItemsChanged: watchesViews ? viewableChanged : undefined
     }

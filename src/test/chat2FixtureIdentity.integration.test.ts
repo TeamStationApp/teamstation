@@ -274,7 +274,7 @@ describe('committed chat harness and application provenance', () => {
     'src/test/legacyChatKeyRecord.json',
     'src/app/scoring/scoringModals.preview.tsx',
     'scripts/chat-e2e-reset.sh',
-    'scripts/e2e/scoreboardLog/e5Browser.ts'
+    'scripts/e2e/wallClock/markerProbe.ts'
   ])
     it('rejects an application delta: ' + path, () => {
       const repo = repository()
@@ -291,7 +291,7 @@ describe('committed chat harness and application provenance', () => {
     'src/app/chat/chatUi.test.tsx',
     'src/server/chat/chat2Identity.integration.test.ts',
     'src/test/chatRows.ts',
-    'scripts/e2e/scoreboardLog/e5Browser.e2e.ts',
+    'scripts/e2e/wallClock/markerProbe.e2e.ts',
     'scripts/chatBench.e2e.mjs'
   ])
     it('accepts a delta no application build takes in: ' + path, () => {
@@ -324,13 +324,12 @@ describe('committed chat harness and application provenance', () => {
       'src/app/chat/chat2.e2e.ts',
       'e2e/rigs/chat2Maestro.ts',
       'e2e/fixtures/chat2Fixture.ts',
-      'e2e/core/run.ts',
+      'e2e/core/harness.ts',
       'e2e/tests/chat/any.e2e.ts',
       'src/app/chat/chat2Actions.integration.test.ts',
       'src/test/chat2FixtureIdentity.integration.test.ts',
       'src/app/chat/engine/dmTitle.test.ts',
       'scripts/chat-history-recovery-fixtures.ts',
-      'scripts/chat-history-recovery-relay.ts',
       'src/test/fixtures/anything.json',
       'scripts/socket.e2e.ts'
     ])

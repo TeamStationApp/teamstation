@@ -12,7 +12,12 @@ import { dirname, join } from 'node:path'
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
-import { goldenPinPath, readGoldenSuite } from './goldens'
+import {
+  browserClassOf,
+  goldenKey,
+  goldenPinPath,
+  readGoldenSuite
+} from './goldens'
 import { ROOT } from './manifest'
 import { compareGoldenInDir, goldensOf, goldensOutPath } from './visual'
 
@@ -109,6 +114,19 @@ describe('goldens from a folder', function () {
     })
   })
 
+  it('reports a key with no golden unbaselined whatever the device answers', async function () {
+    const key = 'a/b/c#d/e/ios-app@ios-device-1x1-2'
+    for (const reply of ['match', 'mismatch'] as const) {
+      const { verdict, runDir } = await compare(reply, key)
+      expect(verdict.verdict, reply).equals('unbaselined')
+      expect(verdict.detail).equals(`no golden for ${key}`)
+      expect(verdict.goldenPath).equals(undefined)
+      expect(readFileSync(goldensOutPath(runDir, key), 'utf8')).equals(
+        `capture of ${reply}`
+      )
+    }
+  })
+
   it('is a harness error when the compare itself breaks', async function () {
     let message = ''
     try {
@@ -161,5 +179,31 @@ describe('e2e/goldens.json', function () {
       'parents maps each stage'
     )
     expect(suite('{"directory":"teamstation","parents":{}}')).equals('read')
+  })
+})
+
+describe('browserClassOf', function () {
+  const size = { width: 1440, height: 900 }
+
+  it('keys a Mac-placed browser apart from a droplet at the same major', function () {
+    const version = 'HeadlessChrome/158.0.8127.0'
+    expect(browserClassOf(version, size, 'mac')).equals(
+      'chromium-1440x900-158-mac'
+    )
+    expect(browserClassOf(version, size, 'droplet')).equals(
+      'chromium-1440x900-158'
+    )
+    expect(browserClassOf(version, size)).equals('chromium-1440x900-158')
+    expect(
+      goldenKey('s', 'cp', 'web-chromium', browserClassOf(version, size, 'mac'))
+    ).not.equals(
+      goldenKey('s', 'cp', 'web-chromium', browserClassOf(version, size))
+    )
+  })
+
+  it('marks a Mac browser whose version it cannot read', function () {
+    expect(browserClassOf('odd', size, 'mac')).equals(
+      'chromium-1440x900-unknown-mac'
+    )
   })
 })

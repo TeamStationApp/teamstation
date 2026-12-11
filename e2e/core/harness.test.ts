@@ -6,37 +6,71 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { defineSplash, targetFor } from '../rigs/app/splash'
+import { DEVELOP_APP, deviceKit } from '../rigs/streaming/streamingSession'
 import { Checkpoints } from './checkpoint'
+import { onCloudPhone } from './cloudPhone'
 import { caughtByLayer, detectRow } from './detectRow'
 import {
+  appsFor,
+  buildPlatformOf,
+  CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
   HARNESS_VERSION,
-  hubId,
+  holdScenarioFetch,
+  installWith,
+  keptRules,
   type MaestroClient,
   mapService,
+  NO_INSTALLER,
+  NO_STACK_BUILDS,
   normalizedNeeds,
   platformOf,
+  quietDuringRestarts,
+  RESTART_GRACE_MS,
+  retryNavigation,
   runScenario,
+  SCENARIO_RATE_LIMIT_SCALE,
+  stackBuilds,
   stackControl
 } from './harness'
+import type { ServerError } from './invariants'
 import { Budget } from './judge'
+import type { MachineRemote } from './machine'
+import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
-import type { RunResult } from './result'
+import { withFakeMasonHomes } from './masonHomeFakes'
+import { BlockedError, type RunResult } from './result'
+import { runEnv } from './runScope'
+import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
+import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
 import { signedInMark } from './signIn'
 import {
+  appBug,
   defineE2e,
   defineHarness,
+  disabledReason,
+  disabledScenario,
   type E2eSpec,
-  type HarnessSpec
+  type HarnessSpec,
+  type InstalledApp,
+  type StackControl
 } from './spec'
+import { requireStreamingHandle } from './streamingStack'
 import { needProblems } from './validate'
+
+/** The runner's tools, as a version-2 handoff names them. */
+const TOOLS = {
+  ffmpeg: '/runner/ffmpeg',
+  ffprobe: '/runner/ffprobe',
+  tesseract: '/runner/tesseract'
+}
 
 /** A device as the maestro-d client hands it back, recording every call. */
 function fakeDevice(
@@ -129,15 +163,16 @@ function specWith(
 }
 
 describe('the harness entry', function () {
+  // The run's Mason homes, as the runner hands them: never ~/.mason.
+  withFakeMasonHomes()
   let scratch: string
   let n = 0
   const handoff = (overrides: Partial<Handoff> = {}): Handoff => ({
     version: HARNESS_VERSION,
-    hub: 'hub-a:7001',
     surface: 'ios-app',
     devices: {
-      coach: { id: 'PHONE-A', deviceClass: 'ios-phone', real: true },
-      player: { id: 'PHONE-B@hub-b', deviceClass: 'ios-phone', real: false }
+      coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true },
+      player: { id: 'PHONE-B@node-b', deviceClass: 'ios-phone', real: false }
     },
     apps: { 'teamstation-ios': 'app.example.ios' },
     stack: {
@@ -161,7 +196,7 @@ describe('the harness entry', function () {
 
   it('is a harness error for a handoff of another version, and writes result.json', async function () {
     const calls: string[] = []
-    const given = handoff({ version: 2 })
+    const given = handoff({ version: 1 })
     const result = await runScenario(
       specWith(async () => undefined),
       'go',
@@ -170,12 +205,89 @@ describe('the harness entry', function () {
       deps
     )
     expect(result.status).equals('harness-error')
-    expect(result.reason).contains('version 2')
+    expect(result.reason).contains('version 1')
     expect(calls).deep.equals([])
     const written = JSON.parse(
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.status).equals('harness-error')
+  })
+
+  it('never runs a disabled scenario: warns naming its issue and reports it blocked as disabled', async function () {
+    const calls: string[] = []
+    let ran = false
+    const warned: string[] = []
+    const warn = console.warn
+    console.warn = (line: string) => {
+      warned.push(line)
+    }
+    const given = handoff()
+    let result: RunResult
+    try {
+      result = await runScenario(
+        specWith(
+          async () => {
+            ran = true
+          },
+          {
+            disabled: {
+              go: {
+                issue:
+                  'https://github.com/TeamStationApp/teamstation/issues/626',
+                reason: 'Load earlier stays inert'
+              }
+            }
+          }
+        ),
+        'go',
+        given,
+        { maestro: fakeClient(calls) },
+        deps
+      )
+    } finally {
+      console.warn = warn
+    }
+    expect(ran).equals(false)
+    expect(calls).deep.equals([])
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'disabled: known app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626): Load earlier stays inert'
+    )
+    expect(warned).deep.equals([
+      'WARNING disabled: platform/harness/fake#go — app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626)'
+    ])
+    const written = JSON.parse(
+      readFileSync(join(given.runDir, 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.status).equals('blocked')
+    expect(written.reason).contains('known app bug #626')
+  })
+
+  it('builds an app bug from its TeamStation issue number', function () {
+    expect(appBug(631, 'white tile')).deep.equals({
+      issue: 'https://github.com/TeamStationApp/teamstation/issues/631',
+      reason: 'white tile'
+    })
+    expect(disabledReason(appBug(631, 'white tile'))).equals(
+      'disabled: known app bug #631 (https://github.com/TeamStationApp/teamstation/issues/631): white tile'
+    )
+  })
+
+  it('names a disabled scenario by its URL when the issue is not a GitHub issue link, and leaves the others alone', function () {
+    const said: string[] = []
+    const spec = {
+      id: 'a/b/c',
+      disabled: { off: { issue: 'https://example.test/bug', reason: 'r' } }
+    }
+    expect(disabledScenario(spec, 'on', line => said.push(line))).equals(
+      undefined
+    )
+    expect(disabledScenario(spec, 'off', line => said.push(line))).equals(
+      'disabled: known app bug https://example.test/bug (https://example.test/bug): r'
+    )
+    expect(said).deep.equals([
+      'WARNING disabled: a/b/c#off — app bug https://example.test/bug (https://example.test/bug)'
+    ])
   })
 
   it('blocks on a missing role, app, service or secret, naming it', async function () {
@@ -224,13 +336,318 @@ describe('the harness entry', function () {
     expect(handoffProblem(manual, handoff())).contains('manual')
   })
 
+  it("checks only the app kinds of the run's surface and roles, and every kind with no suffix", function () {
+    const kinds = [
+      'button-icons-fixture-ios',
+      'button-icons-fixture-android',
+      'fixture-page'
+    ]
+    expect(appsFor(kinds, 'ios-app')).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'android-app')).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-chromium')).deep.equals(['fixture-page'])
+    expect(appsFor(kinds, 'web-chromium', ['android', undefined])).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-safari-ios', ['ios'])).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    // The phone browser's surface names its platform, as appLinks reads it.
+    expect(appsFor(kinds, 'web-safari-ios')).deep.equals([
+      'button-icons-fixture-ios',
+      'fixture-page'
+    ])
+    expect(appsFor(kinds, 'web-chrome-android')).deep.equals([
+      'button-icons-fixture-android',
+      'fixture-page'
+    ])
+
+    const needs = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'ios-app': {
+            devices: [{ role: 'coach', needs: ['ios-phone'] }]
+          },
+          'android-app': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    // An ios-app run given only the iOS kind and the unsuffixed one passes.
+    const ios = handoff({
+      devices: {
+        coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true }
+      },
+      apps: {
+        'button-icons-fixture-ios': 'app.teamstation.app.icons',
+        'fixture-page': 'page'
+      }
+    })
+    expect(handoffProblem(needs, ios)).equals(undefined)
+    // The unsuffixed kind is still required.
+    expect(
+      handoffProblem(needs, {
+        ...ios,
+        apps: { 'button-icons-fixture-ios': 'app.teamstation.app.icons' }
+      })
+    ).equals('no app id for fixture-page')
+    // On android-app, the Android kind is the one required.
+    expect(handoffProblem(needs, { ...ios, surface: 'android-app' })).equals(
+      'no app id for button-icons-fixture-android'
+    )
+    // A web surface with a phone role needs that phone's kind.
+    const web = normalizedNeeds(
+      specWith(async () => undefined, {
+        surfaces: {
+          'web-chromium': {
+            devices: [{ role: 'coach', needs: ['android-phone'] }]
+          }
+        },
+        apps: kinds
+      })
+    )
+    expect(
+      handoffProblem(web, {
+        ...ios,
+        surface: 'web-chromium',
+        devices: {
+          coach: {
+            id: 'PIXEL@node-a',
+            deviceClass: 'android-phone',
+            real: true
+          }
+        },
+        browser: { daemon: 'http://127.0.0.1:1', placement: 'mac' }
+      })
+    ).equals('no app id for button-icons-fixture-android')
+  })
+
+  it("installs a scenario's second kind through the runner's installer, and blocks without one", async function () {
+    const installed: InstalledApp = {
+      appId: 'app.teamstation.develop',
+      build: { id: 'bld_2', version: '1.2.0', buildNumber: '26120802' }
+    }
+    const asked: string[] = []
+    const installer = async (
+      role: string,
+      kind: string
+    ): Promise<InstalledApp> => {
+      asked.push(`${role} ${kind}`)
+      return installed
+    }
+    expect(await installWith(installer, 'phone', 'teamstation')).equals(
+      installed
+    )
+    expect(asked).deep.equals(['phone teamstation'])
+    let refused: unknown
+    try {
+      await installWith(undefined, 'phone', 'teamstation')
+    } catch (error) {
+      refused = error
+    }
+    expect(refused).instanceOf(BlockedError)
+    expect((refused as Error).message).equals(NO_INSTALLER)
+
+    // Under runScenario: the role attaches the first install's app, and
+    // ctx.installApp reaches the installer `live` holds.
+    const calls: string[] = []
+    const spec: HarnessSpec = {
+      ...specWith(async () => undefined),
+      apps: ['teamstation-ios'],
+      installs: {
+        go: { coach: ['teamstation-baseline', 'teamstation'] }
+      },
+      scenarios: {
+        go: async ctx => {
+          const got = await ctx.installApp('coach', 'teamstation')
+          expect(got).equals(installed)
+        },
+        bare: async ctx => {
+          await ctx.installApp('coach', 'teamstation')
+        }
+      }
+    }
+    const apps = {
+      'teamstation-ios': 'app.teamstation.develop',
+      'teamstation-baseline-ios': 'app.teamstation.baseline'
+    }
+    const result = await runScenario(
+      spec,
+      'go',
+      handoff({ apps }),
+      { maestro: fakeClient(calls), installer },
+      deps
+    )
+    expect(result.status, result.reason).equals('passed')
+    expect(asked).deep.equals(['phone teamstation', 'coach teamstation'])
+    // The coach's first install is the baseline; the player has no installs.
+    expect(calls).to.include('attach PHONE-A@node-a app.teamstation.baseline')
+    expect(calls).to.include('attach PHONE-B@node-b app.teamstation.develop')
+
+    const bare = await runScenario(
+      spec,
+      'bare',
+      handoff({ apps }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(bare.status).equals('blocked')
+    expect(bare.reason).equals(NO_INSTALLER)
+  })
+
+  it("keeps two scenarios at once in one process apart, as a sweep's Mac pass runs them: each reads its own handover, secrets, client, environment and shortfalls", async function () {
+    const before = { ...process.env }
+    // Each run's handover file, as the runner writes it into its run directory.
+    const handover = (name: string, secret: string): string => {
+      const file = join(scratch, `handover-${name}.json`)
+      writeFileSync(
+        file,
+        JSON.stringify({
+          target: name === 'a' ? 'https://mason.example.test' : '',
+          tools: TOOLS,
+          settings: { mailbox: `${name}@example.test` },
+          secrets: { jev: secret }
+        })
+      )
+      return file
+    }
+    const envOf = (
+      name: string,
+      file: string
+    ): Record<string, string | null> => ({
+      TS_E2E_HANDOVER: file,
+      MASON_DAEMON: `e2e-run-${name}`,
+      MASON_CLI_BIN: `/runner/${name}/mason`,
+      ...(name === 'a'
+        ? { MASON_URL: 'https://mason.example.test', MASON_API_KEY: 'key-a' }
+        : { MASON_URL: null, MASON_API_KEY: null })
+    })
+    // Both scenarios are running before either reads anything.
+    let arrived = 0
+    let bothIn = (): void => undefined
+    const together = new Promise<void>(resolve => (bothIn = resolve))
+    const seen: Record<string, unknown> = {}
+    const scenarioFor = (name: string, gap: Shortfall) => async () => {
+      if (++arrived === 2) bothIn()
+      await together
+      noteShortfall(gap)
+      const env = runEnv()
+      seen[name] = {
+        settings: loadSettings(),
+        live: handedLive(),
+        daemon: env.MASON_DAEMON,
+        key: env.MASON_API_KEY ?? 'unset',
+        bin: requireMasonBin()
+      }
+    }
+    const lives = {
+      a: { maestro: fakeClient([]), env: envOf('a', handover('a', 'jev-a')) },
+      b: { maestro: fakeClient([]), env: envOf('b', handover('b', 'jev-b')) }
+    }
+    const [a, b] = await Promise.all(
+      (['a', 'b'] as const).map(
+        async name =>
+          await runScenario(
+            specWith(
+              scenarioFor(name, name === 'a' ? SHORTFALL.gog : SHORTFALL.swift)
+            ),
+            'go',
+            handoff(),
+            lives[name],
+            deps
+          )
+      )
+    )
+    expect([a.status, b.status]).deep.equals(['passed', 'passed'])
+    expect(seen.a).deep.include({
+      live: lives.a,
+      daemon: 'e2e-run-a',
+      key: 'key-a',
+      bin: '/runner/a/mason'
+    })
+    expect(seen.b).deep.include({
+      live: lives.b,
+      daemon: 'e2e-run-b',
+      key: 'unset',
+      bin: '/runner/b/mason'
+    })
+    const settingsOf = (name: 'a' | 'b'): HandedSettings =>
+      (seen[name] as { settings: HandedSettings }).settings
+    expect(settingsOf('a').secrets).deep.equals({ jev: 'jev-a' })
+    expect(settingsOf('b').secrets).deep.equals({ jev: 'jev-b' })
+    expect(settingsOf('b').mailbox).equals('b@example.test')
+    expect(a.shortfalls).deep.equals([SHORTFALL.gog])
+    expect(b.shortfalls).deep.equals([SHORTFALL.swift])
+    // Nothing of either run reached the process.
+    expect(process.env).deep.equals(before)
+    expect(handedLive()).equals(undefined)
+  })
+
+  it('reads version 3: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
+    expect(HARNESS_VERSION).equals(3)
+    const calls: string[] = []
+    const live = { maestro: fakeClient(calls) }
+    // An earlier scenario's note is not this one's.
+    noteShortfall(SHORTFALL.swift)
+    let during: unknown
+    const given = handoff()
+    const result = await runScenario(
+      specWith(async ctx => {
+        during = handedLive()
+        noteShortfall(SHORTFALL.gog)
+        noteShortfall(SHORTFALL.gog)
+        noteShortfall(SHORTFALL.seatCommand)
+        expect(ctx.device('coach')).equals('PHONE-A@node-a')
+      }),
+      'go',
+      given,
+      live,
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(during).equals(live)
+    expect(handedLive()).equals(undefined)
+    expect(result.shortfalls).deep.equals([
+      SHORTFALL.gog,
+      SHORTFALL.seatCommand
+    ])
+    const written = JSON.parse(
+      readFileSync(join(given.runDir, 'result.json'), 'utf8')
+    ) as RunResult
+    expect(written.shortfalls).deep.equals([
+      SHORTFALL.gog,
+      SHORTFALL.seatCommand
+    ])
+    const old = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      { ...handoff(), version: 1 },
+      live,
+      deps
+    )
+    expect(old.status).equals('harness-error')
+    expect(old.reason).equals(
+      'the handoff is version 1; this harness reads version 3'
+    )
+    expect(old.shortfalls).deep.equals([])
+  })
+
   it('attaches the devices by id in role order and detaches them when the scenario throws', async function () {
     const calls: string[] = []
     const result = await runScenario(
       specWith(async ctx => {
-        expect(ctx.device('coach')).equals('PHONE-A@hub-a:7001')
-        expect(ctx.device('player')).equals('PHONE-B@hub-b')
-        expect(ctx.attached('player').name).equals('PHONE-B@hub-b')
+        expect(ctx.device('coach')).equals('PHONE-A@node-a')
+        expect(ctx.device('player')).equals('PHONE-B@node-b')
+        expect(ctx.attached('player').name).equals('PHONE-B@node-b')
         expect(ctx.app('teamstation-ios')).equals('app.example.ios')
         const again = await ctx.attach('coach', { appId: 'app.example.ios' })
         expect(again).equals(ctx.attached('coach'))
@@ -244,14 +661,196 @@ describe('the harness entry', function () {
     expect(result.status).equals('failed')
     expect(result.failureKind).equals('crash')
     expect(calls.filter(call => !call.startsWith('setStatusBar'))).deep.equals([
-      'attach PHONE-A@hub-a:7001 app.example.ios',
-      'attach PHONE-B@hub-b app.example.ios',
-      'detach PHONE-B@hub-b',
-      'detach PHONE-A@hub-a:7001'
+      'attach PHONE-A@node-a app.example.ios',
+      'attach PHONE-B@node-b app.example.ios',
+      'detach PHONE-B@node-b',
+      'detach PHONE-A@node-a'
     ])
     // Only the simulator gets the demo status bar.
-    expect(calls).contains('setStatusBar PHONE-B@hub-b demo')
-    expect(calls).not.contains('setStatusBar PHONE-A@hub-a:7001 demo')
+    expect(calls).contains('setStatusBar PHONE-B@node-b demo')
+    expect(calls).not.contains('setStatusBar PHONE-A@node-a demo')
+  })
+
+  it("reattaches a role on a new session, so a streaming rig's device recovers from a dead driver", async function () {
+    const calls: string[] = []
+    let sessions = 0
+    const live = {
+      maestro: {
+        ...fakeClient(calls),
+        attach: async (options: Record<string, unknown>) => {
+          const session = ++sessions
+          const name = `${String(options.device)} #${session}`
+          calls.push(`attach ${name} ${String(options.appId)}`)
+          let closed = false
+          return fakeDevice(name, calls, {
+            detach: async () => {
+              closed = true
+              calls.push(`detach ${name}`)
+            },
+            state: async () => {
+              if (closed) throw new Error(`${name} is closed`)
+              // The coach's first driver dies (WebDriverAgent gone).
+              if (session === 1)
+                throw new Error('read: connection reset by peer')
+              return { session }
+            }
+          })
+        }
+      }
+    }
+    const lines: string[] = []
+    const seen: unknown[] = []
+    const result = await runScenario(
+      specWith(async ctx => {
+        const kit = deviceKit(ctx, {
+          write: () => {},
+          log: line => {
+            lines.push(line)
+          },
+          settleMs: 0
+        })
+        const coach = await kit.attachIos('coach')
+        seen.push(await coach.state())
+        // Every later call, the rig's and the harness's, is on the new session.
+        seen.push(await coach.state())
+        seen.push(await ctx.attached('coach').state())
+        seen.push(await (await ctx.attach('coach', {})).state())
+        expect(ctx.lastDevice()).equals(ctx.attached('coach'))
+      }),
+      'go',
+      handoff(),
+      live,
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals([
+      { session: 3 },
+      { session: 3 },
+      { session: 3 },
+      { session: 3 }
+    ])
+    expect(lines).deep.equals(['coach: driver lost in state; attached again'])
+    expect(calls.filter(call => /^(attach|detach) /.test(call))).deep.equals([
+      'attach PHONE-A@node-a #1 app.example.ios',
+      'attach PHONE-B@node-b #2 app.example.ios',
+      'detach PHONE-A@node-a #1',
+      // The same device by id, with the app the rig asked for.
+      `attach PHONE-A@node-a #3 ${DEVELOP_APP}`,
+      'detach PHONE-A@node-a #3',
+      'detach PHONE-B@node-b #2',
+      'detach PHONE-A@node-a #1'
+    ])
+  })
+
+  it('reattach marks a cloud phone again, and refuses a role the spec does not list', async function () {
+    const cloud: boolean[] = []
+    const given = handoff()
+    given.devices.coach = { ...given.devices.coach, cloud: true }
+    const result = await runScenario(
+      specWith(async ctx => {
+        cloud.push(onCloudPhone(await ctx.reattach('coach', {})))
+        cloud.push(onCloudPhone(await ctx.reattach('player', {})))
+        await ctx.reattach('umpire', {})
+      }),
+      'go',
+      given,
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(cloud).deep.equals([true, false])
+    expect(result.status).equals('harness-error')
+    expect(result.reason).equals(
+      'role "umpire" has no device: the spec does not list it on ios-app'
+    )
+  })
+
+  it('checks the handoff against the needs of the scenario it runs', async function () {
+    const calls: string[] = []
+    const ran: string[] = []
+    const result = await runScenario(
+      specWith(async () => undefined, {
+        scenarios: {
+          go: async () => {
+            ran.push('go')
+          }
+        },
+        scenarioNeeds: { go: ['network-shaping'] }
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient(calls) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(ran).deep.equals(['go'])
+    expect(calls.filter(call => call.startsWith('attach'))).deep.equals([
+      'attach PHONE-A@node-a app.example.ios',
+      'attach PHONE-B@node-b app.example.ios'
+    ])
+    const blocked = await runScenario(
+      specWith(async () => undefined, {
+        scenarioNeeds: { go: ['network-shaping'] }
+      }),
+      'go',
+      handoff({ devices: {} }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(blocked.status).equals('blocked')
+    expect(blocked.reason).contains('no device for role "coach"')
+  })
+
+  it('tells a scenario which roles are on cloud phones, by the runner’s word or a Device Farm id, and marks their devices', async function () {
+    const seen: Record<string, unknown> = {}
+    const result = await runScenario(
+      specWith(async ctx => {
+        for (const role of ['coach', 'player']) {
+          seen[role] = ctx.cloud(role)
+          seen[`${role} device`] = onCloudPhone(ctx.attached(role))
+        }
+        expect(() => ctx.cloud('umpire')).throws('no device for role "umpire"')
+      }),
+      'go',
+      handoff({
+        devices: {
+          coach: {
+            id: 'PHONE-A@node-a',
+            deviceClass: 'ios-phone',
+            real: true,
+            cloud: true
+          },
+          player: {
+            id: 'df-0a1b2c3d@hub-a',
+            deviceClass: 'ios-phone',
+            real: true
+          }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals({
+      coach: true,
+      'coach device': true,
+      player: true,
+      'player device': true
+    })
+  })
+
+  it('keeps a bench phone and a simulator off the cloud', async function () {
+    const seen: unknown[] = []
+    await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.cloud('coach'), ctx.cloud('player'))
+        seen.push(onCloudPhone(ctx.attached('coach')))
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(seen).deep.equals([false, false, false])
   })
 
   it('makes no lease, install or device-create call, and loads no maestro-d library itself', async function () {
@@ -270,12 +869,39 @@ describe('the harness entry', function () {
       expect(call).to.match(/^(attach|detach|setStatusBar|assertVisible) /)
     }
     const source = readFileSync(join(__dirname, 'harness.ts'), 'utf8')
+    // Types only: nothing that connects.
     for (const line of source.split('\n')) {
-      if (line.includes("from './maestro'")) expect(line).match(/^import type /)
+      if (line.includes("from './maestro'"))
+        expect(line).equals("import type { MaestroDevice } from './maestro'")
     }
-    expect(source).not.match(/require\(['"]maestro-d['"]\)|from 'maestro-d'/)
+    expect(source).not.match(
+      /require\(['"]@edge\.app\/mason-cli['"]\)|from '@edge\.app\/mason-cli'/
+    )
     expect(source).not.match(/connectDaemon|maestroClient\(|hubDaemon/)
-    expect(source).contains("import type { MaestroDevice } from './maestro'")
+    expect(source).not.match(/handedClient|devicesUrl/)
+  })
+
+  it('raises the limits before a scenario, and only notes a stack that cannot', async function () {
+    const fetchFn = (async (url: string) =>
+      new Response('no such route', {
+        status: url.endsWith('/rate-limits') ? 404 : 200
+      })) as unknown as typeof fetch
+    const ran = await runScenario(
+      specWith(async () => {}),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e', token: 't' }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(ran.status).equals('passed-degraded')
+    expect(ran.degradations.join('\n')).contains('sign-in limits not raised')
   })
 
   it('seeds a world through the stack control, and blocks with no seed route', async function () {
@@ -317,6 +943,12 @@ describe('the harness entry', function () {
     expect(seeded.status).equals('passed')
     expect(manifest.ids.game).equals('g')
     expect(seen).deep.equals([
+      // Every limit raised before the scenario runs.
+      {
+        url: 'https://stack.example.test/__e2e/rate-limits',
+        body: { scale: SCENARIO_RATE_LIMIT_SCALE },
+        auth: 'Bearer t'
+      },
       {
         url: 'https://stack.example.test/__e2e/seed',
         body: { world: 'coach-game', mailbox: 'e2e@example.test' },
@@ -410,6 +1042,144 @@ describe('the harness entry', function () {
     expect(written.detect?.caughtBy).equals('expect')
   })
 
+  it("deletes the request rules a run left behind, by id, after a throw, and no other run's", async function () {
+    const calls: string[] = []
+    let next = 0
+    const fetchFn = (async (url: string, init: any) => {
+      const route = url.slice('https://stack.example.test/__e2e/'.length)
+      const method = String(init?.method ?? 'GET')
+      if (route.startsWith('rules')) calls.push(`${method} ${route}`)
+      if (method === 'PUT' && route === 'rules')
+        return new Response(JSON.stringify({ rule: { id: `r${++next}` } }), {
+          status: 200
+        })
+      if (method === 'DELETE' && route === 'rules/r3')
+        return new Response('{"error":"no rule r3"}', { status: 404 })
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const result = await runScenario(
+      specWith(async ctx => {
+        const control = ctx.stack.control!
+        for (let i = 0; i < 3; i++)
+          await control.call('PUT', 'rules', { class: 'send', action: 'fail' })
+        await control.call('DELETE', 'rules/r1')
+        throw new Error('the body died before its own clear')
+      }),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(result.status).equals('failed')
+    expect(calls).deep.equals([
+      'PUT rules',
+      'PUT rules',
+      'PUT rules',
+      'DELETE rules/r1',
+      'DELETE rules/r2',
+      'DELETE rules/r3'
+    ])
+  })
+
+  it('lets an exclusive spec set a fault, and refuses one that is not before any control call', async function () {
+    const faults: unknown[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      if (url.endsWith('/fault'))
+        faults.push(JSON.parse(String(init.body)).fault)
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const withControl = (): Handoff =>
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: [],
+          control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+        }
+      })
+    const setsFaults = async (ctx: any): Promise<void> => {
+      await ctx.stack.setFault('api-hang')
+      await ctx.stack.setFault(null)
+    }
+
+    const exclusive = await runScenario(
+      specWith(setsFaults, { exclusive: true }),
+      'go',
+      withControl(),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn }
+    )
+    expect(exclusive.status).equals('passed')
+    expect(faults).deep.equals(['api-hang', null])
+
+    faults.length = 0
+    for (const via of [
+      async (ctx: any) => await ctx.stack.setFault('api-500'),
+      async (ctx: any) => await ctx.stack.control.setFault('api-500')
+    ]) {
+      const shared = await runScenario(
+        specWith(via),
+        'go',
+        withControl(),
+        { maestro: fakeClient([]) },
+        { ...deps, fetchFn }
+      )
+      expect(shared.status).equals('harness-error')
+      expect(shared.reason).contains('setFault needs `exclusive: true`')
+      expect(faults).deep.equals([])
+    }
+  })
+
+  it('fails an exclusive spec for any 5xx on its stack, and a shared one only for its world’s', async function () {
+    // Another scenario's deliberate 500, on an event and user that are not this world's.
+    const other = {
+      at: Date.now(),
+      method: 'PUT',
+      path: '/api/v1/events/evt_other/rsvps/usr_other',
+      status: 500
+    }
+    const fetchFn = (async (url: string) =>
+      new Response(
+        JSON.stringify(url.includes('/errors?') ? { errors: [other] } : {}),
+        { status: 200 }
+      )) as unknown as typeof fetch
+    const run = async (exclusive: boolean): Promise<RunResult> =>
+      await runScenario(
+        specWith(
+          async ctx => {
+            await ctx.checkpoint('home', { expect: [{ text: 'Home' }] })
+          },
+          { exclusive }
+        ),
+        'go',
+        handoff({
+          stack: {
+            kind: 'isolated',
+            origin: 'https://stack.example.test',
+            services: [],
+            control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+          }
+        }),
+        { maestro: fakeClient([]) },
+        { ...deps, fetchFn }
+      )
+
+    const alone = await run(true)
+    expect(alone.status).equals('failed')
+    expect(alone.reason).contains('500 PUT /api/v1/events/evt_other/rsvps')
+
+    const shared = await run(false)
+    expect(shared.status, shared.reason).equals('passed')
+    expect(shared.unattributedServerErrors).deep.equals([other])
+  })
+
   it('blocks a proxy fault on a stack with no control routes', async function () {
     const result = await runScenario(
       specWith(async () => undefined),
@@ -438,7 +1208,7 @@ describe('the harness entry', function () {
       { maestro: fakeClient(calls) },
       deps
     )
-    expect(calls).contains('stopApp PHONE-A@hub-a:7001 app.example.ios')
+    expect(calls).contains('stopApp PHONE-A@node-a app.example.ios')
   })
 
   it('reads a dump world account, and throws for a role the world lacks', async function () {
@@ -546,9 +1316,12 @@ describe('the harness entry', function () {
 
   it('waits for mail through the stack control, and blocks with no control', async function () {
     let asks = 0
+    const askedFor: Array<string | null> = []
+    let given = ''
     const fetchFn = (async (url: string) => {
       if (url.includes('/mail?')) {
         asks++
+        askedFor.push(new URL(url).searchParams.get('to'))
         return new Response(
           JSON.stringify({
             messages:
@@ -575,7 +1348,13 @@ describe('the harness entry', function () {
     const got = await runScenario(
       specWith(async ctx => {
         const address = ctx.address('invite')
-        expect(address).equals('e2e+invite@example.test')
+        // Fresh each call, the label kept: a label asked for again, here or
+        // by another run on the stack, never reads another's mail.
+        expect(address).matches(/^e2e\+invite-[0-9a-f]{6}-1@example\.test$/)
+        const again = ctx.address('invite')
+        expect(again).not.equals(address)
+        expect(again).equals(address.replace(/-1@/, '-2@'))
+        given = address
         const mail = await ctx.mail(address, 'noreply@')
         expect(mail.subject).equals('Hi')
         expect(mail.body()).equals('Welcome')
@@ -587,6 +1366,7 @@ describe('the harness entry', function () {
     )
     expect(got.status).equals('passed')
     expect(asks).equals(2)
+    expect(askedFor).deep.equals([given, given])
     const late = await runScenario(
       specWith(async ctx => {
         await ctx.mail('x@example.test', 'noreply@')
@@ -618,6 +1398,74 @@ describe('the harness entry', function () {
       deps
     )
     expect(blocked.reason).equals('this stack has no mail capture to read')
+  })
+
+  it('answers the newest mail from the sender, and waits past `since` for a second one', async function () {
+    const asked: number[] = []
+    let sent = 1
+    // Later than the attempt's start, as the capture stamps what it takes.
+    const t = Date.now() + 60_000
+    const fetchFn = (async (url: string) => {
+      if (url.includes('/mail?')) {
+        const since = Number(new URL(url).searchParams.get('since'))
+        asked.push(since)
+        // The capture's answer: every message at or after `since`, oldest first.
+        const all = [
+          {
+            at: t,
+            from: 'TeamStation <noreply@teamstation.test>',
+            subject: '111111 is your code',
+            body: 'one'
+          },
+          {
+            at: t + 50,
+            from: 'someone@else.test',
+            subject: 'other',
+            body: 'x'
+          },
+          {
+            at: t + 100,
+            from: 'TeamStation <noreply@teamstation.test>',
+            subject: '222222 is your code',
+            body: 'two'
+          }
+        ].slice(0, sent === 1 ? 2 : 3)
+        sent++
+        return new Response(
+          JSON.stringify({ messages: all.filter(row => row.at >= since) })
+        )
+      }
+      return new Response(JSON.stringify({ errors: [] }))
+    }) as unknown as typeof fetch
+    const stack = {
+      kind: 'isolated' as const,
+      origin: 'https://stack.example.test',
+      services: [],
+      control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+    }
+    const got = await runScenario(
+      specWith(async ctx => {
+        const first = await ctx.mail('e2e+a@example.test', 'noreply@')
+        expect(first.subject).equals('111111 is your code')
+        expect(first.at).equals(t)
+        // Past the first: the second code, once it is there.
+        const second = await ctx.mail('e2e+a@example.test', 'noreply@', {
+          since: first.at + 1
+        })
+        expect(second.subject).equals('222222 is your code')
+        expect(second.body()).equals('two')
+        // From the attempt's start, both are there: the newest is answered.
+        const newest = await ctx.mail('e2e+a@example.test', 'noreply@')
+        expect(newest.at).equals(t + 100)
+      }),
+      'go',
+      handoff({ stack }),
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn, mailWaitMs: 5, mailPollMs: 1 }
+    )
+    expect(got.status, got.reason).equals('passed')
+    expect(asked[1]).equals(t + 1)
+    expect(asked.at(-1)).equals(asked[0])
   })
 
   it('names a role it has no device for, and keeps evidence of a failed checkpoint', async function () {
@@ -695,9 +1543,11 @@ describe('the harness entry', function () {
   it('opens the local browser through the runner, applies a style fault there, and closes it', async function () {
     const calls: string[] = []
     const page = {
-      setViewport: async (size: unknown) => {
-        calls.push(`viewport ${JSON.stringify(size)}`)
-      }
+      createCDPSession: async () => ({
+        send: async (method: string, params: unknown) => {
+          calls.push(`${method} ${JSON.stringify(params)}`)
+        }
+      })
     }
     const connectPage = (async () => ({
       browser: {
@@ -737,7 +1587,12 @@ describe('the harness entry', function () {
     )
     expect(result.status).equals('passed')
     expect(calls[0]).match(/^attach web-[0-9a-f]{8} about:blank#web-/)
-    expect(calls).contains('viewport {"width":800,"height":600}')
+    expect(calls).contains(
+      'Emulation.setDeviceMetricsOverride {"width":800,"height":600,"deviceScaleFactor":1,"mobile":false}'
+    )
+    expect(
+      calls.some(call => call.includes('setTouchEmulationEnabled'))
+    ).equals(false)
     expect(calls).contains('style fault')
     expect(calls.slice(-2)).deep.equals(['disconnect', calls.at(-1)])
     expect(calls.at(-1)).match(/^detach web-/)
@@ -766,6 +1621,167 @@ describe('the harness entry', function () {
     expect(broken.status).equals('failed')
     expect(broken.failureKind).equals('crash')
     expect(broken.reason).equals('no DevToolsActivePort')
+  })
+
+  it('gives a Mac-placed browser a class of its own', async function () {
+    const connectPage = (async () => ({
+      browser: {
+        version: async () => 'HeadlessChrome/158.0.8127.0',
+        disconnect: async () => undefined
+      },
+      page: { createCDPSession: async () => ({ send: async () => undefined }) }
+    })) as any
+    const classes: Record<string, string> = {}
+    for (const placement of ['mac', 'droplet'] as const) {
+      const result = await runScenario(
+        specWith(
+          async ctx => {
+            const session = await ctx.browser({ width: 1280, height: 900 })
+            classes[placement] = session.deviceClass
+          },
+          { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+        ),
+        'go',
+        handoff({
+          surface: 'web-chromium',
+          devices: {},
+          browser: { daemon: 'local', placement }
+        }),
+        { maestro: fakeClient(['hub']), browser: fakeClient([]) },
+        { ...deps, connectPage }
+      )
+      expect(result.status).equals('passed')
+    }
+    expect(classes).deep.equals({
+      mac: 'chromium-1280x900-158-mac',
+      droplet: 'chromium-1280x900-158'
+    })
+  })
+
+  it("sets a browser's notification permission for the stack's origin, before and after it opens", async function () {
+    const calls: string[] = []
+    const connectPage = (async () => ({
+      browser: {
+        version: async () => 'HeadlessChrome/153.0.8010.36',
+        setPermission: async (
+          origin: string,
+          ...permissions: Array<{ permission: { name: string }; state: string }>
+        ) => {
+          for (const { permission, state } of permissions) {
+            calls.push(`setPermission ${origin} ${permission.name} ${state}`)
+          }
+        },
+        disconnect: async () => {
+          calls.push('disconnect')
+        }
+      },
+      page: { createCDPSession: async () => ({ send: async () => undefined }) }
+    })) as any
+    const result = await runScenario(
+      specWith(
+        async ctx => {
+          expect(await ctx.browserPermission('notifications', 'denied')).equals(
+            true
+          )
+          calls.push('opening')
+          const web = await ctx.browser({ width: 390, height: 844 })
+          calls.push('opened')
+          await ctx.browserPermission('notifications', 'granted', { on: web })
+          await web.close()
+          await ctx.browserPermission('notifications', 'prompt')
+        },
+        { surfaces: { 'web-chromium': { devices: [] } }, apps: [] }
+      ),
+      'go',
+      handoff({
+        surface: 'web-chromium',
+        devices: {},
+        browser: { daemon: 'local', placement: 'droplet' }
+      }),
+      { maestro: fakeClient(['hub']), browser: fakeClient([]) },
+      { ...deps, connectPage }
+    )
+    expect(result.status).equals('passed')
+    expect(calls).deep.equals([
+      'opening',
+      'setPermission https://stack.example.test notifications denied',
+      'opened',
+      'setPermission https://stack.example.test notifications granted',
+      // Closed by the scenario, then by the run's end: set no more.
+      'disconnect',
+      'disconnect'
+    ])
+  })
+
+  it('blocks a notification permission on Safari, naming the surface, and degrades an optional one', async function () {
+    const spec = specWith(
+      async ctx => {
+        await ctx.browserPermission('notifications', 'granted', {
+          optional: true
+        })
+        await ctx.browserPermission('notifications', 'granted')
+      },
+      {
+        surfaces: {
+          'web-safari-ios': {
+            devices: [{ role: 'coach', needs: ['ios-phone'] }]
+          }
+        }
+      }
+    )
+    const result = await runScenario(
+      spec,
+      'go',
+      handoff({
+        surface: 'web-safari-ios',
+        devices: {
+          coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true }
+        }
+      }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'notification permission is not settable on web-safari-ios'
+    )
+    expect(result.degradations).deep.equals([
+      'notification permission is not settable on web-safari-ios'
+    ])
+  })
+
+  it("gives the installed phone build's app-link origin and scheme, from its app id", async function () {
+    const seen: string[] = []
+    const result = await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.appLinkOrigin, ctx.appLinkScheme)
+        seen.push(ctx.appLinks('coach').appId)
+      }),
+      'go',
+      handoff({ apps: { 'teamstation-ios': 'app.teamstation.develop' } }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(seen).deep.equals([
+      'https://develop.teamstation.app',
+      'teamstation-develop://',
+      'app.teamstation.develop'
+    ])
+
+    const unknown = await runScenario(
+      specWith(async ctx => {
+        seen.push(ctx.appLinkOrigin)
+      }),
+      'go',
+      handoff(),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(unknown.status).equals('blocked')
+    expect(unknown.reason).equals(
+      'teamstation-ios is app.example.ios, which no TeamStation phone build in Masonfile.ts publishes, so its app links are unknown'
+    )
   })
 
   it('runs platform/dump-world/sign-in on its dump world account, in the local browser', async function () {
@@ -822,6 +1838,8 @@ describe('the harness entry', function () {
       'open https://stack.example.test/',
       'see Use a sign-in code',
       'see Use a password instead',
+      // The link, still there, before it is tapped.
+      'see Use a password instead',
       'see Use a sign-in code',
       `type ${String(coach.email)}`,
       'type …',
@@ -832,9 +1850,332 @@ describe('the harness entry', function () {
     ])
   })
 
-  it('names the ids and platforms it attaches by', function () {
-    expect(hubId('X', 'h:1')).equals('X@h:1')
-    expect(hubId('X@other', 'h:1')).equals('X@other')
+  /** A version-`version` pool stack handle file, as the devops runner writes it. */
+  const handleFile = (version = 4): string => {
+    const file = join(scratch, `handle-${n++}.json`)
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version,
+        id: 'stack-a',
+        name: 'stack-a',
+        origin: 'https://stack.example.test/',
+        api: 'https://stack.example.test/api/v1',
+        machine: 'tm-abcdefghij',
+        serverLog: '/srv/api.log',
+        hlsRoot: '/srv/hls',
+        databaseUrl: 'postgres://e2e:secret@127.0.0.1:5432/stack'
+      })
+    )
+    return file
+  }
+  /**
+   * Machines whose forwards answer 40123, recording each call; `ended` says
+   * whether and why a forward ended, `dropped` why the relay last dropped it.
+   */
+  const machines = (
+    ended: () => string | undefined = () => undefined,
+    dropped: () => string | undefined = () => undefined
+  ): {
+    remoteFor: (machine: string) => MachineRemote
+    calls: string[]
+  } => {
+    const calls: string[] = []
+    const remoteFor = (machine: string): MachineRemote =>
+      ({
+        machine,
+        forward: async (port: number) => {
+          calls.push(`forward ${machine} ${port}`)
+          return {
+            port: 40123,
+            ended,
+            dropped,
+            close: async () => {
+              calls.push('close')
+            }
+          }
+        }
+      }) as unknown as MachineRemote
+    return { remoteFor, calls }
+  }
+  const withHandle = (file: string): Partial<Handoff> => ({
+    stack: {
+      kind: 'isolated',
+      origin: 'https://stack.example.test',
+      services: ['stream-publisher'],
+      handle: file
+    }
+  })
+  /** A spec that needs the stack's publisher, so the handed stack is opened for it. */
+  const streamingSpec = (scenario: (ctx: any) => Promise<void>): E2eSpec =>
+    specWith(scenario, { services: ['stream-publisher'] })
+
+  it('opens the handed stack for the scenario as ctx.stack.attached, its database on the forward, and closes it after', async function () {
+    const { remoteFor, calls } = machines()
+    const file = handleFile()
+    let attached: any
+    const result = await runScenario(
+      streamingSpec(async ctx => {
+        attached = ctx.stack.attached
+        calls.push('scenario')
+      }),
+      'go',
+      handoff(withHandle(file)),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached.id).equals('stack-a')
+    expect(attached.machine).equals('tm-abcdefghij')
+    expect(new URL(attached.databaseUrl).port).equals('40123')
+    expect(new URL(attached.databaseUrl).hostname).equals('127.0.0.1')
+    // The streaming rigs find all they reach the stack through.
+    expect(requireStreamingHandle(attached).hlsRoot).equals('/srv/hls')
+    expect(calls).deep.equals([
+      'forward tm-abcdefghij 5432',
+      'scenario',
+      'close'
+    ])
+    // The handle file is the runner's: the run leaves it as it was.
+    expect(JSON.parse(readFileSync(file, 'utf8')).databaseUrl).equals(
+      'postgres://e2e:secret@127.0.0.1:5432/stack'
+    )
+  })
+
+  it('closes the forward when the scenario throws or is blocked', async function () {
+    for (const [thrown, status] of [
+      [new Error('the app broke'), 'failed'],
+      [new BlockedError('no picture'), 'blocked']
+    ] as const) {
+      const { remoteFor, calls } = machines()
+      const result = await runScenario(
+        streamingSpec(async () => {
+          throw thrown
+        }),
+        'go',
+        handoff(withHandle(handleFile())),
+        { maestro: fakeClient([]) },
+        { ...deps, remoteFor }
+      )
+      expect(result.status).equals(status)
+      expect(calls).deep.equals(['forward tm-abcdefghij 5432', 'close'])
+    }
+  })
+
+  it('fails as the harness a scenario whose forward ended for good, and keeps a pass', async function () {
+    const why = 'mason ssh exited 255'
+    const failing = machines(() => why)
+    const failed = await runScenario(
+      streamingSpec(async () => {
+        throw new Error('connection refused')
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(failed.status).equals('harness-error')
+    expect(failed.reason).equals(`forward to tm-abcdefghij ended: ${why}`)
+    expect(failing.calls).contains('close')
+
+    const checked = machines(() => why)
+    const unchecked = await runScenario(
+      streamingSpec(async () => undefined),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: checked.remoteFor }
+    )
+    expect(unchecked.status).equals('passed')
+  })
+
+  it('fails as the harness a failing scenario whose forward dropped and restarted, and keeps a pass', async function () {
+    const why = 'the relay closed the channel'
+    const failing = machines(undefined, () => why)
+    const failed = await runScenario(
+      streamingSpec(async ctx => {
+        await ctx.checkpoint('home', { expect: [{ text: 'Home' }] })
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      {
+        maestro: fakeClient([], {
+          assertVisible: async () => {
+            const error = new Error('Element not found: Home')
+            error.name = 'MaestroError'
+            throw error
+          }
+        })
+      },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(failed.status).equals('harness-error')
+    expect(failed.reason).equals(
+      `forward to tm-abcdefghij dropped and restarted: ${why}`
+    )
+    expect(failing.calls).contains('close')
+
+    const kept = machines(undefined, () => why)
+    const passed = await runScenario(
+      streamingSpec(async () => undefined),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: kept.remoteFor }
+    )
+    expect(passed.status).equals('passed')
+  })
+
+  it('keeps Blocked a scenario blocked after its forward dropped and restarted', async function () {
+    const why = 'the relay closed the channel'
+    const failing = machines(undefined, () => why)
+    const result = await runScenario(
+      streamingSpec(async () => {
+        throw new BlockedError(
+          'mason-gap:memory-profiling: no device samples memory'
+        )
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor: failing.remoteFor }
+    )
+    expect(result.status).equals('blocked')
+    expect(result.reason).equals(
+      'mason-gap:memory-profiling: no device samples memory'
+    )
+    expect(failing.calls).contains('close')
+  })
+
+  it('opens nothing for a spec that needs no stream-publisher or rtmp-bench, though a handle is handed', async function () {
+    const { remoteFor, calls } = machines()
+    let attached: unknown = 'unread'
+    const result = await runScenario(
+      specWith(async ctx => {
+        attached = ctx.stack.attached
+      }),
+      'go',
+      handoff(withHandle(handleFile())),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached).equals(undefined)
+    expect(calls).deep.equals([])
+  })
+
+  it('leaves ctx.stack.attached unset without a handle, and opens nothing', async function () {
+    const { remoteFor, calls } = machines()
+    let attached: unknown = 'unread'
+    const result = await runScenario(
+      streamingSpec(async ctx => {
+        attached = ctx.stack.attached
+      }),
+      'go',
+      handoff({
+        stack: {
+          kind: 'isolated',
+          origin: 'https://stack.example.test',
+          services: ['stream-publisher']
+        }
+      }),
+      { maestro: fakeClient([]) },
+      { ...deps, remoteFor }
+    )
+    expect(result.status).equals('passed')
+    expect(attached).equals(undefined)
+    expect(calls).deep.equals([])
+  })
+
+  it('is a harness error for a handle file that is missing or older than version 4, naming it, before any device', async function () {
+    const missing = join(scratch, 'no-such-handle.json')
+    const old = handleFile(3)
+    for (const [file, reason] of [
+      [missing, `No handle ${missing}`],
+      [old, `${old} is a version 3 stack handle; the runner writes 4 or later`]
+    ]) {
+      const calls: string[] = []
+      const { remoteFor, calls: opened } = machines()
+      const result = await runScenario(
+        streamingSpec(async () => undefined),
+        'go',
+        handoff(withHandle(file)),
+        { maestro: fakeClient(calls) },
+        { ...deps, remoteFor }
+      )
+      expect(result.status).equals('harness-error')
+      expect(result.reason).equals(reason)
+      expect(calls).deep.equals([])
+      expect(opened).deep.equals([])
+    }
+  })
+
+  it('refuses a version-2 handoff', async function () {
+    expect(HARNESS_VERSION).equals(3)
+    const result = await runScenario(
+      specWith(async () => undefined),
+      'go',
+      handoff({ version: 2 }),
+      { maestro: fakeClient([]) },
+      deps
+    )
+    expect(result.status).equals('harness-error')
+    expect(result.reason).equals(
+      'the handoff is version 2; this harness reads version 3'
+    )
+  })
+
+  it("launches a TV role's teamstation-tvos app, and an iPhone's and an Android phone's as before", async function () {
+    const calls: string[] = []
+    const result = await runScenario(
+      specWith(async () => undefined, {
+        surfaces: {
+          'ios-app': {
+            devices: [
+              { role: 'phone', needs: ['ios-phone'], hardware: 'required' },
+              {
+                role: 'android',
+                needs: ['android-phone'],
+                hardware: 'required'
+              },
+              { role: 'tv', needs: ['apple-tv'], hardware: 'required' }
+            ]
+          }
+        },
+        apps: ['teamstation-ios', 'teamstation-android', 'teamstation-tvos']
+      }),
+      'go',
+      handoff({
+        devices: {
+          phone: { id: 'PHONE@node-a', deviceClass: 'ios-phone', real: true },
+          android: {
+            id: 'PIXEL@node-a',
+            deviceClass: 'android-phone',
+            real: true
+          },
+          tv: { id: 'TV@node-a', deviceClass: 'apple-tv', real: true }
+        },
+        apps: {
+          'teamstation-ios': 'app.example.ios',
+          'teamstation-android': 'app.example.android',
+          'teamstation-tvos': 'app.example.tv'
+        }
+      }),
+      { maestro: fakeClient(calls) },
+      deps
+    )
+    expect(result.status).equals('passed')
+    expect(calls.filter(call => call.startsWith('attach'))).deep.equals([
+      'attach PHONE@node-a app.example.ios',
+      'attach PIXEL@node-a app.example.android',
+      'attach TV@node-a app.example.tv'
+    ])
+    expect(buildPlatformOf('apple-tv')).equals('tvos')
+    expect(buildPlatformOf('ipad')).equals('ios')
+    expect(buildPlatformOf('android-tablet')).equals('android')
+  })
+
+  it('names the platforms it attaches by', function () {
     expect(platformOf('ipad')).equals('ios')
     expect(platformOf('android-tablet')).equals('android')
     expect(platformOf('web')).equals(undefined)
@@ -842,6 +2183,41 @@ describe('the harness entry', function () {
 })
 
 describe('the needs vocabulary', function () {
+  it('takes stream-publisher and rtmp-bench as pool services, and tv-picture and memory-profiling as real-only features', function () {
+    const spec = specWith(async () => undefined, {
+      stack: 'none',
+      services: ['stream-publisher', 'rtmp-bench'],
+      surfaces: {
+        'ios-app': {
+          devices: [
+            {
+              role: 'tv',
+              needs: ['apple-tv', 'tv-picture'],
+              simulator: 'allowed'
+            },
+            {
+              role: 'phone',
+              needs: ['ios-phone', 'memory-profiling'],
+              simulator: 'allowed'
+            }
+          ]
+        }
+      }
+    })
+    const needs = normalizedNeeds(spec)
+    expect(needs.stack).equals('isolated')
+    expect(needs.services).deep.equals(['stream-publisher', 'rtmp-bench'])
+    expect(
+      needs.surfaces['ios-app']!.devices.map(role => role.simulator)
+    ).deep.equals(['never', 'never'])
+    expect(
+      needProblems({
+        surfaces: {},
+        services: ['stream-publisher', 'rtmp-bench']
+      })
+    ).deep.equals([])
+  })
+
   it('maps an old spec, stack none with tess-model, to isolated with real-model', function () {
     // real-model.integration.ts as it was before M4 converted it.
     const spec = {
@@ -857,7 +2233,6 @@ describe('the needs vocabulary', function () {
     )[0] as keyof typeof needs.surfaces
     const given: Handoff = {
       version: HARNESS_VERSION,
-      hub: 'h',
       surface,
       devices: Object.fromEntries(
         (needs.surfaces[surface]?.devices ?? []).map(role => [
@@ -896,6 +2271,14 @@ describe('the needs vocabulary', function () {
     )
     expect(dictation.stack).equals('isolated')
     expect(dictation.services).deep.equals(['real-dictation'])
+    const maps = normalizedNeeds(
+      specWith(async () => undefined, {
+        stack: 'none',
+        services: ['google-maps']
+      })
+    )
+    expect(maps.stack).equals('isolated')
+    expect(maps.services).deep.equals(['google-maps'])
     expect(mapService('web')).equals(undefined)
     const none = normalizedNeeds(
       specWith(async () => undefined, { stack: 'none', services: [] })
@@ -934,6 +2317,125 @@ describe('the needs vocabulary', function () {
       needs.surfaces['android-app']?.devices.map(role => role.simulator)
     ).deep.equals(['allowed', 'never'])
     expect(needs.surfaces['web-chromium']?.browser?.placement).equals('mac')
+  })
+
+  it('adds a scenario’s declared features to its roles, and answers the spec’s own needs without one', function () {
+    const spec = specWith(async () => undefined, {
+      surfaces: {
+        'ios-app': {
+          devices: [
+            { role: 'coach', needs: ['ios-phone'], simulator: 'allowed' },
+            { role: 'player', needs: ['ios-phone'], simulator: 'allowed' }
+          ]
+        }
+      },
+      scenarios: { go: async () => undefined, look: async () => undefined },
+      scenarioNeeds: { go: ['network-shaping'], look: ['appearance'] }
+    })
+    const own = normalizedNeeds(spec)
+    expect(own.surfaces['ios-app']?.devices).deep.equals([
+      { role: 'coach', needs: ['ios-phone'], simulator: 'allowed' },
+      { role: 'player', needs: ['ios-phone'], simulator: 'allowed' }
+    ])
+    expect(own.scenarioNeeds).deep.equals({
+      go: ['network-shaping'],
+      look: ['appearance']
+    })
+    // A copy: the answer cannot change the spec.
+    own.scenarioNeeds.go.push('gpu')
+    expect(spec.scenarioNeeds?.go).deep.equals(['network-shaping'])
+    expect(
+      normalizedNeeds(spec, 'go').surfaces['ios-app']?.devices
+    ).deep.equals([
+      {
+        role: 'coach',
+        needs: ['ios-phone', 'network-shaping'],
+        simulator: 'never'
+      },
+      {
+        role: 'player',
+        needs: ['ios-phone', 'network-shaping'],
+        simulator: 'never'
+      }
+    ])
+    expect(
+      normalizedNeeds(spec, 'look').surfaces['ios-app']?.devices
+    ).deep.equals([
+      {
+        role: 'coach',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      },
+      {
+        role: 'player',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      }
+    ])
+    // A spec without the map answers an empty one, with or without a scenario.
+    const plain = specWith(async () => undefined)
+    expect(normalizedNeeds(plain).scenarioNeeds).deep.equals({})
+    expect(normalizedNeeds(plain, 'go')).deep.equals(normalizedNeeds(plain))
+  })
+
+  it('checks scenarioNeeds when given, and a call without scenarios or the map stays clean', function () {
+    const surfaces = {
+      'ios-app': {
+        devices: [
+          {
+            role: 'coach',
+            needs: ['ios-phone'],
+            simulator: 'never' as const
+          }
+        ]
+      }
+    }
+    expect(needProblems({ surfaces, services: [] })).deep.equals([])
+    expect(
+      needProblems({
+        surfaces,
+        services: [],
+        scenarios: { go: async () => undefined },
+        scenarioNeeds: { go: ['network-shaping'] }
+      })
+    ).deep.equals([])
+    expect(
+      needProblems({
+        surfaces,
+        services: ['carrier-pigeon'],
+        scenarios: { go: async () => undefined },
+        scenarioNeeds: { go: ['ipad'], gone: ['appearance'] }
+      })
+    ).deep.equals([
+      'scenarioNeeds "go": "ipad" is a device class, not a feature',
+      'scenarioNeeds: "gone" names no scenario',
+      'unknown service "carrier-pigeon"'
+    ])
+  })
+
+  it('names a disabled entry that names no scenario, and hands the disabled reasons on in the needs', function () {
+    const off = {
+      issue: 'https://github.com/TeamStationApp/teamstation/issues/626',
+      reason: 'inert'
+    }
+    expect(
+      needProblems({
+        surfaces: {},
+        services: [],
+        scenarios: { go: async () => undefined },
+        disabled: { go: off, gone: off }
+      })
+    ).deep.equals(['disabled: "gone" names no scenario'])
+    expect(
+      normalizedNeeds(
+        specWith(async () => undefined, { disabled: { go: off } })
+      ).disabled
+    ).deep.equals({
+      go: 'disabled: known app bug #626 (https://github.com/TeamStationApp/teamstation/issues/626): inert'
+    })
+    expect(
+      normalizedNeeds(specWith(async () => undefined)).disabled
+    ).deep.equals({})
   })
 
   it("still validates 'seat' and the old service names in M2", function () {
@@ -1121,6 +2623,13 @@ describe('compare: ai checkpoints', function () {
 
   it('compares the golden of a checkpoint with golden and no compare, and nothing for one with neither', async function () {
     const goldensDir = join(scratch, 'goldens')
+    // The first checkpoint's golden is in the directory; the third's is not.
+    const golden = join(
+      goldensDir,
+      'a/b/c#d/with-golden/ios-app@ios-device.png'
+    )
+    mkdirSync(dirname(golden), { recursive: true })
+    writeFileSync(golden, 'golden')
     const shots: unknown[] = []
     const d: any = {
       hierarchy: async () => ({ text: 'Home' }),
@@ -1152,6 +2661,7 @@ describe('compare: ai checkpoints', function () {
     expect(shots.length).equals(2)
     expect(run.records[0].visual?.verdict).equals('pass')
     expect(run.records[1].visual).equals(undefined)
+    expect(run.records[2].visual?.verdict).equals('unbaselined')
     expect((shots[0] as { path: string }).path).equals(
       join(goldensDir, 'a/b/c#d/with-golden/ios-app@ios-device.png')
     )
@@ -1318,6 +2828,13 @@ describe('defineSplash under the harness', function () {
   })
 })
 
+/** Node's fetch failing as undici does: "fetch failed", the real error its cause. */
+function fetchFailed(code: string, message: string): TypeError {
+  return new TypeError('fetch failed', {
+    cause: Object.assign(new Error(message), { code })
+  })
+}
+
 describe('the stack control client', function () {
   it('calls each control route with the token, and names a refusal', async function () {
     const seen: string[] = []
@@ -1340,6 +2857,8 @@ describe('the stack control client', function () {
     )
     await control.rateLimits()
     await control.restartApi()
+    await control.valkey('scoreboard:g 1')
+    await control.store('down')
     expect(await control.serverLog(5)).deep.equals([{ status: 500 }])
     expect(await control.apiLog!(6)).deep.equals([
       { at: 6, text: 'worker 1 listening' }
@@ -1357,6 +2876,8 @@ describe('the stack control client', function () {
     expect(seen).deep.equals([
       'POST https://s/__e2e/rate-limits',
       'POST https://s/__e2e/restart-api',
+      'GET https://s/__e2e/valkey?key=scoreboard%3Ag%201',
+      'POST https://s/__e2e/store',
       'GET https://s/__e2e/errors?since=5',
       'GET https://s/__e2e/api-log?since=6',
       'GET https://s/__e2e/jev',
@@ -1384,6 +2905,187 @@ describe('the stack control client', function () {
       "the stack's control answered GET push?since=0 with 404: gone"
     )
   })
+
+  it('waits out a remux that encodes inside the request, and gives up other calls sooner', async function () {
+    // A stack that takes 60 ms to answer anything, and drops a call whose
+    // client gave up, as a socket closed under it would.
+    const fetchFn = (async (_url: string, init: RequestInit) =>
+      await new Promise<Response>((resolve, reject) => {
+        const answer = setTimeout(() => {
+          resolve(new Response('{}'))
+        }, 60)
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(answer)
+          reject(init.signal?.reason)
+        })
+      })) as unknown as typeof fetch
+    const control = stackControl({ url: 'https://s/', token: 't' }, fetchFn, {
+      default: 20,
+      remux: 500
+    })
+    expect(
+      await control.remux({ action: 'singleFile', seconds: 600 })
+    ).deep.equals({})
+    // Reached through the generic route too.
+    expect(await control.call('POST', '/remux', { action: 'x' })).deep.equals(
+      {}
+    )
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).match(/timeout|aborted/i)
+    // The real limits: remux outlasts the stack's own 20-minute FFmpeg limit.
+    expect(CONTROL_TIMEOUTS_MS.default).equals(120_000)
+    expect(CONTROL_TIMEOUTS_MS.remux).greaterThan(20 * 60_000)
+  })
+
+  it('sends a call again that never reached the stack, as on a stack whose CPUs are all encoding', async function () {
+    const sent: string[] = []
+    let stalls = 2
+    const stalling = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      stalling,
+      undefined,
+      [1, 1]
+    )
+    await control.rateLimits()
+    expect(sent).deep.equals(Array(3).fill('POST https://s/rate-limits'))
+    // A third stall, with no wait left: it fails, its cause named.
+    stalls = 3
+    sent.length = 0
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(sent).has.length(3)
+    expect(message).equals(
+      'fetch failed (UND_ERR_CONNECT_TIMEOUT: Connect Timeout Error)'
+    )
+  })
+
+  it('reads again after a lost connection, and never writes twice', async function () {
+    const sent: string[] = []
+    let resets = 1
+    const resetting = (async (url: string, init: any) => {
+      sent.push(`${String(init.method)} ${url}`)
+      if (resets-- > 0) throw fetchFailed('ECONNRESET', 'socket hang up')
+      return new Response(JSON.stringify({ errors: [] }))
+    }) as unknown as typeof fetch
+    const control = stackControl(
+      { url: 'https://s/', token: 't' },
+      resetting,
+      undefined,
+      [1, 1]
+    )
+    expect(await control.serverLog(5)).deep.equals([])
+    expect(sent).deep.equals([
+      'GET https://s/errors?since=5',
+      'GET https://s/errors?since=5'
+    ])
+    // A write whose connection went may have been done: it fails at once.
+    resets = 1
+    sent.length = 0
+    let failed = false
+    try {
+      await control.setFault('api-500')
+    } catch {
+      failed = true
+    }
+    expect(failed).equals(true)
+    expect(sent).deep.equals(['PUT https://s/fault'])
+  })
+
+  it("sends a scenario's own requests again when they never reached the stack, while any scenario runs", async function () {
+    const plain = globalThis.fetch
+    let stalls = 1
+    const sent: string[] = []
+    const stalling = (async (url: string) => {
+      sent.push(url)
+      if (stalls-- > 0)
+        throw fetchFailed('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error')
+      return new Response('{}')
+    }) as unknown as typeof fetch
+    globalThis.fetch = stalling
+    try {
+      // Two scenarios at once in one sweep: the wrapper stays until the last ends.
+      const first = holdScenarioFetch([1])
+      const second = holdScenarioFetch([1])
+      expect(globalThis.fetch).not.equals(stalling)
+      expect((await fetch('https://s/api/v1/me')).status).equals(200)
+      expect(sent).deep.equals(['https://s/api/v1/me', 'https://s/api/v1/me'])
+      first()
+      first()
+      expect(globalThis.fetch).not.equals(stalling)
+      second()
+      expect(globalThis.fetch).equals(stalling)
+    } finally {
+      globalThis.fetch = plain
+    }
+  })
+
+  it('navigates a browser session once more when Chrome never reached the stack, and only then', async function () {
+    const opened: string[] = []
+    let failures = [
+      new Error(
+        'openBrowser: Failed to open https://s/games/g1 (net::ERR_TIMED_OUT)'
+      )
+    ]
+    const m: any = {
+      openLink: async ({ link }: { link: string }) => {
+        opened.push(link)
+        const next = failures.shift()
+        if (next != null) throw next
+      }
+    }
+    retryNavigation(m, 1)
+    await m.openLink({ link: 'https://s/games/g1' })
+    expect(opened).deep.equals(['https://s/games/g1', 'https://s/games/g1'])
+    // A refused connection is retried too; a page that answered with an error is not.
+    opened.length = 0
+    failures = [
+      new Error('net::ERR_CONNECTION_RESET'),
+      new Error('net::ERR_CONNECTION_RESET')
+    ]
+    let failure = ''
+    await m.openLink({ link: 'https://s/x' }).catch((error: unknown) => {
+      failure = (error as Error).message
+    })
+    expect([opened.length, failure]).deep.equals([
+      2,
+      'net::ERR_CONNECTION_RESET'
+    ])
+    opened.length = 0
+    failures = [new Error('Element not found: Sign in')]
+    await m.openLink({ link: 'https://s/y' }).catch(() => undefined)
+    expect(opened).has.length(1)
+  })
+
+  it('names the cause of a request that got no answer, and not its token', async function () {
+    const control = stackControl(
+      { url: 'https://s/', token: 'secret-token' },
+      async () => {
+        throw fetchFailed('ECONNRESET', 'socket hang up')
+      }
+    )
+    let message = ''
+    try {
+      await control.seed('world')
+    } catch (error) {
+      message = (error as Error).message
+    }
+    expect(message).equals('fetch failed (ECONNRESET: socket hang up)')
+  })
 })
 
 describe('defineHarness', function () {
@@ -1398,5 +3100,447 @@ describe('defineHarness', function () {
       }
     })
     expect(spec.id).equals(base.id)
+  })
+})
+
+describe("a stack control that keeps a run's request rules", function () {
+  const refusal = (method: string, route: string, status: number): Error =>
+    new Error(`the stack's control answered ${method} ${route} with ${status}`)
+
+  it('deletes each rule still kept, forgets one deleted or cleared, and counts a 404 as gone', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (route === 'rules/r4') throw refusal(method, route, 404)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules/r1')
+    await control.call('GET', 'rules')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r2'])
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', 'rules')
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    await clearRules()
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r4'])
+  })
+
+  it('rethrows a failed delete after trying the rest, and tries it again next time', async function () {
+    const calls: string[] = []
+    let next = 0
+    let stuck = true
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        if (stuck && route === 'rules/r1') throw refusal(method, route, 500)
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', 'rules', {})
+    await control.call('PUT', 'rules', {})
+    calls.length = 0
+    let thrown: unknown
+    try {
+      await clearRules()
+    } catch (error) {
+      thrown = error
+    }
+    expect(String(thrown)).contains('DELETE rules/r1 with 500')
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    stuck = false
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1'])
+  })
+
+  it('keeps and forgets a rule by its route with a leading slash or a query', async function () {
+    const calls: string[] = []
+    let next = 0
+    const inner = {
+      call: async (method: string, route: string) => {
+        calls.push(`${method} ${route}`)
+        if (method === 'PUT') return { rule: { id: `r${++next}` } }
+        return {}
+      }
+    } as unknown as StackControl
+    const { control, clearRules } = keptRules(inner)
+    await control.call('PUT', '/rules', {})
+    await control.call('PUT', '//rules?note=1', {})
+    await control.call('PUT', 'rules', {})
+    await control.call('DELETE', '/rules/r3')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals(['DELETE rules/r1', 'DELETE rules/r2'])
+    await control.call('PUT', '/rules', {})
+    await control.call('DELETE', '/rules?all=1')
+    calls.length = 0
+    await clearRules()
+    expect(calls).deep.equals([])
+  })
+})
+
+describe('a stack control around an API restart', function () {
+  const refused = (at: number, cause = 'ECONNREFUSED'): ServerError => ({
+    at,
+    method: 'GET',
+    path: '/api/v1/me/notifications/summary',
+    status: 502,
+    cause
+  })
+
+  it('leaves out the 502s of the API down for a restart the scenario asked for, and keeps every other', async function () {
+    let clock = 10_000
+    let log: ServerError[] = []
+    const inner = {
+      restartApi: async () => {
+        clock = 40_000
+        return { restarted: 'teamstation' }
+      },
+      serverLog: async () => log
+    } as unknown as StackControl
+    const control = quietDuringRestarts(inner, () => clock)
+    log = [refused(9_000)]
+    expect(await control.serverLog(0)).deep.equals(log)
+    expect(await control.restartApi()).deep.equals({ restarted: 'teamstation' })
+    const during = [
+      refused(10_000),
+      refused(25_000, 'ECONNRESET'),
+      refused(40_000 + RESTART_GRACE_MS)
+    ]
+    const counted = [
+      // Before and after the window, past its grace.
+      refused(10_000 - RESTART_GRACE_MS - 1),
+      refused(40_000 + RESTART_GRACE_MS + 1),
+      // Inside it, but not the API being down.
+      { ...refused(20_000), status: 500 },
+      refused(20_000, 'ETIMEDOUT'),
+      { ...refused(20_000), cause: undefined }
+    ]
+    log = [...during, ...counted]
+    expect(await control.serverLog(0)).deep.equals(counted)
+  })
+
+  it('keeps the window of a restart that fails', async function () {
+    let clock = 0
+    const inner = {
+      restartApi: async () => {
+        clock = 5_000
+        throw new Error(
+          "the stack's control answered POST restart-api with 504"
+        )
+      },
+      serverLog: async () => [refused(3_000)]
+    } as unknown as StackControl
+    const control = quietDuringRestarts(inner, () => clock)
+    let thrown: unknown
+    try {
+      await control.restartApi()
+    } catch (error) {
+      thrown = error
+    }
+    expect(String(thrown)).contains('504')
+    expect(await control.serverLog(0)).deep.equals([])
+  })
+})
+
+describe("the stack's builds", function () {
+  /** A control whose `call` records each call and answers from `answer`. */
+  const recording = (
+    answer: (method: string, route: string, body?: unknown) => unknown
+  ): { control: StackControl; calls: string[] } => {
+    const calls: string[] = []
+    const control = {
+      call: async (method: string, route: string, body?: unknown) => {
+        calls.push(
+          `${method} ${route}${body === undefined ? '' : ' ' + JSON.stringify(body)}`
+        )
+        return answer(method, route, body)
+      }
+    } as unknown as StackControl
+    return { control, calls }
+  }
+  const exclusive = { id: 'platform/harness/builds', exclusive: true }
+
+  it('asks for a build and polls every 10 s until it is ready', async function () {
+    const states = ['building', 'building', 'ready']
+    const { control, calls } = recording((method, route) =>
+      method === 'POST'
+        ? { name: 'baseline', job: 1 }
+        : { state: states.shift(), sha: 'a'.repeat(40), log: ['done'] }
+    )
+    const waits: number[] = []
+    const builds = stackBuilds(control, exclusive, {
+      sleep: async ms => {
+        waits.push(ms)
+      },
+      clock: () => 0
+    })
+    const build = await builds.build('baseline', {
+      ref: 'b'.repeat(40),
+      api: true
+    })
+    expect(build).deep.equals({
+      state: 'ready',
+      sha: 'a'.repeat(40),
+      log: ['done']
+    })
+    expect(calls).deep.equals([
+      `POST builds {"name":"baseline","ref":"${'b'.repeat(40)}","api":true}`,
+      'GET builds/baseline',
+      'GET builds/baseline',
+      'GET builds/baseline'
+    ])
+    expect(waits).deep.equals([10_000, 10_000])
+  })
+
+  it('fails with the log when the build failed', async function () {
+    const { control } = recording((method, route) =>
+      method === 'POST'
+        ? {}
+        : { state: 'failed', sha: null, log: ['npm ci', 'ERR! no'] }
+    )
+    const builds = stackBuilds(control, exclusive, { sleep: async () => {} })
+    const error = await builds.build('age-18-18').then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).equals(
+      "the stack's build age-18-18 failed:\nnpm ci\nERR! no"
+    )
+  })
+
+  it('gives up after 25 minutes with the log so far', async function () {
+    let now = 0
+    const { control, calls } = recording((method, route) =>
+      method === 'POST' ? {} : { state: 'building', sha: null, log: ['cargo'] }
+    )
+    const builds = stackBuilds(control, exclusive, {
+      sleep: async ms => {
+        now += ms
+      },
+      clock: () => now
+    })
+    const error = await builds.build('bench').then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).equals(
+      "the stack's build bench was not ready in 25 minutes:\ncargo"
+    )
+    // Asked at 0 and every 10 s through the 25th minute.
+    expect(calls.filter(call => call.startsWith('GET'))).lengthOf(151)
+  })
+
+  it('serves and restores, and says whether anything was served', async function () {
+    const { control, calls } = recording(() => ({ web: 'baseline', api: null }))
+    const builds = stackBuilds(control, exclusive)
+    expect(builds.served()).equals(false)
+    await builds.serve({ web: 'baseline' })
+    expect(builds.served()).equals(true)
+    await builds.serve({
+      api: 'current',
+      config: { chatHistoryRecoveryEnabled: false }
+    })
+    await builds.restore()
+    expect(builds.served()).equals(false)
+    expect(calls).deep.equals([
+      'POST serve {"web":"baseline"}',
+      'POST serve {"api":"current","config":{"chatHistoryRecoveryEnabled":false}}',
+      'POST serve {"web":"current","api":"current"}'
+    ])
+  })
+
+  it('restores only what was served, so a web-only serve never restarts the API', async function () {
+    const web = recording(() => ({}))
+    const webOnly = stackBuilds(web.control, exclusive)
+    await webOnly.restore()
+    expect(web.calls).deep.equals([])
+    await webOnly.serve({ web: 'baseline' })
+    await webOnly.restore()
+    expect(webOnly.served()).equals(false)
+    await webOnly.restore()
+    expect(web.calls).deep.equals([
+      'POST serve {"web":"baseline"}',
+      'POST serve {"web":"current"}'
+    ])
+    const api = recording(() => ({}))
+    const apiOnly = stackBuilds(api.control, exclusive)
+    await apiOnly.serve({ api: 'current', config: { a: 1 } })
+    expect(apiOnly.served()).equals(true)
+    await apiOnly.restore()
+    expect(api.calls).deep.equals([
+      'POST serve {"api":"current","config":{"a":1}}',
+      'POST serve {"api":"current"}'
+    ])
+  })
+
+  it('refuses a serve, before any call, on a spec that is not exclusive', async function () {
+    const { control, calls } = recording(() => ({}))
+    const builds = stackBuilds(control, {
+      id: 'platform/harness/shared',
+      exclusive: false
+    })
+    const error = await builds.serve({ web: 'baseline' }).then(
+      () => undefined,
+      (caught: unknown) => caught as Error
+    )
+    expect(error?.message).contains(
+      'platform/harness/shared: serving another build needs `exclusive: true`'
+    )
+    expect(calls).deep.equals([])
+    expect(builds.served()).equals(false)
+  })
+
+  describe('under runScenario', function () {
+    let scratch: string
+    let n = 0
+    before(function () {
+      scratch = mkdtempSync(join(tmpdir(), 'harness-builds-'))
+    })
+    after(function () {
+      rmSync(scratch, { recursive: true, force: true })
+    })
+    const webSpec = (
+      scenario: HarnessSpec['scenarios'][string],
+      overrides: Partial<HarnessSpec> = {}
+    ): HarnessSpec =>
+      defineHarness({
+        id: 'platform/harness/builds',
+        title: 'A fake spec for the stack builds',
+        kind: 'e2e',
+        covers: ['e2e/core/harness.ts'],
+        stack: 'isolated',
+        fixtures: [],
+        exclusive: true,
+        surfaces: { 'ios-app': { devices: [] } },
+        services: [],
+        apps: [],
+        secrets: [],
+        costUsd: 0,
+        minutes: 1,
+        guards: [],
+        faults: [],
+        manual: false,
+        scenarios: { go: scenario },
+        ...overrides
+      })
+    const given = (services: string[]): Handoff => ({
+      version: HARNESS_VERSION,
+      surface: 'ios-app',
+      devices: {},
+      apps: {},
+      stack: {
+        kind: 'isolated',
+        origin: 'https://stack.example.test',
+        services,
+        control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+      },
+      secrets: {},
+      aiBudgetUsd: 0,
+      runDir: join(scratch, `run-${n++}`)
+    })
+    const fetching = (asked: string[]): typeof fetch =>
+      (async (url: string, init?: RequestInit) => {
+        const route = url.replace('https://stack.example.test/__e2e/', '')
+        if (route.startsWith('serve') || route.startsWith('builds'))
+          asked.push(
+            `${init?.method ?? 'GET'} ${route} ${typeof init?.body === 'string' ? init.body : 'none'}`
+          )
+        return new Response(
+          JSON.stringify(
+            route.startsWith('builds/')
+              ? { state: 'ready', sha: 'c'.repeat(40), log: [] }
+              : { errors: [] }
+          )
+        )
+      }) as unknown as typeof fetch
+
+    it('restores what a scenario served, though the scenario threw', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.build('baseline', { ref: 'd'.repeat(40) })
+          await ctx.stack.builds.serve({ web: 'baseline' })
+          throw new Error('the old page differed')
+        }),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('failed')
+      expect(asked).deep.equals([
+        `POST builds {"name":"baseline","ref":"${'d'.repeat(40)}"}`,
+        'GET builds/baseline none',
+        'POST serve {"web":"baseline"}',
+        // Only the web build was served, so the API is left running.
+        'POST serve {"web":"current"}'
+      ])
+    })
+
+    it('restores nothing for a scenario that served nothing', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.build('baseline')
+        }),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('passed')
+      expect(asked).deep.equals([
+        'POST builds {"name":"baseline"}',
+        'GET builds/baseline none'
+      ])
+    })
+
+    it('blocks a scenario that reads them on a stack without stack-builds', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(async ctx => {
+          await ctx.stack.builds.serve({ web: 'baseline' })
+        }),
+        'go',
+        given([]),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('blocked')
+      expect(result.reason).equals(NO_STACK_BUILDS)
+      expect(asked).deep.equals([])
+    })
+
+    it('is a harness error to serve from a spec that is not exclusive', async function () {
+      const asked: string[] = []
+      const result = await runScenario(
+        webSpec(
+          async ctx => {
+            await ctx.stack.builds.serve({ web: 'baseline' })
+          },
+          { exclusive: false }
+        ),
+        'go',
+        given(['stack-builds']),
+        { maestro: fakeClient([]) },
+        { ref: 'abc1234', fetchFn: fetching(asked) }
+      )
+      expect(result.status).equals('harness-error')
+      expect(result.reason).contains('needs `exclusive: true`')
+      expect(asked).deep.equals([])
+    })
   })
 })

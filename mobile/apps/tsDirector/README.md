@@ -17,7 +17,7 @@ operator names each one and the app remembers that name against the address it a
 
 - Xcode 26.4 or newer, iPadOS 18.0 deployment target
 - Node.js 22+ for the scripts
-- maestro-d for UI flows, built from `EdgeApp/maestro-d` into `~/.maestro-d/bin`
+- Mason for UI flows: `mason` from the devops runner (`npm run e2e -- exec`), which sets `MASON_CLI_BIN`
 
 ## Setup
 

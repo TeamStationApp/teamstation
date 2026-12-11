@@ -30,7 +30,11 @@ import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { forgetScoreboardSettings } from '../nodeSettings'
 import { attachScoreboard } from './attachScoreboard'
-import { makeScoreboardHub, type ScoreboardHub } from './scoreboardHub'
+import {
+  type HoldTimer,
+  makeScoreboardHub,
+  type ScoreboardHub
+} from './scoreboardHub'
 import {
   makeScoreboardStore,
   makeScoreboardSubscriber,
@@ -86,6 +90,7 @@ describe('the scoreboard hub', function () {
       checkMs?: number
       pingMs?: number
       speedHoldMs?: number
+      holdTimer?: HoldTimer
       db?: Kysely<Database>
     } = {}
   ): Promise<Worker> {
@@ -128,6 +133,35 @@ describe('the scoreboard hub', function () {
     }
     workers.push(worker)
     return worker
+  }
+
+  /** A pitch-speed hold the hub armed, which the test fires itself. */
+  interface HeldHold {
+    fire: () => void
+    ms: number
+    cleared: boolean
+  }
+
+  /**
+   * A hold timer that never runs out on its own: the test sees each hold the
+   * hub arms and clears, and fires one when it chooses, so nothing waits on
+   * the wall clock.
+   */
+  function heldTimer(): { timer: HoldTimer; holds: HeldHold[] } {
+    const holds: HeldHold[] = []
+    return {
+      holds,
+      timer: {
+        set: (fire, ms) => {
+          const hold: HeldHold = { fire, ms, cleared: false }
+          holds.push(hold)
+          return hold
+        },
+        clear: handle => {
+          ;(handle as HeldHold).cleared = true
+        }
+      }
+    }
   }
 
   function connect(
@@ -215,7 +249,7 @@ describe('the scoreboard hub', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 
@@ -385,7 +419,8 @@ describe('the scoreboard hub', function () {
   })
 
   it('keeps a pitch speed for the hold, then broadcasts 0', async function () {
-    const worker = await startWorker({ speedHoldMs: 80 })
+    const { timer, holds } = heldTimer()
+    const worker = await startWorker({ speedHoldMs: 80, holdTimer: timer })
     const gameId = await newGame()
     const watching = viewer(worker, gameId)
     await heard(watching, 1)
@@ -393,20 +428,28 @@ describe('the scoreboard hub', function () {
     await phone.opened
     send(phone, { pitchSpeed: 91 })
     await until('91 mph', () => last(watching)?.pitchSpeed === 91)
-    await new Promise(resolve => setTimeout(resolve, 50))
-    // The same number starts the hold over, so this is still 91 past the
-    // first deadline.
+    await until('the hold', () => holds.length === 1)
+    expect(holds[0].ms).equals(80)
+    // The same number starts the hold over: the first is cleared before it
+    // ran out, and the board still says 91.
     send(phone, { pitchSpeed: 91 })
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await until('the hold started over', () => holds.length === 2)
+    expect(holds[0].cleared).equals(true)
     expect(last(watching).pitchSpeed).equals(91)
     send(phone, { pitchSpeed: 88 })
     await until('88 mph', () => last(watching)?.pitchSpeed === 88)
+    await until('the hold for 88', () => holds.length === 3)
+    expect(holds[1].cleared).equals(true)
+    // A camera that drops off still owes its listeners the zero: closing it
+    // leaves the hold to run out.
     phone.socket.close()
+    expect(holds[2].cleared).equals(false)
+    const before = watching.messages.length
+    holds[2].fire()
     await until('cleared', () => last(watching)?.pitchSpeed === 0)
-    const cleared = watching.messages.length
-    await new Promise(resolve => setTimeout(resolve, 120))
-    expect(last(watching).pitchSpeed).equals(0)
-    expect(watching.messages).has.length(cleared)
+    // One zero, and it arms no hold of its own, so nothing follows it.
+    expect(watching.messages).has.length(before + 1)
+    expect(holds).has.length(3)
   })
 
   it("holds a pitch speed for the node's setting when no hold is given", async function () {
@@ -443,7 +486,8 @@ describe('the scoreboard hub', function () {
   })
 
   it('a publisher zero cancels the pitch-speed hold', async function () {
-    const worker = await startWorker({ speedHoldMs: 80 })
+    const { timer, holds } = heldTimer()
+    const worker = await startWorker({ speedHoldMs: 80, holdTimer: timer })
     const gameId = await newGame()
     const watching = viewer(worker, gameId)
     await heard(watching, 1)
@@ -451,11 +495,13 @@ describe('the scoreboard hub', function () {
     await phone.opened
     send(phone, { pitchSpeed: 70 })
     await until('70 mph', () => last(watching)?.pitchSpeed === 70)
+    await until('the hold', () => holds.length === 1)
     send(phone, { pitchSpeed: 0 })
     await until('publisher zero', () => last(watching)?.pitchSpeed === 0)
-    const cleared = watching.messages.length
-    await new Promise(resolve => setTimeout(resolve, 120))
-    expect(watching.messages).has.length(cleared)
+    // The publisher's zero clears the hold and arms none, so no second zero
+    // can follow it.
+    await until('the hold cleared', () => holds[0].cleared)
+    expect(holds).has.length(1)
   })
 
   it('logs a pitch-speed zero it could not write', async function () {

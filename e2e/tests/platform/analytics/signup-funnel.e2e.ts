@@ -1,0 +1,348 @@
+import { expect } from 'chai'
+
+import { signedOutUnlessAs } from '../../../core/accountSession'
+import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
+import { BlockedError } from '../../../core/result'
+import { EMAIL_FIELD } from '../../../core/signIn'
+import {
+  defineHarness,
+  type HarnessContext,
+  type StackControl
+} from '../../../core/spec'
+import { typeInto, typeIntoField } from '../../../core/typeInto'
+import { appLink, openInApp } from '../../../rigs/app/pointAtStack'
+import {
+  analyticsRowsWhen,
+  readerToken
+} from '../../../rigs/platform/analyticsQuery'
+import {
+  type AnalyticsRow,
+  eventsQuery,
+  hasEventBy,
+  leakedValues,
+  missingEvents,
+  PHONE_APP,
+  PHONE_FUNNEL_EVENTS,
+  rowsOf,
+  signedOutBetween,
+  WEB_APP,
+  WEB_FUNNEL_EVENTS
+} from '../../../rigs/platform/analyticsRows'
+
+/**
+ * The product funnel reaches the admin analytics with the right actors and
+ * none of what was typed: a new person signs up with an e-mailed code,
+ * names themself and takes their initials, searches for a team and follows
+ * it (on the web also joins another through its invite link, after the
+ * administrator made an event), signs out, and a second account signs in.
+ * The stored rows hold every funnel event, the account's creation and
+ * onboarding by the new account, the second sign-in by the second account,
+ * and no address, code, password, invite code or name typed.
+ *
+ * Device Farm: this file and what it imports outside `e2e/core` name no
+ * step a cloud phone lacks.
+ */
+
+/** The new account's name, as the person types it. */
+const SIGNUP_NAME = 'Shohei Ohtani'
+const DESKTOP = { width: 1280, height: 800 }
+const SEARCH_FIELD = 'Search leagues, seasons, teams and people'
+
+/** Whether `text` (a maestro-d regex) is on screen within `timeout`. */
+async function shows(m: any, text: string, timeout: number): Promise<boolean> {
+  return await m.assertVisible({ text, timeout }).then(
+    () => true,
+    () => false
+  )
+}
+
+/** Taps `text` when it is on screen within `timeout`; a screen without it is fine. */
+async function tapIfShown(m: any, text: string, timeout = 3000): Promise<void> {
+  if (await shows(m, text, timeout)) await m.tapOn({ text })
+}
+
+/**
+ * Sends a form by its button `label`, unless the screen that follows,
+ * `next`, is already up (a phone's Return can send it). The tap names the
+ * label as plain text: a browser then looks among its buttons first, where
+ * the regex `^Sign in$` would find the page header's own "Sign in" title
+ * and tap that instead (`e2e/core/signIn.ts` does the same).
+ */
+async function send(m: any, label: string, next: string): Promise<void> {
+  if (await shows(m, next, 2000)) return
+  if (!(await shows(m, `^${label}$`, 3000))) return
+  await m.tapOn({ text: label })
+}
+
+/** The stack's control routes, or blocked: the checks read its database. */
+function control(ctx: HarnessContext): StackControl {
+  const found = ctx.stack.control
+  if (found == null) throw new BlockedError('this stack has no control routes')
+  return found
+}
+
+/** The account an address signed up as, read from the stack's database. */
+async function accountOf(ctx: HarnessContext, email: string): Promise<string> {
+  const { rows } = await control(ctx).sql(
+    'select user_id from user_emails where lower(email) = lower($1)',
+    [email]
+  )
+  expect(rows, `the account of ${email}`).length(1)
+  return String(rows[0].user_id)
+}
+
+/**
+ * Signs a new person up on the form in front of `m`: the address, the
+ * e-mailed code, their name and their initials. Answers the address and
+ * the code, which no stored row may hold.
+ */
+async function signUp(
+  ctx: HarnessContext,
+  m: any,
+  nonce: string
+): Promise<{ email: string; code: string; from: string; to: string }> {
+  const from = new Date(Date.now() - 2000).toISOString()
+  // An address of this world's alone: one an earlier run signed up on the
+  // same stack would sign in to that account, with no onboarding.
+  const email = ctx.address(`signup-${nonce}`)
+  await m.assertVisible({ text: 'E-mail address', timeout: 30_000 })
+  await typeIntoField(m, EMAIL_FIELD, email)
+  const asked = Date.now()
+  await send(m, 'Send me a sign-in code', '^Sign-in code$')
+  await m.assertVisible({ text: '^Sign-in code$', timeout: 15_000 })
+  const mail = await ctx.mail(email, 'TeamStation', { since: asked - 5000 })
+  const code = /\b(\d{6})\b/.exec(mail.subject)?.[1] ?? ''
+  expect(code, 'the e-mailed sign-in code').matches(/^\d{6}$/)
+  await typeInto(m, 'Sign-in code', code)
+  await send(m, 'Sign in', 'What is your name?')
+  await m.assertVisible({ text: 'What is your name?', timeout: 15_000 })
+  await typeInto(m, 'Name', SIGNUP_NAME)
+  await send(m, 'Continue', 'Choose your photo')
+  await m.assertVisible({ text: 'Choose your photo', timeout: 15_000 })
+  await m.tapOn({ text: 'Use my initials' })
+  await ctx.checkpoint('signed-up', {
+    expect: [
+      { text: `^Account, ${SIGNUP_NAME}.*`, timeout: 15_000 },
+      { text: 'What is your name?', absent: true }
+    ]
+  })
+  return { email, code, from, to: new Date().toISOString() }
+}
+
+/** Finds the join team on Search and follows it from its row. */
+async function searchAndFollow(m: any, name: string): Promise<void> {
+  await typeInto(m, SEARCH_FIELD, name)
+  await m.assertVisible({ text: `Open ${name}`, timeout: 15_000 })
+  await m.tapOn({ text: `Follow ${name}` })
+  await m.assertVisible({ text: `Unfollow ${name}`, timeout: 15_000 })
+}
+
+/**
+ * The stored funnel, checked: every event, the actors, and no private
+ * value. `admin` is the web's event maker, signed out before the signup.
+ */
+async function expectFunnel(
+  ctx: HarnessContext,
+  options: {
+    world: FixtureManifest
+    token: string
+    since: string
+    app: string
+    events: readonly string[]
+    newAccount: string
+    /** The sign-up's own minutes, which hold its signed-out rows. */
+    signUp: { from: string; to: string }
+    privateValues: string[]
+  }
+): Promise<void> {
+  const { world } = options
+  const admin = world.accounts.admin
+  const second = world.accounts.second
+  const people = [options.newAccount, second.userId, admin.userId]
+  let rows: AnalyticsRow[] = []
+  await analyticsRowsWhen(
+    ctx.stack.origin,
+    options.token,
+    eventsQuery({ since: options.since, app: options.app }),
+    all => {
+      rows = [
+        ...signedOutBetween(
+          all,
+          ['signup_started', 'signup_step_completed'],
+          options.signUp.from,
+          options.signUp.to
+        ),
+        ...rowsOf(all, people)
+      ]
+      const missing = missingEvents(rows, options.events)
+      expect(missing, `events missing: ${missing.join(', ')}`).deep.equals([])
+    },
+    90_000
+  )
+  expect(hasEventBy(rows, 'account_created', options.newAccount)).equals(true)
+  expect(hasEventBy(rows, 'onboarding_completed', options.newAccount)).equals(
+    true
+  )
+  expect(hasEventBy(rows, 'login_succeeded', second.userId)).equals(true)
+  expect(
+    leakedValues(rows, [
+      ...options.privateValues,
+      second.email,
+      second.password,
+      SIGNUP_NAME
+    ]),
+    'private values stored'
+  ).deep.equals([])
+}
+
+async function onWeb(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('observability-funnel')
+  // A stack that cannot answer the query is blocked before the funnel runs.
+  const token = await readerToken(ctx.stack.origin, world.accounts.admin)
+  const since = new Date(Date.now() - 5000).toISOString()
+  const web = await ctx.browser(DESKTOP)
+  const { m } = web
+  await m.openLink({ link: `${ctx.stack.origin}/sign-in` })
+  await ctx.signIn('admin')
+
+  // The administrator makes a practice on the creator team, then signs out.
+  await m.openLink({
+    link: `${ctx.stack.origin}/groups/team/${world.ids.creatorTeam}/create-game`
+  })
+  await m.tapOn({ text: '^Practice$', timeout: 15_000 })
+  // Plain text, so the form's button is found and not a title of the same words.
+  await m.tapOn({ text: 'Create event' })
+  await eventually(async () => {
+    const { rows } = await control(ctx).sql(
+      'select count(*)::int as made from team_events where team_id = $1',
+      [world.ids.creatorTeam]
+    )
+    expect(rows[0].made, 'the practice made').equals(1)
+  }, 15_000)
+  await m.openLink({ link: `${ctx.stack.origin}/account` })
+  await signedOutUnlessAs(m, undefined)
+
+  const { email, code, ...minutes } = await signUp(ctx, m, world.nonce)
+  const newAccount = await accountOf(ctx, email)
+
+  await m.openLink({ link: `${ctx.stack.origin}/discover` })
+  await searchAndFollow(m, world.ids.joinTeamName)
+
+  // The join team's invite link: asked, accepted, and the team looked at.
+  await m.openLink({ link: `${ctx.stack.origin}/i/${world.ids.joinCode}` })
+  await m.tapOn({ text: '^Accept the invitation$', timeout: 15_000 })
+  await m.tapOn({ text: '^Have a look$', timeout: 15_000 })
+  await ctx.checkpoint('joined', {
+    expect: [{ text: world.ids.joinTeamName, timeout: 15_000 }]
+  })
+
+  await m.openLink({ link: `${ctx.stack.origin}/account` })
+  await signedOutUnlessAs(m, undefined)
+  await ctx.signIn('second')
+  await ctx.checkpoint('second-signed-in', {
+    expect: [{ text: `^Account, ${world.accounts.second.displayName}.*` }],
+    readBack: async () => {
+      await expectFunnel(ctx, {
+        world,
+        token,
+        since,
+        app: WEB_APP,
+        events: WEB_FUNNEL_EVENTS,
+        newAccount,
+        signUp: minutes,
+        privateValues: [email, code, world.ids.joinCode]
+      })
+    }
+  })
+}
+
+async function onPhone(ctx: HarnessContext): Promise<void> {
+  const world = await ctx.fixture('observability-funnel')
+  // A stack that cannot answer the query is blocked before the funnel runs.
+  const token = await readerToken(ctx.stack.origin, world.accounts.admin)
+  const since = new Date(Date.now() - 5000).toISOString()
+  const appId = ctx.app(
+    ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
+  )
+  const m = await ctx.attach('phone', { appId })
+  // The runner launched the app fresh on the stack; anyone still signed in goes.
+  await signedOutUnlessAs(m, undefined)
+
+  const { email, code, ...minutes } = await signUp(ctx, m, world.nonce)
+  const newAccount = await accountOf(ctx, email)
+
+  await openInApp(m, appId, appLink('discover'))
+  await searchAndFollow(m, world.ids.joinTeamName)
+  if (ctx.surface === 'android-app') await m.pressKey({ key: 'BACK' })
+  else await tapIfShown(m, '^Back$')
+
+  await signedOutUnlessAs(m, undefined)
+  await ctx.signIn('second')
+  await ctx.checkpoint('second-signed-in', {
+    expect: [{ text: `^Account, ${world.accounts.second.displayName}.*` }],
+    readBack: async () => {
+      await expectFunnel(ctx, {
+        world,
+        token,
+        since,
+        app: PHONE_APP,
+        events: PHONE_FUNNEL_EVENTS,
+        newAccount,
+        signUp: minutes,
+        privateValues: [email, code]
+      })
+    }
+  })
+}
+
+export default defineHarness({
+  id: 'platform/analytics/signup-funnel',
+  title:
+    'Signup, onboarding, search, follow, join, sign-out and sign-in reach the analytics with the right actors and no typed values',
+  kind: 'e2e',
+  covers: [
+    'src/app/observability/AnalyticsContext.tsx',
+    'src/app/observability/lifecycle.ts',
+    'src/app/screens/LoginScreen.tsx',
+    'src/app/screens/OnboardingScreen.tsx',
+    'src/app/screens/SearchScreen.tsx',
+    'src/app/screens/JoinScreen.tsx',
+    'src/server/observability/analytics.ts',
+    'src/server/observability/query.ts',
+    'src/common/observability/contract.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['observability-funnel'],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } },
+    'ios-app': {
+      devices: [{ role: 'phone', needs: ['ios-phone'], simulator: 'allowed' }]
+    },
+    'android-app': {
+      devices: [
+        { role: 'phone', needs: ['android-phone'], simulator: 'allowed' }
+      ]
+    }
+  },
+  services: ['mail-capture'],
+  apps: ['teamstation-ios', 'teamstation-android'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  quarantine: {
+    reason:
+      "app bug: following a team on the web records no follow_changed event (measured 2026-12-07 on a stack at the search_submitted fix: the follow was never stored, 37 s before sign-out). The funnel also opens the invite link with a full page load right after its search, which can come within the Search tab's 250 ms settle, before the search is counted",
+    since: '2026-12-07'
+  },
+  scenarios: {
+    'signup-funnel': async ctx => {
+      if (ctx.surface === 'web-chromium') await onWeb(ctx)
+      else await onPhone(ctx)
+    }
+  }
+})

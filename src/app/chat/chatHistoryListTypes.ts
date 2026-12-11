@@ -24,7 +24,21 @@ export interface ChatHistoryState {
 
 /** The history's scroll operations, the same on every platform. */
 export interface ChatHistoryHandle {
+  /**
+   * Restores or compensates the reader's place. A phone's list keeps the end
+   * target it opened with through this scroll, and a data change can pull the
+   * reader back to the end: a scroll that takes the reader away from the end
+   * on purpose uses `scrollToJump`.
+   */
   scrollTo: (options: { y: number; animated?: boolean }) => void
+  /**
+   * Places the reader at a jump's target: every scroll that takes the reader
+   * away from the end on purpose. A phone's list also drops the end target it
+   * opened with, so a later data change cannot pull the reader back to the end.
+   * Settles when the scroll ends. A phone's list may hold the scroll's start
+   * while it settles after a data change.
+   */
+  scrollToJump: (options: { y: number; animated?: boolean }) => Promise<void>
   scrollToEnd: (options?: { animated?: boolean }) => void
   /** A row's own measured height, before the list's observer may report it. */
   reportRowHeight: (key: string, height: number) => void
@@ -58,7 +72,9 @@ export interface ChatHistoryListProps<T> {
   style: StyleProp<ViewStyle>
   contentContainerStyle: StyleProp<ViewStyle>
   keyboardShouldPersistTaps: 'handled'
+  onTouchStart?: () => void
   onTouchEnd?: () => void
+  onTouchCancel?: () => void
   onScroll: ScrollHandler
   onScrollBeginDrag: ScrollHandler
   onScrollEndDrag: ScrollHandler

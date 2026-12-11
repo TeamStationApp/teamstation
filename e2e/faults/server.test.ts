@@ -1,22 +1,44 @@
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { type AddressInfo, connect, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 
 import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
+import { createTransport } from 'nodemailer'
 
+import { transportOptions } from '../../src/server/email/sendMail'
+import { logTransport } from '../../src/server/push/log'
+import { stackControl } from '../core/harness'
 import { stackDatabase } from './database'
+import { MAIL_PORT } from './mailCapture'
+import { PagesStandIn } from './pages'
+import type { CollectorLink, ValkeyReader } from './server'
 import {
+  capturesFromConfig,
   fixtureSeeder,
   hostPort,
   parseFaultServerArgs,
   PROXY_FAULTS,
   startFaultServer
 } from './server'
+import { encodeFrame } from './socketFrames'
+import { MAIL_FROM, makeMailCert, standInConfig } from './stackConfig'
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error)
+const statusOf = (error: unknown): unknown =>
+  (error as { status?: unknown }).status
 
 const TOKEN = 'a'.repeat(64)
 
@@ -37,6 +59,13 @@ describe('the fault server', function () {
     api = createServer((_req, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end('{"teams":[]}')
+    })
+    // A socket upgrade is accepted, and then left to the client.
+    api.on('upgrade', (_req, socket: Socket) => {
+      socket.on('data', () => {})
+      socket.write(
+        'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'
+      )
     })
     const apiPort = await listen(api)
     started = await startFaultServer({
@@ -75,12 +104,43 @@ describe('the fault server', function () {
   }
 
   it('answers its health with no token, and nothing else without the right one', async function () {
-    expect((await control('GET', 'health', undefined, null)).status).equals(200)
+    // It captures nothing, so it names no service.
+    expect(await control('GET', 'health', undefined, null)).deep.equals({
+      status: 200,
+      body: { ok: true, services: [] }
+    })
     expect((await control('GET', 'fault', undefined, null)).status).equals(401)
     expect(
       (await control('GET', 'fault', undefined, 'b'.repeat(64))).status
     ).equals(401)
     expect((await control('GET', 'nowhere')).status).equals(404)
+  })
+
+  it("answers the caller's address behind the token: the first X-Forwarded-For hop, else the socket's", async function () {
+    const caller = async (
+      headers: Record<string, string>
+    ): Promise<{ status: number; body: any }> => {
+      const reply = await fetch(`${base}/__e2e/caller`, { headers })
+      return { status: reply.status, body: await reply.json() }
+    }
+    const bearer = { authorization: `Bearer ${TOKEN}` }
+    expect(
+      await caller({ ...bearer, 'x-forwarded-for': '203.0.113.7, 10.0.0.2' })
+    ).deep.equals({ status: 200, body: { address: '203.0.113.7' } })
+    const direct = await caller(bearer)
+    expect(direct.status).equals(200)
+    expect(direct.body.address).matches(/127\.0\.0\.1$/)
+    expect((await caller({ 'x-forwarded-for': '203.0.113.7' })).status).equals(
+      401
+    )
+    expect(
+      (
+        await caller({
+          authorization: `Bearer ${'b'.repeat(64)}`,
+          'x-forwarded-for': '203.0.113.7'
+        })
+      ).status
+    ).equals(401)
   })
 
   it('breaks the API while a fault is set, says so, and forwards again once cleared', async function () {
@@ -109,6 +169,159 @@ describe('the fault server', function () {
     const reply = await fetch(`${base}/api/v1/teams`)
     expect(reply.status).equals(200)
     expect(await reply.json()).deep.equals({ teams: [] })
+  })
+
+  it('installs, lists, releases and clears request rules behind the token', async function () {
+    const send = `${base}/api/v1/chat/conversations/cnv_1/messages`
+    const rule = {
+      class: 'send',
+      action: 'hold-then-fail',
+      status: 502,
+      times: 1
+    }
+    expect((await control('GET', 'rules', undefined, null)).status).equals(401)
+    expect((await control('PUT', 'rules', rule, null)).status).equals(401)
+    expect((await control('DELETE', 'rules', undefined, null)).status).equals(
+      401
+    )
+    expect(
+      (await control('POST', 'rules/r1/release', undefined, null)).status
+    ).equals(401)
+    expect((await control('PUT', 'rules', { class: 'send' })).status).equals(
+      400
+    )
+    const installed = (await control('PUT', 'rules', rule)).body.rule
+    expect(installed).deep.include({ ...rule, matched: 0, held: 0 })
+    const failed = fetch(send, { method: 'POST', body: '{}' })
+    let listed: Array<{ held: number }> = []
+    for (let i = 0; i < 100 && listed[0]?.held !== 1; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+      listed = (await control('GET', 'rules')).body.rules
+    }
+    expect(listed[0]).deep.include({ matched: 1, held: 1 })
+    expect(
+      (await control('POST', `rules/${installed.id}/release`)).body
+    ).deep.equals({ settled: 1 })
+    const reply = await failed
+    expect([reply.status, (await reply.json()).code]).deep.equals([
+      502,
+      'internal'
+    ])
+
+    // A deferred request is forwarded when every rule is cleared.
+    await control('PUT', 'rules', { class: 'send', action: 'defer' })
+    const deferred = fetch(send, { method: 'POST', body: '{}' })
+    for (
+      let i = 0;
+      i < 100 && (await control('GET', 'rules')).body.rules.at(-1)?.held !== 1;
+      i++
+    )
+      await new Promise(resolve => setTimeout(resolve, 10))
+    const cleared = (await control('DELETE', 'rules')).body
+    expect(cleared.settled).equals(1)
+    expect(cleared.cleared).length(2)
+    const forwarded = await deferred
+    expect([forwarded.status, await forwarded.json()]).deep.equals([
+      200,
+      { teams: [] }
+    ])
+    expect((await control('GET', 'rules')).body).deep.equals({ rules: [] })
+  })
+
+  it('records what a rule does to a request, behind the token', async function () {
+    expect((await control('GET', 'recording', undefined, null)).status).equals(
+      401
+    )
+    expect(
+      (await control('GET', 'recording/sockets', undefined, null)).status
+    ).equals(401)
+    const from = (await control('GET', 'recording')).body.lastEvent as number
+    const { rule } = (
+      await control('PUT', 'rules', {
+        class: 'send',
+        action: 'hold-then-fail',
+        status: 502,
+        conversation: 'cnv_9'
+      })
+    ).body
+    const held = fetch(`${base}/api/v1/chat/conversations/cnv_9/messages`, {
+      method: 'POST',
+      body: '{}'
+    })
+    for (
+      let i = 0;
+      i < 100 && (await control('GET', 'rules')).body.rules[0]?.held !== 1;
+      i++
+    )
+      await new Promise(resolve => setTimeout(resolve, 10))
+    expect((await control('DELETE', 'rules')).body.settled).equals(1)
+    expect((await held).status).equals(502)
+    const { events, lastEvent } = (
+      await control('GET', `recording?after=${from}&conversation=cnv_9`)
+    ).body
+    expect(lastEvent).equals(from + 2)
+    expect(events.map((event: { type: string }) => event.type)).deep.equals([
+      'rule-matched',
+      'rule-settled'
+    ])
+    expect(events[0]).deep.include({
+      ruleId: rule.id,
+      actorId: null,
+      conversationId: 'cnv_9',
+      method: 'POST',
+      path: '/api/v1/chat/conversations/cnv_9/messages'
+    })
+    expect(events[1]).deep.include({
+      ruleId: rule.id,
+      outcome: 'failed',
+      status: 502,
+      by: 'clear'
+    })
+    expect(
+      (await control('GET', `recording?after=${from}&type=media-request`)).body
+        .events
+    ).deep.equals([])
+  })
+
+  it('lists an open WebSocket with its status and the payload bytes it sent, until it closes', async function () {
+    const client = connect(started.proxy.port, '127.0.0.1')
+    try {
+      await new Promise<void>(resolve => client.once('connect', resolve))
+      let reply = ''
+      client.on('data', data => {
+        reply += String(data)
+      })
+      client.write(
+        Buffer.concat([
+          Buffer.from(
+            'GET /socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n'
+          ),
+          encodeFrame(1, '{"hello":1}', { mask: Buffer.from([1, 2, 3, 4]) })
+        ])
+      )
+      let sockets: Array<{ status: number; clientPayloadBytes: number }> = []
+      for (let i = 0; i < 100 && sockets[0]?.clientPayloadBytes !== 11; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        sockets = (await control('GET', 'recording/sockets')).body.sockets
+      }
+      expect(reply).includes('101')
+      expect(sockets).length(1)
+      expect(sockets[0]).deep.include({
+        status: 101,
+        path: '/socket',
+        actorId: null,
+        clientPayloadBytes: 11,
+        serverPayloadBytes: 0
+      })
+      client.destroy()
+      for (let i = 0; i < 100 && sockets.length > 0; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        sockets = (await control('GET', 'recording/sockets')).body.sockets
+      }
+      expect(sockets).deep.equals([])
+    } finally {
+      client.destroy()
+    }
   })
 
   it('refuses a fault it cannot apply, and a body that is not JSON', async function () {
@@ -499,6 +712,245 @@ describe('the fault server’s API log route', function () {
   })
 })
 
+describe('the fault server’s mail and push captures', function () {
+  let dir: string
+  let apiLog: string
+  let pushLog: string
+  let caFile: string
+  let started: Awaited<ReturnType<typeof startFaultServer>>
+  let control: ReturnType<typeof stackControl>
+
+  before(async function () {
+    dir = mkdtempSync(join(tmpdir(), 'e2e-faults-captures-'))
+    apiLog = join(dir, 'api.log')
+    pushLog = join(dir, 'push.log')
+    writeFileSync(apiLog, 'worker 1 listening\n')
+    caFile = makeMailCert(join(dir, 'mail'))
+    started = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:1',
+      token: TOKEN,
+      apiLog,
+      mail: {
+        port: 0,
+        tls: {
+          cert: readFileSync(caFile),
+          key: readFileSync(join(dir, 'mail', 'key.pem'))
+        }
+      },
+      pushLog
+    })
+    control = stackControl({ url: `${started.proxy.url}/__e2e/`, token: TOKEN })
+  })
+
+  after(async function () {
+    await started.close()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** Sends as the stack's server does: its own transport options, at the capture. */
+  const send = async (
+    to: string,
+    subject: string,
+    text: string
+  ): Promise<void> => {
+    const transport = createTransport(
+      transportOptions({
+        host: '127.0.0.1',
+        port: started.mailPort!,
+        secure: false,
+        user: '',
+        password: '',
+        fromAddress: MAIL_FROM,
+        fromName: 'TeamStation',
+        caFile
+      })
+    )
+    try {
+      await transport.sendMail({
+        from: `TeamStation <${MAIL_FROM}>`,
+        to,
+        subject,
+        text,
+        html: `<p>${text}</p>`
+      })
+    } finally {
+      transport.close()
+    }
+  }
+
+  it('names both in its health, with no token', async function () {
+    const reply = await fetch(`${started.proxy.url}/__e2e/health`)
+    expect(await reply.json()).deep.equals({
+      ok: true,
+      services: ['mail-capture', 'push-capture']
+    })
+  })
+
+  it('answers the mail an address was sent since a time, through the harness’s stack control', async function () {
+    const since = Date.now()
+    await send('e2e+other@example.test', 'Not yours', 'Hello')
+    await send(
+      'e2e+invite@example.test',
+      'Ichiro has invited you to watch Demo Hawks',
+      'Open this to accept: https://s1.teamstation.app/invite/x'
+    )
+    const reply = (await control.mail('e2e+invite@example.test', since)) as {
+      messages: Array<Record<string, unknown>>
+    }
+    expect(reply.messages).has.length(1)
+    expect(reply.messages[0]).deep.include({
+      from: `TeamStation <${MAIL_FROM}>`,
+      to: ['e2e+invite@example.test'],
+      subject: 'Ichiro has invited you to watch Demo Hawks',
+      body: 'Open this to accept: https://s1.teamstation.app/invite/x'
+    })
+    expect(reply.messages[0].at).at.least(since)
+    // As `ctx.mail` finds it: by who it is from.
+    expect(String(reply.messages[0].from)).contains('noreply@')
+    expect(
+      (
+        (await control.mail(
+          'e2e+invite@example.test',
+          Date.now() + 60_000
+        )) as {
+          messages: unknown[]
+        }
+      ).messages
+    ).deep.equals([])
+    // The token guards it.
+    expect(
+      (await fetch(`${started.proxy.url}/__e2e/mail?to=x&since=0`)).status
+    ).equals(401)
+  })
+
+  it('writes a captured sign-in code to the API’s log, where rigs read it', async function () {
+    await send(
+      'e2e+fx@example.test',
+      '654321 is your TeamStation sign-in code',
+      'Tap to sign in: https://s1.teamstation.app/signin/tok-1 Or type the code instead.'
+    )
+    const log = readFileSync(apiLog, 'utf8')
+    expect(log).contains(
+      '[mail capture] sign-in code for e2e+fx@example.test: 654321\n[mail capture] link: https://s1.teamstation.app/signin/tok-1\n'
+    )
+    // And the API log route reads it back.
+    const lines = (await control.apiLog!(0)).map(line => line.text)
+    expect(lines).includes(
+      '[mail capture] sign-in code for e2e+fx@example.test: 654321'
+    )
+  })
+
+  it('answers the pushes the server logged since a time, through the harness’s stack control', async function () {
+    const log = logTransport(pushLog, () => new Date(Date.now() + 1000))
+    const since = Date.now()
+    await log.send(
+      {
+        id: 'reg-1',
+        userId: 'user-1',
+        platform: 'android',
+        address: 'token-android',
+        environment: 'production'
+      },
+      {
+        platform: 'android',
+        priority: 'high',
+        data: {
+          payload: JSON.stringify({ t: 'event', u: 'user-1', tag: 'event:e1' })
+        }
+      }
+    )
+    const reply = (await control.push(since)) as {
+      pushes: Array<Record<string, unknown>>
+    }
+    expect(reply.pushes).has.length(1)
+    expect(reply.pushes[0]).deep.include({
+      via: 'fcm',
+      to: 'token-android',
+      tag: 'event:e1',
+      payload: { t: 'event', u: 'user-1', tag: 'event:e1' }
+    })
+    expect(reply.pushes[0].at).at.least(since)
+    expect(
+      ((await control.push(Date.now() + 60_000)) as { pushes: unknown[] })
+        .pushes
+    ).deep.equals([])
+  })
+
+  it('answers 501 for each capture it does not have', async function () {
+    const none = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:1',
+      token: TOKEN
+    })
+    try {
+      const bare = stackControl(
+        { url: `${none.proxy.url}/__e2e/`, token: TOKEN },
+        fetch,
+        { default: 5000 },
+        []
+      )
+      let mail: unknown
+      await bare.mail('x@example.test', 0).catch((error: unknown) => {
+        mail = error
+      })
+      expect(String(mail)).contains(
+        '501: {"error":"this fault server captures no mail"}'
+      )
+      let push: unknown
+      await bare.push(0).catch((error: unknown) => {
+        push = error
+      })
+      expect(String(push)).contains('this fault server captures no pushes')
+    } finally {
+      await none.close()
+    }
+  })
+})
+
+describe('the captures a stack’s server config is wired to', function () {
+  it('starts the mail capture with its certificate, and the push capture on its log, as stackConfig.ts wrote them', function () {
+    const checkout = mkdtempSync(join(tmpdir(), 'e2e-faults-checkout-'))
+    try {
+      expect(capturesFromConfig(checkout)).deep.equals({})
+      const caFile = makeMailCert(join(checkout, '.e2eMailCapture'))
+      writeFileSync(
+        join(checkout, 'serverConfig.json'),
+        JSON.stringify(
+          standInConfig({}, '127.0.0.1:9300', {
+            caFile,
+            pushLog: join(checkout, 'push.log')
+          })
+        )
+      )
+      const wired = capturesFromConfig(checkout)
+      expect(wired.mail?.port).equals(MAIL_PORT)
+      expect(wired.mail?.tls?.cert).equals(readFileSync(caFile, 'utf8'))
+      expect(String(wired.mail?.tls?.key)).contains('PRIVATE KEY')
+      expect(wired.pushLog).equals(join(checkout, 'push.log'))
+      // A key that cannot be read starts no mail capture.
+      const said: unknown[] = []
+      const error = console.error
+      console.error = (...args: unknown[]) => said.push(args.join(' '))
+      try {
+        expect(
+          capturesFromConfig(checkout, file => {
+            if (file.endsWith('key.pem')) throw new Error('EACCES')
+            return readFileSync(file, 'utf8')
+          })
+        ).deep.equals({ pushLog: join(checkout, 'push.log') })
+        writeFileSync(join(checkout, 'serverConfig.json'), '{')
+        expect(capturesFromConfig(checkout)).deep.equals({})
+      } finally {
+        console.error = error
+      }
+      expect(said).has.length(2)
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('a fault server with no Places listener', function () {
   it('has no Jev stand-in to script', async function () {
     const started = await startFaultServer({
@@ -519,11 +971,120 @@ describe('a fault server with no Places listener', function () {
   })
 })
 
+describe('the fault server’s request log', function () {
+  it("logs each request to a game's events and tags and to analytics, and no other, to its log and not to errors", async function () {
+    const api = createServer((req, res) => {
+      res.writeHead(req.method === 'POST' ? 409 : 200, {
+        'content-type': 'application/json'
+      })
+      res.end('{}')
+    })
+    const apiPort = await listen(api)
+    const lines: string[] = []
+    const started = await startFaultServer({
+      listen: { host: '127.0.0.1', port: 0 },
+      target: `http://127.0.0.1:${apiPort}`,
+      token: TOKEN,
+      log: line => lines.push(line)
+    })
+    try {
+      const base = started.proxy.url
+      await (
+        await fetch(`${base}/api/v1/games/gam_1/events`, {
+          method: 'POST',
+          body: '{}'
+        })
+      ).text()
+      await (await fetch(`${base}/api/v1/games/gam_1/events?since=2`)).text()
+      await (
+        await fetch(`${base}/api/v1/games/gam_1/tags/evt_1?x=1`, {
+          method: 'PUT',
+          body: '{}'
+        })
+      ).text()
+      await (
+        await fetch(`${base}/api/v1/analytics/events`, {
+          method: 'POST',
+          body: '{}'
+        })
+      ).text()
+      await (await fetch(`${base}/api/v1/teams`)).text()
+      // The line is written once the answer has closed.
+      const until = Date.now() + 2000
+      while (lines.length < 4 && Date.now() < until)
+        await new Promise(resolve => setTimeout(resolve, 20))
+      expect(lines).has.length(4)
+      expect(lines[0]).matches(
+        /^events POST \/api\/v1\/games\/gam_1\/events 409 \d+ms at \d{4}-/
+      )
+      expect(lines[1]).matches(
+        /^events GET \/api\/v1\/games\/gam_1\/events 200 \d+ms at /
+      )
+      expect(lines[2]).matches(
+        /^tags PUT \/api\/v1\/games\/gam_1\/tags\/evt_1 200 \d+ms at /
+      )
+      expect(lines[3]).matches(
+        /^analytics POST \/api\/v1\/analytics\/events 409 \d+ms at /
+      )
+      expect(started.proxy.errors).deep.equals([])
+    } finally {
+      await started.close()
+      api.close()
+    }
+  })
+})
+
 describe('the fault server’s command line', function () {
+  it('gives the media work the checkout’s broadcaster actions', async function () {
+    const checkout = mkdtempSync(join(tmpdir(), 'e2e-faults-checkout-'))
+    const file = join(checkout, 'token')
+    writeFileSync(file, `${TOKEN}\n`)
+    writeFileSync(
+      join(checkout, 'serverConfig.json'),
+      JSON.stringify({
+        mediaDir: join(checkout, 'media'),
+        live: { port: 1936 }
+      })
+    )
+    const { remux } = parseFaultServerArgs(
+      [
+        ...['--listen', '127.0.0.1:9200', '--target', 'http://127.0.0.1:9100'],
+        ...['--token-file', file, '--checkout', checkout]
+      ],
+      {}
+    )
+    const act = remux!(new PagesStandIn())
+    expect(await act({ action: 'ingest-files', videoId: 'vid_1' })).deep.equals(
+      { live: { port: 1936 }, names: [], master: '' }
+    )
+    // The media family's actions are the route's too.
+    const refusal = await act({ action: 'none' }).catch(messageOf)
+    for (const action of [
+      'test-pattern',
+      'test-pattern-live',
+      'recording',
+      'media-job',
+      'still',
+      'clip',
+      'blob',
+      'broadcast-status',
+      'broadcast-stop'
+    ]) {
+      expect(refusal).contains(action)
+    }
+    // A broadcast's id the live test pattern does not know is the broadcaster's.
+    expect(
+      await act({ action: 'broadcast-status', id: 'bc1' }).catch(statusOf)
+    ).equals(404)
+    expect(
+      await act({ action: 'test-pattern', gameId: 'g' }).catch(statusOf)
+    ).equals(400)
+  })
+
   it('reads its options and the token from its file', function () {
     const file = join(mkdtempSync(join(tmpdir(), 'e2e-faults-')), 'token')
     writeFileSync(file, `${TOKEN}\n`)
-    const { remux, ...parsed } = parseFaultServerArgs(
+    const { remux, valkey, ...parsed } = parseFaultServerArgs(
       [
         '--listen',
         '127.0.0.1:9200',
@@ -537,13 +1098,18 @@ describe('the fault server’s command line', function () {
       {}
     )
     expect(typeof remux).equals('function')
+    // The Valkey reader comes from the checkout's serverConfig.json when it
+    // names redis.url (valkeyFromConfig's own test); it connects on its first read.
+    expect(valkey == null || typeof valkey.read === 'function').equals(true)
     expect(parsed).deep.equals({
       listen: { host: '127.0.0.1', port: 9200 },
       target: 'http://127.0.0.1:9100',
       places: { host: '127.0.0.1', port: 9300 },
       token: TOKEN,
       // A pool stack's API log, beside the checkout it runs from.
-      apiLog: join(process.cwd(), '..', 'log', 'api.log')
+      apiLog: join(process.cwd(), '..', 'log', 'api.log'),
+      // The log collector's directory, beside it too.
+      logs: join(process.cwd(), '..', 'logs')
     })
     expect(
       parseFaultServerArgs(
@@ -896,5 +1462,328 @@ describe('the fault server’s database routes', function () {
     expect(closed).equals(1)
     // A query after closing opens a pool again.
     await database.query('SELECT 2', [])
+  })
+})
+
+describe('the fault server’s Valkey route', function () {
+  const ask = async (
+    url: string,
+    valkey?: ValkeyReader
+  ): Promise<{ status: number; body: any }> => {
+    const { controlRoutes } = await import('./server')
+    const route = controlRoutes(
+      () => {
+        throw new Error('unused')
+      },
+      TOKEN,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      valkey
+    )
+    const req = Object.assign(new PassThrough(), {
+      url,
+      method: 'GET',
+      headers: { authorization: `Bearer ${TOKEN}` }
+    })
+    return await new Promise(resolve => {
+      let status = 0
+      const res = {
+        writeHead: (code: number) => {
+          status = code
+        },
+        end: (text: string) => {
+          resolve({ status, body: JSON.parse(text) })
+        }
+      }
+      route(req as never, res as never)
+    })
+  }
+  const reader = (read: ValkeyReader['read']): ValkeyReader => ({
+    read,
+    close: async () => undefined
+  })
+
+  it('reads one key: its type, value and PTTL', async function () {
+    const keys: string[] = []
+    const answer = await ask(
+      '/__e2e/valkey?key=scoreboard%3Ag1',
+      reader(async key => {
+        keys.push(key)
+        return { key, type: 'hash', value: { homeScore: '8' }, pttl: 7199000 }
+      })
+    )
+    expect(keys).deep.equals(['scoreboard:g1'])
+    expect(answer).deep.equals({
+      status: 200,
+      body: {
+        key: 'scoreboard:g1',
+        type: 'hash',
+        value: { homeScore: '8' },
+        pttl: 7199000
+      }
+    })
+  })
+
+  it('asks for a key, says when it has no Valkey, and 503s a Valkey that is down', async function () {
+    expect(
+      (
+        await ask(
+          '/__e2e/valkey',
+          reader(async () => await Promise.reject(new Error('x')))
+        )
+      ).status
+    ).equals(400)
+    const none = await ask('/__e2e/valkey?key=k')
+    expect(none.status).equals(501)
+    expect(none.body.error).includes('no Valkey')
+    const down = await ask(
+      '/__e2e/valkey?key=k',
+      reader(
+        async () => await Promise.reject(new Error('connect ECONNREFUSED'))
+      )
+    )
+    expect(down.status).equals(503)
+    expect(down.body.error).includes('ECONNREFUSED')
+  })
+
+  it('takes the stack’s Valkey from its checkout’s server config, or none', async function () {
+    const { valkeyFromConfig } = await import('./server')
+    const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const path = await import('node:path')
+    const join = path.join.bind(path)
+    const dir = mkdtempSync(join(tmpdir(), 'valkey-config-'))
+    try {
+      expect(valkeyFromConfig(dir)).deep.equals({})
+      writeFileSync(join(dir, 'serverConfig.json'), JSON.stringify({}))
+      expect(valkeyFromConfig(dir)).deep.equals({})
+      writeFileSync(
+        join(dir, 'serverConfig.json'),
+        JSON.stringify({ redis: { url: 'redis://127.0.0.1:6379' } })
+      )
+      const found = valkeyFromConfig(dir)
+      expect(found.valkey).not.equals(undefined)
+      await found.valkey?.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the fault server’s log collector routes', function () {
+  const READ_TOKEN = 'r'.repeat(48)
+  const collectorConfig = {
+    host: '127.0.0.1',
+    port: 9700,
+    spool: '/srv/e2e/logs/spool/rows.jsonl',
+    origins: ['https://stack-03.example.test'],
+    projects: {
+      '101': { app: 'TS', environment: 'development' },
+      '102': { app: 'TS web', environment: 'development' }
+    },
+    readToken: READ_TOKEN,
+    search: { url: 'https://127.0.0.1:9701/', username: 'e2e', password: 'p' }
+  }
+  let dir: string
+  before(function () {
+    dir = mkdtempSync(join(tmpdir(), 'e2e-logs-'))
+  })
+  after(function () {
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const ask = async (
+    method: string,
+    route: string,
+    logs?: CollectorLink,
+    body = ''
+  ): Promise<{ status: number; body: any }> => {
+    const { controlRoutes } = await import('./server')
+    const route_ = controlRoutes(
+      () => {
+        throw new Error('unused')
+      },
+      TOKEN,
+      ...[undefined, undefined, undefined, undefined, undefined],
+      ...[undefined, undefined, undefined, undefined],
+      // The request rules and the chat recording.
+      ...[undefined, undefined],
+      logs
+    )
+    const req = Object.assign(new PassThrough(), {
+      url: `/__e2e/${route}`,
+      method,
+      headers: { authorization: `Bearer ${TOKEN}` }
+    })
+    return await new Promise(resolve => {
+      let status = 0
+      const res = {
+        writeHead: (code: number) => {
+          status = code
+        },
+        end: (text: string) => {
+          resolve({ status, body: JSON.parse(text) })
+        }
+      }
+      route_(req as never, res as never)
+      req.end(body)
+    })
+  }
+
+  it('answers both 404 on a stack with no collector, which the rig reads as Blocked', async function () {
+    const { collectorLink } = await import('./server')
+    for (const logs of [undefined, collectorLink(join(dir, 'none'))]) {
+      expect((await ask('GET', 'logs/collector', logs)).status).equals(404)
+      const search = await ask('POST', 'logs/search', logs, '{}')
+      expect(search.status).equals(404)
+      expect(search.body.error).equals('this stack has no log collector')
+    }
+  })
+
+  it('answers where the builds send, and the stored rows of a search, with the read token', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(collectorConfig))
+    const sent: Array<[string, RequestInit | undefined]> = []
+    const row = { D: '2026-12-08T00:00:00.000Z', A: 'TS', I: 'i' }
+    const logs = collectorLink(dir, async (input, init) => {
+      sent.push([input as string, init])
+      return new Response(
+        JSON.stringify({ hits: { hits: [{ _source: row }] } })
+      )
+    })
+    expect(await ask('GET', 'logs/collector', logs)).deep.equals({
+      status: 200,
+      body: { origin: 'https://stack-03.example.test', project: '102' }
+    })
+    const query = { environment: 'development', app: 'TS' }
+    expect(
+      await ask('POST', 'logs/search', logs, JSON.stringify(query))
+    ).deep.equals({ status: 200, body: { rows: [row] } })
+    expect(sent).length(1)
+    expect(sent[0][0]).equals('http://127.0.0.1:9700/search')
+    expect(sent[0][1]?.method).equals('POST')
+    expect(
+      (sent[0][1]?.headers as Record<string, string>).authorization
+    ).equals(`Bearer ${READ_TOKEN}`)
+    expect(JSON.parse(sent[0][1]?.body as string)).deep.equals(query)
+    expect((await ask('POST', 'logs/search', logs, 'not json')).status).equals(
+      400
+    )
+  })
+
+  it('answers the first project when none is the web builds’ (app TS web)', async function () {
+    const { collectorLink } = await import('./server')
+    const only = join(dir, 'only-apps')
+    mkdirSync(only)
+    writeFileSync(
+      join(only, 'config.json'),
+      JSON.stringify({
+        ...collectorConfig,
+        projects: { '101': { app: 'TS', environment: 'development' } }
+      })
+    )
+    const logs = collectorLink(only, async () => new Response('{}'))
+    expect(await ask('GET', 'logs/collector', logs)).deep.equals({
+      status: 200,
+      body: { origin: 'https://stack-03.example.test', project: '101' }
+    })
+  })
+
+  it('answers 502 when the collector refuses or answers no hits, never rows', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), JSON.stringify(collectorConfig))
+    const refusing = collectorLink(
+      dir,
+      async () =>
+        new Response('{"error":"search_unavailable_or_invalid"}', {
+          status: 400
+        })
+    )
+    const refused = await ask('POST', 'logs/search', refusing, '{}')
+    expect(refused.status).equals(502)
+    expect(refused.body.error).includes('answered its search with 400')
+    const empty = collectorLink(dir, async () => new Response('{}'))
+    const none = await ask('POST', 'logs/search', empty, '{}')
+    expect(none.status).equals(502)
+    expect(none.body.error).includes('answered no hits')
+    const down = collectorLink(
+      dir,
+      async () => await Promise.reject(new Error('fetch failed'))
+    )
+    expect((await ask('POST', 'logs/search', down, '{}')).body.error).equals(
+      'fetch failed'
+    )
+  })
+
+  it('answers 503, without its secrets, for a config it cannot read', async function () {
+    const { collectorLink } = await import('./server')
+    writeFileSync(join(dir, 'config.json'), `{"readToken":"${READ_TOKEN}"`)
+    const broken = await ask('GET', 'logs/collector', collectorLink(dir))
+    expect(broken.status).equals(503)
+    expect(broken.body.error).includes('is not readable JSON')
+    expect(broken.body.error).not.includes(READ_TOKEN)
+    writeFileSync(
+      join(dir, 'config.json'),
+      JSON.stringify({ ...collectorConfig, origins: [] })
+    )
+    const partial = await ask('POST', 'logs/search', collectorLink(dir), '{}')
+    expect(partial.status).equals(503)
+    expect(partial.body.error).includes('names no host, port, origin')
+    expect(partial.body.error).not.includes(READ_TOKEN)
+  })
+
+  it('runs the collector’s OpenSearch stand-in when its search.json is there', async function () {
+    const { selfSignedCert } = await import('./selfSignedCert')
+    const logs = mkdtempSync(join(tmpdir(), 'e2e-logs-standin-'))
+    const { cert, key } = selfSignedCert()
+    writeFileSync(join(logs, 'search.crt'), cert)
+    writeFileSync(join(logs, 'search.key'), key)
+    writeFileSync(
+      join(logs, 'search.json'),
+      JSON.stringify({
+        listen: '127.0.0.1:0',
+        cert: join(logs, 'search.crt'),
+        key: join(logs, 'search.key'),
+        username: 'e2e',
+        password: 'p'.repeat(32),
+        dir: join(logs, 'search')
+      })
+    )
+    const options = {
+      listen: { host: '127.0.0.1', port: 0 },
+      target: 'http://127.0.0.1:9',
+      token: TOKEN,
+      logs
+    }
+    try {
+      const started = await startFaultServer(options)
+      expect(started.search?.url).matches(/^https:\/\/127\.0\.0\.1:\d+\/$/)
+      await started.close()
+      // A search.json it cannot use: the rest of the server still serves.
+      writeFileSync(join(logs, 'search.json'), '{}')
+      const errors: unknown[] = []
+      const original = console.error
+      console.error = (...args: unknown[]) => errors.push(args.join(' '))
+      try {
+        const without = await startFaultServer(options)
+        expect(without.search).equals(undefined)
+        await without.close()
+      } finally {
+        console.error = original
+      }
+      expect(String(errors[0])).includes('OpenSearch stand-in: not listening')
+      // No logs directory at all: no stand-in, and the routes answer 404.
+      const plain = await startFaultServer({ ...options, logs: undefined })
+      expect(plain.search).equals(undefined)
+      await plain.close()
+    } finally {
+      rmSync(logs, { recursive: true, force: true })
+    }
   })
 })

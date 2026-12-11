@@ -8,6 +8,7 @@ import { Client, Pool } from 'pg'
 import type { Migration } from './runner'
 import {
   createMigratedDatabase,
+  dropDatabases,
   testDatabaseUrl,
   testDatabaseUrlOf
 } from './testDatabase'
@@ -80,8 +81,7 @@ describe('migrated scratch databases from a template', function () {
   })
   after(async function () {
     if (admin.ended) return
-    for (const name of made)
-      await admin.query(`drop database if exists ${name} with (force)`)
+    await dropDatabases(admin, made)
     await admin.end()
   })
 

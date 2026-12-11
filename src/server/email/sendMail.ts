@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs'
+
 import { createTransport, type Transporter } from 'nodemailer'
+import type SMTPTransport from 'nodemailer/lib/smtp-transport'
 
 import type { SmtpSettings } from '../serverConfig'
 
@@ -16,9 +19,9 @@ export function mailConfigured(smtp: SmtpSettings): boolean {
   return smtp.host !== '' && smtp.fromAddress !== ''
 }
 
-function transporterFor(smtp: SmtpSettings): Transporter {
-  if (transport != null) return transport
-  transport = createTransport({
+/** The relay's connection, as `createTransport` takes it. */
+export function transportOptions(smtp: SmtpSettings): SMTPTransport.Options {
+  return {
     host: smtp.host,
     port: smtp.port,
     // A relay on a submission port that starts in the clear and upgrades with STARTTLS
@@ -28,11 +31,18 @@ function transporterFor(smtp: SmtpSettings): Transporter {
     requireTLS: !smtp.secure,
     auth:
       smtp.user === '' ? undefined : { user: smtp.user, pass: smtp.password },
+    // A relay with a private certificate is checked against its own authority.
+    ...(smtp.caFile === '' ? {} : { tls: { ca: readFileSync(smtp.caFile) } }),
     // A sign-in code is worthless late; failing fast lets the caller say so.
     connectionTimeout: 10_000,
     greetingTimeout: 10_000,
     socketTimeout: 20_000
-  })
+  }
+}
+
+function transporterFor(smtp: SmtpSettings): Transporter {
+  if (transport != null) return transport
+  transport = createTransport(transportOptions(smtp))
   return transport
 }
 

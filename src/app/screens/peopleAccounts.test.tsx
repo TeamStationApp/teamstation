@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Dimensions, Keyboard } from 'react-native'
+import { BackHandler, Dimensions, Keyboard, Platform } from 'react-native'
 
 import { asAddedPerson, TeamStationClient } from '../../common/api'
 import { userIdOfGumbo } from '../../common/userId'
@@ -45,8 +45,87 @@ function client(): TeamStationClient {
     })
   return api
 }
+/**
+ * Opens the account results with Platform.OS as `os` and console.error
+ * recorded. BackHandler.addEventListener is recorded too; on web it still
+ * calls react-native-web's own, which logs an error when used.
+ */
+async function openResultsOn(
+  os: 'web' | 'android',
+  work: (seen: {
+    backs: Array<() => boolean | null | undefined>
+    removed: () => number
+    errors: unknown[][]
+  }) => Promise<void>
+): Promise<void> {
+  const originalOS = Platform.OS
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- Restored below.
+  const originalBack = BackHandler.addEventListener
+  const originalError = console.error
+  const backs: Array<() => boolean | null | undefined> = []
+  const errors: unknown[][] = []
+  let removed = 0
+  Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+  BackHandler.addEventListener = (event, handler) => {
+    backs.push(() => handler({ type: 'hardwareBackPress', timeStamp: 0 }))
+    const own =
+      os === 'web' ? originalBack.call(BackHandler, event, handler) : undefined
+    return {
+      remove: () => {
+        removed++
+        own?.remove()
+      }
+    }
+  }
+  console.error = (...args: unknown[]) => {
+    errors.push(args)
+  }
+  try {
+    await mount(
+      <AddPeopleScreen
+        client={client()}
+        group={group}
+        scopeName="Demo"
+        onDone={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Search users', 'M')
+    await settle()
+    expect(find('Select Mookie B')).not.equals(undefined)
+    await work({ backs, removed: () => removed, errors })
+  } finally {
+    await unmount()
+    Object.defineProperty(Platform, 'OS', {
+      value: originalOS,
+      configurable: true
+    })
+    BackHandler.addEventListener = originalBack
+    console.error = originalError
+  }
+}
 describe('account selection screen', () => {
   afterEach(unmount)
+  it('adds no hardware Back listener and logs no error when the results open on web', async () => {
+    await openResultsOn('web', async ({ backs, errors }) => {
+      expect(backs).lengthOf(0)
+      expect(errors).deep.equals([])
+    })
+  })
+  it('closes the results with hardware Back on Android', async () => {
+    await openResultsOn('android', async ({ backs, removed }) => {
+      expect(backs).lengthOf(1)
+      let handled: boolean | null | undefined
+      await act(async () => {
+        handled = backs[0]()
+      })
+      expect(handled).equals(true)
+      expect(
+        document.querySelector('[data-testid="account-search-results"]')
+      ).equals(null)
+      expect(removed()).equals(1)
+    })
+  })
   it('bounds results above an already-open keyboard and updates after keyboard changes', async () => {
     const getDimensions = Dimensions.get.bind(Dimensions)
     Dimensions.get = () => ({ width: 375, height: 667, scale: 1, fontScale: 1 })
@@ -109,6 +188,136 @@ describe('account selection screen', () => {
       Keyboard.addListener = listen
     }
   })
+  for (const [os, event] of [
+    ['ios', 'keyboardWillChangeFrame'],
+    ['web', 'keyboardDidShow']
+  ] as const) {
+    it(`keeps the results open and re-bounds them when the keyboard frame changes on ${os}, drawing nothing again when nothing moved`, async () => {
+      const originalOS = Platform.OS
+      const getDimensions = Dimensions.get.bind(Dimensions)
+      const metrics = Keyboard.metrics?.bind(Keyboard)
+      const listen = Keyboard.addListener.bind(Keyboard)
+      const callbacks = new Map<string, (event: any) => void>()
+      Object.defineProperty(Platform, 'OS', { value: os, configurable: true })
+      Dimensions.get = () => ({
+        width: 375,
+        height: 667,
+        scale: 1,
+        fontScale: 1
+      })
+      Keyboard.metrics = () => ({
+        screenX: 0,
+        screenY: 180,
+        width: 375,
+        height: 300
+      })
+      Keyboard.addListener = ((
+        name: string,
+        callback: (event: any) => void
+      ) => {
+        callbacks.set(name, callback)
+        return {
+          remove() {
+            callbacks.delete(name)
+          }
+        }
+      }) as typeof Keyboard.addListener
+      let commits = 0
+      try {
+        await mount(
+          <React.Profiler
+            id="add-people"
+            onRender={() => {
+              commits++
+            }}
+          >
+            <AddPeopleScreen
+              client={client()}
+              group={group}
+              scopeName="Demo"
+              onDone={() => {}}
+              onCancel={() => {}}
+            />
+          </React.Profiler>
+        )
+        await fill('Search users', 'M')
+        await settle()
+        const panel = (): HTMLElement | null =>
+          document.querySelector('[data-testid="account-search-results"]')
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(168)
+        // The keyboard's own strip can change its frame after the last key,
+        // with the field where it was: the results stay, bounded above it.
+        await act(async () => {
+          callbacks.get(event)!({ endCoordinates: { screenY: 140 } })
+        })
+        await settle()
+        expect(panel()).not.equals(null)
+        expect(find('Select Mookie B')).not.equals(undefined)
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+        // The frame changes again, after another key, with the keyboard and
+        // the field where they were: the results are not drawn again.
+        const before = commits
+        await act(async () => {
+          callbacks.get(event)!({ endCoordinates: { screenY: 140 } })
+        })
+        await settle()
+        expect(commits).equals(before)
+        expect(Number.parseFloat(panel()!.style.maxHeight)).equals(128)
+      } finally {
+        await unmount()
+        Object.defineProperty(Platform, 'OS', {
+          value: originalOS,
+          configurable: true
+        })
+        Dimensions.get = getDimensions
+        Keyboard.metrics = metrics
+        Keyboard.addListener = listen
+      }
+    })
+  }
+  it("runs no search for the old words when a screen reader's Clear empties the field", async () => {
+    const asked: string[] = []
+    const api = client()
+    const search = api.searchPeopleAccounts.bind(api)
+    api.searchPeopleAccounts = async (group, q, excluded) => {
+      asked.push(q)
+      return await search(group, q, excluded)
+    }
+    await mount(
+      <AddPeopleScreen
+        client={api}
+        group={group}
+        scopeName="Demo"
+        onDone={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Search users', 'M')
+    await settle()
+    const field = document.querySelector<HTMLInputElement>(
+      'input[aria-label="Search users"]'
+    )!
+    await act(async () => {
+      field.blur()
+    })
+    const before = asked.length
+    // A press from the reader's cursor: a click with no pointer, with focus
+    // outside the field. Focus lands in the field once it is empty.
+    await act(async () => {
+      find('Clear Search users')!.dispatchEvent(
+        new document.defaultView!.MouseEvent('click', {
+          bubbles: true,
+          cancelable: true,
+          detail: 0
+        })
+      )
+    })
+    await settle()
+    expect(field.value).equals('')
+    expect(document.activeElement).equals(field)
+    expect(asked.slice(before), 'no search for the old words').deep.equals([])
+  })
+
   it('selects multiple accounts, excludes selections, removes them and submits pills alone', async () => {
     const api = client()
     const sent: string[] = []

@@ -1,3 +1,13 @@
+import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../src/common/gameSocket'
+import {
+  SCORING_FEATURE_HEADER,
+  SCORING_FEATURES
+} from '../../src/common/scoring/teamRecord'
+import { fetchShowingCause } from './fetchCause'
+
 /**
  * Reads stored state back through the API, so "shown" can be told from "saved". Pass
  * the result to `expect` in a checkpoint's `readBack`.
@@ -7,11 +17,27 @@ export async function readJson(
   path: string,
   init: RequestInit = {}
 ): Promise<unknown> {
-  const response = await fetch(new URL(path, origin), init)
+  // It reads as this checkout's app does, naming the scoring records it can
+  // read and its protocol: the API refuses a game's newer records to a
+  // reader that does not, and a game with override slots to an older app.
+  const headers = new Headers(init.headers)
+  if (!headers.has(SCORING_FEATURE_HEADER))
+    headers.set(SCORING_FEATURE_HEADER, SCORING_FEATURES)
+  if (!headers.has(PROTOCOL_HEADER))
+    headers.set(PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL))
+  const response = await fetchShowingCause(new URL(path, origin), {
+    ...init,
+    headers
+  })
   if (!response.ok) {
-    throw new Error(
+    // The read-back layer saw the API refuse: a failed check, not a broken
+    // test (`isAssertion`). A fetch that got no answer at all still throws
+    // as it came, from fetchShowingCause.
+    const refused = new Error(
       `Read-back of ${path} answered ${response.status}, not the stored state`
     )
+    refused.name = 'AssertionError'
+    throw refused
   }
   return await response.json()
 }

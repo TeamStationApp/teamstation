@@ -11,14 +11,12 @@ const appHelpers = [
   'src/test/fakeScoreboardSocket.ts',
   'src/test/PagedListStandIn.tsx',
   'src/test/responderDrag.ts',
-  'src/test/scoringHelpers.ts',
-  'src/test/scoreboardServer.e2e.ts'
+  'src/test/scoringHelpers.ts'
 ]
 // Under src/test, but left out of tsconfig.server.test.json.
 const serverExcluded = [
   ...appHelpers,
   'src/test/scoringBrowser.e2e.ts',
-  'src/test/chatBrowserLegacyActions.e2e.ts',
   'src/test/nativeLocationFailure.ts'
 ]
 const ignore = patterns => patterns.flatMap(p => ['--ignore-pattern', p])

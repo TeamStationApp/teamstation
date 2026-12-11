@@ -1,13 +1,13 @@
-import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
+import { requireInProcessMasonHome } from './masonHome'
 import { BlockedError } from './result'
-import type { LocalSettings } from './settings'
+import { currentRun, runVars } from './runScope'
+import { requireMasonBin, UNDER_RUNNER } from './settings'
 
-/** The part of the maestro-d client the framework uses. */
+/** The part of the Mason client the framework uses. */
 export interface MaestroDevice {
   [command: string]: any
   screenshot: () => Promise<Uint8Array>
@@ -23,35 +23,68 @@ export interface MaestroDaemon {
   shutdown: () => Promise<unknown>
 }
 
-function clientRoot(settings: LocalSettings): string {
-  return resolve(
-    settings.maestroClientRoot ??
-      join(homedir(), 'git', 'maestro-d', 'npm', 'maestro-d')
-  )
+/** The Mason client's module, as `@edge.app/mason-cli` exports it. */
+export interface MasonModule {
+  Mason: {
+    connect: (options: Record<string, unknown>) => Promise<MaestroDaemon>
+  }
 }
 
-export function maestroBin(settings: LocalSettings): string {
-  return (
-    settings.maestroBin ?? join(homedir(), '.maestro-d', 'bin', 'maestro-d')
-  )
+/** What the devops runner hands the harness: its connected clients, and the client module when it has one. */
+export interface HandedLive {
+  /** The client connected to the Mason target; a qualified id is attached through it. */
+  maestro?: {
+    attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
+  }
+  /** The client of the run's local daemon, which owns this machine's browser. */
+  browser?: {
+    attach: (options: Record<string, unknown>) => Promise<MaestroDevice>
+  }
+  /** The client module itself, `{ Mason }`'s class. */
+  Mason?: MasonModule['Mason']
 }
 
 /**
- * The client from its checkout, so TeamStation takes no dependency on it. A missing
- * build blocks the run and says how to make one.
+ * The clients the runner handed over for the run that is going
+ * (`runScope.ts` `inRun`, which `runScenario` opens), else undefined.
  */
-export function maestroClient(settings: LocalSettings): {
-  MaestroD: {
-    connect: (options: Record<string, unknown>) => Promise<MaestroDaemon>
-  }
-} {
-  const root = clientRoot(settings)
-  if (!existsSync(join(root, 'dist', 'cjs', 'index.js'))) {
+export function handedLive(): HandedLive | undefined {
+  return currentRun()?.live
+}
+
+/**
+ * The Mason client: the run's handed one, else `@edge.app/mason-cli`
+ * from the package directory the runner names (`MASON_CLI_ROOT`), so
+ * TeamStation takes no dependency on it. Blocked without either, and
+ * before either is handed out, without the run's Mason homes or when this
+ * process's MASON_DAEMON_HOME, which a client in this process reads, is not
+ * the run's (`masonHome.ts`): it would otherwise fall back to, or reach,
+ * another daemon home.
+ */
+export function handedClient(env = runVars()): MasonModule {
+  requireInProcessMasonHome(env)
+  const handed = handedLive()
+  if (handed?.Mason != null) return { Mason: handed.Mason }
+  const root = env.MASON_CLI_ROOT
+  if (root == null || root === '') {
     throw new BlockedError(
-      `maestro-d client is not built at ${root}: run \`npm run build\` there`
+      `no Mason client was handed over: ${UNDER_RUNNER} (MASON_CLI_ROOT is not set)`
     )
   }
-  return createRequire(join(root, 'package.json'))('maestro-d')
+  const dir = resolve(root)
+  if (!existsSync(join(dir, 'dist', 'cjs', 'index.js'))) {
+    throw new BlockedError(
+      `no Mason client was handed over: no built @edge.app/mason-cli client at ${dir}; ${UNDER_RUNNER}`
+    )
+  }
+  return createRequire(join(dir, 'package.json'))(
+    '@edge.app/mason-cli'
+  ) as MasonModule
+}
+
+/** Where a Mason target serves its devices. */
+export function devicesUrl(origin: string): string {
+  return `${origin.replace(/\/+$/, '')}/api/v2/test-devices`
 }
 
 /** The part of a hub client the framework uses (maestro-d `docs/daemon/js.md`). */
@@ -60,7 +93,7 @@ export interface MaestroHubClient {
   close: () => Promise<unknown>
 }
 
-/** A device on a maestro-d hub: `<udid>@<hub>`. Always a real one. */
+/** A device on the Mason target: `<udid>@<node>`. Always a real one. */
 export function isHubDevice(device: string): boolean {
   return device.includes('@')
 }
@@ -84,21 +117,17 @@ export const HUB_RENEW_MS = 20 * 60 * 1000
  */
 export function hubDaemon(
   hub: MaestroHubClient,
-  defaults: Record<string, unknown> = {},
   renewEveryMs = HUB_RENEW_MS
 ): MaestroDaemon {
   const renewals: Array<ReturnType<typeof setInterval>> = []
   return {
     attach: async options => {
-      const attach = {
-        ...defaults,
-        ...Object.fromEntries(
-          Object.entries(options).filter(
-            ([key]) =>
-              key !== 'flowDir' && key !== 'outputDir' && key !== 'device'
-          )
+      const attach = Object.fromEntries(
+        Object.entries(options).filter(
+          ([key]) =>
+            key !== 'flowDir' && key !== 'outputDir' && key !== 'device'
         )
-      }
+      )
       const device = await hub.lease({
         device: options.device,
         ttlSec: HUB_LEASE_SEC,
@@ -156,66 +185,95 @@ export function routingDaemon(
   }
 }
 
-/**
- * One daemon per run, with `maestro-d ps` logged first so a holder is
- * visible. With `maestroHub` set, a `<udid>@<hub>` device goes through the
- * hub instead, through which nothing is spawned here.
- */
-export async function connectDaemon(
-  settings: LocalSettings,
-  name: string
-): Promise<MaestroDaemon> {
-  const local = async (): Promise<MaestroDaemon> =>
-    await connectLocal(settings, name)
-  const hubSettings = settings.maestroHub
-  if (hubSettings == null) return await local()
-  return routingDaemon(async () => {
-    const { address, tokenFile, teamId } = hubSettings
-    if (!existsSync(tokenFile)) {
-      throw new BlockedError(`maestro-d hub token is not at ${tokenFile}`)
-    }
-    // The client still packs and uploads files with the local binary.
-    const bin = maestroBin(settings)
-    if (existsSync(bin)) process.env.MAESTRO_D_BIN = bin
-    const { MaestroD } = maestroClient(settings)
-    const hub = (await MaestroD.connect({
-      hub: address,
-      token: readFileSync(tokenFile, 'utf8').trim()
-    })) as unknown as MaestroHubClient
-    return hubDaemon(hub, teamId == null ? {} : { teamId })
-  }, local)
+/** How `connectDaemon` opens what it routes to. */
+export interface ConnectOptions {
+  env?: NodeJS.ProcessEnv
+  /** Who holds a lease this process takes on the target, as listings show it. */
+  holder?: string
+  /** More of the local daemon's connect options (`idleTimeout`). */
+  local?: Record<string, unknown>
+  /** Called with the local daemon once it is open. */
+  opened?: (daemon: MaestroDaemon) => void
 }
 
-async function connectLocal(
-  settings: LocalSettings,
-  name: string
-): Promise<MaestroDaemon> {
-  const bin = maestroBin(settings)
-  if (!existsSync(bin)) {
-    throw new BlockedError(`maestro-d binary is not at ${bin}`)
+/**
+ * The Mason target's devices, through the handed client: the runner's own
+ * connected client when it handed one over (it already holds the leases),
+ * else `Mason.connect({ url: <MASON_URL>/api/v2/test-devices, token:
+ * MASON_API_KEY })`, which leases each device as it attaches. Blocked
+ * without both variables.
+ */
+async function openTarget(options: ConnectOptions): Promise<MaestroDaemon> {
+  const env = options.env ?? runVars()
+  const live = handedLive()?.maestro
+  if (live != null) {
+    return {
+      // The runner leased the device; run directories are this machine's.
+      attach: async ({ flowDir: _localDir, ...attach }) =>
+        await live.attach(attach),
+      // The runner's client outlives the scenario: the runner closes it.
+      shutdown: async () => undefined
+    }
   }
-  process.env.MAESTRO_D_BIN = bin
-  if (settings.maestroHome != null) {
-    process.env.MAESTRO_RUNNER_HOME = settings.maestroHome
-  }
-  // To stderr: `run` and `detect` print their result as JSON on stdout.
-  console.error(execFileSync(bin, ['ps'], { encoding: 'utf8' }).trim())
-  const { MaestroD } = maestroClient(settings)
-  const daemon = await MaestroD.connect({ name, bin })
-  if (process.env.MAESTRO_D_HUB == null) return daemon
-  if (daemon.hub !== true || daemon.close == null) {
+  const url = env.MASON_URL
+  const token = env.MASON_API_KEY
+  if (url == null || url === '' || token == null || token === '') {
     throw new BlockedError(
-      'The configured maestro-d client must support hub leases'
+      `a device by its qualified id needs a Mason target: MASON_URL and MASON_API_KEY are not set; ${UNDER_RUNNER}`
     )
   }
-  // The caller already leased this device. Run directories belong to this
-  // machine, and the shared hub outlives the scenario.
-  const close = daemon.close.bind(daemon)
-  return {
-    attach: async ({ flowDir: _localDir, ...options }) =>
-      await daemon.attach(options),
-    shutdown: close
-  }
+  const { Mason } = handedClient(env)
+  const target = (await Mason.connect({
+    url: devicesUrl(url),
+    token
+  })) as unknown as MaestroHubClient
+  const { holder } = options
+  return hubDaemon(
+    holder == null
+      ? target
+      : {
+          lease: async lease => await target.lease({ ...lease, holder }),
+          close: async () => await target.close()
+        }
+  )
+}
+
+/**
+ * A daemon on this machine, `name`, for a browser or a simulator:
+ * `Mason.connect({ daemon: name, hub: false })` with the handed binary
+ * (MASON_CLI_BIN, never `mason` from PATH).
+ */
+async function openLocal(
+  name: string,
+  options: ConnectOptions
+): Promise<MaestroDaemon> {
+  const env = options.env ?? runVars()
+  const bin = requireMasonBin(env)
+  const { Mason } = handedClient(env)
+  const daemon = await Mason.connect({
+    ...options.local,
+    daemon: name,
+    hub: false,
+    bin
+  })
+  options.opened?.(daemon)
+  return daemon
+}
+
+/**
+ * One daemon per run: a qualified id, `<udid>@<node>`, goes to the Mason
+ * target, anything else (a browser, a simulator) to this machine's daemon
+ * `name`. Each opens the first time a device needs it; nothing is read
+ * from a file and nothing is spawned here.
+ */
+export async function connectDaemon(
+  name: string,
+  options: ConnectOptions = {}
+): Promise<MaestroDaemon> {
+  return routingDaemon(
+    async () => await openTarget(options),
+    async () => await openLocal(name, options)
+  )
 }
 
 /**

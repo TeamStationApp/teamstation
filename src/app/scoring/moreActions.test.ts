@@ -4,7 +4,7 @@ import { describe, it } from 'mocha'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
-import { moreEligibility, type MoreInput } from './moreActions'
+import { MORE_GROUPS, moreEligibility, type MoreInput } from './moreActions'
 import { asScoringPlay } from './scoringContract'
 import { runnerReasons } from './scoringFlow'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -32,6 +32,16 @@ function resolveHomes(state: ScoringState): ScoringState {
   return state
 }
 describe('More local scoring actions', function () {
+  it('offers no Double Play: a double play is a ball in play, in Swing and Bunt', function () {
+    expect(MORE_GROUPS.map(group => group.label)).not.include('Ball in play')
+    expect(
+      MORE_GROUPS.flatMap(group => [...group.actions] as string[])
+    ).not.include('Double Play')
+    const state = initial(1)
+    expect(
+      more(state, { action: 'Double Play' } as unknown as MoreInput)
+    ).equals(state)
+  })
   for (const action of [
     'Hit by Pitch',
     'Intentional Walk',

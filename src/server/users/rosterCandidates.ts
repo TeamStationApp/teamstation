@@ -7,7 +7,7 @@ import {
   DEFAULT_PLAYER_NAME_PRIVACY,
   type PlayerNamePrivacy
 } from '../../common/playerNamePrivacy'
-import { wordsOf } from '../../common/search/match'
+import { ownWords, wordsOf } from '../../common/search/match'
 import type { SearchAsk } from '../../common/search/types'
 import { teamsOfRow } from '../../common/teamLists'
 import {
@@ -77,9 +77,9 @@ export interface RosterCandidate {
   tier: CandidateTier
   /**
    * The typed words, folded, that found this player by a name the asker
-   * may find them by: what the phone keeps to find them again offline. A
-   * search keeps anybody any one typed word finds, so it may be fewer than
-   * were typed. Absent when nothing typed found them.
+   * may find them by: what the phone keeps to find them again offline. The
+   * search keeps only somebody every typed word finds, so it is every word
+   * typed. Absent when nothing was typed.
    */
   matched?: string[]
   /**
@@ -474,32 +474,63 @@ export async function rosterRows(
  * Whether the typed words find a row the asker does not read in full: each
  * starts a word of the name the row shows, or the stored first and last
  * names are both typed whole (each word of them), the other words starting
- * a word of either or of the shown name. A stored half alone finds nobody.
+ * a word of either or of the shown name. Either way each typed word has a
+ * word of its own (`ownWords`), and each stored word typed whole its own
+ * typed word: "ma man" does not find "Manny M.". A stored half alone finds
+ * nobody. The search decides with `shownMatchWords`, which also names the
+ * words that found the row; this is its yes or no, for the rule's tests.
  */
 export function shownMatches(
   words: readonly string[],
   shown: string,
   row: { first_name: string | null; last_name: string | null }
 ): boolean {
+  return shownMatchWords(words, shown, row) != null
+}
+
+/**
+ * The name words that found the row as `shownMatches` finds it, or null when
+ * it does not: the shown name's words, or the stored first and last names'
+ * words and the shown words beside them. The ranking scores the typed words
+ * on these, so a row found by its stored names ranks as one read in full.
+ */
+export function shownMatchWords(
+  words: readonly string[],
+  shown: string,
+  row: { first_name: string | null; last_name: string | null }
+): string[] | null {
   // Split as the search splits what was typed: on spaces, hyphens and
   // punctuation, so a hyphenated surname is its words.
   const typed = words.flatMap(word => wordsOf(word))
   const label = wordsOf(shown)
-  const onLabel = (word: string): boolean =>
-    label.some(each => each.startsWith(word))
-  if (typed.every(onLabel)) return true
+  const everyOwn = (names: readonly string[]): boolean =>
+    ownWords(typed, names, starts).length === typed.length
+  if (everyOwn(label)) return label
   const halves = [
     wordsOf(row.first_name ?? ''),
     wordsOf(row.last_name ?? '')
   ].filter(half => half.length > 0)
-  if (halves.length < 2) return false
+  if (halves.length < 2) return null
   const stored = halves.flat()
-  return (
-    stored.every(part => typed.includes(part)) &&
-    typed.every(
-      word => onLabel(word) || stored.some(part => part.startsWith(word))
-    )
+  // A shown word that starts a stored one is that word, shown cut short.
+  const others = label.filter(
+    each => !stored.some(part => part.startsWith(each))
   )
+  const found = [...stored, ...others]
+  return ownWords(stored, typed, same).length === stored.length &&
+    everyOwn(found)
+    ? found
+    : null
+}
+
+/** Whether `typed` starts the name word `name`. */
+function starts(typed: string, name: string): boolean {
+  return name.startsWith(typed)
+}
+
+/** Whether a stored word was typed whole. */
+function same(part: string, typed: string): boolean {
+  return part === typed
 }
 
 /**

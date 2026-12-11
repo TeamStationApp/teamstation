@@ -12,14 +12,10 @@ import { useComposedEventHandler } from 'react-native-reanimated'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import {
-  FLOATING_BOTTOM_REM,
-  FLOATING_HEIGHT_REM,
-  NAV_CLEARANCE_REM
-} from './AppNav'
+import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
 import { type ContentInset, ContentInsetContext } from './contentInset'
 import { useHeaderSlot } from './headerSlot'
-import { navContentBottom } from './navClearance'
+import { navBarTop } from './navClearance'
 import {
   useNavAnimatedScroll,
   useNavCompactScroll,
@@ -27,7 +23,7 @@ import {
 } from './navCompact'
 import { isWorkletHandler, pageScroller } from './PageScrollView'
 import { useActiveRef, usePageSliding } from './TabPages'
-import { useBreakpoint } from './useBreakpoint'
+import { type Breakpoint, useBreakpoint } from './useBreakpoint'
 
 export interface ScreenProps {
   children: React.ReactNode
@@ -88,28 +84,82 @@ export interface ScreenProps {
   pagedList?: boolean
 }
 
+/** What a page's bottom depends on. */
+export interface ScreenBottomAt {
+  theme: Theme
+  breakpoint: Breakpoint
+  platform: string
+  insetBottom: number
+  /** The bar's measured height, once it has reported one. */
+  navigationHeight?: number
+  /** The offline banner's height while it shows. */
+  banner?: number
+}
+
+/** What the floating bar's top depends on. */
+export type FloatingBarAt = Pick<
+  ScreenBottomAt,
+  'theme' | 'platform' | 'insetBottom' | 'navigationHeight' | 'banner'
+>
+
 /**
- * The space below a screen's last row: the column's own margin, or on a phone
- * the clearance the floating nav capsule needs, and either way the offline
- * banner's height while it shows.
- *
+ * How far above the window's bottom a phone's floating bar's top stands: the
+ * page's end and every control that floats over the page stand from it.
  */
-export function useScreenBottom(): number {
-  const theme = useTheme()
-  const breakpoint = useBreakpoint()
-  const insets = useInsets()
-  const { navigationHeight, bannerHeight: banner = 0 } = useHeaderSlot()
-  if (breakpoint !== 'phone') return theme.rem(theme.spaceLgRem) + banner
-  return (
-    (navigationHeight ?? theme.rem(FLOATING_HEIGHT_REM)) +
-    navContentBottom(
-      Platform.OS,
-      theme.rem(FLOATING_BOTTOM_REM),
-      insets.bottom,
-      banner
-    ) +
-    theme.rem(2)
+export function floatingBarTop(at: FloatingBarAt): number {
+  const { theme, platform, insetBottom, navigationHeight, banner = 0 } = at
+  return navBarTop(
+    platform,
+    navigationHeight ?? theme.rem(FLOATING_HEIGHT_REM),
+    theme.rem(FLOATING_BOTTOM_REM),
+    insetBottom,
+    banner
   )
+}
+
+/**
+ * The space below a page's last card: on a phone the bar's top and one card
+ * margin over it, so the last card sits that margin above the bar as it does
+ * from the window's sides; elsewhere the column's own margin. Either way it
+ * includes the offline banner while it shows. A compact bar is drawn within
+ * the full one, so it never covers the card, and content never moves with it.
+ */
+export function screenBottomFor(at: ScreenBottomAt): number {
+  const { theme, breakpoint, banner = 0 } = at
+  if (breakpoint !== 'phone') return theme.rem(theme.spaceLgRem) + banner
+  return floatingBarTop(at) + theme.rem(edgeMarginRem(theme, 'phone'))
+}
+
+/**
+ * Where a control that floats over the page stands (Search's field, the DJ
+ * toast): on a phone two rem above the bar's top, clear of the last card's
+ * margin; elsewhere the page's own bottom.
+ */
+export function dockBottomFor(at: ScreenBottomAt): number {
+  if (at.breakpoint !== 'phone') return screenBottomFor(at)
+  return floatingBarTop(at) + at.theme.rem(2)
+}
+
+function useScreenBottomAt(): ScreenBottomAt {
+  const { navigationHeight, bannerHeight } = useHeaderSlot()
+  return {
+    theme: useTheme(),
+    breakpoint: useBreakpoint(),
+    platform: Platform.OS,
+    insetBottom: useInsets().bottom,
+    navigationHeight,
+    banner: bannerHeight
+  }
+}
+
+/** The space below the page's last card (`screenBottomFor`). */
+export function useScreenBottom(): number {
+  return screenBottomFor(useScreenBottomAt())
+}
+
+/** Where a control floating over the page stands (`dockBottomFor`). */
+export function useDockBottom(): number {
+  return dockBottomFor(useScreenBottomAt())
 }
 
 /**
@@ -229,7 +279,6 @@ export function Screen(props: ScreenProps): React.ReactElement {
       style={[
         styles.column,
         breakpoint !== 'phone' && styles.columnWide,
-        breakpoint === 'phone' && styles.clearOfNav,
         { paddingLeft: side.left, paddingRight: side.right },
         { paddingBottom: bottom },
         wide && styles.columnFull,
@@ -317,12 +366,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   centreContent: {
     justifyContent: 'center'
-  },
-  // The three destinations float over the content now rather than sitting in a
-  // bar beneath it, so the last row of a list has to clear the capsule. Without
-  // this the bottom team on the home screen reads through frosted glass.
-  clearOfNav: {
-    paddingBottom: theme.rem(NAV_CLEARANCE_REM)
   },
   column: {
     width: '100%',

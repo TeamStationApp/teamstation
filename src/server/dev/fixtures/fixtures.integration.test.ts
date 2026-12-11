@@ -4,9 +4,10 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
-import { Pool } from 'pg'
+import { Client, Pool } from 'pg'
 
 import { buildSchedule } from '../../../common/scheduler/engine'
+import { gumboOfUserId, userIdOfGumbo } from '../../../common/userId'
 import { migrations } from '../../../migrate/migrations'
 import { migrateUp } from '../../../migrate/runner'
 import {
@@ -15,10 +16,15 @@ import {
 } from '../../../migrate/testDatabase'
 import { readPasswordRecord } from '../../auth/passwords'
 import { preparePreview } from '../../autoScheduler/previews'
+import { createDm } from '../../chat/dms'
 import { type Database, makeDatabase } from '../../db/database'
 import { accountMailEnabled } from '../../email/accountMail'
 import { hasPendingNotifications, inbox } from '../../notifications/inbox'
 import { serverConfig } from '../../serverConfig'
+import {
+  USER_NOTICES_CHANNEL,
+  type UserNoticePayload
+} from '../../socket/userNotices'
 import { createAccount, type FixtureManifest, makeNonce } from './accounts'
 import { isTestAddress, splitMailbox, testAddress } from './address'
 import { refuseRealAddresses, runBaseline } from './baseline'
@@ -30,11 +36,14 @@ import {
   WORLDS
 } from './cli'
 import { runCoachGame } from './coachGame'
+import { runConversation } from './conversation'
+import { runIdentityFullWidth } from './identityFullWidth'
 import { DATED_DAYS, runMessaging, runMessagingDated } from './messaging'
 import { NODE_SETTINGS, UNSET_SETTINGS } from './nodeSettings'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
 import { runRefreshNotices } from './refreshNotices'
+import { runScoringField } from './scoringField'
 import {
   hasGroupCoordinates,
   runSearch,
@@ -406,11 +415,54 @@ describe('fixture worlds', function () {
   })
 
   it('pending-history isolates small, empty and paginated inboxes behind resolved history', async function () {
-    const world = await runPendingHistory({
-      db: the(),
-      mailbox: MAILBOX,
-      nonce: makeNonce()
-    })
+    // What a shared stack's API workers hear while the world is seeded.
+    const heard: UserNoticePayload[] = []
+    let barrier: (() => void) | undefined
+    const listener = new Client({ connectionString: scratchUrl })
+    await listener.connect()
+    let world: FixtureManifest
+    try {
+      listener.on('notification', message => {
+        if (message.channel === 'fixture_notices_barrier') barrier?.()
+        else if (message.payload != null)
+          heard.push(JSON.parse(message.payload) as UserNoticePayload)
+      })
+      await listener.query(`listen ${USER_NOTICES_CHANNEL}`)
+      await listener.query('listen fixture_notices_barrier')
+      world = await runPendingHistory({
+        db: the(),
+        mailbox: MAILBOX,
+        nonce: makeNonce()
+      })
+      // Notices arrive in commit order: once this one has, so has the seed's.
+      const arrived = new Promise<void>(resolve => {
+        barrier = resolve
+      })
+      await sql`select pg_notify('fixture_notices_barrier', '')`.execute(the())
+      await arrived
+    } finally {
+      await listener.end()
+    }
+    // Some 60,000 rows, told a role at a time: never a notice a row, which
+    // starved a shared stack's pool as each worker asked who to tell.
+    expect(heard.filter(notice => notice.r != null).length).equals(0)
+    expect(heard.length).lessThan(100)
+    const told = (userId: string): boolean =>
+      heard.some(
+        notice => notice.t === 'badge' && notice.u?.includes(userId) === true
+      )
+    for (const role of Object.keys(world.accounts))
+      expect(told(world.accounts[role].userId), role).equals(true)
+    for (const role of ['small', 'empty', 'paged', 'sent', 'history'])
+      expect(
+        heard.some(
+          notice =>
+            notice.s?.some(
+              ([kind, id]) => kind === 'team' && id === world.ids[`${role}Team`]
+            ) === true
+        ),
+        role
+      ).equals(true)
     for (const [role, expected] of [
       ['small', 3],
       ['empty', 0],
@@ -647,6 +699,13 @@ describe('fixture worlds', function () {
     expect(roleOf('assistant')).deep.equals(['assistant'])
     expect(roleOf('scorekeeper')).deep.equals(['scorekeeper'])
     expect(roleOf('peer')).deep.equals(['scorekeeper'])
+    // The game page's scheduling answers 503 on a node without the cutover.
+    const ready = await the()
+      .selectFrom('system_settings')
+      .select('value')
+      .where('key', '=', 'creation.hierarchyReady')
+      .executeTakeFirstOrThrow()
+    expect(ready.value).equals(true)
     for (const account of Object.values(world.accounts)) {
       expect(isTestAddress(MAILBOX, account.email)).equals(true)
     }
@@ -990,7 +1049,8 @@ describe('fixture worlds', function () {
     let made = 0
     const post = async (files: number): Promise<string> => {
       made += 1
-      const id = `msg_${String(made).padStart(26, 'a')}`
+      // chat_messages ids are msg_ and 26 base32 letters (a–z, 2–7): no 0 or 1.
+      const id = `msg_${'abcdefgh'[made].padStart(26, 'a')}`
       await the()
         .transaction()
         .execute(async trx => {
@@ -1052,6 +1112,243 @@ describe('fixture worlds', function () {
       new Date(times.find(row => row.id === id)!.created_at).getTime()
     const days = (at(one) - at(two)) / (24 * 60 * 60 * 1000)
     expect(days).greaterThan(DATED_DAYS - 0.01)
+  })
+
+  it("conversation world lets the holder name the viewer and the switcher, and the viewer name the holder, and keeps the other chats' members", async function () {
+    const world = await runConversation({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    const id = (role: string): string => world.accounts[role].userId
+    const members = async (team: string): Promise<string[]> =>
+      (
+        await the()
+          .selectFrom('chat_members')
+          .innerJoin(
+            'chat_conversations',
+            'chat_conversations.id',
+            'chat_members.conversation_id'
+          )
+          .select('chat_members.user_id')
+          .where('chat_conversations.kind', '=', 'teamMembers')
+          .where('chat_conversations.scope_id', '=', team)
+          .where('chat_members.left_at', 'is', null)
+          .execute()
+      )
+        .map(row => row.user_id)
+        .sort()
+    const roles = (...names: string[]): string[] => names.map(id).sort()
+    // Before the Bitterns, both refused with 403 notCandidate.
+    const viewerDm = await createDm(the(), id('viewer'), [
+      id('holder'),
+      id('peer')
+    ])
+    expect(viewerDm.created).equals(true)
+    const holderDm = await createDm(the(), id('holder'), [
+      id('viewer'),
+      id('switcher')
+    ])
+    expect(holderDm.created).equals(true)
+    expect(await members(world.ids.bitterns)).deep.equals(
+      roles('holder', 'viewer', 'switcher')
+    )
+    expect(await members(world.ids.herons)).deep.equals(
+      roles('peer', 'viewer', 'jordanAvery', 'jordanAbbott', 'switcher')
+    )
+    expect(await members(world.ids.quails)).deep.equals(roles('peer', 'viewer'))
+    expect(await members(world.ids.cranes)).deep.equals(roles('peer', 'viewer'))
+    expect(await members(world.ids.larks)).deep.equals(
+      roles('holder', 'locked')
+    )
+    expect(await members(world.ids.dippers)).deep.equals(
+      roles('holder', 'former')
+    )
+  })
+
+  it('conversation gives the avatar viewer a DM with a pictured, a broken and an unpictured teammate', async function () {
+    const kept: string[] = []
+    const keepPicture = async (key: string): Promise<void> => {
+      kept.push(key)
+    }
+    const world = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture }
+    )
+    expect(world.ids.pictures).equals('stored')
+    const { avatarViewer, avatarPhoto, avatarBroken, avatarNone } =
+      world.accounts
+    const paths = new Map(
+      (
+        await the()
+          .selectFrom('users')
+          .select(['id', 'avatar_path'])
+          .where(
+            'id',
+            'in',
+            [avatarPhoto, avatarBroken, avatarNone].map(
+              account => account.userId
+            ) as never
+          )
+          .execute()
+      ).map(row => [row.id, row.avatar_path])
+    )
+    const photo = paths.get(avatarPhoto.userId)!
+    const broken = paths.get(avatarBroken.userId)!
+    expect(photo).match(/^images\/user\/[0-9a-f]{32}$/)
+    expect(broken).match(/^images\/user\/[0-9a-f]{32}$/)
+    expect(paths.get(avatarNone.userId)).equals(null)
+    // The photo is in the Space at both sizes; the broken picture is not.
+    expect(kept).deep.equals([`${photo}-96.png`, `${photo}-192.png`])
+    for (const account of [avatarPhoto, avatarBroken, avatarNone]) {
+      const role = account.role
+      const members = await the()
+        .selectFrom('chat_members')
+        .select('user_id')
+        .where('conversation_id', '=', world.ids[role])
+        .orderBy('user_id')
+        .execute()
+      expect(members.map(row => row.user_id).sort(), role).deep.equals(
+        [avatarViewer.userId, account.userId].sort()
+      )
+    }
+    // The main viewer's list is not the probe's.
+    const viewerChats = await the()
+      .selectFrom('chat_members')
+      .select('conversation_id')
+      .where('user_id', '=', world.accounts.viewer.userId as never)
+      .execute()
+    expect(
+      viewerChats.some(row =>
+        [world.ids.avatarPhoto, world.ids.jays].includes(row.conversation_id)
+      )
+    ).equals(false)
+
+    const bare = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture: null }
+    )
+    expect(bare.ids.pictures).equals('none')
+    const none = await the()
+      .selectFrom('users')
+      .select('avatar_path')
+      .where('id', '=', bare.accounts.avatarPhoto.userId as never)
+      .executeTakeFirstOrThrow()
+    expect(none.avatar_path).equals(null)
+    expect('picturesFailure' in bare.ids).equals(false)
+
+    // A Space that refuses the put: no pictures, and the manifest says why.
+    const refused = await runConversation(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async () => {
+          throw new Error('the Space answered 403 AccessDenied')
+        }
+      }
+    )
+    expect(refused.ids.pictures).equals('none')
+    expect(refused.ids.picturesFailure).equals(
+      'the Space answered 403 AccessDenied'
+    )
+  })
+
+  it('identity-full-width gives a full-width viewer with no scoring id and a migrated peer one group', async function () {
+    const world = await runIdentityFullWidth({
+      db: the(),
+      mailbox: MAILBOX,
+      nonce: makeNonce()
+    })
+    expect(world.world).equals('identity-full-width')
+    expect(world.identity).deep.equals({
+      fullWidthActors: ['fullWidth'],
+      legacyActors: ['legacyPeer'],
+      i2Target: 'new-empty'
+    })
+    const { fullWidth, legacyPeer } = world.accounts
+    const gumbos = await the()
+      .selectFrom('gumbo_ids')
+      .select(['user_id', 'gumbo_id'])
+      .where('user_id', 'in', [fullWidth.userId, legacyPeer.userId] as never)
+      .execute()
+    // The viewer is minted at or above 2^53, and no scoring id is its.
+    expect(gumboOfUserId(fullWidth.userId)).equals(null)
+    expect(gumbos.map(row => row.user_id)).deep.equals([legacyPeer.userId])
+    // The peer's id is its scoring id's.
+    expect(legacyPeer.userId).equals(userIdOfGumbo(Number(gumbos[0].gumbo_id)))
+    const members = await the()
+      .selectFrom('chat_members')
+      .select('user_id')
+      .where('conversation_id', '=', world.ids.group)
+      .execute()
+    expect(members.map(row => row.user_id).sort()).deep.equals(
+      [fullWidth.userId, legacyPeer.userId].sort()
+    )
+    for (const account of [fullWidth, legacyPeer]) {
+      const user = await the()
+        .selectFrom('users')
+        .innerJoin('user_emails', 'user_emails.user_id', 'users.id')
+        .select(['users.is_adult', 'users.login_enabled', 'user_emails.email'])
+        .where('users.id', '=', account.userId as never)
+        .executeTakeFirstOrThrow()
+      expect(user.is_adult, account.role).equals(true)
+      expect(user.login_enabled, account.role).equals(true)
+      expect(user.email, account.role).equals(account.email)
+    }
+  })
+
+  it('scoring-field keeps a valid and a broken pair of logos, and gives the teams neither', async function () {
+    const kept: string[] = []
+    const world = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async key => {
+          kept.push(key)
+        }
+      }
+    )
+    const { ids } = world
+    expect(ids.pictures).equals('stored')
+    const names = [
+      'logoValidAway',
+      'logoValidHome',
+      'logoBrokenAway',
+      'logoBrokenHome'
+    ]
+    for (const name of names)
+      expect(ids[name], name).match(/^images\/team\/[0-9a-f]{32}$/)
+    expect(new Set(names.map(name => ids[name])).size).equals(4)
+    expect(kept).deep.equals([
+      `${ids.logoValidAway}-96.png`,
+      `${ids.logoValidAway}-192.png`,
+      `${ids.logoValidHome}-96.png`,
+      `${ids.logoValidHome}-192.png`
+    ])
+    const teams = await the()
+      .selectFrom('teams')
+      .select('logo_path')
+      .where('id', 'in', [ids.awayTeam, ids.homeTeam] as never)
+      .execute()
+    expect(teams.map(team => team.logo_path)).deep.equals([null, null])
+
+    const bare = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      { keepPicture: null }
+    )
+    expect(bare.ids.pictures).equals('none')
+    expect(names.filter(name => name in bare.ids)).deep.equals([])
+    expect('picturesFailure' in bare.ids).equals(false)
+
+    // A Space that refuses the put: no logos, and the manifest says why.
+    const refused = await runScoringField(
+      { db: the(), mailbox: MAILBOX, nonce: makeNonce() },
+      {
+        keepPicture: async () => {
+          throw new Error('the Space answered 507 full')
+        }
+      }
+    )
+    expect(refused.ids.pictures).equals('none')
+    expect(refused.ids.picturesFailure).equals('the Space answered 507 full')
   })
 
   it('creates accounts with no role by default and distinct passwords', async function () {

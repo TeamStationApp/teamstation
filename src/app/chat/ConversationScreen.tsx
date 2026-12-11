@@ -139,6 +139,11 @@ export interface ConversationScreenProps {
   files?: ConversationFiles
   /** Swipe a message right to reply; on phones by default. */
   swipe?: boolean
+  /**
+   * Test-only: the history's keyboard coordination in place of the platform's.
+   * It is a hook, so the screen reads it once, when it mounts.
+   */
+  historyKeyboard?: typeof useChatHistoryKeyboard
   embedded?: boolean
   /** Wide workspaces keep their identity inside the conversation pane. */
   paneHeader?: boolean
@@ -171,16 +176,44 @@ export const OPEN_TRIES = 8
  */
 const JUMP_LANDING_QUIET_MS = 400
 
-/** An explicit jump's animated scroll, from its start until it lands. */
+/**
+ * How long after a jump's request a phone's history list may still be holding
+ * the jump's scroll. Legend List 3.6.0 holds an imperative scroll while it
+ * settles after a data change and runs it after at most 800 ms plus two
+ * stable frames (IMPERATIVE_SCROLL_SETTLE_MAX_WAIT_MS in runWhenReady,
+ * react-native.mjs:7013 and :7044). Recheck this on a Legend List upgrade.
+ */
+export const JUMP_SCROLL_START_MAX_MS = 900
+
+/**
+ * How many times a phone's list may answer a restore short of its target
+ * before the screen stops checking the row (each check is 150 ms later).
+ */
+const CUT_SHORT_ANSWERS = 8
+
+/**
+ * How near the end of the history a reader still counts as at its end: the
+ * same 48 the screen's follow checks use.
+ */
+const FOLLOW_THRESHOLD = 48
+
+/** An explicit jump's animated scroll, from its request until it lands. */
 interface JumpLanding {
   target: number
   timer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * The list may not have started the jump's scroll yet: nothing can land,
+   * and a drag does not end the landing, since the list runs the jump anyway.
+   */
+  held: boolean
+  holdTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 function endJumpLanding(
   landing: React.RefObject<JumpLanding | undefined>
 ): void {
   clearTimeout(landing.current?.timer)
+  clearTimeout(landing.current?.holdTimer)
   landing.current = undefined
 }
 
@@ -516,7 +549,25 @@ export function ConversationScreen(
   const jumpLanding = useRef<JumpLanding | undefined>(undefined)
   const gestureGeneration = useRef(0)
   const keyboardDragStart = useRef<number | undefined>(undefined)
-  const gestureOffset = useRef({ x: 0, y: 0 })
+  const gestureOffset = useRef<{
+    x: number
+    y: number
+    content: number
+    first: string | undefined
+  }>({ x: 0, y: 0, content: 0, first: undefined })
+  // Android: the last offset move only kept the rows still while older rows
+  // arrived above them (the first message changed and the offset moved by
+  // exactly what they added), or, later in the same touch, while those rows
+  // measured their real sizes. That move, and momentum after it, are the
+  // list's own; every other move under a finger cancels its hold or tap.
+  const listHeldRows = useRef(false)
+  // Android: the first message when the finger on the list came down.
+  const touchFirst = useRef<string | undefined>(undefined)
+  // Android: the last offset move was the list's own, by what the content
+  // changed (rows added or measured above), not the reader's.
+  const listMovedItself = useRef(false)
+  // Android: the last offset move went up and was not the list's own.
+  const movedUp = useRef(false)
   const nativeUserScroll = useRef<'drag' | 'momentum' | undefined>(undefined)
   const nativeMomentumFromDrag = useRef(false)
   const messagePositions = useRef(new Map<string, number>())
@@ -544,7 +595,10 @@ export function ConversationScreen(
   const [reacting, setReacting] = useState<MessageView | undefined>(undefined)
   // Scenes with their own fields (mention search, emoji search) take the
   // keyboard back, so Android resizes the window for them as it did before.
-  const keyboard = useChatHistoryKeyboard({
+  const useKeyboard = useRef(
+    props.historyKeyboard ?? useChatHistoryKeyboard
+  ).current
+  const keyboard = useKeyboard({
     closedClearance: viewport.closedClearance,
     keyboardOffset: viewport.keyboardOffset,
     attachmentHandoff: viewport.attachmentHandoff,
@@ -646,7 +700,9 @@ export function ConversationScreen(
         scrollOffset: scrolled.current.offset,
         hasScrollPosition: scrolled.current.hasPosition,
         followNewest: scrolled.current.followNewest,
-        scrollAnchor: stampAnchor(scrolled.current.anchor),
+        // A reader held short of its saved place keeps that place for its
+        // return until the hold ends.
+        scrollAnchor: stampAnchor(heldShort.current ?? scrolled.current.anchor),
         ...changed
       }
       return { ...draft, ...(mentionTokens == null ? {} : { mentionTokens }) }
@@ -726,6 +782,14 @@ export function ConversationScreen(
   const settlingAnchor = useRef<
     { anchor: { id: string; relativeY: number }; checks: number } | undefined
   >(undefined)
+  // The saved reader a restoration left short of its place, until it lands.
+  const heldShort = useRef<{ id: string; relativeY: number } | undefined>(
+    undefined
+  )
+  // A restore the list itself cut short, and how often it answered short.
+  const cutShort = useRef<
+    { anchor: { id: string; relativeY: number }; answers: number } | undefined
+  >(undefined)
   const lastScrollOffset = useRef(0)
   const exhaustedPageRestorer = useRef<() => void>(() => {})
   const atBottom = useRef(
@@ -741,6 +805,37 @@ export function ConversationScreen(
       }
     | undefined
   >(undefined)
+  // The app is taking the reader to the newest message (opening a follower,
+  // Go to latest) and the reader has not moved away since. Holds the live edge
+  // while an animated scroll to the end is still on its way there.
+  const headingToLatest = useRef(atBottom.current)
+  // The reader is at the live edge: the history, which always ends at the
+  // newest message the chat holds, is scrolled to its end, and no jump or
+  // restoration has put the reader elsewhere. Go to latest is hidden there.
+  // Rendered only when it changes, not on every scroll event.
+  const liveEdge = useRef(atBottom.current)
+  const [atLiveEdge, setAtLiveEdge] = useState(atBottom.current)
+  const syncLiveEdge = useCallback((): void => {
+    // Message actions lift the reader without moving it.
+    if (menuReading.current != null) return
+    // atBottom keeps a following reader at the live edge while a grown end's
+    // scroll is still on its way; the reader's own scrolling clears it. A
+    // jump or restoration that settles at the end is there too, though it
+    // does not follow new messages until the reader comes back to the end.
+    const { offset, height, content, hasPosition } = scrolled.current
+    const next =
+      headingToLatest.current ||
+      scrolled.current.followNewest ||
+      atBottom.current ||
+      (hasPosition &&
+        height > 0 &&
+        content > 0 &&
+        offset + height >= content - FOLLOW_THRESHOLD)
+    if (next === liveEdge.current) return
+    liveEdge.current = next
+    setAtLiveEdge(next)
+  }, [])
+  useLayoutEffect(syncLiveEdge)
   const acknowledgeInitialFollow = (): boolean => {
     if (!initialFollow.current || !widthLayoutReady()) return false
     const current = latestView.current
@@ -769,6 +864,7 @@ export function ConversationScreen(
     scrolled.current.height = geometry.height
     scrolled.current.content = geometry.content
     atBottom.current = true
+    syncLiveEdge()
     refreshAttention.current()
     return true
   }
@@ -964,7 +1060,10 @@ export function ConversationScreen(
   const hasView = view != null
   const userScrolled = useCallback(() => {
     if (!mounted.current || !paneActive.current) return
-    endJumpLanding(jumpLanding)
+    heldShort.current = undefined
+    // A phone's list runs a jump it may still be holding whatever the reader
+    // does meanwhile (Legend List has no cancel), so its landing waits for it.
+    if (jumpLanding.current?.held !== true) endJumpLanding(jumpLanding)
     initialFollow.current = false
     settlingAnchor.current = undefined
     historyGeneration.current += 1
@@ -1039,6 +1138,8 @@ export function ConversationScreen(
     setResolvingJump(false)
     if (measuringJump.current == null) setMountedTarget(undefined)
     atBottom.current = following
+    headingToLatest.current = false
+    syncLiveEdge()
     restoreTarget.current = undefined
     restoreAnchor.current = undefined
     restoringAnchor.current = false
@@ -1049,7 +1150,7 @@ export function ConversationScreen(
     onDraftChange?.(currentDraft())
     explicitRead()
     refreshAttention.current(true)
-  }, [onDraftChange, currentDraft, explicitRead, readingAnchor])
+  }, [onDraftChange, currentDraft, explicitRead, readingAnchor, syncLiveEdge])
   useEffect(
     () =>
       bindUserScroll(
@@ -1353,18 +1454,30 @@ export function ConversationScreen(
   }
   const rememberPosition = (
     requestedOffset: number,
-    anchor = scrolled.current.anchor
+    anchor = scrolled.current.anchor,
+    saved = false
   ): number => {
     const target = reachableOffset(requestedOffset)
-    if (anchor != null && target !== requestedOffset)
+    // A place for another row replaces the held reader's saved place.
+    if (saved || (anchor != null && heldShort.current?.id !== anchor.id))
+      heldShort.current = undefined
+    if (anchor != null && target !== requestedOffset) {
+      // A phone's list adds the end clearance (composer, tab bar) as its own
+      // inset, which can reach the recorded range after the rows. A saved
+      // reader cut short is held aside until that clearance lands; until
+      // then the reader is where the list put it.
+      if (saved && managesEndInset) heldShort.current = anchor
       anchor = {
         ...anchor,
         relativeY: anchor.relativeY + requestedOffset - target
       }
+    }
     restoreTarget.current = target
     scrolled.current.offset = target
     scrolled.current.hasPosition = true
     scrolled.current.followNewest = false
+    headingToLatest.current = false
+    syncLiveEdge()
     scrolled.current.anchor = anchor
     restoreAnchor.current = anchor
     onDraftChange?.(currentDraft())
@@ -1462,6 +1575,8 @@ export function ConversationScreen(
       if (
         settling == null ||
         anchor?.id !== settling.anchor.id ||
+        // A row held short has nothing to settle until its end inset lands.
+        heldShort.current?.id === anchor.id ||
         !mounted.current ||
         !paneActive.current ||
         restoringAnchor.current ||
@@ -1487,7 +1602,8 @@ export function ConversationScreen(
           if (Math.abs(drift) > 1) {
             const target = rememberPosition(
               lastScrollOffset.current + drift,
-              anchor
+              anchor,
+              true
             )
             scroller.current?.scrollTo({ y: target, animated: false })
           }
@@ -1528,9 +1644,14 @@ export function ConversationScreen(
     measurePosition(anchor.id, cancelled)
       .then(y => {
         if (y == null || cancelled() || restoreAnchorDirty.current) return
+        // Every restore of a row held short aims for its saved place: still
+        // short, it stays held; reaching it ends the hold.
+        const held = heldShort.current
+        const place = held?.id === anchor.id ? held : anchor
         const target = rememberPosition(
-          Math.max(0, y - anchor.relativeY),
-          anchor
+          Math.max(0, y - place.relativeY),
+          place,
+          true
         )
         scroller.current?.scrollTo({ y: target, animated: false })
       })
@@ -1674,7 +1795,7 @@ export function ConversationScreen(
   /** Count the jump landed once its scroll stops reporting new offsets. */
   const awaitJumpLanding = (): void => {
     const landing = jumpLanding.current
-    if (landing == null) return
+    if (landing == null || landing.held) return
     clearTimeout(landing.timer)
     landing.timer = setTimeout(() => {
       if (jumpLanding.current !== landing) return
@@ -1684,6 +1805,7 @@ export function ConversationScreen(
   }
   const jumpTo = (id: string, attention = false): void => {
     initialFollow.current = false
+    heldShort.current = undefined
     historyGeneration.current += 1
     discoveryPaused.current = true
     setAttentionLoading(false)
@@ -1709,6 +1831,8 @@ export function ConversationScreen(
     // Explicit navigation owns the reader even if its target cannot be loaded.
     scrolled.current.followNewest = false
     atBottom.current = false
+    headingToLatest.current = false
+    syncLiveEdge()
     findOriginal(
       {
         view: engine.view.bind(engine),
@@ -1782,12 +1906,32 @@ export function ConversationScreen(
           relativeY: rowY - requested,
           ...(attention ? { bodyInset: y - rowY } : {})
         })
-        jumpLanding.current = { target, timer: undefined }
-        awaitJumpLanding()
-        scroller.current?.scrollTo({
+        // The landing's quiet starts once the list has started the scroll:
+        // until then the reader has not moved, and attention must not count
+        // the rows the scroll is about to pass. The list settles the scroll's
+        // promise when the scroll ends; by JUMP_SCROLL_START_MAX_MS it has
+        // started, and the landing follows the scroll's own frames from there.
+        const landing: JumpLanding = {
+          target,
+          timer: undefined,
+          held: true,
+          holdTimer: undefined
+        }
+        jumpLanding.current = landing
+        const release = (): void => {
+          if (!landing.held) return
+          landing.held = false
+          clearTimeout(landing.holdTimer)
+          if (jumpLanding.current === landing && mounted.current)
+            awaitJumpLanding()
+        }
+        landing.holdTimer = setTimeout(release, JUMP_SCROLL_START_MAX_MS)
+        const scrolled = scroller.current?.scrollToJump({
           y: target,
           animated: true
         })
+        if (scrolled == null) release()
+        else scrolled.then(release, release)
         setHighlight(id)
         clearTimeout(highlightTimer.current)
         highlightTimer.current = setTimeout(() => {
@@ -1881,16 +2025,21 @@ export function ConversationScreen(
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
     atBottom.current = scrolled.current.followNewest
-  }, [menu, view?.messages, props.active, theme])
+    syncLiveEdge()
+  }, [menu, view?.messages, props.active, theme, syncLiveEdge])
   const previousClearances = useRef({
     top: viewport.readableTop,
-    bottom: viewport.contentBottom
+    bottom: viewport.contentBottom,
+    keyboard: viewport.softwareKeyboardOpen,
+    drawer: composerOverlay
   })
   useEffect(() => {
     const previous = previousClearances.current
     previousClearances.current = {
       top: viewport.readableTop,
-      bottom: viewport.contentBottom
+      bottom: viewport.contentBottom,
+      keyboard: viewport.softwareKeyboardOpen,
+      drawer: composerOverlay
     }
     // An end inset outside the scroll content (native) still ends the history.
     if (scrolled.current.content > 0)
@@ -1900,8 +2049,32 @@ export function ConversationScreen(
     if (
       previous.top === viewport.readableTop &&
       (previous.bottom === viewport.contentBottom || managesEndInset)
-    )
+    ) {
+      // The list's own end inset grew: a saved reader held short of its place
+      // can reach it now. A keyboard or drawer lifts the end on its own, also
+      // in the render where it closes (an Android window resized for the
+      // keyboard grows the end as it closes).
+      const short = heldShort.current
+      if (
+        viewport.contentBottom > previous.bottom &&
+        short != null &&
+        restoreAnchor.current?.id === short.id &&
+        !viewport.softwareKeyboardOpen &&
+        !composerOverlay &&
+        previous.keyboard === viewport.softwareKeyboardOpen &&
+        previous.drawer === composerOverlay &&
+        mounted.current &&
+        paneActive.current &&
+        menuReading.current == null &&
+        !scrolled.current.followNewest &&
+        !atBottom.current
+      ) {
+        heldShort.current = undefined
+        restoreAnchor.current = short
+        restoreForGeometry.current()
+      }
       return
+    }
     if (!mounted.current || !paneActive.current) return
     if (!scrolled.current.hasPosition) {
       // RNW observes only the content box, so this padding-only change never
@@ -1933,6 +2106,18 @@ export function ConversationScreen(
         anchor.readableTop != null && viewport.readableTop >= anchor.readableTop
       if (settled) unstampAnchor()
       const { readableTop: _saved, ...live } = anchor
+      // The saved place of a row held short moves with the chrome too.
+      const held = heldShort.current
+      if (held?.id === anchor.id)
+        heldShort.current = {
+          ...held,
+          relativeY: anchorAfterChromeChange(
+            held.relativeY,
+            coveredFrom,
+            viewport.readableTop,
+            theme.rem(0.5)
+          )
+        }
       restoreAnchor.current = {
         ...(settled ? live : anchor),
         relativeY:
@@ -1948,6 +2133,8 @@ export function ConversationScreen(
   }, [
     viewport.readableTop,
     viewport.contentBottom,
+    viewport.softwareKeyboardOpen,
+    composerOverlay,
     theme,
     managesEndInset,
     insetOutsideContent
@@ -1972,6 +2159,8 @@ export function ConversationScreen(
     restoringAnchor.current = false
     restoreAnchorDirty.current = false
     atBottom.current = restoreTarget.current == null
+    headingToLatest.current = atBottom.current
+    syncLiveEdge()
     attentionSession.current = draftOwner.attention(conversationId)
     discoveryPaused.current = false
     setAttentionFailed(false)
@@ -2072,7 +2261,7 @@ export function ConversationScreen(
       unsubscribe()
       engine.close(conversationId, visit)
     }
-  }, [engine, conversationId, userId, props.active, draftOwner])
+  }, [engine, conversationId, userId, props.active, draftOwner, syncLiveEdge])
 
   const title = view?.conversation.title
   useEffect(() => {
@@ -2838,6 +3027,28 @@ export function ConversationScreen(
       }
       const actual = Math.max(0, contentOffset.y)
       const target = reachableOffset(restoreTarget.current)
+      // A phone's list applies its end inset on its own thread, after the
+      // screen has counted it. A restore into that inset is cut short at the
+      // rows' end, and nothing says when the inset lands: the row is checked
+      // on screen until it reaches its saved place, a bounded number of times.
+      const restoring = restoreAnchor.current
+      if (
+        managesEndInset &&
+        !userOwned &&
+        restoring != null &&
+        actual < target - 1
+      ) {
+        if (cutShort.current?.anchor !== restoring)
+          cutShort.current = { anchor: restoring, answers: 0 }
+        cutShort.current.answers += 1
+        if (cutShort.current.answers > CUT_SHORT_ANSWERS) {
+          if (settlingAnchor.current?.anchor === restoring)
+            settlingAnchor.current = undefined
+          return
+        }
+        if (settlingAnchor.current?.anchor.id !== restoring.id)
+          settlingAnchor.current = { anchor: restoring, checks: 0 }
+      }
       // The list moved the restored reader on its own, after its checks ran
       // out: check it on screen again.
       const settling = settlingAnchor.current
@@ -2881,6 +3092,7 @@ export function ConversationScreen(
       measuringJump.current == null
         ? readMessageScrollPosition(scroller.current, messageRefs.current)
         : undefined
+    const previousOffset = scrolled.current.offset
     scrolled.current.offset = physical?.offset ?? Math.max(0, contentOffset.y)
     if (
       pending != null &&
@@ -2902,9 +3114,40 @@ export function ConversationScreen(
     // onLayout height while still recording the actual scroll offset.
     if (scrolled.current.height <= 0)
       scrolled.current.height = layoutMeasurement.height
+    // A browser's end clearance can change as padding alone (a keyboard, a
+    // reply chip), which reaches no content size callback: the live extent
+    // is the one the reader scrolls in.
+    if (physical?.geometry != null) {
+      scrolled.current.height = physical.geometry.height
+      // A browser reports a scroll again once it settles, reading the live
+      // extent. Rows that grew it since are the list's content size
+      // callback's to record: it follows them down for a reader who was
+      // following and hasn't moved up.
+      const grewUnderReader =
+        scrolled.current.followNewest &&
+        scrolled.current.offset >= previousOffset &&
+        physical.geometry.content > scrolled.current.content
+      if (!grewUnderReader) scrolled.current.content = physical.geometry.content
+    }
     scrolled.current.followNewest =
       scrolled.current.offset + scrolled.current.height >=
       scrolled.current.content - 48
+    // Arrived: the scroll position itself now says where the reader is.
+    if (scrolled.current.followNewest) headingToLatest.current = false
+    // Follow-end stays set while a growing end runs ahead of the offset, not
+    // once the browser reader has moved up past the threshold. A wheel is
+    // read before it moves, so its own read can still say "at the edge". The
+    // packet's own geometry decides: an end clearance that shrinks (a closing
+    // keyboard, a cancelled reply) clamps the offset up without a content
+    // size callback, so the recorded content is stale.
+    if (
+      Platform.OS === 'web' &&
+      !scrolled.current.followNewest &&
+      scrolled.current.offset < previousOffset &&
+      contentOffset.y + layoutMeasurement.height <
+        (event.nativeEvent.contentSize?.height ?? 0) - FOLLOW_THRESHOLD
+    )
+      atBottom.current = false
     scrolled.current.anchor =
       physical == null
         ? readingAnchor(messagePositions.current)
@@ -2942,9 +3185,10 @@ export function ConversationScreen(
       ) > 1
     )
       awaitJumpLanding()
-    else endJumpLanding(jumpLanding)
+    else if (!owned || landing?.held !== true) endJumpLanding(jumpLanding)
     if (owned) userScrolled()
     else refreshAttention.current()
+    syncLiveEdge()
     if (end != null && end === input) nativeUserScroll.current = undefined
     if (end === 'momentum' && input !== 'drag')
       nativeMomentumFromDrag.current = false
@@ -3320,27 +3564,55 @@ export function ConversationScreen(
             }
           ]}
           keyboardShouldPersistTaps="handled"
-          onTouchEnd={
-            Platform.OS !== 'web' && attachmentPanel
-              ? () => {
-                  setComposerPicker(undefined)
-                }
-              : undefined
-          }
+          onTouchStart={() => {
+            if (Platform.OS === 'android')
+              touchFirst.current = latestView.current?.messages[0]?.id
+          }}
+          onTouchEnd={() => {
+            touchFirst.current = undefined
+            if (Platform.OS !== 'web' && attachmentPanel)
+              setComposerPicker(undefined)
+          }}
+          onTouchCancel={() => {
+            touchFirst.current = undefined
+          }}
           onScroll={event => {
             const { x = 0, y } = event.nativeEvent.contentOffset
+            const content = event.nativeEvent.contentSize?.height ?? 0
+            const first = latestView.current?.messages[0]?.id
             const previous = gestureOffset.current
-            // Web motion is observed before RNW throttles notifications. Native
-            // packets still cancel on actual motion or uncertain coordinates.
+            const moved = x !== previous.x || y !== previous.y
+            if (Platform.OS === 'android' && moved) {
+              // A page that landed during this touch moves the list again as
+              // its rows measure; a following reader's end scroll grows the
+              // content by as much, but below the rows, so it never counts.
+              const following =
+                initialFollow.current ||
+                headingToLatest.current ||
+                scrolled.current.followNewest ||
+                atBottom.current
+              listMovedItself.current =
+                content !== previous.content &&
+                Math.abs(y - previous.y - (content - previous.content)) <= 1
+              movedUp.current = y < previous.y && !listMovedItself.current
+              listHeldRows.current =
+                listMovedItself.current &&
+                (first !== previous.first ||
+                  (touchFirst.current !== undefined &&
+                    first !== touchFirst.current &&
+                    !following))
+            }
+            // Web motion is observed before RNW throttles notifications.
+            // Native packets cancel on actual motion or uncertain coordinates,
+            // except Android's list holding the rows still for an older page.
             if (
               Platform.OS !== 'web' &&
               (!Number.isFinite(x) ||
                 !Number.isFinite(y) ||
-                x !== previous.x ||
-                y !== previous.y)
+                (moved && !(Platform.OS === 'android' && listHeldRows.current)))
             )
               gestureGeneration.current += 1
-            gestureOffset.current = { x, y }
+            gestureOffset.current = { x, y, content, first }
             rememberNativeScroll(event)
           }}
           // A throttled Android stream need not send its last edge offset.
@@ -3353,6 +3625,26 @@ export function ConversationScreen(
             rememberNativeScroll(event, 'momentum')
           }}
           onMomentumScrollBegin={() => {
+            // A wheel starts no drag on Android, only this momentum. The list's
+            // own momentum, after it held the rows still for an older page,
+            // is not the reader.
+            if (
+              Platform.OS === 'android' &&
+              (nativeMomentumFromDrag.current || !listHeldRows.current)
+            )
+              gestureGeneration.current += 1
+            // Its offset first, then this: a wheel or trackpad moving up away
+            // from the end is the reader leaving it. The list's own moves (a
+            // closing keyboard's frames, rows held still) start no momentum.
+            if (
+              Platform.OS === 'android' &&
+              !nativeMomentumFromDrag.current &&
+              movedUp.current &&
+              !scrolled.current.followNewest
+            ) {
+              atBottom.current = false
+              syncLiveEdge()
+            }
             if (
               Platform.OS !== 'web' &&
               mounted.current &&
@@ -3407,6 +3699,10 @@ export function ConversationScreen(
             // platform keeps it: content padding, or the scroll view's inset.
             const height =
               contentHeight + insetOutsideContent(viewport.contentBottom)
+            // The content changed: a reader held for the end inset stays
+            // where the list put it.
+            if (height !== scrolled.current.content)
+              heldShort.current = undefined
             if (scrolled.current.contentWidth !== width) {
               widthRevision.current += 1
               if (restoringAnchor.current) restoreAnchorDirty.current = true
@@ -3532,6 +3828,7 @@ export function ConversationScreen(
           }}
         />
         <ChatAttentionControl
+          latest={!atLiveEdge}
           count={attentionCount}
           loading={attentionLoading}
           failed={attentionFailed}
@@ -3539,6 +3836,7 @@ export function ConversationScreen(
           bottom={viewport.contentBottom + (notice ? noticeHeight : 0)}
           right={Math.max(margin, insets.right)}
           onLatest={() => {
+            heldShort.current = undefined
             historyGeneration.current += 1
             discoveryPaused.current = true
             setAttentionLoading(false)
@@ -3549,6 +3847,8 @@ export function ConversationScreen(
             restoreAnchor.current = undefined
             atBottom.current = true
             scrolled.current.followNewest = true
+            headingToLatest.current = true
+            syncLiveEdge()
             keyboard.scrollToEnd(scroller.current, true)
           }}
           onNext={() => {
@@ -3929,7 +4229,10 @@ export function ConversationScreen(
         />
       )}
       {reacting != null && (
-        <View style={styles.reactPicker}>
+        <View
+          testID="chat-reaction-picker"
+          style={[styles.reactPicker, { bottom: viewport.composerBottom }]}
+        >
           <EmojiPicker
             onPick={emoji => {
               react(reacting, emoji)
@@ -3999,10 +4302,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.secondaryTextColor,
     textAlign: 'center'
   },
+  // Its bottom is the composer's, clear of the floating tab bar and keyboard.
   reactPicker: {
     position: 'absolute',
     left: 0,
-    right: 0,
-    bottom: 0
+    right: 0
   }
 }))

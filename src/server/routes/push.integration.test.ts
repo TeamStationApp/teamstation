@@ -472,8 +472,11 @@ describe('push registrations', function () {
       platform: 'ios',
       address: '00ab'.repeat(16)
     })
+    // By id: the rows come back in no fixed order.
     const switches = async (): Promise<unknown[]> =>
-      (await rows()).map(row => [row.id, row.messages, row.rsvpEvents])
+      (await rows())
+        .map(row => [row.id, row.messages, row.rsvpEvents])
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
     expect(await switches()).deep.equals(
       [
         [id, true, false],

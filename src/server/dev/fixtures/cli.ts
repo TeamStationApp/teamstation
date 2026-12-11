@@ -2,18 +2,96 @@ import { makeDatabase } from '../../db/database'
 import { serverConfig } from '../../serverConfig'
 import type { FixtureManifest, WorldContext } from './accounts'
 import { makeNonce } from './accounts'
+import { runAddPeople } from './addPeople'
 import { DUMP_WORLD_MAILBOX, splitMailbox } from './address'
+import { runAgeGate } from './ageGate'
+import { runAutoSchedulerSeason } from './autoSchedulerSeason'
 import { refuseRealAddresses, runBaseline } from './baseline'
+import { runBrowserChat, runBrowserChatFamily } from './browserChat'
+import { runChatBlocks } from './chatBlocks'
+import { runChatLeague, runUmpireChat } from './chatLeague'
+import { runChatRecovery } from './chatRecovery'
 import { runCoachGame } from './coachGame'
+import { runCoachPlan } from './coachPlan'
+import { runConcurrentScoring } from './concurrentScoring'
+import { runConversation } from './conversation'
+import { runDefensiveSetup } from './defensiveSetup'
+import { runDeviceApproval } from './deviceApproval'
+import { runDisplayNames } from './displayNames'
+import {
+  runEventGroups,
+  runEventInfo,
+  runEventInfoPeople,
+  runEventSchedule,
+  runGameForm
+} from './eventGroups'
+import { runExistingPlayer, runExistingPlayerGuest } from './existingPlayer'
+import {
+  runDefenseGaps,
+  runEmptyDefense,
+  runEventTags,
+  runPickoffGame,
+  runPriorRunner,
+  runRosterPlayers
+} from './fieldGames'
+import { runGameHero } from './gameHero'
+import { runGroupHierarchy } from './groupHierarchy'
+import { runGuardians } from './guardians'
+import { runHeadCoachSeason } from './headCoachSeason'
+import { runHomeCards } from './homeCards'
+import { runHomeLiveGame } from './homeLiveGame'
+import { runIdentityFullWidth } from './identityFullWidth'
+import {
+  runGroupCorners,
+  runGroupReview,
+  runGroupReviewCatalog,
+  runLeaguePair
+} from './leaguePair'
+import { runLineupGame } from './lineupGame'
+import { runLongLists } from './longLists'
+import { runMapVenue } from './mapVenue'
 import { runMessaging, runMessagingDated } from './messaging'
+import { runNamePrivacy } from './namePrivacy'
+import { runNativeChat } from './nativeChat'
+import { runObservabilityFunnel } from './observabilityFunnel'
+import { runOfflineCache } from './offlineCache'
 import { runPackedLeague, runPackedLeagueLimit } from './packedLeague'
 import { runPendingHistory } from './pendingHistory'
+import { runPeopleAffiliations } from './peopleAffiliations'
+import { runPhoneChat } from './phoneChat'
+import { runPlayerLayouts } from './playerLayouts'
+import { runPlayerNames } from './playerNames'
+import { runProductionShape } from './productionShape'
+import { runPushTeam } from './pushTeam'
 import { runRefreshNotices } from './refreshNotices'
+import { runReplayGames } from './replayGames'
+import { runReplayLeague } from './replayLeague'
+import { runScoreboardGames } from './scoreboardGames'
+import { runScoringField } from './scoringField'
+import { runScoringGame } from './scoringGame'
+import { runScoringPreview } from './scoringPreview'
+import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
+import { runSeasonRefinements } from './seasonRefinements'
+import { runSettingsLeague } from './settingsLeague'
 import { runSponsors } from './sponsors'
+import { runStackTransitions } from './stackTransitions'
+import { runStatsTables } from './statsTables'
+import { runStepDown } from './stepDown'
 import { runStreaming } from './streaming'
+import { runTeamPlayers } from './teamPlayers'
+import { runTeamRestoration } from './teamRestoration'
+import { runTeamSchedule } from './teamSchedule'
 import { runTeamWithRoster } from './teamWithRoster'
 import { runTess } from './tess'
+import { runUiTweaks } from './uiTweaks'
+import { runUmpireLeaderboard } from './umpireLeaderboard'
+import { runUmpireLeague } from './umpireLeague'
+import { runUmpireDigest, runUmpireNotices } from './umpireNotices'
+import { runUserIds } from './userIds'
+import { runUserManagement } from './userManagement'
+import { runWalkUp } from './walkUp'
+import { runWebChat } from './webChat'
 
 /**
  * Builds a database from nothing:
@@ -31,15 +109,92 @@ export const WORLDS: Record<
   'team-with-roster': runTeamWithRoster,
   streaming: runStreaming,
   'coach-game': runCoachGame,
+  'concurrent-scoring': runConcurrentScoring,
+  'defensive-setup': runDefensiveSetup,
+  'event-groups': runEventGroups,
+  'event-info': runEventInfo,
+  'event-info-people': runEventInfoPeople,
+  'event-schedule': runEventSchedule,
+  'game-form': runGameForm,
+  'existing-player': runExistingPlayer,
+  'roster-players': runRosterPlayers,
+  'defense-gaps': runDefenseGaps,
+  'empty-defense': runEmptyDefense,
+  'pickoff-game': runPickoffGame,
+  'prior-runner': runPriorRunner,
+  'event-tags': runEventTags,
+  'existing-player-guest': runExistingPlayerGuest,
+  'coach-plan': runCoachPlan,
+  'lineup-game': runLineupGame,
+  'player-names': runPlayerNames,
+  'browser-chat': runBrowserChat,
+  'browser-chat-family': runBrowserChatFamily,
+  'chat-league': runChatLeague,
+  'umpire-chat': runUmpireChat,
+  'chat-recovery': runChatRecovery,
+  'chat-blocks': runChatBlocks,
+  'device-approval': runDeviceApproval,
+  'phone-chat': runPhoneChat,
+  'age-gate': runAgeGate,
+  conversation: runConversation,
   'packed-league': runPackedLeague,
   'packed-league-limit': runPackedLeagueLimit,
   'refresh-notices': runRefreshNotices,
+  'player-layouts': runPlayerLayouts,
+  'production-shape': runProductionShape,
+  'replay-league': runReplayLeague,
+  'scoreboard-games': runScoreboardGames,
   'pending-history': runPendingHistory,
   search: runSearch,
   sponsors: runSponsors,
   tess: runTess,
+  'walk-up': runWalkUp,
+  'web-chat': runWebChat,
   messaging: runMessaging,
-  'messaging-dated': runMessagingDated
+  'messaging-dated': runMessagingDated,
+  'replay-games': runReplayGames,
+  'scoring-field': runScoringField,
+  'scoring-game': runScoringGame,
+  'scoring-preview': runScoringPreview,
+  'scoring-sheets': runScoringSheets,
+  'roster-edit': runRosterEdit,
+  'auto-scheduler-season': runAutoSchedulerSeason,
+  'season-refinements': runSeasonRefinements,
+  'settings-league': runSettingsLeague,
+  'umpire-leaderboard': runUmpireLeaderboard,
+  'umpire-league': runUmpireLeague,
+  'user-ids': runUserIds,
+  'group-hierarchy': runGroupHierarchy,
+  'display-names': runDisplayNames,
+  'people-affiliations': runPeopleAffiliations,
+  'user-management': runUserManagement,
+  'offline-cache': runOfflineCache,
+  'push-team': runPushTeam,
+  'umpire-notices': runUmpireNotices,
+  'umpire-digest': runUmpireDigest,
+  'observability-funnel': runObservabilityFunnel,
+  'league-pair': runLeaguePair,
+  'group-corners': runGroupCorners,
+  'group-review': runGroupReview,
+  'group-review-catalog': runGroupReviewCatalog,
+  guardians: runGuardians,
+  'name-privacy': runNamePrivacy,
+  'add-people': runAddPeople,
+  'head-coach-season': runHeadCoachSeason,
+  'team-restoration': runTeamRestoration,
+  'stats-tables': runStatsTables,
+  'team-schedule': runTeamSchedule,
+  'team-players': runTeamPlayers,
+  'home-cards': runHomeCards,
+  'stack-transitions': runStackTransitions,
+  'game-hero': runGameHero,
+  'ui-tweaks': runUiTweaks,
+  'map-venue': runMapVenue,
+  'home-live-game': runHomeLiveGame,
+  'long-lists': runLongLists,
+  'step-down': runStepDown,
+  'native-chat': runNativeChat,
+  'identity-full-width': runIdentityFullWidth
 }
 
 export function refuseWithoutTestSettings(testSettings: boolean): void {
@@ -102,10 +257,20 @@ export async function runCli(
   argv: string[],
   out: Pick<Console, 'log' | 'error'> = console
 ): Promise<number> {
+  // What a world's server code logs on the way (the stats builder's drain
+  // says what it built) goes to standard error: standard output carries the
+  // manifest alone, which the fault server's seed route parses.
+  const log = console.log
+  console.log = (...line: unknown[]) => {
+    console.error(...line)
+  }
   try {
-    out.log(JSON.stringify(await runFixture(parseFixtureArgs(argv))))
+    const manifest = await runFixture(parseFixtureArgs(argv))
+    console.log = log
+    out.log(JSON.stringify(manifest))
     return 0
   } catch (error) {
+    console.log = log
     out.error(error instanceof Error ? error.message : String(error))
     return 1
   }

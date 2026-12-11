@@ -66,7 +66,11 @@ export function InstructionToast({
         borderColor: theme.scoringInstructionBorder,
         backgroundColor: theme.scoringInstructionBackground,
         padding: compact ? 8 : 12,
-        gap: compact ? 6 : 10
+        gap: compact ? 6 : 10,
+        // At a phone's landscape height the toast lies over the controls'
+        // top row (the walk-up song and the dictation mic), so it draws above
+        // them and its own Finish stays tappable.
+        zIndex: compact ? 1 : undefined
       }}
     >
       <Text

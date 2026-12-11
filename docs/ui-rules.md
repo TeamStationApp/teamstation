@@ -167,24 +167,30 @@ within one point, at default and large sizes. It derives target geometry from
 a separate capture with artwork hidden and rejects ink outside those bounds. Build it with
 `TS_ICON_FIXTURE_DIR=<output> node scripts/build-button-icons-native.mjs ios gallery`
 (or `android gallery`); use `principal` for the navigation, hero and scoring-control fixture.
+A third argument, `device`, builds `ios principal` for a phone instead: an unsigned
+`.ipa` of the fixture app id, which Mason's request-only `icon-fixture` workflow signs
+with its ad hoc profile and publishes beside the simulator app (variant `simulator`).
 The broader screen-fixture gallery is web-only. iOS requires
 installed pods and builds a simulator app with bundle ID
 `app.teamstation.app.icons` and display name `Icon Fixture`; Android requires the SDK and uses
 a local debug keystore. Its separate iconFixture variant uses the host ABI
 (arm64-v8a or x86_64; override with TS_ICON_ANDROID_ABI), an `.icons` application
 ID suffix, and a separate APK output. It does not replace the normal app or
-release APK. Install the printed app on your selected simulator/emulator, then run
-`node -r sucrase/register src/test/buttonIcons.gallery.e2e.ts` with
-`TS_ICON_SURFACE`, `TS_ICON_APP_ID`, `TS_ICON_ARTIFACTS`, `MAESTRO_DEVICE`, and
-a task-specific `MAESTRO_D`, plus `TS_MAESTRO_D_CLIENT` and `MAESTRO_D_BIN`
-pointing to the locally built Maestro D client and executable. The runner
-checks placement, action targets and disabled states, saves screenshots, and shuts down its own daemon.
-It also opens the font-glyph page for replay controls, chevrons and Text-child
-scaling cases. After the default capture, set the selected device's actual
-system font scale to at least 1.8x, restart the fixture and rerun with
-`TS_ICON_FONT_ONLY=1` in the same artifact directory. This compares painted
-sizes against the default capture, including a 1.5x cap and scaling opt-out,
-and checks centering and clipping. Restore the device setting afterward.
+release APK.
+
+The end-to-end specs run them, through the runner as `e2e/README.md` describes,
+with the fixture app's id passed for its kind:
+`platform/button-icons/glyph-gallery` (app kinds `button-icons-gallery-ios` and
+`button-icons-gallery-android`) checks text advances, glyph centres, disabled
+states, action targets and the font-glyph page for replay controls, chevrons
+and Text-child scaling cases; `platform/button-icons/glyph-gallery-scaled`
+(`manual`) measures the font-glyph page at the default system font scale, waits
+while a person sets the device's actual scale to at least 1.8x, and compares the
+painted sizes, including a 1.5x cap and scaling opt-out, and checks centering and
+clipping. Restore the device setting afterward. The principal fixture's controls
+are `platform/button-icons/actions-app` (`button-icons-fixture-ios` and
+`button-icons-fixture-android`), and the web page with its screen gallery is
+`platform/button-icons/actions`, which builds its own page onto the stack.
 
 ### Game hero actions stay compact
 

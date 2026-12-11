@@ -1,7 +1,10 @@
+import { onCloudAndroid, onCloudPhone } from './cloudPhone'
+
 /**
  * Typing on a phone. WebDriverAgent drops or swaps a key when a field redraws
  * under a whole string, so a value that can be read back is checked, and a
- * miss is typed one character at a time.
+ * miss is typed one character at a time. A cloud phone retypes the whole
+ * string instead (`typeWholeOnCloud`).
  */
 
 const wait = async (ms: number): Promise<void> => {
@@ -51,6 +54,94 @@ export function valueFromHierarchy(
   return value == null ? undefined : decode(value)
 }
 
+/** XCUITest's kinds of text field, which a label's own static text is not. */
+const TEXT_FIELD =
+  /^<XCUIElementType(?:TextField|SecureTextField|TextView|SearchField)\b/
+
+/**
+ * What the last text field named `name` holds in a raw hierarchy: `''` for
+ * one XCUITest lists without a value, nothing when no such field is listed
+ * (Android's tree, and the web's, give a field no value). A label drawn as
+ * static text above the field shares its name and is passed over.
+ */
+export function textFieldValue(raw: string, name: string): string | undefined {
+  if (raw.trimStart().startsWith('{')) return valueFromHierarchy(raw, name)
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const element = (
+    raw.match(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g')) ?? []
+  )
+    .filter(found => TEXT_FIELD.test(found))
+    .at(-1)
+  if (element == null) return undefined
+  const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+  return value == null ? '' : decode(value)
+}
+
+/** What a text field holds, and the placeholder it shows while empty. */
+export interface FieldState {
+  value: string
+  placeholder?: string
+}
+
+/**
+ * What the last text field named `name` holds in a raw hierarchy, with its
+ * placeholder where XCUITest gives one: an empty React Native field on an
+ * iPhone reports its placeholder as its value. Nothing when no such field
+ * is listed.
+ */
+export function textFieldState(
+  raw: string,
+  name: string
+): FieldState | undefined {
+  if (raw.trimStart().startsWith('{')) {
+    const value = valueFromHierarchy(raw, name)
+    return value == null ? undefined : { value }
+  }
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const element = (
+    raw.match(new RegExp(`<[^>]*\\bname="${escaped}"[^>]*>`, 'g')) ?? []
+  )
+    .filter(found => TEXT_FIELD.test(found))
+    .at(-1)
+  if (element == null) return undefined
+  const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+  const placeholder = /\bplaceholderValue="([^"]*)"/.exec(element)?.[1]
+  return {
+    value: value == null ? '' : decode(value),
+    ...(placeholder == null ? {} : { placeholder: decode(placeholder) })
+  }
+}
+
+/** What the text field `name` holds, where the device's raw tree says. */
+export async function readTextField(
+  device: any,
+  name: string
+): Promise<string | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  return textFieldValue(raw, name)
+}
+
+/**
+ * What every named XCUITest text field holds, by name (the last of a name),
+ * or nothing where the device's raw tree values no field.
+ */
+export async function readTextFields(
+  device: any
+): Promise<Map<string, string> | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trimStart().startsWith('{')) return undefined
+  const held = new Map<string, string>()
+  for (const [element] of raw.matchAll(/<[^>]*>/g)) {
+    if (!TEXT_FIELD.test(element)) continue
+    const name = /\bname="([^"]*)"/.exec(element)?.[1]
+    if (name == null || name === '') continue
+    const value = /\bvalue="([^"]*)"/.exec(element)?.[1]
+    held.set(decode(name), value == null ? '' : decode(value))
+  }
+  return held.size === 0 ? undefined : held
+}
+
 async function readField(
   device: any,
   name: string
@@ -60,43 +151,708 @@ async function readField(
   return valueFromHierarchy(raw, name)
 }
 
+/**
+ * What `field` holds, from one read of the tree, by its id and else by its
+ * label, as `readField` reads each; and `''` for a secure field listed
+ * without a value, which Safari lists an empty password field as. Read as
+ * unknown, it let a password that went nowhere pass as typed.
+ */
+async function readFieldRef(
+  device: any,
+  field: FieldRef
+): Promise<string | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  return (
+    valueFromHierarchy(raw, field.id) ??
+    valueFromHierarchy(raw, field.name) ??
+    emptySecureField(raw, field.id) ??
+    emptySecureField(raw, field.name)
+  )
+}
+
+/** `''` where an XCUITest secure field named `name` is listed without a value. */
+function emptySecureField(raw: string, name: string): string | undefined {
+  if (raw.trimStart().startsWith('{')) return undefined
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const element = new RegExp(
+    `<XCUIElementTypeSecureTextField\\b[^>]*\\bname="${escaped}"[^>]*>`
+  ).exec(raw)?.[0]
+  return element == null || /\bvalue="/.test(element) ? undefined : ''
+}
+
 /** A secure field reports a bullet for each character instead of the text. */
 function holds(actual: string, expected: string): boolean {
   if (actual === expected) return true
   return actual.length === expected.length && /^[•●*]+$/u.test(actual)
 }
 
-async function write(
+/**
+ * How long typing a field again one key at a time may take, all its keys
+ * together, at the least; and how long typing its first key alone, then
+ * the rest, may take before it. A field that never takes text (seen on
+ * Device Farm iPhones: the placeholder stays and no keyboard comes up)
+ * otherwise costs a driver round trip and more per key, minutes for an
+ * address and a password.
+ */
+export const SLOW_TYPING_MS = 30_000
+
+/**
+ * Each key's share of `typeIntoField`'s one-key typing, its pause after it
+ * included. WebDriverAgent took about 1.5 s a key on an iPhone 15 on iOS
+ * 26.5, so a 24-key password ran past SLOW_TYPING_MS with 10 keys in.
+ */
+export const SLOW_KEY_MS = 2500
+
+/** How typing one key at a time goes: for how long, and how it sees the first key land. */
+interface SlowTyping {
+  /** For all the keys, from the first. */
+  ms: number
+  /** What the field holds, to see the first key in it; nothing where it cannot be read. */
+  readBack?: () => Promise<string | undefined>
+  /** For the first key to show. */
+  readBackMs?: number
+}
+
+/** The failure of a field that would not take what was typed into it. Never names the text. */
+function neverTookText(name: string, why: string): Error {
+  return new Error(`${name} never took the text typed into it: ${why}`)
+}
+
+/** `promise`, or `late()`'s error once `ms` pass first. */
+async function within<T>(
+  promise: Promise<T>,
+  ms: number,
+  late: () => Error
+): Promise<T> {
+  // Settled late, its outcome is no one's.
+  promise.catch(() => undefined)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => {
+            reject(late())
+          },
+          Math.max(0, ms)
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Types `text` one key at a time, and gives the field up once `slow` runs
+ * out. Where the field can be read, the first key is read back before the
+ * next is typed: a field that neither shows it nor grows holds no focus,
+ * and every key after it would go nowhere until the budget ran out (an
+ * iPhone 15 on iOS 26.5.2 ran 30 s with 0 of 24 keys in), so it fails at
+ * once. A field the erase left text in grows by the key, and goes on.
+ */
+async function typeSlowly(
   device: any,
   name: string,
   text: string,
-  slowly: boolean
+  slow: SlowTyping
 ): Promise<void> {
-  await device.tapOn({ text: name })
-  if (typeof device.eraseText === 'function') {
-    await device.eraseText({ characters: Math.max(text.length + 8, 80) })
-  }
-  if (!slowly) {
-    await device.inputText({ text })
-    return
-  }
+  const until = Date.now() + slow.ms
+  let typed = 0
+  const late = (): Error =>
+    neverTookText(
+      name,
+      `typing it one key at a time ran past ${slow.ms / 1000} s, ${typed} of ${text.length} keys in`
+    )
+  const before =
+    slow.readBack == null
+      ? undefined
+      : await within(slow.readBack(), until - Date.now(), late)
   for (const character of text) {
-    await device.inputText({ text: character })
+    if (Date.now() >= until) throw late()
+    await within(
+      Promise.resolve(device.inputText({ text: character })),
+      until - Date.now(),
+      late
+    )
+    typed++
+    if (typed === 1 && slow.readBack != null) {
+      const shown = await within(
+        readBackWithin(slow.readBack, character, slow.readBackMs ?? 0),
+        until - Date.now(),
+        late
+      )
+      if (
+        shown != null &&
+        !holds(shown, character) &&
+        shown.length <= (before?.length ?? 0)
+      )
+        throw neverTookText(
+          name,
+          `typing it one key at a time, the first key never landed (it reads back ${shown.length} characters)`
+        )
+    }
     await wait(150)
   }
 }
 
 /**
+ * Types `text` into the focused field `name` one key at a time, for up to
+ * `ms` in all: a field that redraws under a whole string keeps each key
+ * typed on its own. Past `ms` it fails, naming the field, never the text.
+ */
+export async function typeKeys(
+  device: any,
+  name: string,
+  text: string,
+  ms: number = SLOW_TYPING_MS
+): Promise<void> {
+  await typeSlowly(device, name, text, { ms })
+}
+
+async function write(
+  device: any,
+  name: string,
+  text: string,
+  slow: SlowTyping | undefined
+): Promise<void> {
+  await device.tapOn({ text: name })
+  if (typeof device.eraseText === 'function') {
+    await device.eraseText({ characters: Math.max(text.length + 8, 80) })
+  }
+  if (slow == null) {
+    await device.inputText({ text })
+    return
+  }
+  await typeSlowly(device, name, text, slow)
+}
+
+/**
  * Replaces whatever `name` holds with `text`. When the driver reports the
- * field's value and the first try is short, types one character at a time.
+ * field's value and the first try is short, types one character at a time,
+ * for up to SLOW_TYPING_MS.
  */
 export async function typeInto(
   device: any,
   name: string,
   text: string
 ): Promise<void> {
-  await write(device, name, text, false)
+  await write(device, name, text, undefined)
   const actual = await readField(device, name)
   if (actual == null || holds(actual, text)) return
-  await write(device, name, text, true)
+  await write(device, name, text, { ms: SLOW_TYPING_MS })
+}
+
+/** A form field as a test finds it: by the id the app gives it, and by its label. */
+export interface FieldRef {
+  /** The field's id where the app sets one (its testID, Android's resource id). */
+  id: string
+  /** The field's label, which every surface reads it by. */
+  name: string
+}
+
+/** How long a tapped field has to report focus, where the tree reports focus. */
+export interface FocusTiming {
+  /** For the tapped field to take focus while another field reports it. */
+  focusMs?: number
+  /** With no node reporting focus at all, for the tree to report any. */
+  anyFocusMs?: number
+}
+
+/** `typeIntoField`'s timing: the focus's, and the slow typing's. */
+export interface TypingTiming extends FocusTiming {
+  /**
+   * For typing the first key alone, then the rest; and the least typing the
+   * field again one key at a time has. SLOW_TYPING_MS by default.
+   */
+  slowTypingMs?: number
+  /** Each key's share of typing the field one key at a time; SLOW_KEY_MS by default. */
+  keyMs?: number
+  /** On a cloud phone, for the field to read back what was typed; CLOUD_READ_BACK_MS by default. */
+  readBackMs?: number
+  /** For the focused field and the keyboard to stop moving; STILL_MS by default. */
+  stillMs?: number
+}
+
+/** How long a focused field and its keyboard may go on moving before typing starts anyway. */
+export const STILL_MS = 2000
+
+/** A node as the normalized tree gives it, as far as focus goes. */
+export interface FocusNode {
+  id?: string
+  text?: string
+  accessibilityText?: string
+  focused?: boolean
+  type?: string
+  bounds?: { x: number; y: number; width: number; height: number }
+  children?: FocusNode[]
+}
+
+/** The device's hierarchy, flattened, or nothing when this device has none. */
+async function treeOf(device: any): Promise<FocusNode[] | undefined> {
+  if (typeof device.hierarchy !== 'function') return undefined
+  try {
+    const all: FocusNode[] = []
+    const walk = (node: FocusNode | undefined): void => {
+      if (node == null) return
+      all.push(node)
+      for (const child of node.children ?? []) walk(child)
+    }
+    walk((await device.hierarchy()) as FocusNode)
+    return all
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether the tapped field holds focus: `here`, `elsewhere` when another
+ * node reports it, or `unknown` when nothing does (a tree without focus,
+ * as iOS and the web give).
+ */
+export async function focusOf(
+  device: any,
+  isField: (node: FocusNode) => boolean,
+  timing: Required<FocusTiming>
+): Promise<'here' | 'elsewhere' | 'unknown'> {
+  const start = Date.now()
+  for (;;) {
+    const nodes = await treeOf(device)
+    if (nodes == null) return 'unknown'
+    const focused = nodes.filter(node => node.focused === true)
+    if (focused.some(isField)) return 'here'
+    const waited = Date.now() - start
+    if (focused.length === 0 && waited >= timing.anyFocusMs) return 'unknown'
+    if (waited >= timing.focusMs) return 'elsewhere'
+    await wait(100)
+  }
+}
+
+/** maestro-d's refusal to tap a field the on-screen keyboard is over. */
+const KEYBOARD_COVERS = /keyboard is covering it/i
+
+function coveredByKeyboard(error: unknown): boolean {
+  return KEYBOARD_COVERS.test(
+    error instanceof Error ? error.message : String(error)
+  )
+}
+
+/** Whether the device says it is Android; a device that cannot say is not. */
+async function isAndroid(device: any): Promise<boolean> {
+  if (typeof device.platformInfo !== 'function') return false
+  try {
+    const info = await device.platformInfo()
+    return String(info?.platform ?? '').toLowerCase() === 'android'
+  } catch {
+    return false
+  }
+}
+
+/** How long a covered field's scroll into view may take. */
+const SCROLL_MS = 10000
+
+/**
+ * Taps `selector`, and when maestro-d refuses because the keyboard is over
+ * the field, gets it out of the way and taps again: on Android by hiding
+ * the keyboard (except on a cloud phone), then, still covered, by scrolling the field into view. On
+ * iOS hiding the keyboard sends Return, and the e-mail field's Return sends
+ * the form before the password is in it, so there it only scrolls. A tap
+ * that is still refused fails with the first refusal.
+ */
+async function tapUncovered(device: any, selector: object): Promise<void> {
+  let covered: unknown
+  try {
+    await device.tapOn(selector)
+    return
+  } catch (error) {
+    if (!coveredByKeyboard(error)) throw error
+    covered = error
+  }
+  // Not on a cloud Android phone, where hideKeyboard sends the app behind
+  // the launcher (onCloudAndroid): there the field is scrolled into view.
+  if (
+    typeof device.hideKeyboard === 'function' &&
+    (await isAndroid(device)) &&
+    !(await onCloudAndroid(device))
+  ) {
+    await device.hideKeyboard().catch(() => undefined)
+    try {
+      await device.tapOn(selector)
+      return
+    } catch (error) {
+      if (!coveredByKeyboard(error)) throw error
+    }
+  }
+  if (typeof device.scrollUntilVisible === 'function') {
+    await device
+      .scrollUntilVisible({
+        element: selector,
+        direction: 'DOWN',
+        timeout: SCROLL_MS
+      })
+      .catch(() => undefined)
+    try {
+      await device.tapOn(selector)
+      return
+    } catch (error) {
+      if (!coveredByKeyboard(error)) throw error
+    }
+  }
+  throw covered
+}
+
+/**
+ * Taps `field` by its id when the tree has a node with it, else by its
+ * label, and where the tree reports focus waits for the field to hold it.
+ * A tap that leaves another field focused is tried once more; a second
+ * miss fails, so text never goes into the wrong field unseen. Android's
+ * tree gives a field no value to read back, so this is its only check.
+ * A tap the keyboard covers goes through `tapUncovered`.
+ */
+async function focusField(
+  device: any,
+  field: FieldRef,
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>
+): Promise<void> {
+  const byId = ((await treeOf(device)) ?? []).some(node => node.id === field.id)
+  const selector = byId ? { id: field.id } : { text: field.name }
+  const isField = (node: FocusNode): boolean =>
+    byId
+      ? node.id === field.id
+      : node.id === field.name ||
+        node.accessibilityText === field.name ||
+        node.text === field.name
+  for (let tap = 1; tap <= 2; tap++) {
+    await tapUncovered(device, selector)
+    if ((await focusOf(device, isField, timing)) !== 'elsewhere') {
+      await holdStill(device, isField, timing.stillMs ?? STILL_MS)
+      return
+    }
+  }
+  throw new Error(
+    `${field.name} never took focus: another field kept it after two taps`
+  )
+}
+
+/**
+ * Waits, up to `ms`, for the field and the keyboard to be where they were a
+ * look before. A keyboard coming up lifts the view under it, and on iOS 27
+ * keys typed while it rises are lost after the first ("e2e+team" read back
+ * "eteam"). Where the tree has neither, there is nothing to wait for.
+ */
+async function holdStill(
+  device: any,
+  isField: (node: FocusNode) => boolean,
+  ms: number
+): Promise<void> {
+  const where = async (): Promise<string | undefined> => {
+    const nodes = await treeOf(device)
+    const moving = (nodes ?? []).filter(
+      node => node.bounds != null && (isField(node) || node.type === 'Keyboard')
+    )
+    return moving.length === 0
+      ? undefined
+      : JSON.stringify(moving.map(node => node.bounds))
+  }
+  const until = Date.now() + ms
+  let last = await where()
+  while (last != null && Date.now() < until) {
+    await wait(100)
+    const now = await where()
+    if (now === last) return
+    last = now
+  }
+}
+
+/** maestro-d's refusal to type when no keyboard came up and nothing took focus. */
+const NO_KEYBOARD = /no keyboard appeared/i
+
+/**
+ * Focuses `field`, erases it and types `text`. A tap can leave no keyboard
+ * up, though the field is in plain view: maestro-d then refuses to type
+ * (seen in Safari on a hub iPhone, where the tree reports no focus to wait
+ * for). The field is tapped, erased and typed once more; a second refusal
+ * fails as the first did. Before typing one key at a time the field is
+ * focused twice: the keyboard rising under the first tap can scroll the
+ * form (Safari's sign-in form, its title at y -30), leaving the field
+ * elsewhere and unfocused, so it is tapped again where it rests once it
+ * holds still, and its focus confirmed where the tree reports focus.
+ */
+async function writeField(
+  device: any,
+  field: FieldRef,
+  text: string,
+  slow: SlowTyping | undefined,
+  timing: Required<FocusTiming> & Pick<TypingTiming, 'stillMs'>,
+  beforeTyping?: () => Promise<void>
+): Promise<void> {
+  const once = async (): Promise<void> => {
+    await focusField(device, field, timing)
+    if (slow != null) await focusField(device, field, timing)
+    if (typeof device.eraseText === 'function') {
+      await device.eraseText({ characters: Math.max(text.length + 8, 80) })
+    }
+    if (beforeTyping != null) await beforeTyping()
+    if (slow == null) {
+      await device.inputText({ text })
+      return
+    }
+    await typeSlowly(device, field.name, text, slow)
+  }
+  try {
+    await once()
+  } catch (error) {
+    if (
+      !NO_KEYBOARD.test(error instanceof Error ? error.message : String(error))
+    )
+      throw error
+    await once()
+  }
+}
+
+/**
+ * How long a cloud phone's field has to read back the whole string it was
+ * given, read again every READ_BACK_POLL_MS. On a Device Farm iPhone the
+ * first read after typing already held the final value (each read takes
+ * about 0.6 s), so this only covers a slow frame.
+ */
+export const CLOUD_READ_BACK_MS = 2000
+const READ_BACK_POLL_MS = 200
+
+/** What `readBack` gives once the field holds `text`, or after `ms` the last it read. */
+async function readBackWithin(
+  readBack: () => Promise<string | undefined>,
+  text: string,
+  ms: number
+): Promise<string | undefined> {
+  const start = Date.now()
+  for (;;) {
+    const held = await readBack()
+    if (held == null || holds(held, text) || Date.now() - start >= ms) {
+      return held
+    }
+    await wait(READ_BACK_POLL_MS)
+  }
+}
+
+/** What the field holds, by its id and else by its label, placeholder and all. */
+async function readFieldState(
+  device: any,
+  field: FieldRef
+): Promise<FieldState | undefined> {
+  const raw = await hierarchyText(device)
+  if (raw == null || raw.trim() === '') return undefined
+  return textFieldState(raw, field.id) ?? textFieldState(raw, field.name)
+}
+
+/**
+ * Empties the focused field when it still holds text after `eraseText`:
+ * maestro-d 3.4.7's Appium driver erases nothing under Appium 3 (Device
+ * Farm's iPhones), so a retyped address went in beside the first and read
+ * back twice as long. The keyboard's delete key, typed as text in one
+ * `inputText`, empties it; a field showing only its placeholder is empty.
+ */
+async function emptyLeftovers(device: any, field: FieldRef): Promise<void> {
+  const state = await readFieldState(device, field)
+  if (state == null || state.value === '' || state.value === state.placeholder)
+    return
+  await device.inputText({ text: '\b'.repeat(state.value.length + 8) })
+}
+
+/**
+ * Typing on a cloud phone (`onCloudPhone`): every call is a round trip to
+ * AWS, a single key costing about 2.6 s on a Device Farm iPhone, so 30 s
+ * fits ten keys of a 48-character address and typing one key at a time can
+ * never finish. The whole string goes in instead (about 3 s), and the
+ * driver retypes characters a redrawn field dropped. The field is read back
+ * until it holds the text or `readBackMs` pass, and a field still
+ * short gets its first key alone and then the rest, once
+ * (`typeFirstKeyThenRest`), and is then emptied and given the whole string
+ * again, for up to `slowTypingMs`. A field that never takes it fails,
+ * naming the field and what it reads back, never the text.
+ */
+async function typeWholeOnCloud(
+  device: any,
+  field: FieldRef,
+  text: string,
+  timing: Required<TypingTiming>,
+  readBack: () => Promise<string | undefined>
+): Promise<void> {
+  const attempt = async (): Promise<string | undefined> => {
+    await writeField(device, field, text, undefined, timing, async () => {
+      await emptyLeftovers(device, field)
+    })
+    return await readBackWithin(readBack, text, timing.readBackMs)
+  }
+  let tries = 1
+  let held = await attempt()
+  if (held == null || holds(held, text)) return
+  // A field that redraws on its first key (the app's TextField) loses keys
+  // typed meanwhile, and a password field empties itself as it redraws, so
+  // a whole string can miss on every try: the first key alone, then the
+  // rest, once, as on a bench phone, before the whole string again.
+  const rest = await typeFirstKeyThenRest(
+    device,
+    field,
+    text,
+    timing,
+    readBack,
+    async () => {
+      await emptyLeftovers(device, field)
+    }
+  ).catch(() => false)
+  if (rest) return
+  const until = Date.now() + timing.slowTypingMs
+  const late = (): Error =>
+    neverTookText(
+      field.name,
+      `typing it whole again ran past ${timing.slowTypingMs / 1000} s, ${tries} tries in`
+    )
+  while (Date.now() < until) {
+    tries++
+    held = await within(attempt(), until - Date.now(), late)
+    if (held == null || holds(held, text)) return
+  }
+  throw neverTookText(
+    field.name,
+    `typed whole ${tries} times, it reads back ${held?.length ?? 0} characters, not the ${text.length} typed`
+  )
+}
+
+/**
+ * A retype for a field that dropped keys while it redrew on its first one
+ * (the app's TextField switches style and mounts its Clear button as it
+ * goes from empty to filled, and keys typed meanwhile are lost; measured on
+ * iOS 26 and 27): the first key alone, a wait until the field shows it,
+ * then the rest whole into a field that no longer changes. Answers whether
+ * the field then holds the text; a miss goes on to one key at a time.
+ */
+async function typeFirstKeyThenRest(
+  device: any,
+  field: FieldRef,
+  text: string,
+  timing: Required<TypingTiming>,
+  readBack: () => Promise<string | undefined>,
+  beforeTyping?: () => Promise<void>
+): Promise<boolean> {
+  if (text.length < 2) return false
+  await writeField(
+    device,
+    field,
+    text.slice(0, 1),
+    undefined,
+    timing,
+    beforeTyping
+  )
+  const first = await readBackWithin(
+    readBack,
+    text.slice(0, 1),
+    timing.readBackMs
+  )
+  if (first == null || !holds(first, text.slice(0, 1))) return false
+  await device.inputText({ text: text.slice(1) })
+  const held = await readBackWithin(readBack, text, timing.readBackMs)
+  return held == null || holds(held, text)
+}
+
+/** `device`, each of whose calls throws once `stopped()`. */
+function stoppable(device: any, stopped: () => boolean): any {
+  return new Proxy(device, {
+    get(target, key) {
+      const value = target[key]
+      if (typeof value !== 'function') return value
+      return (...args: unknown[]) => {
+        if (stopped()) throw new Error('given up on for time')
+        return value.apply(target, args)
+      }
+    }
+  })
+}
+
+/**
+ * How long `typeIntoField` gives typing `text` one key at a time, apart from
+ * the tries before it: each key's share and one key's more, and the first
+ * key's read-back, never less than `slowTypingMs`. A slow phone finishes a
+ * 24-key password in it (about 40 s at 1.5 s a key).
+ */
+function oneKeyMs(
+  text: string,
+  timing: Pick<Required<TypingTiming>, 'slowTypingMs' | 'keyMs' | 'readBackMs'>
+): number {
+  return Math.max(
+    timing.slowTypingMs,
+    (text.length + 1) * timing.keyMs + timing.readBackMs
+  )
+}
+
+/**
+ * `typeInto` for a field the app gives an id: tapped by that id (by its
+ * label on a build or surface without it), focus confirmed where the tree
+ * reports focus, then typed and, where the driver reports values, read
+ * back by id or label; on a miss the first key is typed alone and the rest
+ * whole (`typeFirstKeyThenRest`, for up to `slowTypingMs`), and only then,
+ * the field tapped again, slowly (`oneKeyMs`). A first key that does not
+ * show fails at once, and a field still short after the slow typing fails,
+ * each naming the field and how much of the text it shows, never the text.
+ * On a cloud phone a miss gets the first key and the rest once, then the
+ * whole string again, never one key at a time (`typeWholeOnCloud`).
+ */
+export async function typeIntoField(
+  device: any,
+  field: FieldRef,
+  text: string,
+  focus: TypingTiming = {}
+): Promise<void> {
+  const timing = {
+    focusMs: 2000,
+    anyFocusMs: 500,
+    slowTypingMs: SLOW_TYPING_MS,
+    keyMs: SLOW_KEY_MS,
+    readBackMs: CLOUD_READ_BACK_MS,
+    stillMs: STILL_MS,
+    ...focus
+  }
+  const readBack = async (): Promise<string | undefined> =>
+    await readFieldRef(device, field)
+  if (onCloudPhone(device)) {
+    await typeWholeOnCloud(device, field, text, timing, readBack)
+    return
+  }
+  await writeField(device, field, text, undefined, timing)
+  const actual = await readBack()
+  if (actual == null || holds(actual, text)) return
+  // Given up on for time, the retry may still answer later: each device
+  // call it makes from then on throws, so it starts no tap, erase or key
+  // over the slow typing. A call already sent when time ran out can land.
+  let abandoned = false
+  const retried = await within(
+    typeFirstKeyThenRest(
+      stoppable(device, () => abandoned),
+      field,
+      text,
+      timing,
+      readBack
+    ),
+    timing.slowTypingMs,
+    () => {
+      abandoned = true
+      return new Error('first key, then the rest: out of time')
+    }
+  ).catch(() => false)
+  if (retried) return
+  await writeField(
+    device,
+    field,
+    text,
+    { ms: oneKeyMs(text, timing), readBack, readBackMs: timing.readBackMs },
+    timing
+  )
+  const after = await readBack()
+  if (after == null || holds(after, text)) return
+  throw neverTookText(
+    field.name,
+    `after typing it one key at a time it reads back ${after.length} characters, not the ${text.length} typed`
+  )
 }

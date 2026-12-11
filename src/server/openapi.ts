@@ -12,6 +12,7 @@ import {
   POSITION_CODES,
   STORED_EVENT_TYPES
 } from '../common/gumbo/reference'
+import { MAX_LEGACY_CLIENT_HASHES } from '../common/passwordProtocol'
 import {
   JERSEY_MAX_LENGTH,
   PLAYER_NAME_MAX_LENGTH,
@@ -241,7 +242,14 @@ const argonParameters = {
     iterations: { type: 'integer', minimum: 2, maximum: 1024 },
     parallelism: { type: 'integer', minimum: 1, maximum: 4 },
     hashLength: { type: 'integer', enum: [32] },
-    salt: { type: 'string', pattern: '^[0-9a-f]{32}$' }
+    salt: { type: 'string', pattern: '^[0-9a-f]{32}$' },
+    normalized: {
+      type: 'boolean',
+      enum: [true],
+      description:
+        'The hash is of the password\u2019s NFC form. Absent on a record ' +
+        'saved before passwords were normalized'
+    }
   }
 }
 /** What make of device a sign-in is on, from the native app (`asDeviceModel`). */
@@ -259,6 +267,14 @@ const clientHashSchema = {
   type: 'string',
   pattern: '^[0-9a-f]{64}$',
   writeOnly: true
+}
+/** `asLegacyClientHashes`: at most MAX_LEGACY_CLIENT_HASHES, all distinct. */
+const legacyClientHashesSchema = {
+  type: 'array',
+  items: clientHashSchema,
+  maxItems: MAX_LEGACY_CLIENT_HASHES,
+  uniqueItems: true,
+  default: []
 }
 
 const accountResponse = {
@@ -814,6 +830,12 @@ const accountPaths = {
                   }
                 },
                 currentClientHash: clientHashSchema,
+                currentLegacyClientHashes: {
+                  ...legacyClientHashesSchema,
+                  description:
+                    'The hashes of the current password\u2019s forms a record ' +
+                    'saved before passwords were normalized can hold'
+                },
                 reset: {
                   type: 'object',
                   required: ['requestId', 'code'],
@@ -1053,6 +1075,25 @@ const idempotencyKeyParam = {
     'with any other request, 409. Without it the write behaves as always.',
   schema: { type: 'string', minLength: 1, maxLength: 200 }
 }
+
+const scoringFeaturesParam = {
+  name: 'x-teamstation-scoring',
+  in: 'header',
+  required: false,
+  schema: { type: 'string' },
+  description: 'Comma-separated scoring capabilities the client can replay.'
+}
+
+const runnerChainCompatibility =
+  'A game requires runner-chain-v1 when a movement reserves an event before a later pitch, selects a particular pitch, reuses an error after a newer charge, or records a between-pitches decision after the batter’s result (betweenPitches).'
+
+const scoringCompatibility =
+  'The x-teamstation-scoring header lists comma-separated capabilities. ' +
+  'Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. ' +
+  runnerChainCompatibility +
+  ' ' +
+  'A client missing a required capability receives 409 with an update message. ' +
+  'The record version describes its format. Versions 4 and 5 retain their by-team envelopes on the wire.'
 
 const scoringMutationSchema = {
   type: 'object',
@@ -2308,7 +2349,7 @@ const gumboSchemas = {
       "engine's own vocabulary, and `detail` the scorer's own picks and " +
       'estimates (trajectory, launch angle). Replay and undo read it; ' +
       '`npm run refold-scored-games` rebuilds the rest of the play from it.' +
-      ' New records use `version` 3 with persistent numeric player ids and ' +
+      ' Versions 3–5 use persistent numeric player ids and ' +
       'an append-only `tagOrder`, and name every lineup by its team id, ' +
       "never by home or away: `setupBefore.teams` holds each team's " +
       'lineup, and a lineup change names `teamId`, its `setup.teams`, and ' +
@@ -2319,7 +2360,13 @@ const gumboSchemas = {
       'and the server adds radar measurement provenance when necessary.',
     required: ['version', 'setupBefore', 'actions'],
     properties: {
-      version: { type: 'integer', enum: [1, 2, 3] },
+      version: { type: 'integer', enum: [1, 2, 3, 4, 5] },
+      requiredFeatures: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Additional replay capabilities. ' + runnerChainCompatibility
+      },
       setupBefore: { type: 'object' },
       actions: { type: 'array', items: { type: 'object' } },
       actionTimes: {
@@ -4287,6 +4334,22 @@ export function openApiDocument(version: string): OpenApiDocument {
                   properties: {
                     email: { type: 'string' },
                     clientHash: clientHashSchema,
+                    legacyClientHashes: {
+                      ...legacyClientHashesSchema,
+                      description:
+                        'The hashes of the password\u2019s forms a record ' +
+                        'saved before passwords were normalized can hold'
+                    },
+                    normalized: {
+                      type: 'boolean',
+                      default: false,
+                      description:
+                        'clientHash is of the password\u2019s NFC form. The ' +
+                        'server cannot check it: a client that hashes as typed ' +
+                        'must not send it, or an older record can be marked ' +
+                        'canonical against the hash its owner\u2019s other ' +
+                        'devices send'
+                    },
                     deviceModel: deviceModelSchema
                   }
                 }
@@ -5995,7 +6058,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: "Replace a game's plays",
           description:
-            'The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. ' +
+            scoringCompatibility +
+            ' ' +
             'One body is the whole set. A play is replaced when its ' +
             '`about.atBatIndex` is already stored, and a stored index that is ' +
             'not in the body is deleted, including a legacy line-score-only ' +
@@ -6059,6 +6123,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
+            scoringFeaturesParam,
             idempotencyKeyParam,
             {
               name: 'answer',
@@ -6248,10 +6313,13 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: "A game's plays",
           description:
-            'The stored plays in `atBatIndex` order. The x-teamstation-scoring header lists comma-separated capabilities. Reads and writes require deferred-lineups-v1 for deferred lineup changes and live-scoring-v1 for interrupted endings, fielder’s choice calls recorded one runner at a time, and newly recorded dropped-third-strike advances. Unsupported clients receive 409 and an update message. Version 4 and 5 records retain their by-team envelopes on the wire. Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
+            'The stored plays in `atBatIndex` order. ' +
+            scoringCompatibility +
+            ' Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
+            scoringFeaturesParam,
             {
               name: 'x-teamstation-protocol',
               in: 'header',
@@ -6343,6 +6411,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             },
             401: errorResponse,
             404: errorResponse,
+            409: errorResponse,
             503: errorResponse
           }
         }
@@ -7286,11 +7355,15 @@ export function openApiDocument(version: string): OpenApiDocument {
             'includes its predecessor. Source documents remain whole for replay. ' +
             'Replay source with override-slot or pitcher-less corrections requires ' +
             'x-teamstation-protocol 5 or newer; older or missing versions receive ' +
-            '503 with reason updateRequired. API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
+            '503 with reason updateRequired. Playback also requires the scoring capabilities used by its source records. ' +
+            runnerChainCompatibility +
+            ' A reader missing a required scoring capability receives 503 with reason updateRequired. ' +
+            'API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
             'No query preserves the totals response used by installed clients.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
+            scoringFeaturesParam,
             {
               name: 'x-teamstation-protocol',
               in: 'header',

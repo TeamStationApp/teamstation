@@ -8,6 +8,7 @@ import {
   type PitchAction
 } from '../../common/scoring/actions'
 import type { Depth, FOUL_DEPTHS } from '../../common/scoring/depth'
+import { baseSaid, depthSaid } from '../../common/scoring/dictatedDepth'
 import { distanceFeet } from '../../common/scoring/document'
 import {
   PITCH_TYPE_NAMES,
@@ -20,7 +21,6 @@ import { fieldingLocation } from '../field/fieldingLocation'
 import { sampleHit, samplePitch } from '../field/playAnimationModel'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 import { playDefaults } from './dictatedCompletion'
-import { baseSaid, depthSaid } from './dictatedDepth'
 import { bearingOf, depthUnits, foulPlace } from './dictatedGeometry'
 import { hitGeometry } from './dictatedReel'
 import { gameFixture } from './isUnscoredGame.test'
@@ -853,9 +853,11 @@ describe('where a dictated foul went', function () {
     )
     expect(leftField.fielder).equals(F.LF)
     expect(leftField.location!.x).lessThan(0)
-    // Out in shallow left, the model's depth with no words of its own, it is
-    // the left fielder's.
-    const left = placed(
+    // Nothing said of where it went: the model's direction and depth are its
+    // guesses, and the game's rule for a foul nobody placed credits the
+    // corner infielder away from the batter, the first baseman for this
+    // right-handed batter, on his side of foul ground.
+    const unplaced = placed(
       session,
       'Foul pop, caught.',
       {
@@ -866,7 +868,9 @@ describe('where a dictated foul went', function () {
       },
       foulCaught
     )
-    expect(left.fielder).equals(F.LF)
-    expect(left.location!.x).lessThan(0)
+    expect(unplaced.fielder).equals(F.B1)
+    expect(unplaced.direction).equals(undefined)
+    expect(unplaced.depth).equals(undefined)
+    expect(unplaced.location!.x).greaterThan(0)
   })
 })

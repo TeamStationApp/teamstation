@@ -1,6 +1,9 @@
 import {
   asArgonParameters,
   asClientHash,
+  legacyPasswordBytes,
+  MAX_PASSWORD_BYTES,
+  passwordBytes,
   type PasswordKdf
 } from '../../common/passwordProtocol'
 
@@ -10,9 +13,15 @@ export function workerPasswordKdf(
   createWorker: () => Worker,
   timeoutMs = 30000
 ): PasswordKdf {
-  return async (password, parameters) => {
+  return async (password, parameters, options) => {
     const clean = asArgonParameters(parameters)
-    if (password.length > 1024) throw new Error('Password is too long')
+    // The bytes the worker will hash, not the text's length as typed.
+    const bytes = (
+      options?.asGiven === true ? legacyPasswordBytes : passwordBytes
+    )(password)
+    const tooLong = bytes.length > MAX_PASSWORD_BYTES
+    bytes.fill(0)
+    if (tooLong) throw new Error('Password is too long')
     return await new Promise<string>((resolve, reject) => {
       let worker: Worker
       try {
@@ -57,7 +66,11 @@ export function workerPasswordKdf(
         )
       }
       try {
-        worker.postMessage({ password, parameters: clean })
+        worker.postMessage({
+          password,
+          parameters: clean,
+          asGiven: options?.asGiven === true
+        })
       } catch {
         finish(
           new Error('Password hashing failed. Try again or use an email code')

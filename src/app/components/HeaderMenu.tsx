@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import {
-  BackHandler,
   Platform,
   Pressable,
   type PressableProps,
@@ -13,6 +12,7 @@ import {
 
 import { ChatOverlayPortal, useChatOverlayBusy } from '../chat/ChatOverlayHost'
 import { bindPopupKeys } from '../chat/chatWebInteractions'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { lstrings } from '../locales/strings'
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -174,19 +174,11 @@ function HeaderMenuPanel(props: {
       bindPopupKeys(panel.current, onClose, true, false, undefined, trigger),
     [onClose, trigger]
   )
-  useEffect(() => {
-    if (Platform.OS !== 'android') return undefined
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        onClose()
-        return true
-      }
-    )
-    return () => {
-      subscription.remove()
-    }
+  const back = useCallback(() => {
+    onClose()
+    return true
   }, [onClose])
+  useHardwareBack(true, back)
   // The button moves with the window's width, and the menu measured it only
   // once. Not its height, which on the web follows the on-screen keyboard, and
   // the first row taking the focus can put that keyboard away.

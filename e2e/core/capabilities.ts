@@ -15,14 +15,36 @@ export const DEVICE_CLASSES = [
 ] as const
 export type DeviceClass = (typeof DEVICE_CLASSES)[number]
 
+/**
+ * The maestro-d platform of a device class: a need's class (ios-phone, ipad,
+ * apple-tv, android-…) or a goldens class (deviceClassOf's
+ * `<platform>-<device|simulator>-<size>-<major>`, such as ios-device-393x852-27).
+ */
+export function platformOf(deviceClass: string): string | undefined {
+  if (['ipad', 'apple-tv'].includes(deviceClass)) return 'ios'
+  if (deviceClass.startsWith('ios-')) return 'ios'
+  if (deviceClass.startsWith('android-')) return 'android'
+  return undefined
+}
+
 export const FEATURES = [
   'camera',
   'microphone',
   'push',
   'gpu',
   'keyboard-hardware',
+  // Mason shapes the phone's own link (drop, stall, impair) and clears it.
+  'network-shaping',
+  // Mason sets and restores the phone's OS appearance and accessibility
+  // settings (dark mode, Reduce Motion, Reduce Transparency); a simulator
+  // always can.
+  'appearance',
   // In the bench webcam's view, for a scenario whose proof is its picture.
-  'bench-webcam'
+  'bench-webcam',
+  // Mason returns the picture the device draws, video included.
+  'tv-picture',
+  // Mason samples the device's per-process memory.
+  'memory-profiling'
 ] as const
 export type Feature = (typeof FEATURES)[number]
 
@@ -36,7 +58,12 @@ export const REAL_ONLY: readonly Feature[] = [
   'camera',
   'push',
   'gpu',
-  'bench-webcam'
+  // A simulator shares the Mac's link, so only a phone's can be shaped alone.
+  'network-shaping',
+  'bench-webcam',
+  // A simulator's picture and memory are the Mac's, not a device's.
+  'tv-picture',
+  'memory-profiling'
 ]
 
 /** The 3D screens, which only a GPU draws: a spec covering them declares `gpu`. */

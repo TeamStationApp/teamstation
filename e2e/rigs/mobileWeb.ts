@@ -1,16 +1,184 @@
+import { launchAppFresh } from '../core/cloudPhone'
+import { formToolbarUp } from '../core/keyboard'
 import { BlockedError } from '../core/result'
+import { forgetSignIn } from '../core/signedInHere'
+import { EMAIL_FIELD, PASSWORD_FIELD } from '../core/signIn'
 import type { Surface } from '../core/spec'
+import { readTextField, typeIntoField } from '../core/typeInto'
+
+const sleep = async (ms: number): Promise<void> => {
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
+
+export const SAFARI = 'com.apple.mobilesafari'
 
 /** The phone browser a web surface runs in, by its app id. */
 export function browserAppOf(surface: Surface): {
   platform: 'ios' | 'android'
   appId: string
 } {
-  if (surface === 'web-safari-ios')
-    return { platform: 'ios', appId: 'com.apple.mobilesafari' }
+  if (surface === 'web-safari-ios') return { platform: 'ios', appId: SAFARI }
   if (surface === 'web-chrome-android')
     return { platform: 'android', appId: 'com.android.chrome' }
   throw new BlockedError(`${surface} is not a phone browser`)
+}
+
+/** The pauses `openInSafari` takes: a test passes zeros. */
+export interface SafariTiming {
+  /** After a tap on the address bar, for its field to take the keyboard. */
+  stepMs?: number
+  /** After the address is sent, before the app in front is looked at. */
+  settleMs?: number
+}
+
+/** The app in front, by its bundle id, or undefined when the driver cannot tell. */
+async function frontApp(m: any): Promise<string | undefined> {
+  if (typeof m.state !== 'function') return undefined
+  try {
+    const state = (await m.state()) as { foregroundApp?: unknown } | undefined
+    return typeof state?.foregroundApp === 'string'
+      ? state.foregroundApp
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Whether Safari's front tab is a private one. Safari names each tab's
+ * document `TabDocument?…&IsPrivate=<bool>&…` in its tree.
+ */
+export async function privateTabInFront(m: any): Promise<boolean> {
+  const walk = (node: any): boolean => {
+    if (node == null) return false
+    if (Array.isArray(node)) return node.some(walk)
+    const id = String(node.id ?? '')
+    if (id.startsWith('TabDocument?') && /[?&]IsPrivate=true(&|$)/.test(id))
+      return true
+    return walk(node.children)
+  }
+  return walk(await m.hierarchy())
+}
+
+/** Taps Safari's address: the capsule at the window's foot (iOS 26 and later), else its address field. */
+async function tapAddress(m: any): Promise<void> {
+  try {
+    await m.tapOn({ id: 'TabBarItemTitle', timeout: 3000 })
+  } catch {
+    // The bar is up already, or Safari draws its address field alone.
+    await m.tapOn({ id: 'URL', timeout: 3000 })
+  }
+}
+
+/**
+ * Types `url` into Safari's own address bar and sends it. iOS opens a
+ * universal link only when another app hands the address over (maestro-d's
+ * `openLink` on an iPhone is WebDriverAgent's `/url`, the system's handler),
+ * never for an address typed in Safari, so the installed TeamStation app
+ * cannot claim the page.
+ */
+async function typeAddress(m: any, url: string, stepMs: number): Promise<void> {
+  // A run cut off mid-typing leaves Safari editing a half-typed address,
+  // with the keyboard's toolbar up and neither address id there; every later
+  // run's tap on the address then failed (2026-12-01). The toolbar's Done puts
+  // it away first, as it does a keyboard a page's field holds.
+  if (await formToolbarUp(m)) {
+    await m.tapOn({ id: 'Done', timeout: 2000 }).catch(() => undefined)
+    await sleep(stepMs)
+  }
+  try {
+    await tapAddress(m)
+  } catch (error) {
+    // A field of the page in front holds the keyboard (another run's sign-in
+    // form): Safari then draws its address only as a pill above the
+    // keyboard's toolbar, in neither id. The toolbar's Done puts the
+    // keyboard away; Return would send the page's form instead.
+    try {
+      await m.tapOn({ id: 'Done', timeout: 2000 })
+      await sleep(stepMs)
+      await tapAddress(m)
+    } catch {
+      // Or Safari's tab menu is open over a page that hides Safari's bars
+      // (another run's scoring screen): its New Tab opens an empty tab,
+      // and no other run's page stays in front. A new tab may hold its
+      // address ready for typing already, in neither id.
+      try {
+        await m.tapOn({ text: '^New Tab$', timeout: 2000 })
+      } catch {
+        throw error
+      }
+      await sleep(stepMs)
+      await tapAddress(m).catch(() => undefined)
+    }
+  }
+  await sleep(stepMs)
+  // The tap selects the address there, so what is typed replaces it.
+  await m.inputText({ text: url })
+  await m.pressKey({ key: 'Enter' })
+}
+
+/** Bidirectional marks Safari puts before the host its address bar shows. */
+const MARKS = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g
+
+/**
+ * The host or address Safari's bar shows, from the driver's raw tree: the
+ * capsule's value on iOS 26 and later, the address field's before. Nothing
+ * when the driver gives no raw tree or no value, and then nothing is checked.
+ */
+async function shownAddress(m: any): Promise<string | undefined> {
+  const shown =
+    (await readTextField(m, 'TabBarItemTitle')) ??
+    (await readTextField(m, 'URL'))
+  const text = shown?.replace(MARKS, '').trim()
+  return text === '' ? undefined : text
+}
+
+/**
+ * Opens `url` in Safari's front tab, in Safari itself: Safari is started
+ * afresh and the address typed into its bar, so neither a universal link
+ * into an installed app nor another app (Wallet came forward once) takes
+ * the page. A private front tab is refused, not used. When another app is
+ * in front afterwards, Safari is started again and the address typed once
+ * more; a second time fails, naming the app in front.
+ *
+ * Safari is stopped before each launch (its tabs and cookies stay). One
+ * kept running from run to run reached a state where XCUITest read every
+ * element of the page as not displayed and a tap on one did nothing, while
+ * a tap at its point worked; a Safari started afresh was rid of it (an
+ * iPhone on iOS 26.5, 2026-12-02).
+ */
+export async function openInSafari(
+  m: any,
+  url: string,
+  timing: SafariTiming = {}
+): Promise<void> {
+  const { stepMs = 1000, settleMs = 3000 } = timing
+  for (let attempt = 1; ; attempt++) {
+    await m.launchApp({ appId: SAFARI, stopApp: true })
+    await sleep(stepMs)
+    if (await privateTabInFront(m))
+      throw new Error(
+        "Safari's front tab is private: a run keeps to a normal tab, so switch Safari out of Private browsing on this phone"
+      )
+    await typeAddress(m, url, stepMs)
+    await sleep(settleMs)
+    const front = await frontApp(m)
+    if (front == null || front === SAFARI) {
+      // A typed address that did not take leaves the tab as it was: another
+      // run's page, on another lane's stack.
+      const shown = await shownAddress(m)
+      if (shown == null || shown.includes(new URL(url).host)) return
+      if (attempt === 2)
+        throw new Error(
+          `Safari still shows ${shown}, not ${new URL(url).host}, after ${url} was typed in twice`
+        )
+      continue
+    }
+    if (attempt === 2)
+      throw new Error(
+        `Opening ${url} in Safari left ${front} in front instead, twice`
+      )
+  }
 }
 
 /**
@@ -18,28 +186,31 @@ export function browserAppOf(surface: Surface): {
  * lease names: the browser is brought forward and the address opened in it,
  * so the page is the web app as a person on that phone has it. Driven, as
  * any device is, through maestro-d (`tapOn`, `inputText`, `assertVisible` on
- * the web view's accessibility tree).
+ * the web view's accessibility tree). Safari's address is typed into its
+ * bar (`openInSafari`); Chrome's is handed to it with `openLink`.
  */
 export async function openMobileBrowser(
   surface: Surface,
   attach: (options: Record<string, unknown>) => Promise<any>,
-  url: string
+  url: string,
+  timing: SafariTiming & { firstRunMs?: number } = {}
 ): Promise<any> {
   const { platform, appId } = browserAppOf(surface)
   const m = await attach({ platform, appId })
   // As a phone is held: a shared phone can be left on its side.
   await m.run([{ setOrientation: 'PORTRAIT' }]).catch(() => undefined)
-  // Android's Chrome starts clean, no session or tab of an earlier run
-  // kept; Safari cannot be cleared from here, so a run signs out there.
-  await m.launchApp(
-    platform === 'android'
-      ? { appId, clearState: true }
-      : { appId, stopApp: false }
-  )
+  if (platform === 'ios') {
+    // Safari cannot be cleared from here: whoever it still has signed in is
+    // signed out before a sign-in (`signedInAlready`).
+    await openInSafari(m, url, timing)
+    return m
+  }
+  // Android's Chrome starts clean, no session or tab of an earlier run kept.
+  await launchAppFresh(m, { appId })
   await pastFirstRun(m)
   await m.openLink({ link: url, browser: true })
   // Some of Chrome's questions rise a moment after the page opens.
-  await new Promise(resolve => setTimeout(resolve, 4000))
+  await sleep(timing.firstRunMs ?? 4000)
   await pastFirstRun(m)
   return m
 }
@@ -74,10 +245,6 @@ export async function pastFirstRun(m: any): Promise<void> {
     }
     if (!answered) return
   }
-}
-
-const sleep = async (ms: number): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, ms))
 }
 
 /**
@@ -163,10 +330,16 @@ export async function signInOnPhone(
    */
   ios: boolean
 ): Promise<void> {
+  forgetSignIn(m)
   // The browser keeps the last run's session: out of it first, from the
   // account page, which shows the sign-in form instead when there is none.
+  // Safari's addresses are typed into its bar, out of the installed app's reach.
+  const go = async (url: string): Promise<void> => {
+    if (ios) await openInSafari(m, url)
+    else await m.openLink({ link: url, browser: true })
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
-    await m.openLink({ link: `${origin}/account`, browser: true })
+    await go(`${origin}/account`)
     await sleep(3000)
     await pastFirstRun(m)
     const signedOut: boolean = await m
@@ -192,7 +365,7 @@ export async function signInOnPhone(
     }
   }
   // A phone's window can hold the form below the fold.
-  await m.openLink({ link: `${origin}/`, browser: true })
+  await go(`${origin}/`)
   await sleep(2000)
   await pastFirstRun(m)
   await m.scrollUntilVisible({
@@ -202,14 +375,28 @@ export async function signInOnPhone(
   })
   await m.tapOn({ text: 'Use a password instead' })
   await sleep(1500)
+  // A password Safari's field would not take is left to the form's own
+  // tries below, which empty the field with its Clear button (backspacing
+  // leaves characters in it); the last such miss is the failure.
+  let missed: Error | undefined
+  const typePassword = async (): Promise<void> => {
+    missed = await typeIntoField(m, PASSWORD_FIELD, account.password).then(
+      () => undefined,
+      (error: unknown) =>
+        error instanceof Error ? error : new Error(String(error))
+    )
+  }
   if (ios) {
     await m.tapOn({ id: 'E-mail address' })
     await sleep(1000)
     // Safari can leave or fill text in either field (a saved login, a
     // run's leftovers), and typing adds to it. The form's own clear
-    // button empties a field that holds anything.
+    // button empties a field that holds anything. `typeIntoField` then
+    // taps the field, waits for it to hold still, types, reads it back and
+    // types again what was lost: typed whole and unread, an iPhone on iOS
+    // 27 left the password empty after all three of this form's tries.
     await emptyField(m, 'E-mail address')
-    await m.inputText({ text: account.email })
+    await typeIntoField(m, EMAIL_FIELD, account.email)
     // On by the keyboard's Next, as on develop: the password field is under
     // the keyboard. The iPad keyboard may omit Next while the labelled
     // password field remains visible; that field is tapped instead.
@@ -220,7 +407,7 @@ export async function signInOnPhone(
     }
     await sleep(500)
     await emptyField(m, 'Password')
-    await m.inputText({ text: account.password })
+    await typePassword()
   } else {
     const fields = await pageFields(m)
     if (fields.length < 2)
@@ -249,22 +436,23 @@ export async function signInOnPhone(
       })
       break
     } catch (caught: unknown) {
-      if (attempt === 2) throw caught
+      if (attempt === 2) throw missed ?? caught
     }
     await m.hideKeyboard().catch(() => undefined)
     if (ios) {
       await m.tapOn({ id: '^Password$' })
       await sleep(500)
       await emptyField(m, 'Password')
+      await typePassword()
     } else {
       const password = (await pageFields(m))[1]
       if (password == null) throw new Error('no password field to type again')
       await m.tapOn({ point: centre(password.bounds) })
+      await sleep(800)
+      await m.eraseText({ characters: 80 }).catch(() => undefined)
+      await sleep(500)
+      await m.inputText({ text: account.password })
     }
-    await sleep(800)
-    await m.eraseText({ characters: 80 }).catch(() => undefined)
-    await sleep(500)
-    await m.inputText({ text: account.password })
     await sleep(500)
     await m.hideKeyboard().catch(() => undefined)
     // Gone already when the keyboard's return signed in: checked above.

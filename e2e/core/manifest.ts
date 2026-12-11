@@ -2,7 +2,8 @@ import { globSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
 import { HarnessError } from './result'
-import type { E2eSpec, Surface, SurfaceNeeds } from './spec'
+import { scenarioSurfaces } from './scenarioNeeds'
+import type { Disabled, E2eSpec, Surface, SurfaceNeeds } from './spec'
 
 export const ROOT = resolve(__dirname, '..', '..')
 const MANIFEST = join(ROOT, 'e2e', 'manifest.json')
@@ -28,6 +29,8 @@ export interface ManifestEntry {
   faults: string[]
   manual: boolean
   quarantine?: { reason: string; since: string; scenarios?: string[] }
+  /** This scenario's own entry of the spec's `disabled` map: the app bug it is switched off for. */
+  disabled?: Disabled
 }
 
 export interface Manifest {
@@ -58,9 +61,13 @@ export function buildManifest(root = ROOT): Manifest {
   for (const file of testFiles(root)) {
     const spec = loadSpec(file, root)
     for (const name of Object.keys(spec.scenarios).sort()) {
-      const { scenarios: _scenarios, ...rest } = spec
+      const { scenarios: _scenarios, disabled, ...rest } = spec
+      delete rest.scenarioNeeds
+      rest.surfaces = scenarioSurfaces(spec, name)
+      const off = disabled?.[name]
       scenarios.push({
         ...rest,
+        ...(off == null ? {} : { disabled: off }),
         id: `${spec.id}#${name}`,
         spec: spec.id,
         file: relative(root, join(root, file))

@@ -22,9 +22,8 @@ const BASES = ['First', 'Second', 'Third'] as const
 /** What a More row's key asks for: an action, or a base for Put Batter on Base. */
 function inputOf(key: string): MoreInput {
   const base = Number(key)
-  return [1, 2, 3].includes(base)
-    ? { action: BASE, base }
-    : { action: key as MoreAction }
+  if ([1, 2, 3].includes(base)) return { action: BASE, base }
+  return { action: key as MoreAction }
 }
 
 /** The phone's More: the web's menu, opened above the button (`DropMenuView`). */
@@ -36,7 +35,7 @@ export function MoreMenu({
 }: MoreMenuProps): React.ReactElement {
   const menu = useDropMenu({
     disabled,
-    childKey: BASE,
+    childKeys: [BASE],
     escape: true,
     onActive,
     canChoose: key => moreEligibility(state, inputOf(key).action) == null,
@@ -54,8 +53,7 @@ export function MoreMenu({
     .map(action => ({
       key: action,
       label: action,
-      disabled: moreEligibility(state, action) != null,
-      submenu: action === BASE
+      disabled: moreEligibility(state, action) != null
     }))
   return (
     <>
@@ -66,13 +64,16 @@ export function MoreMenu({
         side="left"
         width={{ share: 0.5, less: 16, most: 300 }}
         rows={rows}
-        childKey={BASE}
-        childRows={BASES.map((label, index) => ({
-          key: String(index + 1),
-          label
-        }))}
+        submenus={{
+          [BASE]: {
+            rows: BASES.map((label, index) => ({
+              key: String(index + 1),
+              label
+            })),
+            label: 'Batter base'
+          }
+        }}
         panelLabel="More scoring actions"
-        childLabel="Batter base"
         dismissLabel="Dismiss More"
         triggerStyle={{
           ...controlFrame,

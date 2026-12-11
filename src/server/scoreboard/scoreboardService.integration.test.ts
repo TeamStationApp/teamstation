@@ -109,7 +109,7 @@ describe('a worker’s scoreboard while Redis is away', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    await dropPrefix(prefix)
     await drop?.()
   })
 

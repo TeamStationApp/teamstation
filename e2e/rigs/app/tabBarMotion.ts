@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { frames, recordScreen, videoSize } from '../../core/video'
 import { type Box, boxOf, flatten } from './keyboardDock'
 import type { openTabBar } from './tabBar'
+import { compactSnapCrop, homeGlyphCenters } from './tabBarLogic'
 
 type Handset = Awaited<ReturnType<typeof openTabBar>>
 
@@ -90,107 +90,46 @@ export async function withReduceMotion(
   }
 }
 
-/** Capture the first change as well as the resting frames on either side. */
+/**
+ * Records the screen through maestro-d around `gesture`, capturing the first
+ * change as well as the resting frames on either side, and answers the
+ * recording and the compact Home frame the gesture ended on.
+ */
 export async function recordCompact(
-  udid: string,
-  file: string,
+  handset: Handset,
+  runDir: string,
   gesture: () => Promise<Box>
-): Promise<Box> {
-  const recorder = spawn(
-    'xcrun',
-    ['simctl', 'io', udid, 'recordVideo', '--codec=h264', '--force', file],
-    { stdio: 'ignore' }
+): Promise<{ file: string; compact: Box }> {
+  let compact: Box | undefined
+  const { file } = await recordScreen(
+    handset,
+    runDir,
+    'reduce-motion-compact',
+    async () => {
+      await delay(650)
+      compact = await gesture()
+      await delay(350)
+    }
   )
-  const closed = once(recorder, 'close')
-  try {
-    await delay(650)
-    const compact = await gesture()
-    await delay(350)
-    return compact
-  } finally {
-    recorder.kill('SIGINT')
-    const [code] = await closed
-    assert.equal(code, 0, 'finished recording the simulator')
-  }
+  assert(compact != null, 'the gesture answered the compact Home frame')
+  return { file, compact }
 }
 
-/** Track the selected Home glyph in each decoded video frame. A fade or a
- * position between the expanded and compact endpoints is an animated frame. */
-export function assertCompactSnap(
+/**
+ * The selected Home glyph's centre in each frame of `file`, read with
+ * `video.frames` across the band from the expanded slot to the compact one.
+ */
+export async function compactSnapCenters(
   file: string,
   window: Box,
   full: Box,
   compact: Box
-): void {
-  const x = Math.round(full.x + full.width / 8)
-  const y = Math.round(full.y + full.height / 8)
-  const width = Math.round(compact.x + compact.width) - x
-  const height = Math.round(full.height / 2)
-  const crop = `scale=${window.width}:${window.height},crop=${width}:${height}:${x}:${y},setpts=N`
-  const frames = execFileSync(
-    'ffmpeg',
-    [
-      '-v',
-      'error',
-      '-i',
-      file,
-      '-vf',
-      crop,
-      '-fps_mode',
-      'passthrough',
-      '-pix_fmt',
-      'rgb24',
-      '-f',
-      'rawvideo',
-      'pipe:1'
-    ],
-    { maxBuffer: 64 * 1024 * 1024 }
+): Promise<number[]> {
+  const { crop, scale } = compactSnapCrop(
+    window,
+    full,
+    compact,
+    videoSize(file).width
   )
-  const stride = width * height * 3
-  assert(
-    frames.length >= 6 * stride && frames.length % stride === 0,
-    'captured full frames around the transition'
-  )
-  const centers: number[] = []
-  for (let frame = 0; frame < frames.length; frame += stride) {
-    let sum = 0
-    let count = 0
-    for (let offset = 0; offset < stride; offset += 3) {
-      const r = frames[frame + offset]
-      const g = frames[frame + offset + 1]
-      const b = frames[frame + offset + 2]
-      // Allow for video compression around the app theme's green Home icon.
-      if (
-        Math.abs(r - 43) < 23 &&
-        Math.abs(g - 66) < 23 &&
-        Math.abs(b - 33) < 23 &&
-        g > r + 11 &&
-        g > b + 20
-      ) {
-        sum += x + ((offset / 3) % width)
-        count++
-      }
-    }
-    assert(count >= 8, `Home glyph faded in frame ${centers.length + 1}`)
-    centers.push(sum / count)
-  }
-  const first = centers[0]
-  const final = centers.at(-1)!
-  assert(
-    Math.abs(first - (full.x + full.width / 2)) < 9 &&
-      Math.abs(final - (compact.x + compact.width / 2)) < 9 &&
-      final - first > 12,
-    'captured expanded and compact Home positions'
-  )
-  const changed = centers.findIndex(center => Math.abs(center - first) > 2)
-  assert(
-    changed >= 1 && centers.length - changed >= 3,
-    'captured the change and resting compact frames'
-  )
-  for (const [index, center] of centers.entries()) {
-    assert(
-      Math.abs(center - (index < changed ? first : final)) <= 2,
-      `Home passed through an intermediate position in frame ${index + 1}`
-    )
-  }
+  return homeGlyphCenters(await frames(file, crop), crop, scale, window)
 }

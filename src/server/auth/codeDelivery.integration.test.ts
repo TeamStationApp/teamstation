@@ -15,7 +15,8 @@ const smtp: SmtpSettings = {
   user: '',
   password: '',
   fromAddress: 'mail@example.com',
-  fromName: 'TeamStation'
+  fromName: 'TeamStation',
+  caFile: ''
 }
 const logger = { log: () => undefined, error: () => undefined }
 describe('production sign-in code delivery adapter', function () {

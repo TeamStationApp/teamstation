@@ -1,5 +1,70 @@
 # teamstation
 
+## 1.6.0 (2026-12-11)
+
+- added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
+- changed: Mason builds prefer an on-prem builder, then a cloud pool.
+- changed: Director and Cameraman archive with the same Xcode as the phone app.
+- changed: Director, Cameraman and Distributor develop builds publish under a dotted app id (`director.develop`, `cameraman.develop`, `distributor.develop`).
+- changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
+- added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
+- changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
+- changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
+- fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
+- fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account
+- fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match
+- fixed: A long accented password no longer fails with "Password is too long" at sign-in when only its older spelling is over the limit, and the "17 or more characters" rule counts an accent typed as two keystrokes once
+- fixed: Bell and scoreboard server: the deploy that lets a bulk write hold back bell notices no longer waits on, or deadlocks with, someone sending, accepting or declining a request; a timeline viewer whose game is deleted as it connects is told the game is gone instead of being refused; a bell notice to more than a hundred people reaches all of them; and a test stack's log-only push says where its messages go and when its Web Push key cannot be read
+- fixed: Dictation: a caught foul nobody placed is credited to the fielder the game's rule picks and drawn on his side of foul ground, with a fielder, base, plate, wall or fence the scorer names kept; a name two players nearly fit is refused naming each with his number; a near match needs a last name of four letters or more; and a dictated change that changes nothing is refused instead of clearing the bases
+- fixed: Text fields: an empty field has no hidden Clear button for a keyboard or screen reader to land on, focus stays in the field after Clear (keyboard, mouse and screen reader alike), and the screen that owns the field hears focus arrive only once, with the field already empty
+- fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed
+- fixed: Add Existing Player: typing a player's name words in any order finds them ("mar maria" finds Maria), each typed word needs a name word of its own, a player found by a full name you only see shortened ranks with the others instead of last, and a search that finds nobody answers at once; on the web, opening Add People's account results no longer logs a Back-button warning, and on iPhone those results no longer redraw at each typed key
+- fixed: Test infrastructure: the chat tests that drag during a held jump run the screen's jump start cap on the test's own clock, and a jump the reader drags over no longer lands by itself, so they no longer fail on a slow test runner
+- fixed: Chat on Android: holding a message or a reply's quote opens its actions even while older messages load
+- fixed: Chat on the web and Android: scrolling up with a mouse wheel or trackpad stops following new messages
+- fixed: Chat on Android: a conversation you left near its end reopens where you were, not behind the composer and tab bar
+- fixed: Chat: the chat list keeps its place after you back out of a conversation's info
+- fixed: Chat at phone width: the reaction picker sits above the floating tab bar
+- fixed: In a chat, Go to latest message shows only when you are away from the newest message, so it no longer covers the newest message’s Reply, React and More actions when nothing is waiting for you
+- fixed: Chat on phones: a jump to a quoted or pinned message no longer counts the mentions it scrolls past as read, even when the list waits to start the scroll or you drag while it does; mentions count where you land or scroll to
+- fixed: Lists and pages: on wide screens the cards of a grid of videos or games no longer reload as more load below them, a team's Add Game and a season's actions keep a card's gap below an empty schedule, and the box score in Coach Game keeps a card margin under its last line
+- fixed: Scoring screen: an open outcome or More menu on a phone browser in landscape is no longer covered by the scoring prompt, the switch-hitter hint's OK stays above the prompt, dragging back from the Batter Out submenu to another outcome closes it at once, a slow audio start plays one sound instead of a late burst, VoiceOver reads a history row's title and description as shown, and the tag editor shows its whole error at every text size and says when signing in or waiting would help
+- fixed: Android: in scoring's Add Existing Player, the Search players field stays above the keyboard
+- changed: Test infrastructure: the messaging end-to-end tests run as specs on the test stacks and phones, on Galaxy phones with three-button navigation as well as Pixels and iPhones, and name each scenario they can't run yet by the capability it lacks
+- changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
+- changed: Test infrastructure: end-to-end scoring tests type into a tapped field through the typing helper that reads it back, where the field can be found and read, and a check keeps new tests from typing raw into a field
+- changed: Test infrastructure: the tab-bar helper end-to-end tests share moves into the test rigs, and validation reports a fault-catalogue excuse for an unknown module or fault, one with no reason, or one for a fault a spec already names, and a spec in an unknown module
+- changed: The runner correction window stays open for five seconds after a play.
+- changed: Taking a player off a game's roster, or putting one back, waits while a walk or hit by pitch waits for its scorer's close, as it already did during a ball in play: the coach is told to finish the current play first
+- fixed: A walk or hit by pitch waiting for its scorer's close stays open when another device opens the game, or the scorer takes its close back with Undo, after a coach changes the team's roster; the coach's player comes in once the scorer closes the play
+- fixed: A scorer following another scorer's play no longer finishes and saves that play when an update only names the players differently, or when a coach adds a player during a walk or hit by pitch
+- fixed: A walk or other award the scorer just entered closes by itself again when the team rosters or players' names update during it; the update arrives once the play is over
+- fixed: Undo after a roster update keeps the player the update added, and scorers keep Undo when a player added during the game reads back under his account's name
+- fixed: Screen readers and web pages no longer find a hidden Clear button in an empty text field, and its place stays reserved so the field still keeps its size as typing starts
+- fixed: End-to-end sign-ins on phone Safari type a password again when it never reached its field, and slow phones get enough time to type a field key by key
+- fixed: End-to-end runs on phone Safari sign out a session an earlier run left, even when it shows the same name, so a run no longer acts as another test world's account
+- fixed: Scorers keep Undo when another device's update only reconciles the team rosters or spells names in first and last parts
+- fixed: A save confirmed while the scoring screen is catching up no longer leaves it on the old game state, so the next save is not refused
+- fixed: At a phone's landscape height the scoring prompt no longer covers the walk-up song and dictation controls
+- fixed: The tiebreaker's Cancel is no longer hidden under the scoring controls
+- fixed: On the web, an edit the server refused no longer stays queued as "Sending 1 edit…" after the server recovers
+- fixed: A dictated caught foul nobody placed no longer gets a made-up direction, and a dictated play that changes nothing is no longer lost silently
+- fixed: On the web, the first pitch's release sound plays even while the browser's audio is still starting
+- fixed: Viewers of a deleted game's timeline are told the game is gone instead of being refused
+- fixed: Android: a jump to a quoted older message stays there, and a jump to a pinned message lands on it
+- fixed: iOS 27: Add People's account results stay open while you type
+- fixed: Wide web screens: a diagonal drag from Batter Out into its submenu picks the out type instead of closing the menu
+- fixed: A password with accented or other non-ASCII letters set on one platform signs in on every platform
+- fixed: VoiceOver reads the tag on a scoring history row
+- fixed: The tag editor's controls stay still when its error message appears
+- fixed: Add Existing Player's search lists only people every typed word matches
+- fixed: Android: a fast fling down a long schedule keeps its momentum instead of stopping while older games load
+- fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
+- fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
+- fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
+
 ## Unreleased
 
 ## 1.5.1 (2026-11-30)

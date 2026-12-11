@@ -33,3 +33,10 @@ export function isTestAddress(mailbox: string, email: string): boolean {
  * addresses too, so a scripted world may seed beside them.
  */
 export const DUMP_WORLD_MAILBOX = 'dumps@example.test'
+
+/**
+ * The mailbox a harness run's addresses are on: the stack's mail capture keeps
+ * it all. A handed stack's baseline accounts (`e2e+…`) are on it, so a world a
+ * script seeds there afterwards may sit beside them.
+ */
+export const HARNESS_MAILBOX = 'e2e@example.test'

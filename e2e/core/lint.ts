@@ -1,3 +1,5 @@
+import ts from 'typescript'
+
 /** Rules every test and framework file must keep, checked from its source. */
 export interface LintProblem {
   file: string
@@ -21,8 +23,20 @@ function isTest(file: string): boolean {
   return file.startsWith('e2e/tests/')
 }
 
+export interface LintOptions {
+  /**
+   * Whether `no-module-state` reads the file: unless false. `validate` reads
+   * it under `--strict` only, as it does the other conversion rules.
+   */
+  moduleState?: boolean
+}
+
 /** Lints one file's text. Rigs and fixtures join in strict mode at the end. */
-export function lintFile(file: string, text: string): LintProblem[] {
+export function lintFile(
+  file: string,
+  text: string,
+  options: LintOptions = {}
+): LintProblem[] {
   const problems: LintProblem[] = []
   const add = (rule: string, detail: string): void => {
     problems.push({ file, rule, detail })
@@ -85,7 +99,60 @@ export function lintFile(file: string, text: string): LintProblem[] {
   if (isTest(file) && !ASSERTION.test(text)) {
     add('needs-assertion', 'a test must check something')
   }
+  if (
+    (isTest(file) || file.startsWith('e2e/rigs/')) &&
+    options.moduleState !== false
+  ) {
+    for (const found of moduleState(file, text)) {
+      add('no-module-state', found)
+    }
+  }
   return problems
+}
+
+/**
+ * `no-module-state`: the sweep imports a spec, and the rigs it reaches, once
+ * and runs several of its scenarios at the same time in one process, so a
+ * top-level `let` or `var` in either is overwritten by whichever scenario
+ * started last. Only the declarations
+ * are read; a write to a module-level object is not.
+ */
+function moduleState(file: string, text: string): string[] {
+  const source = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    false,
+    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  )
+  const found: string[] = []
+  for (const statement of source.statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    if (
+      statement.modifiers?.some(
+        modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword
+      ) === true
+    ) {
+      continue
+    }
+    const list = statement.declarationList
+    const kind =
+      (list.flags & ts.NodeFlags.Let) !== 0
+        ? 'let'
+        : (list.flags & ts.NodeFlags.BlockScoped) === 0
+          ? 'var'
+          : undefined
+    if (kind == null) continue
+    for (const declaration of list.declarations) {
+      const line =
+        source.getLineAndCharacterOfPosition(declaration.getStart(source))
+          .line + 1
+      found.push(
+        `line ${line}: \`${kind} ${declaration.name.getText(source)}\`: a module-level ${kind} is shared by every scenario the sweep runs at once; keep it in the scenario`
+      )
+    }
+  }
+  return found
 }
 
 /** The modules a test or rig may not import: each one reaches past maestro-d. */
@@ -110,10 +177,11 @@ const DOMAIN =
 /**
  * Names no machine of ours answers to (RFC 2606's, and `example.<tld>` as
  * text a test sends, such as a bare domain to linkify), and public pages a test expects
- * the app to show or link to: the SVG namespace and the App Store.
+ * the app to show or link to: the SVG namespace, the App Store, and edge.app,
+ * the stable public page link previews are tested against.
  */
 const RESERVED_HOST =
-  /(?:^|\.)(?:example|test|invalid|example\.[a-z]+|w3\.org|apps\.apple\.com)$/i
+  /(?:^|\.)(?:example|test|invalid|example\.[a-z]+|w3\.org|apps\.apple\.com|edge\.app)$/i
 const HOST_PORT = /(?:\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\]):\d{2,5}\b/i
 const CODE_PORT = /\bport\s*[:=]\s*\d{2,5}\b/i
 const SERIAL =

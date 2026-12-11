@@ -22,8 +22,8 @@ export interface DeviceNeed {
   role: string
   needs: string[]
   /**
-   * The old word for `simulator`, which only specs in the streaming freeze
-   * still use; `validate --strict` rejects it anywhere else.
+   * The old word for `simulator`; `validate --strict` rejects it in every
+   * spec.
    */
   hardware?: Hardware
   /**
@@ -59,9 +59,20 @@ export const SERVICES = [
   'dictation-model',
   // xAI's real model and recogniser for dictation, with the caller's `speech` key.
   'real-dictation',
+  // A Google Maps JavaScript web key on the stack, from the caller's `googleMaps`.
+  'google-maps',
   'reverse-proxy',
   'oauth-provider',
-  'log-collector'
+  'log-collector',
+  // Other web and API builds made and served on the stack (`ctx.stack.builds`);
+  // only an `exclusive` spec may declare it.
+  'stack-builds',
+  // Apple push from the stack, with the caller's `apns` key.
+  'real-push',
+  // The stack's publisher machine and its synthetic cameras.
+  'stream-publisher',
+  // The stack's RTMP ingest open to the bench's address, for a phone that publishes.
+  'rtmp-bench'
 ] as const
 
 /** The names specs used before `SERVICES`, valid until M4 converts them. */
@@ -81,6 +92,62 @@ export interface Quarantine {
   since: string
   /** Only these scenarios; all of them when absent. */
   scenarios?: string[]
+}
+
+/**
+ * A scenario switched off for a known app bug: it never runs, and every run
+ * of it warns and finishes blocked, naming the issue, so it is never a pass
+ * and never silently gone. Re-enabling it is deleting its entry.
+ */
+export interface Disabled {
+  /** The app bug's GitHub issue URL (`…/issues/<n>`). */
+  issue: string
+  reason: string
+}
+
+/** Where TeamStation's app bugs are filed. */
+export const APP_ISSUES =
+  'https://github.com/TeamStationApp/teamstation/issues/'
+
+/**
+ * A scenario switched off for TeamStation issue `number`, so a test or rig
+ * names the issue by number and no URL.
+ */
+export function appBug(number: number, reason: string): Disabled {
+  return { issue: APP_ISSUES + String(number), reason }
+}
+
+/** `#626` from an issue URL, else the URL itself. */
+export function issueLabel(issue: string): string {
+  const number = /\/issues\/(\d+)\/?$/.exec(issue)?.[1]
+  return number == null ? issue : '#' + number
+}
+
+/** The warning every run of a disabled scenario prints. */
+export function disabledWarning(row: string, off: Disabled): string {
+  return `WARNING disabled: ${row} — app bug ${issueLabel(off.issue)} (${off.issue})`
+}
+
+/** A disabled scenario's blocked reason, as result.json and a sweep report it. */
+export function disabledReason(off: Disabled): string {
+  return `disabled: known app bug ${issueLabel(off.issue)} (${off.issue}): ${off.reason}`
+}
+
+/**
+ * When `scenario` of `spec` is disabled: prints its warning and answers its
+ * blocked reason, for the caller to finish the run with.
+ */
+export function disabledScenario(
+  spec: { id: string; disabled?: Record<string, Disabled> },
+  scenario: string,
+  warn: (line: string) => void = line => {
+    console.warn(line)
+  }
+): string | undefined {
+  const off = spec.disabled?.[scenario]
+  if (off == null) return undefined
+  warn(disabledWarning(spec.id + '#' + scenario, off))
+  return disabledReason(off)
 }
 
 /** What a scenario is given. Later layers add to this, never the environment. */
@@ -105,12 +172,31 @@ export interface E2eContext {
   fixture: (name: string) => Promise<FixtureManifest>
   /** Signs a role in through the surface's real password form. */
   signIn: (role: string, on?: any) => Promise<FixtureAccount>
-  /** A fresh `+` address on the test mailbox, for anything that sends mail. */
+  /**
+   * A fresh `+` address on the test mailbox, for anything that sends mail: a
+   * new one every call, the same label too. Keep the one returned.
+   */
   address: (label: string) => string
-  /** Waits for what the app really sent to an address. Nothing is kept on disk. */
-  mail: (address: string, from: string) => Promise<ReceivedMail>
+  /**
+   * Waits for what the app really sent to an address from `from`, at or
+   * after `options.since` (the scenario attempt's start by default), and
+   * answers the newest such message: a second sign-in code to the same
+   * address is read by passing `since` as the first one's `at` plus one, or
+   * the time just before asking for it. Nothing is kept on disk.
+   */
+  mail: (
+    address: string,
+    from: string,
+    options?: { since?: number }
+  ) => Promise<ReceivedMail>
   /** Attaches the device in `role` through maestro-d, for the run to detach. */
   attach: (role: string, options: Record<string, unknown>) => Promise<any>
+  /**
+   * Opens a new maestro-d session on the device in `role`, for a driver that
+   * died: it replaces the role's device (`attach` answers it from then on) and
+   * is detached with the run. The old session is the caller's to detach.
+   */
+  reattach: (role: string, options: Record<string, unknown>) => Promise<any>
   /**
    * The phone browser of a `web-safari-ios` or `web-chrome-android` surface,
    * on the device in `role`, opened at `url` (`e2e/rigs/mobileWeb.ts`).
@@ -127,6 +213,8 @@ export interface E2eContext {
 
 export interface ReceivedMail {
   subject: string
+  /** When the stack's mail capture took it, in ms. */
+  at: number
   /** Reads the whole message, which is in memory only. */
   body: () => string
 }
@@ -191,6 +279,22 @@ export interface StackControl {
   seed: (world: string) => Promise<FixtureManifest>
   rateLimits: (body?: unknown) => Promise<unknown>
   restartApi: () => Promise<unknown>
+  /**
+   * One key of the stack's Valkey (`GET valkey?key=`): its TYPE, its value
+   * by type and its PTTL in ms (-1 no expiry, -2 missing).
+   */
+  valkey: (key: string) => Promise<{
+    key: string
+    type: string
+    value: unknown
+    pttl: number
+  }>
+  /**
+   * A store outage (`POST store`): `down` stops the stack's Valkey and
+   * answers once it refuses connections, `up` starts it and answers once it
+   * answers PING again.
+   */
+  store: (state: 'down' | 'up') => Promise<unknown>
   serverLog: (since: number) => Promise<ServerError[]>
   /**
    * The API's log lines the fault server read at or after `since`
@@ -223,9 +327,57 @@ export interface StackControl {
   ) => Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }>
 }
 
+/** What a build on the stack is made from (`POST builds`). */
+export interface StackBuildRequest {
+  /** A branch, tag or full commit of the public repository; the stack's own commit by default. */
+  ref?: string
+  /** Instead of `ref`: the merge base of the stack's commit with `origin/<branch>`. */
+  mergeBaseWith?: string
+  /** The web build's test opt-ins (`src/buildTestOptIns.mjs`). */
+  webEnv?: Record<string, string>
+  /** Whether the API is built too, so it can be served. */
+  api?: boolean
+}
+
+/** A build's state on the stack (`GET builds/<name>`): its log is the last 40 lines. */
+export interface StackBuild {
+  state: 'building' | 'ready' | 'failed'
+  sha: string | null
+  log: string[]
+}
+
+/**
+ * What the stack serves (`POST serve`): a build's name or `current` (the
+ * stack's own) for the web build and the API, and serverConfig.json keys over
+ * the stack's for the API served.
+ */
+export interface StackServe {
+  web?: string
+  api?: string
+  config?: Record<string, unknown>
+}
+
+/**
+ * Other web and API builds of TeamStation, made and served on the stack
+ * (the `stack-builds` service), while the database, the origin and every
+ * browser's storage stay. `build` answers once the build is ready; `serve`
+ * switches to it; `restore` serves the stack's own again, and the harness
+ * calls it after any scenario that served something else.
+ */
+export interface StackBuilds {
+  build: (name: string, request?: StackBuildRequest) => Promise<StackBuild>
+  serve: (serve: StackServe) => Promise<unknown>
+  restore: () => Promise<void>
+}
+
 /** A stack under the harness: a handle with the control routes, when it has them. */
 export interface HarnessStackHandle extends StackHandle {
   control?: StackControl
+  /**
+   * The stack's builds. Reading it blocks the scenario when the stack does
+   * not supply `stack-builds`.
+   */
+  readonly builds: StackBuilds
   /** The stack's second origin, for pages outside the app. */
   pagesOrigin?: string
 }
@@ -239,16 +391,118 @@ export interface HarnessContext extends E2eContext {
   stack: HarnessStackHandle
   /** The maestro-d device attached for `role`. */
   attached: (role: string) => any
+  /**
+   * Whether the device in `role` is a cloud phone (AWS Device Farm), which
+   * comes freshly installed and refuses a clear of the app's state.
+   */
+  cloud: (role: string) => boolean
   /** The app id the caller passed for `kind`. */
   app: (kind: string) => string
   /** A dump world's testing account for `role`. */
   account: (role: string) => DumpAccount
+  /**
+   * Sets a browser permission for the stack's origin, as a person's answer
+   * to the browser's question would: `prompt` is not yet asked, and is every
+   * browser's state until set. CDP `Browser.setPermission` on the connection
+   * the harness holds to the Chromium maestro-d opened; for `notifications`,
+   * the page's `Notification.permission` reads `granted`, `denied` or
+   * `default`, and `push` follows it.
+   *
+   * Given `on` (a browser `ctx.browser` returned, or its `m`), that browser
+   * alone, on any surface. Without it, the surface's own browser: on
+   * `web-chromium`, every browser `ctx.browser` opened and every one it opens
+   * later in the scenario, before its first page, so a scenario may set it
+   * before opening one. Safari on an iPhone, Chrome on an Android phone and
+   * the apps have no way to set it: the run is blocked, naming the surface
+   * ("notification permission is not settable on web-safari-ios"), unless
+   * `optional`, which degrades the run with that reason and answers false.
+   * Answers true once set. `e2e/core/browserPermission.ts`.
+   */
+  browserPermission: (
+    permission: BrowserPermission,
+    setting: PermissionSetting,
+    options?: PermissionOptions
+  ) => Promise<boolean>
+  /**
+   * The https origin the installed phone build claims for its app links
+   * (iOS universal links and Android App Links): the `TS_APP_ORIGIN` its
+   * Mason build was made with (`Masonfile.ts`), found by the app id the
+   * caller passed; `https://develop.teamstation.app` for every develop build,
+   * whichever server it talks to. The surface's build, as `appLinks()`; a
+   * spec or run without one throws, saying why.
+   */
+  readonly appLinkOrigin: string
+  /**
+   * The custom scheme only the installed phone build claims, as a link's
+   * start: `teamstation-develop://` for the develop app (the stable app's is
+   * `teamstation://`). As `appLinks()`.
+   */
+  readonly appLinkScheme: string
+  /**
+   * The app links of the phone build installed for `role`, or without one
+   * the surface's (`ios-app` and `web-safari-ios` the iOS kind's,
+   * `android-app` and `web-chrome-android` the Android kind's; on
+   * `web-chromium`, what every phone kind the spec declares agrees on).
+   * Blocks for an app id no phone build has, or an Apple TV's role.
+   * `e2e/core/appLinks.ts`.
+   */
+  appLinks: (role?: string) => AppLinks
+  /**
+   * Installs the second kind the spec's `installs` names for `role` over
+   * the first, keeping its data, then points it at the stack again without
+   * clearing its state: the runner's installer, which refuses a second
+   * build not numbered above the first. Blocks when the runner gave no
+   * installer (a scenario `installs` does not name, or an older runner).
+   */
+  installApp: (role: string, kind: string) => Promise<InstalledApp>
+}
+
+/** What `ctx.installApp` installed: the app id and the Mason build. */
+export interface InstalledApp {
+  appId: string
+  build: { id: string; version: string; buildNumber: string }
+}
+
+/**
+ * A scenario's installs, by role: the kinds (without the platform suffix,
+ * which the runner adds) it installs on that role's device. The first is
+ * installed before the scenario starts, in place of the spec's own kind for
+ * that platform; the second, when named, is what `ctx.installApp` installs
+ * over it.
+ */
+export type ScenarioInstalls = Record<string, [string] | [string, string]>
+
+/** A browser permission `ctx.browserPermission` sets, by its CDP descriptor name. */
+export type BrowserPermission = 'notifications'
+
+/** A person's answer to a browser's permission question; `prompt` is none yet. */
+export type PermissionSetting = 'granted' | 'denied' | 'prompt'
+
+export interface PermissionOptions {
+  /** A browser `ctx.browser` returned, or its `m`; the surface's own browser when absent. */
+  on?: unknown
+  /** Degrades the run, answering false, where the surface cannot set it, rather than blocking. */
+  optional?: boolean
+}
+
+/** The links a TeamStation phone build answers, from its Mason build config. */
+export interface AppLinks {
+  /** The app id the caller passed for the build. */
+  appId: string
+  /** Its universal links' and App Links' https origin, without a trailing slash. */
+  origin: string
+  /** Its own custom scheme, as a link's start (`teamstation-develop://`). */
+  scheme: string
+  /** Every custom scheme it claims, without `://`; `scheme` is the last. */
+  schemes: string[]
 }
 
 export type HarnessScenario = (ctx: HarnessContext) => Promise<void>
 
 export interface HarnessSpec extends Omit<E2eSpec, 'scenarios'> {
   scenarios: Record<string, HarnessScenario>
+  /** Scenario → its installs by role (`ScenarioInstalls`); the runner reads it. */
+  installs?: Record<string, ScenarioInstalls>
 }
 
 /** Whether a scenario is running under `runScenario`, given the caller's app ids. */
@@ -278,7 +532,17 @@ export interface E2eSpec {
   /** Marks a scenario that sends no mail, so it may use `example.test` addresses. */
   sendsNoMail?: boolean
   quarantine?: Quarantine
+  /** Scenario name → the known app bug it is switched off for (`Disabled`). */
+  disabled?: Record<string, Disabled>
   scenarios: Record<string, Scenario>
+  /**
+   * Scenario name → features (`FEATURES` in `e2e/core/capabilities.ts`)
+   * every device role of that scenario needs on top of its own, on every
+   * surface: `network-shaping` for a scenario that shapes the phone's link,
+   * `appearance` for one that sets the OS appearance. The manifest row and
+   * the scenario's needs carry them (`e2e/core/scenarioNeeds.ts`).
+   */
+  scenarioNeeds?: Record<string, string[]>
 }
 
 const ID = /^[a-z0-9-]+\/[a-z0-9-]+\/[a-z0-9-]+$/

@@ -10,6 +10,7 @@ import { CORRECTION_INSTRUCTION, InstructionToast } from './InstructionToast'
 import { runnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
 import { CORRECTION_WINDOW_MS } from './scoringTypes'
+import { SwitchHitterHint } from './SwitchHitterHint'
 let root: Root | undefined
 let host: HTMLDivElement
 async function render(element: React.ReactElement): Promise<void> {
@@ -121,8 +122,8 @@ describe('scoring instruction and completion toast', function () {
     expect(host.textContent).includes(CORRECTION_INSTRUCTION)
     const progress = (): HTMLElement =>
       host.querySelector('[role="progressbar"]')!
-    expect(progress().getAttribute('aria-valuemax')).equals('7')
-    expect(progress().getAttribute('aria-valuenow')).equals('7')
+    expect(progress().getAttribute('aria-valuemax')).equals('5')
+    expect(progress().getAttribute('aria-valuenow')).equals('5')
     expect((progress().firstChild as HTMLElement).style.width).equals('100%')
     await render(view(4201, false))
     expect(progress().getAttribute('aria-valuenow')).equals('5')
@@ -178,5 +179,50 @@ describe('scoring instruction and completion toast', function () {
       />
     )
     expect((host.firstChild as HTMLElement).style.top).equals('101px')
+  })
+  it('draws a compact toast above the controls row it lies over', async function () {
+    // At 874×292 the compact toast covers the controls' top row, where the
+    // dictation mic sits under its Finish button.
+    await render(
+      <InstructionToast
+        instruction={CORRECTION_INSTRUCTION}
+        remainingMs={CORRECTION_WINDOW_MS}
+        onFinish={() => undefined}
+        bounds={{ x: 64, y: 8, width: 744, height: 48 }}
+        compact
+      />
+    )
+    expect((host.firstChild as HTMLElement).style.zIndex).equals('1')
+    await render(
+      <InstructionToast
+        instruction={CORRECTION_INSTRUCTION}
+        remainingMs={CORRECTION_WINDOW_MS}
+        onFinish={() => undefined}
+        bounds={{ x: 20, y: 70, width: 340, height: 90 }}
+      />
+    )
+    expect((host.firstChild as HTMLElement).style.zIndex).equals('')
+  })
+  it("keeps a switch hitter's hint, and its OK, above a compact toast", async function () {
+    // Both start at the scoreboard's top; the hint is drawn after the toast,
+    // so at an equal or higher zIndex the scorer can always reach its OK.
+    const bounds = { x: 64, y: 8, width: 744, height: 48 }
+    await render(
+      <>
+        <InstructionToast
+          instruction={CORRECTION_INSTRUCTION}
+          remainingMs={CORRECTION_WINDOW_MS}
+          onFinish={() => undefined}
+          bounds={bounds}
+          compact
+        />
+        <SwitchHitterHint bounds={bounds} onDismiss={() => undefined} />
+      </>
+    )
+    const [toast, hint] = Array.from(host.children) as HTMLElement[]
+    const z = (element: HTMLElement): number =>
+      Number(element.style.zIndex === '' ? 0 : element.style.zIndex)
+    expect(z(toast)).equals(1)
+    expect(z(hint)).at.least(z(toast))
   })
 })

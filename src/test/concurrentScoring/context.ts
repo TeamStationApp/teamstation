@@ -1,4 +1,4 @@
-import type { Page } from 'puppeteer'
+import type { Page } from '../../../e2e/core/web'
 
 export interface FixtureManifest {
   world: string
@@ -12,14 +12,18 @@ export interface FixtureManifest {
 export interface WebSession {
   m: any
   page: Page
+  resize: (size: { width: number; height: number }) => Promise<void>
   close: () => Promise<void>
 }
 export interface E2eContext {
   stack: { origin: string }
   artifact: (name: string) => string
   fixture: (name: string) => Promise<FixtureManifest>
-  browser: (size: { width: number; height: number }) => Promise<WebSession>
-  signIn: (role: string, m: any) => Promise<void>
+  browser: (
+    size: { width: number; height: number },
+    emulation?: { observeNetwork?: boolean }
+  ) => Promise<WebSession>
+  signIn: (role: string, m: any) => Promise<unknown>
   attach: (role: string, options: Record<string, unknown>) => Promise<any>
   checkpoint: (
     id: string,

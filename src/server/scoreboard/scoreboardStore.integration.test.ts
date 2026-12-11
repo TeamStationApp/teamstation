@@ -58,6 +58,7 @@ describe('the scoreboard store', function () {
   let subscriber: ScoreboardClient
   let heard: string[] = []
   const opened: ScoreboardClient[] = []
+  const prefixes: string[] = []
 
   before(async function () {
     await requireRedis()
@@ -65,6 +66,7 @@ describe('the scoreboard store', function () {
 
   beforeEach(async function () {
     prefix = testPrefix()
+    prefixes.push(prefix)
     S = Math.floor(Date.now() / 1000) * 1000
     clock = S
     ;({ client, store } = await testStore(prefix, () => clock))
@@ -79,7 +81,7 @@ describe('the scoreboard store', function () {
 
   after(async function () {
     for (const one of opened) if (one.isOpen) await one.close()
-    await dropPrefix('ts-test')
+    for (const one of prefixes) await dropPrefix(one)
   })
 
   /** Every message published so far, once they have all arrived. */
@@ -260,7 +262,8 @@ describe('the scoreboard store', function () {
     const hash = await store.readScoreboard('g1')
     expect(hash?.game).equals(undefined)
     expect(hash?.watcher?.state).deep.equals({ pitchSpeed: 81 })
-    expect(heard).has.length(1)
+    // The clear's notice comes through pub/sub, after the write answers.
+    expect(await messages(1)).has.length(1)
     expect((await store.clearGame('g1', S, 7)).kind).equals('closed')
     expect((await store.clearGame('g2', S, 1)).kind).equals('closed')
     expect(await store.exists('g2')).equals(false)

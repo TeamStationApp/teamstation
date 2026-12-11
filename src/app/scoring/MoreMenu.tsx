@@ -18,6 +18,18 @@ import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
+
+const BASE = 'Put Batter on Base'
+/** The rows that open a submenu to their right. */
+const SUBMENUS: readonly string[] = [BASE]
+
+/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
+function inputOf(key: string): MoreInput {
+  const base = Number(key)
+  if ([1, 2, 3].includes(base)) return { action: BASE, base }
+  return { action: key as MoreAction }
+}
+
 export function MoreMenu({
   state,
   disabled,
@@ -26,7 +38,8 @@ export function MoreMenu({
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
   const [open, setOpen] = useState(false)
-  const [child, setChild] = useState(false)
+  /** The row whose submenu is open, if one is. */
+  const [child, setChild] = useState<string>()
   const [hover, setHover] = useState<string>()
   const gesture = useRef<{
     x: number
@@ -58,10 +71,10 @@ export function MoreMenu({
           anchor.triggerLeft + panelWidth + 2 * MENU_GAP
         )
   useLayoutEffect(() => {
-    if (!child) return
+    if (child == null) return
     const measure = (): void => {
       const parent = primaryPanel.current
-        ?.querySelector('[data-more="Put Batter on Base"]')
+        ?.querySelector(`[data-more="${child}"]`)
         ?.getBoundingClientRect()
       const height = childPanel.current?.getBoundingClientRect().height ?? 132
       if (parent != null)
@@ -79,7 +92,7 @@ export function MoreMenu({
   }, [child])
   const close = (): void => {
     setOpen(false)
-    setChild(false)
+    setChild(undefined)
     setHover(undefined)
     onActive(false)
   }
@@ -94,7 +107,7 @@ export function MoreMenu({
         trigger.current.releasePointerCapture(pointer)
       gesture.current = null
       setOpen(false)
-      setChild(false)
+      setChild(undefined)
       onActive(false)
     }
   }, [disabled, onActive])
@@ -105,13 +118,10 @@ export function MoreMenu({
   }
   const choose = (key: string): void => {
     if (disabled) return
-    const base = Number(key)
-    const input: MoreInput = [1, 2, 3].includes(base)
-      ? { action: 'Put Batter on Base', base }
-      : { action: key as MoreAction }
+    const input = inputOf(key)
     if (moreEligibility(state, input.action) != null) return
-    if (input.action === 'Put Batter on Base' && input.base == null) {
-      setChild(value => !value)
+    if (SUBMENUS.includes(key)) {
+      setChild(value => (value === key ? undefined : key))
       return
     }
     close()
@@ -125,12 +135,9 @@ export function MoreMenu({
   const row = (
     label: string,
     key = label,
-    submenu = false
+    subtext?: string
   ): React.ReactElement => {
-    const action = [1, 2, 3].includes(Number(key))
-      ? 'Put Batter on Base'
-      : (key as MoreAction)
-    const reason = moreEligibility(state, action)
+    const reason = moreEligibility(state, inputOf(key).action)
     return (
       <button
         key={key}
@@ -163,7 +170,8 @@ export function MoreMenu({
         <ScoringMenuLabel
           label={label}
           active={hover === key && reason == null}
-          chevron={submenu ? 'right' : undefined}
+          chevron={SUBMENUS.includes(key) ? 'right' : undefined}
+          subtext={subtext}
         />
       </button>
     )
@@ -268,9 +276,9 @@ export function MoreMenu({
           }
           const key = hit(event.clientX, event.clientY)
           setHover(key)
-          if (key === 'Put Batter on Base') setChild(true)
+          if (key != null && SUBMENUS.includes(key)) setChild(key)
           else if (parentBounds != null && event.clientX <= parentBounds.right)
-            setChild(false)
+            setChild(undefined)
         }}
         onPointerUp={event => {
           const active = gesture.current
@@ -345,22 +353,18 @@ export function MoreMenu({
                   {group.actions
                     .filter(
                       action =>
-                        ![
-                          'Dropped Third Strike',
-                          'Put Batter on Base',
-                          'Balk'
-                        ].includes(action) ||
-                        moreEligibility(state, action) == null
+                        !['Dropped Third Strike', BASE, 'Balk'].includes(
+                          action
+                        ) || moreEligibility(state, action) == null
                     )
-                    .map(action =>
-                      row(action, action, action === 'Put Batter on Base')
-                    )}
+                    .map(action => row(action, action))}
                 </React.Fragment>
               ))}
             </div>
           </div>
-          {child && (
+          {child != null && (
             <div
+              key={child}
               role="menu"
               aria-label="Batter base"
               ref={childPanel}

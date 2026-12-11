@@ -13,7 +13,8 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
-import { FieldManagerScreen } from './FieldManagerScreen'
+import { tsBallpark } from '../theme/tsBallpark'
+import { FieldManagerScreen, getStyles } from './FieldManagerScreen'
 
 const OWN: VenueSummary = {
   id: 'ven_demo',
@@ -133,5 +134,11 @@ describe('the Field Manager', () => {
     expect(text().indexOf('Example Park')).lessThan(
       text().indexOf('Demo Park 1')
     )
+  })
+})
+
+describe('the Field Manager page’s end', function () {
+  it('is its last venue card, with no space of its own after it', function () {
+    expect(getStyles(tsBallpark).page).deep.equals({ gap: tsBallpark.rem(1) })
   })
 })

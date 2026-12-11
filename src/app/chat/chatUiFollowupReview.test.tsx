@@ -9,6 +9,7 @@ import * as ReactNative from 'react-native'
 import { userIdOfGumbo } from '../../common/userId'
 import { HeaderSlotProvider } from '../components/headerSlot'
 import { NAV_BOTTOM_GAP } from '../components/navGeometry'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
 import { ChatListScreen } from './ChatListScreen'
@@ -861,6 +862,91 @@ describe('chat review list return restoration', function () {
     expect(pending.moves).deep.equals([240])
     expect(pending.node.scrollTop).equals(240)
   })
+
+  // Deep, the saved place is below the rows the covered list rendered: it
+  // asks for as far as they reach, a progressive request.
+  for (const [depth, initialOffset, place] of [
+    ['', 240, 240],
+    [' deep in a long list', 2000, 1400]
+  ] as const)
+    it(`restores a list remounted beneath another scene once Back reveals it, though its covered restore never landed${depth}`, async function () {
+      const engine = new ReviewEngine()
+      const rows = Array.from({ length: 16 }, (_, index) =>
+        chat({
+          id: `cnv_covered_${index}`,
+          title: `Solstice ${index} Members`,
+          scopeName: `Solstice ${index}`
+        })
+      )
+      engine.refreshWork = Promise.resolve(rows)
+      const offsets: number[] = []
+      let capture: ChatListPositionCapture | undefined
+      // The chat list beneath a conversation, remounted there on the way back
+      // from that conversation's info, then shown by the next Back.
+      const scene = (shown: boolean): React.ReactElement => (
+        <SceneShownProvider value={shown}>
+          <HeaderSlotProvider headerHeight={48} onHandoff={() => {}}>
+            <ChatListScreen
+              engine={engine}
+              embedded
+              narrow
+              selectedVisible={false}
+              registerPositionCapture={read => {
+                capture = read
+                return () => {
+                  if (capture === read) capture = undefined
+                }
+              }}
+              initialOffset={initialOffset}
+              onOffset={offset => offsets.push(offset)}
+              onOpen={() => {}}
+              onNewMessage={() => {}}
+            />
+          </HeaderSlotProvider>
+        </SceneShownProvider>
+      )
+      await render(scene(false))
+      const node = [...document.querySelectorAll<HTMLElement>('div')].find(
+        element => getComputedStyle(element).overflowY === 'auto'
+      )!
+      expect(node, 'Covered list scroll view').not.equals(undefined)
+      // Covered, the scroll command reaches the native scroller before the rows
+      // it was measured from: it stays at the top and reports no movement.
+      let landed = false
+      const moves: number[] = []
+      Object.defineProperties(node, {
+        scrollHeight: { configurable: true, value: 1800 },
+        clientHeight: { configurable: true, value: 400 }
+      })
+      node.scroll = options => {
+        const top = (options as ScrollToOptions).top ?? 0
+        moves.push(top)
+        if (landed) node.scrollTop = top
+      }
+      await layout(node, 320, 400)
+      await layout(node.firstElementChild as HTMLElement, 320, 1800)
+      expect(moves, 'Covered list asks for its place').deep.equals([place])
+      expect(node.scrollTop, 'The covered request did not land').equals(0)
+      // Back asks the covered list for its place before revealing it.
+      await act(async () => {
+        await capture?.()
+      })
+      expect(
+        offsets,
+        'An unrestored list must not save the top it is stuck at'
+      ).deep.equals([])
+      landed = true
+      await render(scene(true))
+      expect(moves, 'Revealed, the list asks again').deep.equals([place, place])
+      expect(node.scrollTop).equals(place)
+      await act(async () => {
+        node.dispatchEvent(new window.Event('scroll', { bubbles: true }))
+        await wait(150)
+      })
+      // Short of a deep place, the list has not restored it and saves none.
+      if (place === initialOffset) expect(offsets.at(-1)).equals(place)
+      else expect(offsets).deep.equals([])
+    })
 })
 
 async function returningList(
@@ -1275,6 +1361,360 @@ describe('chat measured chrome reader anchors', function () {
       ).equals(expected)
       expect(state.drafts.get('cnv_aurora')!.text).equals('Current unsent body')
     })
+
+  it('hides Go to latest for a reader restored at the end of the history', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: false,
+      scrollAnchor: { id: 'msg_original', relativeY: initialY }
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      await wait(80)
+    })
+    expect(reading.node.scrollTop, 'restored at the end').equals(1800)
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'nothing below a reader restored at the end'
+    ).equals(null)
+  })
+
+  it('keeps a reader who pins the newest message from its actions at the live edge', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await act(async () => {
+      button('Pin').click()
+      await wait(20)
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    expect(
+      row.getBoundingClientRect().top,
+      'Background remains fixed during exit'
+    ).equals(initialY)
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
+
+  it('keeps a reader at the live edge when its pin lands in the same render as its actions closing', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await act(async () => {
+      // The pin's update lands in the same render as the actions closing.
+      button('Pin').click()
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    expect(
+      row.getBoundingClientRect().top,
+      'Background remains fixed during exit'
+    ).equals(initialY)
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
+
+  it('keeps a reader at the newest message at the live edge when its pin arrives from another device while its actions are open', async function () {
+    const initialY = 56
+
+    const engine = new ReviewEngine()
+    engine.update('cnv_aurora', { messages: [original()], pins: [] })
+    const state = newChatWorkspaceState()
+    state.drafts.set('cnv_aurora', {
+      ...terminalDraft(),
+      scrollOffset: 1800,
+      followNewest: true
+    })
+    await render(
+      <HeaderSlotProvider
+        headerHeight={48}
+        navigationHeight={0}
+        onHandoff={() => {}}
+      >
+        <ChatOverlayHost>
+          <ChatWorkspace
+            engine={engine}
+            userId={userIdOfGumbo(1)}
+            state={state}
+            conversationId="cnv_aurora"
+            onOpen={() => {}}
+            onMembers={() => {}}
+            onNewMessage={() => {}}
+            onTitle={() => {}}
+          />
+        </ChatOverlayHost>
+      </HeaderSlotProvider>,
+      false
+    )
+    await layout(
+      document.querySelector('[data-testid="chat-workspace"]')!,
+      390,
+      844
+    )
+    const reading = terminalReadingPane()
+    await reading.measure()
+    const row = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-msg_original"]'
+    )!.parentElement!
+    const contentY = 1800 + initialY
+    Object.defineProperty(row, 'offsetTop', {
+      configurable: true,
+      value: contentY
+    })
+    row.getBoundingClientRect = () =>
+      new window.DOMRect(0, contentY - reading.node.scrollTop, 640, 1000)
+    document.querySelector<HTMLElement>(
+      '[data-testid="chat-bubble-msg_original"]'
+    )!.getBoundingClientRect = () => new window.DOMRect(42, initialY, 210, 1000)
+    await layout(row, 640, 1000, contentY)
+    await act(async () => {
+      reading.node.scrollTop = 1800
+      reading.node.dispatchEvent(
+        new window.WheelEvent('wheel', { bubbles: true, deltaY: 1 })
+      )
+      await wait()
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      1800
+    )
+    await press('More message actions')
+    await settleChatMessageActions('open')
+    // The reader's other device pins it: the update closes the actions.
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        pins: [{ messageId: 'msg_original', pinnedAt: '2027-04-01T17:00:00Z' }]
+      })
+      await wait(20)
+    })
+    await layout(
+      document.querySelector('[data-testid="chat-pinned-band"]')!,
+      640,
+      64
+    )
+    await settleChatMessageActions('closed')
+    await act(async () => {
+      await wait(80)
+    })
+    await reading.deliver(
+      renderedReadingCallbacks(reading.node),
+      'onScroll',
+      reading.node.scrollTop
+    )
+    expect(
+      document.querySelector('[data-testid="chat-jump-latest"]'),
+      'A reader still at the newest message has nothing to go to'
+    ).equals(null)
+  })
 
   it('holds the actual reader through spotlight opening arrivals composer growth and closing, then leaves new posts below', async function () {
     const engine = new ReviewEngine()
@@ -6282,18 +6722,31 @@ function holdViewportCaptureCallbacks(node: HTMLElement): {
   }
 }
 
-async function stationaryHoldPane(): Promise<{
+async function stationaryHoldPane(following = false): Promise<{
   reading: ReturnType<typeof terminalReadingPane>
   target: HTMLElement
   pulses: number[]
   engine: ReviewEngine
-  scroll: (x: number, y: number, height?: number) => void
+  scroll: (
+    x: number,
+    y: number,
+    height?: number,
+    platform?: 'ios' | 'android',
+    viewport?: number
+  ) => void
   drag: () => void
+  momentum: (platform: 'ios' | 'android') => void
+  touch: (phase: 'start' | 'end') => void
+  contentSize: (height: number) => void
 }> {
   const engine = new ReviewEngine()
   engine.update('cnv_aurora', { messages: [original()] })
   const state = newChatWorkspaceState()
-  state.drafts.set('cnv_aurora', { ...terminalDraft(), scrollOffset: 700 })
+  state.drafts.set('cnv_aurora', {
+    ...terminalDraft(),
+    scrollOffset: 700,
+    followNewest: following
+  })
   const pulses: number[] = []
   Object.defineProperty(navigator, 'vibrate', {
     configurable: true,
@@ -6337,6 +6790,25 @@ async function stationaryHoldPane(): Promise<{
     reading.node
   ) as ScrollCallbacks & {
     onScrollBeginDrag: () => void
+    onMomentumScrollBegin: () => void
+    onTouchStart?: () => void
+    onTouchEnd?: () => void
+    onContentSizeChange: (width: number, height: number) => void
+  }
+  const asPlatform = (platform: 'ios' | 'android', run: () => void): void => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      ReactNative.Platform,
+      'OS'
+    )!
+    try {
+      Object.defineProperty(ReactNative.Platform, 'OS', {
+        ...descriptor,
+        value: platform
+      })
+      run()
+    } finally {
+      Object.defineProperty(ReactNative.Platform, 'OS', descriptor)
+    }
   }
   await act(async () => {
     await wait(150)
@@ -6353,7 +6825,7 @@ async function stationaryHoldPane(): Promise<{
     target,
     engine,
     pulses,
-    scroll: (x, y, height = 2200) => {
+    scroll: (x, y, height = 2200, platform = 'ios', viewport = 400) => {
       const descriptor = Object.getOwnPropertyDescriptor(
         ReactNative.Platform,
         'OS'
@@ -6361,13 +6833,13 @@ async function stationaryHoldPane(): Promise<{
       try {
         Object.defineProperty(ReactNative.Platform, 'OS', {
           ...descriptor,
-          value: 'ios'
+          value: platform
         })
         callbacks.onScroll!({
           nativeEvent: {
             contentOffset: { x, y },
             contentSize: { width: 640, height },
-            layoutMeasurement: { width: 640, height: 400 }
+            layoutMeasurement: { width: 640, height: viewport }
           }
         })
       } finally {
@@ -6376,9 +6848,135 @@ async function stationaryHoldPane(): Promise<{
     },
     drag: () => {
       callbacks.onScrollBeginDrag()
+    },
+    momentum: platform => {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        ReactNative.Platform,
+        'OS'
+      )!
+      try {
+        Object.defineProperty(ReactNative.Platform, 'OS', {
+          ...descriptor,
+          value: platform
+        })
+        callbacks.onMomentumScrollBegin()
+      } finally {
+        Object.defineProperty(ReactNative.Platform, 'OS', descriptor)
+      }
+    },
+    // The finger on the list: Android sends the list a touch for every press
+    // on a bubble inside it.
+    touch: phase => {
+      asPlatform('android', () => {
+        if (phase === 'start') callbacks.onTouchStart?.()
+        else callbacks.onTouchEnd?.()
+      })
+    },
+    contentSize: height => {
+      asPlatform('android', () => {
+        callbacks.onContentSizeChange(640, height)
+      })
     }
   }
 }
+
+describe('an Android wheel or trackpad from the live edge', function () {
+  const latestShown = (): boolean =>
+    document.querySelector('[data-testid="chat-jump-latest"]') != null
+
+  it('stops following when the reader wheels up from the end', async function () {
+    const { reading, scroll, momentum, contentSize, engine } =
+      await stationaryHoldPane(true)
+    await act(async () => {
+      scroll(0, 1800, 2200, 'android')
+    })
+    expect(latestShown(), 'At the end').equals(false)
+    await act(async () => {
+      // A wheel starts no drag on Android: the offset moves up, then its
+      // momentum begins.
+      scroll(0, 1400, 2200, 'android')
+      momentum('android')
+      await wait()
+    })
+    expect(latestShown(), 'Away from the end').equals(true)
+    const before = reading.moves.length
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original(), original('msg_newer')]
+      })
+      await wait()
+      contentSize(2300)
+      await wait()
+    })
+    expect(
+      reading.moves.slice(before),
+      'The next message does not pull the reader down'
+    ).deep.equals([])
+    expect(latestShown()).equals(true)
+  })
+
+  it("keeps following through the list's own corrections for an older page", async function () {
+    const { reading, scroll, contentSize, engine } =
+      await stationaryHoldPane(true)
+    await act(async () => {
+      scroll(0, 1800, 2200, 'android')
+      // A tall message grows the end before its end scroll arrives.
+      contentSize(2600)
+      await wait()
+    })
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+      // An older page lands above the rows, then its rows measure 40 shorter:
+      // the list moves the offset by what the content changed, up the second
+      // time.
+      scroll(0, 2100, 2900, 'android')
+      scroll(0, 2060, 2860, 'android')
+      await wait()
+    })
+    expect(latestShown(), 'The list moved itself').equals(false)
+    const before = reading.moves.length
+    await act(async () => {
+      contentSize(2960)
+      await wait()
+    })
+    expect(
+      reading.moves.length,
+      'Still following, the end scrolls into view'
+    ).greaterThan(before)
+  })
+
+  it('keeps following when the keyboard closes at the end', async function () {
+    const { reading, scroll, contentSize, engine } =
+      await stationaryHoldPane(true)
+    await act(async () => {
+      // The keyboard is open: a 400 point viewport at the end.
+      scroll(0, 1800, 2200, 'android')
+    })
+    await act(async () => {
+      // It closes: the viewport grows to 600 and the offset comes up by as
+      // much, still at the end.
+      scroll(0, 1600, 2200, 'android', 600)
+      await wait()
+    })
+    expect(latestShown(), 'Still at the end').equals(false)
+    const before = reading.moves.length
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original(), original('msg_newer')]
+      })
+      await wait()
+      contentSize(2300)
+      await wait()
+    })
+    expect(
+      reading.moves.length,
+      'Still following, the new message scrolls into view'
+    ).greaterThan(before)
+  })
+})
 
 const holdMouse = (
   target: HTMLElement,
@@ -6535,6 +7133,201 @@ describe('stationary message hold after scrolling', function () {
         document.querySelector('[data-testid="chat-message-spotlight"]')
       ).equals(null)
     })
+
+  it('keeps an Android hold while an older page moves the offset and holds the rows still', async function () {
+    const { target, scroll, pulses, engine } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    // An older page arrives above the rows.
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+    })
+    await act(async () => {
+      // Android keeps the on-screen rows still for a page added above them by
+      // moving the offset itself: 300 more content, 300 further down.
+      scroll(0, 1000, 2500, 'android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(pulses, 'The list moving itself is not the reader').deep.equals([8])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).not.equals(null)
+    await settleChatMessageActions('open')
+    expect(button('Reply')).not.equals(undefined)
+  })
+
+  it('keeps an Android hold through the momentum of the list holding the rows still', async function () {
+    const { target, scroll, momentum, pulses, engine } =
+      await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    // An older page arrives above the rows.
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+    })
+    await act(async () => {
+      // An older page lands above the rows: the list moves the offset by as
+      // much as the content grew, and settles with its own momentum.
+      scroll(0, 1000, 2500, 'android')
+      momentum('android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(pulses, 'The list correcting itself is not the reader').deep.equals([
+      8
+    ])
+    await settleChatMessageActions('open')
+    expect(button('Reply')).not.equals(undefined)
+  })
+
+  it('keeps an Android hold while an older page lands and then corrects to its measured sizes', async function () {
+    const { target, scroll, touch, pulses, engine } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    touch('start')
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+    })
+    await act(async () => {
+      // The list holds the rows still at the page's estimated sizes...
+      scroll(0, 1000, 2500, 'android')
+    })
+    await act(async () => {
+      // ...then again once its rows measure 40 taller than estimated.
+      scroll(0, 1040, 2540, 'android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(
+      pulses,
+      'The list correcting its own page is not the reader'
+    ).deep.equals([8])
+    await settleChatMessageActions('open')
+    expect(button('Reply')).not.equals(undefined)
+  })
+
+  it('cancels an Android hold when a following reader scrolls to a new message after an older page lands', async function () {
+    // The reader follows the end of the history.
+    const { target, scroll, touch, pulses, engine } =
+      await stationaryHoldPane(true)
+    await act(async () => {
+      scroll(0, 1800, 2200, 'android')
+    })
+    const callbacks = renderedPressCallbacks(target)
+    touch('start')
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+    })
+    await act(async () => {
+      scroll(0, 2100, 2500, 'android')
+    })
+    await act(async () => {
+      // A new message: the following reader's end scroll moves the offset by
+      // exactly what it added, and the bubble under the finger slides away.
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original(), original('msg_newer')]
+      })
+      await wait()
+      scroll(0, 2200, 2600, 'android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(pulses, 'The bubble under the finger moved away').deep.equals([])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).equals(null)
+  })
+
+  it('cancels an Android hold when the reader drags after an older page lands', async function () {
+    const { target, scroll, drag, touch, pulses, engine } =
+      await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    touch('start')
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      engine.update('cnv_aurora', {
+        messages: [original('msg_older'), original()]
+      })
+      await wait()
+    })
+    await act(async () => {
+      scroll(0, 1000, 2500, 'android')
+      drag()
+      scroll(0, 940, 2500, 'android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1550))
+    expect(pulses).deep.equals([])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).equals(null)
+  })
+
+  for (const move of ['arriving message', 'jump or Latest'] as const)
+    it(`cancels an armed Android hold when the app moves the list under it (${move})`, async function () {
+      const { target, scroll, engine, pulses } = await stationaryHoldPane()
+      const callbacks = renderedPressCallbacks(target)
+      await nativePress(callbacks, 'onPressIn', contact(1000))
+      if (move === 'arriving message')
+        await act(async () => {
+          // A following reader's history scrolls to the new last message.
+          engine.update('cnv_aurora', {
+            messages: [original(), original('msg_newer')]
+          })
+          await wait()
+          scroll(0, 1000, 2500, 'android')
+        })
+      else
+        await act(async () => {
+          // The app scrolls the list itself, the content unchanged.
+          scroll(0, 400, 2200, 'android')
+        })
+      await nativePress(callbacks, 'onLongPress', contact(1550))
+      expect(pulses, 'The bubble under the finger moved away').deep.equals([])
+      expect(
+        document.querySelector('[data-testid="chat-message-spotlight"]')
+      ).equals(null)
+    })
+
+  it('cancels an armed Android hold when the reader flings', async function () {
+    const { target, drag, momentum, pulses } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      drag()
+      momentum('android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1500))
+    expect(pulses).deep.equals([])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).equals(null)
+  })
+
+  it('cancels an armed Android hold when the reader starts momentum or a wheel', async function () {
+    const { target, momentum, scroll, pulses } = await stationaryHoldPane()
+    const callbacks = renderedPressCallbacks(target)
+    await nativePress(callbacks, 'onPressIn', contact(1000))
+    await act(async () => {
+      // Android sends a wheel's offset first, then its momentum begin.
+      scroll(0, 760, 2200, 'android')
+      momentum('android')
+    })
+    await nativePress(callbacks, 'onLongPress', contact(1500))
+    expect(pulses).deep.equals([])
+    expect(
+      document.querySelector('[data-testid="chat-message-spotlight"]')
+    ).equals(null)
+  })
 
   it('cancels an armed hold on explicit drag before the offset changes', async function () {
     const { target, drag, pulses } = await stationaryHoldPane()

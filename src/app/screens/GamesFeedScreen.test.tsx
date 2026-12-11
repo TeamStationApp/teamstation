@@ -16,11 +16,13 @@ import { ACK_GIVE_UP_MS } from '../../common/screenScope'
 import type { SponsoredRow } from '../../common/sponsors/types'
 import { FakeScopeSocket, heldTimers } from '../../test/fakeScreenScope'
 import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import { expectSpacedRows } from '../../test/listGaps'
 import { listProps, reachEnd } from '../../test/PagedListStandIn'
 import { pageOf } from '../../test/pageOf'
 import { PAGE_MS } from '../components/TabPages'
 import { ScreenScopeProvider } from '../hooks/useScreenScope'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
 import { shortDate, shortDateNoWeekday } from './format'
 import { GamesFeedScreen } from './GamesFeedScreen'
 import { gamesFor, type When } from './whenFilter'
@@ -195,6 +197,18 @@ describe('the games feed', function () {
       )
       expect(host?.querySelector('[data-testid="schedule-date"]')).equals(null)
     })
+  it('spaces its cards a gap apart, with nothing after the last', async function () {
+    await mount(
+      'schedule',
+      [game('gam_a', {}), game('gam_b', {}), game('gam_c', {})],
+      'all'
+    )
+    expectSpacedRows(
+      [...document.querySelectorAll('[data-testid="games-feed-cell"]')],
+      tsBallpark.spaceSmRem
+    )
+  })
+
   it('shows a pending schedule status instead of the score and opens its authorized request', async function () {
     const opened = await mount(
       'schedule',
@@ -690,7 +704,8 @@ describe('the games feed', function () {
           awayScore: null,
           homeScore: null,
           status: 'scheduled',
-          startAt: '2026-12-01T20:00:00.000Z',
+          // A week from now: a fixed date passes and leaves Upcoming empty.
+          startAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
           videoCount: 0
         }),
         game('gam_done')

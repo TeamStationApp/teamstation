@@ -8,6 +8,20 @@ const typeOf = (data: unknown): unknown =>
     ? undefined
     : (data as { type?: unknown }).type
 
+/** Starts and stops the frame's ready wait. */
+export interface ReadyTimer {
+  set: (run: () => void, ms: number) => unknown
+  clear: (handle: unknown) => void
+}
+
+/** The browser's own timer. */
+const realReadyTimer: ReadyTimer = {
+  set: (run, ms) => setTimeout(run, ms),
+  clear: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  }
+}
+
 /**
  * Draws a map's document on the web, in `/mapFrame.html` under a sandbox.
  *
@@ -28,7 +42,8 @@ export function MapFrame({
   testID,
   point,
   onMessage,
-  readyMs = MAP_FRAME_READY_MS
+  readyMs = MAP_FRAME_READY_MS,
+  readyTimer = realReadyTimer
 }: {
   html: string
   title: string
@@ -38,6 +53,8 @@ export function MapFrame({
   /** Whatever else the frame posts. */
   onMessage?: (data: unknown) => void
   readyMs?: number
+  /** The ready wait's timer, swapped out in tests. */
+  readyTimer?: ReadyTimer
 }): React.ReactElement {
   const frame = useRef<HTMLIFrameElement>(null)
   const heard = useRef(onMessage)
@@ -48,7 +65,7 @@ export function MapFrame({
   // In the commit that inserts the frame, so its ready can't arrive first.
   useLayoutEffect(() => {
     setStalled(undefined)
-    const wait = setTimeout(() => {
+    const wait = readyTimer.set(() => {
       setStalled(start)
     }, readyMs)
     const listen = (event: MessageEvent): void => {
@@ -56,7 +73,7 @@ export function MapFrame({
       if (event.source == null || event.source !== target) return
       const type = typeOf(event.data)
       if (type === 'teamstation:mapFrameReady') {
-        clearTimeout(wait)
+        readyTimer.clear(wait)
         setStalled(undefined)
         // `*` because an opaque origin has no name; `target` is this frame's.
         target.postMessage({ type: 'teamstation:mapDocument', html }, '*')
@@ -65,10 +82,10 @@ export function MapFrame({
     }
     window.addEventListener('message', listen)
     return () => {
-      clearTimeout(wait)
+      readyTimer.clear(wait)
       window.removeEventListener('message', listen)
     }
-  }, [start, html, readyMs])
+  }, [start, html, readyMs, readyTimer])
   const late = stalled === start
   return (
     <>

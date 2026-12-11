@@ -29,6 +29,10 @@ describe('native virtualized chat history', function () {
   const listeners: Array<() => void> = []
   const endListeners = new Set<(atEnd: boolean) => void>()
   let atEnd = false
+  /** When set, Legend holds the next scrollToOffset until the test settles it. */
+  let heldOffset:
+    { resolve: () => void; reject: (error: Error) => void } | undefined
+  let holdOffsets = false
   const nativeScroll = {
     scrollTo: (options: { y: number; animated?: boolean }) => {
       calls.push(`scrollTo ${options.y} ${String(options.animated)}`)
@@ -40,6 +44,13 @@ describe('native virtualized chat history', function () {
     getScrollableNode: () => 'scrollable',
     scrollToEnd: async (options?: { animated?: boolean }) => {
       calls.push(`scrollToEnd ${String(options?.animated)}`)
+    },
+    scrollToOffset: async (options: { offset: number; animated?: boolean }) => {
+      calls.push(`scrollToOffset ${options.offset} ${String(options.animated)}`)
+      if (holdOffsets)
+        await new Promise<void>((resolve, reject) => {
+          heldOffset = { resolve, reject }
+        })
     },
     getState: () => ({
       positionByKey: () => 12,
@@ -149,6 +160,8 @@ describe('native virtualized chat history', function () {
     calls.length = 0
     platform.OS = 'android'
     atEnd = false
+    holdOffsets = false
+    heldOffset = undefined
   })
 
   interface Harness {
@@ -362,6 +375,57 @@ describe('native virtualized chat history', function () {
       'scrollToEnd true'
     ])
   })
+
+  it('places a jump through Legend List, which drops its saved end target', async function () {
+    const { element, state } = harness({ initialScroll: 'end' })
+    await mount(element)
+    const handle = state.handle.current!
+    // Legend keeps an end target from its first scroll and scrolls back to
+    // it on data changes until an imperative scroll of its own supersedes it.
+    await act(async () => {
+      await handle.scrollToJump({ y: 480, animated: true })
+      await handle.scrollToJump({ y: 96, animated: false })
+    })
+    expect(calls).deep.equals([
+      'scrollToOffset 480 true',
+      'scrollToOffset 96 false'
+    ])
+    // The list still asks for the end it opened at: Legend moves the scroll
+    // view to the top when that prop changes on a mounted list.
+    expect(listProps.initialScrollAtEnd).equals(true)
+  })
+
+  for (const outcome of ['resolves', 'rejects'] as const)
+    it(`settles a jump once Legend List's held scroll ${outcome}`, async function () {
+      const { element, state } = harness({ initialScroll: 'end' })
+      await mount(element)
+      holdOffsets = true
+      let settled: 'resolved' | 'rejected' | undefined
+      const jumped = state.handle
+        .current!.scrollToJump({ y: 480, animated: true })
+        .then(
+          () => {
+            settled = 'resolved'
+          },
+          () => {
+            settled = 'rejected'
+          }
+        )
+      await act(async () => {
+        await Promise.resolve()
+      })
+      expect(calls).deep.equals(['scrollToOffset 480 true'])
+      expect(heldOffset, "Legend holds the jump's scroll").not.equals(undefined)
+      expect(settled, 'The jump waits for the held scroll').equals(undefined)
+      if (outcome === 'resolves') heldOffset!.resolve()
+      else heldOffset!.reject(new Error('superseded'))
+      await act(async () => {
+        await jumped
+      })
+      expect(settled, 'A failed scroll still settles the jump').equals(
+        'resolved'
+      )
+    })
 
   it('enables Android keyboard coordination only while a conversation owns it', async function () {
     const { element } = harness({ active: true })

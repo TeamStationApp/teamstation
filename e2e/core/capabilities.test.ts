@@ -8,6 +8,7 @@ import {
   gpuProblems,
   isCapability,
   placement,
+  REAL_ONLY,
   simulatorFor
 } from './capabilities'
 
@@ -92,6 +93,54 @@ describe('capabilities', function () {
     expect(
       deviceNeedProblems({ ...need, simulator: 'never' as const })
     ).deep.equals([])
+  })
+
+  it('knows network-shaping, which only a phone has, and appearance, which a simulator has too', function () {
+    expect(isCapability('network-shaping')).equals(true)
+    expect(isCapability('appearance')).equals(true)
+    expect(REAL_ONLY).to.include('network-shaping')
+    expect(REAL_ONLY).not.to.include('appearance')
+    const shaped = {
+      role: 'coach',
+      needs: ['ios-phone', 'network-shaping'],
+      simulator: 'never' as const
+    }
+    const appearance = {
+      role: 'coach',
+      needs: ['ios-phone', 'appearance'],
+      simulator: 'allowed' as const
+    }
+    expect(deviceNeedProblems(shaped)).deep.equals([])
+    expect(deviceNeedProblems(appearance)).deep.equals([])
+    expect(simulatorFor(appearance)).equals('allowed')
+    expect(simulatorFor({ ...shaped, simulator: 'allowed' })).equals('never')
+    expect(deviceNeedProblems({ ...shaped, simulator: 'allowed' })).deep.equals(
+      [
+        'role "coach": simulator: \'allowed\' with network-shaping, which only a real device has'
+      ]
+    )
+  })
+
+  it('knows tv-picture and memory-profiling as features only a real device has', function () {
+    for (const feature of ['tv-picture', 'memory-profiling']) {
+      expect(isCapability(feature), feature).equals(true)
+      expect(REAL_ONLY).to.include(feature)
+      const need = {
+        role: 'tv',
+        needs: ['apple-tv', feature],
+        simulator: 'allowed' as const
+      }
+      expect(simulatorFor(need)).equals('never')
+      expect(deviceNeedProblems(need)).deep.equals([
+        `role "tv": simulator: 'allowed' with ${feature}, which only a real device has`
+      ])
+      expect(
+        deviceNeedProblems({ ...need, simulator: 'never' as const })
+      ).deep.equals([])
+    }
+    // Safari and the TV's NDI output are not words a spec declares.
+    expect(isCapability('safari')).equals(false)
+    expect(isCapability('ndi-output')).equals(false)
   })
 
   it('places a browser with video or gpu on the Mac, and one with neither on a droplet', function () {

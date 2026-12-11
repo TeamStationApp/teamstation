@@ -22,7 +22,6 @@ import {
 import {
   adminScopes,
   canSeeGame,
-  type GameScope,
   visibleScopes,
   visibleScopesForUsers
 } from '../access'
@@ -111,6 +110,22 @@ interface Room {
   recheck?: ReturnType<typeof setTimeout>
 }
 
+/** The upgrade header that names a socket's worker on an e2e stack (TS_E2E_WORKER_HEADER=1). */
+export const WORKER_HEADER = 'x-teamstation-worker'
+
+/** Sets and clears the pitch-speed hold's timer (`ScoreboardHubOptions.holdTimer`). */
+export interface HoldTimer {
+  set: (fire: () => void, ms: number) => unknown
+  clear: (handle: unknown) => void
+}
+
+const REAL_HOLD_TIMER: HoldTimer = {
+  set: (fire, ms) => setTimeout(fire, ms),
+  clear: handle => {
+    clearTimeout(handle as ReturnType<typeof setTimeout>)
+  }
+}
+
 export interface ScoreboardHubOptions {
   db: Kysely<Database>
   store: ScoreboardStore
@@ -133,6 +148,19 @@ export interface ScoreboardHubOptions {
    * setting, read again every `SETTINGS_MS`.
    */
   speedHoldMs?: number
+  /**
+   * What sets and clears the pitch-speed hold's timer: `setTimeout` and
+   * `clearTimeout`, unless a test holds the timer itself to fire it when it
+   * chooses. Production always takes the default.
+   */
+  holdTimer?: HoldTimer
+  /**
+   * Called when a socket has been admitted and joined its game's room, from
+   * which point it is sent what the room is sent. A timeline socket is sent
+   * nothing on joining, so a test waits on this before writing what it
+   * should hear about.
+   */
+  onAdmitted?: (gameId: string, kind: string, timeline: boolean) => void
 }
 
 export interface ScoreboardHub {
@@ -166,6 +194,7 @@ export function makeScoreboardHub(
   // hold is armed in the middle of a message, with nothing to await.
   let speedHoldMs =
     options.speedHoldMs ?? defaultScoreboardSettings.speedHoldSec * 1000
+  const holdTimer = options.holdTimer ?? REAL_HOLD_TIMER
   const starvedCheckMs = options.starvedCheckMs ?? STARVED_CHECK_MS
   const starvedCloseMs = options.starvedCloseMs ?? STARVED_CLOSE_MS
   const readHold = (): void => {
@@ -182,16 +211,23 @@ export function makeScoreboardHub(
   const holdReader = setInterval(readHold, SETTINGS_MS)
   holdReader.unref?.()
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
+  // On an e2e stack (TS_E2E_WORKER_HEADER=1) a socket's upgrade names the
+  // worker process that holds it, so a test can tell the API's workers apart.
+  if (process.env.TS_E2E_WORKER_HEADER === '1') {
+    wss.on('headers', headers => {
+      headers.push(`${WORKER_HEADER}: ${process.pid}`)
+    })
+  }
   const rooms = new Map<string, Room>()
   const everyone = new Set<Member>()
   /** One hold per game, armed only by a publisher's own pitch speed. */
-  const speedHolds = new Map<string, ReturnType<typeof setTimeout>>()
+  const speedHolds = new Map<string, unknown>()
   let closing = false
 
   function clearSpeedHold(gameId: string): void {
     const timer = speedHolds.get(gameId)
     if (timer == null) return
-    clearTimeout(timer)
+    holdTimer.clear(timer)
     speedHolds.delete(gameId)
   }
 
@@ -205,7 +241,7 @@ export function makeScoreboardHub(
    */
   function armSpeedHold(gameId: string, startAt: number): void {
     clearSpeedHold(gameId)
-    const timer = setTimeout(() => {
+    const timer = holdTimer.set(() => {
       speedHolds.delete(gameId)
       store
         .mergeWatcher(gameId, { pitchSpeed: 0 }, startAt)
@@ -431,29 +467,33 @@ export function makeScoreboardHub(
     try {
       const record = await gameRecord(db, room.gameId)
       const keyExists = await store.exists(room.gameId)
-      if (record != null) room.record = record
-      if (scoreboardOpen(record, keyExists, now())) {
+      if (record == null) {
+        // The game has gone: everybody is closed, nobody refused.
         for (const member of room.members)
-          if (member.kind !== 'viewer') await authorizeCurrent(room, member)
-        await stillSee(
-          room,
-          [...room.members].filter(
-            member => member.kind === 'viewer' && member.timeline
-          )
-        )
-      } else {
-        const staying = [...room.members].filter(
-          member => member.timeline && record != null
-        )
-        for (const member of room.members) {
-          if (staying.includes(member)) continue
           shut(
             member.socket,
             SCOREBOARD_CLOSE.closed,
             'The scoreboard is closed'
           )
+      } else {
+        room.record = record
+        if (scoreboardOpen(record, keyExists, now())) {
+          for (const member of room.members)
+            if (member.kind !== 'viewer') await authorizeCurrent(room, member)
+        } else {
+          // A closed board keeps only its timeline viewers.
+          for (const member of room.members)
+            if (!member.timeline)
+              shut(
+                member.socket,
+                SCOREBOARD_CLOSE.closed,
+                'The scoreboard is closed'
+              )
         }
-        await stillSee(room, staying)
+        await stillSee(
+          room,
+          [...room.members].filter(member => member.timeline)
+        )
       }
       const owing = room.starvedSince != null
       room.starvedSince = undefined
@@ -584,14 +624,14 @@ export function makeScoreboardHub(
         member.token = token
         member.userId = runner.userId
       }
+      // A timeline's history can outlive its current scoreboard, so it
+      // waits only for a fresh reconnect, and reads the game after it: the
+      // record it is judged on is no older than the wait.
+      if (member.timeline) await store.whenReady()
       const record = await gameRecord(db, gameId)
       let open = false
-      if (record != null && member.timeline) {
-        // A timeline's history can outlive its current scoreboard, so it
-        // waits only for a fresh reconnect.
-        await store.whenReady()
-        open = true
-      } else if (record != null)
+      if (record != null && member.timeline) open = true
+      else if (record != null)
         open = scoreboardOpen(record, await store.exists(gameId), now())
       if (record == null || !open) {
         shut(socket, SCOREBOARD_CLOSE.closed, 'The scoreboard is closed')
@@ -608,10 +648,16 @@ export function makeScoreboardHub(
         shut(socket, SCOREBOARD_CLOSE.notAllowed, 'You do not run this game')
         return undefined
       }
+      // What `GET /games/:gameId/scoreboard-timeline` asks before it
+      // answers, asked of the record read above; a game deleted since is
+      // closed by the room's next check.
       if (
         member.timeline &&
         runner != null &&
-        !(await maySeeGame(runner, gameId))
+        !canSeeGame(
+          await visibleScopes(db, runner.userId, runner.isAdmin),
+          record
+        )
       ) {
         shut(socket, SCOREBOARD_CLOSE.notAllowed, 'This game is for members')
         return undefined
@@ -623,6 +669,7 @@ export function makeScoreboardHub(
         return { gameId, record, members: new Set(), chain: Promise.resolve() }
       }
       const room = join(gameId, record, member)
+      options.onAdmitted?.(gameId, kind, member.timeline)
       if (kind !== 'publisher' && !member.timeline) {
         enqueue(room, async () => {
           try {
@@ -646,40 +693,18 @@ export function makeScoreboardHub(
   }
 
   /**
-   * Whether this person may see the game: what `GET /games/:gameId/
-   * scoreboard-timeline` asks before it answers, asked of the socket that
-   * tells a player when to call it.
-   */
-  async function maySeeGame(
-    actor: { userId: string; isAdmin: boolean },
-    gameId: string
-  ): Promise<boolean> {
-    const game = await gameScopeOf(gameId)
-    if (game == null) return false
-    return canSeeGame(
-      await visibleScopes(db, actor.userId, actor.isAdmin),
-      game
-    )
-  }
-
-  /** The teams and season that decide who may see this game. */
-  async function gameScopeOf(gameId: string): Promise<GameScope | undefined> {
-    return await db
-      .selectFrom('games')
-      .select([
-        'home_team_id as homeTeamId',
-        'away_team_id as awayTeamId',
-        'season_id as seasonId'
-      ])
-      .where('id', '=', gameId)
-      .executeTakeFirst()
-  }
-
-  /**
    * A `timeline=1` socket outlives the board, so the credential it opened
    * with and the membership it was admitted on are asked again at each check:
    * a session signed out, or a team left, ends it. Asked of all a room's such
    * sockets together, in the same reads however many there are.
+   *
+   * The game is read here, after the sockets to ask were listed and right
+   * before who they are is read, so nobody is judged on a game older than
+   * the one he was admitted on: a socket admitted during a check and a game
+   * changed during one are judged as the game now stands. The game and the
+   * people are two reads, not one snapshot: a change committed between them
+   * (a merge moving a game and its members together) is judged half before
+   * and half after, and can close a viewer who may see the game.
    */
   async function stillSee(room: Room, members: Member[]): Promise<void> {
     if (members.length === 0) return
@@ -696,17 +721,25 @@ export function makeScoreboardHub(
         return false
       })
       if (signedIn.length === 0) return
-      const game = await gameScopeOf(room.gameId)
-      const scopes =
-        game == null
-          ? undefined
-          : await visibleScopesForUsers(
-              db,
-              signedIn.map(member => member.userId!)
-            )
+      const game = await gameRecord(db, room.gameId)
+      // A game that has gone takes its timeline viewers with it, as closed:
+      // nobody is refused anything, there is nothing left to see.
+      if (game == null) {
+        for (const member of signedIn)
+          shut(
+            member.socket,
+            SCOREBOARD_CLOSE.closed,
+            'The scoreboard is closed'
+          )
+        return
+      }
+      const scopes = await visibleScopesForUsers(
+        db,
+        signedIn.map(member => member.userId!)
+      )
       for (const member of signedIn) {
-        const seen = scopes?.get(member.userId!)
-        if (game == null || seen == null || !canSeeGame(seen, game))
+        const seen = scopes.get(member.userId!)
+        if (seen == null || !canSeeGame(seen, game))
           shut(
             member.socket,
             SCOREBOARD_CLOSE.notAllowed,
@@ -934,7 +967,7 @@ export function makeScoreboardHub(
       clearInterval(pinger)
       clearInterval(holdReader)
       for (const room of rooms.values()) clearTimeout(room.recheck)
-      for (const timer of speedHolds.values()) clearTimeout(timer)
+      for (const timer of speedHolds.values()) holdTimer.clear(timer)
       speedHolds.clear()
       for (const member of everyone) {
         shut(member.socket, GOING_AWAY, 'The server is going away')

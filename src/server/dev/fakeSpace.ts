@@ -144,7 +144,11 @@ export function pathOfKey(dir: string, key: string): string | undefined {
   if (
     (parts[0] === 'videos' && parts.length >= 3) ||
     (parts[0] === 'images' && parts.length >= 3) ||
-    (parts[0] === 'chat' && parts.length === 3)
+    (parts[0] === 'chat' && parts.length === 3) ||
+    // The e2e stack-media catalogue and a stack's copy of it
+    // (e2e/faults/stackMedia.ts).
+    ((parts[0] === 'e2e-fixtures' || parts[0] === 'e2e-media') &&
+      parts.length >= 3)
   )
     return join(dir, ...parts)
   return undefined

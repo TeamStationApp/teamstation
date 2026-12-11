@@ -53,6 +53,16 @@ const originalFetch = globalThis.fetch
 const delay = async (): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, 15))
 }
+/** Lets the screen run until `done` holds, or fails naming `what` after 2 s. */
+async function settled(what: string, done: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2000
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`never settled: ${what}`)
+    await act(async () => {
+      await delay()
+    })
+  }
+}
 const text = (): string => document.body.textContent ?? ''
 // A control on show: none in the screen kept hidden beneath the top (Account,
 // under Create API key, has its own "Create API key").
@@ -1142,6 +1152,14 @@ describe('Account settings screen', () => {
     expect(button('Save password')!.getAttribute('aria-disabled')).not.equals(
       'true'
     )
+    // One password in two Unicode forms (an accent composed, then typed as
+    // its own mark) matches itself: both are hashed as the same password.
+    await change('New password', 'Abcdefg1\u00e9')
+    await change('Confirm new password', 'Abcdefg1e\u0301')
+    expect(text()).includes('Passwords match')
+    expect(button('Save password')!.getAttribute('aria-disabled')).not.equals(
+      'true'
+    )
     await change('New password', 'a'.repeat(16))
     expect(requirement('An uppercase letter: Required')).not.equals(null)
     await change('New password', 'a'.repeat(17))
@@ -1583,6 +1601,9 @@ describe('Account settings screen', () => {
       )
       await delay()
     })
+    // The delete, the key store's clearing and the leave take their own
+    // turns; a busy test worker can need more than one.
+    await settled('the account deleted', () => deleted > 0)
     expect(deletes()).length(2)
     expect(deleted).equals(1)
     expect(signedOut).equals(0)
@@ -1683,6 +1704,9 @@ describe('Account settings screen', () => {
     )
     await press('Delete account')
     await drag(SLIDE_TRAVEL)
+    // The app drops its token after the delete and the leave, in turns of
+    // its own; a busy test worker can need more than one.
+    await settled('the app left for sign-in', () => tokens.length > 0)
     expect(calls).includes('DELETE /api/v1/me/account')
     expect(calls.filter(call => call.includes('/auth/logout'))).length(0)
     expect(tokens).deep.equals([undefined])

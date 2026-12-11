@@ -95,8 +95,17 @@ export async function testStore(
   return { client, store: makeScoreboardStore({ client, prefix, now }) }
 }
 
-/** Deletes every key under a prefix. */
+/**
+ * Deletes every key under one test's own prefix. Test files run in parallel
+ * processes against one Valkey, so a shared root such as `ts-test` would take
+ * the keys of whichever file runs beside this one: its live boards vanish
+ * mid-test.
+ */
 export async function dropPrefix(prefix: string): Promise<void> {
+  if (!/^[^:]+:[^:]+$/.test(prefix))
+    throw new Error(
+      `Expected one test's own prefix (testPrefix), not ${JSON.stringify(prefix)}`
+    )
   const client = await connectedClient()
   for await (const keys of client.scanIterator({ MATCH: `${prefix}:*` })) {
     if (keys.length > 0) await client.del(keys)

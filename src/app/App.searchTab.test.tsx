@@ -5,16 +5,21 @@ import { createRoot, type Root } from 'react-dom/client'
 import { Platform } from 'react-native'
 
 import { asRosterEntry, asSessionUser, TeamStationClient } from '../common/api'
+import { AnalyticsClient } from '../common/observability/analyticsClient'
+import type { Property } from '../common/observability/contract'
 import { asGroupDetail, asPublicGroup } from '../common/publicGroups'
 import type {
   Location,
+  SearchFrame,
   SearchGroupResult,
   SearchPersonResult
 } from '../common/search/types'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { heldTimers } from '../test/fakeScreenScope'
 import { FakeSearchServer } from '../test/fakeSearchSocket'
 import { pageOfGames } from '../test/pageOf'
+import { eventually } from '../test/testTime'
 import { App, stackFor } from './App'
 import {
   SEARCH_PLACEHOLDER,
@@ -321,6 +326,277 @@ describe('the Search tab', () => {
     expect(text()).not.includes('Nothing matches.')
   })
 
+  it('counts each search once as search_submitted, with how many it found and not what was typed', async () => {
+    const emit = Object.getOwnPropertyDescriptor(
+      AnalyticsClient.prototype,
+      'emit'
+    )!
+    const sent: Array<{ event: string; properties: Record<string, Property> }> =
+      []
+    AnalyticsClient.prototype.emit = async function (
+      event,
+      properties = {}
+    ): Promise<void> {
+      sent.push({ event, properties })
+    }
+    try {
+      const server = new FakeSearchServer()
+      await openSearch(server)
+      const searches = (): Array<Record<string, Property>> =>
+        sent
+          .filter(one => one.event === 'search_submitted')
+          .map(one => one.properties)
+      // A search counts once its answer has stood a moment.
+      const counted = async (n: number): Promise<void> => {
+        await eventually(
+          `${n} searches counted`,
+          async () => {
+            await act(async () => {})
+            return searches().length
+          },
+          length => length >= n
+        )
+      }
+
+      await type('sa')
+      await type('san')
+      const [sa, san] = server.frames
+      // An answer to older typing is not this search.
+      await act(async () => {
+        server.reply({ results: [ownTeam] }, { frame: sa })
+      })
+      expect(searches()).deep.equals([])
+      await act(async () => {
+        server.reply(
+          { results: [hawks, season, league, person] },
+          { frame: san }
+        )
+      })
+      await counted(1)
+      expect(searches()).deep.equals([{ n: 4 }])
+      // Jev's order for the same search counts nothing more.
+      await act(async () => {
+        server.reply(
+          { results: [person, league, hawks, season] },
+          { frame: san, stage: 'jev' }
+        )
+      })
+      expect(searches()).deep.equals([{ n: 4 }])
+
+      await type('zzz')
+      await act(async () => {
+        server.reply({ results: [] })
+      })
+      await counted(2)
+      expect(searches()).deep.equals([{ n: 4 }, { n: 0 }])
+
+      // Emptying the field asks nothing to count.
+      await type('')
+      await act(async () => {
+        server.reply({ results: [] })
+      })
+      expect(searches()).deep.equals([{ n: 4 }, { n: 0 }])
+      for (const typed of ['sa', 'san', 'zzz'])
+        expect(JSON.stringify(sent)).not.includes(`"${typed}"`)
+    } finally {
+      Object.defineProperty(AnalyticsClient.prototype, 'emit', emit)
+    }
+  })
+
+  it('counts a search once it settles, and not again when it is only asked again', async () => {
+    const emit = Object.getOwnPropertyDescriptor(
+      AnalyticsClient.prototype,
+      'emit'
+    )!
+    const sent: Array<Record<string, Property>> = []
+    AnalyticsClient.prototype.emit = async function (
+      event,
+      properties = {}
+    ): Promise<void> {
+      if (event === 'search_submitted') sent.push(properties)
+    }
+    // The screen's settle timers are held, and run when the test says the
+    // search has stood.
+    const settling = heldTimers(250)
+    // Each answer has as many results as the text has letters, so each
+    // count says which search it was.
+    const answered: SearchFrame[] = []
+    const answer = (frame: SearchFrame): { results: SearchGroupResult[] } => {
+      answered.push(frame)
+      return {
+        results: Array.from({ length: frame.text.length }, (_, i) =>
+          group('team', `tem_${i}`, `Demo ${i}`, {})
+        )
+      }
+    }
+    /** Waits for `server`'s answer to its newest frame, then lets it stand. */
+    const stands = async (server: FakeSearchServer): Promise<void> => {
+      await eventually(
+        'the newest search answered',
+        async () => {
+          await act(async () => {})
+          return answered.at(-1) === server.last && server.last != null
+        },
+        done => done
+      )
+      await act(async () => {
+        settling.fire()
+      })
+    }
+    try {
+      const server = new FakeSearchServer(answer)
+      await openSearch(server)
+
+      // Each keystroke is answered before the next: one search, the last.
+      for (const typed of ['h', 'ha', 'haw', 'hawk', 'hawks']) await type(typed)
+      await stands(server)
+      expect(sent).deep.equals([{ n: 5 }])
+
+      // Back from a page opened over Search asks the same again: not a
+      // search of its own.
+      const beforeOpen = server.frames.length
+      await press('Open Demo 0')
+      await press('Back')
+      expect(window.location.pathname).equals('/discover')
+      expect(server.frames.length).greaterThan(beforeOpen)
+      await stands(server)
+      expect(sent).deep.equals([{ n: 5 }])
+
+      // A reconnect asks the standing search again: not counted again.
+      const asked = server.frames.length
+      await act(async () => {
+        server.disconnect()
+      })
+      server.online = true
+      await eventually(
+        'the search asked again after the reconnect',
+        async () => {
+          await act(async () => {})
+          return server.frames.length
+        },
+        length => length > asked
+      )
+      await stands(server)
+      expect(sent).deep.equals([{ n: 5 }])
+
+      // A new socket asks the standing search again: not counted again.
+      const swapped = new FakeSearchServer(answer)
+      await act(async () => {
+        root!.render(<App searchSocketFactory={swapped.factory} />)
+      })
+      await stands(swapped)
+      expect(swapped.last?.text).equals('hawks')
+      expect(sent).deep.equals([{ n: 5 }])
+
+      // A change of the text is a search; so is clearing the field and
+      // typing the same again.
+      await type('hawks b')
+      await stands(swapped)
+      expect(sent).deep.equals([{ n: 5 }, { n: 7 }])
+      await type('')
+      await type('hawks b')
+      await stands(swapped)
+      expect(sent).deep.equals([{ n: 5 }, { n: 7 }, { n: 7 }])
+    } finally {
+      settling.restore()
+      Object.defineProperty(AnalyticsClient.prototype, 'emit', emit)
+    }
+  })
+
+  it('counts a settled search for the account that searched, and not once its socket has closed', async () => {
+    const descriptors = {
+      emit: Object.getOwnPropertyDescriptor(AnalyticsClient.prototype, 'emit')!,
+      capture: Object.getOwnPropertyDescriptor(
+        AnalyticsClient.prototype,
+        'capture'
+      )!
+    }
+    // Where each count went: through a sink taken as its search began to
+    // settle ('captured'), or straight to the client ('direct'). A sink sends
+    // nothing once the account has changed since it was taken, as the
+    // client's own does.
+    const sent: string[] = []
+    let account = 1
+    AnalyticsClient.prototype.emit = async function (event): Promise<void> {
+      if (event === 'search_submitted') sent.push('direct')
+    }
+    AnalyticsClient.prototype.capture = function () {
+      const taken = account
+      return event => {
+        if (event === 'search_submitted' && taken === account)
+          sent.push('captured')
+      }
+    }
+    const settling = heldTimers(250)
+    try {
+      const server = new FakeSearchServer(() => ({ results: [hawks] }))
+      await openSearch(server)
+      await type('hawks')
+      await eventually(
+        'the search answered and settling',
+        async () => {
+          await act(async () => {})
+          return settling.pending()
+        },
+        pending => pending > 0
+      )
+      await act(async () => {
+        settling.fire()
+      })
+      expect(sent).deep.equals(['captured'])
+
+      // The account changes while a search settles: it is not counted for
+      // the account that did not search.
+      await type('hawks c')
+      await eventually(
+        'that search answered and settling',
+        async () => {
+          await act(async () => {})
+          return settling.pending()
+        },
+        pending => pending > 0
+      )
+      account = 2
+      await act(async () => {
+        settling.fire()
+      })
+      expect(sent).deep.equals(['captured'])
+
+      // A search still settling when its socket closes counts nothing.
+      await type('hawks b')
+      await eventually(
+        'the next search answered and settling',
+        async () => {
+          await act(async () => {})
+          return settling.pending()
+        },
+        pending => pending > 0
+      )
+      await act(async () => {
+        root!.render(
+          <App
+            searchSocketFactory={() => {
+              throw new Error('No connection here')
+            }}
+          />
+        )
+      })
+      expect(text()).includes('Search needs a connection.')
+      await act(async () => {
+        settling.fire()
+      })
+      expect(sent).deep.equals(['captured'])
+    } finally {
+      settling.restore()
+      Object.defineProperty(AnalyticsClient.prototype, 'emit', descriptors.emit)
+      Object.defineProperty(
+        AnalyticsClient.prototype,
+        'capture',
+        descriptors.capture
+      )
+    }
+  })
+
   it('puts a chosen location pill in the field, clearing the text, and takes it out with its X', async () => {
     const server = new FakeSearchServer(frame =>
       frame.location == null
@@ -495,6 +771,14 @@ describe('the Search tab', () => {
       // Not remounted: the keyboard stays up as the pills arrive.
       expect(field(), 'the same input').equals(input)
       expect(document.activeElement).equals(input)
+      // The last result clears the field (its 48 points before it is
+      // measured) by its 12-point gap, as before the page's end came down to
+      // one card margin over the bar: the field floats a rem above that end.
+      expect(
+        getComputedStyle(
+          document.querySelector('[data-testid="search-field-clearance"]')!
+        ).height
+      ).equals('76px')
     } finally {
       ;(Platform as { OS: string }).OS = os
     }

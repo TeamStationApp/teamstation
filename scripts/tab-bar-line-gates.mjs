@@ -9,7 +9,7 @@ import gate from './observability-line-gate.cjs'
 
 export const jsIncludes = [
   'src/app/**',
-  'e2e/rigs/refinementsMaestro.ts',
+  'src/test/refinementsMaestro.ts',
   'src/server/tess/sitemapGenerator.ts'
 ]
 const jsRoots = ['src/app', ...jsIncludes.slice(1)]
@@ -111,6 +111,8 @@ export function runGates(kind, source, unit, supplements, base, directory) {
         '.tsx',
         '--exclude',
         'src/app/theme/types.ts', // Theme interfaces have no runtime instructions.
+        '--exclude',
+        'src/app/components/pagedListProps.ts', // Props types only, no runtime instructions.
         ...jsRoots
       ]
   for (const [minimum, counts] of coverageGates(

@@ -12,7 +12,8 @@ import type { GameSocket } from '../../common/gameSocket'
 import type { GroupRef } from '../../common/groupCreation'
 import {
   type ClientPasswordCosts,
-  newPasswordRequirements
+  newPasswordRequirements,
+  samePassword
 } from '../../common/passwordProtocol'
 import { BlockedPeople } from '../chat/BlockedPeople'
 import { releaseChat } from '../chat/engine/links'
@@ -672,7 +673,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                           disabled={
                             busy !== '' ||
                             !newPasswordRequirements(password).valid ||
-                            password !== confirmation ||
+                            !samePassword(password, confirmation) ||
                             preparationError !== '' ||
                             (reset != null && resetCode.trim() === '')
                           }
@@ -680,7 +681,7 @@ export function AccountScreen(props: AccountScreenProps): React.ReactElement {
                             run(
                               'password',
                               async () => {
-                                if (password !== confirmation)
+                                if (!samePassword(password, confirmation))
                                   throw new Error(
                                     'The new passwords do not match'
                                   )

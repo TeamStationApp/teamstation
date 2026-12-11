@@ -13,6 +13,7 @@ import {
   withoutBlankPlayers
 } from '../../common/scoring/actions'
 import { baseOutWordsSaid } from '../../common/scoring/baseOutWords'
+import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import {
   fieldingIds,
   TAGGED_IDS,
@@ -431,6 +432,24 @@ export const SENTENCE_RULES: ReadonlyArray<{
   direction. "Flies out to the pitcher" is trajectory fly_ball, the pitcher,
   and result field_out with outBy catch, with no direction. A place he does
   say still wins.`
+  },
+  {
+    name: 'A CAUGHT FOUL AND NO PLACE',
+    // "On the foul popout" with nowhere said. "Foul" alone opens the place
+    // section, whose fouls all have a direction: the model gave the catch
+    // one it made up (the left fielder credited), or sent the out as an
+    // empty gameFlow override (e2e dictation E21, 3 of 7 runs).
+    // What places a caught foul, or names its fielder, is read as the app
+    // reads it (common/scoring/caughtFoul), so the two agree.
+    said: unplacedCaughtFoul,
+    rule: `- A caught foul the scorer does not place (no part of the field, no base
+  it came down near, no fielder) is ballInPlay with trajectory popup and no
+  direction, depth or fielder, then result field_out with outBy catch and
+  foulCaught, then any runner's move. Never invent a direction: the game
+  credits the catch. The out is that result call, never a gameFlow call.
+  "The runner on second tags up to third on the foul popout" is ballInPlay
+  popup, result field_out with outBy catch and foulCaught, and
+  runnerMovement of the "On second" runner to 3B.`
   },
   {
     name: "A FIELDER'S CHOICE AND NO KIND OF BALL",
@@ -1206,6 +1225,15 @@ function optionsOf(
   return options
 }
 
+/** Fields of a gameFlow override that never change the game it sets. */
+const OVERRIDE_UNSET_KEYS = new Set([
+  'type',
+  'kind',
+  'keepAtBat',
+  'runner',
+  'base'
+])
+
 /**
  * One utterance's conversation with the LLM. `start` asks it about the
  * transcript; `answer` resolves a question it asked. It is kept by the route
@@ -1558,6 +1586,30 @@ export class Interpretation {
       }
       const action = this.onlyDefenders(cleaned.action)
       if (action.type === 'gameFlow' && action.kind === 'closePlay') continue
+      // An override with nothing to set is not "no change": the game takes
+      // its missing bases as empty (apply.ts), so it clears every runner,
+      // and sent for a play it loses the play without a word. It goes back
+      // as a problem. Null fields set nothing; nor does clearPitcher false
+      // (read only when true); nor do keepAtBat, runner and base, which an
+      // override never reads. top false (the bottom of the inning) and bases
+      // [] (bases cleared) are something set.
+      if (
+        action.type === 'gameFlow' &&
+        action.kind === 'override' &&
+        Object.entries(action).every(
+          ([key, value]) =>
+            OVERRIDE_UNSET_KEYS.has(key) ||
+            value == null ||
+            (key === 'clearPitcher' && value === false)
+        )
+      ) {
+        this.dropped.push({
+          code: 'malformed',
+          message: 'An override that sets nothing was ignored'
+        })
+        kept++
+        continue
+      }
       // A runner's move is the same move for the same runner, base and
       // outcome, whatever fielders it names.
       const move = moveOf(action)

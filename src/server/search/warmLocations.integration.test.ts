@@ -4,6 +4,8 @@ import { resolve } from 'node:path'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { scaledBudgetMs } from '../../test/testTime'
+
 /**
  * `warmLocations` in a process of its own, whose catalog nothing has read
  * yet, as a server worker runs it once it listens.
@@ -57,10 +59,11 @@ describe('warming the location pills', () => {
     expect(timed.waited).equals(true)
     expect(timed.pills).greaterThan(0)
     expect(timed.places).greaterThan(0)
-    expect(timed.firstMs).lessThan(20)
+    // Fixed budgets, scaled on a loaded gate droplet (TS_TEST_TIME_SCALE).
+    expect(timed.firstMs).lessThan(scaledBudgetMs(20))
     // The whole build takes several hundred milliseconds; no stretch of it
     // holds the loop for more than a few tens.
-    expect(timed.longestMs).lessThan(100)
+    expect(timed.longestMs).lessThan(scaledBudgetMs(100))
   })
 
   it('answers as a build made at once does, and a search during the warm answers the same', function () {

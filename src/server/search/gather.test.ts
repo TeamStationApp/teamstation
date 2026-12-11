@@ -1,0 +1,322 @@
+import { expect } from 'chai'
+import { type RawBuilder, sql } from 'kysely'
+import { describe, it } from 'mocha'
+
+import {
+  assignedScore,
+  compareMatches,
+  type MatchScore,
+  matchScore,
+  ownWords,
+  wordsOf
+} from '../../common/search/match'
+import { withQueryReplies } from '../../test/queryReplies'
+import { shownMatchWords } from '../users/rosterCandidates'
+import {
+  keepsPerson,
+  nameWords,
+  personScore,
+  storedHits,
+  storedNamesFound
+} from './gather'
+
+describe('keepsPerson', function () {
+  it('keeps for Add Existing Player only somebody every typed word found', function () {
+    // "Jose Ramirez": "jose" finds Jose Altuve, "ramirez" finds nobody.
+    expect(keepsPerson(['jose', 'ramirez'], ['jose'], true)).equals(false)
+    expect(keepsPerson(['jose', 'ramirez'], [], true)).equals(false)
+    expect(keepsPerson(['jose', 'ramirez'], ['jose', 'ramirez'], true)).equals(
+      true
+    )
+  })
+
+  it('keeps for Add Existing Player somebody one typed word alone found', function () {
+    expect(keepsPerson(['jose'], ['jose'], true)).equals(true)
+    expect(keepsPerson(['jose'], [], true)).equals(false)
+  })
+
+  it('keeps everybody listed with nothing typed', function () {
+    expect(keepsPerson([], [], true)).equals(true)
+    expect(keepsPerson([], [], false)).equals(true)
+  })
+
+  it('keeps for the search elsewhere anybody one typed word found', function () {
+    expect(keepsPerson(['jose', 'ramirez'], ['jose'], false)).equals(true)
+    expect(keepsPerson(['jose', 'ramirez'], [], false)).equals(false)
+  })
+})
+
+/** `part` as Postgres is sent it, selected. */
+async function compiledSql(
+  part: RawBuilder<unknown>
+): Promise<{ text: string; parameters: readonly unknown[] }> {
+  let out = { text: '', parameters: [] as readonly unknown[] }
+  await withQueryReplies([], async db => {
+    const query = sql`select ${part}`.compile(db)
+    out = { text: query.sql, parameters: query.parameters }
+  })
+  return out
+}
+
+describe('storedNamesFound', function () {
+  async function compiled(
+    typed: string[],
+    every: boolean
+  ): Promise<{ text: string; parameters: readonly unknown[] }> {
+    return await compiledSql(storedNamesFound(typed, every))
+  }
+
+  it('asks for everybody with no typed word', async function () {
+    for (const every of [true, false]) {
+      const { text, parameters } = await compiled([], every)
+      expect(text).equals('select true')
+      expect(parameters).deep.equals([])
+    }
+  })
+
+  it('asks for Add Existing Player only rows every typed word is in, so a search no row matches in full reads one empty page', async function () {
+    // "jose r": "r" is in most stored names, "jose" in few. Asking for any
+    // word filled every page with rows keepsPerson then dropped.
+    const { text, parameters } = await compiled(['jose', 'r'], true)
+    expect(text.match(/ like /g)).lengthOf(2)
+    expect(text).includes(' and ')
+    expect(text).not.includes(' or ')
+    expect(parameters).deep.equals(['jose', 'r'])
+  })
+
+  it('asks for the search elsewhere rows any one typed word is in', async function () {
+    const { text, parameters } = await compiled(['jose', 'r'], false)
+    expect(text.match(/ like /g)).lengthOf(2)
+    expect(text).includes(' or ')
+    expect(text).not.includes(' and ')
+    expect(parameters).deep.equals(['jose', 'r'])
+  })
+
+  it('asks for a typed % or _ as itself', async function () {
+    const { parameters } = await compiled(['50%_'], true)
+    expect(parameters).deep.equals(['50\\%\\_'])
+  })
+})
+
+describe('storedHits', function () {
+  it('counts for the search elsewhere the typed words in each row', async function () {
+    const { text, parameters } = await compiledSql(
+      storedHits(['jose', 'r'], false)
+    )
+    expect(text.match(/ like /g)).lengthOf(2)
+    expect(text).includes(' + ')
+    expect(parameters).deep.equals(['jose', 'r'])
+  })
+
+  it('counts nothing for Add Existing Player, whose every row holds every typed word', async function () {
+    const { text, parameters } = await compiledSql(
+      storedHits(['jose', 'r'], true)
+    )
+    expect(text).equals('select 0')
+    expect(parameters).deep.equals([])
+  })
+
+  it('counts nothing with no typed word', async function () {
+    expect((await compiledSql(storedHits([], false))).text).equals('select 0')
+  })
+})
+
+describe('ownWords', function () {
+  // Manny Machado, read with no display name repeating his names.
+  const manny = ['manny', 'machado']
+
+  it('finds Manny Machado for Add Existing Player by "ma manny", the surname begun first', function () {
+    // "ma" ties on manny and machado; taking manny would leave "manny" none.
+    const found = ownWords(['ma', 'manny'], manny)
+    expect(found).deep.equals(['ma', 'manny'])
+    expect(keepsPerson(['ma', 'manny'], found, true)).equals(true)
+  })
+
+  it('finds him by "manny ma" too', function () {
+    const found = ownWords(['manny', 'ma'], manny)
+    expect(found).deep.equals(['manny', 'ma'])
+    expect(keepsPerson(['manny', 'ma'], found, true)).equals(true)
+  })
+
+  it('gives each typed word a name word of its own: "ma ma" does not find one "ma" name', function () {
+    const found = ownWords(['ma', 'ma'], ['manny', 'ramirez'])
+    expect(found).deep.equals(['ma'])
+    expect(keepsPerson(['ma', 'ma'], found, true)).equals(false)
+  })
+
+  it('finds a typed word inside a name word, as the ranking does', function () {
+    expect(ownWords(['rez'], ['ramirez'])).deep.equals(['rez'])
+  })
+
+  it('lists for the search elsewhere the words that found somebody', function () {
+    const found = ownWords(['jose', 'ramirez'], ['jose', 'altuve'])
+    expect(found).deep.equals(['jose'])
+    expect(keepsPerson(['jose', 'ramirez'], found, false)).equals(true)
+    expect(keepsPerson(['jose', 'ramirez'], found, true)).equals(false)
+  })
+
+  it('finds nothing with nothing typed or no name', function () {
+    expect(ownWords([], manny)).deep.equals([])
+    expect(ownWords(['ma'], [])).deep.equals([])
+  })
+})
+
+describe('nameWords', function () {
+  it('reads a display name that repeats the first and last names once', function () {
+    // As a roster player is stored: display name "First Last".
+    expect(nameWords('Manny', 'Machado', 'Manny Machado')).deep.equals([
+      'manny',
+      'machado'
+    ])
+    expect(nameWords('Manny', 'Machado', '')).deep.equals(['manny', 'machado'])
+  })
+
+  it('keeps the display name words the first and last names do not hold', function () {
+    expect(nameWords('Manuel', 'Machado', 'Manny Machado')).deep.equals([
+      'manuel',
+      'machado',
+      'manny'
+    ])
+    expect(nameWords(null, null, 'Manny Machado')).deep.equals([
+      'manny',
+      'machado'
+    ])
+  })
+
+  it('lets no typed word take a name word the display name only repeats', function () {
+    // "man" and "manny" both want manny; machado holds neither.
+    for (const display of ['Manny Machado', '']) {
+      const found = ownWords(
+        ['man', 'manny'],
+        nameWords('Manny', 'Machado', display)
+      )
+      expect(found).deep.equals(['man'])
+      expect(keepsPerson(['man', 'manny'], found, true)).equals(false)
+    }
+    const found = ownWords(
+      ['ma', 'manny'],
+      nameWords('Manny', 'Machado', 'Manny Machado')
+    )
+    expect(keepsPerson(['ma', 'manny'], found, true)).equals(true)
+  })
+})
+
+describe('assignedScore', function () {
+  it('scores the typed words each on a name word of its own, best first', function () {
+    // matchScore gives "ma" manny and leaves "manny" none.
+    expect(assignedScore(['ma', 'manny'], ['manny', 'machado'])).deep.equals({
+      matched: 2,
+      points: 5,
+      coverage: 7 / 12,
+      words: ['prefix', 'perfect']
+    })
+  })
+
+  it('matches as many typed words as ownWords does', function () {
+    for (const [typed, names] of [
+      [
+        ['man', 'manny'],
+        ['manny', 'machado']
+      ],
+      [
+        ['ma', 'ma'],
+        ['manny', 'ramirez']
+      ],
+      [
+        ['jose', 'ramirez'],
+        ['jose', 'altuve']
+      ],
+      [[], ['manny']],
+      [['ma'], []]
+    ]) {
+      expect(assignedScore(typed, names).matched).equals(
+        ownWords(typed, names).length
+      )
+    }
+  })
+})
+
+describe('personScore', function () {
+  interface Ranked {
+    candidate: { id: string; name: string }
+    score: MatchScore
+  }
+  const typed = ['ma', 'manny']
+  /** Manny Machado, read in full, with this display name. */
+  const machado = (display: string): Ranked => ({
+    candidate: { id: 'usr_machado', name: 'Manny Machado' },
+    score: personScore(
+      typed,
+      wordsOf('Manny Machado'),
+      { first_name: 'Manny', last_name: 'Machado', display_name: display },
+      true,
+      true
+    )
+  })
+  // Manuel Margot, read in full, who goes by Manny: kept for "ma manny" too.
+  const margot = (): Ranked => ({
+    candidate: { id: 'usr_margot', name: 'Manuel Margot' },
+    score: personScore(
+      typed,
+      wordsOf('Manuel Margot'),
+      {
+        first_name: 'Manuel',
+        last_name: 'Margot',
+        display_name: 'Manny Margot'
+      },
+      true,
+      true
+    )
+  })
+
+  it('ranks Add Existing Player alike whatever the display name', function () {
+    const plain = machado('').score
+    for (const display of ['Manny Machado', 'M. Machado']) {
+      const score = machado(display).score
+      expect(score.matched).equals(plain.matched)
+      expect(score.points).equals(plain.points)
+      expect(score.words).deep.equals(plain.words)
+    }
+    expect(machado('Manny Machado').score).deep.equals(plain)
+  })
+
+  it('ranks Manny Machado first for "ma manny", whatever his display name', function () {
+    for (const display of ['', 'Manny Machado', 'M. Machado']) {
+      const ranked = [margot(), machado(display)].sort(compareMatches)
+      expect(ranked.map(each => each.candidate.id)).deep.equals([
+        'usr_machado',
+        'usr_margot'
+      ])
+    }
+  })
+
+  it('ranks Jo Adell, his surname hidden and both names typed whole, as if read in full', function () {
+    const words = ['jo', 'adell']
+    const adell = { first_name: 'Jo', last_name: 'Adell', display_name: '' }
+    const hidden = personScore(
+      words,
+      wordsOf('Jo A.'),
+      adell,
+      false,
+      true,
+      shownMatchWords(words, 'Jo A.', adell)
+    )
+    expect(hidden).deep.equals(
+      personScore(words, wordsOf('Jo Adell'), adell, true, true)
+    )
+    expect(hidden.matched).equals(words.length)
+  })
+
+  it('ranks the search elsewhere as before, on all three names', function () {
+    const row = {
+      first_name: 'Manny',
+      last_name: 'Machado',
+      display_name: 'Manny Machado'
+    }
+    expect(
+      personScore(typed, wordsOf('Manny Machado'), row, true, false)
+    ).deep.equals(
+      matchScore(typed, { name: wordsOf('Manny Machado Manny Machado') })
+    )
+  })
+})

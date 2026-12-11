@@ -1,4 +1,4 @@
-import { createServer, type Server } from 'node:http'
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
 import { expect } from 'chai'
@@ -25,7 +25,7 @@ import {
 import type { Database } from '../db/database'
 import { attachScoreboard } from './attachScoreboard'
 import { computeBoardTimeline, makeBoardTimelineCache } from './boardTimeline'
-import { makeScoreboardHub } from './scoreboardHub'
+import { makeScoreboardHub, WORKER_HEADER } from './scoreboardHub'
 import { logScoreboard } from './scoreboardLog'
 import {
   makeScoreboardStore,
@@ -45,6 +45,8 @@ const HOUR = 3_600_000
 interface Worker {
   url: string
   store: ScoreboardStore
+  /** The sockets the hub has admitted, as `gameId kind[ timeline]`. */
+  admitted: string[]
   /** What each of the store's publisher and override writes returned. */
   results: WriteResult[]
   close: () => Promise<void>
@@ -89,13 +91,17 @@ describe('the scoreboard log', function () {
     store.mergeWatcher = recorded(store.mergeWatcher)
     store.writeOverrides = recorded(store.writeOverrides)
     store.resetScoreboard = recorded(store.resetScoreboard)
+    const admitted: string[] = []
     const hub = makeScoreboardHub({
       db: options.db ?? db,
       store,
       subscriber,
       log: line => logged.push(line),
       now,
-      speedHoldMs: options.speedHoldMs
+      speedHoldMs: options.speedHoldMs,
+      onAdmitted: (gameId, kind, timeline) => {
+        admitted.push(`${gameId} ${kind}${timeline ? ' timeline' : ''}`)
+      }
     })
     const server: Server = createServer((req, res) => {
       res.statusCode = 404
@@ -109,6 +115,7 @@ describe('the scoreboard log', function () {
       url: `ws://127.0.0.1:${port}/api/v1/scoreboard`,
       store,
       results,
+      admitted,
       close: async () => {
         await close()
         server.closeAllConnections()
@@ -198,7 +205,7 @@ describe('the scoreboard log', function () {
   })
 
   after(async function () {
-    await dropPrefix('ts-test')
+    if (prefix !== '') await dropPrefix(prefix)
     await drop?.()
   })
 
@@ -339,6 +346,28 @@ describe('the scoreboard log', function () {
     }
   })
 
+  it('names the worker in a socket upgrade on an e2e stack, and only there', async () => {
+    const headersOf = async (probe: Probe): Promise<IncomingHttpHeaders> =>
+      await new Promise(resolve =>
+        probe.socket.once('upgrade', response => {
+          resolve(response.headers)
+        })
+      )
+    const gameId = await newGame()
+    const plain = await startWorker()
+    const quiet = connect(`${plain.url}/${gameId}/socket`)
+    expect((await headersOf(quiet))[WORKER_HEADER]).equals(undefined)
+    process.env.TS_E2E_WORKER_HEADER = '1'
+    let named: Worker
+    try {
+      named = await startWorker()
+    } finally {
+      delete process.env.TS_E2E_WORKER_HEADER
+    }
+    const told = connect(`${named.url}/${gameId}/socket`)
+    expect((await headersOf(told))[WORKER_HEADER]).equals(String(process.pid))
+  })
+
   it('announces a committed exit reading when refreshing the scored pitch fails', async () => {
     let failRefresh = false
     const brokenRefresh = new Proxy(db, {
@@ -353,9 +382,12 @@ describe('the scoreboard log', function () {
     })
     const worker = await startWorker({ db: brokenRefresh })
     const announce = worker.store.announceTimeline
+    // Only the scored pitch's notice arms the failure: a game write announces
+    // too (gameSource, with no fromMs), and arming on it would fail the
+    // listener's own first board.
     worker.store.announceTimeline = async (gameId, fromMs) => {
       await announce(gameId, fromMs)
-      failRefresh = true
+      if (fromMs === clock) failRefresh = true
     }
     const gameId = await newGame()
     const phone = await publisher(worker, gameId)
@@ -364,6 +396,11 @@ describe('the scoreboard log', function () {
       runner
     )
     await listener.opened
+    // A timeline socket is sent nothing on joining; a pitch written before
+    // the hub has admitted it announces to nobody.
+    await until('the listener admitted', () =>
+      worker.admitted.includes(`${gameId} viewer timeline`)
+    )
     send(phone, { exitVelocity: 55 })
     await until('timeline notice', () =>
       listener.messages.some(message => message.fromMs === clock)

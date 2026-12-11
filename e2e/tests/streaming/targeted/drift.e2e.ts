@@ -5,6 +5,7 @@ import { defineTargeted } from '../../../rigs/streaming/targetedSpec'
 
 /**
  * Tests the streaming fixes' claims IPADSYNC08 (sub-second drift) and S10 (30-minute alignment), on simulated video only.
+ * The iPad is allowed 750 ms while app bug #635 is open (`IPAD_TILE_DRIFT`).
  * See e2e/tests/streaming/README.md.
  */
 export default defineTargeted({

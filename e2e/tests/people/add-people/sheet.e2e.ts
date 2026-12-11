@@ -1,0 +1,351 @@
+import { expect } from 'chai'
+
+import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually, readJson } from '../../../core/readback'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import { addedNotice, missingPeople } from '../../../rigs/people/addPeopleLogic'
+
+/**
+ * Add People's account search on Demo Hawks, as its administrator
+ * (`add-people`'s `leagueAdmin`) meets it in a desktop browser: the six
+ * Mookies of the world play for Demo Eagles, which he does not administer,
+ * so he reads them short (`Mookie<nonce>0 B`) and their affiliation line
+ * names no team of league B. What is added is read back through the API as
+ * him, and the invitation from the mail capture.
+ */
+
+const RESULTS = '[data-testid="account-search-results"]'
+const WINDOW = { width: 1280, height: 900 }
+
+interface Sheet {
+  world: FixtureManifest
+  web: WebSession
+  /** The search that finds this world's six, and only them. */
+  search: string
+  /** Member `n`'s name as the search lists it. */
+  name: (n: number) => string
+}
+
+/** Demo Hawks' Add People, open for its administrator. */
+async function openSheet(ctx: HarnessContext): Promise<Sheet> {
+  const world = await ctx.fixture('add-people')
+  const web = await ctx.browser(WINDOW)
+  const origin = ctx.stack.origin.replace(/\/+$/, '')
+  await web.m.openLink({ link: `${origin}/` })
+  await ctx.signIn('leagueAdmin', web.m)
+  await web.m.openLink({
+    link: `${origin}/groups/team/${world.ids.teamA}/settings/people`
+  })
+  await contains(web, 'Add People')
+  return {
+    world,
+    web,
+    search: world.ids.memberSearch,
+    name: n => world.ids[`member${n}Name`]
+  }
+}
+
+/** Waits for the page to show `text`. */
+async function contains(web: WebSession, text: string): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => document.body.innerText.includes(wanted),
+    { timeout: 20000 },
+    text
+  )
+}
+
+/** The world's nonce: its search term is `Mookie<nonce>`. */
+function nonceOf(search: string): string {
+  return search.replace(/^Mookie/, '')
+}
+
+/**
+ * A text mask for each drawn text that carries `nonce`, with an index for a
+ * text drawn more than once, since maestro-d masks the one element a
+ * selector finds.
+ */
+async function nonceMasks(
+  web: WebSession,
+  nonce: string
+): Promise<Array<Record<string, unknown>>> {
+  const texts = await web.page.evaluate((wanted: string) => {
+    const found: string[] = []
+    for (const node of Array.from(document.querySelectorAll('div, span'))) {
+      if (node.children.length > 0) continue
+      const text = node.textContent
+      if (text === null) continue
+      if (!text.includes(wanted)) continue
+      // Only what maestro-d's hierarchy holds: drawn, not hidden by style,
+      // and outside any aria-hidden part of the page.
+      if (node.closest('[aria-hidden="true"]') !== null) continue
+      if (
+        !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      )
+        continue
+      const box = node.getBoundingClientRect()
+      if (box.width === 0 || box.height === 0) continue
+      if (box.bottom <= 0 || box.top >= window.innerHeight) continue
+      found.push(text)
+    }
+    return found
+  }, nonce)
+  const seen = new Map<string, number>()
+  return texts.map(text => {
+    const index = seen.get(text) ?? 0
+    seen.set(text, index + 1)
+    const pattern = text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return index === 0
+      ? { text: pattern }
+      : { text: pattern, index: String(index) }
+  })
+}
+
+/** Whether an element matches `css` now. */
+async function has(web: WebSession, css: string): Promise<boolean> {
+  return (await web.page.$(css)) != null
+}
+
+/** Waits until nothing matches `css`. */
+async function gone(web: WebSession, css: string): Promise<void> {
+  await eventually(async () => {
+    expect(await has(web, css), css).equals(false)
+  })
+}
+
+/** Replaces what the field labelled `label` holds with `value`, clearing it with its own control. */
+async function fill(
+  web: WebSession,
+  label: string,
+  value: string
+): Promise<void> {
+  const field = `:is(input, textarea)[aria-label="${label}"]`
+  await web.page.waitForSelector(field, { timeout: 15000 })
+  const held = await web.page.$eval(
+    field,
+    node => (node as HTMLInputElement).value
+  )
+  if (held !== '')
+    await web.m.tapOn({ css: `[aria-label="Clear ${label}"]`, timeout: 10000 })
+  await web.m.tapOn({ css: field, timeout: 10000 })
+  await web.m.inputText({ text: value, css: field })
+  await eventually(async () => {
+    expect(
+      await web.page.$eval(field, node => (node as HTMLInputElement).value)
+    ).equals(value)
+  })
+}
+
+async function tap(web: WebSession, label: string): Promise<void> {
+  await web.m.tapOn({ css: `[aria-label="${label}"]`, timeout: 15000 })
+}
+
+/**
+ * Presses the sheet's "Add people" button. Its name is its text, with no
+ * aria-label (`Button` sets one only when given `accessibilityLabel`), so
+ * it is found by its test id, as the legacy `tap` found it by its text.
+ */
+async function submit(web: WebSession): Promise<void> {
+  const css = '[data-testid="add-people-submit"]'
+  await web.m.scrollUntilVisible({ element: { css }, timeout: 15000 })
+  await web.m.tapOn({ css, timeout: 15000 })
+}
+
+/** Demo Hawks' people as its administrator reads them through the API. */
+async function hawksPeople(
+  ctx: HarnessContext,
+  sheet: Sheet
+): Promise<unknown> {
+  const { signInTestAccount } =
+    await import('../../../../src/test/passwordFixtures')
+  const origin = ctx.stack.origin.replace(/\/+$/, '')
+  const token = await signInTestAccount(
+    `${origin}/api/v1`,
+    sheet.world.accounts.leagueAdmin
+  )
+  return await readJson(
+    origin,
+    `/api/v1/manage/team/${encodeURIComponent(sheet.world.ids.teamA)}`,
+    { headers: { authorization: `Bearer ${token}` } }
+  )
+}
+
+export default defineHarness({
+  id: 'people/add-people/sheet',
+  title:
+    'Add People’s account search overlays five results without moving the form, and adds accounts and addresses together',
+  kind: 'e2e',
+  covers: [
+    'src/app/screens/AddPeopleScreen.tsx',
+    'src/app/screens/PeopleAccountSearch.tsx',
+    'src/app/components/PersonSearchRow.tsx',
+    'src/server/users/peopleCandidates.ts',
+    'src/server/routes/manage.ts',
+    'src/server/invites/personRequests.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['add-people'],
+  exclusive: false,
+  surfaces: { 'web-chromium': { devices: [] } },
+  services: ['mail-capture'],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 5,
+  guards: [],
+  faults: [
+    'api-500',
+    'api-hang',
+    'wrong-data',
+    'not-saved',
+    'hidden-element',
+    'layout-shift',
+    'missing-font'
+  ],
+  manual: false,
+
+  scenarios: {
+    overlay: async ctx => {
+      const sheet = await openSheet(ctx)
+      const { web, name } = sheet
+      const emailTop = async (): Promise<number> =>
+        await web.page.$eval(
+          '[aria-label="E-mail addresses"]',
+          node => node.getBoundingClientRect().top
+        )
+      const before = await emailTop()
+      await fill(web, 'Search users', sheet.search)
+      await web.m.assertVisible({ text: `Select ${name(0)}`, timeout: 10000 })
+      const shown = await web.page.$$eval(
+        `${RESULTS} [role="button"]`,
+        rows => rows.length
+      )
+      const top = await emailTop()
+      const identity = await web.page.$eval(
+        `[aria-label="Select ${name(0)}"]`,
+        row => row.textContent
+      )
+      await ctx.checkpoint('account-results', {
+        expect: [
+          { text: `Select ${name(0)}` },
+          { id: 'account-search-results' }
+        ],
+        // The sheet's form and the overlay around the rows. Everything that
+        // carries this run's names is masked: the search, each result row,
+        // every control labelled with a name (the account row and its
+        // emblem, whose colour follows the account), and every drawn text
+        // that names the world's team or people.
+        golden: {
+          mask: [
+            { css: '[aria-label="Search users"]' },
+            { css: `${RESULTS} [role="button"]`, every: true },
+            {
+              css: `[aria-label*="${nonceOf(sheet.search)}"]`,
+              every: true
+            },
+            ...(await nonceMasks(web, nonceOf(sheet.search)))
+          ]
+        },
+        readBack: async () => {
+          // Five of the six, over the form: the address field stays put.
+          expect(shown, 'results').equals(5)
+          expect(top, 'the address field').equals(before)
+          // The row's initials, and an affiliation line that names only
+          // teams the searcher may see: not Demo Eagles, in league B.
+          expect(identity).includes('MB')
+          expect(identity).not.includes('Demo Eagles')
+        }
+      })
+      await tap(web, `Select ${name(0)}`)
+      expect(
+        await web.page.$eval(
+          '[aria-label="Search users"]',
+          node => (node as HTMLInputElement).value
+        )
+      ).equals('')
+      await gone(web, RESULTS)
+      // A selection leaves the results of the next search.
+      await fill(web, 'Search users', sheet.search)
+      await web.m.assertVisible({ text: `Select ${name(1)}`, timeout: 10000 })
+      expect(await has(web, `[aria-label="Select ${name(0)}"]`)).equals(false)
+      await tap(web, `Select ${name(1)}`)
+      await tap(web, `Remove ${name(0)}`)
+      await fill(web, 'Search users', `${sheet.search}0`)
+      await tap(web, `Select ${name(0)}`)
+      await ctx.checkpoint('selections', {
+        expect: [
+          { text: `Remove ${name(0)}` },
+          { text: `Remove ${name(1)}` },
+          { id: 'account-search-results', absent: true }
+        ]
+      })
+      // Nothing found says so; Escape and Close each put the results away.
+      await fill(web, 'Search users', 'Nobody matching')
+      await contains(web, 'No accounts match')
+      await web.m.pressKey({ key: 'ESCAPE' })
+      await gone(web, RESULTS)
+      await fill(web, 'Search users', `${sheet.search}2`)
+      await web.m.assertVisible({ text: `Select ${name(2)}`, timeout: 10000 })
+      await tap(web, 'Close account results')
+      await gone(web, RESULTS)
+      await ctx.checkpoint('results-dismissed', {
+        expect: [{ id: 'account-search-results', absent: true }]
+      })
+    },
+
+    'accounts-and-email': async ctx => {
+      const sheet = await openSheet(ctx)
+      const { web, name, world } = sheet
+      const invited = ctx.address(`add-people-invited-${world.nonce}`)
+      for (const n of [0, 1]) {
+        await fill(web, 'Search users', `${sheet.search}${n}`)
+        await tap(web, `Select ${name(n)}`)
+      }
+      // Member 0's own address as well as his account: he is added once.
+      await fill(
+        web,
+        'E-mail addresses',
+        `${world.accounts.member0.email}, ${invited}`
+      )
+      await submit(web)
+      await contains(web, 'Added 2, invited 1')
+      await ctx.checkpoint('added-and-invited', {
+        expect: [{ text: addedNotice(2, 1) }],
+        readBack: async () => {
+          expect(
+            missingPeople(await hawksPeople(ctx, sheet), [
+              world.accounts.member0.userId,
+              world.accounts.member1.userId
+            ]),
+            'added to Demo Hawks'
+          ).deep.equals([])
+          const mail = await ctx.mail(invited, '@')
+          expect(mail.subject).includes(world.ids.teamAName)
+        }
+      })
+    },
+
+    'accounts-only': async ctx => {
+      const sheet = await openSheet(ctx)
+      const { web, name, world } = sheet
+      await fill(web, 'Search users', `${sheet.search}2`)
+      await tap(web, `Select ${name(2)}`)
+      await submit(web)
+      await contains(web, 'Added 1, invited 0')
+      await ctx.checkpoint('added-account', {
+        expect: [{ text: addedNotice(1, 0) }],
+        readBack: async () => {
+          expect(
+            missingPeople(await hawksPeople(ctx, sheet), [
+              world.accounts.member2.userId
+            ]),
+            'added to Demo Hawks'
+          ).deep.equals([])
+        }
+      })
+    }
+  }
+})

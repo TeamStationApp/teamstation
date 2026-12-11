@@ -765,7 +765,8 @@ describe('useRosterCandidates', function () {
         await Promise.resolve()
       })
       await settle()
-      // The route keeps a person any one typed word found.
+      // As a route from before every typed word had to find a person
+      // answered: Jane is kept by "smith" alone.
       const john = candidate('John Smithson')
       const jane = candidate('Jane Smith')
       await answer(fake.last(), [

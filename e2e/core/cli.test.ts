@@ -1,36 +1,14 @@
-import { EventEmitter } from 'node:events'
-import { PassThrough } from 'node:stream'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { handleOf, main, needsOf, runProvider } from './cli'
+import { COMMANDS, main, needsOf, unknownCommand } from './cli'
+import type { MachineRemote } from './machine'
+import { buildManifest } from './manifest'
 import { BlockedError, HarnessError } from './result'
-
-/** A provider that prints `out` and exits with `code`, recording how it was run. */
-function provider(
-  out: string,
-  code: number
-): { spawnFn: any; ran: Array<{ file: string; args: string[] }> } {
-  const ran: Array<{ file: string; args: string[] }> = []
-  const spawnFn = (file: string, args: string[]): any => {
-    ran.push({ file, args })
-    const child: any = new EventEmitter()
-    child.stdout = new PassThrough()
-    child.stderr = new PassThrough()
-    setImmediate(() => {
-      child.stdout.end(out)
-      child.stderr.end()
-      setImmediate(() => child.emit('close', code))
-    })
-    return child
-  }
-  return { spawnFn, ran }
-}
-
-const SETTINGS = {
-  stackProvider: { command: ['npm', 'run', '-s', 'e2e-stack', '--'] }
-}
 
 async function failure(run: () => Promise<unknown>): Promise<unknown> {
   try {
@@ -41,41 +19,74 @@ async function failure(run: () => Promise<unknown>): Promise<unknown> {
   throw new Error('expected a failure')
 }
 
-describe('the stack provider', function () {
-  it('runs the local settings’ command with the arguments, and answers what it printed', async function () {
-    const { spawnFn, ran } = provider(
-      'e2e-stack-1: teamstation develop\nhandle: /stacks/e2e-stack-1.json\n',
-      0
-    )
-    const lines = await runProvider(
-      SETTINGS,
-      ['up', '--ref', 'develop'],
-      spawnFn
-    )
-    expect(ran).deep.equals([
-      {
-        file: 'npm',
-        args: ['run', '-s', 'e2e-stack', '--', 'up', '--ref', 'develop']
-      }
+describe('the commands that moved to teamstation-devops', function () {
+  it('runs no spec: a removed command names the devops runner, before reading its options', async function () {
+    expect([...COMMANDS]).deep.equals([
+      'manifest',
+      'list',
+      'needs',
+      'dump',
+      'validate',
+      'select',
+      'scorecard',
+      'judge-eval',
+      'judge-corpus'
     ])
-    expect(handleOf(lines)).equals('/stacks/e2e-stack-1.json')
+    for (const argv of [
+      [
+        'run',
+        'streaming/targeted/gap-seek#paused',
+        '--surface',
+        'web-chromium'
+      ],
+      ['run', 'streaming/targeted/gap-seek#paused', '--stack', 'e2e-01'],
+      ['stack', 'list'],
+      ['stack', 'up', '--for', 'streaming/basic/four-synthetic#scrub'],
+      ['stack', 'attach', 'handle.json'],
+      ['prepare', '--app', 'x', '--device', 'y'],
+      ['detect', 'a/b/c#d', '--fault', 'api-500'],
+      ['freeze', '--out', 'x.json'],
+      ['coverage-merge', 'dir', '--out', 'x.json'],
+      ['plan'],
+      ['run-many'],
+      ['golden'],
+      []
+    ]) {
+      const error = await failure(async () => await main(argv))
+      expect(error, argv.join(' ')).instanceOf(Error)
+      expect(error, argv.join(' ')).not.instanceOf(BlockedError)
+      expect((error as Error).message, argv.join(' ')).equals(
+        unknownCommand(argv[0])
+      )
+    }
+    expect(unknownCommand('run')).equals(
+      'Unknown command "run": TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+    )
+    // With no command, the kept commands are listed before the devops runner's.
+    expect(unknownCommand(undefined)).equals(
+      'usage: npm run -s e2e -- manifest | list | needs | dump | validate | select | scorecard | judge-eval | judge-corpus (e2e/README.md). TeamStation runs no spec; run one through teamstation-devops: npm run e2e -- run <this checkout>/e2e/tests/<category>/<feature>/<behaviour>.e2e.ts [--scenario s] [--surface s]'
+    )
   })
 
-  it('is blocked with no provider, and a harness error when it fails or names no handle', async function () {
+  it('still reads a kept command’s options strictly', async function () {
     expect(
-      await failure(async () => await runProvider({}, ['reap']))
-    ).instanceOf(BlockedError)
-    const failed = await failure(
-      async () =>
-        await runProvider(
-          SETTINGS,
-          ['up'],
-          provider('every name of the pool (16) is held\n', 1).spawnFn
-        )
+      String(
+        await failure(async () => await main(['list', '--stack', 'e2e-01']))
+      )
+    ).contains("Unknown option '--stack'")
+  })
+
+  it('blocks judge-eval and judge-corpus, which read the golden store', async function () {
+    const evalError = await failure(
+      async () => await main(['judge-eval', '--judge', 'haiku'])
     )
-    expect(failed).instanceOf(HarnessError)
-    expect(String(failed)).includes('every name of the pool (16) is held')
-    expect(() => handleOf(['up failed'])).to.throw('printed no handle')
+    expect(evalError).instanceOf(BlockedError)
+    expect(String(evalError)).contains('npm run e2e -- judge-eval')
+    const corpus = await failure(
+      async () => await main(['judge-corpus', 'add'])
+    )
+    expect(corpus).instanceOf(BlockedError)
+    expect(String(corpus)).contains('npm run e2e -- goldens')
   })
 })
 
@@ -88,6 +99,7 @@ describe('needs --json', function () {
       [
         'apps',
         'costUsd',
+        'disabled',
         'exclusive',
         'faults',
         'file',
@@ -95,6 +107,7 @@ describe('needs --json', function () {
         'id',
         'manual',
         'minutes',
+        'scenarioNeeds',
         'scenarios',
         'secrets',
         'services',
@@ -108,6 +121,8 @@ describe('needs --json', function () {
       stack: 'isolated',
       fixtures: ['coach-season-dump'],
       scenarios: ['coach-sees-team'],
+      scenarioNeeds: {},
+      disabled: {},
       surfaces: {
         'web-chromium': {
           devices: [],
@@ -137,80 +152,252 @@ describe('needs --json', function () {
   })
 })
 
-describe('the commands narrowed to the streaming freeze', function () {
-  const refusal = async (argv: string[]): Promise<HarnessError> => {
-    const error = await failure(async () => await main(argv))
-    expect(error).instanceOf(HarnessError)
-    return error as HarnessError
+describe('the declared scenario needs on the real tree', function () {
+  this.timeout(60000)
+
+  it('carry a disabled scenario’s own entry on its row alone', function () {
+    const rows = buildManifest().scenarios
+    const off = rows.filter(row => row.disabled != null)
+    expect(off.map(row => row.id)).to.include.members([
+      'messaging/history-anchor/attention-jumps#three-targets-and-badge-jumps',
+      'messaging/history-anchor/cold-workspace#empty-older-page-keeps-reader',
+      'messaging/history-anchor/phone-width-web#empty-older-page-keeps-reader-narrow'
+    ])
+    const enabled = rows.find(
+      row =>
+        row.id ===
+        'messaging/history-anchor/phone-width-web#three-targets-and-badge-jumps-narrow'
+    )
+    expect(enabled).to.not.have.property('disabled')
+    for (const row of off)
+      expect(row.disabled!.issue).to.match(/\/issues\/\d+$/)
+  })
+
+  it('fold the shaped and appearance scenarios’ features into their rows alone', function () {
+    const rows = new Map(
+      buildManifest().scenarios.map(row => [row.id, row] as const)
+    )
+    const roles = (id: string, surface: string): unknown[] => {
+      const row = rows.get(id)
+      expect(row, id).to.not.equal(undefined)
+      expect(row).to.not.have.property('scenarioNeeds')
+      return (row!.surfaces as any)[surface].devices
+    }
+    for (const surface of ['ios-app', 'android-app']) {
+      const phone = surface === 'ios-app' ? 'ios-phone' : 'android-phone'
+      expect(
+        roles('platform/offline/stalled-link#stall-deadline', surface)
+      ).deep.equals([
+        {
+          role: 'phone',
+          needs: [phone, 'gpu', 'network-shaping'],
+          simulator: 'never'
+        }
+      ])
+    }
+    expect(
+      roles('platform/offline/held-edits#offline-scoring', 'ios-app')
+    ).deep.equals([
+      {
+        role: 'device',
+        needs: ['ios-phone', 'gpu', 'network-shaping'],
+        simulator: 'never'
+      }
+    ])
+    expect(
+      roles('platform/offline/held-edits#refused-state', 'ios-app')
+    ).deep.equals([
+      { role: 'device', needs: ['ios-phone', 'gpu'], simulator: 'never' }
+    ])
+    expect(
+      roles('app-shell/tab-bar/system#unread-in-dark-appearance', 'ios-app')
+    ).deep.equals([
+      {
+        role: 'device',
+        needs: ['ios-phone', 'appearance'],
+        simulator: 'allowed'
+      }
+    ])
+    expect(roles('app-shell/tab-bar/system#five-tabs', 'ios-app')).deep.equals([
+      { role: 'device', needs: ['ios-phone'], simulator: 'allowed' }
+    ])
+    const scorers = roles(
+      'scoring/concurrent/two-phones#network-recovery-older-a',
+      'web-safari-ios'
+    ) as Array<{ role: string; needs: string[]; simulator: string }>
+    expect(scorers.map(role => role.role)).deep.equals(['scorer-a', 'scorer-b'])
+    for (const role of scorers) {
+      expect(role.needs).to.include('network-shaping')
+      expect(role.simulator).equals('never')
+    }
+    for (const role of roles(
+      'scoring/concurrent/two-phones#follow',
+      'web-safari-ios'
+    ) as Array<{ needs: string[] }>) {
+      expect(role.needs).to.not.include('network-shaping')
+    }
+  })
+
+  it('print the spec’s scenarioNeeds in needs --json', function () {
+    const needs = needsOf('platform/offline/stalled-link') as {
+      scenarioNeeds: Record<string, string[]>
+    }
+    expect(needs.scenarioNeeds).deep.equals({
+      'stall-deadline': ['network-shaping'],
+      'swap-stalled': ['network-shaping'],
+      'refresh-stalled': ['network-shaping'],
+      'exit-stalled': ['network-shaping'],
+      'drain-without-relaunch': ['network-shaping']
+    })
+    expect(
+      (
+        needsOf('app-shell/tab-bar/reduced-transparency') as {
+          scenarioNeeds: Record<string, string[]>
+        }
+      ).scenarioNeeds
+    ).deep.equals({ system: ['appearance'], capsule: ['appearance'] })
+  })
+})
+
+describe('dump on a handed stack', function () {
+  /** A handle file of its own, as `npm run e2e -- stack up` writes one. */
+  function handleFile(handle: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'e2e-cli-stack-'))
+    const file = join(dir, 'handle.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        id: `e2e-cli-${process.pid}`,
+        name: 'e2e-09',
+        origin: 'https://e2e-09.example.test',
+        api: 'https://e2e-09.example.test/api/v1',
+        serverLog: '/example/log/api.log',
+        hlsRoot: '/example/media/videos',
+        databaseUrl: 'postgres://e2e_role:pw@127.0.0.1:5432/teamstation',
+        ...handle
+      })
+    )
+    return file
   }
 
-  it('sends run on a scenario outside streaming/ to the devops runner', async function () {
-    expect(
-      (
-        await refusal([
-          'run',
-          'app-shell/splash/phone-launch#frames',
-          '--surface',
-          'ios-app'
-        ])
-      ).message
-    ).equals(
-      'run app-shell/splash/phone-launch#frames: runs through teamstation-devops: npm run e2e -- run e2e/tests/app-shell/splash/phone-launch.e2e.ts'
-    )
-  })
-
-  it('sends detect to the runner’s run --fault', async function () {
-    expect(
-      (
-        await refusal([
-          'detect',
-          'assistant/chat/split-view#video-keeps-playing',
-          '--fault',
-          'api-hang',
-          '--surface',
-          'web-chromium'
-        ])
-      ).message
-    ).equals(
-      'detect assistant/chat/split-view#video-keeps-playing: runs through teamstation-devops: npm run e2e -- run e2e/tests/assistant/chat/split-view.e2e.ts --fault api-hang'
-    )
-  })
-
-  it('refuses stack and prepare for a scenario outside streaming/, naming a file it has no row for', async function () {
-    expect(
-      (await refusal(['stack', 'up', '--for', 'no/such/spec#x'])).message
-    ).equals(
-      'stack no/such/spec#x: runs through teamstation-devops: npm run e2e -- run e2e/tests/no/such/spec.e2e.ts'
-    )
-    expect(
-      (
-        await refusal([
-          'prepare',
-          '--for',
-          'account/sign-in/password#baseline-account'
-        ])
-      ).message
-    ).contains('npm run e2e -- run e2e/tests/account/sign-in/password.e2e.ts')
-  })
-
-  it('leaves streaming scenarios on their own path', async function () {
-    // The streaming path goes on to its own checks, unchanged.
-    const error = await failure(
-      async () => await main(['run', 'streaming/basic/four-synthetic#scrub'])
-    )
-    expect(String(error)).contains('run wants <scenario-id> --surface <s>')
-    const prepare = await failure(
-      async () =>
-        await main(['prepare', '--for', 'streaming/basic/four-synthetic#scrub'])
-    )
-    expect(String(prepare)).contains('prepare wants --app and --device')
-  })
-
-  it('has no plan, run-many or golden command', async function () {
-    for (const command of ['plan', 'run-many', 'golden']) {
-      expect(String(await failure(async () => await main([command])))).contains(
-        `Unknown command "${command}"`
-      )
+  /** Machines whose forwards answer 40123, recording each call; `ended` says whether and why a forward ended. */
+  function machines(ended: () => string | undefined = () => undefined): {
+    remoteFor: (machine: string) => MachineRemote
+    calls: string[]
+  } {
+    const calls: string[] = []
+    const remoteFor = (machine: string): MachineRemote => {
+      calls.push(`remote ${machine}`)
+      return {
+        machine,
+        forward: async (port: number) => {
+          calls.push(`forward ${port}`)
+          return {
+            port: 40123,
+            ended,
+            close: async () => {
+              calls.push('close')
+            }
+          }
+        }
+      } as unknown as MachineRemote
     }
+    return { remoteFor, calls }
+  }
+
+  it('wants a world and --stack-handle, and no longer takes --stack', async function () {
+    expect(
+      String(
+        await failure(async () => await main(['dump', 'team-with-roster']))
+      )
+    ).contains(
+      'dump wants <world> --stack-handle <the handle file of a fresh stack up stack>'
+    )
+    expect(
+      String(
+        await failure(
+          async () => await main(['dump', 'team-with-roster', '--stack', 'x'])
+        )
+      )
+    ).contains("Unknown option '--stack'")
+  })
+
+  it('refuses a missing handle file or one older than version 4, reaching no machine', async function () {
+    const { remoteFor, calls } = machines()
+    const old = handleFile({ version: 3, ssh: 'observer@203.0.113.9' })
+    const refused = await failure(
+      async () =>
+        await main(['dump', 'team-with-roster', '--stack-handle', old], {
+          remoteFor
+        })
+    )
+    expect(refused).instanceOf(HarnessError)
+    expect(String(refused)).contains(
+      'is a version 3 stack handle; the runner writes 4 or later'
+    )
+    const missing = await failure(
+      async () =>
+        await main(
+          ['dump', 'team-with-roster', '--stack-handle', `${old}.absent`],
+          { remoteFor }
+        )
+    )
+    expect(String(missing)).contains(`No handle ${old}.absent`)
+    expect(calls).deep.equals([])
+  })
+
+  it("opens a version 4 stack's database forward once, and closes it when the dump ends", async function () {
+    const { remoteFor, calls } = machines()
+    // A dump world that does not exist ends the dump inside its forward.
+    const dump = await failure(
+      async () =>
+        await main(
+          [
+            'dump',
+            'no-such-world',
+            '--stack-handle',
+            handleFile({ version: 4, machine: 'tm-abcdefgh23' })
+          ],
+          { remoteFor }
+        )
+    )
+    expect(String(dump)).contains('no dump world "no-such-world"')
+    expect(calls).deep.equals(['remote tm-abcdefgh23', 'forward 5432', 'close'])
+  })
+
+  it('keeps a dump that finished, though its forward ended after it', async function () {
+    const why = 'forward to tm-abcdefgh23 ended: relay gone'
+    const { remoteFor, calls } = machines(() => why)
+    const printed: string[] = []
+    const log = console.log
+    console.log = (line: string) => printed.push(line)
+    let code: number
+    try {
+      code = await main(
+        [
+          'dump',
+          'team-with-roster',
+          '--stack-handle',
+          handleFile({ version: 4, machine: 'tm-abcdefgh23' })
+        ],
+        {
+          remoteFor,
+          makeDump: async () => ({
+            dump: '/d.dump',
+            accounts: '/a.json',
+            bytes: 9
+          })
+        }
+      )
+    } finally {
+      console.log = log
+    }
+    expect(code).equals(0)
+    expect(JSON.parse(printed.join('\n'))).deep.equals({
+      dump: '/d.dump',
+      accounts: '/a.json',
+      bytes: 9
+    })
+    expect(calls).deep.equals(['remote tm-abcdefgh23', 'forward 5432', 'close'])
   })
 })

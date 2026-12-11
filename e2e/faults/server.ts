@@ -1,14 +1,24 @@
 import { spawn } from 'node:child_process'
 import { timingSafeEqual } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { createClient } from 'redis'
+
 import { asJevControl, JevStub } from '../core/jevStub'
 import { PLACES_ANSWERS, startPlacesStub } from '../core/placesStub'
 import { ApiLogTail } from './apiLog'
+import { stackBroadcasts } from './broadcast'
 import { FAULTS } from './catalogue'
+import { ChatRecording, recordingRoute } from './chatRecording'
 import {
   clearRateLimits,
   rateLimitsAsk,
@@ -17,23 +27,54 @@ import {
   type StackDatabase,
   stackDatabase
 } from './database'
+import { stackGeneratedMedia } from './generatedMedia'
+import {
+  MailStore,
+  signInLogger,
+  type SmtpCapture,
+  startSmtpCapture
+} from './mailCapture'
+import {
+  type OpenSearchStandIn,
+  readStandInConfig,
+  startOpenSearchStandIn
+} from './openSearchStandIn'
 import {
   isPagesRequest,
   type PageScript,
   PagesStandIn,
   scriptProblem
 } from './pages'
-import { type FaultProxy, startFaultProxy } from './proxy'
-import { RemuxError, type RemuxHandler, stackRemux } from './remux'
+import { type FaultProxy, requestLogLine, startFaultProxy } from './proxy'
+import { PushCapture } from './pushCapture'
+import {
+  type RemuxActions,
+  RemuxError,
+  type RemuxHandler,
+  runBelowTheStack,
+  stackRemux,
+  stackServerConfig
+} from './remux'
+import { RequestRules, rulesRoute } from './requestRules'
+import { captureOf } from './stackConfig'
+import {
+  indexReader,
+  type MediaCatalogue,
+  readCatalogue,
+  stackCatalogueMedia
+} from './stackMedia'
 import {
   beaconRoute,
   delayFor,
   gateEvent,
   logForwarded,
+  refuseRequest,
+  scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
   startStandIns
 } from './standIns'
+import { stackTestPatternLive } from './testPatternLive'
 
 /**
  * The fault server a droplet stack runs between Caddy and its API, with the
@@ -48,7 +89,9 @@ import {
  * matched routes while a fault is set. Its control routes, under /__e2e/,
  * need the stack's token as a bearer, except the health check:
  *
- *   GET  /__e2e/health                    no token
+ *   GET  /__e2e/health                    no token: { ok, services }, the
+ *                                         services it supplies (`mail-capture`,
+ *                                         `push-capture`) when they are wired
  *   GET  /__e2e/fault                     { fault }
  *   PUT  /__e2e/fault  { fault | null }   a proxy fault from the catalogue, or none
  *   GET  /__e2e/errors?since=<ms>         { errors } newer than `since`
@@ -62,17 +105,45 @@ import {
  *                                         database and answers its manifest
  *   POST /__e2e/sql    { text, values? }  runs a statement on the stack's database
  *   POST /__e2e/rate-limits { clear?, scale? }  clears sign-in limits' rows, scales the limits
- *   POST /__e2e/remux  { action, ... }    media work on the stack (`remux.ts`)
+ *   POST /__e2e/remux  { action, ... }    media work on the stack (`remux.ts`),
+ *                                         and its fake broadcaster (`broadcast.ts`)
  *   PUT  /__e2e/pages  { [path]: page }   scripts the pages stand-in (`pages.ts`)
  *   GET  /__e2e/pages                     the scripted paths
  *   GET  /__e2e/pages/requests?since=<ms> { requests } the pages site served
+ *   GET  /__e2e/mail?to=<a>&since=<ms>    { messages } every one the mail capture
+ *                                         took for that address since then,
+ *                                         newest last (`mailCapture.ts`)
+ *   GET  /__e2e/push?since=<ms>           { pushes } the server sent
+ *                                         (`pushCapture.ts`)
+ *   PUT  /__e2e/rules  { rule }           installs a request rule (`requestRules.ts`)
+ *   GET  /__e2e/rules                     { rules } with their live counts
+ *   POST /__e2e/rules/<id>/release        { settled } what the rule holds now
+ *   DELETE /__e2e/rules[/<id>]            { cleared, settled } one rule or every one
+ *   GET  /__e2e/recording?after=<n>&person=&conversation=&type=
+ *                                         { events, lastEvent, firstEvent } the
+ *                                         recording's events numbered above
+ *                                         `after`, and the oldest it holds
+ *                                         (`chatRecording.ts`)
+ *   GET  /__e2e/recording/sockets?person= { sockets } open through the proxy
+ *   GET  /__e2e/logs/collector            { origin, project } where the stack's
+ *                                         builds send their logs and crashes
+ *   POST /__e2e/logs/search  { query }    { rows } the stack's log collector
+ *                                         stored (`collectorLink`); both 404
+ *                                         on a stack with no collector
+ *   GET  /__e2e/caller                    { address } the caller's address, as
+ *                                         the stack's Caddy forwards it
+ *
+ * Each request to a logged route (`LOGGED_ROUTES` in `proxy.ts`: a game's
+ * events and tags, and the app's analytics POSTs) is a line of its log, its
+ * standard output: route, method, path, status (0 when unanswered), time
+ * taken and when it came (`requestLogLine`), never in `errors`.
  *
  * A request Caddy marks `X-E2E-Site: pages` (the stack's pages port) is the
  * pages stand-in's, whatever its path, and never reaches the API.
  *
  * On a stack it also hosts the stand-ins `standIns.ts` describes, the
  * scripted model and the recogniser on their own ports, with their routes
- * under /__e2e/ (model, speech, delay, beacon, requests) and the public
+ * under /__e2e/ (model, speech, delay, places, beacon, requests) and the public
  * /__tess/beacon.
  */
 const CONTROL = '/__e2e/'
@@ -305,6 +376,315 @@ function apiLogRoute(
   json(res, 200, { lines })
 }
 
+/** What the stack's server sent, as the fault server captured it. */
+export interface Captures {
+  mail?: MailStore
+  push?: PushCapture
+}
+
+/** The services the captures supply, as the health check names them. */
+export function capturedServices(captures: Captures | undefined): string[] {
+  return [
+    ...(captures?.mail == null ? [] : ['mail-capture']),
+    ...(captures?.push == null ? [] : ['push-capture'])
+  ]
+}
+
+/** GET /__e2e/mail and /__e2e/push: what was captured since `since`, or why nothing is. */
+function captureRoute(
+  route: 'mail' | 'push',
+  res: ServerResponse,
+  captures: Captures | undefined,
+  url: URL,
+  since: number
+): void {
+  const from = Number.isFinite(since) ? since : 0
+  if (route === 'mail') {
+    if (captures?.mail == null) {
+      json(res, 501, { error: 'this fault server captures no mail' })
+      return
+    }
+    json(res, 200, {
+      messages: captures.mail.since(from, url.searchParams.get('to') ?? '')
+    })
+    return
+  }
+  if (captures?.push == null) {
+    json(res, 501, { error: 'this fault server captures no pushes' })
+    return
+  }
+  try {
+    json(res, 200, { pushes: captures.push.since(from) })
+  } catch (error) {
+    json(res, 503, {
+      error: `the push log at ${captures.push.path} cannot be read: ${(error as NodeJS.ErrnoException).code ?? (error as Error).message}`
+    })
+  }
+}
+
+/** One key of the stack's Valkey, as `GET /__e2e/valkey?key=` reads it. */
+export interface ValkeyKey {
+  key: string
+  /** Valkey's TYPE: `string`, `hash`, `list`, `set`, `zset`, or `none` for a missing key. */
+  type: string
+  /** The value by its type (a hash as an object, a list or set as an array); null when missing. */
+  value: unknown
+  /** PTTL: milliseconds left, -1 with no expiry, -2 for a missing key. */
+  pttl: number
+}
+
+/** Reads keys of the stack's Valkey for the `valkey` route. */
+export interface ValkeyReader {
+  read: (key: string) => Promise<ValkeyKey>
+  close: () => Promise<void>
+}
+
+/** How long a read waits for a reconnecting Valkey client to be ready. */
+const READY_WAIT_MS = 3000
+
+/**
+ * A reader on the Valkey at `url` (the stack's, from its server config),
+ * connected on its first read. While Valkey is stopped (a store outage) a
+ * read fails within READY_WAIT_MS and the route says so; just after it is
+ * back, a read waits for the client's reconnect instead of failing.
+ */
+export function valkeyReader(url: string): ValkeyReader {
+  let client: ReturnType<typeof createClient> | undefined
+  const connected = async (): Promise<ReturnType<typeof createClient>> => {
+    if (client == null) {
+      client = createClient({
+        url,
+        disableOfflineQueue: true,
+        socket: { connectTimeout: 2000, reconnectStrategy: () => 500 }
+      })
+      // A stopped Valkey is expected during an outage; reads report it.
+      client.on('error', () => undefined)
+      await client.connect()
+    }
+    return client
+  }
+  return {
+    read: async key => {
+      const c = await connected()
+      // Just after a store outage the client is still reconnecting, and with
+      // no offline queue a command fails at once: give it a moment.
+      if (!c.isReady) {
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, READY_WAIT_MS)
+          c.once('ready', () => {
+            clearTimeout(timer)
+            resolve()
+          })
+        })
+      }
+      const type = await c.type(key)
+      const value =
+        type === 'string'
+          ? await c.get(key)
+          : type === 'hash'
+            ? await c.hGetAll(key)
+            : type === 'list'
+              ? await c.lRange(key, 0, -1)
+              : type === 'set'
+                ? await c.sMembers(key)
+                : type === 'zset'
+                  ? await c.zRangeWithScores(key, 0, -1)
+                  : null
+      return { key, type, value, pttl: await c.pTTL(key) }
+    },
+    close: async () => {
+      await client?.quit().catch(() => undefined)
+      client = undefined
+    }
+  }
+}
+
+/** GET /__e2e/valkey?key=: one key of the stack's Valkey, or why it can't be read. */
+function valkeyRoute(
+  res: ServerResponse,
+  url: URL,
+  valkey: ValkeyReader | undefined
+): void {
+  const key = url.searchParams.get('key')
+  if (key == null || key === '') {
+    json(res, 400, { error: 'valkey needs ?key=' })
+    return
+  }
+  if (valkey == null) {
+    json(res, 501, {
+      error:
+        "this fault server has no Valkey: its checkout's serverConfig.json names no redis.url"
+    })
+    return
+  }
+  valkey.read(key).then(
+    read => {
+      json(res, 200, read)
+    },
+    (error: unknown) => {
+      json(res, 503, {
+        error: `the stack's Valkey did not answer: ${error instanceof Error ? error.message : String(error)}`
+      })
+    }
+  )
+}
+
+/** What the stack's log collector's config.json says the fault server needs. */
+export interface CollectorConfig {
+  /** The stack's origin, which the collector takes rows from and its builds send to. */
+  origin: string
+  project: string
+  /** The collector's own search route, on loopback, and the token it reads with. */
+  searchUrl: string
+  readToken: string
+}
+
+/**
+ * The stack's log collector (`log-collector`), read through its config
+ * (`config.json`, `LogServerConfig`, in the collector's directory) each time
+ * it is asked, so a collector set up after the fault server started is found.
+ */
+export interface CollectorLink {
+  /** The collector's config, or none when the stack has no collector. */
+  config: () => CollectorConfig | undefined
+  /** The stored rows the collector's `/search` answers for `query`. */
+  search: (config: CollectorConfig, query: unknown) => Promise<unknown[]>
+}
+
+/** The collector whose config.json is in `dir` (`/srv/e2e/logs` on a stack). */
+export function collectorLink(
+  dir: string,
+  fetchFn: typeof fetch = fetch
+): CollectorLink {
+  const file = join(dir, 'config.json')
+  return {
+    config: () => {
+      if (!existsSync(file)) return undefined
+      let raw: {
+        host?: unknown
+        port?: unknown
+        origins?: unknown
+        projects?: unknown
+        readToken?: unknown
+      }
+      try {
+        raw = JSON.parse(readFileSync(file, 'utf8'))
+      } catch (error) {
+        // Never the parser's message: it quotes the text, which holds secrets.
+        throw new Error(
+          `${file} is not readable JSON (${(error as NodeJS.ErrnoException).code ?? 'a syntax error'})`
+        )
+      }
+      const origin: unknown = Array.isArray(raw.origins)
+        ? raw.origins[0]
+        : undefined
+      // The web builds' project (app TS web, as a seat's 102), else the first.
+      const projects = Object.entries(
+        (raw.projects ?? {}) as Record<string, { app?: unknown }>
+      )
+      const project = (projects.find(([, p]) => p?.app === 'TS web') ??
+        projects[0])?.[0]
+      if (
+        typeof raw.host !== 'string' ||
+        typeof raw.port !== 'number' ||
+        !Number.isInteger(raw.port) ||
+        typeof origin !== 'string' ||
+        project == null ||
+        typeof raw.readToken !== 'string'
+      ) {
+        // Never the file's text: it holds the read token and the store's password.
+        throw new Error(
+          `${file} names no host, port, origin, project or read token`
+        )
+      }
+      return {
+        origin,
+        project,
+        searchUrl: `http://${raw.host}:${raw.port}/search`,
+        readToken: raw.readToken
+      }
+    },
+    search: async (config, query) => {
+      const reply = await fetchFn(config.searchUrl, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${config.readToken}`,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify(query),
+        signal: AbortSignal.timeout(10_000)
+      })
+      const text = await reply.text()
+      if (!reply.ok) {
+        throw new Error(
+          `the log collector answered its search with ${reply.status}: ${text.slice(0, 200)}`
+        )
+      }
+      const hits = (JSON.parse(text) as { hits?: { hits?: unknown } }).hits
+        ?.hits
+      if (!Array.isArray(hits)) {
+        throw new Error('the log collector’s search answered no hits')
+      }
+      return hits.map(hit => (hit as { _source?: unknown })._source)
+    }
+  }
+}
+
+/** GET /__e2e/logs/collector and POST /__e2e/logs/search, or 404 with no collector. */
+function logsRoute(
+  route: 'logs/collector' | 'logs/search',
+  req: IncomingMessage,
+  res: ServerResponse,
+  logs: CollectorLink | undefined
+): void {
+  let config: CollectorConfig | undefined
+  try {
+    config = logs?.config()
+  } catch (error) {
+    req.resume()
+    json(res, 503, {
+      error: `the log collector's config cannot be read: ${error instanceof Error ? error.message : String(error)}`
+    })
+    return
+  }
+  if (logs == null || config == null) {
+    req.resume()
+    json(res, 404, { error: 'this stack has no log collector' })
+    return
+  }
+  if (route === 'logs/collector') {
+    req.resume()
+    json(res, 200, { origin: config.origin, project: config.project })
+    return
+  }
+  const found = config
+  withJson(req, res, body => {
+    logs.search(found, body).then(
+      rows => {
+        json(res, 200, { rows })
+      },
+      (error: unknown) => {
+        json(res, 502, {
+          error: error instanceof Error ? error.message : String(error)
+        })
+      }
+    )
+  })
+}
+
+/**
+ * The address a request came from: the first `X-Forwarded-For` hop, which
+ * the stack's Caddy sets to its client, else the socket's own peer.
+ */
+export function callerAddress(req: IncomingMessage): string | undefined {
+  const header = req.headers['x-forwarded-for']
+  const first = (Array.isArray(header) ? header[0] : header)
+    ?.split(',')[0]
+    ?.trim()
+  if (first != null && first !== '') return first
+  return req.socket?.remoteAddress
+}
+
 /** The /__e2e/ routes, for `startFaultProxy`'s `control`. */
 export function controlRoutes(
   proxy: () => FaultProxy,
@@ -315,7 +695,12 @@ export function controlRoutes(
   pages?: PagesStandIn,
   database?: StackDatabase,
   remux?: RemuxHandler,
-  apiLog?: ApiLogTail
+  apiLog?: ApiLogTail,
+  captures?: Captures,
+  valkey?: ValkeyReader,
+  rules?: RequestRules,
+  recording?: ChatRecording,
+  logs?: CollectorLink
 ): (req: IncomingMessage, res: ServerResponse) => boolean {
   return (req, res) => {
     if (pages != null && isPagesRequest(req)) {
@@ -327,7 +712,7 @@ export function controlRoutes(
     if (!url.pathname.startsWith(CONTROL)) return false
     const route = url.pathname.slice(CONTROL.length)
     if (route === 'health' && req.method === 'GET') {
-      json(res, 200, { ok: true })
+      json(res, 200, { ok: true, services: capturedServices(captures) })
       return true
     }
     if (!authorized(req, token)) {
@@ -360,6 +745,24 @@ export function controlRoutes(
       })
     } else if (route === 'api-log' && req.method === 'GET') {
       apiLogRoute(res, apiLog, since)
+    } else if ((route === 'mail' || route === 'push') && req.method === 'GET') {
+      captureRoute(route, res, captures, url, since)
+    } else if (rules != null && rulesRoute(rules, route, req, res)) {
+      // Answered by the rules.
+    } else if (
+      recording != null &&
+      recordingRoute(recording, route, req, res)
+    ) {
+      // Answered by the recording.
+    } else if (route === 'caller' && req.method === 'GET') {
+      json(res, 200, { address: callerAddress(req) ?? null })
+    } else if (route === 'valkey' && req.method === 'GET') {
+      valkeyRoute(res, url, valkey)
+    } else if (
+      (route === 'logs/collector' && req.method === 'GET') ||
+      (route === 'logs/search' && req.method === 'POST')
+    ) {
+      logsRoute(route, req, res, logs)
     } else if (route === 'seed' && req.method === 'POST') {
       seedRoute(req, res, seed)
     } else if (
@@ -426,6 +829,38 @@ export interface FaultServerOptions {
   remux?: (pages: PagesStandIn) => RemuxHandler
   /** The API's log file, for `api-log`; without it the route answers 501. */
   apiLog?: string
+  /** The stack's Valkey, for `valkey`; without it the route answers 501. */
+  valkey?: ValkeyReader
+  /**
+   * The mail capture's SMTP listener and the certificate its STARTTLS
+   * offers (`mailCapture.ts`); without it `mail` answers 501 and the health
+   * check names no `mail-capture`. A captured sign-in code is also written
+   * to `apiLog`, as the server logged it before it had mail to send.
+   */
+  mail?: {
+    host?: string
+    port: number
+    tls?: { cert: string | Buffer; key: string | Buffer }
+  }
+  /**
+   * The server's push log (`push.logFile`), for `push`; without it the route
+   * answers 501 and the health check names no `push-capture`.
+   */
+  pushLog?: string
+  /**
+   * The stack's log collector's directory (`/srv/e2e/logs`): when its
+   * `search.json` is there the fault server runs the collector's OpenSearch
+   * stand-in (`openSearchStandIn.ts`), and the `logs` routes read its
+   * `config.json`. Without it, or with neither file, both routes answer 404.
+   */
+  logs?: string
+  /**
+   * The fault server's own log, its standard output by default: one line
+   * for each request to a logged route (`requestLogLine`), so how often the
+   * scoring outbox sent an edit, a play's tags changed or the app sent
+   * analytics, and what each was answered, can be read back after a run.
+   */
+  log?: (line: string) => void
 }
 
 export async function startFaultServer(
@@ -437,6 +872,11 @@ export async function startFaultServer(
   jev?: JevStub
   standIns?: StandIns
   pages: PagesStandIn
+  captures: Captures
+  /** The mail capture's port, when it listens. */
+  mailPort?: number
+  /** The log collector's OpenSearch stand-in, when it listens. */
+  search?: OpenSearchStandIn
   close: () => Promise<void>
 }> {
   if (options.token.length < 32) throw new Error('the stack token is too short')
@@ -462,10 +902,53 @@ export async function startFaultServer(
   const pages = new PagesStandIn()
   const apiLog =
     options.apiLog == null ? undefined : new ApiLogTail(options.apiLog)
+  const captures: Captures = {}
+  let smtp: SmtpCapture | undefined
+  if (options.mail != null) {
+    const store = new MailStore()
+    try {
+      smtp = await startSmtpCapture({
+        host: options.mail.host ?? '127.0.0.1',
+        port: options.mail.port,
+        ...(options.mail.tls == null ? {} : { tls: options.mail.tls }),
+        store,
+        ...(options.apiLog == null
+          ? {}
+          : { onMail: signInLogger(options.apiLog) })
+      })
+      captures.mail = store
+    } catch (error) {
+      // The rest of the fault server still serves; its health names no mail capture.
+      console.error(`mail capture: not listening: ${String(error)}`)
+    }
+  }
+  if (options.pushLog != null) captures.push = new PushCapture(options.pushLog)
+  // Every rule's match and settlement is an event of the recording.
+  const recording = new ChatRecording()
+  const rules = new RequestRules({
+    onEvent: event => {
+      recording.rule(event)
+    }
+  })
+  // The collector's store, which the collector calls as it starts, after this server.
+  let search: OpenSearchStandIn | undefined
+  const searchConfig =
+    options.logs == null ? undefined : join(options.logs, 'search.json')
+  if (searchConfig != null && existsSync(searchConfig)) {
+    try {
+      search = await startOpenSearchStandIn(readStandInConfig(searchConfig))
+    } catch (error) {
+      // The rest of the fault server still serves; the collector will not start.
+      console.error(`OpenSearch stand-in: not listening: ${String(error)}`)
+    }
+  }
   const proxy = await startFaultProxy({
     target: options.target,
     host: options.listen.host,
     port: options.listen.port,
+    logRequest: row => {
+      ;(options.log ?? console.log)(requestLogLine(row))
+    },
     // The Jev stand-in answers on the Places listener, so only with one.
     control: controlRoutes(
       current,
@@ -476,13 +959,22 @@ export async function startFaultServer(
       pages,
       options.database,
       options.remux?.(pages),
-      apiLog
+      apiLog,
+      captures,
+      options.valkey,
+      rules,
+      recording,
+      options.logs == null ? undefined : collectorLink(options.logs)
     ),
+    rules,
+    recording,
     ...(standIns == null
       ? {}
       : {
           scoringOutage: standIns.scoringOutage,
-          gate: (req, res, resume) => gateEvent(standIns, req, res, resume),
+          gate: (req, res, resume) =>
+            refuseRequest(standIns, req, res) ||
+            gateEvent(standIns, req, res, resume),
           delay: path => delayFor(standIns, path),
           onRequest: (method, path) => {
             logForwarded(standIns, method, path)
@@ -497,18 +989,29 @@ export async function startFaultServer(
           options.places.host,
           PLACES_ANSWERS,
           options.places.port,
-          jev
+          jev,
+          standIns == null
+            ? undefined
+            : (method, path, body) =>
+                scriptedPlacesAnswer(standIns.places, method, path, body)
         )
   return {
     proxy,
     ...(places == null ? {} : { placesUrl: places.url, jev }),
     ...(standIns == null ? {} : { standIns }),
     pages,
+    captures,
+    ...(smtp == null ? {} : { mailPort: smtp.port }),
+    ...(search == null ? {} : { search }),
     close: async () => {
+      await search?.close()
       apiLog?.close()
+      captures.push?.close()
+      await smtp?.close()
       places?.server.close()
       await standIns?.close()
       await options.database?.close()
+      await options.valkey?.close()
       await proxy.close()
     }
   }
@@ -528,11 +1031,70 @@ export function hostPort(
 }
 
 /**
+ * The captures the checkout's `serverConfig.json` is wired to, as
+ * `stackConfig.ts` wrote it (`captureOf`), with the mail capture's
+ * certificate and key read: none for a checkout with no such config, or
+ * one whose files cannot be read, which is said on standard error.
+ */
+export function capturesFromConfig(
+  checkout: string,
+  read: (file: string) => string = file => readFileSync(file, 'utf8')
+): Pick<FaultServerOptions, 'mail' | 'pushLog'> {
+  const file = join(checkout, 'serverConfig.json')
+  if (!existsSync(file)) return {}
+  let config: unknown
+  try {
+    config = JSON.parse(read(file))
+  } catch (error) {
+    console.error(`captures: ${file} cannot be read: ${String(error)}`)
+    return {}
+  }
+  const wired = captureOf(config, checkout)
+  let mail: FaultServerOptions['mail']
+  if (wired.mail != null) {
+    try {
+      mail = {
+        port: wired.mail.port,
+        tls: { cert: read(wired.mail.cert), key: read(wired.mail.key) }
+      }
+    } catch (error) {
+      console.error(
+        `mail capture: its certificate cannot be read: ${String(error)}`
+      )
+    }
+  }
+  return {
+    ...(mail == null ? {} : { mail }),
+    ...(wired.pushLog == null ? {} : { pushLog: wired.pushLog })
+  }
+}
+
+/** The stack's Valkey, as its checkout's serverConfig.json names it (`redis.url`), or none. */
+export function valkeyFromConfig(checkout: string): { valkey?: ValkeyReader } {
+  let url: unknown
+  try {
+    const config = JSON.parse(
+      readFileSync(join(checkout, 'serverConfig.json'), 'utf8')
+    ) as { redis?: { url?: unknown } }
+    url = config.redis?.url
+  } catch {
+    return {}
+  }
+  return typeof url === 'string' && url !== ''
+    ? { valkey: valkeyReader(url) }
+    : {}
+}
+
+/**
  * The command line's options. With `DATABASE_URL` set, the seed route seeds
  * that database from the checkout the server runs from (`--checkout`, by
  * default the working directory). The API's log is `--api-log`, by default
  * `log/api.log` beside the checkout, where a pool stack's API unit appends
- * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`).
+ * its output (`/srv/e2e/log/api.log` beside `/srv/e2e/app`). The log
+ * collector's directory is `--logs`, by default `logs` beside the checkout
+ * (`/srv/e2e/logs`), where log-collector's deploy writes its configs. The
+ * mail and push captures are whatever the checkout's `serverConfig.json`
+ * sends to (`capturesFromConfig`).
  */
 export function parseFaultServerArgs(
   argv: string[],
@@ -549,7 +1111,8 @@ export function parseFaultServerArgs(
         '--places',
         '--token-file',
         '--checkout',
-        '--api-log'
+        '--api-log',
+        '--logs'
       ].includes(flag) ||
       argv[i + 1] == null
     ) {
@@ -573,6 +1136,8 @@ export function parseFaultServerArgs(
       : { places: hostPort(values['--places'], '--places') }),
     token: readFileSync(values['--token-file'], 'utf8').trim(),
     apiLog: values['--api-log'] ?? join(checkout, '..', 'log', 'api.log'),
+    logs: values['--logs'] ?? join(checkout, '..', 'logs'),
+    ...valkeyFromConfig(checkout),
     ...(database == null
       ? {}
       : {
@@ -580,7 +1145,52 @@ export function parseFaultServerArgs(
           database
         }),
     // The media work reads the checkout's own server config, for its Space and FFmpeg.
-    remux: pages => stackRemux(checkout, database, pages)
+    remux: pages =>
+      stackRemux(
+        checkout,
+        database,
+        pages,
+        stackMediaFamily(checkout, database, env, pages)
+      ),
+    ...capturesFromConfig(checkout)
+  }
+}
+
+/**
+ * The `remux` route's actions beside its own: the fake broadcaster
+ * (`broadcast.ts`), the catalogue's test pattern and recordings
+ * (`stackMedia.ts`), the test pattern sent live (`testPatternLive.ts`, which
+ * answers `broadcast-status` and `broadcast-stop` for its own ids too), and
+ * small generated files (`generatedMedia.ts`).
+ */
+export function stackMediaFamily(
+  checkout: string,
+  database: StackDatabase | undefined,
+  env: { DATABASE_URL?: string; E2E_MEDIA_BUCKET?: string },
+  pages: PagesStandIn
+): RemuxActions {
+  const databaseUrl = env.DATABASE_URL
+  const config = (): ReturnType<typeof stackServerConfig> =>
+    stackServerConfig(checkout)
+  const catalogue = (): MediaCatalogue =>
+    readCatalogue(checkout, env.E2E_MEDIA_BUCKET)
+  const index = indexReader(
+    catalogue,
+    async (input, init) => await fetch(input, init)
+  )
+  const broadcasts = stackBroadcasts(checkout, config)
+  return {
+    ...broadcasts,
+    ...stackCatalogueMedia({
+      catalogue,
+      config,
+      ...(database == null ? {} : { database }),
+      ...(databaseUrl == null || databaseUrl === '' ? {} : { databaseUrl }),
+      index,
+      run: runBelowTheStack
+    }),
+    ...stackGeneratedMedia({ pages, config, run: runBelowTheStack }),
+    ...stackTestPatternLive({ catalogue, index, config, broadcasts })
   }
 }
 
@@ -588,7 +1198,7 @@ if (require.main === module) {
   startFaultServer(parseFaultServerArgs(process.argv.slice(2))).then(
     started => {
       console.log(
-        `fault server on ${started.proxy.url}${started.placesUrl == null ? '' : `, Places and Jev on ${started.placesUrl}`}`
+        `fault server on ${started.proxy.url}${started.placesUrl == null ? '' : `, Places and Jev on ${started.placesUrl}`}${started.mailPort == null ? '' : `, mail capture on ${started.mailPort}`}${started.captures.push == null ? '' : `, push capture from ${started.captures.push.path}`}`
       )
     },
     (error: unknown) => {

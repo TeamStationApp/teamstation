@@ -5,8 +5,8 @@ import { attach, type AttachedDevice } from '../../../test/maestroD'
  *
  * Run Cameraman on the phone (`build-device.sh`), with a TAG One switched on and in range, then:
  *
- *   MAESTRO_D=radar-fleet-cameraman \
- *   CAMERAMAN_DEVICE_UDID=<udid> [MAESTRO_D_TEAM_ID=<team>] \
+ *   MASON_DAEMON=radar-fleet-cameraman \
+ *   CAMERAMAN_DEVICE_UDID=<udid> \
  *   E2E_ARTIFACT_DIR=<where the screenshots go> \
  *     node -r sucrase/register mobile/apps/tsCameraman/e2e/radarFleet.e2e.ts
  *
@@ -47,7 +47,7 @@ async function scrollLeftColumnTo(m: AttachedDevice, selector: Record<string, un
 
 async function main(): Promise<void> {
   const m = await attach({
-    daemon: required('MAESTRO_D'),
+    daemon: required('MASON_DAEMON'),
     device: process.env.CAMERAMAN_DEVICE_UDID,
     appId: APP_ID
   })

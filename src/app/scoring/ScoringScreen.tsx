@@ -51,7 +51,10 @@ import {
   undoesHitOffer
 } from '../../common/scoring/rules'
 import type { ScoringMutation } from '../../common/scoring/scoringMutation'
-import type { ScoringSession as GameSession } from '../../common/scoring/session'
+import {
+  samePlayAction,
+  type ScoringSession as GameSession
+} from '../../common/scoring/session'
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
@@ -94,7 +97,11 @@ import {
 } from '../walkup/walkUpReadiness'
 import { WalkUpReadinessModals } from '../walkup/WalkUpReadinessModals'
 import { startingAngle, trajectoryLabel } from './battedBall'
-import { battedBallField, fieldStageInstruction } from './battedBallField'
+import {
+  battedBallField,
+  fieldStageInstruction,
+  tagBases
+} from './battedBallField'
 import { candidateNames } from './candidateNames'
 import {
   assignDefender,
@@ -116,6 +123,7 @@ import {
   rosterReply
 } from './dictatedRoster'
 import { useDictationControls } from './DictationButton'
+import { doublePlayRows } from './doublePlay'
 import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
@@ -147,6 +155,7 @@ import {
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait } from './RotateToPortrait'
+import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
 import { RunnerDragTargets } from './RunnerDragTargets'
@@ -209,6 +218,7 @@ import {
   replacedReport,
   useGameReplaced
 } from './sidesSwapped'
+import { TagBaseLabels } from './TagBaseLabels'
 import {
   RunnerRosterSheet,
   TiebreakerBases,
@@ -1217,18 +1227,37 @@ function statusOf(game: GameSession): SaveStatus {
 /**
  * Whether two logs hold the same actions. One read back from the server lists
  * an action's keys in its cleaner's order (a pinch runner's player before his
- * base), so they compare by key.
+ * base), so they compare by key. `names`: `'exact'` compares the players'
+ * names too; `'ignored'` leaves out those a read writes back from each
+ * player's account (`samePlayAction`), since a read naming the players
+ * in another form is not another scorer's play.
  */
 export function sameActions(
   a: readonly ScoringAction[],
-  b: readonly ScoringAction[]
+  b: readonly ScoringAction[],
+  names: 'exact' | 'ignored'
 ): boolean {
+  const same =
+    names === 'ignored'
+      ? samePlayAction
+      : (one: ScoringAction, other: ScoringAction): boolean =>
+          sameValue(one, other)
   return (
     a.length === b.length &&
-    a.every(
-      (action, index) => action === b[index] || sameValue(action, b[index])
-    )
+    a.every((action, index) => action === b[index] || same(action, b[index]))
   )
+}
+/**
+ * Whether the screen's log is the read it was just reset to (`refreshed`),
+ * which the session holds already, so syncing it would save nothing new.
+ * Compared exactly: a log that names its players otherwise is synced, so the
+ * session never keeps names the screen does not.
+ */
+export function isRefreshedLog(
+  log: readonly ScoringAction[],
+  refreshed: readonly ScoringAction[] | undefined
+): boolean {
+  return refreshed != null && sameActions(log, refreshed, 'exact')
 }
 export function sameStatus(a: SaveStatus, b: SaveStatus): boolean {
   return (
@@ -1400,7 +1429,8 @@ function ScoringPanel(props: {
       // A dictation reel can save scoring before its draft ends. Remember
       // that ownership even if Undo restores the starting log mid-reel.
       const observedDraft =
-        draftStart != null && !sameActions(draftStart, next.scoring.log)
+        draftStart != null &&
+        !sameActions(draftStart, next.scoring.log, 'exact')
           ? null
           : draftStart
       // An abandoned selection has authored no play. Restore the observer
@@ -1408,7 +1438,7 @@ function ScoringPanel(props: {
       const resume =
         (!drafting &&
           observedDraft != null &&
-          sameActions(observedDraft, next.scoring.log)) ||
+          sameActions(observedDraft, next.scoring.log, 'exact')) ||
         (input.observing &&
           input.authorship != null &&
           (next === model ||
@@ -1539,7 +1569,7 @@ function ScoringPanel(props: {
   const state = model.scoring
   const openedLog = useRef(state.log)
   const [openingChangedLog] = useState(
-    () => !sameActions(state.log, props.game.actions)
+    () => !sameActions(state.log, props.game.actions, 'exact')
   )
   const refreshedLog = useRef<readonly ScoringAction[] | undefined>(undefined)
   const [status, setStatus] = useState(() => statusOf(props.game))
@@ -1652,10 +1682,7 @@ function ScoringPanel(props: {
   }, [props.game, dispatch])
   // The screen's log is the game: the session saves whatever it says.
   useEffect(() => {
-    if (
-      refreshedLog.current != null &&
-      sameActions(state.log, refreshedLog.current)
-    ) {
+    if (isRefreshedLog(state.log, refreshedLog.current)) {
       refreshedLog.current = undefined
       return
     }
@@ -1663,6 +1690,47 @@ function ScoringPanel(props: {
     if (state.log !== openedLog.current)
       props.game.sync(state.log, [], false, model.authorship ?? null)
   }, [props.game, state.log, model.authorship])
+  // A sync that took back actions behind a read's rosters reconciles them
+  // again after the screen's log (`sync`): once the screen is quiet — at
+  // rest, no dictated question or sentence waiting — it takes them up too,
+  // keeping its history, so its own game holds the player they bring and its
+  // next action goes on top of them instead of cutting them again.
+  const quiet =
+    atRest(state) &&
+    state.dictationQuestion == null &&
+    state.queuedDictation == null
+  useEffect(() => {
+    const session = props.game
+    if (
+      !quiet ||
+      session.actions.length <= state.log.length ||
+      !sameActions(session.scoredActions, state.log, 'exact')
+    )
+      return
+    const refreshed = withVisibleLineups(
+      resumedScoringState(
+        session.state,
+        [...session.actions],
+        state.presentationEnabled
+      ),
+      props.visibleDefaults
+    )
+    refreshedLog.current = refreshed.log
+    dispatch({
+      type: 'RESET',
+      following: false,
+      session: refreshed.session,
+      log: refreshed.log,
+      keepHistory: true
+    })
+  }, [
+    quiet,
+    props.game,
+    state.log,
+    state.presentationEnabled,
+    props.visibleDefaults,
+    dispatch
+  ])
   // Undo taps into play scored before this screen opened, one at a time,
   // each from the game the one before it left: the game steps back one
   // action, and on past any step the screen cannot rest on — a ball in play
@@ -2492,6 +2560,7 @@ function ScoringPanel(props: {
     const canAdopt = (): boolean =>
       follow.current.current(generation) &&
       (!deferForInput || (followAllowed.current && !fingerDown.current))
+    const scored = props.game.scoredActions
     const changed = await props.game.reload(canAdopt)
     if (!canAdopt()) {
       stale.current = true
@@ -2505,35 +2574,51 @@ function ScoringPanel(props: {
     const resumed = oldUnresolved
       ? props.game.resumable()
       : { state: props.game.state, actions: [...props.game.actions] }
+    // The server's copy can read back differently with the same plays
+    // (its players in another order, or named in another form). Then the
+    // screen keeps its Undo history; only another scorer's plays start it
+    // again from the server's. A read that only reconciled the team rosters
+    // adds them after the screen's own log, which keeps its Undo history too.
+    // A screen following another scorer has no history of its own: it
+    // follows the read, and never authors the other scorer's play.
+    const keepHistory =
+      !oldUnresolved &&
+      !follow.current.observing &&
+      sameActions(scored, props.game.scoredActions, 'ignored') &&
+      sameActions(shownLog.current.slice(0, scored.length), scored, 'ignored')
     // Following displays the peer’s unfinished play without authoring its
     // close. Only the original unresolved opening keeps resumption behavior.
+    // The screen keeping its history is the scorer's, built as the reset
+    // below builds it, so the log it gives is the one that reset makes.
     const refreshed = withVisibleLineups(
       resumedScoringState(
         resumed.state,
         resumed.actions,
         state.presentationEnabled,
-        { following: changed && !oldUnresolved }
+        { following: changed && !oldUnresolved && !keepHistory }
       ),
       props.visibleDefaults
     )
-    // The server's copy can read back differently with the same plays
-    // (its players in another order). Then the screen is the game
-    // already, and keeps its Undo history; only another scorer's plays
-    // start it again from the server's.
+    // A read that names the same players in the server's form still resets
+    // the screen to it, keeping its history: otherwise the screen saves its
+    // own form back, and every later read differs from the session's log and
+    // is taken up again, losing the times a correction keeps.
     if (
       changed &&
-      !sameActions(shownLog.current, props.game.actions) &&
+      !sameActions(shownLog.current, props.game.actions, 'exact') &&
       canAdopt() &&
-      follow.current.adopt(generation)
+      // Following nobody, the screen stays the scorer's.
+      (keepHistory || follow.current.adopt(generation))
     ) {
       // A remote snapshot is display state, not a newly authored save. In
       // particular opening a decided play can synthesize its close locally.
       refreshedLog.current = refreshed.log
       dispatch({
         type: 'RESET',
-        following: !oldUnresolved,
+        following: !oldUnresolved && !keepHistory,
         session: refreshed.session,
-        log: refreshed.log
+        log: refreshed.log,
+        ...(keepHistory ? { keepHistory } : {})
       })
     }
     // A roster-triggered read may defer behind a save or another read. The
@@ -2761,6 +2846,15 @@ function ScoringPanel(props: {
   useEffect(() => {
     followStale.current()
   }, [staleCheck, settled])
+  // A read the session held while a play was under way (`holdsRead`) is read
+  // again once the play is over: on the change to the log that ended it,
+  // which the session already holds.
+  useEffect(() => {
+    if (!props.game.holdsRead || props.game.playUnderWay) return
+    echoes.current = null
+    stale.current = true
+    setStaleCheck(value => value + 1)
+  }, [props.game, state.log])
   // A read the screen opened on from the store came back from the server
   // different: read in as another device's change heard on the socket is.
   // Roles, rosters and default lineups the screen opened on are read again
@@ -3056,7 +3150,14 @@ function ScoringPanel(props: {
     `${props.gameId}:${props.userId}`,
     dispatch
   )
-  const { phase, pendingPlay, motions, runnerAction, presentation } = state
+  const {
+    phase,
+    pendingPlay,
+    motions,
+    runnerAction,
+    runnerChain,
+    presentation
+  } = state
   const previousPlayers = useRef<FieldPlayer[]>([])
   const players = useMemo(() => {
     const next = scoringFieldPlayers(
@@ -3066,6 +3167,7 @@ function ScoringPanel(props: {
         pendingPlay,
         motions,
         runnerAction,
+        runnerChain,
         presentation
       },
       previousPlayers.current
@@ -3101,6 +3203,7 @@ function ScoringPanel(props: {
     pendingPlay,
     motions,
     runnerAction,
+    runnerChain,
     presentation
   ])
   useEffect(() => {
@@ -3158,6 +3261,7 @@ function ScoringPanel(props: {
     .sort((a, b) => b.from - a.from)[0]
   const runnerEnabled =
     state.runnerAction?.purpose !== 'droppedThirdStrike' &&
+    state.runnerChain == null &&
     ['ready', 'correctionWindow', 'resolveBatter', 'runnerDecision'].includes(
       state.phase
     ) &&
@@ -3481,6 +3585,9 @@ function ScoringPanel(props: {
             )
           )
             return undefined
+          // A base the drag's chain of runners empties is not occupied.
+          if (chainAllowed(state))
+            return chainDropError(state, player.playerId, to)
           return runnerDecisionError({
             ...state,
             runnerAction: {
@@ -3519,6 +3626,7 @@ function ScoringPanel(props: {
           runnerIds,
           retreatIds,
           advanceIds,
+          chainIds: chainAllowed(state) ? runnerIds : undefined,
           selectableIds:
             status.readOnly ||
             menu ||
@@ -3533,14 +3641,17 @@ function ScoringPanel(props: {
                     'locateFielder',
                     'chooseThrower',
                     'chooseDefender',
-                    'runnerError'
+                    'runnerError',
+                    'tagBase'
                   ].includes(state.phase)
                 ? [
                     ...players
                       .filter(
                         player =>
                           player.team !== 'runner' &&
+                          // The fielder who made a catch may tag a base too.
                           (state.phase === 'runnerError' ||
+                            state.phase === 'tagBase' ||
                             player.hasBall !== true) &&
                           // An empty position is played by a stand-in
                           // while a play is open.
@@ -3600,6 +3711,13 @@ function ScoringPanel(props: {
           )
             dispatchRunner({
               type: state.phase === 'chooseThrower' ? 'THROWER' : 'DEFENDER',
+              id,
+              point: event.point,
+              generation: event.generation
+            })
+          if (id != null && state.phase === 'tagBase')
+            dispatch({
+              type: 'TAG_BASE',
               id,
               point: event.point,
               generation: event.generation
@@ -3698,6 +3816,7 @@ function ScoringPanel(props: {
           }}
         />
       }
+      controlsAbove={outcomeMenu || moreOpen}
       ballInPlayControl={
         <OutcomeControls
           hasRunners={baseIds(session).some(id => id != null)}
@@ -3728,6 +3847,22 @@ function ScoringPanel(props: {
             // Closed with the choice, so the field takes input the moment it asks.
             setOutcomeMenu(false)
             dispatch({ type: 'OUTCOME', outcome, contactKind })
+          }}
+          doublePlays={doublePlayRows(readableState)}
+          onDoublePlay={(kind, contactKind) => {
+            if (
+              fingerDown.current ||
+              !actionsAllowed ||
+              menu ||
+              sheet != null ||
+              moreOpen ||
+              tiebreaker.active
+            )
+              return
+            scoringAudio.unlock()
+            setHint(false)
+            setOutcomeMenu(false)
+            dispatch({ type: 'DOUBLE_PLAY', kind, contactKind })
           }}
         />
       }
@@ -3916,6 +4051,9 @@ function ScoringPanel(props: {
           onClose={tiebreaker.handleClose}
           problem={tiebreaker.problem}
         />
+      )}
+      {state.phase === 'tagBase' && (
+        <TagBaseLabels projection={baseProjection} bases={tagBases(state)} />
       )}
       {tiebreaker.mode === 'bases' && !menu && sheet == null && (
         <TiebreakerBases

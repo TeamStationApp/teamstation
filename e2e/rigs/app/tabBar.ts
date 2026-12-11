@@ -1,81 +1,92 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-
-import { PNG } from 'pngjs'
 
 import type { NavTabId } from '../../../src/app/components/tabBarModel'
 import { TeamStationClient } from '../../../src/common/api'
-import { navTab, navTabId, navTabSelected } from '../../../src/test/navTab.e2e'
+import type {
+  FixtureAccount,
+  FixtureManifest
+} from '../../../src/server/dev/fixtures/accounts'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
-import { type FixtureAccount, signInWithPassword } from '../../core/fixtures'
-import { isHubDevice } from '../../core/maestro'
-import { iosIsSimulator } from '../../core/prepare'
+import { launchAppFresh } from '../../core/cloudPhone'
 import { BlockedError } from '../../core/result'
-import type { E2eContext } from '../../core/spec'
+import type { HarnessContext } from '../../core/spec'
 import { clearSignInLimits, flatten, type Node } from '../coach/coachApp'
-import { DEVELOP_APP } from '../coach/coachAppLegacy'
-import { setServer } from './setServer'
+import { navTab, navTabId, navTabSelected } from './navTab'
+import { pointAtStack } from './pointAtStack'
+import { chatTabPixelCount } from './tabBarLogic'
 
-/** Launch the signed-in simulator with the same renderer after visiting Settings. */
-export async function launchTabBarSimulator(
-  deviceId: string,
-  appId: string,
-  renderer?: 'capsule'
-): Promise<void> {
-  // The disposable simulator has no Apple account to answer Declared Age.
-  await promisify(execFile)(
-    'xcrun',
-    [
-      'simctl',
-      'launch',
-      deviceId,
-      appId,
-      ...(renderer === 'capsule' ? ['-TSNavRenderer', 'capsule'] : [])
-    ],
-    { env: { ...process.env, SIMCTL_CHILD_TS_DECLARED_AGE_LOWER: '18' } }
+/** The maestro-d device a tab-bar scenario drives. */
+type Handset = Awaited<ReturnType<HarnessContext['attach']>>
+
+/** The develop app the caller passed for this surface. */
+export function tabBarApp(ctx: HarnessContext): string {
+  return ctx.app(
+    ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
 }
 
-/** Sign in against the scenario's stack, on the device the harness owns. */
-export async function openTabBar(
-  ctx: E2eContext,
-  role = 'member',
-  renderer?: 'capsule',
-  account?: FixtureAccount
-): ReturnType<E2eContext['attach']> {
-  const platform = ctx.surface === 'ios-app' ? 'ios' : 'android'
-  const appId = process.env.TS_TAB_APP_ID ?? DEVELOP_APP
-  const deviceId = ctx.device('device')
-  const simulator =
-    platform === 'ios' && !isHubDevice(deviceId) && iosIsSimulator(deviceId)
-  const handset = await ctx.attach('device', { platform, appId })
-  const builtOrigin = process.env.TS_TAB_BUILT_ORIGIN
-  if (builtOrigin != null && builtOrigin !== ctx.stack.origin)
-    throw new Error('The test build and scenario must point to the same stack')
-  await handset.launchApp({ appId, clearState: true })
-  if (builtOrigin == null)
-    await setServer({
-      origin: ctx.stack.origin,
-      platform,
-      appId,
-      device: handset,
-      udid: deviceId,
-      hub: isHubDevice(deviceId),
-      simulator
-    })
-  if (renderer === 'capsule' && !simulator)
-    throw new Error('The capsule launch override needs an iOS simulator')
-  if (simulator) {
-    await handset.stopApp({ appId })
-    await launchTabBarSimulator(deviceId, appId, renderer)
+/**
+ * How the app is launched for a tab-bar scenario. On iOS the launch says
+ * the person's declared age, which a device without an Apple account cannot
+ * answer, and asks for the fallback capsule instead of UIKit's bar when
+ * `renderer` names it.
+ */
+export function tabBarLaunch(
+  ctx: HarnessContext,
+  renderer?: 'capsule'
+): Record<string, unknown> {
+  if (ctx.surface !== 'ios-app') return { appId: tabBarApp(ctx) }
+  return {
+    appId: tabBarApp(ctx),
+    environment: { TS_DECLARED_AGE_LOWER: '18' },
+    ...(renderer === 'capsule'
+      ? { arguments: { TSNavRenderer: 'capsule' } }
+      : {})
   }
-  const person =
-    account ??
-    (await ctx.fixture('team-with-roster')).accounts[
-      role === 'member' ? 'player' : role
-    ]
+}
+
+/**
+ * Points the app at `origin` by the develop build's own server link, then
+ * launches it fresh the tab-bar way (`tabBarLaunch`).
+ */
+export async function pointTabBarAt(
+  ctx: HarnessContext,
+  handset: Handset,
+  origin: string,
+  renderer?: 'capsule'
+): Promise<void> {
+  const appId = tabBarApp(ctx)
+  await pointAtStack(handset, origin, appId)
+  if (ctx.surface === 'ios-app')
+    await handset.launchApp({ ...tabBarLaunch(ctx, renderer), stopApp: true })
+}
+
+/**
+ * Signs `role` of the `team-with-roster` world in on the scenario's phone,
+ * from a cleared app pointed back at the stack. `world` is the world the
+ * caller seeded already; one is seeded when it is absent.
+ */
+export async function openTabBar(
+  ctx: HarnessContext,
+  options: {
+    role?: string
+    renderer?: 'capsule'
+    world?: FixtureManifest
+  } = {}
+): Promise<Handset> {
+  const role = options.role ?? 'player'
+  const world = options.world ?? (await ctx.fixture('team-with-roster'))
+  const person = world.accounts[role]
   if (person == null) throw new Error('No tab-bar fixture account for ' + role)
+  const appId = tabBarApp(ctx)
+  const handset = await ctx.attach('device', {
+    platform: ctx.surface === 'ios-app' ? 'ios' : 'android',
+    appId
+  })
+  // The scenario's own clean start; a clear forgets the stack, so the app
+  // is pointed back at it after.
+  await launchAppFresh(handset, { appId, stopApp: true })
+  await pointTabBarAt(ctx, handset, ctx.stack.origin, options.renderer)
   const client = new TeamStationClient({
     baseUrl: ctx.stack.origin + '/api/v1',
     passwordKdf: testPasswordKdf
@@ -84,25 +95,8 @@ export async function openTabBar(
   await client.signInWithPassword(person.email, person.password)
   if ((await client.myAge()).band === 'unknown')
     await client.setMyAge({ adult: true })
-  await handset.assertVisible({
-    text: 'Use a password instead',
-    timeout: 30000
-  })
-  try {
-    await signInWithPassword(handset, person)
-  } catch (error) {
-    // A slow iOS Return can submit the form before the helper's button tap.
-    // Verify the signed-in identity in either case.
-    try {
-      await handset.assertVisible({
-        text: 'Account, ' + person.displayName,
-        timeout: 15000
-      })
-    } catch {
-      throw error
-    }
-  }
-  if (renderer === 'capsule')
+  await ctx.signIn(role, handset)
+  if (options.renderer === 'capsule')
     await handset.assertVisible({ id: 'tab-bar-capsule', timeout: 10000 })
   await navTabSelected(handset, 'home')
   return handset
@@ -142,9 +136,11 @@ export async function dragTab(
   await navTabSelected(handset, to)
 }
 
-export async function chatFixture(
-  ctx: E2eContext
-): Promise<{ person: FixtureAccount; roomId: string }> {
+export async function chatFixture(ctx: HarnessContext): Promise<{
+  world: FixtureManifest
+  person: FixtureAccount
+  roomId: string
+}> {
   const world = await ctx.fixture('team-with-roster')
   const person = world.accounts.coach
   const client = new TeamStationClient({
@@ -159,7 +155,7 @@ export async function chatFixture(
     )
     if (room != null) {
       await client.updateChatPreferences(room.id, { manualUnread: true })
-      return { person, roomId: room.id }
+      return { world, person, roomId: room.id }
     }
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
@@ -168,7 +164,7 @@ export async function chatFixture(
 
 /** Fresh accounts can receive the notification prompt as the chat list first opens. */
 export async function openChatList(
-  handset: Awaited<ReturnType<typeof openTabBar>>,
+  handset: Handset,
   roomId: string
 ): Promise<void> {
   await navTab(handset, 'chat')
@@ -189,8 +185,6 @@ export async function openChatList(
   }
 }
 
-type Handset = Awaited<ReturnType<typeof openTabBar>>
-
 /** Require a genuine UIKit tab bar containing both ends of the drag. */
 export async function requireSystemTabBar(handset: Handset): Promise<void> {
   const { osVersion } = await handset.platformInfo()
@@ -209,31 +203,27 @@ export async function requireSystemTabBar(handset: Handset): Promise<void> {
     )
 }
 
-/** Restore the original appearance even if a screenshot assertion fails. */
+/**
+ * Runs `run` with the system appearance switched through maestro-d, each
+ * switch checked, and puts the device back in light appearance afterwards,
+ * even if a screenshot assertion fails.
+ */
 export async function withIosAppearance(
-  udid: string,
+  handset: Handset,
   run: (
     setAppearance: (appearance: 'light' | 'dark') => Promise<void>
   ) => Promise<void>
 ): Promise<void> {
-  if (isHubDevice(udid) || !iosIsSimulator(udid))
-    throw new BlockedError('Changing iOS appearance needs a simulator')
-  const args = ['simctl', 'ui', udid, 'appearance']
-  const read = async (): Promise<string> =>
-    (await promisify(execFile)('xcrun', args)).stdout.trim()
-  const original = await read()
-  assert(
-    original === 'light' || original === 'dark',
-    'read the original appearance'
-  )
-  const set = async (value: 'light' | 'dark'): Promise<void> => {
-    await promisify(execFile)('xcrun', [...args, value])
-    assert.equal(await read(), value)
+  const set = async (appearance: 'light' | 'dark'): Promise<void> => {
+    await handset.setDarkMode({ enabled: appearance === 'dark' })
+    if (appearance === 'dark') await handset.assertDarkMode()
+    else await handset.assertLightMode()
   }
   try {
     await run(set)
   } finally {
-    await set(original)
+    await handset.setDarkMode({ enabled: false })
+    await handset.assertLightMode()
   }
 }
 
@@ -245,27 +235,9 @@ export async function chatTabPixels(
   const frame = root.bounds
   const chat = flatten(root).find(node => node.id === 'tab-chat')?.bounds
   assert(frame != null && chat != null, 'Chat has a visible tab frame')
-  const shot = PNG.sync.read(Buffer.from(await handset.screenshot()))
-  const scale = shot.width / frame.width
-  let red = 0
-  let light = 0
-  let count = 0
-  for (
-    let y = Math.round((chat.y - frame.y) * scale);
-    y < (chat.y - frame.y + chat.height) * scale;
-    y++
-  ) {
-    for (
-      let x = Math.round((chat.x - frame.x) * scale);
-      x < (chat.x - frame.x + chat.width) * scale;
-      x++
-    ) {
-      const i = 4 * (y * shot.width + x)
-      const [r, g, b] = shot.data.subarray(i, i + 3)
-      if (r > 200 && g < 110 && b < 110) red++
-      if (r > 180 && g > 180 && b > 180) light++
-      count++
-    }
-  }
-  return { red: red / (scale * scale), lightFraction: light / count }
+  return chatTabPixelCount(
+    new Uint8Array(await handset.screenshot()),
+    frame,
+    chat
+  )
 }

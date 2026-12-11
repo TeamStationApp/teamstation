@@ -4,6 +4,7 @@ import { join } from 'node:path'
 
 import { migrations } from '../../src/migrate/migrations'
 import { faultProblems } from '../faults/catalogue'
+import { excuseProblems } from '../faults/excuseProblems'
 import { capabilityProblems, gpuProblems } from './capabilities'
 import { dumpProblems, type PgTool } from './dumps'
 import { globToRegExp } from './glob'
@@ -18,14 +19,13 @@ import {
   testFiles
 } from './manifest'
 import {
-  computeFreeze,
-  freezeProblems,
+  filesReaching,
   isUnitTest,
   legacyOnlyRigs,
   moduleOf,
-  moduleProblems,
-  readFreeze
+  moduleProblems
 } from './modules'
+import { scenarioNeedsProblems } from './scenarioNeeds'
 import { type E2eSpec, OLD_SERVICES, SERVICES, specProblems } from './spec'
 
 export interface ValidationReport extends LegacyReport {
@@ -38,9 +38,8 @@ export interface ValidationReport extends LegacyReport {
 const NO_INFRA_FILE = /^e2e\/(?:tests|rigs)\/.*\.(?:tsx?|[cm]?js|swift)$/
 
 /**
- * A spec outside the streaming freeze in the old vocabulary: `hardware`, a
- * `seat` stack, an old service name, or a role that does not say whether a
- * simulator may stand in.
+ * A spec in the old vocabulary: `hardware`, a `seat` stack, an old service
+ * name, or a role that does not say whether a simulator may stand in.
  */
 export function oldVocabularyProblems(
   spec: Pick<E2eSpec, 'stack' | 'services' | 'surfaces'>
@@ -72,20 +71,19 @@ export function oldVocabularyProblems(
 }
 
 /**
- * `no-infra` and `no-ask` over every test and rig source file, less the
- * streaming freeze, the rigs waiting on their legacy category, and mocha
- * unit tests, which run on no runner.
+ * `no-infra` and `no-ask` over every test and rig source file, less the rigs
+ * waiting on their legacy category, and mocha unit tests, which run on no
+ * runner.
  */
 export function infraProblems(
   root: string,
   tracked: string[],
-  frozen: ReadonlySet<string>,
   waiting: ReadonlySet<string>
 ): string[] {
   const problems: string[] = []
   for (const file of tracked) {
     if (!NO_INFRA_FILE.test(file) || isUnitTest(file)) continue
-    if (frozen.has(file) || waiting.has(file)) continue
+    if (waiting.has(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
     for (const problem of noInfraProblems(file, text)) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
@@ -93,6 +91,54 @@ export function infraProblems(
     for (const problem of askProblems(text)) {
       problems.push(`${file}: no-ask: ${problem}`)
     }
+  }
+  return problems
+}
+
+/** The helper that shapes a leased phone's link through Mason. */
+export const PHONE_NETWORK = 'e2e/rigs/platform/phoneNetwork.ts'
+
+/** Whether a spec asks for `network-shaping` on any role or any scenario. */
+function declaresShaping(
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'>
+): boolean {
+  const onRole = Object.values(spec.surfaces).some(needs =>
+    (needs?.devices ?? []).some(need => need.needs.includes('network-shaping'))
+  )
+  const onScenario = Object.values(spec.scenarioNeeds ?? {}).some(features =>
+    features.includes('network-shaping')
+  )
+  return onRole || onScenario
+}
+
+/**
+ * A spec that reaches the phone-network helper and declares `network-shaping` on no role and no scenario: the runner
+ * would place its shaped scenarios on a phone Mason cannot shape. The specs
+ * that reach it come from one walk over their shared imports
+ * (`filesReaching`), not one closure per spec.
+ *
+ * The check is per spec, not per scenario: a spec that declares
+ * `network-shaping` for one scenario passes, even when another of its
+ * scenarios also calls `drop`, `stall` or `shapeLink` without its own
+ * `scenarioNeeds` entry. That scenario is placed on any phone (or a
+ * simulator, where the role allows one) and blocks mid-run on a phone Mason
+ * cannot shape. Telling which scenario reaches the helper would take
+ * static analysis of each scenario's calls, which this check does not do.
+ */
+export function shapingProblems(
+  root: string,
+  files: string[],
+  load: (file: string) => Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'> = file =>
+    loadSpec(file, root)
+): string[] {
+  const problems: string[] = []
+  const reaching = filesReaching(PHONE_NETWORK, files, root)
+  for (const file of files) {
+    if (!reaching.has(file)) continue
+    if (declaresShaping(load(file))) continue
+    problems.push(
+      `${file}: reaches ${PHONE_NETWORK} but declares network-shaping on no role and no scenario`
+    )
   }
   return problems
 }
@@ -142,15 +188,35 @@ function namedFaults(root: string): Record<string, string[]> {
   return named
 }
 
-/** A spec's needs outside `specProblems`: its capabilities and its services. */
-export function needProblems(spec: {
-  surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
-  services: string[]
-}): string[] {
-  const problems = capabilityProblems(spec)
+/**
+ * A spec's needs outside `specProblems`: its capabilities, its scenarios'
+ * added features and its services. A call without `scenarioNeeds` checks
+ * none. `stack-builds` needs `exclusive`: what a scenario serves, every page
+ * on the stack gets, and the sweep shares a spec's stack that is not
+ * exclusive with other specs.
+ */
+export function needProblems(
+  spec: {
+    surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
+    services: string[]
+  } & Partial<
+    Pick<E2eSpec, 'scenarios' | 'scenarioNeeds' | 'disabled' | 'exclusive'>
+  >
+): string[] {
+  const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
+  // A misspelt entry would leave its scenario running.
+  for (const name of Object.keys(spec.disabled ?? {})) {
+    if (!(name in (spec.scenarios ?? {})))
+      problems.push(`disabled: "${name}" names no scenario`)
+  }
   const known: readonly string[] = [...SERVICES, ...OLD_SERVICES]
   for (const service of spec.services) {
     if (!known.includes(service)) problems.push(`unknown service "${service}"`)
+  }
+  if (spec.services.includes('stack-builds') && spec.exclusive !== true) {
+    problems.push(
+      'service "stack-builds" needs `exclusive: true`: a build served on the stack serves every page on it'
+    )
   }
   return problems
 }
@@ -173,21 +239,15 @@ export function validate(
     problems.push('e2e/manifest.json is stale: run `e2e manifest`')
   }
   const legacyList = readLegacy(root)
-  const frozen = new Set(
-    strict
-      ? (readFreeze(root) ?? computeFreeze(tracked, legacyList, root)).files
-      : []
-  )
   const waiting = strict
     ? legacyOnlyRigs(tracked, legacyList, root)
     : new Set<string>()
   for (const file of testFiles(root)) {
     const spec = loadSpec(file, root)
-    const outside = strict && !frozen.has(file)
     for (const problem of [
       ...specProblems(spec),
       ...needProblems(spec),
-      ...(outside ? [...oldVocabularyProblems(spec), ...gpuProblems(spec)] : [])
+      ...(strict ? [...oldVocabularyProblems(spec), ...gpuProblems(spec)] : [])
     ]) {
       problems.push(`${file}: ${problem}`)
     }
@@ -204,16 +264,21 @@ export function validate(
     // A rig only unconverted legacy modules reach is linted once its category converts.
     if (waiting.has(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
-    for (const problem of lintFile(file, text)) {
+    // `no-module-state` reads under --strict only, as the other conversion
+    // rules do.
+    for (const problem of lintFile(file, text, {
+      moduleState: strict
+    })) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
     }
   }
   if (strict) {
-    problems.push(...infraProblems(root, tracked, frozen, waiting))
-    problems.push(...freezeProblems(tracked, legacyList, root))
+    problems.push(...infraProblems(root, tracked, waiting))
+    problems.push(...shapingProblems(root, testFiles(root)))
   }
   problems.push(
-    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? [])
+    ...faultProblems(namedFaults(root), legacyList.pendingCategories ?? []),
+    ...excuseProblems(namedFaults(root), legacyList.pendingCategories)
   )
   const report = legacyReport(legacyList, tracked)
   problems.push(...moduleProblems(legacyList, root))

@@ -6,6 +6,11 @@ import { Button, Card, Screen, TextField } from '../components'
 import { analyticsError, useAnalytics } from '../observability/AnalyticsContext'
 import { signInRequest } from '../platform/signInRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import {
+  LOGIN_EMAIL_ID,
+  LOGIN_PASSWORD_ID,
+  loginFieldTestId
+} from './loginFieldIds'
 
 export interface LoginScreenProps {
   client: TeamStationClient
@@ -170,6 +175,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
 
         <TextField
           label="E-mail address"
+          testID={loginFieldTestId(LOGIN_EMAIL_ID, Platform.OS)}
           value={email}
           onChangeText={setEmail}
           placeholder="parent@example.com"
@@ -199,6 +205,7 @@ export function LoginScreen(props: LoginScreenProps): React.ReactElement {
         {method === 'password' && (
           <TextField
             label="Password"
+            testID={loginFieldTestId(LOGIN_PASSWORD_ID, Platform.OS)}
             value={password}
             onChangeText={setPassword}
             secure

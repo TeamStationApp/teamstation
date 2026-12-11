@@ -1,9 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 
-import { testAddress } from '../../src/server/dev/fixtures/address'
+import {
+  splitMailbox,
+  testAddress
+} from '../../src/server/dev/fixtures/address'
 import { BlockedError, HarnessError } from './result'
-import type { LocalSettings } from './settings'
+import type { HandedSettings } from './settings'
+import { noteShortfall, SHORTFALL } from './shortfalls'
 
 /**
  * Reading what a test really sent. Every search is targeted and bounded in time, and it
@@ -23,21 +27,48 @@ export function testAddressFor(mailbox: string, label: string): string {
   return testAddress(mailbox, `${label}-${randomBytes(4).toString('hex')}`)
 }
 
-export function gogRunner(settings: LocalSettings): GogRunner {
+/** The longest local part an address may have (RFC 5321). */
+const LOCAL_PART_MAX = 64
+
+/**
+ * A run's `ctx.address`: each call a new `+` address on the mailbox, its
+ * label first so it reads, then the run's nonce and the call's count, so a
+ * label asked for twice, or by two runs on one stack's mail capture, never
+ * gives an address already used. A label too long for the local part is cut.
+ * A caller that needs the same address again keeps the one it was given.
+ */
+export function freshAddresses(
+  mailbox: string,
+  nonce: string = randomBytes(3).toString('hex')
+): (label: string) => string {
+  const { local } = splitMailbox(mailbox)
+  let made = 0
+  return label => {
+    made += 1
+    const suffix = `-${nonce}-${made}`
+    const room = LOCAL_PART_MAX - local.length - 1 - suffix.length
+    return testAddress(mailbox, `${label.slice(0, Math.max(0, room))}${suffix}`)
+  }
+}
+
+export function gogRunner(settings: HandedSettings): GogRunner {
   const { gogEnvFile } = settings
   if (gogEnvFile == null) {
     throw new BlockedError(
-      'no mail access: set gogEnvFile in the local settings'
+      'no mail access: the handed settings have no gogEnvFile (the gogKeyring testing secret)'
     )
   }
   // gog prints its dates in the local zone with no offset, and `parseSearch`
   // reads them as UTC: run it in UTC, after the env file, so they are.
-  return args =>
-    execFileSync(
+  // gog is not Mason's: the run reports it among its shortfalls.
+  return args => {
+    noteShortfall(SHORTFALL.gog)
+    return execFileSync(
       '/bin/zsh',
       ['-c', 'source "$0"; TZ=UTC exec gog "$@"', gogEnvFile, ...args],
       { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
     )
+  }
 }
 
 /** The `-p` table: id, date (UTC, as `gogRunner` runs it), from and subject, in fixed columns. */

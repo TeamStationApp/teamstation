@@ -19,6 +19,8 @@ export interface PushSettings {
   iosFiltering: boolean
   /** Where the log transport writes, or null for none. */
   logFile: string | null
+  /** Every message is written to the log file and none is sent on. */
+  logOnly: boolean
   /** How long a chat post waits before its wakes are sent. */
   chatHoldSeconds: number
 }
@@ -47,6 +49,7 @@ export function pushSettings(config: Pick<ServerConfig, 'push'>): PushSettings {
     webPush: complete(push?.webPush),
     iosFiltering: push?.iosFiltering ?? false,
     logFile: push?.logFile == null || push.logFile === '' ? null : push.logFile,
+    logOnly: push?.logOnly ?? false,
     chatHoldSeconds: Math.max(0, push?.chatHoldSeconds ?? CHAT_HOLD_SECONDS)
   }
 }
@@ -79,6 +82,14 @@ export interface PushTransportOptions {
  * A key that cannot be read (a truncated or mis-escaped PEM) leaves its own
  * service off, and says so in `log`: a notification setting never stops the
  * server, nor the other services.
+ *
+ * With `logOnly` the log is the only transport: every message is written and
+ * none reaches APNs, FCM or a browser's push service, though Web Push's key is
+ * still handed out so browsers subscribe. An end-to-end stack's headless
+ * browsers subscribe at a real push service that refuses its pushes as gone,
+ * which would drop their registrations. No service is built then, and `log`
+ * says once where the messages go, or that with no log file they go nowhere,
+ * and whether the Web Push key browsers subscribe with cannot be read.
  */
 export function pushTransports(
   settings: PushSettings,
@@ -87,6 +98,24 @@ export function pushTransports(
     console.error(line)
   }
 ): PushTransports {
+  if (settings.logOnly) {
+    // Browsers still subscribe with the Web Push key, so one that cannot be
+    // read is said, as when the service is built.
+    if (settings.webPush != null)
+      try {
+        checkWebPush(settings.webPush)
+      } catch (error) {
+        log(`push: Web Push is off, its key cannot be read: ${String(error)}`)
+      }
+    if (settings.logFile == null) {
+      log('push: logOnly with no logFile: every message is dropped')
+      return {}
+    }
+    log(
+      `push: logOnly: every message is written to ${settings.logFile} and none is sent on`
+    )
+    return withLog(logTransport(settings.logFile), {})
+  }
   const made = <T>(service: string, make: () => T): T | undefined => {
     try {
       return make()
@@ -114,7 +143,6 @@ export function pushTransports(
     ...(android == null ? {} : { android: limited(android) }),
     ...(web == null ? {} : { web: limited(web) })
   }
-  return settings.logFile == null
-    ? transports
-    : withLog(logTransport(settings.logFile), transports)
+  if (settings.logFile == null) return transports
+  return withLog(logTransport(settings.logFile), transports)
 }

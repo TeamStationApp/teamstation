@@ -1,6 +1,9 @@
 import { expect } from 'chai'
 
-import { signInWithPassword } from '../../../core/fixtures'
+import { VECTOR_PARAMETERS } from '../../../../src/common/passwordVectors'
+import { launchAppFresh } from '../../../core/cloudPhone'
+import { type FixtureAccount, signInWithPassword } from '../../../core/fixtures'
+import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { pointAtStack } from '../../../rigs/app/pointAtStack'
 
@@ -19,8 +22,89 @@ async function openSignIn(ctx: HarnessContext): Promise<void> {
     ctx.surface === 'ios-app' ? 'teamstation-ios' : 'teamstation-android'
   )
   const m = await ctx.attach('user', { appId })
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   await pointAtStack(m, ctx.stack.origin, appId)
+}
+
+/** An accented password, composed (é is U+00E9) and decomposed (e U+0301). */
+const COMPOSED = 'Accent parity 9 \u00e9'
+const DECOMPOSED = 'Accent parity 9 e\u0301'
+
+/**
+ * Gives `account` the record a client saved before passwords were
+ * normalized, from the decomposed form's code points as typed, as the web
+ * could on a keyboard that sends a combining accent.
+ */
+async function seedDecomposedRecord(
+  ctx: HarnessContext,
+  account: FixtureAccount
+): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null)
+    throw new BlockedError(
+      'this stack has no control routes to seed a password record with'
+    )
+  const { legacyPasswordBytes } =
+    await import('../../../../src/common/passwordProtocol')
+  const { createPasswordRecord, nativeArgon } =
+    await import('../../../../src/server/auth/passwords')
+  const legacyHash = await nativeArgon(
+    legacyPasswordBytes(DECOMPOSED),
+    VECTOR_PARAMETERS
+  )
+  await control.sql('UPDATE users SET password_hash = $1 WHERE id = $2', [
+    await createPasswordRecord(legacyHash, VECTOR_PARAMETERS, {
+      accountId: account.userId
+    }),
+    account.userId
+  ])
+}
+
+/** Whether `account`'s record now holds the canonical (NFC) client hash. */
+async function holdsCanonical(
+  ctx: HarnessContext,
+  account: FixtureAccount
+): Promise<boolean> {
+  const { passwordBytes } =
+    await import('../../../../src/common/passwordProtocol')
+  const { matchingClientHash, nativeArgon } =
+    await import('../../../../src/server/auth/passwords')
+  const { rows } = await ctx.stack.control!.sql(
+    'SELECT password_hash FROM users WHERE id = $1',
+    [account.userId]
+  )
+  const canonical = await nativeArgon(
+    passwordBytes(COMPOSED),
+    VECTOR_PARAMETERS
+  )
+  return (
+    (await matchingClientHash([canonical], String(rows[0]?.password_hash)))
+      .found === 0
+  )
+}
+
+/** Signs `account` in with `typed` against a decomposed-era record. */
+async function signsInAndUpgrades(
+  ctx: HarnessContext,
+  typed: string
+): Promise<void> {
+  const account = (await ctx.fixture('team-with-roster')).accounts.player
+  await seedDecomposedRecord(ctx, account)
+  await openSignIn(ctx)
+  await signInWithPassword(ctx.lastDevice(), {
+    email: account.email,
+    password: typed
+  })
+  const first = account.displayName.split(' ')[0]
+  await ctx.checkpoint('signed-in', {
+    expect: [{ text: `Account, ${first}.*` }],
+    readBack: async () => {
+      expect(
+        await holdsCanonical(ctx, account),
+        'the record moved to the canonical hash'
+      ).equals(true)
+    }
+  })
 }
 
 export default defineHarness({
@@ -31,6 +115,7 @@ export default defineHarness({
   covers: [
     'src/server/routes/auth.ts',
     'src/server/auth/passwords.ts',
+    'src/common/passwordProtocol.ts',
     'src/app/screens/LoginScreen.tsx'
   ],
   stack: 'isolated',
@@ -84,6 +169,15 @@ export default defineHarness({
       await ctx.checkpoint('still-signed-out', {
         expect: [{ text: 'Wrong e-mail or password.*' }]
       })
+    },
+    // A record saved decomposed, before passwords were normalized, signs in
+    // typed composed (as iOS composes an accent as it is typed) and typed
+    // decomposed, and holds the canonical hash afterwards.
+    'decomposed-record-composed-typed': async ctx => {
+      await signsInAndUpgrades(ctx, COMPOSED)
+    },
+    'decomposed-record-decomposed-typed': async ctx => {
+      await signsInAndUpgrades(ctx, DECOMPOSED)
     },
     'own-team-only': async ctx => {
       const other = await ctx.fixture('team-with-roster')

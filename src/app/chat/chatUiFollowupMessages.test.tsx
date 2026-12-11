@@ -9,6 +9,7 @@ import { Dimensions, Keyboard, Platform } from 'react-native'
 import { userIdOfGumbo } from '../../common/userId'
 import { ThemeProvider } from '../theme/ThemeContext'
 import type { PickedFile } from './chatFileTypes'
+import type { ChatHistoryHandle } from './chatHistoryListTypes'
 import { ChatListScreen } from './ChatListScreen'
 import { ChatOverlayHost } from './ChatOverlayHost'
 import {
@@ -158,6 +159,69 @@ async function press(
     await wait()
   })
   await settleChatMessageActions()
+}
+
+interface HistoryListProps {
+  initialScroll?: 'end'
+  keyOf?: unknown
+  listRef?: React.RefObject<ChatHistoryHandle | null>
+}
+
+/**
+ * The props the screen last gave its history list, read from the fiber of the
+ * list's scroll element.
+ */
+function historyListProps(): HistoryListProps {
+  interface Fiber {
+    memoizedProps?: HistoryListProps
+    return?: Fiber
+  }
+  const scroller = document.querySelector<HTMLElement>(
+    '[data-testid="chat-message-history"]'
+  )
+  expect(scroller, 'history scroll element').not.equals(null)
+  const key = Object.keys(scroller!).find(name =>
+    name.startsWith('__reactFiber$')
+  )!
+  let fiber = (scroller as unknown as Record<string, Fiber | undefined>)[key]
+  while (fiber != null) {
+    const props = fiber.memoizedProps
+    if (typeof props?.keyOf === 'function' && 'initialScroll' in props)
+      return props
+    fiber = fiber.return
+  }
+  throw Error('Rendered chat history list props unavailable')
+}
+
+/**
+ * The jumps the screen asks of its history list. A phone's list releases the
+ * end target it opened with only through `scrollToJump`; a jump through plain
+ * `scrollTo` is pulled back to the live end by the next data change.
+ */
+function recordHistoryJumps(): Array<[string, number, boolean | undefined]> {
+  const handle = historyListProps().listRef?.current
+  expect(handle, 'history list handle').not.equals(null)
+  const calls: Array<[string, number, boolean | undefined]> = []
+  const { scrollTo, scrollToJump } = handle!
+  handle!.scrollTo = options => {
+    calls.push(['scrollTo', options.y, options.animated])
+    scrollTo(options)
+  }
+  handle!.scrollToJump = async options => {
+    calls.push(['scrollToJump', options.y, options.animated])
+    await scrollToJump(options)
+  }
+  return calls
+}
+
+async function until(what: string, check: () => boolean): Promise<void> {
+  for (let i = 0; i < 150; i++) {
+    if (check()) return
+    await act(async () => {
+      await wait()
+    })
+  }
+  throw new Error(`Timed out waiting for ${what}`)
 }
 
 function pointer(fine: boolean): void {
@@ -3164,6 +3228,7 @@ describe('chat follow-up conversation message integration', function () {
     await measured(scroller, 640, 400)
     await measured(scroller.firstElementChild as HTMLElement, 640, 1000)
     expect(moves.at(-1)?.[0]).equals(120)
+    const jumps = recordHistoryJumps()
     await press('Jump to the earlier message this replies to')
     expect(loads).equals(2)
     const row = document.querySelector<HTMLElement>(
@@ -3178,6 +3243,11 @@ describe('chat follow-up conversation message integration', function () {
       await wait(80)
     })
     expect(moves.at(-1)).deep.equals([244, 'smooth'])
+    // The landing goes through the jump's own scroll, which is what releases
+    // a phone list's end target; the restoration before it is a plain scroll.
+    expect(jumps.filter(([method]) => method === 'scrollToJump')).deep.equals([
+      ['scrollToJump', 244, true]
+    ])
     expect(getComputedStyle(row).backgroundColor).not.equals(before)
     expect((labelled('Message') as HTMLTextAreaElement).value).equals(
       'Draft body'
@@ -3187,6 +3257,264 @@ describe('chat follow-up conversation message integration', function () {
     })
     expect(getComputedStyle(row).backgroundColor).equals(before)
   })
+
+  it("keeps the history list's end target while a quote jump pages its original in", async function () {
+    const engine = new FakeEngine()
+    const original = safeMessage({
+      id: 'msg_end_original',
+      seq: 1,
+      body: 'End original body'
+    })
+    const reply = safeMessage({
+      id: 'msg_end_reply',
+      seq: 20,
+      body: 'End reply body',
+      quote: {
+        id: original.id,
+        authorId: userIdOfGumbo(2),
+        authorName: 'Shohei Ohtani',
+        snippet: 'Message unavailable',
+        status: 'unavailable'
+      }
+    })
+    engine.current = {
+      ...engine.current,
+      messages: [reply],
+      hasEarlier: true,
+      historyBefore: 20
+    }
+    let finish: ((next: ConversationView) => void) | undefined
+    engine.loadEarlier = async () =>
+      await new Promise(resolve => {
+        finish = next => {
+          engine.update(next)
+          resolve(next)
+        }
+      })
+    // A follower opens at the live end, which the history list scrolls to.
+    await screen(engine)
+    expect(historyListProps().initialScroll).equals('end')
+    await press('Jump to the earlier message this replies to')
+    expect(finish, 'The original is still paging in').not.equals(undefined)
+    // A phone's list moves its scroll view to the top when the end target
+    // is taken from it. The jump's own scroll releases the target instead.
+    expect(
+      historyListProps().initialScroll,
+      'A mounted list keeps its end target while the page lands'
+    ).equals('end')
+    await act(async () => {
+      finish?.({
+        ...engine.current,
+        messages: [original, reply],
+        historyBefore: 1,
+        hasEarlier: false
+      })
+    })
+    await until('the paged original shows', () =>
+      (document.body.textContent ?? '').includes('End original body')
+    )
+    expect(historyListProps().initialScroll).equals('end')
+  })
+
+  it("keeps the history list's end target through a pinned row's jump", async function () {
+    const engine = new FakeEngine()
+    const older = safeMessage({
+      id: 'msg_pin_older',
+      seq: 1,
+      body: 'Pinned older body'
+    })
+    const newer = safeMessage({
+      id: 'msg_pin_newer',
+      seq: 2,
+      body: 'Pinned newer body'
+    })
+    engine.current = {
+      ...engine.current,
+      messages: [older, newer],
+      pins: [
+        { messageId: older.id, pinnedAt: '2027-04-01T17:00:00Z' },
+        { messageId: newer.id, pinnedAt: '2027-04-02T17:00:00Z' }
+      ]
+    }
+    await screen(engine)
+    expect(historyListProps().initialScroll).equals('end')
+    const scroller = document.querySelector<HTMLElement>(
+      '[data-testid="chat-message-history"]'
+    )!
+    await measured(scroller, 640, 400)
+    await measured(scroller.firstElementChild as HTMLElement, 640, 1000)
+    const jumps = recordHistoryJumps()
+    await press('Pinned messages: 2')
+    await press('Pinned older body', labelled('Pinned messages'))
+    expect(document.querySelector('[aria-label="Pinned messages"]')).equals(
+      null
+    )
+    await measured(positionWrapper(older.id), 640, 100, 300)
+    await until('the pinned row jump reaches the list', () =>
+      jumps.some(([method]) => method === 'scrollToJump')
+    )
+    expect(jumps.filter(([method]) => method === 'scrollTo')).deep.equals([])
+    expect(
+      historyListProps().initialScroll,
+      'A mounted list keeps its end target through the jump'
+    ).equals('end')
+  })
+
+  for (const earlierFling of [false, true])
+    it(`completes an Android quote jump while the list moves itself as the original pages in (earlier fling: ${earlierFling})`, async function () {
+      const engine = new FakeEngine()
+      const original = safeMessage({
+        id: 'msg_android_original',
+        seq: 1,
+        body: 'Android original body'
+      })
+      const reply = safeMessage({
+        id: 'msg_android_reply',
+        seq: 20,
+        body: 'Android reply body',
+        quote: {
+          id: original.id,
+          authorId: userIdOfGumbo(2),
+          authorName: 'Shohei Ohtani',
+          snippet: 'Message unavailable',
+          status: 'unavailable'
+        }
+      })
+      engine.current = {
+        ...engine.current,
+        messages: [reply],
+        hasEarlier: true,
+        historyBefore: 20
+      }
+      let finish: ((next: ConversationView) => void) | undefined
+      let loads = 0
+      engine.loadEarlier = async () => {
+        loads += 1
+        if (loads === 1) {
+          engine.update({ ...engine.current, historyBefore: 10 })
+          return engine.current
+        }
+        engine.update({
+          ...engine.current,
+          messages: [original, reply],
+          historyBefore: 1,
+          hasEarlier: false
+        })
+        return await new Promise(resolve => {
+          finish = resolve
+        })
+      }
+      await screen(engine, {
+        text: 'Draft body',
+        picked: [],
+        scrollOffset: 120
+      })
+      const scroller = [...document.querySelectorAll<HTMLElement>('div')].find(
+        node => getComputedStyle(node).overflowY === 'auto'
+      )!
+      const moves: Array<[number, string | undefined]> = []
+      scroller.scroll = options => {
+        moves.push([
+          (options as ScrollToOptions).top ?? 0,
+          (options as ScrollToOptions).behavior
+        ])
+      }
+      await measured(scroller, 640, 400)
+      await measured(scroller.firstElementChild as HTMLElement, 640, 1000)
+      interface ScrollEvent {
+        nativeEvent: {
+          contentOffset: { x: number; y: number }
+          contentSize: { width: number; height: number }
+          layoutMeasurement: { width: number; height: number }
+        }
+      }
+      interface Callbacks {
+        onContentSizeChange?: unknown
+        onScrollBeginDrag: (event?: ScrollEvent) => void
+        onScroll: (event: ScrollEvent) => void
+        onScrollEndDrag: (event: ScrollEvent) => void
+        onMomentumScrollBegin: (event?: ScrollEvent) => void
+        onMomentumScrollEnd: (event: ScrollEvent) => void
+      }
+      const callbacks = (): Callbacks => {
+        interface Fiber {
+          memoizedProps?: Callbacks
+          return?: Fiber
+        }
+        const key = Object.keys(scroller).find(name =>
+          name.startsWith('__reactFiber$')
+        )!
+        let fiber = (scroller as unknown as Record<string, Fiber | undefined>)[
+          key
+        ]
+        while (fiber != null) {
+          if (typeof fiber.memoizedProps?.onContentSizeChange === 'function')
+            return fiber.memoizedProps
+          fiber = fiber.return
+        }
+        throw Error('Rendered message ScrollView callbacks unavailable')
+      }
+      const event = (offset: number, height: number): ScrollEvent => ({
+        nativeEvent: {
+          contentOffset: { x: 0, y: offset },
+          contentSize: { width: 640, height },
+          layoutMeasurement: { width: 640, height: 400 }
+        }
+      })
+      // Every callback the list sends here comes from Android.
+      const android = async (
+        action: (list: Callbacks) => void
+      ): Promise<void> => {
+        await act(async () => {
+          const descriptor = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+          try {
+            Object.defineProperty(Platform, 'OS', {
+              ...descriptor,
+              value: 'android'
+            })
+            action(callbacks())
+          } finally {
+            Object.defineProperty(Platform, 'OS', descriptor)
+          }
+          await wait(5)
+        })
+      }
+      if (earlierFling)
+        // The reader flung to the reply; the touch on the quote stopped that
+        // momentum, and Android sends no momentum end for a stopped fling.
+        await android(list => {
+          list.onScrollBeginDrag(event(160, 1000))
+          list.onScroll(event(130, 1000))
+          list.onScrollEndDrag(event(120, 1000))
+          list.onMomentumScrollBegin(event(120, 1000))
+        })
+      await press('Jump to the earlier message this replies to')
+      expect(loads).equals(2)
+      expect(document.body.textContent).contains('Android original body')
+      await measured(positionWrapper(original.id), 640, 100, 300)
+      await measured(scroller.firstElementChild as HTMLElement, 640, 1300)
+      // The list holds its rows still for the page above them, then animates
+      // its own correction: offset packets and a momentum begin and end with
+      // no finger on the screen.
+      await android(list => {
+        list.onScroll(event(420, 1300))
+        list.onMomentumScrollBegin(event(420, 1300))
+        list.onScroll(event(400, 1300))
+        list.onMomentumScrollEnd(event(400, 1300))
+      })
+      await act(async () => {
+        finish?.(engine.current)
+        await wait(80)
+      })
+      expect(
+        moves.at(-1)?.[1],
+        'The jump scrolls to its original after the list moved itself'
+      ).equals('smooth')
+      expect(
+        document.querySelector('[data-testid="chat-history-jump-cancel"]')
+      ).equals(null)
+      expect(document.body.textContent).not.contains('Message unavailable')
+    })
 
   for (const [cancelAt, layoutBeforeResolution] of [
     [undefined, false],

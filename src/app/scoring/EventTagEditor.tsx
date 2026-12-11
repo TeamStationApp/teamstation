@@ -1,11 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import {
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  Text,
+  useWindowDimensions,
+  View
+} from 'react-native'
 
+import { HttpError } from '../../common/errors'
 import {
   normalizeTag,
   type TagChoices,
   type TagTarget
 } from '../../common/eventTags'
+import { useMotionPreference } from '../components/useMotionPreference'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
@@ -56,6 +67,60 @@ export function TagPill({
   )
 }
 
+/** The lines the editor keeps for a message, and how tall each is. */
+const MESSAGE_LINES = 2
+const MESSAGE_LINE_HEIGHT = 18
+/** The largest standard text size; above it are the accessibility sizes. */
+const STANDARD_MAX_SCALE = 1.35
+/** How long the message takes to fade in. */
+const MESSAGE_FADE_MS = 180
+
+/**
+ * What a failed tag load tells the scorer. The app's own offline message
+ * says what to do; so do fixed words, in the app's wording, for the refusals
+ * that trying again cannot cure. Anything else, a server's text of any
+ * length, gets a short line that fits the slot.
+ */
+function loadFailure(reason: unknown): string {
+  if (!(reason instanceof HttpError))
+    return 'Tags could not be loaded. Try again.'
+  switch (reason.code) {
+    case 'offline':
+      return reason.message
+    case 'unauthorized':
+      return 'Sign in to continue'
+    case 'membersOnly':
+      return lstrings.members_only
+    case 'rateLimited':
+      return 'Too many requests. Wait a moment, then try again.'
+    default:
+      return 'Tags could not be loaded. Try again.'
+  }
+}
+
+/**
+ * The lines kept for a message at the system's text size `fontScale`: two
+ * through the largest standard size, and more at the accessibility sizes,
+ * where fewer words fit a line and the offline message would be cut off.
+ */
+export function messageLines(fontScale: number): number {
+  return fontScale <= STANDARD_MAX_SCALE
+    ? MESSAGE_LINES
+    : Math.ceil((MESSAGE_LINES * fontScale) / STANDARD_MAX_SCALE)
+}
+
+/**
+ * The height kept for the message at the system's text size `fontScale`:
+ * its lines scale with the text, so the slot scales with them, or a message
+ * in large text would draw over Save tag (#539). It depends on the text size
+ * alone, so a message showing moves nothing.
+ */
+export function messageSlotHeight(fontScale: number): number {
+  return Math.ceil(
+    messageLines(fontScale) * MESSAGE_LINE_HEIGHT * Math.max(1, fontScale)
+  )
+}
+
 /**
  * Puts a tag on a play or one of its events, or takes it off. Saving closes
  * the editor at once: the tag is written behind it (on a phone, queued on
@@ -86,6 +151,29 @@ export function EventTagEditor({
     popular: []
   })
   const [error, setError] = useState<string | null>(null)
+  // The message's line is kept whether or not it shows, so Save tag never
+  // moves under a finger reaching for it: the message fades in, in place. A
+  // save is all that clears it, and the editor closes as it does.
+  const reducedMotion = useMotionPreference()
+  const { fontScale } = useWindowDimensions()
+  const fade = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    if (error == null) return
+    if (reducedMotion) {
+      fade.setValue(1)
+      return
+    }
+    const step = Animated.timing(fade, {
+      toValue: 1,
+      duration: MESSAGE_FADE_MS,
+      easing: Easing.out(value => Easing.quad(value)),
+      useNativeDriver: Platform.OS !== 'web'
+    })
+    step.start()
+    return () => {
+      step.stop()
+    }
+  }, [error, fade, reducedMotion])
   const active = useRef(true)
   const saved = useRef(false)
   useEffect(() => {
@@ -95,12 +183,7 @@ export function EventTagEditor({
         if (active.current) setChoices(value)
       })
       .catch((reason: unknown) => {
-        if (active.current)
-          setError(
-            reason instanceof Error
-              ? reason.message
-              : 'Tags could not be loaded. Try again.'
-          )
+        if (active.current) setError(loadFailure(reason))
       })
     return () => {
       active.current = false
@@ -180,14 +263,22 @@ export function EventTagEditor({
             save(input).catch(() => undefined)
           }}
         />
-        {error != null && (
-          <Text
-            accessibilityRole="alert"
-            style={{ color: theme.dangerColor, fontSize: 14 }}
-          >
-            {error}
-          </Text>
-        )}
+        <View style={{ height: messageSlotHeight(fontScale) }}>
+          {error != null && (
+            <Animated.Text
+              accessibilityRole="alert"
+              numberOfLines={messageLines(fontScale)}
+              style={{
+                color: theme.dangerColor,
+                fontSize: 14,
+                lineHeight: MESSAGE_LINE_HEIGHT,
+                opacity: fade
+              }}
+            >
+              {error}
+            </Animated.Text>
+          )}
+        </View>
         <ScoringButton
           label="Save tag"
           onPress={() => {

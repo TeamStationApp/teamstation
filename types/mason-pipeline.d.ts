@@ -88,8 +88,15 @@ declare module '@mason/types' {
       app: string
       platform: string
       path: string
+      /** A named variant of the run's build; omitted, the default variant. */
+      variant?: string
       version?: string
       buildNumber?: string
+      /**
+       * Names one file of the build (an iPhone Simulator app's zip, a split
+       * APK); the file published without one is the default variant.
+       */
+      variant?: string
     }) => Promise<void>
     apple: {
       archive: (options: ArchiveOptions) => Promise<ArchiveResult>
@@ -116,15 +123,17 @@ declare module '@mason/types' {
   }
   export interface StageOptions {
     name?: string
-    on: NodeSelector
+    /** One selector, or a list tried in order when no connected node matches. */
+    on: NodeSelector | readonly NodeSelector[]
     tools?: Record<string, unknown>
     timeout?: string
     publishes?: string[]
     buildNumbers?: string[]
     cache?: Array<{ key: string; paths: string[] }>
     /**
-     * Project secrets the stage may read: values are its commands'
-     * environment, and files come from `ctx.secretFile`.
+     * Project secrets the stage may read: values come from `ctx.secret` and
+     * are its commands' environment (never the stage function's own
+     * `process.env`), and files come from `ctx.secretFile`.
      */
     secrets?: string[]
     apple?: {
@@ -167,9 +176,13 @@ declare module '@mason/types' {
     pattern?: string
     default?: string
   }
+  export interface BooleanParam {
+    type: 'boolean'
+    default?: boolean
+  }
   export interface WorkflowOptions {
     triggers?: Array<{ request: true }>
-    params?: Record<string, ChoiceParam | StringParam>
+    params?: Record<string, ChoiceParam | StringParam | BooleanParam>
     timeout?: string
   }
   export interface Setup {

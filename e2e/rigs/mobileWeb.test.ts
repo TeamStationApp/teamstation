@@ -1,0 +1,510 @@
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import {
+  openInSafari,
+  openMobileBrowser,
+  privateTabInFront,
+  SAFARI,
+  signInOnPhone
+} from './mobileWeb'
+
+const QUICK = { stepMs: 0, settleMs: 0, firstRunMs: 0 }
+const URL = 'https://e2e-07.example.test/account'
+
+interface PhoneOptions {
+  /** The app in front after each address is sent, in turn; the last repeats. */
+  fronts?: string[]
+  /** Safari's front tab is a private one. */
+  privateTab?: boolean
+  /** Safari's address capsule is not there (its bar is up already). */
+  noCapsule?: boolean
+  /** A page field holds the keyboard: neither address id is there until the toolbar's Done is tapped. */
+  keyboardUp?: boolean
+  /** Safari's tab menu is open over a page that hides the bars: neither address id is there until its New Tab is tapped. */
+  tabMenu?: boolean
+  /** The host the capsule shows after each address is sent, in turn; the last repeats. None: no raw tree. */
+  shown?: string[]
+  /**
+   * A run cut off mid-typing left Safari editing a half-typed address, the
+   * keyboard's toolbar (Previous, Next, Done) up: neither address id is
+   * there until Done is tapped.
+   */
+  editingAddress?: string
+}
+
+/** An iPhone as maestro-d drives it, keeping each step it was sent. */
+function phone(options: PhoneOptions = {}): { m: any; steps: string[] } {
+  const steps: string[] = []
+  const fronts = options.fronts ?? [SAFARI]
+  let sent = 0
+  let front = 'com.apple.springboard'
+  let keyboardUp = options.keyboardUp
+  let tabMenu = options.tabMenu
+  let editing = options.editingAddress
+  const m = {
+    run: async () => {
+      steps.push('portrait')
+    },
+    launchApp: async ({
+      appId,
+      stopApp
+    }: {
+      appId: string
+      stopApp?: boolean
+    }) => {
+      steps.push(`launch ${appId} stopApp=${String(stopApp)}`)
+      front = appId
+    },
+    hierarchy: async () => ({
+      type: 'Application',
+      children: [
+        {
+          id: `TabDocument?InReaderMode=false&IsPrivate=${String(options.privateTab === true)}&IsPageLoaded=true`
+        },
+        ...(editing == null
+          ? [{ id: 'TabBarItemTitle', text: 'Address' }]
+          : [
+              { id: 'Address', text: editing },
+              { id: 'Previous' },
+              { id: 'Next' },
+              { id: 'Done' }
+            ])
+      ]
+    }),
+    tapOn: async ({ id, text }: { id?: string; text?: string }) => {
+      if (editing != null) {
+        steps.push(`try ${id ?? text}`)
+        if (id !== 'Done') throw new Error(`Element not found: id ${id}`)
+        editing = undefined
+        steps.push('tap Done')
+        return
+      }
+      if (text === '^New Tab$') {
+        if (tabMenu !== true) throw new Error('Element not found')
+        tabMenu = false
+        steps.push('tap New Tab')
+        return
+      }
+      if (tabMenu === true) throw new Error('Element not found')
+      if (id === 'Done') {
+        if (keyboardUp !== true) throw new Error('Element not found')
+        keyboardUp = false
+      } else if (keyboardUp === true) throw new Error('Element not found')
+      if (id === 'TabBarItemTitle' && options.noCapsule === true)
+        throw new Error('Element not found')
+      steps.push(`tap ${id}`)
+    },
+    inputText: async ({ text }: { text: string }) => {
+      steps.push(`type ${text}`)
+    },
+    pressKey: async ({ key }: { key: string }) => {
+      steps.push(`key ${key}`)
+      front = fronts[Math.min(sent++, fronts.length - 1)]
+    },
+    state: async () => ({ foregroundApp: front }),
+    ...(options.shown == null
+      ? {}
+      : {
+          hierarchyRaw: async () => {
+            const host =
+              options.shown![
+                Math.max(0, Math.min(sent - 1, options.shown!.length - 1))
+              ]
+            return `<XCUIElementTypeTextField type="XCUIElementTypeTextField" value="\u200e${host}" name="TabBarItemTitle" label="Address"/>`
+          }
+        }),
+    openLink: async ({ link }: { link: string }) => {
+      steps.push(`openLink ${link}`)
+    }
+  }
+  return { m, steps }
+}
+
+async function failure(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise
+  } catch (error) {
+    return (error as Error).message
+  }
+  return 'no failure'
+}
+
+describe('Safari on a hub iPhone', function () {
+  it("starts a web-safari-ios scenario in Safari itself, started afresh, typing the address into Safari's bar", async function () {
+    const { m, steps } = phone()
+    const attached: Array<Record<string, unknown>> = []
+    const opened = await openMobileBrowser(
+      'web-safari-ios',
+      async options => {
+        attached.push(options)
+        return m
+      },
+      URL,
+      QUICK
+    )
+    expect(opened).equals(m)
+    expect(attached).deep.equals([{ platform: 'ios', appId: SAFARI }])
+    // Never openLink: iOS hands that to a universal link's app. Safari is
+    // stopped first: one kept running from earlier runs left its page's
+    // elements untappable.
+    expect(steps).deep.equals([
+      'portrait',
+      `launch ${SAFARI} stopApp=true`,
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+  })
+
+  it('taps the address field itself when Safari shows no capsule', async function () {
+    const { m, steps } = phone({ noCapsule: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).includes('tap URL')
+    expect(steps).includes(`type ${URL}`)
+  })
+
+  it('brings Safari back and types the address again when another app took the front', async function () {
+    const { m, steps } = phone({
+      fronts: ['app.teamstation.develop', SAFARI]
+    })
+    await openInSafari(m, URL, QUICK)
+    expect(steps.filter(step => step.startsWith('launch'))).deep.equals([
+      `launch ${SAFARI} stopApp=true`,
+      `launch ${SAFARI} stopApp=true`
+    ])
+    expect(steps.filter(step => step === `type ${URL}`)).length(2)
+  })
+
+  it('fails naming the app in front when it takes the front twice', async function () {
+    const { m, steps } = phone({ fronts: ['com.apple.Passbook'] })
+    expect(await failure(openInSafari(m, URL, QUICK))).equals(
+      `Opening ${URL} in Safari left com.apple.Passbook in front instead, twice`
+    )
+    expect(steps.filter(step => step === `type ${URL}`)).length(2)
+  })
+
+  it('goes on when the driver cannot tell which app is in front', async function () {
+    const { m, steps } = phone()
+    m.state = async () => {
+      throw new Error('foreground lookup timed out')
+    }
+    await openInSafari(m, URL, QUICK)
+    expect(steps.filter(step => step === `type ${URL}`)).length(1)
+  })
+
+  it("types the address again when Safari stays on another lane's page, and says what it shows the second time", async function () {
+    const stale = phone({
+      shown: ['e2e-04.example.test', 'e2e-07.example.test']
+    })
+    await openInSafari(stale.m, URL, QUICK)
+    expect(stale.steps.filter(step => step.startsWith('type '))).deep.equals([
+      `type ${URL}`,
+      `type ${URL}`
+    ])
+    const stuck = phone({ shown: ['e2e-04.example.test'] })
+    expect(await failure(openInSafari(stuck.m, URL, QUICK))).equals(
+      `Safari still shows e2e-04.example.test, not e2e-07.example.test, after ${URL} was typed in twice`
+    )
+    // The page it asked for, once: nothing typed again.
+    const right = phone({ shown: ['e2e-07.example.test'] })
+    await openInSafari(right.m, URL, QUICK)
+    expect(right.steps.filter(step => step.startsWith('type '))).has.length(1)
+  })
+
+  it("puts away the keyboard another page's field holds, with the toolbar's Done, before typing the address", async function () {
+    const { m, steps } = phone({ keyboardUp: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=true`,
+      'tap Done',
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+    // With neither the address nor a keyboard toolbar, the address tap's own failure stands.
+    const none = phone({ noCapsule: true })
+    none.m.tapOn = async () => {
+      throw new Error('Element not found: URL')
+    }
+    expect(await failure(openInSafari(none.m, URL, QUICK))).equals(
+      'Element not found: URL'
+    )
+  })
+
+  it('puts away a half-typed address another run left, with Done, before tapping the address at all', async function () {
+    const { m, steps } = phone({ editingAddress: 'https://e2e-07.exam' })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=true`,
+      'try Done',
+      'tap Done',
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+  })
+
+  it("opens a new tab from Safari's tab menu when another run's page hides Safari's bars", async function () {
+    const { m, steps } = phone({ tabMenu: true })
+    await openInSafari(m, URL, QUICK)
+    expect(steps).deep.equals([
+      `launch ${SAFARI} stopApp=true`,
+      'tap New Tab',
+      'tap TabBarItemTitle',
+      `type ${URL}`,
+      'key Enter'
+    ])
+    // A new tab that holds its address ready already, in neither id: typed straight in.
+    const ready = phone({ tabMenu: true, noCapsule: true })
+    const tap = ready.m.tapOn
+    ready.m.tapOn = async (selector: { id?: string; text?: string }) => {
+      if (selector.id === 'URL') throw new Error('Element not found')
+      await tap(selector)
+    }
+    await openInSafari(ready.m, URL, QUICK)
+    expect(ready.steps.slice(1)).deep.equals([
+      'tap New Tab',
+      `type ${URL}`,
+      'key Enter'
+    ])
+  })
+
+  it('refuses a private front tab instead of using it', async function () {
+    const { m, steps } = phone({ privateTab: true })
+    expect(await failure(openInSafari(m, URL, QUICK))).includes(
+      "Safari's front tab is private"
+    )
+    expect(steps.some(step => step.startsWith('type'))).equals(false)
+    expect(await privateTabInFront(phone().m)).equals(false)
+  })
+
+  it("keeps Chrome's start as it was: cleared, and handed the address", async function () {
+    const { m, steps } = phone()
+    m.assertVisible = async () => {
+      throw new Error('not asked')
+    }
+    m.launchApp = async (options: Record<string, unknown>) => {
+      steps.push(`launch ${JSON.stringify(options)}`)
+    }
+    await openMobileBrowser('web-chrome-android', async () => m, URL, QUICK)
+    expect(steps).deep.equals([
+      'portrait',
+      'launch {"appId":"com.android.chrome","clearState":true}',
+      `openLink ${URL}`
+    ])
+  })
+})
+
+describe('signing in on a phone browser', function () {
+  const ORIGIN = 'https://e2e-07.example.test'
+  const ACCOUNT = { email: 'coach@example.test', password: 'pw-0123456789' }
+
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['Date', 'setTimeout'] })
+  })
+  afterEach(() => {
+    mock.timers.reset()
+  })
+
+  /** Runs `work` on the mocked clock to its end, and how it failed. */
+  async function onMockedClock(work: Promise<void>): Promise<string> {
+    const started = Date.now()
+    let done = false
+    let failure = 'no failure'
+    work.then(
+      () => {
+        done = true
+      },
+      (error: unknown) => {
+        failure = (error as Error).message
+        done = true
+      }
+    )
+    for (;;) {
+      await new Promise(resolve => setImmediate(resolve))
+      if (done) break
+      if (Date.now() - started > 1_200_000) throw new Error('never settled')
+      mock.timers.tick(100)
+    }
+    return failure
+  }
+
+  /**
+   * The sign-in form in a phone's browser, signed out: Safari's fields by
+   * their labels, Chrome's where they are drawn. Each typing goes to the
+   * field the last tap focused, and the form sends from the keyboard or
+   * its button. `keepsFirstKey`: the empty password field keeps only the
+   * first key of a whole string typed into it, as an iPhone on iOS 27 did.
+   */
+  function signInForm(
+    platform: 'ios' | 'android',
+    keepsFirstKey = false
+  ): { m: any; steps: string[]; signedIn: () => boolean } {
+    const steps: string[] = []
+    const held = { email: '', password: '' }
+    let focus: 'address' | 'email' | 'password' | undefined
+    let signedIn = false
+    const send = (): void => {
+      signedIn =
+        held.email === ACCOUNT.email && held.password === ACCOUNT.password
+    }
+    const field = (selector: Record<string, unknown>): typeof focus => {
+      if (selector.id === 'TabBarItemTitle') return 'address'
+      if ([selector.id, selector.text].includes('E-mail address'))
+        return 'email'
+      if (
+        ['^Password$', 'Next'].includes(String(selector.id)) ||
+        selector.text === 'Password'
+      )
+        return 'password'
+      if (typeof selector.point === 'string')
+        return selector.point.endsWith(',320') ? 'email' : 'password'
+      return undefined
+    }
+    const m: any = {
+      platformInfo: async () => ({ platform }),
+      run: async () => undefined,
+      launchApp: async () => undefined,
+      state: async () => ({ foregroundApp: SAFARI }),
+      openLink: async ({ link }: { link: string }) => {
+        steps.push(`openLink ${link}`)
+      },
+      hierarchy: async () =>
+        platform === 'ios'
+          ? { children: [{ id: 'E-mail address' }, { id: 'Password' }] }
+          : {
+              children: [300, 400].map(y => ({
+                type: 'android.widget.EditText',
+                bounds: { x: 0, y, width: 300, height: 40 }
+              }))
+            },
+      ...(platform === 'ios'
+        ? {
+            hierarchyRaw: async () =>
+              `<XCUIElementTypeTextField name="E-mail address" value="${held.email}"/>` +
+              `<XCUIElementTypeSecureTextField name="Password" value="${'•'.repeat(held.password.length)}"/>`
+          }
+        : {}),
+      tapOn: async (selector: Record<string, unknown>) => {
+        if (selector.text === 'Sign in') {
+          send()
+          return
+        }
+        const tapped = field(selector)
+        if (tapped == null) return
+        if (tapped !== 'address') steps.push(`tap ${JSON.stringify(selector)}`)
+        focus = tapped
+      },
+      eraseText: async () => {
+        if (focus === 'email' || focus === 'password') {
+          steps.push(`erase ${focus}`)
+          held[focus] = ''
+        }
+      },
+      inputText: async ({ text }: { text: string }) => {
+        if (focus !== 'email' && focus !== 'password') return
+        steps.push(`type ${focus} ${text}`)
+        held[focus] +=
+          keepsFirstKey && focus === 'password' && held.password === ''
+            ? text.slice(0, 1)
+            : text
+      },
+      pressKey: async () => {
+        // Enter in Safari's address bar opens the address.
+        if (focus === 'address') focus = undefined
+        else send()
+      },
+      hideKeyboard: async () => undefined,
+      scrollUntilVisible: async () => undefined,
+      assertVisible: async ({ text }: { text?: string }) => {
+        if (text === 'Sign in to TeamStation' && !signedIn) return
+        throw new Error('not shown')
+      },
+      assertNotVisible: async () => {
+        if (!signedIn) throw new Error('Sign in to TeamStation is shown')
+      }
+    }
+    return { m, steps, signedIn: () => signedIn }
+  }
+
+  it("types into Safari's form through typeIntoField, so a password field that kept only its first key is typed again", async function () {
+    const { m, steps, signedIn } = signInForm('ios', true)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    // The whole password reads back one key long: its first key alone,
+    // then the rest, and nothing typed again after the form is sent.
+    expect(steps.filter(step => step.startsWith('type password'))).deep.equals([
+      `type password ${ACCOUNT.password}`,
+      `type password ${ACCOUNT.password.slice(0, 1)}`,
+      `type password ${ACCOUNT.password.slice(1)}`
+    ])
+    expect(steps.filter(step => step.startsWith('type email'))).deep.equals([
+      `type email ${ACCOUNT.email}`
+    ])
+  })
+
+  /** `m`'s password field takes no key typed into it until it has been sent `refusals` times. */
+  function refusesPassword(m: any, refusals: number): void {
+    const type = m.inputText
+    const press = m.pressKey
+    const tap = m.tapOn
+    let typedEmail = false
+    let sends = 0
+    m.inputText = async (value: { text: string }) => {
+      if (value.text === ACCOUNT.email) typedEmail = true
+      else if (typedEmail && sends < refusals) return
+      await type(value)
+    }
+    m.pressKey = async (value: unknown) => {
+      if (typedEmail) sends++
+      await press(value)
+    }
+    m.tapOn = async (selector: Record<string, unknown>) => {
+      if (selector.text === 'Sign in') sends++
+      await tap(selector)
+    }
+  }
+
+  it("leaves a password Safari's field would not take to the form's next try, which signs in", async function () {
+    const { m, steps, signedIn } = signInForm('ios')
+    refusesPassword(m, 1)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    // Typed again after the form was sent once, and taken whole.
+    expect(
+      steps.filter(step => step.startsWith('type password')).at(-1)
+    ).equals(`type password ${ACCOUNT.password}`)
+  })
+
+  it("fails with the password field's own miss when the form's tries all go by", async function () {
+    const { m, signedIn } = signInForm('ios')
+    refusesPassword(m, 3)
+    const failure = await onMockedClock(signInOnPhone(m, ACCOUNT, ORIGIN, true))
+    expect(failure).matches(/^Password never took the text typed into it: /)
+    expect(failure).not.contains(ACCOUNT.password)
+    expect(signedIn()).equals(false)
+  })
+
+  it("keeps Chrome's sign-in as it was: each field tapped where it is drawn and typed whole", async function () {
+    const { m, steps, signedIn } = signInForm('android')
+    const failure = await onMockedClock(
+      signInOnPhone(m, ACCOUNT, ORIGIN, false)
+    )
+    expect(failure).equals('no failure')
+    expect(signedIn()).equals(true)
+    expect(steps).deep.equals([
+      `openLink ${ORIGIN}/account`,
+      `openLink ${ORIGIN}/`,
+      'tap {"point":"150,320"}',
+      'erase email',
+      `type email ${ACCOUNT.email}`,
+      'tap {"point":"150,420"}',
+      `type password ${ACCOUNT.password}`
+    ])
+  })
+})

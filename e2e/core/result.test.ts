@@ -1,0 +1,48 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { isAssertion } from './result'
+
+/** An error with puppeteer's name and message. */
+function named(name: string, message: string): Error {
+  const error = new Error(message)
+  error.name = name
+  return error
+}
+
+describe('telling a failed check from a broken test', function () {
+  it('takes assertions, maestro-d refusals and checkpoints as checks', function () {
+    expect(
+      isAssertion(named('AssertionError', 'expected 1 to equal 2'))
+    ).equals(true)
+    expect(isAssertion(named('MaestroError', 'Element not visible'))).equals(
+      true
+    )
+    expect(isAssertion(new Error('Checkpoint "home" differs'))).equals(true)
+    expect(
+      isAssertion(new Error('Cannot read properties of undefined'))
+    ).equals(false)
+  })
+
+  it('takes a page condition that never came as a check, and a navigation timeout as not', function () {
+    expect(
+      isAssertion(named('TimeoutError', 'Waiting failed: 20000ms exceeded'))
+    ).equals(true)
+    expect(
+      isAssertion(
+        named(
+          'TimeoutError',
+          'Waiting for selector `[data-testid="people"]` failed: Waiting failed: 30000ms exceeded'
+        )
+      )
+    ).equals(true)
+    expect(
+      isAssertion(
+        named('TimeoutError', 'Navigation timeout of 30000 ms exceeded')
+      )
+    ).equals(false)
+    expect(isAssertion(new Error('Waiting failed: 20000ms exceeded'))).equals(
+      false
+    )
+  })
+})

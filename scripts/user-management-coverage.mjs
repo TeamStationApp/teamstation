@@ -5,8 +5,9 @@
 // The unit pass runs the unit suites, and the app's suites bundled as the
 // unit tier bundles them, and holds the files of new pure logic at 90% of
 // their lines. The combined pass adds the integration suites and the
-// browser end-to-end run's coverage (`coverage/userManagement/browser.json`,
-// which `src/app/userManagement.e2e.ts` writes from the same revision), and
+// browser coverage of the end-to-end runs of
+// `platform/node-admin/user-management` on the same revision, an istanbul
+// coverage map of the run's browser at `coverage/userManagement/browser.json`, and
 // holds every changed production line on the branch, file by file and in
 // all, at 95% (`changed-line-check.cjs`). `--unit` runs the unit pass alone.
 import { spawnSync } from 'node:child_process'
@@ -241,7 +242,7 @@ const merged = createCoverageMap(
 )
 if (!existsSync(browser)) {
   console.error(
-    `${browser} is missing: run the browser end-to-end test (src/app/userManagement.e2e.ts) first`
+    `${browser} is missing: it is the istanbul coverage map of the browser in the end-to-end run of platform/node-admin/user-management on this revision`
   )
   process.exit(1)
 }

@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import { captureAllowed, captureScreenshot } from './capture'
 import { tvFixture } from './fixture'
 import { openStatsPanel } from './layoutAssertions'
@@ -12,7 +13,7 @@ async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
     TV_ARTIFACTS: artifacts,
-    MAESTRO_D_CLIENT_ROOT: clientRoot,
+    MASON_CLI_ROOT: clientRoot,
     TV_METRO_URL: metro,
     TV_PROBE_FILE: media
   } = process.env
@@ -23,7 +24,10 @@ async function main(): Promise<void> {
       metro !== undefined &&
       media !== undefined
   )
-  const { MaestroD } = createRequire(path.join(clientRoot, 'package.json'))(
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
+  const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )
   const innings = Number(process.env.TV_STATS_INNINGS ?? 25)
@@ -31,8 +35,8 @@ async function main(): Promise<void> {
     scored: true,
     statsInnings: innings
   })
-  const daemon = await MaestroD.connect({
-    name: process.env.MAESTRO_D ?? 'appleTvNative'
+  const daemon = await Mason.connect({
+    name: process.env.MASON_DAEMON ?? 'appleTvNative'
   })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
   let recording: ReturnType<typeof spawn> | undefined

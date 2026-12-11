@@ -151,7 +151,7 @@ describe('field app builds', function () {
             android: undefined as
               | Array<{
                   name: string
-                  type?: string
+                  on?: { type?: string; labels?: readonly string[] }
                   publishes?: string[]
                   secrets?: string[]
                 }>
@@ -178,7 +178,7 @@ describe('field app builds', function () {
               recorded.ios = members.ios?.[0]
               recorded.android = (members.android ?? []).map(member => ({
                 name: member.name,
-                type: member.on?.type,
+                on: member.on,
                 publishes: member.publishes,
                 secrets: member.secrets
               }))
@@ -196,28 +196,59 @@ describe('field app builds', function () {
         branch === 'master' ? CAMERAMAN_APP : CAMERAMAN_DEVELOP_APP
       assert.equal(workflows.director?.stages[0]?.apple?.app, fieldApp)
       assert.equal(workflows.director?.stages[0]?.apple?.distribution, 'adHoc')
-      assert.equal(workflows.director?.stages[0]?.on?.type, 'macos-arm64')
-      assert.equal(workflows.director?.stages[0]?.xcode, '26.6')
+      assert.deepEqual(workflows.director?.stages[0]?.on, [
+        { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+      ])
+      assert.equal(workflows.director?.stages[0]?.xcode, '>=27.0 <27.3')
       assert.equal(workflows.cameraman?.parallel, true)
       assert.equal(workflows.cameraman?.ios?.apple?.app, cameraApp)
-      assert.equal(workflows.cameraman?.ios?.on?.type, 'macos-arm64')
-      assert.equal(workflows.cameraman?.ios?.tools?.xcode, '26.6')
+      assert.deepEqual(workflows.cameraman?.ios?.on, [
+        { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+      ])
+      assert.equal(workflows.cameraman?.ios?.tools?.xcode, '>=27.0 <27.3')
       // Only the sign stage gets the release key, and only it publishes.
       assert.deepEqual(workflows.cameraman?.android, [
         {
           name: 'compile',
-          type: 'do-linux',
+          on: [
+            { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+            {
+              type: 'on-prem',
+              os: 'linux',
+              arch: 'arm64',
+              labels: ['builder']
+            },
+            {
+              type: 'on-prem',
+              os: 'macos',
+              arch: 'arm64',
+              labels: ['builder']
+            },
+            { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+            { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+            { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+          ],
           publishes: undefined,
           secrets: undefined
         },
         {
           name: 'sign',
-          type: 'macos-arm64',
+          on: {
+            type: 'on-prem',
+            os: 'macos',
+            arch: 'arm64',
+            labels: ['android-signing']
+          },
           publishes: [cameraApp],
           secrets: [RELEASE_KEYSTORE_SECRET, RELEASE_PASSWORD_SECRET]
         }
       ])
-      assert.equal(workflows.distributor?.stages[0]?.on?.type, 'macos-arm64')
+      assert.deepEqual(workflows.distributor?.stages[0]?.on, [
+        { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+      ])
       assert.equal(workflows.distributor?.stages[0]?.xcode, '26.6')
       assert.equal(workflows.distributor?.stages[0]?.apple?.platform, 'macos')
       assert.equal(

@@ -139,7 +139,7 @@ const eligible = path =>
   !path.endsWith('.d.ts') &&
   !/\.(test|spec|e2e|integration)\./.test(path) &&
   !path.startsWith('src/test/') &&
-  // One prop on the replay's route; statsTables.e2e.ts taps it on a phone.
+  // One prop on the replay's route; people/stats/frozen-tables taps it on a phone.
   path !== 'src/app/App.tsx' &&
   !path.startsWith('src/migrate/') &&
   !path.startsWith('src/server/dev/') &&

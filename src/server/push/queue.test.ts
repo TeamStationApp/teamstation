@@ -16,12 +16,20 @@ import {
 /** How much later than the budget a timer may fire on a loaded machine. */
 const SLACK_MS = 40
 
-/** A connection whose state the case sets, and whose waiters it wakes. */
+/**
+ * A connection whose state the case sets, and whose waiters it wakes, with a
+ * clock of its own that only its reconnects move: a case that hands
+ * `enqueueWithin` this `now` sees the time it gives each try exactly, with no
+ * millisecond of the machine's ticking between two reads of it.
+ */
 class Connection implements EnqueueConnection {
   up = true
   away = false
   waiting = new Set<() => void>()
   stopped = 0
+  at = 0
+
+  now = (): number => this.at
 
   ready = (): boolean => this.up
   coming = (): boolean => !this.away
@@ -40,7 +48,9 @@ class Connection implements EnqueueConnection {
 
   /** The reconnect, `ms` from now, succeeds or fails. */
   later(ms: number, outcome: 'ready' | 'failed'): void {
+    const due = this.at + ms
     setTimeout(() => {
+      this.at = Math.max(this.at, due)
       if (outcome === 'ready') this.up = true
       else this.away = true
       for (const then of [...this.waiting]) then()
@@ -84,7 +94,8 @@ describe('enqueueWithin', function () {
             given.push(timeoutMs)
             return 'queued'
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          connection.now
         )
     )
     expect(result.answer).equals('queued')
@@ -146,16 +157,15 @@ describe('enqueueWithin', function () {
             }
             return 'queued'
           },
-          ENQUEUE_TIMEOUT_MS
+          ENQUEUE_TIMEOUT_MS,
+          connection.now
         )
     )
     expect(result.answer).equals('queued')
     expect(given).length(2)
     expect(given[0]).equals(ENQUEUE_TIMEOUT_MS)
     // The second try has what the wait left of the budget.
-    expect(given[1])
-      .at.most(ENQUEUE_TIMEOUT_MS - 95)
-      .and.at.least(ENQUEUE_TIMEOUT_MS - 100 - SLACK_MS)
+    expect(given[1]).equals(ENQUEUE_TIMEOUT_MS - 100)
     expect(connection.waiting.size).equals(0)
     expect(connection.stopped).equals(1)
   })

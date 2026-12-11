@@ -104,6 +104,53 @@ describe('deferred lineup record compatibility', () => {
     ).equals(true)
   })
 
+  it('requires chain replay only in records that depend on a reserved error or selected pitch', () => {
+    const previous = 'deferred-lineups-v1,live-scoring-v1'
+    const setupBefore = setupOf(game())
+    const ordinary = recordByTeam(
+      {
+        version: 2,
+        liveScoring: true,
+        setupBefore,
+        actions: [{ type: 'pitch', call: 'B' }]
+      },
+      TEAMS
+    )
+    expect(
+      supportsScoringRecords(previous, [{ teamStation: ordinary }])
+    ).equals(true)
+    const chain = recordByTeam(
+      {
+        version: 2,
+        liveScoring: true,
+        setupBefore,
+        actions: [
+          {
+            type: 'pitch',
+            call: 'B',
+            beforeErrors: [
+              { runners: [2], reason: 'Throwing Error', error: 'SS' }
+            ]
+          }
+        ]
+      },
+      TEAMS
+    )
+    expect(chain.requiredFeatures).deep.equals(['runner-chain-v1'])
+    for (const record of [
+      chain,
+      { ...chain, requiredFeatures: undefined },
+      { ...chain, actions: [] }
+    ]) {
+      expect(
+        supportsScoringRecords(previous, [{ teamStation: record }])
+      ).equals(false)
+      expect(
+        supportsScoringRecords(SCORING_FEATURES, [{ teamStation: record }])
+      ).equals(true)
+    }
+  })
+
   it('leaves ordinary records compatible and recognizes earlier deferred envelopes', () => {
     const record = recordByTeam(
       {

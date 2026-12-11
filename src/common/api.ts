@@ -110,8 +110,10 @@ import {
   asClientHash,
   asNewPasswordParameters,
   checkNewPassword,
+  clientHashesOf,
   clientParameters,
   type ClientPasswordCosts,
+  normalizedParameters,
   type PasswordKdf,
   type ResetAuthorization
 } from './passwordProtocol'
@@ -2434,8 +2436,8 @@ export const asRosterCandidate: Cleaner<RosterCandidate> = cleanRosterCandidate
 
 /**
  * A player a search found, with the typed words, folded, that found him
- * (`matched`): a search keeps anybody any one typed word finds, so these
- * may be fewer than were typed. Absent when nothing typed found him.
+ * (`matched`): the search keeps only somebody every typed word finds, so
+ * these are every word typed. Absent when nothing typed found him.
  */
 export type FoundRosterCandidate = RosterCandidate & { matched?: string[] }
 const cleanFoundWords = asObject({ matched: asOptional(asArray(asString)) })
@@ -5338,17 +5340,26 @@ export class TeamStationClient {
     if (account.passwordNeedsUpgrade && reset == null)
       throw new Error('Verify an email code to set a new password')
     let currentClientHash: string | undefined
+    let currentLegacyClientHashes: string[] = []
     if (account.hasPassword && reset == null) {
       if (account.passwordParameters == null || currentPassword == null)
         throw new Error(
           'Enter your current password or reset it with an email code'
         )
-      currentClientHash = asClientHash(
-        await derive(currentPassword, account.passwordParameters.client)
+      const current = await clientHashesOf(
+        derive,
+        currentPassword,
+        account.passwordParameters.client,
+        checkActive
       )
+      currentClientHash = current.clientHash
+      currentLegacyClientHashes = current.legacyClientHashes
       checkActive()
     }
-    const parameters = clientParameters(account.newPasswordSalt, costs)
+    // Hashed from the NFC form, which the stored record then says.
+    const parameters = normalizedParameters(
+      clientParameters(account.newPasswordSalt, costs)
+    )
     const clientHash = asClientHash(await derive(password, parameters))
     checkActive()
     return await this.request(
@@ -5359,6 +5370,7 @@ export class TeamStationClient {
         clientHash,
         clientParameters: parameters,
         currentClientHash,
+        currentLegacyClientHashes,
         reset
       }
     )
@@ -5414,10 +5426,9 @@ export class TeamStationClient {
       raw => asArgonParameters(raw),
       { email }
     )
-    const clientHash = asClientHash(await derive(password, parameters))
     const session = await this.request('POST', '/auth/password', asSession, {
       email,
-      clientHash,
+      ...(await clientHashesOf(derive, password, parameters)),
       deviceModel: this.deviceModel
     })
     this.token = session.token

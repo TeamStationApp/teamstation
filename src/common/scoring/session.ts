@@ -54,7 +54,7 @@ import {
   setupOf,
   type Side
 } from './state'
-import { namesIn, withoutNames } from './storedNames'
+import { actionWithoutNames, namesIn, withoutNames } from './storedNames'
 
 /** The identities and positions to which an authored play gives credit. */
 function attributionOf(play: GamePlay): string {
@@ -411,6 +411,19 @@ export function sameAction(a: ScoringAction, b: ScoringAction): boolean {
   return a === b || keyOf(a) === keyOf(b)
 }
 
+/**
+ * Whether two actions hold the same play, however a read names its players:
+ * the same action (`sameAction`), or the same once both leave out the names a
+ * read writes back from each player's account (`actionWithoutNames`). A read
+ * naming the players otherwise is not another scorer's play.
+ */
+export function samePlayAction(a: ScoringAction, b: ScoringAction): boolean {
+  return (
+    sameAction(a, b) ||
+    keyOf(actionWithoutNames(a)) === keyOf(actionWithoutNames(b))
+  )
+}
+
 /** The appearance at which an action was authored, before any rebase. */
 function actionAtBats(
   base: GameState,
@@ -639,6 +652,8 @@ export class ScoringSession {
   }
 
   private lastAuthoredAt = -1
+  /** Saves the server acknowledged, so a read can tell one overtook it. */
+  private acknowledgedSaves = 0
 
   /** The scoring identity restored with this session's cached picture. */
   get observedScoringMutation(): ScoringMutation | undefined {
@@ -719,6 +734,7 @@ export class ScoringSession {
     last: Completed | undefined
     plays: Map<number, GumboPlay>
     folder: PlayFolder
+    eventIndexes: Map<number, Map<number, number>>
     /** How many actions of the log those plays hold. */
     covered: number
   } | null = null
@@ -1070,6 +1086,64 @@ export class ScoringSession {
     return this.log
   }
 
+  /**
+   * The log without the rosters a read added at its end (`reconcileSetup`),
+   * which nobody scored: two reads of a game nobody else changed answer the
+   * same, whatever the team rosters did in between.
+   */
+  get scoredActions(): readonly ScoringAction[] {
+    return this.log.slice(0, this.scoredLength)
+  }
+
+  /** How long `scoredActions` is. */
+  private get scoredLength(): number {
+    let length = this.log.length
+    while (length > 0 && this.readActions.has(this.log[length - 1])) length--
+    return length
+  }
+
+  /** A play is entered and not yet closed: its result, or its close, is still to come. */
+  get playUnderWay(): boolean {
+    return this.game.pending != null || awaitingResult(this.game)
+  }
+
+  /**
+   * The last read was held while a play was under way: it named the players
+   * otherwise, and nothing more (`reload`); it is read again for the names
+   * once the play is over. Rosters wait in `rostersHeld`.
+   */
+  get holdsRead(): boolean {
+    return this.readHeld
+  }
+
+  private readHeld = false
+
+  /**
+   * Rosters waiting for the play under way to be over, which whatever ends
+   * it (`apply`, `sync`, a rebase's replay) reconciles from the rosters the
+   * device holds, offline too (`reconcileHeld`). Set wherever a reconcile
+   * meets a play under way (`reconcileCurrent`: on opening, after an Undo or
+   * a sync's cut) and taken from a read that held its own (`reload`,
+   * `adopt`).
+   */
+  private rostersHeld = false
+
+  /**
+   * Whether `fresh`, a new read of this game, scored what this session did:
+   * its log differs only in how it names the players (`actionWithoutNames`)
+   * and in any roster a read added at its end. Its tags can differ too,
+   * which wait for the play to be over with the rest.
+   */
+  private namesOrRostersOnly(fresh: ScoringSession): boolean {
+    const ours = this.scoredActions
+    const theirs = fresh.scoredActions
+    return (
+      fresh.refusal === this.refusal &&
+      ours.length === theirs.length &&
+      ours.every((action, index) => samePlayAction(action, theirs[index]))
+    )
+  }
+
   /** Specific Gumbo events available for annotation, in chronological order. */
   get eventTargets(): TagTarget[] {
     const picture = this.picture()
@@ -1398,7 +1472,29 @@ export class ScoringSession {
    * is the action's time; the action plays at the time it is applied.
    */
   apply(action: ScoringAction, options: { time?: string } = {}): Applied {
-    return this.append(action, true, false, options.time)
+    const applied = this.append(action, true, false, options.time)
+    // Reconciled after the action its listeners were told of: they are told
+    // again, and the answer is the game with the rosters in.
+    if (applied.problems.length > 0 || !this.reconcileHeld()) return applied
+    this.notify()
+    return {
+      ...applied,
+      state: this.game,
+      play: this.game.liveData.plays.currentPlay
+    }
+  }
+
+  /**
+   * Rosters held for a play (`rostersHeld`) come in once it is over, from
+   * the rosters the device holds, offline too. A log replayed one action at
+   * a time over a read that held them (a kept or held log put back) can put
+   * them in after its close and before a roster of its own; the later one
+   * stands. Says whether a roster was put.
+   */
+  private reconcileHeld(): boolean {
+    if (!this.rostersHeld || this.playUnderWay) return false
+    this.rostersHeld = false
+    return this.reconcileCurrent()
   }
 
   /**
@@ -1476,14 +1572,24 @@ export class ScoringSession {
     return applied
   }
 
-  private reconcileCurrent(): void {
+  /** Says whether a roster was put. */
+  private reconcileCurrent(): boolean {
+    // A roster put after a decided play closes it, and a play whose result
+    // is still to come has no place for one: with a play under way the
+    // rosters wait for it to be over, so only its scorer's close, or a read
+    // of it, ends the play.
     const before = setupOf(this.game)
     const setup = this.options.reconcileSetup?.(before, this.game)
     if (setup == null || JSON.stringify(setup) === JSON.stringify(before))
-      return
+      return false
+    if (this.playUnderWay) {
+      this.rostersHeld = true
+      return false
+    }
     const action: ScoringAction = { type: 'lineup', kind: 'roster', setup }
-    if (this.append(action, false).problems.length === 0)
-      this.readActions.add(action)
+    if (this.append(action, false).problems.length > 0) return false
+    this.readActions.add(action)
+    return true
   }
 
   undo(authorship?: ScoringMutation): Applied {
@@ -1495,8 +1601,7 @@ export class ScoringSession {
     })
     if (this.refusal != null)
       return unchanged({ code: 'notNow', message: this.refusal })
-    let length = this.log.length
-    while (length > 0 && this.readActions.has(this.log[length - 1])) length--
+    const length = this.scoredLength
     if (length === 0)
       return unchanged({ code: 'notNow', message: 'Nothing to undo' })
     // An Undo puts nothing back, so what it took off within the minute is let
@@ -1512,6 +1617,8 @@ export class ScoringSession {
     }
     this.settle(this.cut(length - 1))
     this.rebuild()
+    // Held again if the Undo leaves a play open (`reconcileCurrent`).
+    this.rostersHeld = false
     this.reconcileCurrent()
     if (this.blocked && this.attemptedSave != null)
       this.attemptedSave.unknownFailures = 0
@@ -1561,7 +1668,7 @@ export class ScoringSession {
     const original =
       retainedEvents.length === 0
         ? null
-        : { game: this.game, picture: this.picture() }
+        : { picture: this.picture(), indexes: this.foldedPlays?.eventIndexes }
     let same = 0
     while (
       same < this.log.length &&
@@ -1598,6 +1705,11 @@ export class ScoringSession {
     const rosterCompletion =
       automatic && target.slice(same).some(action => action.type === 'lineup')
     const appended = target.slice(same)
+    // A screen that kept its history across a read hands back its own log
+    // without the rosters the read added after it (`reconcileSetup`).
+    const cutsRead = this.log
+      .slice(same)
+      .some(action => this.readActions.has(action))
     let cut: Displaced | null = null
     let changed = false
     // The run is matched against what the cut displaced once, at its end:
@@ -1615,6 +1727,12 @@ export class ScoringSession {
         if (history.has(action)) this.retainedHistory.add(action)
         changed = true
       }
+      // Those rosters stand whatever the screen took back, as after `undo`;
+      // with a play taken back into open, they wait for it to be over, since
+      // a roster put after a decided award closes it. The device holds the
+      // rosters, so the sync that ends the play reconciles them, offline too.
+      this.rostersHeld ||= cutsRead
+      this.reconcileHeld()
       return []
     } finally {
       this.holding = false
@@ -1633,48 +1751,17 @@ export class ScoringSession {
           for (const atBatIndex of new Set(
             retainedEvents.map(event => event.atBatIndex)
           )) {
-            const oldPlay = original.game.liveData.plays.allPlays.find(
-              play => play.about.atBatIndex === atBatIndex
-            )
-            const newPlay = this.game.liveData.plays.allPlays.find(
-              play => play.about.atBatIndex === atBatIndex
-            )
             const before = original.picture.plays.get(atBatIndex)
             const after = folded.plays.get(atBatIndex)
+            const oldIndexes = original.indexes?.get(atBatIndex)
+            const newIndexes = this.foldedPlays?.eventIndexes.get(atBatIndex)
             if (
-              oldPlay == null ||
-              newPlay == null ||
               before == null ||
-              after == null
+              after == null ||
+              oldIndexes == null ||
+              newIndexes == null
             )
               continue
-            // Stored documents may insert substitution announcements or omit
-            // provisional runner events. Match the retained engine events to
-            // their stored positions without treating ordinals as identities.
-            const indexes = (
-              play: GamePlay,
-              document: GumboPlay
-            ): Map<number, number> => {
-              const stored = (
-                document.playEvents as Array<Record<string, unknown>>
-              )
-                .map((event, index) => ({ event, index }))
-                .filter(({ event }) => event.isSubstitution !== true)
-              const engine = play.playEvents.filter(
-                event =>
-                  event.isSubstitution !== true &&
-                  (event.details.runnerEntry == null ||
-                    play.runners[event.details.runnerEntry]?.details
-                      .byAction === true)
-              )
-              return new Map(
-                engine.flatMap((event, i) =>
-                  stored[i] == null ? [] : [[event.index, stored[i].index]]
-                )
-              )
-            }
-            const oldIndexes = indexes(oldPlay, before)
-            const newIndexes = indexes(newPlay, after)
             const metadata = tagMetadata(before)
             const events = retainedEvents
               .filter(event => event.atBatIndex === atBatIndex)
@@ -1727,6 +1814,12 @@ export class ScoringSession {
    * waiting to be saved, so pending changes retain their observed base.
    * The optional guard also protects UI input not yet
    * represented by a pending save. Says whether the game changed.
+   *
+   * A read that only names the players otherwise is held while a play is
+   * under way (`holdsRead`): taken up, it would start the scorer's play
+   * again from the read. Read with a play under way, its rosters wait too,
+   * as the read held them (`rostersHeld`), and come in from the device's
+   * own once the play is over; the names wait for the next read.
    */
   async reload(canAdopt: () => boolean = () => true): Promise<boolean> {
     const idle = (): boolean =>
@@ -1739,6 +1832,7 @@ export class ScoringSession {
     let fresh: ScoringSession
     for (;;) {
       const snapshot = this.tagSnapshot
+      const acknowledged = this.acknowledgedSaves
       fresh = await ScoringSession.open(
         this.store,
         this.gameId,
@@ -1746,8 +1840,15 @@ export class ScoringSession {
         this.options
       )
       if (!idle()) return false
-      // An acknowledgment or competing reload can land during the read.
-      if (snapshot === this.tagSnapshot) break
+      // An acknowledgment or competing reload can land during the read. A
+      // read served before a save it outlived would take that save back, and
+      // a close authored on it again would reuse the saved identity. Each
+      // further read needs something new to land meanwhile, so this ends.
+      if (
+        snapshot === this.tagSnapshot &&
+        acknowledged === this.acknowledgedSaves
+      )
+        break
     }
     // Plays unchanged, but who is credited with them, or a removal, moved.
     const authorshipMoved = !sameAccepted(
@@ -1768,12 +1869,20 @@ export class ScoringSession {
     // marked under way elsewhere, changes only this.
     const swapMoved = fresh.readSwap !== this.readSwap
     this.readSwap = fresh.readSwap
+    this.readHeld = false
+    // Rosters the read holds for its play under way, as this device does.
+    this.rostersHeld ||= fresh.rostersHeld
     if (
       fresh.refusal === this.refusal &&
       JSON.stringify(fresh.log) === JSON.stringify(this.log) &&
       JSON.stringify(fresh.game) === JSON.stringify(this.game) &&
       JSON.stringify(fresh.eventTargets) === JSON.stringify(this.eventTargets)
     ) {
+      if (swapMoved || authorshipMoved) this.notify()
+      return false
+    }
+    if (this.playUnderWay && this.namesOrRostersOnly(fresh)) {
+      this.readHeld = true
       if (swapMoved || authorshipMoved) this.notify()
       return false
     }
@@ -1784,6 +1893,11 @@ export class ScoringSession {
 
   /** Takes up everything `fresh`, a new read of the same game, holds. */
   private adopt(fresh: ScoringSession): void {
+    // A read at rest reconciled the rosters as it opened; one with a play
+    // under way holds them for it, as this session may already (`reload`,
+    // `rebase`).
+    this.rostersHeld =
+      fresh.playUnderWay && (this.rostersHeld || fresh.rostersHeld)
     this.acceptedPicture = reusedActions(
       this.acceptedPicture,
       fresh.acceptedPicture
@@ -2246,6 +2360,8 @@ export class ScoringSession {
       swapped ||
       (ordered && !oursWins) ||
       (ownMutation == null && !replayedOwnScoring)
+    // The replay may have ended a play the read held rosters for.
+    this.reconcileHeld()
     this.rebaseCount++
     this.isOffline = false
     this.retryMs = FIRST_RETRY_MS
@@ -2600,18 +2716,25 @@ export class ScoringSession {
     for (const [index, play] of kept?.plays ?? []) plays.set(index, play)
     // The plays split the log in order, so each play's actions, and their
     // times, start where the play before it ended.
+    const eventIndexes = new Map(kept?.eventIndexes)
     let offset = kept?.covered ?? 0
     for (const { play, segment } of this.completed.slice(kept?.count ?? 0)) {
       const end = offset + segment.actions.length
+      const indexes = new Map<number, number>()
       plays.set(
         play.about.atBatIndex,
-        folder.play(play, {
-          ...segment,
-          actionTimes: this.actionTimes.slice(offset, end),
-          playbackTimes: this.playbackTimes.slice(offset, end),
-          ...time(play.about.atBatIndex)
-        })
+        folder.play(
+          play,
+          {
+            ...segment,
+            actionTimes: this.actionTimes.slice(offset, end),
+            playbackTimes: this.playbackTimes.slice(offset, end),
+            ...time(play.about.atBatIndex)
+          },
+          indexes
+        )
       )
+      eventIndexes.set(play.about.atBatIndex, indexes)
       offset = end
     }
     this.foldedPlays = {
@@ -2619,6 +2742,7 @@ export class ScoringSession {
       count: this.completed.length,
       last: this.completed.at(-1),
       plays: new Map(plays),
+      eventIndexes,
       // The at-bat in progress is folded by this one below, which carries it
       // past that play too; the next fold carries on from before it.
       folder: folder.continuing(this.game),
@@ -2963,6 +3087,7 @@ export class ScoringSession {
       }
       this.attemptedSave = undefined
       this.unconfirmedScoring = []
+      this.acknowledgedSaves++
       if (this.authoredMutation === attempt.mutation)
         this.mutationPending = false
       if (answer?.scoringMutation != null)

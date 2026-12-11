@@ -2,8 +2,6 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import type { LocalSettings } from './settings'
-
 /** One line per run or fault proof, kept on the machine that ran them. */
 export interface DetectRow {
   kind: 'detect'
@@ -21,11 +19,10 @@ export interface DetectRow {
 
 export type LedgerRow = DetectRow
 
-export function ledgerPath(settings: LocalSettings, override?: string): string {
+/** The override, else the runner's fixed ledger under `~/.config/teamstation-e2e`. */
+export function ledgerPath(override?: string): string {
   return (
-    override ??
-    settings.ledger ??
-    join(homedir(), '.config', 'teamstation-e2e', 'ledger.jsonl')
+    override ?? join(homedir(), '.config', 'teamstation-e2e', 'ledger.jsonl')
   )
 }
 

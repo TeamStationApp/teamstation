@@ -20,6 +20,14 @@ import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import { testPasswordKdf } from '../passwordFixtures'
 import type { E2eContext, FixtureManifest, WebSession } from './context'
 
+/**
+ * How long two scorers have to agree after one acts, before the screens are
+ * compared once: 5 s. The servers are in the cloud and the bench devices on
+ * gigabit both ways, so this is a sync bound, not a measured latency (Paul,
+ * 2026-12-03).
+ */
+const PEER_SYNC_ALLOWANCE_MS = 5000
+
 export interface ScoringClient {
   m: any
   page: WebSession['page'] | null
@@ -30,14 +38,26 @@ export class ConcurrentScoringRig {
   fixture!: FixtureManifest
   api!: TeamStationClient
   savedContext!: SessionContext
+  /** Called with each client's page once it is signed in, before it opens the game. */
+  onClient?: (
+    page: NonNullable<ScoringClient['page']>,
+    index: number
+  ) => Promise<void>
+
   constructor(readonly ctx: E2eContext) {}
 
   protected async openClient(
     role: string,
     index: number
   ): Promise<ScoringClient> {
+    // Every browser signs in at a phone's width: the password form's
+    // signed-in check reads the phone layout's menu. The coach's then widens.
+    // Each page observes its network: the journeys watch the scorers' saves
+    // and the coach's lineup answer through page.on('request') and
+    // waitForResponse, which an unobserved page never delivers.
     const client = await this.ctx.browser(
-      index === 2 ? { width: 1280, height: 900 } : { width: 393, height: 852 }
+      { width: 393, height: 852 },
+      { observeNetwork: true }
     )
     client.page.on('pageerror', error => {
       console.error(`Scoring client ${index} page error:`, error)
@@ -48,6 +68,8 @@ export class ConcurrentScoringRig {
     })
     await client.m.openBrowser({ url: `${this.ctx.stack.origin}/sign-in` })
     await this.ctx.signIn(role, client.m)
+    if (index === 2) await client.resize({ width: 1280, height: 900 })
+    if (this.onClient != null) await this.onClient(client.page, index)
     const path = index === 2 ? `coach/${this.fixture.ids.home}` : 'score'
     await client.m.openBrowser({
       url: `${this.ctx.stack.origin}/games/${this.fixture.ids.game}/${path}`
@@ -169,22 +191,22 @@ export class ConcurrentScoringRig {
   }
 
   async converge(author: number, action: string): Promise<void> {
-    // Device inspection is not network synchronization: allow three seconds,
-    // then inspect once. Record its extra transport cost without counting it
+    // Device inspection is not network synchronization: allow the peer sync
+    // allowance, then inspect once. Record its extra transport cost without counting it
     // as app latency or retrying a mismatched screen into a pass.
-    await new Promise(resolve => setTimeout(resolve, 3000))
+    await new Promise(resolve => setTimeout(resolve, PEER_SYNC_ALLOWANCE_MS))
     const inspectedAt = Date.now()
     const [expected, actual] = await Promise.all([
       this.summary(author),
       this.summary(1 - author)
     ])
     await this.ctx.checkpoint(
-      `sync-${author}-${action}-allowance3000ms-inspection${Date.now() - inspectedAt}ms`,
+      `sync-${author}-${action}-allowance${PEER_SYNC_ALLOWANCE_MS}ms-inspection${Date.now() - inspectedAt}ms`,
       {
         readBack: async () => {
           if (expected === '' || expected !== actual)
             throw new Error(
-              `Scorer states differ after three seconds for ${action}: ${expected} / ${actual}`
+              `Scorer states differ after ${PEER_SYNC_ALLOWANCE_MS / 1000} s for ${action}: ${expected} / ${actual}`
             )
         }
       }
@@ -261,13 +283,22 @@ export class ConcurrentScoringRig {
       if (!stable) throw new Error('Roster sheet did not finish opening')
     }
     await this.tap(index, '^Home Team$')
+    // A tap that lands while the sheet still settles can leave the Away tab
+    // chosen (sweep 4 saw it on one of two pages opened alike): the tab is
+    // tapped again, at most twice, before the rig gives up on it.
     if (page != null)
-      await page.waitForSelector(
-        '[aria-label="Home Team"][aria-selected="true"]',
-        {
-          timeout: 3000
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await page.waitForSelector(
+            '[aria-label="Home Team"][aria-selected="true"]',
+            { timeout: 3000 }
+          )
+          break
+        } catch (error) {
+          if (attempt >= 2) throw error
+          await this.tap(index, '^Home Team$')
         }
-      )
+      }
     await this.tap(index, '^Lineup$')
   }
 
@@ -294,7 +325,10 @@ export class ConcurrentScoringRig {
     acknowledgedAt = Date.now()
   ): Promise<void> {
     await new Promise(resolve =>
-      setTimeout(resolve, Math.max(0, acknowledgedAt + 3000 - Date.now()))
+      setTimeout(
+        resolve,
+        Math.max(0, acknowledgedAt + PEER_SYNC_ALLOWANCE_MS - Date.now())
+      )
     )
     const inspectionStarted = Date.now()
     const actual = await this.lineup(index)
@@ -404,7 +438,7 @@ export class ConcurrentScoringRig {
       await new Promise(resolve => setTimeout(resolve, 100))
       events = await read()
     }
-    await new Promise(resolve => setTimeout(resolve, 3000))
+    await new Promise(resolve => setTimeout(resolve, PEER_SYNC_ALLOWANCE_MS))
     // Undo can save several current-play revisions without changing the
     // completed count. Compare the screens with storage at inspection time,
     // not an intermediate revision seen while waiting for completion.

@@ -97,6 +97,83 @@ export async function applyEmulation(
   }
 }
 
+/** The CDP session a resize sends on, so a unit test can stand in for a browser. */
+export interface ResizeSession {
+  send: (
+    method: 'Emulation.setDeviceMetricsOverride',
+    params: {
+      width: number
+      height: number
+      deviceScaleFactor: number
+      mobile: boolean
+    }
+  ) => Promise<unknown>
+}
+
+/** A page a resize can open its CDP session on. */
+export interface ResizablePage {
+  createCDPSession: () => Promise<ResizeSession>
+}
+
+/** The size `resizeViewport` sets; the scale defaults to 1 and `mobile` to false. */
+export interface ViewportSize {
+  width: number
+  height: number
+  deviceScaleFactor?: number
+  mobile?: boolean
+}
+
+const resizeSessions = new WeakMap<ResizablePage, Promise<ResizeSession>>()
+
+/**
+ * Resizes the page by setting its device metrics and nothing else. Use it, not
+ * Puppeteer's `page.setViewport`, on a browser maestro-d drives.
+ *
+ * `page.setViewport` also sends `Emulation.setTouchEmulationEnabled`. When touch
+ * emulation is turned off, Chromium falls back to the pointer and hover types its
+ * browser process detected. A headless Linux droplet has no input device, so that
+ * is none, and it replaces the mouse that maestro-d's `--blink-settings` set.
+ * `(pointer: fine)` and `(hover: hover)` stop matching, and the app takes its
+ * touch forms: Enter in the composer types a newline, and hover controls such as
+ * Reply go away. Touch emulation a caller turned on stays on.
+ *
+ * Every resize of a page goes through one CDP session, opened on the first and
+ * kept until the browser disconnects. Chromium drops a session's override when
+ * that session detaches, and the page then goes to the window's own size (780x493
+ * on a droplet), not back to the size maestro-d set.
+ */
+export async function resizeViewport(
+  page: ResizablePage,
+  size: ViewportSize
+): Promise<void> {
+  let session = resizeSessions.get(page)
+  if (session == null) {
+    session = page.createCDPSession()
+    resizeSessions.set(page, session)
+  }
+  await (
+    await session
+  ).send('Emulation.setDeviceMetricsOverride', {
+    width: size.width,
+    height: size.height,
+    deviceScaleFactor: size.deviceScaleFactor ?? 1,
+    mobile: size.mobile ?? false
+  })
+}
+
+/**
+ * A `WebSession.resize` built on `resizeViewport`. A touch session
+ * (`Emulation.touch`) stays mobile.
+ */
+export function deviceMetricsResizer(
+  page: ResizablePage,
+  emulation: Emulation = {}
+): (size: { width: number; height: number }) => Promise<void> {
+  return async size => {
+    await resizeViewport(page, { ...size, mobile: emulation.touch != null })
+  }
+}
+
 /** Connects to the Chromium maestro-d started, read from its profile directory. */
 export async function connectToMaestroChromium(
   profile: string,

@@ -3,7 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
-import { MapFrame } from './MapFrame'
+import { MapFrame, type ReadyTimer } from './MapFrame'
 
 const READY = { type: 'teamstation:mapFrameReady' }
 const point = { latitude: 40.02, longitude: -75.22 }
@@ -85,9 +85,30 @@ describe('the map frame', () => {
   })
 
   it('shows the panel when the frame never starts, and starts a new one on Retry', async () => {
-    await shown({ readyMs: 10 })
+    // The frame's ready wait, which the case runs out itself: the wait each
+    // frame asks for, and none of the machine's time.
+    const due = new Map<() => void, number>()
+    const readyTimer: ReadyTimer = {
+      set: (run, ms) => {
+        due.set(run, ms)
+        return run
+      },
+      clear: handle => {
+        due.delete(handle as () => void)
+      }
+    }
+    /** Runs out the waits outstanding, and says what each asked for. */
+    const runOut = async (): Promise<number[]> => {
+      const waits = [...due]
+      due.clear()
+      await act(async () => {
+        for (const [run] of waits) run()
+      })
+      return waits.map(([, ms]) => ms)
+    }
+    await shown({ readyMs: 10, readyTimer })
     const first = frame()
-    await settle(30)
+    expect(await runOut(), 'the first frame’s wait').deep.equals([10])
     expect(frame()!.style.display).equals('none')
     expect(text()).includes('The map couldn’t load')
     expect(text()).includes('40.02000, -75.22000')
@@ -96,7 +117,7 @@ describe('the map frame', () => {
     expect(frame()!.style.display).equals('block')
     expect(text()).not.includes('The map couldn’t load')
     // The new frame has a wait of its own.
-    await settle(30)
+    expect(await runOut(), 'the new frame’s wait').deep.equals([10])
     expect(text()).includes('The map couldn’t load')
   })
 

@@ -2,26 +2,41 @@ import { createSign } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
+import type { ChoiceParam, Setup, Stage, WorkflowBuilder } from '@mason/types'
 
-// TeamStation for iOS on the Nomac pool and for Android on the DigitalOcean
-// Linux pool. The iOS archive signs an ad hoc build with the master's Apple
-// distribution certificate and publishes it, so a registered device can
-// install it. A master build then re-signs that IPA with the App Store
-// profile and uploads it to TestFlight. Other branches leave that stage
-// skipped. The Android release APK is compiled on Linux, then signed on the
-// node labelled android-signing with the release key, which this file reads
-// from the project's Mason secrets, and published from there. A master
-// production build also compiles a Play bundle, signs it there with the same
-// key, saves it, and the play stage releases it to Google Play's closed
-// testing track (alpha). One platform failing leaves the other running.
+import { buildPlan } from './scripts/buttonIconsBuild.mjs'
+
+// TeamStation prefers an on-prem machine with the builder label and falls
+// back to a cloud pool with that label. Apple builds want a Mac. Android
+// builds take Linux or a Mac. The iOS archive signs an ad hoc build with the
+// master's Apple distribution certificate and publishes it, so a registered
+// device can install it. A master build then re-signs that IPA with the App
+// Store profile and uploads it to TestFlight. Other branches leave that
+// stage skipped. The Android release APK is then signed on the node labelled
+// android-signing with the release key, which this file reads from the
+// project's Mason secrets, and published from there. A master production
+// build also compiles a Play bundle, signs it there with the same key, saves
+// it, and the play stage releases it to Google Play's closed testing track
+// (alpha). One platform failing leaves the other running.
 //
 // The `seat` parameter picks the server the app talks to. A development seat
-// N points the app at https://developN.teamstation.app, and a host name
-// (`e2e-03.teamstation.app`, an end-to-end stack) at that host. Left at `production`,
+// N points the app at https://developN.teamstation.app, and a host name at
+// that host: one of teamstation.app's, or an end-to-end stack's under a domain
+// the project's TS_EXTRA_SEAT_DOMAINS secret names. Left at `production`,
 // a master build keeps the app's own server, and every other branch points
 // at https://develop.teamstation.app. Only a master build of production goes
 // to TestFlight and to Google Play.
+//
+// `holdInputStrip`, off by default, makes the slow-motion test's hold build:
+// scripts/e2e/holdRelease/install.mjs draws every touch into a strip on
+// screen before the native build, so a recording shows each finger down and
+// up. Only a develop build takes it; a stable one refuses it, so it never
+// reaches TestFlight or Google Play. Its builds publish under the
+// `holdInputStrip` variant, never the default one other test runs install.
+// The slow-motion spec names such a build by the app kinds
+// `teamstation-hold-ios` / `teamstation-hold-android`; until
+// teamstation-devops's runner can ask Mason for a build made with a parameter,
+// it Blocks those kinds `mason-gap:test-build-variant`.
 //
 // `master` publishes `app.teamstation.app`. Any other branch, and any build
 // aimed at a development seat, publishes `app.teamstation.develop` under the
@@ -34,23 +49,113 @@ export const STABLE_APP = 'app.teamstation.app'
 export const PHONE_DEVELOP_SCHEME = 'teamstation-develop'
 /** A develop TV build's test-control scheme: its server link. */
 export const TV_DEVELOP_SCHEME = 'teamstationtv-develop'
-/** A host a build may be pointed at by name: one of teamstation.app's. */
+/** A DNS label: lower-case letters, digits and inner dashes, 1–63 long. */
+const DNS_LABEL = '[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+/** A top-level label, which starts with a letter. */
+const DNS_TOP = '[a-z]([a-z0-9-]{0,61}[a-z0-9])?'
+/** A host name: two or more dot-separated labels, no scheme, port or path. */
+const HOST_NAME = `(${DNS_LABEL}\\.)+${DNS_TOP}`
+/** A host a build may be pointed at by name on any project: one of teamstation.app's. */
 export const SEAT_HOST = /^[a-z0-9-]+(\.[a-z0-9-]+)*\.teamstation\.app$/
-/** `production`, a development seat 1–8, or a host name. */
+/**
+ * The project's Mason secret (a value) naming the other domains a seat host
+ * may be under, comma-separated (an end-to-end pool's stacks). Mason gives a
+ * secret only to a stage that declares it, through `ctx.secret`, never the
+ * stage function's `process.env`, so every stage that checks a seat declares
+ * it (`SEAT_SECRETS`). Empty, only teamstation.app's hosts are seats.
+ */
+export const EXTRA_SEAT_DOMAINS = 'TS_EXTRA_SEAT_DOMAINS'
+/**
+ * The secrets a stage that checks the `seat` parameter declares. Production,
+ * a seat 1–8 and a teamstation.app host never read the value, but the build
+ * and tvOS archive stages declare it on every run, master's and develop's
+ * included, rather than only when the seat is another host: `secrets` is
+ * fixed when the graph is made, and the project holds the secret's default
+ * variant for every config, so declaring it never refuses a graph.
+ */
+export const SEAT_SECRETS = [EXTRA_SEAT_DOMAINS]
+const ONE_LABEL = new RegExp(`^${DNS_LABEL}$`)
+const DOMAIN = new RegExp(`^${HOST_NAME}$`)
+
+/**
+ * The domain suffixes in `value`, the `EXTRA_SEAT_DOMAINS` secret. A suffix
+ * that is not a host name throws, so a mistyped secret fails the run.
+ */
+export function extraSeatDomains(value: string | undefined): string[] {
+  const domains = (value ?? '')
+    .split(',')
+    .map(domain => domain.trim())
+    .filter(domain => domain !== '')
+  for (const domain of domains) {
+    if (!DOMAIN.test(domain))
+      throw new Error(
+        `${EXTRA_SEAT_DOMAINS} names ${JSON.stringify(domain)}, which is not a domain`
+      )
+  }
+  return domains
+}
+
+/**
+ * Whether a build may point at `host`: one of teamstation.app's, or one label
+ * (letters, digits and dashes) under a domain the `EXTRA_SEAT_DOMAINS` secret
+ * names. `readDomains` reads that secret, and only for a host outside
+ * teamstation.app.
+ */
+export function seatHostAllowed(
+  host: string,
+  readDomains: () => string | undefined
+): boolean {
+  if (SEAT_HOST.test(host)) return true
+  return extraSeatDomains(readDomains()).some(
+    domain =>
+      host.endsWith(`.${domain}`) &&
+      ONE_LABEL.test(host.slice(0, -domain.length - 1))
+  )
+}
+/**
+ * `production`, a development seat 1–8, or a host name. The master checks
+ * only the shape; the build stages refuse a host outside `seatHostAllowed`.
+ */
 export const SEAT_PARAM = {
   type: 'string',
-  pattern:
-    '^(production|[1-8]|[a-z0-9-]+(\\.[a-z0-9-]+)*\\.teamstation\\.app)$',
+  pattern: `^(production|[1-8]|${HOST_NAME})$`,
   default: 'production'
 } as const
+/**
+ * `true` builds the chat crypto bench into the app (`TS_CHAT_BENCH=1`, the
+ * `/dev/chat-bench` screen); `false`, the default, leaves the build as it was.
+ */
+export const CHAT_BENCH_PARAM: ChoiceParam = {
+  type: 'choice',
+  choices: ['false', 'true'],
+  default: 'false'
+}
+/** Whether the build draws the slow-motion test's touch strip: off unless asked. */
+export const HOLD_INPUT_STRIP_PARAM = {
+  type: 'boolean',
+  default: false
+} as const
+/**
+ * The variant a `holdInputStrip` run publishes its phone builds under, so a
+ * lookup of the default variant (every other test run's) never installs the
+ * instrumented hold build.
+ */
+export const HOLD_VARIANT = 'holdInputStrip'
 export const TV_APP = 'app.teamstation.tv'
+/**
+ * The button-icon principal fixture app (`src/test/buttonIcons.native.tsx`),
+ * which the request-only icon-fixture workflow publishes for the end-to-end
+ * runner (`scripts/build-button-icons-native.mjs`).
+ */
+export const ICON_FIXTURE_APP = 'app.teamstation.app.icons'
 export const DEVELOP_APP = 'app.teamstation.develop'
 export const DEVELOP_DISPLAY_NAME = 'TeamStation Develop'
 export const DIRECTOR_APP = 'app.teamstation.director'
 export const CAMERAMAN_APP = 'app.teamstation.cameraman'
-export const DIRECTOR_DEVELOP_APP = 'app.teamstation.director-develop'
 // A dot, not a hyphen: Android package names allow no hyphen, and Mason
-// publishes an APK only under the app id that is its package.
+// publishes an APK only under the app id that is its package. Director and
+// Distributor use the same form.
+export const DIRECTOR_DEVELOP_APP = 'app.teamstation.director.develop'
 export const CAMERAMAN_DEVELOP_APP = 'app.teamstation.cameraman.develop'
 export const DIRECTOR_DEVELOP_NAME = 'Director Develop'
 export const CAMERAMAN_DEVELOP_NAME = 'Cameraman Develop'
@@ -59,7 +164,7 @@ export const CAMERAMAN_DEVELOP_NAME = 'Cameraman Develop'
 export const DIRECTOR_DEVELOP_SCHEME = 'tsdirector-develop'
 export const CAMERAMAN_DEVELOP_SCHEME = 'tscameraman-develop'
 export const DISTRIBUTOR_APP = 'app.teamstation.distributor'
-export const DISTRIBUTOR_DEVELOP_APP = 'app.teamstation.distributor-develop'
+export const DISTRIBUTOR_DEVELOP_APP = 'app.teamstation.distributor.develop'
 export const DISTRIBUTOR_NAME = 'TS Distributor'
 export const DISTRIBUTOR_DEVELOP_NAME = 'Distributor Develop'
 // The iOS app's Notification Service Extension, `<app id>.notifications`,
@@ -88,18 +193,27 @@ export function serverLogDsn(apiOrigin: string, project = 101): string {
 }
 const CAMERAMAN_APK_DIR =
   'mobile/apps/tsCameramanAndroid/app/build/outputs/apk/release'
-const IOS = { type: 'nomac', os: 'macos', arch: 'arm64' } as const
-// Nomac ships one Xcode and cannot install another. 27.0, 27.1, and 27.2
-// all place; the node uses the newest of those it has.
+// A Nomac machine ships one Xcode and cannot install another. 27.0, 27.1,
+// and 27.2 all place; the node uses the newest of those it has.
 const NOMAC_XCODE = '>=27.0 <27.3'
-const ANDROID = { type: 'do-linux', os: 'linux', arch: 'x64' } as const
+const APPLE = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+] as const
+const ANDROID = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+] as const
 const SIGN = {
-  type: 'macos-arm64',
+  type: 'on-prem',
   os: 'macos',
   arch: 'arm64',
   labels: ['android-signing']
 } as const
-const APPLE = { type: 'macos-arm64', os: 'macos', arch: 'arm64' } as const
 // The external TestFlight group, which App Store Connect fills by hand.
 const TESTFLIGHT_GROUP = 'TeamStation testers'
 // The same shape ctx.apple.archive and ctx.apple.resign accept.
@@ -231,6 +345,35 @@ export function applyTvDevelopScheme(root: string): void {
   )
 }
 
+/**
+ * Draws the slow-motion test's touch strip into the checkout before its
+ * native build, when the run asks for `holdInputStrip`. A develop build
+ * only: a stable build that asks is refused, before anything is built.
+ */
+export async function applyHoldInputStrip(
+  ctx: Pick<Stage, 'sh'> & {
+    run?: { params?: Readonly<Record<string, unknown>> }
+  },
+  app: string
+): Promise<void> {
+  if (ctx.run?.params?.holdInputStrip !== true) return
+  if (app !== DEVELOP_APP) {
+    throw new Error(
+      `holdInputStrip makes a test build of ${DEVELOP_APP}, never ${app}`
+    )
+  }
+  await ctx.sh('node scripts/e2e/holdRelease/install.mjs .')
+}
+
+/** The publish variant of a phone build: HOLD_VARIANT for a hold build, else the default. */
+export function holdVariant(ctx: {
+  run?: { params?: Readonly<Record<string, unknown>> }
+}): { variant?: string } {
+  return ctx.run?.params?.holdInputStrip === true
+    ? { variant: HOLD_VARIANT }
+    : {}
+}
+
 export function setup(m: Setup): void {
   m.apiVersion(1)
   const app = appIdOf({
@@ -242,7 +385,9 @@ export function setup(m: Setup): void {
     'build',
     {
       params: {
-        seat: SEAT_PARAM
+        seat: SEAT_PARAM,
+        chatBench: CHAT_BENCH_PARAM,
+        holdInputStrip: HOLD_INPUT_STRIP_PARAM
       }
     },
     w => {
@@ -261,13 +406,14 @@ export function setup(m: Setup): void {
     },
     w => {
       w.stage('archive', {
-        on: IOS,
+        on: APPLE,
         tools: { node: '24', xcode: NOMAC_XCODE, cocoapods: '1.16.2' },
         timeout: '6h',
         apple: { distribution: 'adHoc', app: TV_APP, platform: 'tvos' },
         publishes: [TV_APP],
         buildNumbers: [TV_APP],
         cache: [{ key: 'npm', paths: ['~/.npm'] }],
+        secrets: [...SEAT_SECRETS],
         run: buildTv
       })
       // Like the phone app's release: a master production build re-signs
@@ -302,7 +448,7 @@ export function setup(m: Setup): void {
     w => {
       w.stage('archive', {
         on: APPLE,
-        tools: { node: '24', xcode: '26.6', brew: ['xcodegen'] },
+        tools: { node: '24', xcode: NOMAC_XCODE, brew: ['xcodegen'] },
         timeout: '6h',
         apple: { distribution: 'adHoc', app: directorApp },
         publishes: [directorApp],
@@ -326,7 +472,7 @@ export function setup(m: Setup): void {
             {
               name: 'archive',
               on: APPLE,
-              tools: { node: '24', xcode: '26.6', brew: ['xcodegen'] },
+              tools: { node: '24', xcode: NOMAC_XCODE, brew: ['xcodegen'] },
               timeout: '6h',
               apple: { distribution: 'adHoc', app: cameramanApp },
               publishes: [cameramanApp],
@@ -404,6 +550,15 @@ export function setup(m: Setup): void {
       })
     }
   )
+  m.buildNumber(ICON_FIXTURE_APP, {
+    format: 'YYMMDDCC',
+    timeZone: 'America/Los_Angeles'
+  })
+  // Request-only: the end-to-end runner asks for it when a scenario needs
+  // the fixture app (button-icons-fixture-ios, -android).
+  m.workflow('icon-fixture', { triggers: [{ request: true }] }, w => {
+    iconFixtureStages(w)
+  })
 }
 
 function buildStages(w: WorkflowBuilder, app: string): void {
@@ -413,7 +568,7 @@ function buildStages(w: WorkflowBuilder, app: string): void {
       ios: [
         {
           name: 'archive',
-          on: IOS,
+          on: APPLE,
           // Nomac ships one Xcode and cannot install another. Rust is
           // installed into the worker tools directory; the archive
           // environment points the Xcode script phase at that cargo.
@@ -428,6 +583,7 @@ function buildStages(w: WorkflowBuilder, app: string): void {
           publishes: [app],
           buildNumbers: [app],
           cache: [{ key: 'npm', paths: ['~/.npm'] }],
+          secrets: [...SEAT_SECRETS],
           run: buildIos
         },
         {
@@ -470,7 +626,7 @@ function buildStages(w: WorkflowBuilder, app: string): void {
           // Gradle reads the Maps key from the environment into the manifest's
           // com.google.android.geo.API_KEY for the native event map, and
           // compileAndroid copies google-services.json into the app for FCM.
-          secrets: [MAPS_KEY_SECRET, GOOGLE_SERVICES_SECRET],
+          secrets: [MAPS_KEY_SECRET, GOOGLE_SERVICES_SECRET, ...SEAT_SECRETS],
           run: compileAndroid
         },
         {
@@ -506,6 +662,83 @@ function buildStages(w: WorkflowBuilder, app: string): void {
 }
 
 /**
+ * The icon fixture's builds, on the nodes `build`'s use: iOS builds the
+ * simulator app and an unsigned device app with the fixture script, signs
+ * the device app with the ad hoc profile, and publishes it as the default
+ * variant beside the simulator app zipped as variant `simulator`, both under
+ * the run's number; Android compiles the fixture APK, and the signing node
+ * signs it with the release key and publishes it.
+ */
+function iconFixtureStages(w: WorkflowBuilder): void {
+  w.parallel(
+    'build',
+    {
+      ios: [
+        {
+          name: 'fixture',
+          on: APPLE,
+          tools: {
+            node: '24',
+            xcode: NOMAC_XCODE,
+            cocoapods: '1.16.2',
+            rust: '1.98.0'
+          },
+          timeout: '6h',
+          apple: {
+            distribution: 'adHoc',
+            app: ICON_FIXTURE_APP,
+            bundleIds: bundleIdsOf(ICON_FIXTURE_APP)
+          },
+          publishes: [ICON_FIXTURE_APP],
+          buildNumbers: [ICON_FIXTURE_APP],
+          cache: [{ key: 'npm', paths: ['~/.npm'] }],
+          run: buildIconFixtureIos
+        }
+      ],
+      android: [
+        {
+          name: 'compile',
+          on: ANDROID,
+          tools: {
+            node: '24',
+            java: '17',
+            rust: '1.98.0',
+            apt: ['build-essential'],
+            android: [
+              'platforms;android-37.0',
+              'build-tools;37.0.0',
+              'ndk;27.1.12297006',
+              'cmake;3.22.1'
+            ],
+            androidLicenses: 'accept'
+          },
+          timeout: '6h',
+          buildNumbers: [ICON_FIXTURE_APP],
+          cache: [{ key: 'npm', paths: ['~/.npm'] }],
+          run: compileIconFixtureAndroid
+        },
+        {
+          name: 'sign',
+          on: SIGN,
+          tools: {
+            node: '24',
+            java: '17',
+            android: ['build-tools;37.0.0'],
+            androidLicenses: 'accept'
+          },
+          timeout: '1h',
+          publishes: [ICON_FIXTURE_APP],
+          buildNumbers: [ICON_FIXTURE_APP],
+          secrets: [...RELEASE_SIGNING_SECRETS],
+          run: signIconFixtureAndroid
+        }
+      ]
+    },
+    { failFast: false }
+  )
+}
+
+/**
  * The environment that points the app at this run's server. Babel inlines
  * `TS_API_BASE_URL` into the bundle (`src/app/native/config.ts`). A master
  * build explicitly names production. Any
@@ -515,7 +748,32 @@ function buildStages(w: WorkflowBuilder, app: string): void {
  * talks to (`serverLogDsn`); the production build is left as it was.
  */
 export function seatEnvironment(
-  ctx: Pick<Stage, 'run'>
+  ctx: Pick<Stage, 'run' | 'secret'>
+): Record<string, string> {
+  refuseBenchOnMaster(ctx)
+  const environment = serverEnvironment(ctx)
+  // A bench build (`chatBench` true) carries the chat crypto bench; Babel
+  // inlines the flag (babel.config.js). The default leaves it out.
+  if (ctx.run.params?.chatBench === 'true') environment.TS_CHAT_BENCH = '1'
+  return environment
+}
+
+/**
+ * Refuses a bench build (`chatBench` true) on master: master's production
+ * run goes on to the release stages (TestFlight, Google Play), and the chat
+ * crypto bench must never reach them. The build stages and the release
+ * stages each call this, so such a run fails before anything is published.
+ */
+export function refuseBenchOnMaster(ctx: Pick<Stage, 'run'>): void {
+  if (ctx.run.params?.chatBench === 'true' && isMasterBranch(ctx.run.branch)) {
+    throw new Error(
+      'A chat bench build (chatBench true) is never made on master: its production run releases to TestFlight and Google Play'
+    )
+  }
+}
+
+function serverEnvironment(
+  ctx: Pick<Stage, 'run' | 'secret'>
 ): Record<string, string> {
   const seat = ctx.run.params?.seat ?? 'production'
   const branch = ctx.run.branch
@@ -533,7 +791,10 @@ export function seatEnvironment(
   }
   if (
     typeof seat !== 'string' ||
-    !(/^[1-8]$/.test(seat) || SEAT_HOST.test(seat))
+    !(
+      /^[1-8]$/.test(seat) ||
+      seatHostAllowed(seat, () => ctx.secret(EXTRA_SEAT_DOMAINS))
+    )
   ) {
     throw new Error(`Unknown seat ${String(seat)}`)
   }
@@ -594,30 +855,18 @@ function appVersion(ctx: Stage): string {
 }
 
 /**
- * The Socket CLI a build installs through. Pinned: 1.17.0 (2026-11-26) turned
- * away the public credential a worker with no token uses ("The retired public
- * Socket API credential cannot be used for authentication"), and every build
- * failed at `socket npm ci`. Move it only to a release a build has passed on.
+ * Aikido Safe Chain, which a build installs dependencies through. It checks
+ * every package npm downloads against Aikido's malware list and stops the
+ * install on a hit. It needs no account or token. Pinned, and installed per
+ * checkout rather than onto the worker, so a build never changes the worker's
+ * own npm.
  */
-const SOCKET_CLI = '@socketsecurity/cli@1.16.1'
+const SAFE_CHAIN = '@aikidosec/safe-chain@1.5.31'
 
-/**
- * Installs dependencies through Socket. A quota refusal or a worker with no
- * Socket token installs with npm; any other Socket failure stops the build.
- */
+/** Installs dependencies through Aikido Safe Chain. */
 async function install(ctx: Stage, cwd?: string): Promise<void> {
-  await ctx.sh(`npm install --prefix .mason-tools ${SOCKET_CLI}`, { cwd })
-  const scanned = await ctx.sh('.mason-tools/node_modules/.bin/socket npm ci', {
-    cwd,
-    env: { SOCKET_CLI_ACCEPT_RISKS: '1' },
-    allowFailure: true
-  })
-  if (scanned.code === 0) return
-  const detail = `${scanned.stdout}\n${scanned.stderr}`
-  if (!/429|Insufficient quota|requires an API token/.test(detail)) {
-    throw new Error(`socket npm ci failed with exit code ${scanned.code}`)
-  }
-  await ctx.sh('npm ci', { cwd })
+  await ctx.sh(`npm install --prefix .mason-tools ${SAFE_CHAIN}`, { cwd })
+  await ctx.sh('.mason-tools/node_modules/.bin/aikido-npm ci', { cwd })
 }
 
 /**
@@ -661,13 +910,13 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
   if (app === DEVELOP_APP) applyDevelopIdentity(developRoot(ctx))
+  await applyHoldInputStrip(ctx, app)
   // The ExpoModulesJSI slice is a nested xcodebuild with a clean environment,
   // so the archive setting below does not apply to it.
   await ctx.sh('node scripts/deploy/patchExpoModulesJsi.mjs')
   await ctx.sh('pod install', { cwd: 'ios' })
   const build = ctx.getBuildNumber(app)
   const version = appVersion(ctx)
-  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
   const archived = await ctx.apple.archive({
     workspace: 'ios/TeamStation.xcworkspace',
     scheme: 'TeamStation',
@@ -685,9 +934,7 @@ export async function buildIos(ctx: Stage): Promise<void> {
       `TS_NSE_ENTITLEMENTS=${NSE_ENTITLEMENTS}`
     ],
     env: {
-      CARGO_HOME: `${rustRoot}/cargo`,
-      RUSTUP_HOME: `${rustRoot}/rustup`,
-      PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`,
+      ...rustEnvironment(),
       ...seatEnvironment(ctx),
       ...provenanceEnvironment(ctx, version, build)
     }
@@ -696,7 +943,12 @@ export async function buildIos(ctx: Stage): Promise<void> {
   await ctx.stash('ios-adhoc', relativeIpa(ctx, archived.ipa))
   await ctx.artifacts.save('ios-ipa', archived.ipa)
   await ctx.artifacts.save('ios-dsym', archived.dsyms)
-  await ctx.publish({ app, platform: 'ios', path: archived.ipa })
+  await ctx.publish({
+    app,
+    platform: 'ios',
+    path: archived.ipa,
+    ...holdVariant(ctx)
+  })
 }
 
 function relativeIpa(ctx: Stage, file: string): string {
@@ -738,6 +990,7 @@ async function uploadAppStore(
 }
 
 export async function releaseIos(ctx: Stage): Promise<void> {
+  refuseBenchOnMaster(ctx)
   await ctx.unstash('ios-adhoc')
   const packed = await ctx.fs.glob('**/*.ipa')
   const input = packed[0]
@@ -888,32 +1141,51 @@ function releaseSigningEnv(ctx: Stage): Record<string, string> {
   }
 }
 
+/**
+ * Makes the debug keystore the release build type signs with first (the
+ * sign stage signs again with the release key), unless it is there.
+ */
+const DEBUG_KEYSTORE = [
+  'test -f app/debug.keystore || keytool -genkeypair',
+  '-keystore app/debug.keystore -alias androiddebugkey',
+  '-keyalg RSA -keysize 2048 -validity 10000',
+  '-storepass android -keypass android',
+  "-dname 'CN=Android Debug,O=Android,C=US'"
+].join(' ')
+
+/**
+ * The environment that puts the stage's Rust toolchain first. Its root is the
+ * one Mason installed for the stage (the parent of the `RUSTUP_HOME` it sets),
+ * which lives in the worker's own data directory; without one, the default
+ * worker's `~/.mason`.
+ */
+export function rustEnvironment(
+  env: NodeJS.ProcessEnv = process.env
+): Record<string, string> {
+  const rustRoot =
+    env.RUSTUP_HOME != null
+      ? path.dirname(env.RUSTUP_HOME)
+      : `${env.HOME}/.mason/tools/rust/1.98.0`
+  return {
+    CARGO_HOME: `${rustRoot}/cargo`,
+    RUSTUP_HOME: `${rustRoot}/rustup`,
+    PATH: `${rustRoot}/cargo/bin:${env.PATH ?? ''}`
+  }
+}
+
 export async function compileAndroid(ctx: Stage): Promise<void> {
   await install(ctx)
   const app = runApp(ctx)
   if (app === DEVELOP_APP) applyDevelopIdentity(developRoot(ctx))
+  await applyHoldInputStrip(ctx, app)
   copyGoogleServices(
     ctx.workspace ?? process.cwd(),
     ctx.secretFile(GOOGLE_SERVICES_SECRET)
   )
   const build = ctx.getBuildNumber(app)
   const version = appVersion(ctx)
-  await ctx.sh(
-    [
-      'test -f app/debug.keystore || keytool -genkeypair',
-      '-keystore app/debug.keystore -alias androiddebugkey',
-      '-keyalg RSA -keysize 2048 -validity 10000',
-      '-storepass android -keypass android',
-      "-dname 'CN=Android Debug,O=Android,C=US'"
-    ].join(' '),
-    { cwd: 'android' }
-  )
-  const rustRoot = `${process.env.HOME}/.mason/tools/rust/1.98.0`
-  const rustEnv = {
-    CARGO_HOME: `${rustRoot}/cargo`,
-    RUSTUP_HOME: `${rustRoot}/rustup`,
-    PATH: `${rustRoot}/cargo/bin:${process.env.PATH ?? ''}`
-  }
+  await ctx.sh(DEBUG_KEYSTORE, { cwd: 'android' })
+  const rustEnv = rustEnvironment()
   await ctx.sh('cargo install cargo-ndk', { env: rustEnv })
   const gradleEnv = {
     ...rustEnv,
@@ -967,7 +1239,12 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (apk == null) throw new Error('No release APK was signed')
   const app = runApp(ctx)
   await ctx.artifacts.save('android-apk', apk)
-  await ctx.publish({ app, platform: 'android', path: apk })
+  await ctx.publish({
+    app,
+    platform: 'android',
+    path: apk,
+    ...holdVariant(ctx)
+  })
   if (app !== STABLE_APP) return
   await ctx.sh(signAabScript(path.dirname(AAB_GLOB)), {
     env: releaseSigningEnv(ctx)
@@ -977,6 +1254,107 @@ export async function signAndroid(ctx: Stage): Promise<void> {
   if (bundle == null) throw new Error('No release bundle was signed')
   await ctx.artifacts.save('android-aab', bundle)
   await ctx.stash(PLAY_BUNDLE_STASH, [bundle])
+}
+
+/** Where the icon fixture's builds are made, inside the workspace. */
+export const ICON_FIXTURE_DIR = 'build/icon-fixture'
+const ICON_FIXTURE_SCRIPT = 'node scripts/build-button-icons-native.mjs'
+const ICON_FIXTURE_APK = `${ICON_FIXTURE_DIR}/android/app-iconFixture.apk`
+const ICON_FIXTURE_STASH = 'icon-fixture-android'
+/** The variant an iOS simulator app is published as, beside the device build. */
+export const SIMULATOR_VARIANT = 'simulator'
+/**
+ * The ABI the fixture APK is built for: every Android phone in the device
+ * mesh and every emulator on an Apple silicon Mac runs arm64.
+ */
+export const ICON_FIXTURE_ABI = 'arm64-v8a'
+
+/**
+ * The icon fixture for iOS, numbered as the run: the principal fixture's
+ * simulator app, zipped and published as variant `simulator`, and its
+ * device app, signed here with the ad hoc profile and published as the
+ * default variant.
+ */
+export async function buildIconFixtureIos(ctx: Stage): Promise<void> {
+  await install(ctx)
+  // The ExpoModulesJSI slice is a nested xcodebuild, as in buildIos.
+  await ctx.sh('node scripts/deploy/patchExpoModulesJsi.mjs')
+  await ctx.sh('pod install', { cwd: 'ios' })
+  const build = ctx.getBuildNumber(ICON_FIXTURE_APP)
+  const version = appVersion(ctx)
+  const numbered = {
+    ...rustEnvironment(),
+    TS_ICON_VERSION: version,
+    TS_ICON_BUILD_NUMBER: build
+  }
+  const simulator = `${ICON_FIXTURE_DIR}/simulator`
+  const device = `${ICON_FIXTURE_DIR}/device`
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} ios principal`, {
+    env: { ...numbered, TS_ICON_FIXTURE_DIR: simulator }
+  })
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} ios principal device`, {
+    env: { ...numbered, TS_ICON_FIXTURE_DIR: device }
+  })
+  const signed = await ctx.apple.resign({
+    path: workspacePath(ctx, `${device}/IconFixture.ipa`),
+    version,
+    buildNumber: build
+  })
+  const zip = `${simulator}/IconFixture.app.zip`
+  // The simulator app where the fixture build left it, as its plan names it.
+  const app = buildPlan({
+    platform: 'ios',
+    kind: 'principal',
+    target: 'simulator',
+    env: { TS_ICON_FIXTURE_DIR: workspacePath(ctx, simulator) }
+  }).output
+  await ctx.sh(`ditto -c -k --keepParent ${app} ${zip}`)
+  await ctx.artifacts.save('icon-fixture-ipa', signed.ipa)
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'ios',
+    path: signed.ipa
+  })
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'ios',
+    path: workspacePath(ctx, zip),
+    variant: SIMULATOR_VARIANT
+  })
+}
+
+/** The icon fixture's APK for Android, numbered as the run, stashed for the sign stage. */
+export async function compileIconFixtureAndroid(ctx: Stage): Promise<void> {
+  await install(ctx)
+  const build = ctx.getBuildNumber(ICON_FIXTURE_APP)
+  const version = appVersion(ctx)
+  await ctx.sh(DEBUG_KEYSTORE, { cwd: 'android' })
+  const rust = rustEnvironment()
+  await ctx.sh('cargo install cargo-ndk', { env: rust })
+  await ctx.sh(`${ICON_FIXTURE_SCRIPT} android principal`, {
+    env: {
+      ...rust,
+      TS_ICON_FIXTURE_DIR: path.dirname(ICON_FIXTURE_APK),
+      TS_ICON_ANDROID_ABI: ICON_FIXTURE_ABI,
+      TS_ICON_VERSION: version,
+      TS_ICON_BUILD_NUMBER: build
+    }
+  })
+  await ctx.stash(ICON_FIXTURE_STASH, [ICON_FIXTURE_APK])
+}
+
+/** Signs the icon fixture's APK with the release key and publishes it. */
+export async function signIconFixtureAndroid(ctx: Stage): Promise<void> {
+  await ctx.unstash(ICON_FIXTURE_STASH)
+  await ctx.sh(signApkScript(path.dirname(ICON_FIXTURE_APK)), {
+    env: releaseSigningEnv(ctx)
+  })
+  await ctx.artifacts.save('icon-fixture-apk', ICON_FIXTURE_APK)
+  await ctx.publish({
+    app: ICON_FIXTURE_APP,
+    platform: 'android',
+    path: ICON_FIXTURE_APK
+  })
 }
 
 /**
@@ -1166,6 +1544,7 @@ async function releaseInPlayEdit(
 
 /** Releases the signed Play bundle to the closed-testing track. */
 export async function releasePlayTesting(ctx: Stage): Promise<void> {
+  refuseBenchOnMaster(ctx)
   await ctx.unstash(PLAY_BUNDLE_STASH)
   const bundles = await ctx.fs.glob(AAB_GLOB)
   const bundle = bundles[0]

@@ -2,8 +2,10 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 import { PNG } from 'pngjs'
 
+import { BlockedError } from '../../../core/result'
 import { drawnPicture } from '../clockReader.test'
 import {
+  BROWSER_HEVC_GAP,
   ChromeSurface,
   clocksFromFrames,
   compareReads,
@@ -11,6 +13,8 @@ import {
   pageBlock,
   type PageRead,
   parsePageRead,
+  PLAYBACK_SCRIPT,
+  type PlaybackRead,
   READ_SCRIPT
 } from './chrome'
 import { type Call, fakeDevice, noSleep } from './fakes.test'
@@ -301,6 +305,117 @@ describe('the Chrome surface', function () {
         (e: unknown) => (e as Error).message
       )
     ).equals('Element not found')
+  })
+
+  describe('a join whose page never plays', function () {
+    // Every tile still loading: no frame decoded, and no timeline for the bar.
+    const loading = read(
+      Object.fromEntries(
+        ['PhoneA', 'PhoneB', 'Synthetic'].map(angle => [
+          angle,
+          {
+            currentTime: 0,
+            readyState: 0,
+            frames: 0,
+            notice: 'Camera loading…'
+          }
+        ])
+      ),
+      { bar: null }
+    )
+    function stuck(
+      playback: PlaybackRead | (() => never),
+      later: PageRead[] = []
+    ): { surface: ChromeSurface; slept: number[] } {
+      const slept: number[] = []
+      let reads = 0
+      const surface = new ChromeSurface({
+        device: fakeDevice().device,
+        page: {
+          evaluate: async (script: string) => {
+            if (script === PLAYBACK_SCRIPT) {
+              return typeof playback === 'function'
+                ? playback()
+                : JSON.stringify(playback)
+            }
+            expect(script).equals(READ_SCRIPT)
+            return JSON.stringify(later[reads++] ?? loading)
+          }
+        },
+        gameUrl: 'https://app.example.test/games/game_0000',
+        sleep: async ms => {
+          slept.push(ms)
+        }
+      })
+      return { surface, slept }
+    }
+    const errors = (code: number | null): PlaybackRead['tiles'] =>
+      ['PhoneA', 'PhoneB', 'Synthetic'].map(angle => ({
+        angle,
+        video: true,
+        error: code
+      }))
+    const rejection = async (surface: ChromeSurface): Promise<Error> =>
+      await surface.join().then(
+        () => {
+          throw new Error('the join resolved')
+        },
+        (error: unknown) => error as Error
+      )
+
+    it('is Blocked after a minute, naming the notices, the HEVC answer and each video error', async function () {
+      const { surface, slept } = stuck({ hevc: true, tiles: errors(4) })
+      const error = await rejection(surface)
+      expect(error).instanceOf(BlockedError)
+      expect(slept.reduce((sum, ms) => sum + ms, 0)).equals(60_000)
+      expect(error.message).not.match(/^mason-gap:/)
+      expect(error.message).equals(
+        'chrome: no picture and no bar on the page 60 s after joining; ' +
+          `MediaSource.isTypeSupported('video/mp4; codecs="hvc1.1.6.L120.90"') true; ` +
+          'tiles: PhoneA: "Camera loading…", video error 4; ' +
+          'PhoneB: "Camera loading…", video error 4; ' +
+          'Synthetic: "Camera loading…", video error 4'
+      )
+    })
+
+    it('is Blocked mason-gap:browser-hevc when the page cannot take HEVC', async function () {
+      const { surface } = stuck({ hevc: false, tiles: errors(null) })
+      const error = await rejection(surface)
+      expect(error).instanceOf(BlockedError)
+      expect(error.message.startsWith(`${BROWSER_HEVC_GAP}: chrome: `)).equals(
+        true
+      )
+      expect(error.message).contains('no video error')
+    })
+
+    it('says so when the page could not be asked, or had no MediaSource', async function () {
+      const unasked = await rejection(
+        stuck(() => {
+          throw new Error('target closed')
+        }).surface
+      )
+      expect(unasked).instanceOf(BlockedError)
+      expect(unasked.message).contains('unasked (target closed)')
+      expect(unasked.message).contains('PhoneA: "Camera loading…", no video')
+      const bare = await rejection(stuck({ hevc: null, tiles: [] }).surface)
+      expect(bare.message).contains('unanswered (no MediaSource)')
+    })
+
+    it('goes on once a tile decodes its first frame, or the bar comes', async function () {
+      const framed = read(
+        { PhoneA: { frames: 1, readyState: 0 } },
+        { bar: null }
+      )
+      const first = stuck({ hevc: true, tiles: [] }, [loading, loading, framed])
+      await first.surface.join()
+      expect(first.slept).deep.equals([2000, 2000])
+      const barred = stuck({ hevc: true, tiles: [] }, [
+        loading,
+        { ...loading, bar: read().bar }
+      ])
+      await barred.surface.join()
+      expect(barred.slept).deep.equals([2000])
+    })
   })
 
   it("pauses and plays with a click on the grid's centre square", async function () {

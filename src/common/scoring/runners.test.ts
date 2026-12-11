@@ -680,6 +680,42 @@ describe('the batter on a ball in play', function () {
 })
 
 describe('runners between pitches', function () {
+  for (const outBeforeBallTwo of [false, true])
+    it(`exports the out count at the delayed wild pitch with a putout ${outBeforeBallTwo ? 'before' : 'after'} ball two`, function () {
+      const selected = after(walk(walk(game())), ball)
+      const caught = out(1, '3B', [F.C, F['3B']], 'Caught Stealing')
+      const state = after(
+        selected,
+        ...(outBeforeBallTwo ? [caught, ball] : [ball, caught]),
+        move(2, '2B', {
+          reason: 'Wild Pitch',
+          pitchReference: selected.recentPitch!
+        })
+      )
+      const document = currentDocumentOf(
+        state,
+        state.liveData.plays.currentPlay,
+        { setupBefore: setupOf(selected), actions: [] }
+      )
+      const events = document.playEvents as Array<{
+        details: { eventType?: string }
+        count: { balls: number; strikes: number; outs: number }
+      }>
+      const index = events.findIndex(
+        event => event.details.eventType === 'wild_pitch'
+      )
+      expect(events[index].count).deep.equals({
+        balls: 1,
+        strikes: 0,
+        outs: Number(outBeforeBallTwo)
+      })
+      expect(events[index + 1].count).deep.equals({
+        balls: 2,
+        strikes: 0,
+        outs: Number(outBeforeBallTwo)
+      })
+    })
+
   it('steals, and records a runner action on the play', function () {
     let state = after(single(game()), close)
     state = after(state, { type: 'baseRunning', kind: 'steal', runner: 1 })

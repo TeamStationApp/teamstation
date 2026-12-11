@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  BackHandler,
   Keyboard,
   Platform,
   Pressable,
@@ -17,6 +16,7 @@ import { ChatOverlayPortal } from '../chat/ChatOverlayHost'
 import { bindPopupKeys } from '../chat/chatWebInteractions'
 import { TextField } from '../components'
 import { PersonSearchRow } from '../components/PersonSearchRow'
+import { useHardwareBack } from '../hooks/useHardwareBack'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -74,24 +74,35 @@ export function PeopleAccountSearch({
   const isOpen = anchor != null
   useEffect(() => {
     if (!isOpen) return
-    const unbind = bindPopupKeys(field.current, close, false)
-    const back = BackHandler.addEventListener('hardwareBackPress', () => {
-      close()
-      return true
-    })
-    return () => {
-      unbind()
-      back.remove()
-    }
+    return bindPopupKeys(field.current, close, false)
   }, [isOpen, close])
+  const back = useCallback(() => {
+    close()
+    return true
+  }, [close])
+  useHardwareBack(isOpen, back)
   useEffect(() => {
     // The portal is outside keyboard avoidance. Keep its available height even
-    // when the keyboard opened before the first query.
+    // when the keyboard opened before the first query. A frame change keeps
+    // open results, moved to the field: iOS changes the frame after a typed
+    // key, when the keyboard's suggestion strip updates.
     const shown = Keyboard.addListener(
       Platform.OS === 'ios' ? 'keyboardWillChangeFrame' : 'keyboardDidShow',
       event => {
         setKeyboardTop(event.endCoordinates.screenY)
-        close()
+        field.current?.measureInWindow((x, y, width, height) => {
+          // A field that has not moved keeps its anchor: no results drawn
+          // again for a frame change after each typed key.
+          setAnchor(open =>
+            open == null ||
+            (open.x === x &&
+              open.y === y &&
+              open.width === width &&
+              open.height === height)
+              ? open
+              : { x, y, width, height }
+          )
+        })
       }
     )
     const hidden = Keyboard.addListener(

@@ -1,26 +1,33 @@
-import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
 import { writeFile } from 'node:fs/promises'
-import { promisify } from 'node:util'
 
+import {
+  clear as clearLink,
+  DROPPED,
+  type ShapedDevice,
+  shapeLink,
+  type TrafficShape
+} from '../../../e2e/rigs/platform/phoneNetwork'
 import type { ConcurrentScoringRig } from './concurrentScoring'
 
-const exec = promisify(execFile)
+/** The impaired link both phones score through before the outage. */
+export const IMPAIRED: TrafficShape = {
+  latencyMs: 500,
+  jitterMs: 100,
+  lossPct: 2,
+  mbit: 1
+}
 
-/** Real routed impairment, restored even when a scoring assertion fails. */
+/**
+ * Real routed impairment, restored even when a scoring assertion fails. Each
+ * phone's link is shaped through Mason's per-device shaping
+ * (`e2e/rigs/platform/phoneNetwork`), never by this machine; a phone Mason
+ * cannot shape blocks with `mason-gap:network-shaping`. `older` is the scorer
+ * whose traffic is held while the other authors a newer pitch.
+ */
 export async function networkRecovery(
-  rig: ConcurrentScoringRig
+  rig: ConcurrentScoringRig,
+  older: 0 | 1
 ): Promise<void> {
-  const ips = [process.env.TS_CONCURRENT_IP_A, process.env.TS_CONCURRENT_IP_B]
-  assert(ips.every(ip => ip != null && /^(\d{1,3}\.){3}\d{1,3}$/.test(ip)))
-  const shapingUrl = process.env.TS_NETWORK_SHAPING_URL
-  assert(
-    shapingUrl != null,
-    'Supply the authorized test network shaping API URL'
-  )
-  assert.notEqual(ips[0], ips[1])
-  const older = Number(process.env.TS_CONCURRENT_OLDER_AUTHOR ?? 0)
-  assert(older === 0 || older === 1)
   const newer = 1 - older
   const evidence: unknown[] = []
   const record = async (value: unknown): Promise<void> => {
@@ -30,35 +37,39 @@ export async function networkRecovery(
       JSON.stringify(evidence, null, 2)
     )
   }
-  const api = async (path: string, body?: unknown): Promise<any> => {
-    const args = ['-sk', '--fail', '--max-time', '10', `${shapingUrl}/${path}`]
-    if (body != null)
-      args.push(
-        '-H',
-        'Content-Type: application/json',
-        '-d',
-        JSON.stringify(body)
-      )
-    const response = await exec('curl', args)
-    return JSON.parse(response.stdout)
+  const phones = (): ShapedDevice[] => [rig.clients[0].m, rig.clients[1].m]
+  const shape = async (index: number, values: TrafficShape): Promise<void> => {
+    await shapeLink(phones()[index], values)
+    await record({ shape: { phone: index, ...values } })
   }
-  const devices = (await api('devices')) as { devices: Array<{ ip: string }> }
-  assert(
-    ips.every(ip =>
-      devices.devices.some((device: { ip: string }) => device.ip === ip)
-    ),
-    'Both phones must be on a test VLAN'
-  )
-  const before = (await api('shape')) as { shapes: Array<{ ip: string }> }
-  assert(
-    !before.shapes.some((shape: { ip: string }) => ips.includes(shape.ip)),
-    'A phone already has a shape; do not replace another test’s setting'
-  )
-  const shape = async (shapes: unknown[]): Promise<void> => {
-    await record({ shape: await api('shape', { merge: true, shapes }) })
-  }
+  // Each phone is cleared even when the other's clear fails; the first
+  // failure is thrown once both have been tried. The clears are recorded
+  // after: a failed write of the evidence is named as that, never taken for
+  // a failed clear, and never hides one.
   const clear = async (): Promise<void> => {
-    await shape(ips.map(ip => ({ ip })))
+    const failures: unknown[] = []
+    const cleared: number[] = []
+    for (const [index, phone] of phones().entries()) {
+      try {
+        await clearLink(phone)
+        cleared.push(index)
+      } catch (error) {
+        failures.push(error)
+      }
+    }
+    try {
+      for (const index of cleared)
+        await record({ shape: { phone: index, cleared: true } })
+    } catch (error) {
+      if (failures.length === 0)
+        throw new Error(
+          `Writing network-recovery.json failed after the phones were cleared: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+          { cause: error }
+        )
+    }
+    if (failures.length > 0) throw failures[0]
   }
   const count = async (): Promise<{ balls?: unknown; strikes?: unknown }> => {
     const read = await rig.api.gameEvents(rig.fixture.ids.game)
@@ -111,33 +122,16 @@ export async function networkRecovery(
     }, 'both scorers and saved game to agree')
   }
   await rig.open()
-  let owned = false
+  let failed = false
   try {
-    await record({
-      baselineRtt: (await exec('ping', ['-c', '3', ips[0]!])).stdout
-    })
-    owned = true
-    await shape(
-      ips.map(ip => ({
-        ip,
-        latencyMs: 500,
-        jitterMs: 100,
-        lossPct: 2,
-        mbit: 1
-      }))
-    )
-    await record({
-      shapedRtt: (await exec('ping', ['-c', '3', ips[0]!])).stdout,
-      statsBefore: await api('stats')
-    })
+    for (const index of [0, 1]) await shape(index, IMPAIRED)
     const started = Date.now()
     await rig.pitch(0, 'Ball', true)
     await record({ action: 'Ball', author: 0, started, finished: Date.now() })
     await synced(1, 0, started)
-    await record({ statsAfter: await api('stats') })
     await clear()
     // Hold the older scorer’s routed traffic. WDA remains on its USB tunnel.
-    await shape([{ ip: ips[older], lossPct: 100 }])
+    await shape(older, DROPPED)
     await rig.pitch(older, 'Ball', true)
     await record({ action: 'older Ball', author: older })
     await rig.pitch(newer, 'Called Strike', true)
@@ -146,7 +140,6 @@ export async function networkRecovery(
       const current = await count()
       return current.balls === 1 && current.strikes === 1
     }, 'the first accepted strike to save before releasing the held ball')
-    await record({ statsBeforeRecovery: await api('stats') })
     await clear()
     const restored = Date.now()
     await record({ networkRestoredAt: restored })
@@ -157,8 +150,13 @@ export async function networkRecovery(
     )
     await rig.capture('network-recovered')
     await record({ status: 'passed' })
+  } catch (error) {
+    failed = true
+    throw error
   } finally {
-    if (owned) await clear()
-    await record({ finalShapes: await api('shape') })
+    // After a failure, a clear that fails too must not hide it (Mason also
+    // resets the shape when the session ends).
+    if (failed) await clear().catch(() => {})
+    else await clear()
   }
 }

@@ -627,12 +627,18 @@ describe('roster candidates', function () {
       ).deep.equals([])
   })
 
-  it('ranks first whoever matches the most words typed', async function () {
-    // The engine's lexicographic order: Mookie B matches both words, the
-    // rest one each.
+  it('lists only whoever every word typed finds', async function () {
+    // Mookie B matches both words; Corbin B matches only "b".
     const both = await ask(COACH, { forTeam: team.falcons, q: 'mo  b' })
-    expect(names(both.body)[0]).equals('Mookie B')
-    expect(names(both.body)).includes('Corbin B')
+    expect(names(both.body)).deep.equals(['Mookie B'])
+    // A first name in reach with a surname of nobody in reach finds nobody:
+    // "Jose Ramirez" with only Jose Altuve in reach (#361).
+    for (const q of ['mookie ramirez', 'cody zzz'])
+      expect(
+        names((await ask(COACH, { forTeam: team.falcons, q })).body),
+        q
+      ).deep.equals([])
+    // One word alone still finds everybody it starts a name of.
     const cody = await ask(COACH, { forTeam: team.falcons, q: 'cody' })
     expect(cody.body.map((row: any) => row.shortParts)).deep.equals([
       { first: 'Cody', last: 'B' },
@@ -662,11 +668,12 @@ describe('roster candidates', function () {
       q: 'corbin burnes'
     })
     expect(names(corbin.body)).deep.equals(['Corbin B'])
-    // A half typed whole beside the other's start finds whom the start alone
-    // finds: the surname confirms nothing.
-    const mo = await ask(COACH, { forTeam: team.falcons, q: 'mo' })
+    // A half typed whole beside the other's start finds what a made-up
+    // surname finds, nobody: the surname confirms nothing.
+    const moZzz = await ask(COACH, { forTeam: team.falcons, q: 'mo zzz' })
     const moBetts = await ask(COACH, { forTeam: team.falcons, q: 'mo betts' })
-    expect(names(moBetts.body)).deep.equals(names(mo.body))
+    expect(names(moZzz.body)).deep.equals([])
+    expect(names(moBetts.body)).deep.equals(names(moZzz.body))
     expect(JSON.stringify(moBetts.body)).not.includes('Betts')
   })
 
@@ -679,13 +686,17 @@ describe('roster candidates', function () {
         expect(names(found.body), q).deep.equals(['Isiah K'])
         expect(JSON.stringify(found.body)).not.includes('Falefa')
       }
-      // Half the surname confirms nothing.
+      // Half the surname confirms nothing: it finds what a made-up surname
+      // finds, nobody.
       const half = await ask(COACH, {
         forTeam: team.falcons,
         q: 'isiah falefa'
       })
+      expect(names(half.body)).deep.equals([])
       expect(names(half.body)).deep.equals(
-        names((await ask(COACH, { forTeam: team.falcons, q: 'isiah' })).body)
+        names(
+          (await ask(COACH, { forTeam: team.falcons, q: 'isiah zzz' })).body
+        )
       )
       // Typed whole, every word found him, the surname's halves too: the
       // words the phone keeps to find him again.
@@ -705,8 +716,7 @@ describe('roster candidates', function () {
           result.kind === 'person' ? result.roster?.matched : undefined
         )
       ).deep.equals([['isiah', 'kiner', 'falefa']])
-      // The route says the same, and only the words that found each row: a
-      // search keeps anybody any one typed word found.
+      // The route says the same: every word typed found the row.
       const whole = await ask(COACH, {
         forTeam: team.falcons,
         q: 'isiah kiner-falefa'
@@ -716,13 +726,8 @@ describe('roster candidates', function () {
           row => [row.userId, row.matched]
         )
       ).deep.equals([[ikf, ['isiah', 'kiner', 'falefa']]])
-      const halfRows = half.body as Array<{
-        userId: string
-        matched?: string[]
-      }>
-      expect(halfRows.find(row => row.userId === ikf)?.matched).deep.equals([
-        'isiah'
-      ])
+      const halfRows = half.body as Array<{ userId: string }>
+      expect(halfRows.some(row => row.userId === ikf)).equals(false)
       const stored = { first_name: 'Isiah', last_name: 'Kiner-Falefa' }
       expect(shownMatches(['kiner', 'falefa', 'isiah'], 'I K', stored)).equals(
         true
@@ -750,6 +755,42 @@ describe('roster candidates', function () {
       await db!
         .deleteFrom('memberships')
         .where('user_id', 'in', [hidden, shown])
+        .execute()
+    }
+  })
+
+  it('ranks a player found by his hidden surname typed whole as if read in full', async function () {
+    // Coaching the Owls too, the coach reads William Smith in full; Will
+    // Smith, on the Bears, he reads short. "will smith" only begins
+    // William's first name, but is all of Will's names.
+    const role = makeId('scopeRole')
+    await db!
+      .insertInto('scope_roles')
+      .values({
+        id: role,
+        user_id: id('Dave Roberts'),
+        scope_type: 'team',
+        scope_id: team.owls,
+        role: 'coach'
+      })
+      .execute()
+    const full = await person('William Smith', { teamId: team.owls })
+    const hidden = await person('Will Smith', { teamId: team.bears })
+    try {
+      const answer = await ask(COACH, {
+        forTeam: team.falcons,
+        q: 'will smith'
+      })
+      expect(answer.body.map((row: any) => row.userId)).deep.equals([
+        hidden,
+        full
+      ])
+      expect(names(answer.body)).deep.equals(['Will S', 'William Smith'])
+    } finally {
+      await db!.deleteFrom('scope_roles').where('id', '=', role).execute()
+      await db!
+        .deleteFrom('memberships')
+        .where('user_id', 'in', [hidden, full])
         .execute()
     }
   })

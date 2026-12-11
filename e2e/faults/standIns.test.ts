@@ -8,7 +8,11 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 import WebSocket from 'ws'
 
+import { googlePlaces } from '../../src/server/location/googlePlaces'
+import { speechSettings } from '../../src/server/replay/speech'
+import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { text } from '../../src/test/fakeAnthropic'
+import { startPlacesStub } from '../core/placesStub'
 import {
   parseStackConfigArgs,
   rewriteConfigFile,
@@ -21,6 +25,9 @@ import {
   fromWire,
   gateEvent,
   logForwarded,
+  placesQueryKey,
+  refuseRequest,
+  scriptedPlacesAnswer,
   standInRoute,
   type StandIns,
   startStandIns,
@@ -33,6 +40,7 @@ async function host(
 ): Promise<{ server: Server; url: string }> {
   const server = createServer((req, res) => {
     if (beaconRoute(standIns, req, res)) return
+    if (refuseRequest(standIns, req, res)) return
     if (gateEvent(standIns, req, res, () => res.end())) return
     const url = new URL(req.url ?? '/', 'http://faults')
     const route = url.pathname.slice('/__e2e/'.length)
@@ -204,6 +212,107 @@ describe('the stack stand-ins', function () {
     })
   })
 
+  it('scripts a place for a query, a query with none, and clears them all', async function () {
+    const places = `${served.url}/__e2e/places`
+    expect((await call(places, 'GET')).body).deep.equals({ places: {} })
+    expect(
+      (await call(places, 'PUT', { query: '  Fenway   PARK ', answer: FENWAY }))
+        .body
+    ).deep.equals({ places: { 'fenway park': FENWAY } })
+    expect(
+      (await call(places, 'PUT', { query: 'Nowhere', answer: null })).body
+    ).deep.equals({ places: { 'fenway park': FENWAY, nowhere: null } })
+    expect((await call(places, 'GET')).body).deep.equals({
+      places: { 'fenway park': FENWAY, nowhere: null }
+    })
+    // The same query again replaces its answer.
+    await call(places, 'PUT', { query: 'nowhere', answer: FENWAY })
+    expect(standIns.places.get('nowhere')).deep.equals(FENWAY)
+    expect((await call(places, 'PUT', null)).body).deep.equals({ places: {} })
+    expect(standIns.places.size).equals(0)
+  })
+
+  it('refuses a places script with no query, no answer, or an answer that is not a place', async function () {
+    const places = `${served.url}/__e2e/places`
+    for (const body of [
+      { answer: FENWAY },
+      { query: '   ', answer: FENWAY },
+      { query: 'Fenway' },
+      { query: 'Fenway', answer: { id: 'x' } },
+      { query: 'Fenway', answer: { ...FENWAY, location: { latitude: 1 } } },
+      {
+        query: 'Fenway',
+        answer: { ...FENWAY, addressComponents: [{ longText: 'Boston' }] }
+      }
+    ]) {
+      const refused = await call(places, 'PUT', body)
+      expect(refused.status, JSON.stringify(body)).equals(400)
+      expect(refused.body.error).matches(/places script|answer is null/)
+    }
+    expect(standIns.places.size).equals(0)
+  })
+
+  it('answers matching requests with the refusal until it is cleared, and counts them', async function () {
+    const refuse = `${served.url}/__e2e/refuse`
+    expect(
+      (
+        await call(refuse, 'PUT', {
+          method: 'GET',
+          pattern: '^/api/v1/teams/[^/]+/roster$',
+          status: 503
+        })
+      ).body
+    ).deep.equals({
+      refusal: {
+        method: 'GET',
+        pattern: '^/api/v1/teams/[^/]+/roster$',
+        status: 503,
+        hits: 0
+      }
+    })
+    expect(
+      await call(`${served.url}/api/v1/teams/t1/roster`, 'GET')
+    ).deep.equals({
+      status: 503,
+      body: {
+        code: 'unavailable',
+        message: 'The fault server refused this request'
+      }
+    })
+    // Another method or path goes on as before.
+    expect(
+      (await call(`${served.url}/api/v1/teams/t1/roster`, 'PUT', {})).status
+    ).equals(404)
+    expect((await call(`${served.url}/api/v1/teams/t1`, 'GET')).status).equals(
+      404
+    )
+    expect((await call(refuse, 'GET')).body.refusal.hits).equals(1)
+    await call(refuse, 'PUT', {
+      pattern: '^/api/v1/games/g1/events$',
+      status: 400,
+      body: { code: 'badRequest', message: 'edit refused' }
+    })
+    expect(
+      await call(`${served.url}/api/v1/games/g1/events`, 'POST', {})
+    ).deep.equals({
+      status: 400,
+      body: { code: 'badRequest', message: 'edit refused' }
+    })
+    expect((await call(refuse, 'PUT', null)).body).deep.equals({
+      refusal: null
+    })
+    expect(
+      (await call(`${served.url}/api/v1/games/g1/events`, 'POST', {})).status
+    ).equals(404)
+    for (const bad of [
+      { pattern: '/no-anchor', status: 503 },
+      { pattern: '^/x', status: 200 },
+      { method: 'get', pattern: '^/x', status: 503 }
+    ]) {
+      expect((await call(refuse, 'PUT', bad)).status).equals(400)
+    }
+  })
+
   it('counts the beacon and lists the requests it forwarded', async function () {
     expect((await call(`${served.url}/__tess/beacon`, 'GET')).status).equals(
       204
@@ -227,6 +336,133 @@ describe('the stack stand-ins', function () {
     expect((await call(`${served.url}/__e2e/elsewhere`, 'GET')).status).equals(
       404
     )
+  })
+})
+
+/** A place as `placesAnswers.json` gives one, for a query a test scripts. */
+const FENWAY = {
+  id: 'e2e-fenway',
+  displayName: { text: 'Fenway Park' },
+  formattedAddress: '4 Jersey St, Boston, MA 02215, USA',
+  location: { latitude: 42.3467, longitude: -71.0972 },
+  primaryType: 'stadium',
+  addressComponents: [
+    { longText: 'Boston', types: ['locality'] },
+    { longText: 'Massachusetts', types: ['administrative_area_level_1'] },
+    { longText: 'United States', types: ['country'] }
+  ]
+}
+
+describe('the scripted Places answers', function () {
+  let standIns: StandIns
+  let served: { server: Server; url: string }
+  let places: { server: Server; url: string }
+  let google: ReturnType<typeof googlePlaces>
+  before(async function () {
+    standIns = await startStandIns({ modelPort: 0, speechPort: 0 })
+    served = await host(standIns)
+    // As the fault server starts it beside the stand-ins.
+    places = await startPlacesStub(
+      '127.0.0.1',
+      undefined,
+      0,
+      undefined,
+      (method, path, body) =>
+        scriptedPlacesAnswer(standIns.places, method, path, body)
+    )
+    google = googlePlaces({ apiKey: 'e2e', baseUrl: places.url })
+  })
+  after(async function () {
+    places.server.close()
+    served.server.close()
+    await standIns.close()
+  })
+  const script = async (query: string, answer: unknown): Promise<void> => {
+    await call(`${served.url}/__e2e/places`, 'PUT', { query, answer })
+  }
+
+  it('keys a query on its trimmed, lower-cased text with its spaces collapsed', function () {
+    expect(placesQueryKey('  Fenway \t PARK\n')).equals('fenway park')
+    expect(
+      scriptedPlacesAnswer(new Map(), 'POST', '/v1/places:searchText', {
+        textQuery: 'x'
+      })
+    ).equals(undefined)
+  })
+
+  it('answers an unscripted query with the file’s place, as before', async function () {
+    await script('Fenway Park', FENWAY)
+    expect(await google.eventPlaces('Somewhere else', 'venue')).deep.equals([
+      {
+        id: 'google:e2e-venue',
+        name: 'Neutral Field',
+        address: '100 Neutral Way, Springfield, IL 62701, USA'
+      }
+    ])
+    expect(await google.autocomplete('Spring', 's1')).deep.equals([
+      {
+        id: 'google:e2e-city',
+        primary: 'Springfield',
+        secondary: 'Illinois, USA'
+      }
+    ])
+    expect(await google.coordinates('1 Other Rd')).deep.equals({
+      latitude: 39.8,
+      longitude: -89.65
+    })
+    await call(`${served.url}/__e2e/places`, 'PUT', null)
+  })
+
+  it('finds a scripted query’s place in a search, a geocode, an autocomplete and its details', async function () {
+    await script('Fenway Park', FENWAY)
+    expect(await google.eventPlaces(' fenway  park ', 'venue')).deep.equals([
+      {
+        id: 'google:e2e-fenway',
+        name: 'Fenway Park',
+        address: '4 Jersey St, Boston, MA 02215, USA'
+      }
+    ])
+    expect(await google.coordinates('FENWAY PARK')).deep.equals({
+      latitude: 42.3467,
+      longitude: -71.0972
+    })
+    expect(await google.autocomplete('Fenway Park', 's1')).deep.equals([
+      {
+        id: 'google:e2e-fenway',
+        primary: 'Boston',
+        secondary: 'Massachusetts, United States'
+      }
+    ])
+    const venue = await google.venueDetails('e2e-fenway')
+    expect(venue).deep.includes({
+      placeId: 'e2e-fenway',
+      name: 'Fenway Park',
+      latitude: 42.3467,
+      longitude: -71.0972
+    })
+    expect(await google.locality('e2e-fenway')).deep.includes({
+      city: 'Boston',
+      country: 'United States',
+      region: 'Massachusetts'
+    })
+    // Another id still gets the file's details.
+    expect((await google.venueDetails('e2e-venue')).name).equals(
+      'Neutral Field'
+    )
+    await call(`${served.url}/__e2e/places`, 'PUT', null)
+  })
+
+  it('finds no place for a query scripted null', async function () {
+    await script('Atlantis', null)
+    expect(await google.eventPlaces('atlantis', 'venue')).deep.equals([])
+    expect(await google.autocomplete('Atlantis', 's1')).deep.equals([])
+    const missing = await google.coordinates('Atlantis').then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(String(missing)).includes('could not be located')
+    await call(`${served.url}/__e2e/places`, 'PUT', null)
+    expect((await google.eventPlaces('atlantis', 'venue')).length).equals(1)
   })
 })
 
@@ -256,6 +492,38 @@ describe('the stack config', function () {
       baseUrl: 'http://127.0.0.1:9301/v1'
     })
     expect(standInConfig({}, 'h:1').dictation).deep.include({ apiKey: 'stub' })
+  })
+
+  /** The narration the server would run with `config`, read through its schema. */
+  const narration = (
+    config: Record<string, unknown>
+  ): ReturnType<typeof speechSettings> =>
+    speechSettings({
+      speech: asServerConfig.shape.speech(config.speech),
+      dictation: asServerConfig.shape.dictation(config.dictation)
+    })
+
+  it('turns narration off, so no placeholder key reaches xAI’s speech', function () {
+    const config = standInConfig(
+      { speech: { voice: 'leo' }, dictation: { apiKey: 'real' } },
+      'h:1'
+    )
+    expect(config.speech).deep.equals({ voice: 'leo', apiKey: '' })
+    expect(narration(config)).equals(null)
+    expect(narration(standInConfig({}, 'h:1'))).equals(null)
+  })
+
+  it('leaves narration off on real dictation until speech gets its key too', function () {
+    // Devops' real-dictation writes its sections over the file afterwards.
+    const dictation = { apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' }
+    expect(narration({ ...standInConfig({}, 'h:1'), dictation })).equals(null)
+    expect(
+      narration({
+        ...standInConfig({}, 'h:1'),
+        dictation,
+        speech: { apiKey: 'xai-key' }
+      })
+    ).deep.include({ apiKey: 'xai-key', baseUrl: 'https://api.x.ai/v1' })
   })
 
   it('rewrites the server config file in place', function () {

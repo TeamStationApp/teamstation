@@ -6,6 +6,7 @@ import path from 'node:path'
 
 import { PNG } from 'pngjs'
 
+import { requireInProcessMasonHome } from '../../e2e/core/masonHome'
 import {
   FRAME_TIMES,
   readReport,
@@ -18,7 +19,7 @@ import {
  * TeamStation TV's launch splash on a tvOS simulator, outside the e2e
  * framework, whose surfaces have no tvOS app:
  *
- *   TV_SIMULATOR_UDID=<udid> TV_ARTIFACTS=<dir> MAESTRO_D_CLIENT_ROOT=<dir> \
+ *   TV_SIMULATOR_UDID=<udid> TV_ARTIFACTS=<dir> MASON_CLI_ROOT=<dir> \
  *     node -r sucrase/register appletv/e2e/splash.e2e.ts
  *
  * The app is a Release simulator build (no Metro), so the freeze hook is
@@ -43,17 +44,20 @@ async function main(): Promise<void> {
   const {
     TV_SIMULATOR_UDID: device,
     TV_ARTIFACTS: artifacts,
-    MAESTRO_D_CLIENT_ROOT: clientRoot
+    MASON_CLI_ROOT: clientRoot
   } = process.env
   assert(
     device != null && artifacts != null && clientRoot != null,
     'Set the simulator, the artifacts directory and the maestro-d client root'
   )
-  const { MaestroD } = createRequire(path.join(clientRoot, 'package.json'))(
+  // The run's Mason homes, and this process's MASON_DAEMON_HOME the client
+  // reads, checked before the client loads: never ~/.mason.
+  requireInProcessMasonHome()
+  const { Mason } = createRequire(path.join(clientRoot, 'package.json'))(
     './dist/cjs/index.js'
   )
-  const daemon = await MaestroD.connect({
-    name: process.env.MAESTRO_D ?? 'appleTvNative'
+  const daemon = await Mason.connect({
+    name: process.env.MASON_DAEMON ?? 'appleTvNative'
   })
   const tv = await daemon.attach({ device, platform: 'ios', artifacts: 'none' })
   const references = path.join(artifacts, 'reference')

@@ -19,7 +19,9 @@ import {
   type Chat2Fixture,
   type Chat2Message,
   fixtureClient,
-  fixtureControl
+  fixtureControl,
+  fixturePeer,
+  requireAfterArchive
 } from '../../../e2e/fixtures/chat2Fixture'
 import {
   androidCaptureImeState,
@@ -46,17 +48,11 @@ import {
   readIosComposerKeyboard,
   recentPickerPhoto
 } from '../../../e2e/rigs/chat2Maestro'
-import { userIdOfGumbo } from '../../common/userId'
-import { Chat2UI } from '../../test/chat2Ui'
-import { encodePng } from '../../test/rasterImage'
-import { backdropOf } from '../components/glassBackdrop'
-import type { GlassViewProps } from '../components/glassViewProps'
-import { tsBallpark } from '../theme/tsBallpark'
-import { tsDark } from '../theme/tsDark'
 import {
   androidMentionHeaderGeometry,
   clearOfTabBar,
   compareIosComposerFrames,
+  type ConversationAccess,
   innermostLabelled,
   iosMentionHeaderGeometry,
   iosSpotlightCaptureGeometry,
@@ -67,11 +63,28 @@ import {
   PHYSICAL_SPOTLIGHT_MS,
   Scenarios,
   submitPasswordSignIn
-} from './chat2.e2e'
+} from '../../../e2e/tests/messaging/conversation/conversationScenarios'
+import { userIdOfGumbo } from '../../common/userId'
+import { Chat2UI } from '../../test/chat2Ui'
+import { encodePng } from '../../test/rasterImage'
+import { backdropOf } from '../components/glassBackdrop'
+import type { GlassViewProps } from '../components/glassViewProps'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
 import { endsIncomingRun } from './chatMessageRuns'
 import { captureMessageBounds } from './chatMessageSource'
 import { spotlightLayout } from './chatSpotlightModel'
 import { message } from './chatViews.test.helpers'
+
+// Each scenario built here reaches these fakes' fixtures as the private
+// chat2 fixture did.
+const fixtureAccess: ConversationAccess = {
+  peer: fixturePeer,
+  client: fixtureClient,
+  control: fixtureControl,
+  afterArchive: requireAfterArchive,
+  setting: name => process.env[name]
+}
 
 /** Execute the native component at its native bridge boundary, with its own source map. */
 function nativeGlass(
@@ -145,15 +158,38 @@ function nativeAttention(platform: 'ios' | 'android'): {
   })
   const GlassView = nativeGlass(platform)
   const loaded = new Module(compiled)
+  // The control is called as a function, outside a render: its hooks keep
+  // their first values, and its badge motion never starts.
   const dependencies: Record<string, unknown> = {
-    react: React,
+    react: {
+      ...React,
+      useRef: <T>(value: T) => ({ current: value }),
+      useEffect: () => {},
+      useMemo: <T>(make: () => T) => make()
+    },
     'react-native': {
+      Animated: {
+        Value: class {
+          setValue(): void {}
+          interpolate(): number {
+            return 0
+          }
+        },
+        Text: 'native-animated-text',
+        createAnimatedComponent: (component: unknown) => component,
+        timing: () => ({ start: () => {}, stop: () => {} })
+      },
+      Easing: {
+        out: (curve: unknown) => curve,
+        cubic: (value: number) => value
+      },
       Pressable: 'native-pressable',
       Text: 'native-text',
       View: 'native-view'
     },
     '../components': { Icon: 'native-icon' },
     '../components/GlassView': { GlassView },
+    '../components/useMotionPreference': { useMotionPreference: () => true },
     '../locales/strings': {
       lstrings: { chat_latest: 'Latest' },
       sprintf: (text: string) => text
@@ -183,6 +219,8 @@ function nativeAttention(platform: 'ios' | 'android'): {
     }
   ).ChatAttentionControl
   const node = Control({
+    // Away from the live edge, where Go to latest shows.
+    latest: true,
     count: 0,
     loading: false,
     failed: false,
@@ -1714,6 +1752,7 @@ describe('chat native adapter compatibility', function () {
       render()
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'cnv-group',
       viewerKey: 'Viewer',
@@ -1890,6 +1929,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'cnv-group',
       viewerId,
@@ -2113,6 +2153,10 @@ describe('chat native adapter compatibility', function () {
         if (id === 'chat-bubble-' + target.id && absent)
           throw Error('Exact public resize row is absent')
       },
+      // Go to latest goes once the reader is back at the live edge.
+      absent: async (id: string) => {
+        expect(id).equals('chat-jump-latest')
+      },
       resize: async (next: number) => {
         resizes.push({ width: next, draft, reply, file })
         // Existing contract: only a newly covering top band reveals the edge.
@@ -2134,6 +2178,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       group: 'cnv-resize',
       observations: [],
@@ -2299,6 +2344,7 @@ describe('chat native adapter compatibility', function () {
         editor.value += String(args.text)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerKey: 'Original',
       observations: [],
@@ -2656,6 +2702,7 @@ describe('chat native adapter compatibility', function () {
       actual,
       calls,
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -2740,6 +2787,7 @@ describe('chat native adapter compatibility', function () {
         calls.push(['tap', label])
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual
       }) as Scenarios
       await scenario.cancelReply()
@@ -4077,6 +4125,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(id)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { files: { photo: '/tmp/synthetic-photo.png' } }
     }) as Scenarios
@@ -4108,6 +4157,7 @@ describe('chat native adapter compatibility', function () {
     }
     actual.visible = async () => false
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: {
         files: {
@@ -4136,8 +4186,10 @@ describe('chat native adapter compatibility', function () {
     actual.present = async id => {
       calls.push(id)
     }
-    actual.visible = async () => true
+    // The system picker returns at once, with no Done to confirm.
+    actual.visible = async selector => selector.text !== '^Done$'
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: {
         files: {
@@ -4307,6 +4359,7 @@ describe('chat native adapter compatibility', function () {
         calls.push(label)
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -4368,8 +4421,10 @@ describe('chat native adapter compatibility', function () {
     actual.device.scrollUntilVisible = async () => {
       throw Error('No unscoped browser scroll loop')
     }
+    // Several pins: the summary counts them and opens their list.
     actual.visible = async selector =>
       selector.id === 'chat-pinned-summary' ||
+      selector.id === 'chat-pinned-count' ||
       selector.text === '^Pinned messages$'
     actual.device.pressKey = async selector => {
       taps.push(selector)
@@ -4384,6 +4439,7 @@ describe('chat native adapter compatibility', function () {
       ).not.equals(null)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target } },
       observations: []
@@ -4468,6 +4524,7 @@ describe('chat native adapter compatibility', function () {
           '<div data-testid="chat-message-windowed"><div data-testid="chat-bubble-windowed">Windowed</div></div>'
       }, mountAfter)
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'windowed' } } },
       observations: []
@@ -4540,6 +4597,7 @@ describe('chat native adapter compatibility', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -4631,6 +4689,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'reader' } } },
       observations: []
@@ -4757,6 +4816,7 @@ describe('chat native adapter compatibility', function () {
       return { element: { text: '👍️' } }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(1),
       observations: []
@@ -4811,6 +4871,7 @@ describe('chat native adapter compatibility', function () {
           ? [current, end]
           : [current, end, boundary]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       viewerId: userIdOfGumbo(1),
@@ -4962,6 +5023,7 @@ describe('chat native adapter compatibility', function () {
     actual.device.assertVisible = async () => {}
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       observations,
@@ -4996,6 +5058,7 @@ describe('chat native adapter compatibility', function () {
     actual.device.assertVisible = async () => {}
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       group: 'conversation',
       observations,
@@ -5064,6 +5127,7 @@ describe('chat native adapter compatibility', function () {
       if (mode !== 'no-motion') offset -= mode === 'short' ? 10 : 300
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -5112,6 +5176,7 @@ describe('chat native adapter compatibility', function () {
     let phase = 0
     let reads = 0
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -6003,6 +6068,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(args)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'synthetic-target' } } },
       group: 'synthetic',
@@ -6014,7 +6080,7 @@ describe('chat native adapter compatibility', function () {
     }
     scenario.anchor = async () => {}
     scenario.targetBounds = async () => box
-    scenario.action = async () => {}
+    scenario.action = async () => undefined
     scenario.protocolPeer = async () =>
       ({
         engine: {
@@ -6050,6 +6116,7 @@ describe('chat native adapter compatibility', function () {
       actual.text = async () => {}
       actual.device.dragAndDrop = async () => {}
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         f: { messages: { target: { id: 'synthetic-target' } } },
         group: 'synthetic',
@@ -6061,7 +6128,7 @@ describe('chat native adapter compatibility', function () {
       }
       scenario.anchor = async () => {}
       scenario.targetBounds = async () => box
-      scenario.action = async () => {}
+      scenario.action = async () => undefined
       const now = Date.now
       let elapsed = 0
       let reads = 0
@@ -6165,6 +6232,7 @@ describe('chat native adapter compatibility', function () {
           }
         }
         const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
           ui: actual,
           f: { messages: { target: { id: 'target' } } },
           observations: [],
@@ -6392,6 +6460,7 @@ describe('chat native adapter compatibility', function () {
     let draft = '@Casey L '
     let compactName: string | undefined = 'Casey L'
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: { draft: async () => draft },
       group: 'group-practice',
       client: async () => ({
@@ -6475,6 +6544,7 @@ describe('chat native adapter compatibility', function () {
       }
     ]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -6544,6 +6614,7 @@ describe('chat native adapter compatibility', function () {
       return { ...box, y: 100 }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -6633,6 +6704,7 @@ describe('chat native adapter compatibility', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       observations: []
     }) as Scenarios
@@ -6667,6 +6739,7 @@ describe('chat native adapter compatibility', function () {
         }
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui: actual,
         observations: []
       }) as Scenarios
@@ -6734,6 +6807,22 @@ describe('chat native adapter compatibility', function () {
     )!
     trigger.getBoundingClientRect = () =>
       new page.window.DOMRect(20, 100, 48, 48)
+    // jsdom does no layout: the topmost laid-out element under a point is
+    // the last one in document order whose box holds it.
+    page.window.document.elementFromPoint = (x, y) =>
+      Array.from(page.window.document.querySelectorAll('*'))
+        .filter(node => {
+          const b = node.getBoundingClientRect()
+          return (
+            b.width > 0 &&
+            b.height > 0 &&
+            x >= b.left &&
+            x <= b.right &&
+            y >= b.top &&
+            y <= b.bottom
+          )
+        })
+        .at(-1) ?? null
     const calls: string[] = []
     let panel: HTMLElement | undefined
     actual.id = async id => {
@@ -6777,6 +6866,7 @@ describe('chat native adapter compatibility', function () {
     }
     actual.shot = async () => {}
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -6811,6 +6901,10 @@ describe('chat native adapter compatibility', function () {
     expect(proof[0].composerFocused).equals(true)
     expect(proof[1].triggerFocused).equals(true)
     expect(proof[1].menus).equals(0)
+    // The hovered More trigger was on top before it was tapped.
+    expect(scenario.observations).deep.includes({
+      latestClearance: { ready: true, control: false, lifts: [] }
+    })
   })
   it('waits for deferred real More focus after closed-menu BODY observation', async () => {
     const { scenario } = keyboardMenu('deferred-focus')
@@ -7058,6 +7152,7 @@ describe('chat native adapter compatibility', function () {
     actual.publicBounds = async () => box
     actual.device.screenshot = async () => captureImages[0]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: { id: 'target' } } },
       observations: []
@@ -7097,6 +7192,7 @@ describe('chat native adapter compatibility', function () {
       calls.push(args)
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { long: { id: 'long' } } },
       observations: []
@@ -7167,6 +7263,7 @@ describe('chat native adapter compatibility', function () {
       return box
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { long: { id: 'long' } } },
       observations: []
@@ -7231,6 +7328,7 @@ describe('chat native adapter compatibility', function () {
         }
         actual.device.assertVisible = async () => ({})
         const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
           ui: actual,
           observations: []
         }) as Scenarios
@@ -7293,6 +7391,7 @@ describe('chat native adapter compatibility', function () {
       height: 56
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -7371,6 +7470,7 @@ describe('chat native adapter compatibility', function () {
       }
     ]
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId: userIdOfGumbo(9),
       f: {
@@ -8073,6 +8173,7 @@ describe('positive Android IME observations', function () {
     }
     actual.ui.shot = async () => {}
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual.ui,
       observations: []
     }) as Scenarios
@@ -8616,6 +8717,7 @@ describe('identity safety row ownership', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerId: viewer,
       ui,
       observations: [],
@@ -8985,6 +9087,7 @@ describe('native installed legacy reply navigation', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerId: viewer,
       ui,
       observations: [],
@@ -9264,6 +9367,10 @@ describe('I3 native bench cold-link lifecycle', () => {
       shot: async () => {
         calls.push('storage-shot')
       },
+      visible: async (args: { text: string }) => {
+        calls.push({ visible: args.text })
+        return !(fault === 'heading' && args.text === '^Chat crypto bench$')
+      },
       device: {
         stopApp: async (args: unknown) => {
           calls.push({ stop: args })
@@ -9271,8 +9378,6 @@ describe('I3 native bench cold-link lifecycle', () => {
         },
         assertVisible: async (args: { text: string }) => {
           calls.push({ visible: args.text })
-          if (fault === 'heading' && args.text === '^Chat crypto bench$')
-            throw Error('Actual bench heading absent')
         },
         assertNotVisible: async (args: { text: string }) => {
           calls.push({ absent: args.text })
@@ -9280,6 +9385,7 @@ describe('I3 native bench cold-link lifecycle', () => {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -9287,7 +9393,11 @@ describe('I3 native bench cold-link lifecycle', () => {
     else {
       const error = await captureFailure(scenario.I3())
       expect(String(error)).includes(
-        fault === 'stop' ? 'Actual stop failed' : 'Actual bench heading absent'
+        fault === 'stop'
+          ? 'Actual stop failed'
+          : ui.native
+            ? 'needs an app build made with TS_CHAT_BENCH=1'
+            : 'needs a web bundle served by src/build.mjs --serve'
       )
     }
     return calls
@@ -9311,10 +9421,11 @@ describe('I3 native bench cold-link lifecycle', () => {
         expect(calls.at(-1)).equals('storage-shot')
       }
     )
-  it('retains the existing warm navigation on web-wide', async () => {
+  it('requires the bench heading on web-wide without stopping an app', async () => {
     const calls = await run('web-wide')
-    expect(calls.slice(0, 2)).deep.equals([
+    expect(calls.slice(0, 3)).deep.equals([
       { open: '/dev/chat-bench' },
+      { visible: '^Chat crypto bench$' },
       { visible: '^vectors ok$' }
     ])
     expect(
@@ -9322,6 +9433,13 @@ describe('I3 native bench cold-link lifecycle', () => {
         call => typeof call === 'object' && call != null && 'stop' in call
       )
     ).equals(false)
+  })
+  it('reports a production web bundle without the bench as blocked', async () => {
+    const calls = await run('web-wide', 'heading')
+    expect(calls).deep.equals([
+      { open: '/dev/chat-bench' },
+      { visible: '^Chat crypto bench$' }
+    ])
   })
   for (const surface of ['ios', 'android'])
     for (const fault of ['stop', 'heading'])
@@ -9366,6 +9484,7 @@ describe('I2 mixed-account legacy reply selection', () => {
     const selected: Chat2Message[] = []
     const stopped = Error('Reply target boundary observed')
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       viewerKey: 'Fresh',
       viewerId: 'usr_11112LJ7YLqvVc8DmhwPNw',
       ui: { surface },
@@ -9658,6 +9777,7 @@ describe('native scenario navigation and mention handoff', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       f: { messages: { target: selected } },
       observations: []
@@ -10013,6 +10133,7 @@ describe('native scenario navigation and mention handoff', function () {
     }) as Chat2UI
     const stopped = Error('Actual I2 append boundary reached')
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerKey: 'Fresh',
       viewerId: freshId,
@@ -10164,89 +10285,103 @@ describe('native scenario navigation and mention handoff', function () {
     expect(model.calls).not.includes('member')
     expect(model.calls).not.includes('append')
   })
-  it('uses the ordinary latest chevron before anchoring the new authenticated incoming file', async () => {
-    const path = mkdtempSync(join(tmpdir(), 'chat-incoming-boundary-'))
-    directories.push(path)
-    const photo = join(path, 'synthetic.png')
-    writeFileSync(photo, captureImages[0])
-    const calls: string[] = []
-    const stopped = Error('Exact incoming anchor boundary reached')
-    const identity = { id: 'cid-synthetic' }
-    let value = ''
-    const incoming = {
-      id: 'msg-mixed-incoming',
-      seq: 240,
-      body: 'Mixed incoming identity 123'
-    }
-    const peer = {
-      client: { whoAmI: async () => ({ id: member.userId }) },
-      engine: { fillGrants: async () => {}, attach: async () => incoming }
-    }
-    const own = { rotateUserKey: async () => 2 }
-    const scenario = Object.assign(Object.create(Scenarios.prototype), {
-      viewerKey: 'Fresh',
-      viewerId: freshId,
-      group: 'cg-fixture',
-      observations: [],
-      f: {
-        members: [member],
-        files: { photo },
-        identityCompatibility: { fullWidthActors: ['Fresh'] },
-        actors: { Fresh: { provider: {} } },
-        messages: { target }
-      },
-      ui: {
-        surface: 'android',
-        typeMentionTrigger: async () => {},
-        selectMention: async () => {
-          value = '@Aaron Judge '
-        },
-        appendComposer: async (text: string) => {
-          value += text
-        },
-        append: async (text: string) => {
-          value += text
-        },
-        draft: async () => value,
-        text: async () => {},
-        id: async (id: string) => {
-          calls.push(id)
+  for (const shown of [true, false])
+    it(
+      shown
+        ? 'uses the ordinary latest chevron before anchoring the new authenticated incoming file'
+        : 'anchors the new authenticated incoming file without a chevron when the group opens at the live edge',
+      async () => {
+        const path = mkdtempSync(join(tmpdir(), 'chat-incoming-boundary-'))
+        directories.push(path)
+        const photo = join(path, 'synthetic.png')
+        writeFileSync(photo, captureImages[0])
+        const calls: string[] = []
+        const stopped = Error('Exact incoming anchor boundary reached')
+        const identity = { id: 'cid-synthetic' }
+        let value = ''
+        const incoming = {
+          id: 'msg-mixed-incoming',
+          seq: 240,
+          body: 'Mixed incoming identity 123'
         }
-      },
-      check: async (_label: string, work: () => Promise<void>) => {
-        await work()
-      },
-      client: async () => ({
-        whoAmI: async () => ({ gumboId: null }),
-        myChatKeys: async () => ({ identity }),
-        chatDevices: async () => [
-          { id: 'cd-app', linked: true },
-          { id: 'cd-peer', linked: true }
-        ]
-      }),
-      signIn: async () => {},
-      openGroup: async () => {
-        calls.push('open')
-      },
-      reply: async () => {},
-      attachPhoto: async () => {},
-      protocolPeer: async (key?: string) => (key === 'Fresh' ? own : peer),
-      delivered: async () => ({
-        id: 'msg-sent',
-        senderUserId: freshId,
-        mentions: [member.userId],
-        quote: { id: target.id, authorId: target.authorId },
-        attachments: [{}]
-      }),
-      anchor: async (message: Chat2Message) => {
-        expect(message.id).equals(incoming.id)
-        expect(calls.at(-1)).equals('chat-jump-latest')
-        throw stopped
+        const peer = {
+          client: { whoAmI: async () => ({ id: member.userId }) },
+          engine: { fillGrants: async () => {}, attach: async () => incoming }
+        }
+        const own = { rotateUserKey: async () => 2 }
+        const scenario = Object.assign(Object.create(Scenarios.prototype), {
+          ownAccess: fixtureAccess,
+          viewerKey: 'Fresh',
+          viewerId: freshId,
+          group: 'cg-fixture',
+          observations: [],
+          f: {
+            members: [member],
+            files: { photo },
+            identityCompatibility: { fullWidthActors: ['Fresh'] },
+            actors: { Fresh: { provider: {} } },
+            messages: { target }
+          },
+          ui: {
+            surface: 'android',
+            typeMentionTrigger: async () => {},
+            selectMention: async () => {
+              value = '@Aaron Judge '
+            },
+            appendComposer: async (text: string) => {
+              value += text
+            },
+            append: async (text: string) => {
+              value += text
+            },
+            draft: async () => value,
+            text: async () => {},
+            // Go to latest shows only away from the live edge.
+            visible: async (selector: { id?: string }) => {
+              expect(selector.id).equals('chat-jump-latest')
+              return shown
+            },
+            id: async (id: string) => {
+              calls.push(id)
+            }
+          },
+          check: async (_label: string, work: () => Promise<void>) => {
+            await work()
+          },
+          client: async () => ({
+            whoAmI: async () => ({ gumboId: null }),
+            myChatKeys: async () => ({ identity }),
+            chatDevices: async () => [
+              { id: 'cd-app', linked: true },
+              { id: 'cd-peer', linked: true }
+            ]
+          }),
+          signIn: async () => {},
+          openGroup: async () => {
+            calls.push('open')
+          },
+          reply: async () => {},
+          attachPhoto: async () => {},
+          protocolPeer: async (key?: string) => (key === 'Fresh' ? own : peer),
+          delivered: async () => ({
+            id: 'msg-sent',
+            senderUserId: freshId,
+            mentions: [member.userId],
+            quote: { id: target.id, authorId: target.authorId },
+            attachments: [{}]
+          }),
+          anchor: async (message: Chat2Message) => {
+            expect(message.id).equals(incoming.id)
+            expect(calls.at(-1)).equals(shown ? 'chat-jump-latest' : 'open')
+            throw stopped
+          }
+        }) as Scenarios
+        expect(await captureFailure(scenario.I2())).equals(stopped)
+        expect(calls).deep.equals(
+          shown ? ['open', 'open', 'chat-jump-latest'] : ['open', 'open']
+        )
       }
-    }) as Scenarios
-    expect(await captureFailure(scenario.I2())).equals(stopped)
-    expect(calls).deep.equals(['open', 'open', 'chat-jump-latest'])
-  })
+    )
 })
 
 describe('iOS spotlight backdrop dismissal', () => {
@@ -10389,6 +10524,7 @@ describe('iOS spotlight backdrop dismissal', () => {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -10658,6 +10794,7 @@ describe('web virtualized history target search', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -10984,6 +11121,7 @@ describe('native absent history paging', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -11436,6 +11574,7 @@ describe('native E5 exact old outgoing quote route', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui: actual,
       viewerId,
       group: 'cnv_quote_unit',
@@ -11647,12 +11786,13 @@ describe('native pinned jump settlement', function () {
             : [])
         ]
       },
-      visible: async (selector: { id?: string; text?: string }) =>
-        selector.id === 'chat-pinned-summary'
-          ? mode !== 'no-summary'
-          : selector.id === 'chat-message-spotlight'
-            ? false
-            : selector.text === '^Pinned messages$' || mode !== 'missing-pin',
+      visible: async (selector: { id?: string; text?: string }) => {
+        if (selector.id === 'chat-pinned-summary') return mode !== 'no-summary'
+        // Several pins: the summary counts them and opens their list.
+        if (selector.id === 'chat-pinned-count') return true
+        if (selector.id === 'chat-message-spotlight') return false
+        return selector.text === '^Pinned messages$' || mode !== 'missing-pin'
+      },
       present: async (id: string) => {
         // iOS takes the pinned row once its frame settles.
         if (id === 'chat-pin-' + target.id) return
@@ -11671,6 +11811,7 @@ describe('native pinned jump settlement', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -11736,7 +11877,18 @@ describe('native pinned jump settlement', function () {
   it('goes on to native history when a single pin jumped without opening a list', async () => {
     const m = model('missing-pin')
     const taps: Array<PublicNode['bounds']> = []
+    const visible = m.scenario.ui.visible.bind(m.scenario.ui)
+    // The world's one pin is the viewer's oldest post: no count, and the
+    // summary is tapped only to reach that post.
+    Object.assign(m.scenario.f.messages, { oldest: target })
     Object.assign(m.scenario.ui, {
+      visible: async (
+        selector: { id?: string; text?: string },
+        timeout = 1000
+      ) =>
+        selector.id === 'chat-pinned-count'
+          ? false
+          : await visible(selector, timeout),
       // Only the summary's own first line, while its pinned post loads.
       nodes: async () => [
         { id: 'chat-pinned-summary', text: 'Pinned messages: 1' },
@@ -11985,6 +12137,7 @@ describe('native earlier-control exact-target handoff', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target } },
       observations: []
@@ -12187,6 +12340,7 @@ describe('web post-lifecycle continuity public device ownership', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui
     }) as Scenarios
     return {
@@ -12377,6 +12531,7 @@ describe('web post-lifecycle continuity cryptographic preconditions', function (
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         viewerId
       }) as Scenarios,
       state,
@@ -12900,6 +13055,7 @@ describe('E5 exact touch quick-reaction toggle', () => {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       f: { messages: { target: { id: 'synthetic-target' } } },
       group: 'synthetic',
@@ -13039,6 +13195,7 @@ describe('E8 first sign-in with locked history', () => {
         }
       }
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         accountVisible: async () => {},
@@ -13079,6 +13236,10 @@ describe('I2 descriptor-bound retained target session', () => {
       'Actual expected account and conversation list reached'
     )
     let links = 0
+    // The account picture opens the header menu, whose Account row opens
+    // the Account page that names the signed-in email.
+    let menuOpen = false
+    let accountPage = false
     const actor = {
       email: 'willie@example.test',
       password: 'TEST_PASSWORD',
@@ -13098,7 +13259,15 @@ describe('I2 descriptor-bound retained target session', () => {
       visible: async (selector: Record<string, unknown>) => {
         const text = typeof selector.text === 'string' ? selector.text : ''
         if (text === '^Account,.*$') return true
-        if (text.startsWith('^willie@')) return options.wrongAccount !== true
+        if (
+          text === '^Account$' &&
+          (selector.childOf as { id?: string } | undefined)?.id ===
+            'header-menu-panel'
+        )
+          return menuOpen
+        if (text === '^Name$') return accountPage
+        if (text.startsWith('^willie@'))
+          return accountPage && options.wrongAccount !== true
         if (text === '^Link this device$' || text === 'Link this device') {
           links++
           return (
@@ -13114,8 +13283,13 @@ describe('I2 descriptor-bound retained target session', () => {
         if (options.lateLink !== true) throw boundary
       },
       device: {
-        tapOn: async () => {
+        tapOn: async (selector: Record<string, unknown>) => {
           calls.push('account-menu')
+          if (selector.text === '^Account,.*$') menuOpen = true
+          else if (menuOpen && selector.text === '^Account$') {
+            menuOpen = false
+            accountPage = true
+          }
         },
         assertVisible: async (selector: Record<string, unknown>) => {
           const label =
@@ -13141,6 +13315,7 @@ describe('I2 descriptor-bound retained target session', () => {
       }
     } as unknown as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       viewerKey: 'Willie',
       viewerId: userIdOfGumbo(9),
@@ -13311,6 +13486,7 @@ describe('E3 autofocus proof before targeted composer entry', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target: { id: 'msg-reply-fixture' } } },
@@ -13492,6 +13668,7 @@ describe('web large-text zoomed control captures', function () {
     }
     const observations: Array<Record<string, unknown>> = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations
     }) as Scenarios
@@ -14404,6 +14581,7 @@ describe('native below-reader attention count', function () {
       ]
     })
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -14710,6 +14888,7 @@ describe('iOS tall source above the reader', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       targetBounds: async (id: string) => {
@@ -14760,6 +14939,7 @@ describe('iOS drags that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       dismiss: async () => {
@@ -14830,6 +15010,7 @@ describe('native framing that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -14882,6 +15063,7 @@ describe('native framing that opened message actions', function () {
       }
     })
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: [],
       f: { messages: { target } },
@@ -15174,6 +15356,7 @@ describe('phone Sign out against the floating tab bar', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15234,7 +15417,9 @@ describe('photo attachment on a phone without a media API', function () {
       text: async (text: string) => {
         calls.push('text ' + text)
       },
-      visible: async () => true,
+      // The system picker returns at once, with no Done to confirm.
+      visible: async (selector: { text?: string }) =>
+        selector.text !== '^Done$',
       uploadPhoto: async () => {
         calls.push('upload')
       },
@@ -15249,6 +15434,7 @@ describe('photo attachment on a phone without a media API', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         f: {
@@ -15329,6 +15515,7 @@ describe('settled pinned-list row', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15433,6 +15620,7 @@ describe('phone reach of a far native anchor', function () {
     }) as Chat2UI
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15627,6 +15815,7 @@ describe('phone climb to an unmounted earlier control', function () {
     })
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15743,6 +15932,7 @@ describe('phone climb to an unmounted earlier control', function () {
     })
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15855,6 +16045,7 @@ describe('phone search of a loaded newest-page post', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -15936,6 +16127,7 @@ describe('phone search of a loaded newest-page post', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: [],
         f: { messages: {} },
@@ -15981,6 +16173,7 @@ describe('chat newest post', function () {
   it("reads a chat's newest post through the protocol peer", async function () {
     const opened: string[] = []
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       protocolPeer: async () => ({
         engine: {
           open: async (conversation: string) => {
@@ -15995,6 +16188,7 @@ describe('chat newest post', function () {
   })
   it('refuses an empty chat', async function () {
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       protocolPeer: async () => ({
         engine: { open: async () => ({ messages: [] }) }
       })
@@ -16066,6 +16260,7 @@ describe('phone whole-point landing margin', function () {
     }) as Chat2UI
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui,
         observations: []
       }) as Scenarios,
@@ -16138,6 +16333,7 @@ describe('Android reader-tall slow approach', function () {
       }
     }) as Chat2UI
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -16168,6 +16364,7 @@ describe('app-header Back on native', function () {
     }
     return {
       scenario: Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         ui
       }) as Scenarios,
       calls
@@ -16235,6 +16432,7 @@ describe('phone hold point', function () {
       ]
     }
     return Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios
@@ -16261,6 +16459,7 @@ describe('newest-page side of a post', function () {
   ] as const)
     it(`places ${id} on the ${String(side)} side`, async function () {
       const scenario = Object.assign(Object.create(Scenarios.prototype), {
+        ownAccess: fixtureAccess,
         group: 'cnv_group',
         observations: [],
         protocolPeer: async () => ({
@@ -16368,11 +16567,17 @@ describe('Android copied-text overlay', function () {
 describe('Android draft clear read-back', function () {
   function composer(
     erased: boolean,
-    menuClears = true
+    menuClears = true,
+    galaxy = false
   ): { ui: Chat2UI; calls: string[] } {
     const calls: string[] = []
     let value = 'Synthetic typing transport probe'
     let selected = false
+    // Stock Android shows Select all in the selection toolbar; a Galaxy keeps
+    // it behind More options.
+    let toolbar = galaxy ? ['More options'] : ['Select all']
+    const label = (selector: { text: string }): string =>
+      selector.text.replace(/^\^/, '').replace(/\$$/, '')
     const ui = Object.assign(Object.create(Chat2UI.prototype), {
       native: true,
       surface: 'android',
@@ -16396,7 +16601,18 @@ describe('Android draft clear read-back', function () {
         longPressOn: async () => {
           calls.push('hold')
         },
+        assertVisible: async (selector: { text: string }) => {
+          if (toolbar.includes(label(selector))) return {}
+          throw Object.assign(new Error('Element not visible'), {
+            code: 'COMMAND_FAILED'
+          })
+        },
         tapOn: async (selector: { text: string }) => {
+          if (label(selector) === 'More options') {
+            calls.push('more options')
+            toolbar = ['Select all']
+            return
+          }
           expect(selector.text).equals('^Select all$')
           calls.push('select all')
           selected = true
@@ -16432,6 +16648,18 @@ describe('Android draft clear read-back', function () {
         leftLength: 32,
         outcome: 'passed'
       }
+    ])
+  })
+  it('opens More options for Select all on a Galaxy, then clears', async function () {
+    const { ui, calls } = composer(false, true, true)
+    await ui.replaceDraft('')
+    expect(calls).deep.equals([
+      'focus',
+      'erase',
+      'hold',
+      'more options',
+      'select all',
+      'delete'
     ])
   })
   it('fails with the text a second clear still left', async function () {
@@ -16478,6 +16706,7 @@ describe('Android loaded-row sweep', function () {
       }
     }
     const scenario = Object.assign(Object.create(Scenarios.prototype), {
+      ownAccess: fixtureAccess,
       ui,
       observations: []
     }) as Scenarios

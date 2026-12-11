@@ -69,7 +69,11 @@ function scaled(limit: number, scale: number): number {
 }
 
 /**
- * Throws when any rule is already used up, and says how long to wait.
+ * Throws when any rule has fewer than `cost` attempts left, and says how long
+ * to wait. A request that tries several candidates (a password change carrying
+ * the current password's legacy hashes) costs one attempt for each, at most
+ * the rule's whole limit, so a cost above a scaled-down limit still passes an
+ * empty window.
  *
  * Checking is separate from recording because the two are not always wanted
  * together: a wrong password should count against the guesser, while a correct
@@ -77,7 +81,8 @@ function scaled(limit: number, scale: number): number {
  */
 export async function checkLimits(
   db: Kysely<Database>,
-  rules: LimitRule[]
+  rules: LimitRule[],
+  cost = 1
 ): Promise<void> {
   const now = Date.now()
   const scale = await rateLimitScale(db)
@@ -94,10 +99,14 @@ export async function checkLimits(
       .limit(limit)
       .execute()
 
-    if (rows.length < limit) continue
+    const charged = Math.min(cost, limit)
+    if (rows.length + charged <= limit) continue
 
-    // The window frees up when its oldest attempt falls out of it.
-    const oldest = new Date(rows[0].at).getTime()
+    // The window frees up enough when that many of its oldest attempts fall
+    // out of it.
+    const oldest = new Date(
+      rows[rows.length + charged - limit - 1].at
+    ).getTime()
     const retryAfterSec = Math.max(
       1,
       Math.ceil((oldest + rule.windowSec * 1000 - now) / 1000)
@@ -110,24 +119,54 @@ export async function checkLimits(
 }
 
 /**
- * Records an attempt against each rule, and drops that key's attempts that have
- * fallen out of the window.
+ * How many more attempts every rule still has room for now: the least left
+ * among them, never below 0. For a caller that does as much as fits instead of
+ * refusing (a sign-in's legacy candidates).
+ */
+export async function attemptsLeft(
+  db: Kysely<Database>,
+  rules: LimitRule[]
+): Promise<number> {
+  const now = Date.now()
+  const scale = await rateLimitScale(db)
+  let left = Infinity
+  for (const rule of rules) {
+    const limit = rule.fixed === true ? rule.limit : scaled(rule.limit, scale)
+    const rows = await db
+      .selectFrom('rate_events')
+      .select('at')
+      .where('scope', '=', rule.scope)
+      .where('key', '=', rule.key)
+      .where('at', '>=', new Date(now - rule.windowSec * 1000))
+      .limit(limit)
+      .execute()
+    left = Math.min(left, limit - rows.length)
+  }
+  return Math.max(0, left)
+}
+
+/**
+ * Records `cost` attempts against each rule, and drops that key's attempts
+ * that have fallen out of the window.
  *
  * Pruning here rather than in a sweeper keeps the table proportional to recent
  * traffic with nothing else to run, remember or monitor.
  */
 export async function recordAttempts(
   db: Kysely<Database>,
-  rules: LimitRule[]
+  rules: LimitRule[],
+  cost = 1
 ): Promise<void> {
   for (const rule of rules) {
     await db
       .insertInto('rate_events')
-      .values({
-        id: makeId('rateEvent'),
-        scope: rule.scope,
-        key: rule.key
-      })
+      .values(
+        Array.from({ length: cost }, () => ({
+          id: makeId('rateEvent'),
+          scope: rule.scope,
+          key: rule.key
+        }))
+      )
       .execute()
 
     await db

@@ -1,8 +1,8 @@
-import type { RequestHandler } from 'express'
-import type { Kysely } from 'kysely'
+import type { Request, RequestHandler } from 'express'
+import type { Insertable, Kysely } from 'kysely'
 
 import { makeId } from '../../common/ids'
-import type { Database } from '../db/database'
+import type { AuditLogTable, Database } from '../db/database'
 
 /**
  * What a route says it changed. A route sets this on `res.locals` so the
@@ -33,6 +33,40 @@ export function skipAudit(locals: Record<string, unknown>): void {
 
 const READ_ONLY = new Set(['GET', 'HEAD', 'OPTIONS'])
 
+/** The audit row for a request and what it says it changed. */
+function auditRow(
+  req: Request,
+  subject: AuditSubject
+): Insertable<AuditLogTable> {
+  return {
+    id: makeId('audit'),
+    actor_user_id: req.actor?.userId ?? null,
+    api_token_id: req.actor?.apiTokenId ?? null,
+    user_api_key_id: req.actor?.apiKey?.id ?? null,
+    method: req.method,
+    path: req.originalUrl.split('?')[0],
+    entity_type: subject.entityType ?? null,
+    entity_id: subject.entityId == null ? null : String(subject.entityId),
+    before: subject.before ?? null,
+    after: subject.after ?? null
+  }
+}
+
+/**
+ * Writes the request's audit row in the caller's transaction, for a change
+ * that must be recorded whether or not the response is ever sent, and marks
+ * the request so the middleware writes no second row.
+ */
+export async function auditInTransaction(
+  tx: Kysely<Database>,
+  req: Request,
+  locals: Record<string, unknown>,
+  subject: AuditSubject
+): Promise<void> {
+  await tx.insertInto('audit_log').values(auditRow(req, subject)).execute()
+  skipAudit(locals)
+}
+
 /**
  * Writes one row for every write that succeeded. "Update anything through the
  * API" needs "see who changed it", and that is only true if the logging is not
@@ -53,18 +87,7 @@ export function withAudit(db: Kysely<Database>): RequestHandler {
       if (res.statusCode >= 400 || res.locals.skipAudit === true) return
       const subject = (res.locals.audit ?? {}) as AuditSubject
       db.insertInto('audit_log')
-        .values({
-          id: makeId('audit'),
-          actor_user_id: req.actor?.userId ?? null,
-          api_token_id: req.actor?.apiTokenId ?? null,
-          user_api_key_id: req.actor?.apiKey?.id ?? null,
-          method: req.method,
-          path: req.originalUrl.split('?')[0],
-          entity_type: subject.entityType ?? null,
-          entity_id: subject.entityId == null ? null : String(subject.entityId),
-          before: subject.before ?? null,
-          after: subject.after ?? null
-        })
+        .values(auditRow(req, subject))
         .execute()
         .catch((error: unknown) => {
           console.error('audit log write failed', error)

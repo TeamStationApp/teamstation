@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
   mkdirSync,
   mkdtempSync,
@@ -8,6 +8,12 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
+
+import { masonClientEnv } from './masonHome'
+import { BlockedError } from './result'
+import { requireMasonBin } from './settings'
+import { noteShortfall, SHORTFALL } from './shortfalls'
+import { toolPath } from './tools'
 
 /**
  * Free measurements of a recording, made before anyone pays to look at it. They answer
@@ -70,7 +76,7 @@ export function parseMeasurement(log: string): VideoMeasurement {
 
 export function measureVideo(
   path: string,
-  ffmpeg = 'ffmpeg'
+  ffmpeg = toolPath('ffmpeg')
 ): VideoMeasurement {
   const probe = spawnSync(ffmpeg, ['-hide_banner', '-i', path], {
     encoding: 'utf8'
@@ -123,7 +129,7 @@ export function videoProblems(
 export function contactSheet(
   path: string,
   outPath: string,
-  ffmpeg = 'ffmpeg'
+  ffmpeg = toolPath('ffmpeg')
 ): void {
   const run = spawnSync(
     ffmpeg,
@@ -162,6 +168,24 @@ export type RunTool = (
 
 /** How the layer streams a tool's raw output: `spawn`, or a stand-in. */
 export type StreamTool = typeof spawn
+
+/**
+ * Reads a child's stderr as it comes and keeps only its last `keep`
+ * characters. A pipe nobody reads fills at 64 KB, and FFmpeg then blocks on
+ * its next log line: reading a long phone recording, whose repeated
+ * timestamps log a line a frame, hung for hours.
+ */
+function stderrTail(child: ChildProcess, keep = 2000): () => string {
+  let tail = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    tail = (tail + chunk.toString('utf8')).slice(-keep)
+  })
+  return () => tail.trim()
+}
+
+/** How a streamed FFmpeg run failed: its exit and the end of its log. */
+const exitAndLog = (code: number | null, log: string): string =>
+  `exit ${code}${log === '' ? '' : `: ${log.slice(-300)}`}`
 
 const runTool: RunTool = (file, args, options = {}) => {
   const ran = spawnSync(file, args, {
@@ -217,12 +241,150 @@ export async function recordScreen(
   return { file, startedAtMs }
 }
 
+/** The reason's prefix for a phone whose screen Mason does not stream at the rate asked. */
+export const SCREEN_STREAM_GAP = 'mason-gap:screen-stream-60fps'
+
+/** A screen being streamed to a file: whether it still runs, and how it stops. */
+export interface ScreenStream {
+  /** Throws, Blocked with the gap, once the stream has ended before `stop`. */
+  alive: () => void
+  /** Stops the stream and waits for its file to be finished. */
+  stop: () => Promise<void>
+}
+
+/** How long a stopped `mason stream` has to finish its file before it is killed. */
+export const SCREEN_STREAM_STOP_MS = 60_000
+
+/**
+ * Streams a leased device's screen into `file` through the run's Mason
+ * client (`mason stream --device <id> --fps <fps> -o <file>`), a client
+ * command run with the run's Mason homes (HOME is `TS_E2E_MASON_HOME`,
+ * never ~/.mason). A stream that could not run, that ends before it is
+ * stopped (with any exit code), that fails as it stops, or that has not
+ * finished its file `stopMs` after it was told to stop (it is then killed)
+ * is Blocked `mason-gap:screen-stream-60fps`, naming its exit and the end of
+ * what it said: Mason did not stream that screen at that rate.
+ */
+export function streamScreen(
+  device: string,
+  file: string,
+  options: {
+    fps: number
+    spawnTool?: StreamTool
+    bin?: () => string
+    env?: () => NodeJS.ProcessEnv
+    stopMs?: number
+  }
+): ScreenStream {
+  const child = (options.spawnTool ?? spawn)(
+    (options.bin ?? requireMasonBin)(),
+    ['stream', '--device', device, '--fps', String(options.fps), '-o', file],
+    {
+      stdio: ['ignore', 'ignore', 'pipe'],
+      env: (options.env ?? masonClientEnv)()
+    }
+  )
+  const said = stderrTail(child)
+  let ended: { code: number | null; signal: NodeJS.Signals | null } | undefined
+  // Why the stream could not run or be signalled: a spawn's own 'error'.
+  let broke: string | undefined
+  let stopping = false
+  // Whether it ended, or broke, before `stop` asked it to.
+  let early = false
+  const closed = new Promise<void>(resolve => {
+    child.once(
+      'close',
+      (code: number | null, signal: NodeJS.Signals | null) => {
+        ended = { code, signal }
+        if (!stopping) early = true
+        resolve()
+      }
+    )
+    // Settled by either event: a spawn that failed may never close.
+    child.on('error', (error: Error) => {
+      broke ??= error.message
+      if (!stopping) early = true
+      resolve()
+    })
+  })
+  const refused = (how: string): BlockedError =>
+    new BlockedError(
+      `${SCREEN_STREAM_GAP}: Mason's stream of ${device} at ${options.fps} fps ${how}${said() === '' ? '' : `: ${said().slice(-300)}`}`
+    )
+  const exit = (): string =>
+    broke != null
+      ? `could not run: ${broke}`
+      : `exit ${String(ended?.code ?? ended?.signal)}`
+  return {
+    alive: () => {
+      if ((ended != null || broke != null) && !stopping) {
+        throw refused(`ended early (${exit()})`)
+      }
+    },
+    stop: async () => {
+      stopping = true
+      if (ended == null && broke == null) child.kill('SIGINT')
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finished = await Promise.race([
+        closed.then(() => true),
+        new Promise<boolean>(resolve => {
+          timer = setTimeout(() => {
+            resolve(false)
+          }, options.stopMs ?? SCREEN_STREAM_STOP_MS)
+        })
+      ])
+      clearTimeout(timer)
+      if (!finished) {
+        child.kill('SIGKILL')
+        throw refused(
+          `did not finish its file within ${String(options.stopMs ?? SCREEN_STREAM_STOP_MS)} ms of being stopped, and was killed`
+        )
+      }
+      if (early) throw refused(`ended early (${exit()})`)
+      if (broke != null) throw refused(`failed (${broke})`)
+      const { code, signal } = ended!
+      if (code !== 0 && signal !== 'SIGINT' && code !== 130) {
+        throw refused(`failed (exit ${String(code ?? signal)})`)
+      }
+    }
+  }
+}
+
+/**
+ * Runs `body` while `stream` records, then stops the stream. When the body
+ * threw, its error is the one thrown: a failed assertion or gesture is a
+ * failure, never hidden behind the stream's own Blocked stop (a stream that
+ * ended during the abort), which is only said. When the body passed, the
+ * stop's error (Blocked with the gap) is thrown.
+ */
+export async function whileStreaming<T>(
+  stream: Pick<ScreenStream, 'stop'>,
+  body: () => Promise<T>,
+  say: (line: string) => void = console.log
+): Promise<T> {
+  let result: T
+  try {
+    result = await body()
+  } catch (error) {
+    try {
+      await stream.stop()
+    } catch (stopped) {
+      say(
+        `the screen stream also failed to stop, after the body failed: ${stopped instanceof Error ? stopped.message : String(stopped)}`
+      )
+    }
+    throw error
+  }
+  await stream.stop()
+  return result
+}
+
 /** A recording's picture size, read from FFmpeg's description of it. */
 export function videoSize(
   file: string,
   run: RunTool = runTool
 ): { width: number; height: number } {
-  const probe = run('ffmpeg', ['-hide_banner', '-i', file])
+  const probe = run(toolPath('ffmpeg'), ['-hide_banner', '-i', file])
   const found = /Stream #\S+.*: Video:.*?\b(\d{2,5})x(\d{2,5})\b/.exec(
     probe.stderr
   )
@@ -233,7 +395,7 @@ export function videoSize(
 /** A recording's length in seconds. */
 export function videoSeconds(file: string, run: RunTool = runTool): number {
   const measured = parseMeasurement(
-    run('ffmpeg', ['-hide_banner', '-i', file]).stderr
+    run(toolPath('ffmpeg'), ['-hide_banner', '-i', file]).stderr
   )
   if (!(measured.durationSec > 0))
     throw new Error(`ffmpeg reads no duration from ${file}`)
@@ -287,7 +449,7 @@ export async function frames(
   const height = turned ? crop.width : crop.height
   const strip = Math.min(STRIP, width)
   const ffmpeg = run(
-    'ffmpeg',
+    toolPath('ffmpeg'),
     [
       ...['-nostdin', '-loglevel', 'error', '-i', file],
       '-vf',
@@ -305,13 +467,17 @@ export async function frames(
     ],
     { stdio: ['ignore', 'pipe', 'pipe'] }
   )
+  const log = stderrTail(ffmpeg)
   const chunks: Buffer[] = []
   ffmpeg.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
   await new Promise<void>((resolve, reject) => {
     ffmpeg.on('error', reject)
     ffmpeg.on('close', code => {
       if (code === 0) resolve()
-      else reject(new Error(`ffmpeg could not read ${file}: exit ${code}`))
+      else
+        reject(
+          new Error(`ffmpeg could not read ${file}: ${exitAndLog(code, log())}`)
+        )
     })
   })
   return splitFrames(Buffer.concat(chunks), strip, height)
@@ -335,6 +501,8 @@ export function screenshotText(
   paths: string[],
   run: RunTool = runTool
 ): Array<{ file: string; lines: string[] }> {
+  // Vision through swift is not Mason's: the run reports it among its shortfalls.
+  noteShortfall(SHORTFALL.swift)
   const read = run('swift', [OCR_SCRIPT, ...paths])
   if (read.status !== 0)
     throw new Error(`the pictures were not read: ${read.stderr.slice(-300)}`)
@@ -361,7 +529,7 @@ export function framesText(
   mkdirSync(scratch, { recursive: true })
   const dir = mkdtempSync(join(scratch, 'frames-'))
   try {
-    const cut = run('ffmpeg', [
+    const cut = run(toolPath('ffmpeg'), [
       ...['-v', 'error', '-ss', String(from), '-i', file],
       ...['-t', String(Math.max(0, toSec - from)), '-vf', `fps=${fps}`],
       join(dir, 'f%04d.png')
@@ -437,7 +605,7 @@ export function encode(
     // The last frame again: FFmpeg's concat leaves the last duration out.
     list.push(`file '${files[files.length - 1]}'`)
     writeFileSync(join(dir, 'frames.txt'), `${list.join('\n')}\n`)
-    const made = run('ffmpeg', [
+    const made = run(toolPath('ffmpeg'), [
       ...['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0'],
       ...['-i', join(dir, 'frames.txt')],
       ...['-vf', 'fps=30,scale=trunc(iw/2)*2:trunc(ih/2)*2'],
@@ -446,6 +614,353 @@ export function encode(
     if (made.status !== 0) throw new Error(`FFmpeg failed: ${made.stderr}`)
   } finally {
     for (const name of readdirSync(dir)) unlinkSync(join(dir, name))
+    rmdirSync(dir)
+  }
+}
+
+/**
+ * Every video frame's presentation time in a recording, in seconds and in
+ * order, as ffprobe lists its packets.
+ */
+export function frameTimes(file: string, run: RunTool = runTool): number[] {
+  const probe = run(
+    toolPath('ffprobe'),
+    [
+      ...['-v', 'error', '-select_streams', 'v:0'],
+      ...['-show_entries', 'packet=pts_time', '-of', 'csv=p=0', file]
+    ],
+    { maxBuffer: 1 << 28 }
+  )
+  if (probe.status !== 0) {
+    throw new Error(`ffprobe could not read ${file}: ${probe.stderr}`)
+  }
+  return probe.stdout
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .map(Number)
+    .sort((a, b) => a - b)
+}
+
+/**
+ * Each whole frame of a recording, `width` by `height`, in grayscale, handed
+ * to `onFrame` one at a time as FFmpeg decodes it and never kept: a long
+ * recording's frames would not fit in memory. A frame's `data` is reused for
+ * the next, so `onFrame` reads it before it returns. Answers how many frames
+ * there were.
+ */
+export async function eachGrayFrame(
+  file: string,
+  size: { width: number; height: number },
+  onFrame: (frame: GrayFrame, n: number) => void,
+  run: StreamTool = spawn
+): Promise<number> {
+  const bytes = size.width * size.height
+  const buffer = new Uint8Array(bytes)
+  const frame: GrayFrame = { ...size, data: buffer }
+  let filled = 0
+  let n = 0
+  const ffmpeg = run(
+    toolPath('ffmpeg'),
+    [
+      ...['-nostdin', '-loglevel', 'error', '-i', file],
+      ...['-map', '0:v:0', '-fps_mode', 'passthrough'],
+      ...['-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1']
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  const log = stderrTail(ffmpeg)
+  ffmpeg.stdout?.on('data', (chunk: Buffer) => {
+    let offset = 0
+    while (offset < chunk.length) {
+      const take = Math.min(bytes - filled, chunk.length - offset)
+      buffer.set(chunk.subarray(offset, offset + take), filled)
+      filled += take
+      offset += take
+      if (filled === bytes) {
+        onFrame(frame, n++)
+        filled = 0
+      }
+    }
+  })
+  await new Promise<void>((resolve, reject) => {
+    ffmpeg.on('error', reject)
+    ffmpeg.on('close', code => {
+      if (code === 0) resolve()
+      else
+        reject(
+          new Error(`ffmpeg could not read ${file}: ${exitAndLog(code, log())}`)
+        )
+    })
+  })
+  return n
+}
+
+/**
+ * The first frame of a video or picture file, raw: one byte a pixel in
+ * `gray`, three in `rgb24`, scaled to `width` by `height` when both are
+ * given. Null when FFmpeg decodes no frame from it.
+ */
+export async function decodeFirstFrame(
+  file: string,
+  options: { pixFmt: 'gray' | 'rgb24'; width?: number; height?: number },
+  run: StreamTool = spawn
+): Promise<Uint8Array | null> {
+  const scale =
+    options.width == null || options.height == null
+      ? []
+      : ['-vf', `scale=${options.width}:${options.height}`]
+  const ffmpeg = run(
+    toolPath('ffmpeg'),
+    [
+      ...['-nostdin', '-hide_banner', '-loglevel', 'error', '-i', file],
+      ...scale,
+      ...['-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', options.pixFmt],
+      'pipe:1'
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  stderrTail(ffmpeg)
+  const chunks: Buffer[] = []
+  ffmpeg.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
+  const code = await new Promise<number | null>(resolve => {
+    ffmpeg.on('error', () => {
+      resolve(null)
+    })
+    ffmpeg.on('close', resolve)
+  })
+  const bytes = Buffer.concat(chunks)
+  return code === 0 && bytes.length > 0 ? new Uint8Array(bytes) : null
+}
+
+/** What `hlsFixture` encodes: a test picture with no sound, as H.264 HLS. */
+export interface HlsFixtureOptions {
+  seconds: number
+  /** `<width>x<height>`. */
+  size: string
+  fps: number
+  /** Frames between keyframes. */
+  gop: number
+  segmentSeconds: number
+}
+
+/**
+ * Encodes a test picture into `dir` as an event playlist with no end,
+ * `master.m3u8`, and its `.ts` segments, as a live stream still being
+ * written looks; answers the files' names, the playlist first.
+ */
+export function hlsFixture(
+  dir: string,
+  options: HlsFixtureOptions,
+  run: RunTool = runTool
+): string[] {
+  mkdirSync(dir, { recursive: true })
+  const made = run(toolPath('ffmpeg'), [
+    ...['-hide_banner', '-loglevel', 'error', '-y'],
+    ...[
+      '-f',
+      'lavfi',
+      '-i',
+      `testsrc2=size=${options.size}:rate=${options.fps}`
+    ],
+    ...['-t', String(options.seconds), '-an'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-g', String(options.gop)],
+    ...['-f', 'hls', '-hls_time', String(options.segmentSeconds)],
+    ...['-hls_list_size', '0', '-hls_playlist_type', 'event'],
+    ...['-hls_flags', 'omit_endlist', join(dir, 'master.m3u8')]
+  ])
+  if (made.status !== 0) throw new Error(`FFmpeg failed: ${made.stderr}`)
+  return [
+    'master.m3u8',
+    ...readdirSync(dir)
+      .filter(name => name.endsWith('.ts'))
+      .sort()
+  ]
+}
+
+/** A rectangle of a picture's own pixels, its corner and its size. */
+export interface PixelRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+const evenPixels = (value: number): number =>
+  Math.max(2, Math.floor(value / 2) * 2)
+
+/**
+ * The mean luma difference between each picture and the one before it,
+ * inside `rect`, for a numbered PNG sequence (`%06d.png`) or a video: one
+ * FFmpeg pass, crop, `tblend` difference against the previous frame, and
+ * `signalstats`' mean of it. Entry `i` compares picture `i + 1` with picture
+ * `i`, so the series is one shorter than the pictures.
+ */
+export function lumaDiffs(
+  input: { pattern: string } | { video: string },
+  rect: PixelRect,
+  run: RunTool = runTool
+): number[] {
+  const source =
+    'pattern' in input
+      ? ['-framerate', '1', '-i', input.pattern]
+      : ['-i', input.video]
+  const filter =
+    `crop=${evenPixels(rect.w)}:${evenPixels(rect.h)}:${Math.round(rect.x)}:${Math.round(rect.y)},` +
+    'format=gray,tblend=all_mode=difference,signalstats,' +
+    'metadata=print:key=lavfi.signalstats.YAVG:file=-'
+  const ran = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-loglevel', 'error', ...source],
+    ...['-vf', filter, '-f', 'null', '-']
+  ])
+  if (ran.status !== 0) {
+    throw new Error(`ffmpeg could not compare the pictures: ${ran.stderr}`)
+  }
+  // `tblend` emits from the second picture on: one value a pair.
+  return [...ran.stdout.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map(
+    match => Number(match[1])
+  )
+}
+
+/**
+ * The text inside `box` of a PNG, read with tesseract on one line: `digits`
+ * turns the box dark on light and reads only digits (a burned-in counter),
+ * `white` keeps only the brightest pixels, black on white (a burned-in
+ * name). The box is cut out, scaled up and given a white margin first, as
+ * tesseract drops a character that touches the edge; that picture is kept at
+ * `scratch`.
+ */
+export function ocrBox(
+  png: string,
+  box: PixelRect,
+  scratch: string,
+  mode: 'digits' | 'white',
+  run: RunTool = runTool
+): string {
+  const crop = `crop=${Math.round(box.w)}:${Math.round(box.h)}:${Math.round(box.x)}:${Math.round(box.y)},scale=-2:160,format=gray,`
+  const ink = mode === 'digits' ? 'negate' : "lut=c0='if(gt(val,235),0,255)'"
+  const cut = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-loglevel', 'error', '-i', png],
+    ...['-vf', `${crop}${ink},pad=iw+120:ih+40:60:20:white`],
+    ...['-frames:v', '1', '-y', scratch]
+  ])
+  if (cut.status !== 0) {
+    throw new Error(`ffmpeg could not cut the box: ${cut.stderr}`)
+  }
+  const read = run(toolPath('tesseract'), [
+    scratch,
+    'stdout',
+    '--psm',
+    '7',
+    ...(mode === 'digits' ? ['-c', 'tessedit_char_whitelist=0123456789'] : [])
+  ])
+  if (read.status !== 0) {
+    throw new Error(`tesseract could not read the box: ${read.stderr}`)
+  }
+  return read.stdout.trim()
+}
+
+/**
+ * A recording's pictures as a numbered PNG sequence in `dir` (`000001.png`
+ * …), `fps` a second, each with its time from the recording's start.
+ */
+export function stillFrames(
+  file: string,
+  dir: string,
+  fps: number,
+  run: RunTool = runTool
+): Array<{ file: string; atSec: number }> {
+  mkdirSync(dir, { recursive: true })
+  const cut = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-loglevel', 'error', '-i', file],
+    ...['-vf', `fps=${fps}`, '-start_number', '1', join(dir, '%06d.png')]
+  ])
+  if (cut.status !== 0) {
+    throw new Error(`ffmpeg could not cut ${file}: ${cut.stderr}`)
+  }
+  return readdirSync(dir)
+    .filter(name => /^\d{6}\.png$/.test(name))
+    .sort()
+    .map((name, index) => ({ file: join(dir, name), atSec: index / fps }))
+}
+
+/** Whether FFmpeg sees a sound track in a recording. */
+export function hasAudio(file: string, run: RunTool = runTool): boolean {
+  return /Stream #\S+.*: Audio:/.test(
+    run(toolPath('ffmpeg'), ['-hide_banner', '-i', file]).stderr
+  )
+}
+
+/**
+ * A recording's loudness, as FFmpeg's ebur128 filter measures it: each
+ * second's first momentary loudness in LUFS (or `-inf`), by whole second,
+ * and the filter's closing summary.
+ */
+export function momentaryLoudness(
+  file: string,
+  run: RunTool = runTool
+): { seconds: Map<number, string>; summary: string } {
+  const measured = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-i', file],
+    ...['-vn', '-af', 'ebur128', '-f', 'null', '-']
+  ])
+  if (measured.status !== 0) {
+    throw new Error(`ffmpeg measured nothing in ${file}: ${measured.stderr}`)
+  }
+  const seconds = new Map<number, string>()
+  for (const match of measured.stderr.matchAll(
+    /t:\s*([\d.]+)\s+TARGET:.*?M:\s*(-?[\d.]+|-inf)/g
+  )) {
+    const second = Math.floor(Number(match[1]))
+    if (!seconds.has(second)) seconds.set(second, match[2])
+  }
+  const summary = /Summary:[\s\S]*$/.exec(measured.stderr)?.[0] ?? ''
+  return { seconds, summary: summary.trim() }
+}
+
+/**
+ * A sound file's first `seconds` (the whole of it with null), as 64 kb/s
+ * mono MP3 at 24 kHz, in `out`.
+ */
+export function clipAudio(
+  input: string,
+  out: string,
+  seconds: number | null,
+  run: RunTool = runTool
+): void {
+  const made = run(toolPath('ffmpeg'), [
+    ...['-nostdin', '-loglevel', 'error', '-i', input],
+    ...(seconds == null ? [] : ['-t', seconds.toFixed(2)]),
+    ...['-c:a', 'libmp3lame', '-b:a', '64k', '-ar', '24000', '-ac', '1'],
+    ...['-y', out]
+  ])
+  if (made.status !== 0) throw new Error(`FFmpeg cut nothing: ${made.stderr}`)
+}
+
+/**
+ * Sound files one after another in `out`, as they are (FFmpeg's concat,
+ * copying). The list is written under `scratch` and removed after.
+ */
+export function joinAudio(
+  files: string[],
+  out: string,
+  scratch: string,
+  run: RunTool = runTool
+): void {
+  if (files.length === 0) throw new Error('No sound to join')
+  mkdirSync(scratch, { recursive: true })
+  const dir = mkdtempSync(join(scratch, 'join-'))
+  const list = join(dir, 'list.txt')
+  try {
+    writeFileSync(list, files.map(file => `file '${file}'`).join('\n'))
+    const joined = run(toolPath('ffmpeg'), [
+      ...['-nostdin', '-loglevel', 'error', '-f', 'concat', '-safe', '0'],
+      ...['-i', list, '-c', 'copy', '-y', out]
+    ])
+    if (joined.status !== 0) {
+      throw new Error(`FFmpeg joined nothing: ${joined.stderr}`)
+    }
+  } finally {
+    unlinkSync(list)
     rmdirSync(dir)
   }
 }

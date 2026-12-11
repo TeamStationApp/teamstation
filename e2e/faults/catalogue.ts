@@ -18,7 +18,7 @@ export const FAULTS: Record<string, Fault> = {
   'socket-drop': { how: 'proxy', caughtBy: ['invariant', 'expect'] },
   'wrong-data': { how: 'proxy', caughtBy: ['expect', 'read-back'] },
   'not-saved': { how: 'proxy', caughtBy: ['expect', 'read-back'] },
-  'layout-shift': { how: 'style', caughtBy: ['golden'] },
+  'layout-shift': { how: 'style', caughtBy: ['expect', 'golden'] },
   'hidden-element': { how: 'style', caughtBy: ['expect', 'golden'] },
   'missing-font': { how: 'style', caughtBy: ['golden'] },
   'blank-screen': { how: 'style', caughtBy: ['invariant'] },
@@ -38,6 +38,25 @@ export const EXCUSED: Record<string, Record<string, string>> = {
       'Tess plays no stream of her own. The only video beside her is a generated clip whose element and clock she must leave alone, which those scenarios read directly; whether its picture moves belongs to the video category.',
     'no-audio':
       'Tess plays no sound: her clip has no audio track, and her only audio is the microphone going in, whose loss socket-drop and push-to-talk cover.'
+  },
+  // Platform's category: its video scenarios read analytics events.
+  platform: {
+    'frozen-video':
+      "Platform's video scenarios read the analytics events a watch sends; whether the picture moves belongs to the playback category.",
+    'no-audio':
+      'Platform plays no sound of its own; whether a video sounds belongs to the playback category.'
+  },
+  // The app shell: navigation, Home, creation, settings and the game hero.
+  'app-shell': {
+    'no-audio':
+      'No app-shell screen plays sound of its own: the game hero pauses and shows video, whose sound belongs to the playback category.'
+  },
+  // People, roles, privacy and the stats tables.
+  people: {
+    'frozen-video':
+      'people plays no stream: no video element or audio track on its screens; the video category covers both.',
+    'no-audio':
+      'people plays no stream: no video element or audio track on its screens; the video category covers both.'
   }
 }
 

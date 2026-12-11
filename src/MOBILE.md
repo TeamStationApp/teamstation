@@ -296,10 +296,10 @@ xcrun simctl install <udid> build-sim/Build/Products/Release-iphonesimulator/Tea
 (cd ../android && TS_CHAT_BENCH=1 ./gradlew assembleRelease)
 ```
 
-then run `src/app/dev/chatBenchPhones.e2e.ts` (its header names the
-variables it needs; maestro-d, whose daemon starts
-from `$HOME` with `MAESTRO_RUNNER_HOME=$HOME/.maestro-d`, or it looks for
-WebDriverAgent under the working directory). It fails under 100 MB/s.
+then run the end-to-end spec `messaging/phone-chat/crypto-bench`
+(`e2e/tests/messaging/phone-chat/crypto-bench.e2e.ts`) from the devops
+runner with that build as the app; with any other build it blocks, naming
+the bench build it needs. It fails under 100 MB/s.
 Compare with `node scripts/chatCryptoBench.mjs`. Like `TS_API_BASE_URL`, the
 variable is an input of Gradle's bundle task, and `metro.config.js` keys
 Metro's cache on both, so a transform made for the bench is never reused by
@@ -372,10 +372,11 @@ failure: the device cannot run the scheduler, and nothing is built.
   `localFileId.fixtures.json`; `(cd android && ./gradlew :app:testDebugUnitTest
   --tests '*LocalFileIdTest')` is the Kotlin half.
 - **On a phone under test**: Maestro's `launchApp` grants every permission,
-  so a check that starts without music access launches with `adb shell
-  monkey` instead (`scripts/walkup-native-android.mjs`). Every playback
-  report is logged under the `WalkUpMusic` tag and kept in Sentry as a
-  `walkUpMusic` breadcrumb (`musicLog.ts`).
+  so a check that starts without music access launches with that permission
+  unset through maestro-d (`launchApp` and `setPermissions` with
+  `permissions`, in `e2e/tests/scoring/walk-up/local-song-android.e2e.ts`).
+  Every playback report is logged under the `WalkUpMusic` tag and kept in
+  Sentry as a `walkUpMusic` breadcrumb (`musicLog.ts`).
 
 ## The video
 
@@ -521,8 +522,11 @@ xcodebuild test -workspace TeamStation.xcworkspace -scheme TeamStation \
   -destination 'platform=iOS Simulator,id=<simulator>'
 ```
 
-`mobile/test/teamStationAppSceneLifecycle.e2e.ts` covers launch and the four
-kinds of link on a device.
+The `platform/ios-scene` end-to-end specs (`e2e/tests/platform/ios-scene/`)
+cover launch (`links#relaunch`), the four kinds of link (`links` for the
+scheme, `web-links` for the link host, each closed and running), typing kept
+through the background (`background-typing`) and the iPad each way up
+(`tablet-orientations`).
 
 ## Push notifications
 
@@ -699,6 +703,7 @@ None of these are in git, and none should be:
   "webPush": { "publicKey": "…", "privateKey": "…", "subject": "mailto:…" },
   "iosFiltering": false,
   "logFile": "",
+  "logOnly": false,
   "chatHoldSeconds": 15
 }
 ```
@@ -713,6 +718,10 @@ None of these are in git, and none should be:
 - `webPush` is a VAPID pair, made once with `npx web-push generate-vapid-keys`.
 - `logFile` writes every push the push sender sends as one JSON line,
   alongside whatever transports exist. The device tests read it.
+- `logOnly` makes that log the only transport: every push is written there
+  and none is sent on, while browsers still get the Web Push key to subscribe
+  with. End-to-end stacks set it, since their headless browsers' push services
+  refuse the stack's pushes as gone.
 - `chatHoldSeconds` is how long a post waits before it wakes anybody. The
   device tests' stacks set it to 2.
 
@@ -727,39 +736,24 @@ None of these are in git, and none should be:
 
 ### Testing it on a simulator and an emulator
 
-There is no Firebase on the emulator and no APNs on the simulator, so the
-device tests start the API with only the log transport and hand each logged
-push to the app themselves. On Android, the debug build's `PUSH_DEBUG`
-broadcast goes through the app's FCM service, as FCM would. On iOS,
-`xcrun simctl push` delivers it.
+There is no Firebase on the emulator and no APNs on the simulator. The
+notification scenarios are end-to-end specs the devops runner runs against a
+pool stack, whose push capture takes every push the server sends:
+`e2e/tests/platform/push/browser.e2e.ts` and `league-management.e2e.ts` in a
+browser, and `phone.e2e.ts` on real phones (`push`, never a simulator).
 
-`scripts/push-coverage.mjs` starts each stack on ports of its own, with a
-Valkey prefix of its own and its push sender running, runs the scenario and
-measures it. The scenarios queue the reminder sweep's requests themselves
-rather than wait five minutes for it. One run at a time:
+`scripts/push-coverage.mjs` measures the unit, integration, Mason, Kotlin
+and XCTest runs. One run at a time:
 
 ```sh
-# N1–N4 in Chrome: switches kept per device, a denied permission, DM, mention
-# and plain message, the reminder and the taps.
-TS_COVERAGE_BASE=origin/develop TS_NOTIFY_ARTIFACTS=<dir> \
-TS_PUSH_WEB_RUN=<scratch> TS_PUSH_WEB_DATABASE=postgres://localhost:5433/<db> \
-TS_PUSH_VAPID=<vapid.json> node scripts/push-coverage.mjs run web
-
-# The Kotlin unit tests, then N5 on an emulator you booted.
+# The Kotlin unit tests.
 export JAVA_HOME=<a JDK 17 to 21> ANDROID_HOME=<the SDK>
 export TS_ANDROID_DEBUG_KEYSTORE=$HOME/.android/debug.keystore
 TS_COVERAGE_BASE=origin/develop node scripts/push-coverage.mjs run kotlin
-TS_COVERAGE_BASE=origin/develop TS_NOTIFY_ARTIFACTS=<dir> MAESTRO_D=notify-<run> \
-TS_PUSH_ANDROID_RUN=<scratch> TS_PUSH_ANDROID_DATABASE=postgres://localhost:5433/<db> \
-TS_PUSH_ANDROID_DEVICE=emulator-<port> node scripts/push-coverage.mjs run android
 
-# TeamStationTests over the wake vectors, then N6 on a simulator you booted.
+# TeamStationTests over the wake vectors, on a simulator you booted.
 TS_COVERAGE_BASE=origin/develop TS_PUSH_IOS_DEVICE=<udid> \
 TS_PUSH_IOS_HOST=<this Mac's LAN address> node scripts/push-coverage.mjs run xctest
-TS_COVERAGE_BASE=origin/develop TS_NOTIFY_ARTIFACTS=<dir> MAESTRO_D=notify-<run> \
-TS_PUSH_IOS_RUN=<scratch> TS_PUSH_IOS_DATABASE=postgres://localhost:5433/<db> \
-TS_PUSH_IOS_DEVICE=<udid> TS_PUSH_IOS_HOST=<this Mac's LAN address> \
-node scripts/push-coverage.mjs run ios
 ```
 
 With every one of those variables set, `TS_COVERAGE_BASE=origin/develop npm
@@ -771,17 +765,15 @@ lines combined and 90% of the isolated logic in unit tests alone.
   `TS_ANDROID_DEBUG_KEYSTORE`, as any debug build here does.
 - **The iOS builds** bundle their JavaScript with the API at this Mac's LAN
   address, not the loopback, because `app/native/config.ts` refuses a loopback
-  (see *Running it*). `run ios` starts the API there.
-- **Each run drops and makes its own database again**, so give each a name of
-  its own on port 5433, never one another worktree uses.
-- The scenarios themselves are `src/app/notifications.e2e.ts` (web, Puppeteer)
-  and `mobile/test/teamStationAppNotifications.e2e.ts` (maestro-d's JavaScript
-  client, N5 and N6). The header of each gives its own command, for running
-  one against a stack you already have.
+  (see *Running it*).
+- The scenarios themselves are `platform/push/browser`,
+  `platform/push/league-management` and `platform/push/phone`
+  (`e2e/tests/platform/push/`, with their rigs in `e2e/rigs/push/`), run with
+  devops's `npm run e2e -- run <file>` against a stack with `push-capture`.
 
 **What the simulator cannot show.** In Xcode 27.2, `simctl push` delivers an
 alert without running the Notification Service Extension, and it refuses a
-push with no alert. So on the simulator, N6 shows:
+push with no alert. So a push delivered on the simulator shows:
 
 - the alert's placeholder text, not the decrypted DM;
 - no background group wake;

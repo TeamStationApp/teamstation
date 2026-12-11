@@ -17,11 +17,15 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { withQueryReplies } from '../../test/queryReplies'
 import { game, TEAMS } from '../../test/scoringGames'
+import * as access from '../access'
 import type { Database } from '../db/database'
 import * as eventTags from '../events/eventTags'
 import * as visibility from '../events/requireVisibleGame'
+import type { MediaContext } from '../media/mediaContext'
+import * as statistics from '../scoring/gameStatistics'
 import * as naming from '../scoring/openRow'
 import { eventRoutes } from './events'
+import { teamRoutes } from './teams'
 
 const previous = 'deferred-lineups-v1'
 const final = foldFinal(game(), {
@@ -29,6 +33,54 @@ const final = foldFinal(game(), {
   actions: [{ type: 'gameFlow', kind: 'endGame' }],
   liveScoring: true
 })
+const chainFinal = foldFinal(game(), {
+  setupBefore: setupOf(game()),
+  actions: [
+    {
+      type: 'pitch',
+      call: 'B',
+      beforeErrors: [{ runners: [2], error: 'SS', reason: 'Fielding Error' }]
+    }
+  ],
+  liveScoring: true
+})
+// An older writer saved the event index with no explicit feature marker.
+const interleaved = [
+  {
+    type: 'runnerMovement',
+    runner: 4,
+    to: 'home',
+    reason: 'Throwing Error',
+    error: 'SS'
+  },
+  {
+    type: 'runnerMovement',
+    runner: 3,
+    to: '3B',
+    reason: 'Throwing Error',
+    error: '3B'
+  },
+  {
+    type: 'runnerMovement',
+    runner: 2,
+    to: '2B',
+    reason: 'Throwing Error',
+    error: 'SS',
+    errorEvent: 0
+  }
+] as const
+const earlierCharge = foldFinal(game(), {
+  setupBefore: setupOf(game()),
+  actions: [...interleaved],
+  liveScoring: true
+})
+const unmarked = {
+  ...earlierCharge,
+  teamStation: {
+    ...(earlierCharge.teamStation as Record<string, unknown>),
+    requiredFeatures: undefined
+  }
+}
 const row = {
   id: 'g1',
   home_team_id: TEAMS.home.id,
@@ -44,19 +96,25 @@ async function request(
   db: Kysely<Database>,
   method: 'GET' | 'POST',
   features: string,
-  body?: unknown
+  body?: unknown,
+  resource: 'events' | 'playback' = 'events',
+  protocol = GAME_SOCKET_PROTOCOL
 ): Promise<unknown> {
   const headers = new Map([
     [SCORING_FEATURE_HEADER, features],
-    [PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL)]
+    [PROTOCOL_HEADER, String(protocol)]
   ])
   const get = (header: string): string | undefined => headers.get(header)
+  const router =
+    resource === 'events'
+      ? eventRoutes(db)
+      : teamRoutes(db, Object.create(null) as MediaContext)
   return await new Promise((resolve, reject) =>
-    eventRoutes(db)(
+    router(
       {
-        url: '/games/g1/events',
+        url: resource === 'events' ? '/games/g1/events' : '/games/g1/box-score',
         method,
-        query: {},
+        query: resource === 'events' ? {} : { view: 'playback' },
         body,
         get,
         header: get,
@@ -76,8 +134,46 @@ describe('scoring record versions at the events route', () => {
     mock.restoreAll()
   })
 
-  for (const features of [previous, SCORING_FEATURES])
-    it(`reads an interrupted final with the advertised capabilities ${features}`, async () => {
+  const installed = 'deferred-lineups-v1,live-scoring-v1'
+  it('checks the replay reader’s capabilities against the action documents in playback', async () => {
+    mock.method(access, 'visibleScopes', async () => ({ isAdmin: true }))
+    for (const source of [
+      { plays: [chainFinal], currentPlay: null },
+      { plays: [], currentPlay: unmarked }
+    ]) {
+      const answer = { source }
+      const statisticsCall = mock.method(
+        statistics,
+        'gameStatistics',
+        async () => answer
+      )
+      await withQueryReplies(
+        query => (query.sql.includes('from "games"') ? [row] : []),
+        async db => {
+          await assert.rejects(
+            request(db, 'GET', installed, undefined, 'playback'),
+            {
+              status: 503,
+              message: /Update TeamStation to replay/
+            }
+          )
+          expect(
+            await request(db, 'GET', SCORING_FEATURES, undefined, 'playback', 4)
+          ).deep.equals(answer)
+        }
+      )
+      statisticsCall.mock.restore()
+    }
+  })
+  for (const [features, stored, supported] of [
+    [previous, final, false],
+    [installed, final, true],
+    [installed, chainFinal, false],
+    [installed, unmarked, false],
+    [SCORING_FEATURES, unmarked, true],
+    [SCORING_FEATURES, chainFinal, true]
+  ] as const)
+    it(`checks an interrupted final against ${features}, supported ${supported}`, async () => {
       mock.method(eventTags, 'eventTagsNeedRepair', async () => false)
       mock.method(
         naming,
@@ -90,13 +186,13 @@ describe('scoring record versions at the events route', () => {
       await withQueryReplies(
         query => {
           if (query.sql.includes('from "events"'))
-            return [{ id: 'final', gameId: 'g1', gumbo: final }]
+            return [{ id: 'final', gameId: 'g1', gumbo: stored }]
           if (query.sql.includes('from "games"')) return [row]
           return []
         },
         async db => {
           const response = request(db, 'GET', features)
-          if (features === previous)
+          if (!supported)
             await assert.rejects(response, {
               status: 409,
               message: /Update TeamStation to open scoring/
@@ -105,7 +201,7 @@ describe('scoring record versions at the events route', () => {
             const answer = (await response) as {
               plays: Array<{ gumbo: GumboPlay }>
             }
-            expect(answer.plays.map(play => play.gumbo)).deep.equals([final])
+            expect(answer.plays.map(play => play.gumbo)).deep.equals([stored])
           }
         }
       )
@@ -140,6 +236,26 @@ describe('scoring record versions at the events route', () => {
         }
       )
     })
+
+  it('refuses to save a game with an intervening error on the preceding client', async () => {
+    expect(earlierCharge.teamStation).to.have.deep.property(
+      'requiredFeatures',
+      ['runner-chain-v1']
+    )
+    await withQueryReplies(
+      query => (query.sql.includes('from "games"') ? [row] : []),
+      async db => {
+        await assert.rejects(
+          request(db, 'POST', installed, {
+            mode: 'live',
+            source: { system: 'teamstation' },
+            plays: [unmarked]
+          }),
+          { status: 409, message: /Update TeamStation to score/ }
+        )
+      }
+    )
+  })
 
   it('rejects an unknown version before writing any play', async () => {
     await withQueryReplies([], async db => {

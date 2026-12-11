@@ -17,7 +17,8 @@ self.onmessage = async event => {
           parallelism: p.parallelism,
           hashLength: p.hashLength,
           outputType: 'binary'
-        })
+        }),
+      { asGiven: event.data.asGiven === true }
     )
     self.postMessage({ hash })
   } catch {

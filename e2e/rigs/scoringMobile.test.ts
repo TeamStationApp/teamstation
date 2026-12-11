@@ -1,9 +1,25 @@
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { Node } from './app/keyboardDock'
 import { labelOf } from './coach/coachApp'
-import { buttonPoint, signOutAfterLaunch } from './scoringMobile'
+import {
+  buttonPoint,
+  pictureShowing,
+  recordingShowing,
+  savingPictures,
+  signOutAfterLaunch
+} from './scoringMobile'
 
 /** The iPad's deck after a peer's Ball, as its accessibility tree lists it. */
 function deck(ballEnabled = true): Node {
@@ -111,5 +127,105 @@ describe('signing out a relaunched app on the mobile scoring rig', function () {
       (error: unknown) => expect(error).equals(other)
     )
     expect(calls).equals(1)
+  })
+})
+
+describe('picturing the short-lived Saving notice', function () {
+  it('keeps taking pictures until stopped, the latest few kept', async function () {
+    let n = 0
+    const pictures = savingPictures(
+      {
+        screenshot: async () => {
+          await new Promise(resolve => setTimeout(resolve, 1))
+          n++
+          if (n === 2) throw new Error('relaunching')
+          return Buffer.from(String(n))
+        }
+      },
+      3
+    )
+    await new Promise(resolve => setTimeout(resolve, 400))
+    const taken = await pictures.stop()
+    expect(taken.length).equals(3)
+    expect(taken.map(String)).not.includes('2')
+    expect(Number(String(taken[2]))).equals(n)
+  })
+
+  it('keeps the first picture that shows the notice, and no others', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'saving-'))
+    const file = join(dir, 'side-saving.png')
+    const said: Record<string, string[]> = {
+      offline: ['Offline. Edits will send when you’re back online.'],
+      saving: ['Saving…']
+    }
+    pictureShowing(
+      ['offline', 'saving', 'saving'].map(text => Buffer.from(text)),
+      file,
+      /^Saving(?:…|\.{1,3})?$/i,
+      'saving',
+      paths =>
+        paths.map(path => ({
+          file: path,
+          lines: said[readFileSync(path, 'utf8')]
+        }))
+    )
+    expect(readFileSync(file, 'utf8')).equals('saving')
+    expect(readdirSync(dir)).deep.equals(['side-saving.png'])
+  })
+
+  it('keeps the first recorded frame that shows the notice', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'saving-'))
+    const file = join(dir, 'side-saving.png')
+    const said = [
+      'Offline. Edits will send when you’re back online.',
+      'Saving…',
+      'Saving…'
+    ]
+    recordingShowing(
+      join(dir, 'side-saving.mp4'),
+      file,
+      join(dir, 'scratch'),
+      /^Saving(?:…|\.{1,3})?$/i,
+      'saving',
+      (_video, frames) =>
+        said.map((line, n) => {
+          const path = join(frames, `${n}.png`)
+          writeFileSync(path, String(n))
+          return { file: path, atSec: n / 4, lines: [line] }
+        })
+    )
+    expect(readFileSync(file, 'utf8')).equals('1')
+    expect(readdirSync(join(dir, 'scratch'))).deep.equals([])
+  })
+
+  it('fails naming the frames read when none shows the notice', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'saving-'))
+    expect(() => {
+      recordingShowing(
+        join(dir, 'side-saving.mp4'),
+        join(dir, 'side-saving.png'),
+        join(dir, 'scratch'),
+        /^Saving$/,
+        'side-saving visible notice',
+        () => [{ file: join(dir, 'none.png'), atSec: 0, lines: ['Offline'] }]
+      )
+    }).to.throw('side-saving visible notice (1 frames of side-saving.mp4)')
+    expect(readdirSync(dir)).deep.equals(['scratch'])
+  })
+
+  it('fails with the last picture kept when none shows the notice', function () {
+    const dir = mkdtempSync(join(tmpdir(), 'saving-'))
+    const file = join(dir, 'side-saving.png')
+    expect(() => {
+      pictureShowing(
+        [Buffer.from('a'), Buffer.from('b')],
+        file,
+        /^Saving$/,
+        'side-saving visible notice',
+        paths => paths.map(path => ({ file: path, lines: ['Offline'] }))
+      )
+    }).to.throw('side-saving visible notice (2 pictures)')
+    expect(readFileSync(file, 'utf8')).equals('b')
+    expect(existsSync(join(dir, 'side-saving-0.png'))).equals(false)
   })
 })

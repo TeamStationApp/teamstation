@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
-import React, { act, useState } from 'react'
+import React, { act, useEffect, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text, View } from 'react-native'
 
@@ -142,6 +142,181 @@ describe('PagedList in a browser', function () {
     await scroll(5000)
     expect(shown('row50')).equals(true)
     expect(shown('row120')).equals(false)
+  })
+
+  it('spaces its rows with the separator, nothing after the last, and every grid cell above the last line', async function () {
+    // An id, not a test id: the stand-in sizes a row's container by its one
+    // test id.
+    const Gap = (): React.ReactElement => (
+      <View nativeID="gap" style={{ height: 8 }} />
+    )
+    const gaps = (): number => document.querySelectorAll('[id="gap"]').length
+    const list = (data: number[], numColumns?: number): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={data}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          numColumns={numColumns}
+          separator={Gap}
+          renderItem={index => row(`row${index}`)}
+        />
+      </Scroller>
+    )
+    await render(list([1, 2, 3]))
+    expect(gaps()).equals(2)
+    // Older rows landing above: still one between each pair, none after.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3]))
+    })
+    await wait()
+    expect(gaps()).equals(3)
+    // A grid: under every cell above the last line, so a short last line
+    // takes no gap from the line above it (Legend List would drop the last
+    // two items' gaps), and the last line ends the list.
+    await act(async () => {
+      root!.render(list([0, 1, 2], 2))
+    })
+    await wait()
+    expect(gaps()).equals(2)
+    // Rows landing below move the last line: the old one takes its gaps.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3, 4], 2))
+    })
+    await wait()
+    expect(gaps()).equals(4)
+  })
+
+  it('keeps a one-column list’s rows as they were drawn when rows land below', async function () {
+    const Gap = (): React.ReactElement => <View style={{ height: 8 }} />
+    const drawn = new Map<number, number>()
+    const list = (data: number[]): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={data}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          separator={Gap}
+          renderItem={index => {
+            drawn.set(index, (drawn.get(index) ?? 0) + 1)
+            return row(`row${index}`)
+          }}
+        />
+      </Scroller>
+    )
+    await render(list([1, 2, 3]))
+    const first = drawn.get(1)
+    expect(first, 'the first row drawn').greaterThan(0)
+    await act(async () => {
+      root!.render(list([1, 2, 3, 4]))
+    })
+    await wait()
+    expect(drawn.get(4), 'the new row drawn').greaterThan(0)
+    expect(drawn.get(1), 'the first row not drawn again').equals(first)
+  })
+
+  it('keeps a grid’s cells mounted, and its rows as drawn, when its last line moves', async function () {
+    const Gap = (): React.ReactElement => (
+      <View nativeID="gap" style={{ height: 8 }} />
+    )
+    const mounts = new Map<number, number>()
+    const drawn = new Map<number, number>()
+    function Mounted(props: { index: number }): React.ReactElement {
+      const { index } = props
+      useEffect(() => {
+        mounts.set(index, (mounts.get(index) ?? 0) + 1)
+      }, [index])
+      return row(`row${index}`)
+    }
+    const list = (data: number[]): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={data}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          numColumns={2}
+          separator={Gap}
+          renderItem={index => {
+            drawn.set(index, (drawn.get(index) ?? 0) + 1)
+            return <Mounted index={index} />
+          }}
+        />
+      </Scroller>
+    )
+    // Row 2 alone on the last line, with no gap under it.
+    await render(list([0, 1, 2]))
+    expect(mounts.get(2), 'the last line’s cell mounted').equals(1)
+    expect(document.querySelectorAll('[id="gap"]').length).equals(2)
+    const first = drawn.get(0)
+    // A page lands: row 2's line is no longer the last, and takes its gap.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3, 4]))
+    })
+    await wait()
+    expect(document.querySelectorAll('[id="gap"]').length).equals(4)
+    expect(mounts.get(2), 'the old last line’s cell kept').equals(1)
+    expect(mounts.get(4), 'the new cell mounted').equals(1)
+    expect(drawn.get(0), 'a cell above both last lines not drawn again').equals(
+      first
+    )
+  })
+
+  it('keeps a grid’s gaps under the right cells when rows land or leave above them', async function () {
+    const Gap = (props: { leadingItem: number }): React.ReactElement => (
+      <View nativeID={`gap-${props.leadingItem}`} style={{ height: 8 }} />
+    )
+    const gapsUnder = (): number[] =>
+      Array.from(document.querySelectorAll('[id^="gap-"]'))
+        .map(node => Number(node.id.slice('gap-'.length)))
+        .sort((a, b) => a - b)
+    const list = (data: number[]): React.ReactElement => (
+      <Scroller>
+        <PagedList
+          data={data}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          numColumns={2}
+          separator={Gap}
+          renderItem={index => row(`row${index}`)}
+        />
+      </Scroller>
+    )
+    // Two lines: 1 2 / 3 4.
+    await render(list([1, 2, 3, 4]))
+    expect(gapsUnder()).deep.equals([1, 2])
+    // A row lands above: 0 1 / 2 3 / 4. Row 4 is the last line alone.
+    await act(async () => {
+      root!.render(list([0, 1, 2, 3, 4]))
+    })
+    await wait()
+    expect(gapsUnder()).deep.equals([0, 1, 2, 3])
+    // Rows leave above: 2 3 / 4. Row 4 still ends the list, and 3 keeps its gap.
+    await act(async () => {
+      root!.render(list([2, 3, 4]))
+    })
+    await wait()
+    expect(gapsUnder()).deep.equals([2, 3])
+    // One more line below: 2 3 / 4 5 / 6, and the old last line takes its gap.
+    await act(async () => {
+      root!.render(list([2, 3, 4, 5, 6]))
+    })
+    await wait()
+    expect(gapsUnder()).deep.equals([2, 3, 4, 5])
+  })
+
+  it('draws nothing between rows without a separator', async function () {
+    await render(
+      <Scroller>
+        <PagedList
+          data={[1, 2, 3]}
+          keyOf={index => `row${index}`}
+          estimatedItemSize={ROW}
+          renderItem={index => row(`row${index}`)}
+        />
+      </Scroller>
+    )
+    expect(document.querySelectorAll('[id="gap"]').length).equals(0)
+    expect(shown('row3')).equals(true)
   })
 
   it('reports the keys of the rows on screen, and none while kept', async function () {
@@ -409,13 +584,14 @@ describe('PagedList in a browser', function () {
         </Scroller>
       )
       await wheel()
-      await scroll(3000)
+      await scroll(4000)
       await wait(REST_MS + 40)
+      expect(starts).equals(0)
       await act(async () => {
         prepend(10)
       })
       await wait()
-      expect(page.scrollTop).equals(4000)
+      expect(page.scrollTop).equals(5000)
       await wheel()
       await scroll(200)
       expect(starts).equals(1)

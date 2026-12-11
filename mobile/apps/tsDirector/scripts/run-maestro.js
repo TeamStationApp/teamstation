@@ -13,14 +13,15 @@
 const { spawnSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
-const os = require('node:os')
 
+const { masonChildEnv } = require('../../../../e2e/core/masonHome.cjs')
 const { resolveDevice } = require('./deviceTarget')
 
 const ROOT = path.resolve(__dirname, '..')
 const FLOW_DIR = path.join(ROOT, 'maestro', 'flows')
 const REPORT_DIR = path.join(ROOT, 'maestro', 'reports')
-const RUNNER = path.join(os.homedir(), '.maestro-d', 'bin', 'maestro-d')
+/** The `mason` binary the devops runner hands over; never one from PATH. */
+const RUNNER = process.env.MASON_CLI_BIN
 /** The team that signs this app: its clientConfig.json's, checked by scripts/clientConfig.mjs; empty when there is none. */
 function clientTeam() {
   const result = spawnSync(
@@ -147,11 +148,13 @@ function main() {
     return
   }
 
-  if (!fs.existsSync(RUNNER)) {
-    throw new Error(
-      `maestro-d not found at ${RUNNER} — run make build in the EdgeApp/maestro-d checkout`
-    )
+  if (RUNNER == null || RUNNER === '') {
+    throw new Error('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
   }
+  if (!fs.existsSync(RUNNER)) throw new Error(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)
+  // The run's Mason homes, checked before anything starts (never ~/.mason). `mason test` drives
+  // the device here as a daemon does, through Xcode, so it keeps the real HOME.
+  const runnerEnv = masonChildEnv(process.env)
 
   const parsed = parseArgs(args)
   const useSimulator = parsed.useSimulator
@@ -207,7 +210,8 @@ function main() {
   const flush = () => {
     if (batch.length === 0) return
     const result = spawnSync(RUNNER, [...runnerArgs, 'test', ...batch], {
-      stdio: 'inherit'
+      stdio: 'inherit',
+      env: runnerEnv
     })
     status = result.status ?? 1
     batch = []
@@ -229,7 +233,7 @@ function main() {
           '--output',
           REPORT_DIR
         ],
-        { stdio: 'inherit' }
+        { stdio: 'inherit', env: runnerEnv }
       )
       status = result.status ?? 1
       continue

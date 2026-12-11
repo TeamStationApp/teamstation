@@ -1,4 +1,6 @@
+import { signedOutUnlessAs } from '../../core/accountSession'
 import type { Emulation } from '../../core/browserCdp'
+import { launchAppFresh } from '../../core/cloudPhone'
 import type { FixtureAccount, FixtureManifest } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import {
@@ -94,11 +96,15 @@ export async function openFullGameScoring(
     )
   if (score === true) {
     await app.m.tapOn({ text: '^Score$' })
-    await app.m.tapOn({
-      text: '^Full game scoring$',
-      optional: true,
-      timeout: 5000
-    })
+    // Full game scoring is tapped when Score shows it within 5 s; otherwise
+    // Score opened scoring itself.
+    const menu = await app.m
+      .assertVisible({ text: '^Full game scoring$', timeout: 5000 })
+      .then(
+        () => true,
+        () => false
+      )
+    if (menu === true) await app.m.tapOn({ text: '^Full game scoring$' })
   } else {
     await app.m.openLink({ link: appLink(`games/${gameId}/score`) })
   }
@@ -244,9 +250,16 @@ export async function serverKeptOnHubPhone(
   await pointAtStack(m, origin, appId, settleMs)
 }
 
+export {
+  type AccountLook,
+  signedInName,
+  signedOutUnlessAs
+} from '../../core/accountSession'
+
 /**
  * Opens the surface on the stack's origin and signs `role` in through the
- * real password form (a fixture account signs in as its role). The runner installed the app; it is cleared, pointed
+ * real password form (a fixture account signs in as its role), once any
+ * other account the screen still holds is signed out (`signedOutUnlessAs`). The runner installed the app; it is cleared, pointed
  * at the stack and launched fresh.
  */
 export async function openCoachApp(
@@ -256,6 +269,8 @@ export async function openCoachApp(
 ): Promise<CoachApp> {
   const role =
     typeof accountOrRole === 'string' ? accountOrRole : accountOrRole.role
+  const displayName =
+    typeof accountOrRole === 'string' ? undefined : accountOrRole.displayName
   const origin = ctx.stack.origin
   const size = web.size ?? PHONE_WINDOW
   await clearSignInLimits(ctx)
@@ -263,7 +278,7 @@ export async function openCoachApp(
     const session = await ctx.browser(size, web.emulation)
     const { m } = session
     await m.openLink({ link: `${origin}/` })
-    await ctx.signIn(role, m)
+    if (!(await signedOutUnlessAs(m, displayName))) await ctx.signIn(role, m)
     const nodes = async (): Promise<Node[]> => flatten(await m.hierarchy())
     const go = async (path: string): Promise<void> => {
       await m.openLink({ link: `${origin}${path}` })
@@ -303,10 +318,10 @@ export async function openCoachApp(
   }
   const appId = ctx.app(COACH_APP)
   const m = ctx.attached('device')
-  await m.launchApp({ appId, clearState: true })
+  await launchAppFresh(m, { appId })
   // A clear forgets the server: the link points the app back at the stack.
   await serverKeptOnHubPhone(m, appId, origin)
-  await ctx.signIn(role, m)
+  if (!(await signedOutUnlessAs(m, displayName))) await ctx.signIn(role, m)
   const nodes = async (): Promise<Node[]> => flatten(await m.hierarchy())
   const link = async (path: string): Promise<void> => {
     await m.openLink({ link: appLink(path) })

@@ -1,6 +1,5 @@
 import { expect } from 'chai'
 
-import { scheduleDate } from '../../../../src/app/screens/format'
 import { gamesFor } from '../../../../src/app/screens/whenFilter'
 import { userIdOfGumbo } from '../../../../src/common/userId'
 import {
@@ -11,8 +10,6 @@ import {
 } from '../../../core/spec'
 
 type Page = WebSession['page']
-let session: WebSession
-let origin = ''
 
 /**
  * The list screens on a stack's own web build, with the API answered by
@@ -62,6 +59,38 @@ const GAME = {
   externalIds: []
 }
 
+/**
+ * The zone the scenarios' browsers run in. A schedule row writes a game's
+ * start in the viewer's own zone (`scheduleDate` formats with the page's
+ * local time), so the text a row should show is worked out in this zone
+ * too, never in the zone of the machine that runs the spec.
+ */
+const VIEWER_TIME_ZONE = 'America/Los_Angeles'
+
+/** `scheduleDate`'s month, day and time for `iso`, as a viewer in `VIEWER_TIME_ZONE` reads them. */
+function viewerScheduleDate(iso: string): {
+  month: string
+  day: string
+  time: string
+} {
+  const when = new Date(iso)
+  return {
+    month: when.toLocaleDateString('en-US', {
+      month: 'short',
+      timeZone: VIEWER_TIME_ZONE
+    }),
+    day: when.toLocaleDateString('en-US', {
+      day: '2-digit',
+      timeZone: VIEWER_TIME_ZONE
+    }),
+    time: when.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZone: VIEWER_TIME_ZONE
+    })
+  }
+}
+
 const RTMP_URL = 'rtmp://ingest.example/live/lst_own-key'
 /** The clock the scenarios pin, so a paged list can be cut the way the server cuts it. */
 const PINNED_NOW = Date.parse('2026-10-04T12:00:00.000Z')
@@ -93,7 +122,7 @@ const OTHER_CAMERA = {
   closesAt: null
 }
 
-let listed: Array<
+type Listed = Array<
   Omit<typeof GAME, 'awayScore' | 'homeScore' | 'venue'> & {
     awayScore: number | null
     homeScore: number | null
@@ -101,9 +130,21 @@ let listed: Array<
     /** A game being scored. A publishing camera is `isLive`, and draws no pill. */
     isGameLive?: boolean
   }
-> = [GAME]
+>
 
-async function open(path: string): Promise<Page> {
+/**
+ * One scenario's own state: its browser, its stack's origin and the games
+ * the mocked API lists. Each scenario makes its own, so scenarios a sweep
+ * runs at once share nothing.
+ */
+interface ListRun {
+  session: WebSession
+  origin: string
+  listed: Listed
+}
+
+async function open(run: ListRun, path: string): Promise<Page> {
+  const { session, origin, listed } = run
   const { m, page } = session
   const json = (status: number, body: unknown): Record<string, unknown> => ({
     status,
@@ -126,9 +167,9 @@ async function open(path: string): Promise<Page> {
   // A mock matches the first pattern that fits, and a parent path also
   // fits its children, so the longer paths are registered first.
   const pageOfListed = (
-    games: typeof listed
+    games: Listed
   ): {
-    items: typeof listed
+    items: Listed
     nextCursor: null
     prevCursor: null
     anchorId: null
@@ -296,7 +337,7 @@ async function until<T>(
   for (;;) {
     const value = await read()
     if (value != null && value !== false) return value
-    if (Date.now() > end) throw new Error(`Timed out waiting for ${what}`)
+    if (Date.now() > end) expect.fail(`Timed out waiting for ${what}`)
     await new Promise(resolve => setTimeout(resolve, 200))
   }
 }
@@ -345,22 +386,21 @@ const scenarios: Record<string, Scenario> = {}
 function scenario(
   name: string,
   size: Size,
-  run: (ctx: E2eContext) => Promise<void>
+  body: (ctx: E2eContext, run: ListRun) => Promise<void>
 ): void {
   scenarios[`${name}-${size.name}`] = async ctx => {
-    origin = ctx.stack.origin
-    session = await ctx.browser(
+    const session = await ctx.browser(
       { width: size.width, height: size.height },
-      { clock: '2026-10-04T12:00:00.000Z', timeZone: 'America/Los_Angeles' }
+      { clock: '2026-10-04T12:00:00.000Z', timeZone: VIEWER_TIME_ZONE }
     )
-    await run(ctx)
+    await body(ctx, { session, origin: ctx.stack.origin, listed: [GAME] })
   }
 }
 
 for (const size of SIZES) {
-  scenario('thumbnails', size, async function (ctx) {
-    listed = [GAME]
-    const page = await open('/videos')
+  scenario('thumbnails', size, async function (ctx, run) {
+    run.listed = [GAME]
+    const page = await open(run, '/videos')
     const box = await until('the thumbnail', async () => {
       const read = await thumb(page)
       if (read == null || read.width < 1) return undefined
@@ -381,8 +421,8 @@ for (const size of SIZES) {
     })
   })
 
-  scenario('location-row', size, async function (ctx) {
-    listed = [
+  scenario('location-row', size, async function (ctx, run) {
+    run.listed = [
       {
         ...GAME,
         id: 'gam_venue',
@@ -396,7 +436,7 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open('/videos')
+    const page = await open(run, '/videos')
     const boxes = await until('both thumbnails', async () => {
       return await page.evaluate(() => {
         function read(name: string):
@@ -457,9 +497,9 @@ for (const size of SIZES) {
     })
   })
 
-  scenario('result-pill', size, async function (ctx) {
-    listed = [GAME]
-    const page = await open('/videos')
+  scenario('result-pill', size, async function (ctx, run) {
+    run.listed = [GAME]
+    const page = await open(run, '/videos')
     const pill = await until('the result pill', async () => {
       const read = await page.evaluate(() => {
         const row = document.querySelector('[aria-label^="Badgers"]')
@@ -552,10 +592,10 @@ for (const size of SIZES) {
     })
   })
 
-  scenario('schedule-row', size, async function () {
+  scenario('schedule-row', size, async function (_ctx, run) {
     const finalStart = '2026-10-04T23:45:00.000Z'
-    const dated = scheduleDate(finalStart)
-    listed = [
+    const dated = viewerScheduleDate(finalStart)
+    run.listed = [
       {
         ...GAME,
         id: 'gam_final',
@@ -593,7 +633,7 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open('/schedule?when=all')
+    const page = await open(run, '/schedule?when=all')
     const read = await until('the schedule rows', async () => {
       const rows = await page.evaluate(() => {
         const buttons = Array.from(document.querySelectorAll('[role="button"]'))
@@ -667,8 +707,8 @@ for (const size of SIZES) {
     expect(place.belowMiddle).equals(true)
   })
 
-  scenario('schedule-filter', size, async function () {
-    listed = [
+  scenario('schedule-filter', size, async function (_ctx, run) {
+    run.listed = [
       {
         ...GAME,
         id: 'gam_final',
@@ -703,7 +743,7 @@ for (const size of SIZES) {
         venue: null
       }
     ]
-    const page = await open('/schedule')
+    const page = await open(run, '/schedule')
     const strip = await until(
       'the schedule filter',
       async () => await whenStrip(page)
@@ -726,7 +766,7 @@ for (const size of SIZES) {
     })
     expect(pastRows.some(label => label.includes('Comets'))).equals(true)
 
-    const round = await open('/videos')
+    const round = await open(run, '/videos')
     await until('the videos list', async () => {
       const ready = await round.evaluate(() => {
         const text = document.body.textContent
@@ -767,7 +807,7 @@ for (const size of SIZES) {
     })
     expect(back.selected).equals('Past')
 
-    const season = await open('/seasons/sea_1?tab=schedule')
+    const season = await open(run, '/seasons/sea_1?tab=schedule')
     const seasonStrip = await until('the season filter', async () => {
       const read = await whenStrip(season)
       if (read == null) return undefined
@@ -778,8 +818,8 @@ for (const size of SIZES) {
     await season.close()
   })
 
-  scenario('box-score', size, async function () {
-    const page = await open('/games/gam_box?tab=boxScore')
+  scenario('box-score', size, async function (_ctx, run) {
+    const page = await open(run, '/games/gam_box?tab=boxScore')
     const text = await until('the box score', async () => {
       const body = await page.evaluate(() => document.body.textContent)
       if (body == null) return undefined
@@ -793,8 +833,8 @@ for (const size of SIZES) {
     expect(text).includes('Hawks')
   })
 
-  scenario('stream-address', size, async function () {
-    const page = await open('/games/gam_rtmp?tab=watch')
+  scenario('stream-address', size, async function (_ctx, run) {
+    const page = await open(run, '/games/gam_rtmp?tab=watch')
     await page.evaluate(() => {
       const recorded: string[] = []
       const view = window as { __copied?: string[] }

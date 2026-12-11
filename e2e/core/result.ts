@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { DetectRow } from './ledger'
+import type { Shortfall } from './shortfalls'
 
 /** A scenario's outcome. Inconclusive is never read as a pass. */
 export type Status =
@@ -59,6 +60,11 @@ export interface RunResult {
   goldens?: { differs: string[]; missing: string[] }
   /** Under `runScenario` with a fault: the fault-detection row for the ledger. */
   detect?: DetectRow
+  /**
+   * Under `runScenario`: the tools the scenario ran that Mason does not give
+   * it, which the runner reports as its Mason shortfalls.
+   */
+  shortfalls?: Shortfall[]
 }
 
 export function writeResult(runDir: string, result: RunResult): string {
@@ -73,3 +79,27 @@ export class BlockedError extends Error {}
 
 /** Thrown when the harness itself breaks: exit 3, never a failure of the app. */
 export class HarnessError extends Error {}
+
+/**
+ * A page condition that never came: puppeteer's `waitForFunction` ("Waiting
+ * failed: 20000ms exceeded") or `waitForSelector` ("Waiting for selector `…`
+ * failed: …") timing out. A navigation timeout ("Navigation timeout of …")
+ * is the network's, not an observation, and is left out.
+ */
+const PAGE_WAIT_TIMEOUT = /^Waiting (failed|for selector .* failed)/
+
+/**
+ * A check that failed, as opposed to the test itself breaking: an
+ * assertion, maestro-d's refusal of an assertion step, a checkpoint, or a
+ * page condition the test waited for that never came, which is as much an
+ * observation as an assertVisible that fails. A crash under a fault goes red
+ * without proving any layer saw it.
+ */
+export function isAssertion(error: Error): boolean {
+  return (
+    error.name === 'AssertionError' ||
+    error.name === 'MaestroError' ||
+    error.message.startsWith('Checkpoint "') ||
+    (error.name === 'TimeoutError' && PAGE_WAIT_TIMEOUT.test(error.message))
+  )
+}
