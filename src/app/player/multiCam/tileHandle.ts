@@ -15,6 +15,11 @@ export interface TileHandle extends VideoHandle {
   readonly seeking?: boolean
   /** The browser element's network state (`?debug=1`); a phone's player has none. */
   readonly networkState?: number
+  /**
+   * The browser element's address: the playlist itself when the browser's own
+   * HLS plays it, a Media Source `blob:` under hls.js. A phone's player has none.
+   */
+  readonly src?: string
   readonly seekable?: { length: number; end: (index: number) => number }
   /**
    * A phone's player that has gone quiet: the seekable end it last reported
