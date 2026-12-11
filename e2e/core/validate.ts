@@ -203,7 +203,10 @@ export function needProblems(
     surfaces: Parameters<typeof capabilityProblems>[0]['surfaces']
     services: string[]
   } & Partial<
-    Pick<E2eSpec, 'scenarios' | 'scenarioNeeds' | 'disabled' | 'exclusive'>
+    Pick<
+      E2eSpec,
+      'scenarios' | 'scenarioNeeds' | 'scenarioOn' | 'disabled' | 'exclusive'
+    >
   >
 ): string[] {
   const problems = [...capabilityProblems(spec), ...scenarioNeedsProblems(spec)]
