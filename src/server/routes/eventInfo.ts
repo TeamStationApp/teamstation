@@ -19,7 +19,11 @@ import {
   updateEventInfo
 } from '../events/eventInfo'
 import { cleanBody } from '../jsonBody'
-import { type EventGeocoder, eventGeocoder } from '../location/eventGeocoder'
+import {
+  type EventGeocoder,
+  eventGeocoder,
+  isMapBusy
+} from '../location/eventGeocoder'
 import { limitGoogleLookup } from '../location/googleLookupLimits'
 import type { MediaContext } from '../media/mediaContext'
 import { setAudit } from '../middleware/withAudit'
@@ -160,11 +164,14 @@ export function eventInfoRoutes(
             ? { latitude: info.latitude, longitude: info.longitude }
             : await geocoder.lookup(query).catch((error: unknown) => {
                 // With Google down the event simply has no map: no other
-                // provider is asked, and the Info tab shows none.
+                // provider is asked, and the Info tab shows none. The
+                // geocoder's own busy refusal is not Google being down: it
+                // stays a 503, and the Info tab offers Retry map.
                 if (
                   geocoder.usesGoogle !== true ||
                   !(error instanceof HttpError) ||
-                  error.code !== 'unavailable'
+                  error.code !== 'unavailable' ||
+                  isMapBusy(error)
                 )
                   throw error
                 return {

@@ -1,6 +1,6 @@
 import type { Kysely } from 'kysely'
 
-import { unavailable } from '../../common/errors'
+import { HttpError, unavailable } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
 import type { Database } from '../db/database'
 import type { GooglePlaces } from './googlePlaces'
@@ -12,6 +12,28 @@ export interface Coordinates {
 export interface EventGeocoder {
   usesGoogle?: boolean
   lookup: (address: string) => Promise<Coordinates>
+}
+
+/**
+ * The geocoder's own refusal while too many lookups already wait on the
+ * provider, raised before the provider is asked. It says nothing about the
+ * provider being down: it stays a 503, and the Info tab offers Retry map.
+ */
+export const mapBusy = (): HttpError =>
+  new HttpError('unavailable', 'The map is busy. Try again shortly.', {
+    reason: 'mapBusy'
+  })
+
+/** A refusal `mapBusy` made. */
+export function isMapBusy(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.code !== 'unavailable')
+    return false
+  const details = error.details
+  return (
+    details != null &&
+    typeof details === 'object' &&
+    (details as { reason?: unknown }).reason === 'mapBusy'
+  )
 }
 
 export function photonCoordinates(raw: unknown): Coordinates {
@@ -71,8 +93,7 @@ export function eventGeocoder(
       if (google != null) {
         const existing = inFlight.get(key)
         if (existing != null) return await existing
-        if (inFlight.size >= 8)
-          throw unavailable('The map is busy. Try again shortly.')
+        if (inFlight.size >= 8) throw mapBusy()
         const work = google
           .coordinates(address)
           .finally(() => inFlight.delete(key))
@@ -114,8 +135,7 @@ export function eventGeocoder(
           throw unavailable(
             'The map is temporarily unavailable. Try again shortly.'
           )
-        if (asking >= 8)
-          throw unavailable('The map is busy. Try again shortly.')
+        if (asking >= 8) throw mapBusy()
         asking++
         const job = tail
           .then(async () => {

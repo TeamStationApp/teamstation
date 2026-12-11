@@ -4,10 +4,19 @@ import { expect } from 'chai'
 import type { Request, Response, Router } from 'express'
 import { afterEach, describe, it } from 'mocha'
 
-import { HttpError, invalidLocation, unavailable } from '../../common/errors'
+import {
+  HttpError,
+  invalidLocation,
+  toApiError,
+  unavailable
+} from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as events from '../events/eventInfo'
-import type { Coordinates, EventGeocoder } from '../location/eventGeocoder'
+import {
+  type Coordinates,
+  type EventGeocoder,
+  mapBusy
+} from '../location/eventGeocoder'
 import * as limits from '../location/googleLookupLimits'
 import type { MediaContext } from '../media/mediaContext'
 import { eventInfoRoutes } from './eventInfo'
@@ -164,6 +173,31 @@ describe('event location HTTP route', () => {
       failure = broken
       expect(await location(router).catch((e: unknown) => e)).equals(broken)
     })
+  })
+  it('passes on the geocoder’s own busy refusal as a 503 with Retry map, not as Google being down', async () => {
+    mock.method(limits, 'limitGoogleLookup', async () => {})
+    event()
+    const busy = mapBusy()
+    const google = geocoder(true, async () => {
+      throw busy
+    })
+    await withQueryReplies([teamRow], async db => {
+      const router = eventInfoRoutes(db, media, {
+        geocoder: google,
+        tileUrl,
+        googleMapsApiKey: ''
+      })
+      // The route answers no body at all, so nothing says mapUnavailable.
+      const error = await location(router).catch((e: unknown) => e)
+      expect(error).equals(busy)
+      expect(error).property('status', 503)
+      expect(toApiError(error)).deep.equals({
+        code: 'unavailable',
+        message: 'The map is busy. Try again shortly.',
+        details: { reason: 'mapBusy' }
+      })
+    })
+    expect(google.calls).deep.equals([address])
   })
   it('passes on Photon being down as an error on a server without Google, outside the Google budget', async () => {
     const limit = mock.method(limits, 'limitGoogleLookup', async () => {})
