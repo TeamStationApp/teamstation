@@ -25,6 +25,10 @@ import {
   isMapBusy
 } from '../location/eventGeocoder'
 import { limitGoogleLookup } from '../location/googleLookupLimits'
+import {
+  type GoogleOutageReport,
+  reportGoogleUnavailable
+} from '../location/googleOutage'
 import type { MediaContext } from '../media/mediaContext'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
@@ -44,10 +48,12 @@ export function eventInfoRoutes(
     geocoder?: EventGeocoder
     tileUrl?: string
     googleMapsApiKey?: string
+    reportGoogleOutage?: GoogleOutageReport
   } = {}
 ): Router {
   const router = Router()
   const geocoder = options.geocoder ?? eventGeocoder(db)
+  const reportOutage = options.reportGoogleOutage ?? reportGoogleUnavailable
   const tileUrl =
     options.tileUrl ??
     process.env.TS_EVENT_MAP_TILES ??
@@ -174,6 +180,7 @@ export function eventInfoRoutes(
                   isMapBusy(error)
                 )
                   throw error
+                reportOutage(error)
                 return {
                   latitude: null,
                   longitude: null,

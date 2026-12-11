@@ -18,6 +18,7 @@ import {
   mapBusy
 } from '../location/eventGeocoder'
 import * as limits from '../location/googleLookupLimits'
+import { googleOutageReporter } from '../location/googleOutage'
 import type { MediaContext } from '../media/mediaContext'
 import { eventInfoRoutes } from './eventInfo'
 
@@ -106,6 +107,24 @@ const teamRow: [string, unknown[]] = [
   [{ locality: { city: 'Demo City', region: 'Demo State', country: 'US' } }]
 ]
 
+/** A Google outage reporter on a clock the test moves, and what it sent. */
+function outageReports(): {
+  report: (error: Error) => void
+  captured: Error[]
+  warned: string[]
+  clock: { at: number }
+} {
+  const captured: Error[] = []
+  const warned: string[] = []
+  const clock = { at: 1000 }
+  const report = googleOutageReporter({
+    capture: error => captured.push(error),
+    warn: line => warned.push(line),
+    now: () => clock.at
+  })
+  return { report, captured, warned, clock }
+}
+
 describe('event location HTTP route', () => {
   afterEach(() => {
     mock.restoreAll()
@@ -116,11 +135,13 @@ describe('event location HTTP route', () => {
     const google = geocoder(true, async () => {
       throw unavailable('Google Places is unavailable')
     })
+    const outage = outageReports()
     await withQueryReplies([teamRow], async db => {
       const router = eventInfoRoutes(db, media, {
         geocoder: google,
         tileUrl,
-        googleMapsApiKey: 'placeholder-key'
+        googleMapsApiKey: 'placeholder-key',
+        reportGoogleOutage: outage.report
       })
       expect(await location(router)).deep.equals({
         body: {
@@ -137,6 +158,38 @@ describe('event location HTTP route', () => {
     expect(limit.mock.calls.map(call => call.arguments.slice(1))).deep.equals([
       ['manager', true]
     ])
+    expect(outage.warned).deep.equals([
+      'Google Places is unavailable: Google Places is unavailable'
+    ])
+  })
+  it('reports Google being down once across two Info reads within five minutes, without the address (2.harness-review.2)', async () => {
+    mock.method(limits, 'limitGoogleLookup', async () => {})
+    event()
+    const google = geocoder(true, async () => {
+      throw unavailable('Map lookup is unavailable')
+    })
+    const outage = outageReports()
+    await withQueryReplies([teamRow, teamRow], async db => {
+      const router = eventInfoRoutes(db, media, {
+        geocoder: google,
+        tileUrl,
+        googleMapsApiKey: '',
+        reportGoogleOutage: outage.report
+      })
+      for (const later of [0, 4 * 60_000]) {
+        outage.clock.at += later
+        expect((await location(router)).body).deep.include({
+          mapUnavailable: true
+        })
+      }
+    })
+    expect(google.calls).deep.equals([address, address])
+    expect(outage.captured.map(error => error.message)).deep.equals([
+      'Google Places is unavailable: Map lookup is unavailable'
+    ])
+    expect(outage.warned).deep.equals(
+      outage.captured.map(error => error.message)
+    )
   })
   it('answers Google’s point for an address with none saved', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
@@ -161,11 +214,13 @@ describe('event location HTTP route', () => {
     const google = geocoder(true, async () => {
       throw failure
     })
+    const reported: Error[] = []
     await withQueryReplies([teamRow, teamRow], async db => {
       const router = eventInfoRoutes(db, media, {
         geocoder: google,
         tileUrl,
-        googleMapsApiKey: ''
+        googleMapsApiKey: '',
+        reportGoogleOutage: error => reported.push(error)
       })
       const error = await location(router).catch((e: unknown) => e)
       expect(error).equals(refused)
@@ -173,6 +228,7 @@ describe('event location HTTP route', () => {
       failure = broken
       expect(await location(router).catch((e: unknown) => e)).equals(broken)
     })
+    expect(reported).deep.equals([])
   })
   it('passes on the geocoder’s own busy refusal as a 503 with Retry map, not as Google being down', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
@@ -181,11 +237,13 @@ describe('event location HTTP route', () => {
     const google = geocoder(true, async () => {
       throw busy
     })
+    const reported: Error[] = []
     await withQueryReplies([teamRow], async db => {
       const router = eventInfoRoutes(db, media, {
         geocoder: google,
         tileUrl,
-        googleMapsApiKey: ''
+        googleMapsApiKey: '',
+        reportGoogleOutage: error => reported.push(error)
       })
       // The route answers no body at all, so nothing says mapUnavailable.
       const error = await location(router).catch((e: unknown) => e)
@@ -198,6 +256,8 @@ describe('event location HTTP route', () => {
       })
     })
     expect(google.calls).deep.equals([address])
+    // Google was never asked: nothing is reported as its outage.
+    expect(reported).deep.equals([])
   })
   it('passes on Photon being down as an error on a server without Google, outside the Google budget', async () => {
     const limit = mock.method(limits, 'limitGoogleLookup', async () => {})

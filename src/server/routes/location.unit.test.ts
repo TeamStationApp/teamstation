@@ -9,6 +9,7 @@ import type { EventPlace } from '../../common/eventPlaces'
 import { withQueryReplies } from '../../test/queryReplies'
 import { EVENT_PLACE_ATTRIBUTION } from '../location/eventPlaces'
 import * as limits from '../location/googleLookupLimits'
+import { googleOutageReporter } from '../location/googleOutage'
 import type { GooglePlaces } from '../location/googlePlaces'
 import { locationRoutes } from './location'
 
@@ -129,16 +130,25 @@ describe('event venue and address suggestions HTTP route', () => {
     ])
     expect(search.calls).deep.equals([])
   })
-  it('answers no places and no attribution while Google is down, and never asks Photon', async () => {
+  it('answers no places and no attribution while Google is down, never asks Photon, and reports it once in five minutes without the query (2.harness-review.2)', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
     const search = photon()
     const stand = google(async () => {
-      throw unavailable('Google Places is unavailable')
+      throw unavailable('City lookup is unavailable')
+    })
+    const captured: Error[] = []
+    const warned: string[] = []
+    let clock = 1000
+    const reportGoogleOutage = googleOutageReporter({
+      capture: error => captured.push(error),
+      warn: line => warned.push(line),
+      now: () => clock
     })
     await withQueryReplies([], async db => {
       const router = locationRoutes(search, {
         db,
-        googlePlaces: stand.googlePlaces
+        googlePlaces: stand.googlePlaces,
+        reportGoogleOutage
       })
       expect(
         await places(router, { kind: 'address', query: '1 Demo Way' })
@@ -146,9 +156,20 @@ describe('event venue and address suggestions HTTP route', () => {
         body: { places: [], provider: 'google', attribution: '' },
         headers: { 'Cache-Control': 'no-store' }
       })
+      clock += 4 * 60_000
+      expect(
+        (await places(router, { kind: 'venue', query: 'Harbor' })).body
+      ).deep.equals({ places: [], provider: 'google', attribution: '' })
     })
-    expect(stand.calls).deep.equals([['1 Demo Way', 'address']])
+    expect(stand.calls).deep.equals([
+      ['1 Demo Way', 'address'],
+      ['Harbor', 'venue']
+    ])
     expect(search.calls).deep.equals([])
+    expect(captured.map(error => error.message)).deep.equals([
+      'Google Places is unavailable: City lookup is unavailable'
+    ])
+    expect(warned).deep.equals(captured.map(error => error.message))
   })
   it('passes on any other Google failure as an error, without asking Photon', async () => {
     mock.method(limits, 'limitGoogleLookup', async () => {})
@@ -159,10 +180,12 @@ describe('event venue and address suggestions HTTP route', () => {
     const stand = google(async () => {
       throw failure
     })
+    const reported: Error[] = []
     await withQueryReplies([], async db => {
       const router = locationRoutes(search, {
         db,
-        googlePlaces: stand.googlePlaces
+        googlePlaces: stand.googlePlaces,
+        reportGoogleOutage: error => reported.push(error)
       })
       const error = await places(router, {
         kind: 'venue',
@@ -178,6 +201,8 @@ describe('event venue and address suggestions HTTP route', () => {
       ).equals(broken)
     })
     expect(search.calls).deep.equals([])
+    // Only Google being down is its outage.
+    expect(reported).deep.equals([])
   })
   it('answers from the place search (Photon) on a server with no Google Places key', async () => {
     const limit = mock.method(limits, 'limitGoogleLookup', async () => {})

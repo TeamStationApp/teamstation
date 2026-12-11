@@ -318,6 +318,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/location/eventGeocoder.js',
   'server/location/eventPlaces.js',
   'server/location/googleLookupLimits.js',
+  'server/location/googleOutage.js',
   'server/location/googlePlaces.js',
   'server/location/ipPlaces.js',
   'server/location/places.js',

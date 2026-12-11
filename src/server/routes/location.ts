@@ -15,6 +15,10 @@ import {
   eventPlaceSearch
 } from '../location/eventPlaces'
 import { limitGoogleLookup } from '../location/googleLookupLimits'
+import {
+  type GoogleOutageReport,
+  reportGoogleUnavailable
+} from '../location/googleOutage'
 import type { GooglePlaces } from '../location/googlePlaces'
 import {
   findPlaces,
@@ -29,9 +33,14 @@ import { withAsync } from '../middleware/withErrors'
 
 export function locationRoutes(
   search: EventPlaceSearch = eventPlaceSearch(),
-  cities?: { db: Kysely<Database>; googlePlaces?: GooglePlaces }
+  cities?: {
+    db: Kysely<Database>
+    googlePlaces?: GooglePlaces
+    reportGoogleOutage?: GoogleOutageReport
+  }
 ): Router {
   const router = Router()
+  const reportOutage = cities?.reportGoogleOutage ?? reportGoogleUnavailable
   async function limit(userId: string, details: boolean): Promise<void> {
     if (cities == null) return
     await limitGoogleLookup(cities.db, userId, details)
@@ -75,6 +84,7 @@ export function locationRoutes(
               throw error
             // With Google down there are simply no suggestions: no other
             // provider is asked, and the field stays free text.
+            reportOutage(error)
             return undefined
           })
         res.set('Cache-Control', 'no-store').json({
