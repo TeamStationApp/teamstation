@@ -1070,11 +1070,12 @@ async function phoneHoldAndScroll(ctx: HarnessContext): Promise<void> {
       sunday.bounds.x + sunday.bounds.width <= screen.width
     )
       break
+    // In the middle of the part of Tuesday's track the screen shows, clear
+    // of the navigation bar over its top and the tab bar over its bottom.
     const tuesday = (await nodeById(m, 'week-track-tue')).bounds
-    const at = {
-      x: tuesday.x + tuesday.width / 2,
-      y: tuesday.y + Math.min(tuesday.height / 2, 40)
-    }
+    const top = Math.max(tuesday.y, screen.height * 0.15)
+    const bottom = Math.min(tuesday.y + tuesday.height, screen.height * 0.8)
+    const at = { x: tuesday.x + tuesday.width / 2, y: (top + bottom) / 2 }
     await m.swipe({
       start: percent(at, screen),
       end: percent({ x: Math.max(at.x - 160, 4), y: at.y }, screen),
