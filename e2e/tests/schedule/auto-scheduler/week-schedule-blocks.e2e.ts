@@ -809,14 +809,20 @@ async function dragAndTab(ctx: HarnessContext): Promise<void> {
   )
   // Space on Tuesday's day button turns it off, scrolling nothing.
   await keyUntil(second, 'Shift+Tab', 'week-day-tue')
-  const still = await scrolled(second)
+  // Where Tuesday's button sits on the screen: the field's notice above the
+  // week can change as the save lands, and the browser's scroll anchoring
+  // then moves the page's scroll offset to keep the week where it is.
+  const still = (await boxOf(second, '[data-testid="week-day-tue"]')).y
   await second.m.pressKey({ key: 'Space' })
   await ctx.checkpoint(
     'space-turns-off',
     {
       readBack: async () => {
         await dayTurns(second, 'tue', false)
-        expect((await scrolled(second)).page).equals(still.page)
+        expect((await boxOf(second, '[data-testid="week-day-tue"]')).y).closeTo(
+          still,
+          1
+        )
         expect(await blockOpacity(second, 'tue')).lessThan(1)
       }
     },
