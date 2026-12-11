@@ -208,7 +208,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 5,
   guards: [],
-  faults: [],
+  faults: ['app-crash'],
   manual: false,
   scenarios: {
     'set-password': async ctx => {
