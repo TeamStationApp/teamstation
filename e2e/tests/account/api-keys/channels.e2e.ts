@@ -96,7 +96,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 2,
   guards: [],
-  faults: [],
+  faults: ['socket-drop'],
   manual: false,
   scenarios: {
     'game-socket': async ctx => {

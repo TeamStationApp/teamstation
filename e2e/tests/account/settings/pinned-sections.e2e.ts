@@ -83,7 +83,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 8,
   guards: [],
-  faults: [],
+  faults: ['layout-shift', 'blank-screen'],
   manual: false,
   scenarios: {
     'event-sections': async ctx => {
