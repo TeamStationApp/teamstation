@@ -161,13 +161,17 @@ export function scrollPageToKeyboard(
 /**
  * Selects the whole number a tick after focus lands. iOS ignores
  * selectTextOnFocus for a field focused as it mounts and puts the caret
- * after the number, replacing a selection made as focus lands.
+ * after the number, replacing a selection made as focus lands. Only while the
+ * input keeps the focus: a browser's select() focuses its input, and keys
+ * can move the focus on before the tick, so selecting a field already left
+ * would take the focus back to it.
  */
 export function selectAllAfterFocus(
   input: Input | null,
   length: () => number | undefined
 ): void {
   setTimeout(() => {
+    if (input?.isFocused() !== true) return
     const chars = length()
     if (chars != null) selectAll(input, chars)
   }, 0)

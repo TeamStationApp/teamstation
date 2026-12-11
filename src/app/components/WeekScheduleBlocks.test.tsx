@@ -562,6 +562,61 @@ describe('the week of schedule blocks', () => {
     expect(tabbables().some(id => id.startsWith('week-block'))).equals(false)
   })
 
+  it('keeps the focus on the field quick Tabs reach, its text selected', async () => {
+    await mount()
+    // A browser's select() focuses its input, as Chrome's does; jsdom's
+    // does not. Once here: in Chrome each field it took the focus back to
+    // selects itself a tick later, and the focus goes round them for good.
+    const proto = window.HTMLInputElement.prototype
+    const select = Object.getOwnPropertyDescriptor(proto, 'select')!
+    const stolen: Array<string | undefined> = []
+    Object.defineProperty(proto, 'select', {
+      ...select,
+      value(this: HTMLInputElement) {
+        if (document.activeElement !== this) {
+          stolen.push(this.dataset.testid)
+          if (stolen.length === 1) this.focus()
+        }
+        ;(select.value as (this: HTMLInputElement) => void).call(this)
+      }
+    })
+    const moved: Array<string | undefined> = []
+    const record = (event: FocusEvent): void => {
+      moved.push((event.target as HTMLElement).dataset.testid)
+    }
+    try {
+      // Real keys outrun the tick each focus selects its field on: the
+      // focus is on Wednesday's start before Monday's fields' ticks run.
+      let reached: string | undefined
+      await act(async () => {
+        field('start', 'mon').focus()
+        for (const role of ['start', 'end'] as const)
+          field(role, 'mon').dispatchEvent(
+            new window.KeyboardEvent('keydown', {
+              key: 'Tab',
+              bubbles: true,
+              cancelable: true
+            })
+          )
+        reached = focusedId()
+        document.addEventListener('focusin', record)
+      })
+      await wait(50)
+      expect(reached).equals('week-start-wed')
+      expect(stolen).deep.equals([])
+      expect(moved).deep.equals([])
+      expect(focusedId()).equals('week-start-wed')
+      const start = field('start', 'wed')
+      expect([start.selectionStart, start.selectionEnd]).deep.equals([
+        0,
+        start.value.length
+      ])
+    } finally {
+      document.removeEventListener('focusin', record)
+      Object.defineProperty(proto, 'select', select)
+    }
+  })
+
   it('toggles a day once with Space, its default prevented, and once with Enter', async () => {
     await mount()
     const tuesday = el('week-day-tue')
