@@ -3,6 +3,7 @@ import { Pressable, Text, View } from 'react-native'
 
 import { clockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/venues'
+import { WEEKDAYS } from '../../common/weeklyHours'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CardThemeScope } from './ActionRow'
 import { Button } from './Button'
@@ -13,15 +14,8 @@ import { ListCard } from './ListCard'
 import { PickerDialog } from './PickerDialog'
 import { SegmentedPill } from './SegmentedPill'
 
-export const WEEKDAYS = [
-  'Sunday',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Saturday'
-] as const
+/** `WEEKDAYS` lives in `src/common/weeklyHours.ts`; it is still reached here. */
+export { WEEKDAYS }
 
 /** `clockLabel` lives in `src/common/clockText.ts`; the editor's importers still reach it here. */
 export { clockLabel }
