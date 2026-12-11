@@ -329,7 +329,7 @@ describe('TeamStation Mason entrypoint', () => {
 })
 
 describe('TeamStation pipeline Masonfile', () => {
-  it('builds iOS on Nomac and signs the Android release on the signing node', async () => {
+  it('builds on an on-prem builder and signs the Android release on the signing node', async () => {
     const stages: Record<string, unknown> = {}
     const workflows: Record<string, Record<string, unknown>> = {}
     setup({
@@ -395,7 +395,10 @@ describe('TeamStation pipeline Masonfile', () => {
       secrets?: string[]
     }>
     assert.equal(ios[0]?.name, 'archive')
-    assert.equal(ios[0]?.on.type, 'nomac')
+    assert.deepEqual(ios[0]?.on, [
+      { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+      { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+    ])
     assert.equal(ios[0]?.apple.distribution, 'adHoc')
     assert.equal(ios[0]?.apple.app, 'app.teamstation.app')
     // The archive signs the app and its notification extension.
@@ -407,7 +410,10 @@ describe('TeamStation pipeline Masonfile', () => {
     assert.equal(ios[0]?.tools?.xcode, '>=27.0 <27.3')
     assert.equal(ios[0]?.tools?.rust, '1.98.0')
     assert.equal(ios[1]?.name, 'release')
-    assert.equal(ios[1]?.on.type, 'macos-arm64')
+    assert.deepEqual(ios[1]?.on, [
+      { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+      { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+    ])
     assert.equal(ios[1]?.apple.distribution, 'appStore')
     assert.deepEqual(ios[1]?.apple.bundleIds, bundleIdsOf(STABLE_APP))
     assert.deepEqual(ios[1]?.checkout, { depth: 1 })
@@ -441,7 +447,14 @@ describe('TeamStation pipeline Masonfile', () => {
       assert.doesNotMatch(seat, pattern)
     }
     assert.equal(android[0]?.name, 'compile')
-    assert.equal(android[0]?.on.type, 'do-linux')
+    assert.deepEqual(android[0]?.on, [
+      { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+      { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+      { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+      { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+      { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+      { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+    ])
     assert.equal(android[0]?.tools.rust, '1.98.0')
     assert.deepEqual(android[0]?.tools.apt, ['build-essential'])
     assert.deepEqual(android[0]?.tools.android, [
@@ -459,8 +472,12 @@ describe('TeamStation pipeline Masonfile', () => {
       RELEASE_PASSWORD_SECRET
     ])
     assert.equal(android[1]?.name, 'sign')
-    assert.equal(android[1]?.on.type, 'macos-arm64')
-    assert.deepEqual(android[1]?.on.labels, ['android-signing'])
+    assert.deepEqual(android[1]?.on, {
+      type: 'on-prem',
+      os: 'macos',
+      arch: 'arm64',
+      labels: ['android-signing']
+    })
     assert.equal(android[1]?.tools.androidLicenses, 'accept')
     assert.deepEqual(android[1]?.publishes, ['app.teamstation.app'])
     const play = android[2] as (typeof android)[number] & {
@@ -468,8 +485,12 @@ describe('TeamStation pipeline Masonfile', () => {
       when?: { branch?: string[]; params?: Record<string, string> }
     }
     assert.equal(play?.name, 'play')
-    assert.equal(play?.on.type, 'macos-arm64')
-    assert.deepEqual(play?.on.labels, ['android-signing'])
+    assert.deepEqual(play?.on, {
+      type: 'on-prem',
+      os: 'macos',
+      arch: 'arm64',
+      labels: ['android-signing']
+    })
     assert.deepEqual(play?.secrets, [PLAY_PUBLISHER_SECRET])
     assert.deepEqual(play?.checkout, { depth: 1 })
     assert.deepEqual(play?.when, {

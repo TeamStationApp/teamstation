@@ -4,17 +4,18 @@ import path from 'node:path'
 
 import type { Setup, Stage, WorkflowBuilder } from '@mason/types'
 
-// TeamStation for iOS on the Nomac pool and for Android on the DigitalOcean
-// Linux pool. The iOS archive signs an ad hoc build with the master's Apple
-// distribution certificate and publishes it, so a registered device can
-// install it. A master build then re-signs that IPA with the App Store
-// profile and uploads it to TestFlight. Other branches leave that stage
-// skipped. The Android release APK is compiled on Linux, then signed on the
-// node labelled android-signing with the release key, which this file reads
-// from the project's Mason secrets, and published from there. A master
-// production build also compiles a Play bundle, signs it there with the same
-// key, saves it, and the play stage releases it to Google Play's closed
-// testing track (alpha). One platform failing leaves the other running.
+// TeamStation prefers an on-prem machine with the builder label and falls
+// back to a cloud pool with that label. Apple builds want a Mac. Android
+// builds take Linux or a Mac. The iOS archive signs an ad hoc build with the
+// master's Apple distribution certificate and publishes it, so a registered
+// device can install it. A master build then re-signs that IPA with the App
+// Store profile and uploads it to TestFlight. Other branches leave that
+// stage skipped. The Android release APK is then signed on the node labelled
+// android-signing with the release key, which this file reads from the
+// project's Mason secrets, and published from there. A master production
+// build also compiles a Play bundle, signs it there with the same key, saves
+// it, and the play stage releases it to Google Play's closed testing track
+// (alpha). One platform failing leaves the other running.
 //
 // The `seat` parameter picks the server the app talks to. A development seat
 // N points the app at https://developN.teamstation.app, and a host name
@@ -92,18 +93,27 @@ const CAMERAMAN_APK_DIR =
   'mobile/apps/tsCameramanAndroid/app/build/outputs/apk/release'
 const SPEEDY_APK_DIR =
   'mobile/apps/tsSpeedyAndroid/app/build/outputs/apk/release'
-const IOS = { type: 'nomac', os: 'macos', arch: 'arm64' } as const
-// Nomac ships one Xcode and cannot install another. 27.0, 27.1, and 27.2
-// all place; the node uses the newest of those it has.
+// A Nomac machine ships one Xcode and cannot install another. 27.0, 27.1,
+// and 27.2 all place; the node uses the newest of those it has.
 const NOMAC_XCODE = '>=27.0 <27.3'
-const ANDROID = { type: 'do-linux', os: 'linux', arch: 'x64' } as const
+const APPLE = [
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+] as const
+const ANDROID = [
+  { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+  { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+  { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+] as const
 const SIGN = {
-  type: 'macos-arm64',
+  type: 'on-prem',
   os: 'macos',
   arch: 'arm64',
   labels: ['android-signing']
 } as const
-const APPLE = { type: 'macos-arm64', os: 'macos', arch: 'arm64' } as const
 // The external TestFlight group, which App Store Connect fills by hand.
 const TESTFLIGHT_GROUP = 'TeamStation testers'
 // The same shape ctx.apple.archive and ctx.apple.resign accept.
@@ -265,7 +275,7 @@ export function setup(m: Setup): void {
     },
     w => {
       w.stage('archive', {
-        on: IOS,
+        on: APPLE,
         tools: { node: '24', xcode: NOMAC_XCODE, cocoapods: '1.16.2' },
         timeout: '6h',
         apple: { distribution: 'adHoc', app: TV_APP, platform: 'tvos' },
@@ -379,11 +389,12 @@ export function setup(m: Setup): void {
       {
         ios: [
           {
-            // On NoMac, as the TeamStation app archives: a cloud Mac with the
-            // Xcode NoMac provides. NoMac installs no Homebrew packages, so
-            // the archive fetches its own XcodeGen (speedyBootstrapScript).
+            // An on-prem Mac with the builder label, then a cloud Mac, with
+            // the phone app's Xcode. A cloud Mac installs no Homebrew
+            // packages, so the archive fetches its own XcodeGen
+            // (speedyBootstrapScript).
             name: 'archive',
-            on: IOS,
+            on: APPLE,
             tools: { node: '24', xcode: NOMAC_XCODE },
             timeout: '6h',
             apple: { distribution: 'adHoc', app: SPEEDY_APP },
@@ -463,7 +474,7 @@ function buildStages(w: WorkflowBuilder, app: string): void {
       ios: [
         {
           name: 'archive',
-          on: IOS,
+          on: APPLE,
           // Nomac ships one Xcode and cannot install another. Rust is
           // installed into the worker tools directory; the archive
           // environment points the Xcode script phase at that cargo.

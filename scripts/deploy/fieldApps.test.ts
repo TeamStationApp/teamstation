@@ -150,7 +150,7 @@ describe('field app builds', function () {
             options,
             stages: [] as Array<{
               name: string
-              on?: { type?: string }
+              on?: { type?: string; labels?: readonly string[] }
               xcode?: string
               apple?: { distribution: string; platform?: string; app?: string }
             }>,
@@ -158,14 +158,14 @@ describe('field app builds', function () {
             android: undefined as
               | Array<{
                   name: string
-                  type?: string
+                  on?: { type?: string; labels?: readonly string[] }
                   publishes?: string[]
                   secrets?: string[]
                 }>
               | undefined,
             ios: undefined as
               | {
-                  on?: { type?: string }
+                  on?: { type?: string; labels?: readonly string[] }
                   tools?: { xcode?: string }
                   apple?: { app?: string }
                 }
@@ -185,7 +185,7 @@ describe('field app builds', function () {
               recorded.ios = members.ios?.[0]
               recorded.android = (members.android ?? []).map(member => ({
                 name: member.name,
-                type: member.on?.type,
+                on: member.on,
                 publishes: member.publishes,
                 secrets: member.secrets
               }))
@@ -201,25 +201,43 @@ describe('field app builds', function () {
       const fieldApp = branch === 'master' ? DIRECTOR_APP : DIRECTOR_DEVELOP_APP
       const cameraApp =
         branch === 'master' ? CAMERAMAN_APP : CAMERAMAN_DEVELOP_APP
+      const appleOn = [
+        { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+      ]
+      const androidOn = [
+        { type: 'on-prem', os: 'linux', arch: 'x64', labels: ['builder'] },
+        { type: 'on-prem', os: 'linux', arch: 'arm64', labels: ['builder'] },
+        { type: 'on-prem', os: 'macos', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'linux', arch: 'x64', labels: ['builder'] },
+        { type: 'cloud', os: 'linux', arch: 'arm64', labels: ['builder'] },
+        { type: 'cloud', os: 'macos', arch: 'arm64', labels: ['builder'] }
+      ]
+      const signOn = {
+        type: 'on-prem',
+        os: 'macos',
+        arch: 'arm64',
+        labels: ['android-signing']
+      }
       assert.equal(workflows.director?.stages[0]?.apple?.app, fieldApp)
       assert.equal(workflows.director?.stages[0]?.apple?.distribution, 'adHoc')
-      assert.equal(workflows.director?.stages[0]?.on?.type, 'macos-arm64')
+      assert.deepEqual(workflows.director?.stages[0]?.on, appleOn)
       assert.equal(workflows.director?.stages[0]?.xcode, '26.6')
       assert.equal(workflows.cameraman?.parallel, true)
       assert.equal(workflows.cameraman?.ios?.apple?.app, cameraApp)
-      assert.equal(workflows.cameraman?.ios?.on?.type, 'macos-arm64')
+      assert.deepEqual(workflows.cameraman?.ios?.on, appleOn)
       assert.equal(workflows.cameraman?.ios?.tools?.xcode, '26.6')
       // Only the sign stage gets the release key, and only it publishes.
       assert.deepEqual(workflows.cameraman?.android, [
         {
           name: 'compile',
-          type: 'do-linux',
+          on: androidOn,
           publishes: undefined,
           secrets: undefined
         },
         {
           name: 'sign',
-          type: 'macos-arm64',
+          on: signOn,
           publishes: [cameraApp],
           secrets: [RELEASE_KEYSTORE_SECRET, RELEASE_PASSWORD_SECRET]
         }
@@ -227,24 +245,23 @@ describe('field app builds', function () {
       // Speedy has no develop identity: every branch builds the one app id.
       assert.equal(workflows.speedy?.parallel, true)
       assert.equal(workflows.speedy?.ios?.apple?.app, SPEEDY_APP)
-      // Speedy archives on NoMac with its Xcode, as the TeamStation app does.
-      assert.equal(workflows.speedy?.ios?.on?.type, 'nomac')
+      assert.deepEqual(workflows.speedy?.ios?.on, appleOn)
       assert.equal(workflows.speedy?.ios?.tools?.xcode, '>=27.0 <27.3')
       assert.deepEqual(workflows.speedy?.android, [
         {
           name: 'compile',
-          type: 'do-linux',
+          on: androidOn,
           publishes: undefined,
           secrets: undefined
         },
         {
           name: 'sign',
-          type: 'macos-arm64',
+          on: signOn,
           publishes: [SPEEDY_APP],
           secrets: [RELEASE_KEYSTORE_SECRET, RELEASE_PASSWORD_SECRET]
         }
       ])
-      assert.equal(workflows.distributor?.stages[0]?.on?.type, 'macos-arm64')
+      assert.deepEqual(workflows.distributor?.stages[0]?.on, appleOn)
       assert.equal(workflows.distributor?.stages[0]?.xcode, '26.6')
       assert.equal(workflows.distributor?.stages[0]?.apple?.platform, 'macos')
       assert.equal(
