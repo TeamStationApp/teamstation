@@ -32,6 +32,7 @@ import {
 } from '../../../rigs/fieldPointer'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * The replay in a browser at a phone's size (and a tablet's and a desktop's
@@ -321,6 +322,21 @@ async function openGame(m: Device, gameId: string): Promise<void> {
   await m.evalBrowserScript({ script: 'window.scrollTo(0, 0)' })
 }
 
+/**
+ * Scrolls the game page until its section pills are at the top, with no
+ * scroll bar drawn: an overlay bar shows on a scroll and fades a moment
+ * later, so whether a screenshot has it is a matter of timing.
+ */
+const PILLS_TO_TOP = `
+  const row = document.querySelector('[aria-label="Game sections"]');
+  if (!row) throw new Error('No game section pills');
+  const style = document.createElement('style');
+  style.textContent = '* { scrollbar-width: none !important; }';
+  document.head.appendChild(style);
+  row.scrollIntoView({ block: 'start' });
+  return String(Math.round(row.getBoundingClientRect().top));
+`
+
 /** The labels of the game page's section pills, in order. */
 async function pillLabels(m: Device): Promise<string[]> {
   const result = await m.evalBrowserScript({
@@ -346,6 +362,29 @@ async function pills(m: Device): Promise<void> {
   ] as const) {
     if (!wanted.includes(name)) continue
     await openGame(m, gameId)
+    // The final game's page reads the same every run, so its golden is what
+    // a lost font or a shifted page is caught by; its pictures, and its hero
+    // card (the fixture's game is set from today, so its date and time run
+    // over one line or two), are masked. The page is scrolled to put the
+    // section pills at the top, so what follows them is in the same place
+    // however tall the hero card is.
+    if (name === 'final') {
+      await m.evalBrowserScript({ script: PILLS_TO_TOP })
+      await run().ctx.checkpoint(
+        'final-game',
+        {
+          expect: [{ text: 'Box score' }],
+          golden: {
+            mask: [
+              ...EMBLEMS,
+              { css: 'video', every: true },
+              { css: '[data-testid="event-hero"]' }
+            ]
+          }
+        },
+        m
+      )
+    }
     const labels = await pillLabels(m)
     console.log(`${name} pills: ${labels.join(', ')}`)
     assert.ok(labels.length >= 2, `${name}: no pills read`)
@@ -2849,7 +2888,16 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: [
+    'api-500',
+    'api-hang',
+    'api-garbage',
+    'wrong-data',
+    'missing-font',
+    'layout-shift',
+    'hidden-element',
+    'blank-screen'
+  ],
   manual: false,
   sendsNoMail: true,
   quarantine: {
