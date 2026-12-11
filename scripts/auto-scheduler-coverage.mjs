@@ -88,6 +88,7 @@ const tsSuites = [
   'src/common/leagueFieldWindows.test.ts',
   'src/common/clockText.test.ts',
   // PS2 lane A: the week's pure helpers.
+  'src/app/components/weekScheduleDraft.test.ts',
   'src/server/venues/leagueFieldWindows.unit.test.ts',
   'src/server/routes/schedulingSetupRoutes.unit.test.ts',
   'src/server/autoScheduler/blackoutBookings.unit.test.ts',
@@ -214,6 +215,7 @@ const appSuites = [
   'src/app/components/WeeklyHoursEditor.test.tsx',
   'src/app/components/TimeWindowsEditor.test.tsx',
   // PS2 lane A: the week's root, its days and fields.
+  'src/app/components/WeekScheduleBlocks.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
