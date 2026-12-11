@@ -88,21 +88,18 @@ export function parseCounter(text: string): number | null {
 }
 
 /**
- * Judges a play window from its counter readings: the frame number must keep
- * moving, and move at real speed.
- *
- * A repeat — two readable samples in a row showing the same frame — is a
- * picture that stood still for at least the time between them. The rate is
- * measured from the first readable sample to the last, so the screenshot's
- * own jitter of a frame or two averages out over the window.
- */
-/**
  * Readings that are plainly misread: where the readings either side agree
  * with each other — the frame number between them moving at about real speed
- * — one more than `toleranceFrames` off the line between them is a digit the
- * OCR got wrong (0003872 read as 0003372), not the picture jumping back. The
- * first and last readings, with a neighbour on one side only, are held to the
- * line through the two next to them.
+ * — one that breaks that run is a digit the OCR got wrong (0003872 read as
+ * 0003372, 0006683 as 0006633), not the picture jumping back. It breaks the
+ * run when it lies more than `toleranceFrames` off the line between them, or
+ * out of order with them: behind the reading before it or past the one after.
+ * A real jump back is sustained, so the readings after it carry on from
+ * where it landed, and the two either side no longer agree on real speed:
+ * it is kept, and counted as going backwards. The first and last readings,
+ * with a neighbour on one side only, are held to the line through the two
+ * next to them, no further out than those two are apart: a line drawn
+ * through readings seconds apart says little about one seconds beyond.
  */
 export function withoutMisreads(
   readings: Array<{ atMs: number; frame: number }>,
@@ -120,11 +117,23 @@ export function withoutMisreads(
     const rate =
       (after.frame - before.frame) / (((after.atMs - before.atMs) / 1000) * fps)
     if (rate < 0.5 || rate > 1.5) return true
+    const between = before.atMs < reading.atMs && reading.atMs < after.atMs
+    if (!between) {
+      const nearest = Math.min(
+        Math.abs(reading.atMs - before.atMs),
+        Math.abs(reading.atMs - after.atMs)
+      )
+      if (nearest > Math.abs(after.atMs - before.atMs)) return true
+    }
     const expected =
       before.frame +
       ((after.frame - before.frame) * (reading.atMs - before.atMs)) /
         (after.atMs - before.atMs)
-    return Math.abs(reading.frame - expected) <= toleranceFrames
+    if (Math.abs(reading.frame - expected) > toleranceFrames) return false
+    return (
+      !between ||
+      (reading.frame >= before.frame && reading.frame <= after.frame)
+    )
   })
 }
 
@@ -155,6 +164,15 @@ export function steadyFrom(
   return 0
 }
 
+/**
+ * Judges a play window from its counter readings: the frame number must keep
+ * moving, and move at real speed.
+ *
+ * A repeat — two readable samples in a row showing the same frame — is a
+ * picture that stood still for at least the time between them. The rate is
+ * measured from the first readable sample to the last, so the screenshot's
+ * own jitter of a frame or two averages out over the window.
+ */
 export function judgeCounter(
   readings: CounterReading[],
   rules: CounterRules = COUNTER_RULES,

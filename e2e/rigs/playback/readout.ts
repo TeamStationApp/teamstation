@@ -37,13 +37,60 @@ export interface Readout {
 const TILE =
   /^(.*?)\s+buf (-?[0-9.]+)s\s+ready (\d)\s+at (-?[0-9.]+)\s+to (-?[0-9.]+|—)(?:\s+(?!playing\b|paused\b)\S+)*\s+(playing|paused)\s+(ok|stalled (-?[0-9.]+)s)(.*)$/
 const CLOCK = /^clock (-?[0-9.]+)s\s+(playing|held)(.*)$/
+/**
+ * The game page's own player's first line (`SinglePlayerReadout`'s
+ * `describeMedia`): `playing ready 4 net 2 at 29.1 seekable 0.0–5630.3 buf
+ * 24.3–96.0`, the element's own position after `at`.
+ */
+const SINGLE =
+  /^(playing|paused) ready (\d+) net \S+(?: seeking)? at (-?[0-9.]+) seekable \S+ buf (?:-?[0-9.]+–(-?[0-9.]+)|—)/
 
-/** One snapshot of the readout's lines; lines that are not readout lines are ignored. */
+/** The name a single player's readout is judged under. */
+export const SINGLE_PLAYER = 'player'
+
+/**
+ * The readout's lines among the screen's text: the grid's tiles and clock,
+ * and the game page's own player's first line, which says where its element
+ * is. Safari on an iPhone draws that player's readout over its counter, so
+ * there the element's position is what can be judged.
+ */
+export function readoutLines(texts: string[]): string[] {
+  return texts.filter(
+    text =>
+      / buf -?[0-9.]+s {2}ready /.test(text) ||
+      /^clock -?[0-9.]+s /.test(text) ||
+      SINGLE.test(text.trim())
+  )
+}
+
+/**
+ * One snapshot of the readout's lines; lines that are not readout lines are
+ * ignored. The game page's own player is a tile of its own, `SINGLE_PLAYER`,
+ * only where no grid tile is on screen: under a full-screen grid it is the
+ * page's player, waiting, not what is playing.
+ */
 export function parseReadout(lines: string[], atMs: number): Readout {
   const tiles: TileReadout[] = []
+  const single: TileReadout[] = []
   let clock: ClockReadout | null = null
   for (const raw of lines) {
     const line = raw.trim()
+    const own = SINGLE.exec(line)
+    if (own != null) {
+      const atSec = Number(own[3])
+      single.push({
+        name: SINGLE_PLAYER,
+        bufSec: own[4] == null ? 0 : Math.max(0, Number(own[4]) - atSec),
+        ready: Number(own[2]),
+        atSec,
+        toSec: null,
+        playing: own[1] === 'playing',
+        stalledSec: null,
+        parked: null,
+        leftOut: false
+      })
+      continue
+    }
     const tile = TILE.exec(line)
     if (tile != null) {
       const rest = tile[9]
@@ -69,7 +116,7 @@ export function parseReadout(lines: string[], atMs: number): Readout {
       }
     }
   }
-  return { atMs, tiles, clock }
+  return { atMs, tiles: tiles.length > 0 ? tiles : single.slice(0, 1), clock }
 }
 
 export interface ReadoutRules {
