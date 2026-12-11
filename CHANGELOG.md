@@ -44,6 +44,7 @@
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 - fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
+- fixed: Safari on iPhone: after a seek, the one-angle player starts again as soon as its picture is ready, instead of staying on "Waiting for the pictures to catch up…" (#242)
 
 ## 1.6.0 (2026-12-11)
 

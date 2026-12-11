@@ -70,6 +70,7 @@ import {
   heldAhead,
   isDry,
   isReady,
+  loadsItself,
   readyWhereItStands,
   START_GAP_SEC,
   strayed,
@@ -1566,15 +1567,37 @@ export function useMultiCam(
    * the restart that followed moved the tiles again: a loop that kept a Pixel
    * standing still for half a minute at a time. A browser tile says how many
    * seconds it holds, which a seek does not fake, so it is taken at its word.
+   *
+   * A tile the gate let go on its player's word (`alone`, or one Safari's own
+   * HLS plays) is judged by that same word, with the same grace after our
+   * own seek as a phone's: it was let go with under a second in hand, and
+   * measured by its seconds it would be held again straight away. If it also
+   * says how much it holds, only for a seek already made: a join sets the time
+   * ahead to where the game will reach it, and each join again pushes it
+   * further, so a starved tile forgiven for a join would never be found dry,
+   * and never held or left out. A phone's says nothing of what it holds and
+   * buffers after every seek, a join's too: it keeps the grace for a join, as
+   * it always has.
    */
   const runningDry = useCallback(
-    (video: VideoSummary, now: number): boolean => {
-      const buffer = bufferOf(elements.current.get(video.id))
-      if (!isDry(buffer)) return false
-      return (
-        buffer.aheadSec != null ||
-        !isOurSilence(now, seekedAt.current.get(video.id))
-      )
+    (video: VideoSummary, now: number, alone: boolean): boolean => {
+      const element = elements.current.get(video.id)
+      const buffer = bufferOf(element)
+      const byWord = alone || loadsItself(element ?? {})
+      if (!isDry(buffer, byWord)) return false
+      const seeked = seekedAt.current.get(video.id)
+      // A join's time is ahead of now. A tile taken at its word that also
+      // says how much it holds gets no grace for it; one that does not, a
+      // phone's, keeps it, as it does for any other seek of ours. Any other
+      // tile keeps its grace, and a browser's its measure.
+      const joiningAhead = seeked != null && seeked > now
+      if (byWord) {
+        return (
+          (joiningAhead && buffer.aheadSec != null) ||
+          !isOurSilence(now, seeked)
+        )
+      }
+      return buffer.aheadSec != null || !isOurSilence(now, seeked)
     },
     []
   )
@@ -1582,6 +1605,11 @@ export function useMultiCam(
   /** Stops every tile where it is, until they all hold enough again. */
   const hold = useCallback((): void => {
     flowing.current = false
+    // A join stopped here leaves its tile ahead of the moment, with a grace
+    // that still runs: to its lead, and on past it while the game is slow to
+    // reach it. Forgotten, so that the grid's start puts the tile back on the
+    // moment instead of taking that place as our own seek still landing.
+    for (const id of joining.current.keys()) seekedAt.current.delete(id)
     stopJoining()
     // The clock stops where the pictures stop: read from the tile that is
     // heard, which is never moved, or failing that any tile still playing.
@@ -1619,9 +1647,14 @@ export function useMultiCam(
    * footage waits as `notYet` instead. Once for each place, because a player
    * that steps over a hole at the start (`START_GAP_SEC`) lands a little past
    * where it was sent, and sending it back would be a loop.
+   *
+   * In a grid of several, a tile Safari's own HLS plays is also moved when it
+   * stands more than `NUDGE_MAX_SEC` off the place, though it holds it: the
+   * gate takes it at its player's word, which is about where it stands, and
+   * one left ahead by a join the hold stopped would wait there for ever.
    */
   const placeHeld = useCallback(
-    (video: VideoSummary, instant: number): boolean => {
+    (video: VideoSummary, instant: number, alone = true): boolean => {
       const element = elements.current.get(video.id)
       if (element?.buffered == null || element.seeking === true) return false
       if (element.readyState < HAVE_METADATA) return false
@@ -1647,7 +1680,11 @@ export function useMultiCam(
         return true
       }
       if (heldPlace.current.get(video.id) === target) return false
-      if (!strayed(heldRanges(element), element.currentTime, target)) {
+      const off =
+        !alone &&
+        loadsItself(element) &&
+        Math.abs(element.currentTime - target) > NUDGE_MAX_SEC
+      if (!off && !strayed(heldRanges(element), element.currentTime, target)) {
         return false
       }
       heldPlace.current.set(video.id, target)
@@ -1677,22 +1714,38 @@ export function useMultiCam(
       const waits = awaiting.map(video => {
         const element = elements.current.get(video.id)
         // One just moved holds nothing yet where it was sent.
-        let ready =
-          !placeHeld(video, instant) &&
-          isReady(bufferAt(video, element, instant))
+        const moved = placeHeld(video, instant, alone)
+        let ready = !moved && isReady(bufferAt(video, element, instant))
         // A player that says it can play where it stands is not kept waiting
         // for seconds it will never fetch: Safari loads little ahead of a
         // paused video, so the grid's own measure, taken at its clock, can
-        // stay short for ever — a lone angle has nobody to be left out for.
+        // stay short for ever — a lone angle has nobody to be left out for,
+        // and a tile Safari's own HLS plays is taken at its word at once,
+        // while it stands on the moment. Not while it is being moved: until
+        // the seek lands its word is still about the place it left.
         const since = shortSince.current.get(video.id) ?? now
+        // How far it stands from the moment. One the gate has already moved
+        // for this moment stands on its place wherever it landed, as one
+        // sent to the far side of a hole does (`farSent`): Safari lands a
+        // live seek up to a segment off, and nothing moves it again. One
+        // with no place on the clock is never moved, so it stands where the
+        // moment is for it.
+        const moment = secondsAt(video, instant)
+        const sentHere =
+          moment != null && heldPlace.current.get(video.id) === moment
         if (
           !ready &&
+          !moved &&
           element != null &&
+          element.seeking !== true &&
           readyWhereItStands({
             waitedMs: now - since,
             readyState: element.readyState,
             aheadSec: bufferOf(element).aheadSec,
-            alone
+            alone,
+            loadsItself: loadsItself(element),
+            offSec:
+              moment == null || sentHere ? 0 : element.currentTime - moment
           })
         ) {
           ready = true
@@ -1785,7 +1838,8 @@ export function useMultiCam(
     const instant = atWallRef.current
     if (instant == null) return
     const now = Date.now()
-    const dry = awaited(instant).some(video => runningDry(video, now))
+    const list = awaited(instant)
+    const dry = list.some(video => runningDry(video, now, list.length === 1))
     if (!dry) return
     hold()
     setWaiting(anyPicture())
@@ -2101,9 +2155,8 @@ export function useMultiCam(
      */
     const waitingNow = playing && covering.length > 0 && showing.length === 0
     if (playing && instant != null) {
-      const dry = awaited(instant, finishedNow).some(video =>
-        runningDry(video, now)
-      )
+      const list = awaited(instant, finishedNow)
+      const dry = list.some(video => runningDry(video, now, list.length === 1))
       if (flowing.current && (waitingNow || dry)) hold()
       if (!flowing.current) {
         if (gate(instant, finishedNow)) return
