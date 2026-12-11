@@ -310,12 +310,15 @@ export function throwPresentation(
   final = false
 ): ThrowSequence {
   const action = state.runnerAction!
-  const players = scoringFieldPlayers(state).map(player => ({
-    ...player,
-    motion: undefined,
-    suppressed: false,
-    hasBall: false
-  }))
+  const field = scoringFieldPlayers(state)
+  const players = withStandIns(field, state.session, [receiver]).map(
+    player => ({
+      ...player,
+      motion: undefined,
+      suppressed: false,
+      hasBall: false
+    })
+  )
   const holder = action.defensiveRoute?.at(-1)
   const thrower = holder?.id ?? action.thrower!
   const from =
@@ -323,9 +326,10 @@ export function throwPresentation(
     action.throwerPoint ??
     state.pendingPlay?.location ??
     players.find(p => fielderKey(p) === thrower)!.position
-  const to = final
-    ? BASES[action.to % 4]
-    : (point ?? players.find(p => fielderKey(p) === receiver)!.position)
+  const to =
+    final || action.throwOut === true
+      ? BASES[action.to % 4]
+      : (point ?? players.find(p => fielderKey(p) === receiver)!.position)
   const runner = players.find(p => p.playerId === action.playerId)!
   const runnerPoint =
     action.runnerPoint ??

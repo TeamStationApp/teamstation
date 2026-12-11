@@ -33,8 +33,16 @@ import {
   stealsByBase
 } from './dictatedCompletion'
 import { advanceReel, beginReel, ReelBuilder } from './dictatedReel'
+import { continueDoublePlay, tagBase } from './doublePlay'
 import { moreEligibility, moreReducer } from './moreActions'
 import { overrideActions } from './overrideModel'
+import {
+  chainAhead,
+  chainAllowed,
+  chainBackError,
+  chainOutError,
+  chainRunner
+} from './runnerChain'
 import {
   accepted,
   act,
@@ -691,6 +699,7 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       next.activeGesture = false
       next.generation++
       delete next.runnerDraft
+      delete next.runnerChain
       delete next.moreDraft
       delete next.reel
       delete next.queuedDictation
@@ -768,6 +777,7 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
     }
     settleRunners(next)
     throwOutAtFirst(next)
+    continueDoublePlay(next)
     return next
   }
   // Above the presentation guard, so a sentence spoken mid-animation is told
@@ -909,15 +919,22 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       [offense.first?.id, offense.second?.id, offense.third?.id].indexOf(
         event.id
       ) + 1
+    // A drag toward a base another runner holds pushes him, and the runners
+    // ahead of him, on toward the next base.
+    const pushed =
+      event.to === from + 1 && chainAllowed(state)
+        ? chainAhead(state.session, from)
+        : []
     // Unforced hit-offer undo / safe re-take: commit in one step, no Safe/Out.
     // Out on a re-take falls through so the Safe/Out strip can put him out.
     // settleRunners so homeDecision waits out the return / re-advance motion.
     if (
-      (event.to === from - 1 &&
+      pushed.length === 0 &&
+      ((event.to === from - 1 &&
         undoesHitOffer(state.session, event.id, from, event.to)) ||
-      (event.to === from + 1 &&
-        event.decision === 'safe' &&
-        completesHitOffer(state.session, event.id, from, event.to))
+        (event.to === from + 1 &&
+          event.decision === 'safe' &&
+          completesHitOffer(state.session, event.id, from, event.to)))
     ) {
       const back = event.to === from - 1
       return accepted(
@@ -935,12 +952,22 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       )
     }
     if (event.to !== from && event.to !== from + 1) return state
-    const proposed = scoringReducer(state, {
+    let proposed = scoringReducer(state, {
       type: 'RUNNER_PROPOSE',
       id: event.id,
       to: event.to
     })
     if (proposed === state) return state
+    // Opened after the draft, so cancelling the drag leaves no chain behind.
+    if (pushed.length > 0)
+      proposed = {
+        ...proposed,
+        runnerChain: {
+          origin: proposed.runnerAction!.origin,
+          dragged: { playerId: event.id, from, to: event.to },
+          pushed
+        }
+      }
     let decided = scoringReducer(proposed, {
       type: 'RUNNER_DECIDE',
       decision: event.decision
@@ -954,6 +981,9 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
       ? cancelRunnerDraft(decided)
       : decided
   }
+  if (event.type === 'CHAIN_DECIDE') return chainDecide(state, event)
+  if (event.type === 'TAG_BASE')
+    return tagBase(state, event.id, event.point, event.generation)
   const runnerResult = runnerTransition(state, event)
   if (runnerResult != null) return runnerResult
   if (event.type === 'OUTCOME')
@@ -1098,6 +1128,90 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
     })
     settleRunners(next)
   })
+}
+
+/**
+ * A runner the chain pushed answers. Back is one step; Safe and Out are the
+ * hand drag's own steps for that runner, in a runner draft that Cancel
+ * leaves for the pop-ups again, and one step once finished.
+ */
+function chainDecide(
+  state: ScoringState,
+  event: Extract<ScoringEvent, { type: 'CHAIN_DECIDE' }>
+): ScoringState {
+  const runner = state.runnerChain?.pushed.find(
+    item => item.playerId === event.id
+  )
+  if (
+    state.phase !== 'chainDecision' ||
+    state.readOnly === true ||
+    event.generation !== state.generation ||
+    runner == null ||
+    runner.decision != null
+  )
+    return state
+  const name = state.session.gameData.players[event.id].fullName
+  // A ground double play already stood its runners on the next base.
+  const advanced = state.runnerChain!.dragged == null
+  if (event.decision === 'back')
+    return chainBackError(state, event.id) != null
+      ? state
+      : accepted(state, `Back ${name}`, next => {
+          const chained = chainRunner(next, event.id)!
+          chained.decision = 'back'
+          if (advanced)
+            chained.action =
+              runner.to === 4
+                ? {
+                    type: 'runnerMovement',
+                    runner: event.id,
+                    to: '3B',
+                    reason: 'Back'
+                  }
+                : {
+                    type: 'runnerMovement',
+                    runner: event.id,
+                    to: destination(runner.from)
+                  }
+          next.phase = 'runnerMovement'
+          settleRunners(next)
+        })
+  if (event.decision === 'out' && chainOutError(state, event.id) != null)
+    return state
+  // Safe keeps that advance: the runner headed home scores.
+  if (event.decision === 'safe' && advanced)
+    return accepted(state, `Safe ${name}`, next => {
+      const chained = chainRunner(next, event.id)!
+      chained.decision = 'safe'
+      if (runner.to === 4)
+        chained.action = {
+          type: 'runnerMovement',
+          runner: event.id,
+          to: 'home'
+        }
+      next.phase = 'runnerMovement'
+      settleRunners(next)
+    })
+  const proposed: ScoringState = {
+    ...state,
+    phase: 'runnerDecision',
+    runnerAction: {
+      playerId: event.id,
+      from: runner.from,
+      to: runner.to,
+      origin:
+        state.runnerChain!.origin ??
+        (state.session.pending == null ? 'between' : 'current'),
+      returnPhase: 'chainDecision'
+    },
+    runnerDraft: draftAt(state),
+    checkpoints: checkpointsFor(state)
+  }
+  const decided = scoringReducer(proposed, {
+    type: 'RUNNER_DECIDE',
+    decision: event.decision
+  })
+  return decided === proposed ? state : decided
 }
 
 /**

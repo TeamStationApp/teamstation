@@ -162,6 +162,37 @@ export interface PitchData {
   location?: PitchLocation
 }
 
+/** Runners whose advance on one fielding error was called before a later pitch. */
+const chainError = asObject({
+  /** Event count at the first reservation made by this chain. */
+  chainStart: asOptional(asSessionId),
+  runners: asArray(asSessionId),
+  error: asFielderRef,
+  reason: asLiteral('Throwing Error', 'Fielding Error'),
+  event: asOptional(asSessionId)
+})
+
+export const asChainError: Cleaner<Optional<ReturnType<typeof chainError>>> =
+  chainError
+
+/** A reserved between-pitches event, claimed once the lead runner clears the base. */
+const chainAdvance = asObject({
+  chainStart: asOptional(asSessionId),
+  runners: asArray(asSessionId),
+  error: asOptional(asFielderRef),
+  reason: asLiteral(
+    'Throwing Error',
+    'Fielding Error',
+    'Steal',
+    'Defensive Indifference',
+    'Other'
+  ),
+  event: asOptional(asSessionId)
+})
+export const asChainAdvance: Cleaner<
+  Optional<ReturnType<typeof chainAdvance>>
+> = chainAdvance
+
 /** One pitch or action of a play, in Gumbo's shape. */
 export interface PlayEvent {
   index: number
@@ -396,6 +427,16 @@ export const asGamePlay = asObject({
           position?: Position
           defensiveRoute: RouteHop[]
         }>
+      ),
+      /** Between-pitch events awaiting runners who must clear their bases first. */
+      chainErrors: asOptional(asArray(asChainAdvance)),
+      /** Runners who selected the preceding appearance's last pitch before a new one. */
+      retainedPitch: asOptional(
+        asObject({
+          atBatIndex: asSessionId,
+          index: asSessionId,
+          runners: asArray(asSessionId)
+        })
       ),
       runnerActions: asOptional(
         asArray(

@@ -1,4 +1,4 @@
-import { X509Certificate } from 'node:crypto'
+import { createECDH, X509Certificate } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -21,6 +21,7 @@ import { asServerConfig } from '../../src/server/serverConfigSchema'
 import { MAIL_PORT } from './mailCapture'
 import {
   captureOf,
+  fixedLength,
   MAIL_CAPTURE_DIR,
   MAIL_FROM,
   makeMailCert,
@@ -102,6 +103,30 @@ describe('a stack’s server config, pointed at the captures', function () {
       subject: WEB_PUSH_SUBJECT
     })
     expect(vapidPair().publicKey).length(87)
+    expect(Buffer.from(vapidPair().privateKey, 'base64url')).length(32)
+  })
+
+  it('pads a private key whose leading byte is zero to the 32 bytes Web Push takes', function () {
+    // A P-256 key whose top byte is zero: getPrivateKey answers 31 bytes.
+    const ecdh = createECDH('prime256v1')
+    ecdh.setPrivateKey(Buffer.concat([Buffer.alloc(1), Buffer.alloc(31, 1)]))
+    const short = ecdh.getPrivateKey()
+    expect(short).length(31)
+    const settings = (privateKey: Buffer): WebPushSettings => ({
+      publicKey: ecdh.getPublicKey('base64url'),
+      privateKey: privateKey.toString('base64url'),
+      subject: WEB_PUSH_SUBJECT
+    })
+    expect(() => {
+      checkWebPush(settings(short))
+    }).to.throw('32 bytes')
+    const padded = fixedLength(short, 32)
+    expect(padded).length(32)
+    expect(padded.subarray(1).equals(short)).equals(true)
+    checkWebPush(settings(padded))
+    // A key already 32 bytes long is the same bytes.
+    const whole = Buffer.alloc(32, 2)
+    expect(fixedLength(whole, 32)).equals(whole)
   })
 
   it('leaves mail and pushes as they were without a capture', function () {

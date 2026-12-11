@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
+- added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
+- changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
 - changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
@@ -30,6 +33,7 @@
 - changed: A page now ends at its last card. On phones it sits one card margin above the floating tab bar instead of far above it, and on every screen size pages no longer add extra space after their content (a game's Info and Box score tabs, the schedule preview, the field manager, sponsor and umpire lists, and grids of videos and games); the space between cards and the controls that float over a page stay where they were
 - changed: Test infrastructure: end-to-end scoring tests type into a tapped field through the typing helper that reads it back, where the field can be found and read, and a check keeps new tests from typing raw into a field
 - changed: Test infrastructure: the tab-bar helper end-to-end tests share moves into the test rigs, and validation reports a fault-catalogue excuse for an unknown module or fault, one with no reason, or one for a fault a spec already names, and a spec in an unknown module
+- changed: The runner correction window stays open for five seconds after a play.
 - changed: Taking a player off a game's roster, or putting one back, waits while a walk or hit by pitch waits for its scorer's close, as it already did during a ball in play: the coach is told to finish the current play first
 - fixed: A walk or hit by pitch waiting for its scorer's close stays open when another device opens the game, or the scorer takes its close back with Undo, after a coach changes the team's roster; the coach's player comes in once the scorer closes the play
 - fixed: A scorer following another scorer's play no longer finishes and saves that play when an update only names the players differently, or when a coach adds a player during a walk or hit by pitch
@@ -55,6 +59,8 @@
 - fixed: Add Existing Player's search lists only people every typed word matches
 - fixed: Android: a fast fling down a long schedule keeps its momentum instead of stopping while older games load
 - fixed: A dictated roster change with a slightly misheard name finds the closest player, and one-word names match
+- fixed: Returning a runner to the previous base keeps other advances linked to the pitch or error the scorekeeper selected.
+- fixed: Older apps prompt for an update when a replay uses scoring actions they cannot read.
 
 ## 1.5.1 (2026-11-30)
 

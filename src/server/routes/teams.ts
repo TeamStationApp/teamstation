@@ -16,6 +16,10 @@ import {
 } from '../../common/gameSocket'
 import { scoreboardOpen } from '../../common/scoreboard'
 import { usesOverrideSlots } from '../../common/scoring/actions'
+import {
+  SCORING_FEATURE_HEADER,
+  supportsScoringRecords
+} from '../../common/scoring/teamRecord'
 import { inningsPitched } from '../../common/statExtras'
 import { asUserId } from '../../common/userId'
 import {
@@ -1168,22 +1172,23 @@ export function teamRoutes(
                 })
         // An old replay can poll after its socket is refused. Gate the action
         // documents themselves while retaining server-rendered line/board views.
-        if (
-          actor.apiKey == null &&
-          !isMachine(actor) &&
-          'source' in answer &&
-          [...answer.source.plays, answer.source.currentPlay].some(play => {
-            const actions = (
-              play?.teamStation as { actions?: unknown } | undefined
-            )?.actions
-            return Array.isArray(actions) && actions.some(usesOverrideSlots)
-          }) &&
-          !(
-            Number(req.header(PROTOCOL_HEADER)) >=
-            MINIMUM_OVERRIDE_REPLAY_PROTOCOL
+        if ('source' in answer && actor.apiKey == null && !isMachine(actor)) {
+          const plays = [...answer.source.plays, answer.source.currentPlay]
+          if (
+            !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), plays) ||
+            (!(
+              Number(req.header(PROTOCOL_HEADER)) >=
+              MINIMUM_OVERRIDE_REPLAY_PROTOCOL
+            ) &&
+              plays.some(play => {
+                const actions = (
+                  play?.teamStation as { actions?: unknown } | undefined
+                )?.actions
+                return Array.isArray(actions) && actions.some(usesOverrideSlots)
+              }))
           )
-        )
-          throw updateRequired('Update TeamStation to replay this game.')
+            throw updateRequired('Update TeamStation to replay this game.')
+        }
         res.json(answer)
         return
       }

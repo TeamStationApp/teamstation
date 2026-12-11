@@ -11,8 +11,10 @@ import {
   KEEPS_AT_BAT_SINCE,
   keepsAtBat,
   OVERRIDE_SLOTS_SINCE,
+  RUNNER_CHAIN_SINCE,
   type ScoringAction,
-  usesOverrideSlots
+  usesOverrideSlots,
+  usesRunnerChain
 } from '../../common/scoring/actions'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
@@ -180,8 +182,16 @@ export interface OlderSaveReads {
 /** Whether a stored game uses semantics that the queued save could not read. */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
-    const record = (play as { teamStation?: { actions?: unknown } } | null)
-      ?.teamStation
+    const record = (
+      play as {
+        teamStation?: { actions?: unknown; requiredFeatures?: unknown }
+      } | null
+    )?.teamStation
+    if (
+      version < RUNNER_CHAIN_SINCE &&
+      usesRunnerChain(record?.actions, record?.requiredFeatures)
+    )
+      return true
     return (
       Array.isArray(record?.actions) &&
       record.actions.some(action => {

@@ -24,6 +24,131 @@ function correct(
   return result!
 }
 describe('prior runner corrections', () => {
+  const throwingError = {
+    type: 'runnerMovement',
+    reason: 'Throwing Error',
+    error: 207
+  } as const
+  for (const laterHalf of [false, true])
+    it(`preserves the selected throwing error when correcting ${laterHalf ? 'a later half' : 'the same at-bat'}`, async () => {
+      const { session: s, store } = priorRunnerFixture('timed')
+      const firstError = { ...throwingError, errorEvent: 4, earlierError: true }
+      const flyOut: ScoringAction[] = [
+        { type: 'ballInPlay', contact: 'swing', fielder: 207 },
+        { type: 'result', eventType: 'field_out', outBy: 'catch' },
+        { type: 'gameFlow', kind: 'closePlay' }
+      ]
+      const actions: ScoringAction[] = [
+        { type: 'gameFlow', kind: 'placeRunner', runner: 104, base: '1B' },
+        { type: 'gameFlow', kind: 'placeRunner', runner: 105, base: '2B' },
+        { type: 'gameFlow', kind: 'placeRunner', runner: 106, base: '3B' },
+        { type: 'pitch', call: 'B' },
+        { ...throwingError, runner: 106, to: 'home' },
+        { ...throwingError, runner: 105, to: '3B' },
+        { ...firstError, runner: 104, to: '2B' }
+      ]
+      if (laterHalf)
+        actions.push(
+          ...flyOut,
+          ...flyOut,
+          ...flyOut,
+          { type: 'ballInPlay', contact: 'swing', fielder: 107 },
+          { type: 'result', eventType: 'double' },
+          { type: 'gameFlow', kind: 'closePlay' }
+        )
+      else
+        actions.push(
+          { ...firstError, runner: 105, to: 'home' },
+          { type: 'runnerMovement', runner: 104, to: '3B' },
+          ...flyOut
+        )
+      expect(s.sync(actions)).deep.equals([])
+      await s.flush()
+      const stored = JSON.stringify((await store.load(s.gameId)).plays[0])
+      const errorIndexes = (
+        session: ScoringSession
+      ): Array<number | undefined> =>
+        session.state.liveData.plays.allPlays[0].runners
+          .filter(row => row.details.movementReason === 'Throwing Error')
+          .map(row => row.details.playIndex)
+      const expected = laterHalf ? [4, 5, 4] : [4, 5, 4, 4]
+      expect(errorIndexes(s)).deep.equals(expected)
+      const runner = laterHalf ? 200 : 104
+      const to = laterHalf ? 1 : 2
+      const corrected = returnPriorRunner(
+        s.opening,
+        s.actions,
+        s.state,
+        runner,
+        to
+      )!
+      expect(corrected).not.equals(null)
+      expect(s.sync(corrected.log, corrected.retainedEvents)).deep.equals([])
+      expect(baseIds(s.state)[to - 1]).equals(runner)
+      expect(errorIndexes(s)).deep.equals(expected)
+      await s.flush()
+      if (laterHalf)
+        expect(JSON.stringify((await store.load(s.gameId)).plays[0])).equals(
+          stored
+        )
+      const reopened = await ScoringSession.open(
+        store,
+        s.gameId,
+        {
+          gamePk: s.gameId,
+          teams: s.opening.gameData.teams,
+          setup: setupOf(s.opening)
+        },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      expect(baseIds(reopened.state)[to - 1]).equals(runner)
+      expect(errorIndexes(reopened)).deep.equals(expected)
+    })
+  it('keeps two error groups distinct when the correction removes one charge and shifts the other', () => {
+    const { session: s } = priorRunnerFixture('timed')
+    const earlierError = { ...throwingError, errorEvent: 3, earlierError: true }
+    const placeAtThird = {
+      type: 'gameFlow',
+      kind: 'placeRunner',
+      base: '3B'
+    } as const
+    expect(
+      s.sync([
+        { type: 'gameFlow', kind: 'placeRunner', runner: 104, base: '1B' },
+        { ...placeAtThird, runner: 105 },
+        { type: 'pitch', call: 'B' },
+        { ...throwingError, runner: 104, to: '2B' },
+        { ...throwingError, runner: 105, to: 'home' },
+        { ...placeAtThird, runner: 106 },
+        { ...throwingError, runner: 106, to: 'home', errorEvent: 4 },
+        { ...placeAtThird, runner: 107 },
+        { ...earlierError, runner: 107, to: 'home' },
+        { ...placeAtThird, runner: 108 },
+        { ...earlierError, runner: 108, to: 'home' },
+        ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+        { type: 'gameFlow', kind: 'closePlay' }
+      ])
+    ).deep.equals([])
+    const corrected = returnPriorRunner(s.opening, s.actions, s.state, 104, 1)!
+    expect(corrected).not.equals(null)
+    expect(s.sync(corrected.log, corrected.retainedEvents)).deep.equals([])
+    expect(baseIds(s.state)).deep.equals([104, null, null])
+    expect(s.state.liveData.linescore.teams.home.errors).equals(2)
+    expect(
+      s.state.liveData.plays.allPlays[0].runners
+        .filter(row => row.details.movementReason === 'Throwing Error')
+        .map(row => [
+          row.details.runner.id,
+          row.details.playIndex,
+          row.credits.length
+        ])
+    ).deep.equals([
+      [105, 3, 1],
+      [106, 3, 0],
+      [107, 6, 1],
+      [108, 6, 0]
+    ])
+  })
   for (const sharedError of [false, true])
     it(`does not require present-day setup completeness for retained old ${sharedError ? 'shared errors' : 'pitches'}`, async () => {
       const fixture = priorRunnerFixture('second')
@@ -303,6 +428,262 @@ describe('prior runner corrections', () => {
       )
       expect(JSON.stringify(reopened.picture().current)).equals(before.current)
     })
+  for (const when of ['strike three', 'ball one', 'the preceding at-bat'])
+    it(`keeps the missed pitch on ${when} after correcting an earlier steal`, async () => {
+      const { session: s, store } = priorRunnerFixture('timed')
+      const ballOne = when === 'ball one'
+      const following = when === 'the preceding at-bat'
+      const strike = { type: 'pitch', call: 'C' } as const
+      const close = { type: 'gameFlow', kind: 'closePlay' } as const
+      expect(
+        s.sync([
+          { type: 'gameFlow', kind: 'placeRunner', runner: 104, base: '1B' },
+          { type: 'gameFlow', kind: 'placeRunner', runner: 105, base: '2B' },
+          { type: 'gameFlow', kind: 'placeRunner', runner: 106, base: '3B' },
+          ...(ballOne ? [] : [strike, strike]),
+          {
+            type: 'baseRunning',
+            kind: 'caught_stealing',
+            runner: 105,
+            to: '3B',
+            fielders: [202, 205]
+          },
+          { type: 'baseRunning', kind: 'steal', runner: 104 },
+          { type: 'pitch', call: ballOne ? 'B' : 'S' }
+        ])
+      ).deep.equals([])
+      const selected = s.state.recentPitch!
+      if (ballOne) expect(s.apply(strike).problems).deep.equals([])
+      if (following) expect(s.apply(close).problems).deep.equals([])
+      const reason = ballOne ? 'Wild Pitch' : 'Passed Ball'
+      expect(
+        s.apply({
+          type: 'runnerMovement',
+          runner: 106,
+          to: 'home',
+          reason,
+          pitchReference: selected
+        }).problems
+      ).deep.equals([])
+      if (!following) {
+        if (ballOne)
+          for (const action of [strike, strike])
+            expect(s.apply(action).problems).deep.equals([])
+        expect(s.apply(close).problems).deep.equals([])
+      }
+      if (following) {
+        const stale = s.actions.map(action =>
+          action.type === 'runnerMovement' && action.pitchReference != null
+            ? {
+                ...action,
+                pitchReference: { ...selected, index: selected.index + 1 }
+              }
+            : action
+        )
+        expect(returnPriorRunner(s.opening, stale, s.state, 104, 1)).equals(
+          null
+        )
+      }
+      await s.flush()
+      const corrected = returnPriorRunner(
+        s.opening,
+        s.actions,
+        s.state,
+        104,
+        1
+      )!
+      expect(corrected).not.equals(null)
+      expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+        []
+      )
+      await s.flush()
+      const reopened = await ScoringSession.open(
+        store,
+        s.gameId,
+        {
+          gamePk: s.gameId,
+          teams: s.opening.gameData.teams,
+          setup: setupOf(s.opening)
+        },
+        { setTimer: () => null, clearTimer: () => undefined }
+      )
+      expect(baseIds(reopened.state)).deep.equals([104, null, null])
+      expect(reopened.state.liveData.linescore.teams.away.runs).equals(1)
+      const plays = reopened.state.liveData.plays
+      const move = (
+        following ? plays.currentPlay : plays.allPlays[0]
+      )!.source.teamstation.runnerActions!.find(row => row.reason === reason)!
+      expect(move.pitchReference).deep.equals({
+        ...selected,
+        index: selected.index - 1
+      })
+      const picture = reopened.picture()
+      const saved = (following ? picture.current : picture.plays.get(0))!
+      const events = saved.playEvents as Array<{
+        details: { eventType?: string }
+        count: { balls: number; strikes: number }
+      }>
+      const missed = events.find(
+        e => e.details.eventType === (ballOne ? 'wild_pitch' : 'passed_ball')
+      )!
+      expect(missed.count).includes(
+        ballOne ? { balls: 1, strikes: 0 } : { balls: 0, strikes: 3 }
+      )
+    })
+  it('keeps ball two’s tag when a correction removes a delayed wild pitch on ball one', async () => {
+    const { session: s, store } = priorRunnerFixture('occupied')
+    const index = s.state.liveData.plays.currentPlay!.about.atBatIndex
+    const actions: ScoringAction[] = [
+      { type: 'pitch', call: 'B' },
+      { type: 'pitch', call: 'B' },
+      {
+        type: 'runnerMovement',
+        runner: 100,
+        to: '3B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 1 }
+      },
+      {
+        type: 'runnerMovement',
+        runner: 101,
+        to: '2B',
+        reason: 'Wild Pitch',
+        pitchReference: { atBatIndex: index, index: 0 }
+      },
+      ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+      { type: 'gameFlow', kind: 'closePlay' }
+    ]
+    for (const action of actions)
+      expect(s.apply(action).problems).deep.equals([])
+    const before = s.picture().plays.get(index)!
+    const ballTwo = tagTargets(before).find(target => target.eventIndex === 2)!
+    expect(s.setEventTag(ballTwo.id, 'second pitch')).equals(true)
+    await s.flush()
+
+    const corrected = returnPriorRunner(s.opening, s.actions, s.state, 101, 1)!
+    expect(corrected).not.equals(null)
+    expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+      []
+    )
+    const after = s.picture().plays.get(index)!
+    expect(tagTargets(after).find(target => target.eventIndex === 1)).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+    await s.flush()
+    const reopened = await ScoringSession.open(
+      store,
+      s.gameId,
+      {
+        gamePk: s.gameId,
+        teams: s.opening.gameData.teams,
+        setup: setupOf(s.opening)
+      },
+      { setTimer: () => null, clearTimer: () => undefined }
+    )
+    expect(
+      tagTargets(reopened.picture().plays.get(index)!).find(
+        target => target.eventIndex === 1
+      )
+    ).includes({
+      id: ballTwo.id,
+      tag: 'second pitch'
+    })
+  })
+
+  for (const unused of [false, true])
+    it(`keeps tagged pitches when a corrected steal reservation is discarded${unused ? ' after the original close also discarded a reservation' : ''}`, async () => {
+      const { session: s, store } = priorRunnerFixture('occupied')
+      const index = s.state.liveData.plays.currentPlay!.about.atBatIndex
+      const pitches: ScoringAction[] = [
+        { type: 'pitch', call: 'B' },
+        {
+          type: 'pitch',
+          call: 'B',
+          beforeAdvances: [
+            { reason: 'Steal', runners: [101] },
+            ...(unused ? [{ reason: 'Other' as const, runners: [100] }] : [])
+          ]
+        },
+        { type: 'runnerMovement', runner: 100, to: '3B', reason: 'Wild Pitch' },
+        {
+          type: 'runnerMovement',
+          runner: 101,
+          to: '2B',
+          reason: 'Steal',
+          advanceEvent: 1
+        }
+      ]
+      for (const action of pitches)
+        expect(s.apply(action).problems).deep.equals([])
+      const close = (): void => {
+        for (const action of [
+          ...Array<ScoringAction>(3).fill({ type: 'pitch', call: 'C' }),
+          { type: 'gameFlow', kind: 'closePlay' } as const
+        ])
+          expect(s.apply(action).problems).deep.equals([])
+      }
+      // Exercise a live pitch tag, and a tag saved on an already compacted play.
+      if (unused) close()
+      const play = unused ? s.picture().plays.get(index)! : s.picture().current!
+      const targets = tagTargets(play)
+      const ids = [0, 1, 2].map(
+        i => targets.find(target => target.eventIndex === i)!.id
+      )
+      const [ballOne, steal, ballTwo] = ids
+      for (const [i, tag] of [
+        'first pitch',
+        'stolen base',
+        'second pitch'
+      ].entries())
+        expect(s.setEventTag(ids[i], tag)).equals(true)
+      if (!unused) close()
+      await s.flush()
+      const corrected = returnPriorRunner(
+        s.opening,
+        s.actions,
+        s.state,
+        101,
+        1
+      )!
+      expect(corrected).not.equals(null)
+      expect(s.sync(corrected.log, corrected.retainedEvents, true)).deep.equals(
+        []
+      )
+
+      const check = (session: ScoringSession): void => {
+        expect(baseIds(session.state)).deep.equals([101, null, 100])
+        const targets = tagTargets(session.picture().plays.get(index)!)
+        expect(targets.find(target => target.eventIndex === 0)).includes({
+          id: ballOne,
+          tag: 'first pitch'
+        })
+        expect(targets.find(target => target.eventIndex === 1)).includes({
+          id: ballTwo,
+          tag: 'second pitch'
+        })
+        expect(
+          targets.some(
+            target => target.id === steal || target.tag === 'stolen base'
+          )
+        ).equals(false)
+      }
+      check(s)
+      await s.flush()
+      check(
+        await ScoringSession.open(
+          store,
+          s.gameId,
+          {
+            gamePk: s.gameId,
+            teams: s.opening.gameData.teams,
+            setup: setupOf(s.opening)
+          },
+          { setTimer: () => null, clearTimer: () => undefined }
+        )
+      )
+    })
+
   for (const throws of [1, 2])
     it(`preserves ${throws} acknowledged pickoff identities when an earlier steal is removed`, async () => {
       const { session: s, store } = priorRunnerFixture('occupied')
@@ -367,6 +748,31 @@ describe('prior runner corrections', () => {
           .map(target => [target.id, target.tag])
       ).deep.equals(expected)
     })
+  it('refuses a stored steal reservation that names no event of the play', () => {
+    const { session: s } = priorRunnerFixture('occupied')
+    expect(
+      s.apply({
+        type: 'pitch',
+        call: 'B',
+        beforeAdvances: [{ reason: 'Steal', runners: [101] }]
+      }).problems
+    ).deep.equals([])
+    const detail = s.state.liveData.plays.currentPlay!.source.teamstation
+    detail.chainErrors![0].event = 99
+    expect(
+      s.apply({
+        type: 'runnerMovement',
+        runner: 101,
+        to: '2B',
+        reason: 'Steal',
+        advanceEvent: 99
+      }).problems
+    ).deep.equals([
+      { code: 'illegal', message: 'Choose a reserved advance for this runner' }
+    ])
+    expect(detail.chainErrors![0].runners).deep.equals([101])
+  })
+
   it('does not offer an awarded home-run runner a return while the batter retains the home run', () => {
     const { session: s } = priorRunnerFixture('occupied')
     const log = [...s.actions]

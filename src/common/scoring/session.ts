@@ -734,6 +734,7 @@ export class ScoringSession {
     last: Completed | undefined
     plays: Map<number, GumboPlay>
     folder: PlayFolder
+    eventIndexes: Map<number, Map<number, number>>
     /** How many actions of the log those plays hold. */
     covered: number
   } | null = null
@@ -1667,7 +1668,7 @@ export class ScoringSession {
     const original =
       retainedEvents.length === 0
         ? null
-        : { game: this.game, picture: this.picture() }
+        : { picture: this.picture(), indexes: this.foldedPlays?.eventIndexes }
     let same = 0
     while (
       same < this.log.length &&
@@ -1750,48 +1751,17 @@ export class ScoringSession {
           for (const atBatIndex of new Set(
             retainedEvents.map(event => event.atBatIndex)
           )) {
-            const oldPlay = original.game.liveData.plays.allPlays.find(
-              play => play.about.atBatIndex === atBatIndex
-            )
-            const newPlay = this.game.liveData.plays.allPlays.find(
-              play => play.about.atBatIndex === atBatIndex
-            )
             const before = original.picture.plays.get(atBatIndex)
             const after = folded.plays.get(atBatIndex)
+            const oldIndexes = original.indexes?.get(atBatIndex)
+            const newIndexes = this.foldedPlays?.eventIndexes.get(atBatIndex)
             if (
-              oldPlay == null ||
-              newPlay == null ||
               before == null ||
-              after == null
+              after == null ||
+              oldIndexes == null ||
+              newIndexes == null
             )
               continue
-            // Stored documents may insert substitution announcements or omit
-            // provisional runner events. Match the retained engine events to
-            // their stored positions without treating ordinals as identities.
-            const indexes = (
-              play: GamePlay,
-              document: GumboPlay
-            ): Map<number, number> => {
-              const stored = (
-                document.playEvents as Array<Record<string, unknown>>
-              )
-                .map((event, index) => ({ event, index }))
-                .filter(({ event }) => event.isSubstitution !== true)
-              const engine = play.playEvents.filter(
-                event =>
-                  event.isSubstitution !== true &&
-                  (event.details.runnerEntry == null ||
-                    play.runners[event.details.runnerEntry]?.details
-                      .byAction === true)
-              )
-              return new Map(
-                engine.flatMap((event, i) =>
-                  stored[i] == null ? [] : [[event.index, stored[i].index]]
-                )
-              )
-            }
-            const oldIndexes = indexes(oldPlay, before)
-            const newIndexes = indexes(newPlay, after)
             const metadata = tagMetadata(before)
             const events = retainedEvents
               .filter(event => event.atBatIndex === atBatIndex)
@@ -2746,18 +2716,25 @@ export class ScoringSession {
     for (const [index, play] of kept?.plays ?? []) plays.set(index, play)
     // The plays split the log in order, so each play's actions, and their
     // times, start where the play before it ended.
+    const eventIndexes = new Map(kept?.eventIndexes)
     let offset = kept?.covered ?? 0
     for (const { play, segment } of this.completed.slice(kept?.count ?? 0)) {
       const end = offset + segment.actions.length
+      const indexes = new Map<number, number>()
       plays.set(
         play.about.atBatIndex,
-        folder.play(play, {
-          ...segment,
-          actionTimes: this.actionTimes.slice(offset, end),
-          playbackTimes: this.playbackTimes.slice(offset, end),
-          ...time(play.about.atBatIndex)
-        })
+        folder.play(
+          play,
+          {
+            ...segment,
+            actionTimes: this.actionTimes.slice(offset, end),
+            playbackTimes: this.playbackTimes.slice(offset, end),
+            ...time(play.about.atBatIndex)
+          },
+          indexes
+        )
       )
+      eventIndexes.set(play.about.atBatIndex, indexes)
       offset = end
     }
     this.foldedPlays = {
@@ -2765,6 +2742,7 @@ export class ScoringSession {
       count: this.completed.length,
       last: this.completed.at(-1),
       plays: new Map(plays),
+      eventIndexes,
       // The at-bat in progress is folded by this one below, which carries it
       // past that play too; the next fold carries on from before it.
       folder: folder.continuing(this.game),

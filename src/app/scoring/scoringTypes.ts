@@ -12,7 +12,9 @@ import type {
   Side as GameSideName
 } from '../../common/scoring/state'
 import type { GroundPoint } from '../field/fieldModel'
+import type { DoublePlayKind } from './doublePlay'
 import type { MoreAction, MoreInput } from './moreActions'
+import type { RunnerChain } from './runnerChain'
 import type { ContactKind, Outcome } from './scoringContract'
 import type { PresentationSequence } from './scoringPresentation'
 
@@ -58,6 +60,13 @@ export type ScoringPhase =
   | 'runnerPitch'
   | 'runnerPitchType'
   | 'correctionWindow'
+  /** The runners a drag pushed each answer Safe, Out or Back. */
+  | 'chainDecision'
+  /**
+   * A Caught out with several runners on: the scorer drags the defender who
+   * tagged a base to it, and the runner there is doubled off.
+   */
+  | 'tagBase'
 /**
  * The ball in play as the screen draws it: the outcome the scorer chose, where
  * the ball went, who fielded it and holds it now, and where the batter-runner
@@ -97,6 +106,18 @@ export interface PendingPlay {
     | 'Manual placement'
   /** Who fielded it: a player, or a stand-in at an empty position. */
   fielder?: FielderRef
+  /**
+   * The More menu's Double Play this ball in play was started from;
+   * `throws` the relay has drawn so far, and `chained` once its relay is
+   * over and the runners it left were asked; `doubled` once a Caught out
+   * has begun putting out the runner who did not tag.
+   */
+  doublePlay?: {
+    kind: DoublePlayKind
+    throws?: number
+    chained?: boolean
+    doubled?: boolean
+  }
   location?: GroundPoint
   angle?: number
   trajectoryAccepted: boolean
@@ -139,7 +160,7 @@ export interface RunnerAction {
   throwOut?: boolean
 }
 /** How long the scorekeeper has to move another runner before the play closes. */
-export const CORRECTION_WINDOW_MS = 7000
+export const CORRECTION_WINDOW_MS = 5000
 export interface CorrectionWindow {
   remainingMs: number
   revision: number
@@ -163,6 +184,8 @@ export interface ScoringSnapshot {
 
   activeGesture?: boolean
   runnerDraft?: ScoringDraft
+  /** Runners a drag moved together, each still to answer or applied at once. */
+  runnerChain?: RunnerChain
 
   motions: MotionCommand[]
   runnerAction: RunnerAction | null
@@ -338,6 +361,20 @@ export type ScoringEvent =
       generation: number
     }
   | { type: 'CHOICE_CANCEL'; generation: number }
+  /** A runner the chain pushed answers Safe, Out or Back. */
+  | {
+      type: 'CHAIN_DECIDE'
+      id: number
+      decision: 'safe' | 'out' | 'back'
+      generation: number
+    }
+  /** In `tagBase`, the defender the scorer dragged onto the base he tagged. */
+  | {
+      type: 'TAG_BASE'
+      id: FielderRef
+      point: GroundPoint
+      generation: number
+    }
   | { type: 'RUNNER_PROPOSE'; id: number; to: number }
   | { type: 'RUNNER_DECIDE'; decision: 'safe' | 'out' }
   | {

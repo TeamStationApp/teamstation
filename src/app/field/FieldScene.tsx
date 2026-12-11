@@ -13,6 +13,7 @@ import {
 } from 'three'
 
 import {
+  chainPush,
   type RunnerDragView,
   runnerDragView,
   runnerTargetAt
@@ -28,8 +29,16 @@ import { Ballpark } from './Ballpark'
 import { projectBases } from './baseProjection'
 import { applyFieldCamera } from './cameraModel'
 import { catcherBounds, movedRect, type ScreenRect } from './catcherBounds'
-import type { FieldPlayer } from './fieldModel'
-import { BASES, catcherSpot, clampToField } from './fieldModel'
+import { DestinationMarker } from './DestinationMarker'
+import {
+  BASES,
+  catcherSpot,
+  clampToField,
+  type FieldPlayer,
+  type GroundPoint,
+  TAG_RADIUS,
+  tagBaseAt
+} from './fieldModel'
 import { fieldPalette as p } from './fieldPalette'
 import type { FieldCanvasProps } from './fieldTypes'
 import { frameThrottle } from './frameThrottle'
@@ -163,6 +172,19 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     gl.shadowMap.needsUpdate = true
   }, [gl])
   const drag = useRef<MoveDraft | null>(null)
+  /**
+   * Where a dragged player would be placed: the screen's constraint, then,
+   * while bases may be tagged, onto a base within `TAG_RADIUS` of it.
+   */
+  const placementGoal = (point: GroundPoint): GroundPoint => {
+    const constrained = props.constrainPlacement?.(point) ?? { ...point }
+    const base =
+      props.tagBases == null
+        ? undefined
+        : tagBaseAt(constrained, props.tagBases)
+    return base == null ? constrained : { ...BASES[base] }
+  }
+  const leftTagBase = useRef(false)
   const dragCapture = useRef<Element | null>(null)
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const runnerDrag = useRef<{
@@ -172,7 +194,62 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     view: RunnerDragView
     /** What the screen was last told of `view` (see `offered`). */
     shown?: string
+    /**
+     * The runners this drag may push, by field id, with the base each stood
+     * on as it began: a runner pushed all the way onto the next base would
+     * otherwise read as standing there.
+     */
+    chain?: Array<{ id: string; base: number }>
   } | null>(null)
+  /**
+   * Moves the runners a chain drag pushes: each on the consecutive occupied
+   * bases ahead goes as far toward his next base as the dragged runner has
+   * come toward his. A retreat pushes nobody.
+   */
+  const pushChain = (runner: {
+    id: string
+    view: RunnerDragView
+    chain?: Array<{ id: string; base: number }>
+  }): void => {
+    if (props.interaction?.chainIds?.includes(runner.id) !== true) return
+    runner.chain ??= players
+      .filter(
+        player =>
+          player.team === 'runner' &&
+          player.id !== runner.id &&
+          player.batting !== true &&
+          player.runnerBase != null &&
+          player.runnerBase >= 1 &&
+          player.runnerBase <= 3
+      )
+      .map(player => ({ id: player.id, base: player.runnerBase! }))
+    const standing = runner.chain
+    const pushes = chainPush(
+      runner.view.from,
+      runner.view.to < runner.view.from ? 0 : runner.view.progress,
+      [1, 2, 3].map(base => standing.some(item => item.base === base))
+    )
+    for (const { base, point } of pushes) {
+      const id = standing.find(item => item.base === base)!.id
+      const player = players.find(item => item.id === id)
+      if (player == null) continue
+      player.position = { ...point }
+      player.target = { ...point }
+    }
+  }
+  /** Puts the runners a drag pushed back on the bases they stood on. */
+  const restoreChain = (
+    runner: { chain?: Array<{ id: string; base: number }> } | null,
+    list: readonly FieldPlayer[]
+  ): void => {
+    for (const { id, base } of runner?.chain ?? []) {
+      const player = list.find(item => item.id === id)
+      if (player == null) continue
+      player.runnerBase = base
+      player.position = { ...BASES[base] }
+      player.target = { ...player.position }
+    }
+  }
   /**
    * Tells the screen the runner's Safe/Out view when what it offers changed.
    * A finger reports faster than the screen draws, and each report re-renders
@@ -265,6 +342,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     return () => {
       clearHold()
       if (runnerDrag.current != null) {
+        restoreChain(runnerDrag.current, callbacks.current.players)
         runnerDrag.current = null
         callbacks.current.onRunnerCancel?.()
         callbacks.current.onRunnerDrag?.(null)
@@ -353,6 +431,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
         player.position = { ...runner.view.point }
         player.target = { ...runner.view.point }
       }
+      pushChain(runner)
       offered(runner)
     } else if (props.homeRunPlacement === true) {
       const landing = landingAt(event.ray, isTouch(event))
@@ -364,8 +443,12 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     } else {
       if (event.ray.intersectPlane(ground, point) == null) return
       previewMove(drag.current, offsetTouchTarget(point, isTouch(event)))
-      if (props.constrainPlacement != null)
-        drag.current.goal = props.constrainPlacement(drag.current.goal)
+      drag.current.goal = placementGoal(drag.current.goal)
+      if (props.tagBases != null) {
+        const start = tagBaseAt(drag.current.origin, props.tagBases)
+        if (start != null && tagBaseAt(drag.current.goal, [start]) == null)
+          leftTagBase.current = true
+      }
     }
     if (runnerDrag.current != null) {
       if (
@@ -508,6 +591,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     dragGeneration.current = props.interaction?.generation ?? 0
     gestureId.current++
     const touchGrab = isTouch(event)
+    leftTagBase.current = false
     drag.current = beginMove(player, event.pointerId, point, nearest != null)
     drag.current.touch = isTouch(event)
     if (props.interaction?.runnerIds?.includes(player.id) === true) {
@@ -548,8 +632,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
       drag.current.offset = { x: 0, z: 0 }
       if (nearest == null && event.ray.intersectPlane(ground, point) != null)
         previewMove(drag.current, offsetTouchTarget(point, isTouch(event)))
-      if (props.constrainPlacement != null)
-        drag.current.goal = props.constrainPlacement(drag.current.goal)
+      drag.current.goal = placementGoal(drag.current.goal)
     } else if (nearest == null)
       previewMove(drag.current, offsetTouchTarget(point, isTouch(event)))
     // A scoring-screen redraw from this handler drops the rest of a touch on
@@ -599,12 +682,11 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
     clearHold()
     const runner = runnerDrag.current
     runnerDrag.current = null
+    restoreChain(runner, players)
     const player = players.find(item => item.id === drag.current?.id)
     if (player != null) {
       finishMove(player, drag.current, cancel)
-      const landing = props.constrainPlacement?.(player.target) ?? {
-        ...player.target
-      }
+      const landing = placementGoal(player.target)
       if (props.homeRunPlacement === true)
         player.target = clampToField(player.target)
       if (
@@ -624,6 +706,10 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
           else props.onRunnerCancel?.()
         } else if (
           (props.acceptDefenderTap === true && player.team === 'defense') ||
+          (leftTagBase.current &&
+            player.team === 'defense' &&
+            props.tagBases != null &&
+            tagBaseAt(landing, props.tagBases) != null) ||
           Math.hypot(
             drag.current.goal.x - drag.current.origin.x,
             drag.current.goal.z - drag.current.origin.z
@@ -660,6 +746,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
       drag.current = null
       if (touch) props.onHoldClock?.(false)
       clearHold()
+      restoreChain(runnerDrag.current, players)
       runnerDrag.current = null
       props.onRunnerDrag?.(null)
       props.onRunnerCancel?.()
@@ -689,6 +776,7 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
       setupTap.current = null
       clearHold()
       if (runnerDrag.current != null) {
+        restoreChain(runnerDrag.current, callbacks.current.players)
         runnerDrag.current = null
         callbacks.current.onRunnerCancel?.()
       }
@@ -970,7 +1058,28 @@ export function FieldScene(props: FieldSceneProps): React.ReactElement {
           editing={arcMode === 'edit'}
         />
       )}
-      {preview != null && <MoveGuide draft={preview} live={drag} />}
+      {props.tagBases?.map(base => (
+        <DestinationMarker
+          key={base}
+          name={`tag-base-${base}`}
+          position={[BASES[base].x, TERRAIN.players + 0.06, BASES[base].z]}
+          radius={TAG_RADIUS}
+          shape="diamond"
+          dim
+        />
+      ))}
+      {preview != null && (
+        <MoveGuide
+          draft={preview}
+          live={drag}
+          {...(props.tagBases == null
+            ? {}
+            : {
+                shape: 'diamond' as const,
+                markerAt: goal => tagBaseAt(goal, props.tagBases!) != null
+              })}
+        />
+      )}
       <mesh
         ref={arcSurface}
         name={

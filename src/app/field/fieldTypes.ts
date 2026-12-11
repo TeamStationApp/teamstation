@@ -19,6 +19,7 @@ export interface FieldInteractionPolicy {
    * `runnerIds` are retreat-only (homeDecision trailer on the offered base).
    */
   advanceIds?: readonly string[]
+  chainIds?: readonly string[] // runners whose forward drag pushes those ahead
   gestures: ReadonlyArray<'place' | 'trajectory'>
 }
 export interface FieldPlacement {
@@ -45,6 +46,7 @@ export interface FieldCanvasProps {
   onPlayerTap?: (id: string) => void
   teams?: FieldTeams
   constrainPlacement?: (point: GroundPoint) => GroundPoint
+  tagBases?: readonly number[] // bases (1-3) a dragged defender may tag: lit, snapped to within TAG_RADIUS
   acceptDefenderTap?: boolean
   /** Record a fielding target without moving the defender before ball contact. */
   deferDefenderPlacement?: boolean
