@@ -1,0 +1,1054 @@
+import { expect } from 'chai'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+import React, { act, useEffect, useState } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { Keyboard, Platform, StyleSheet } from 'react-native'
+
+import type { WeekdayHours } from '../../common/weeklyHours'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
+import { KEYBOARD_GAP } from './GridNumberCell'
+import {
+  WeekScheduleBlocks,
+  type WeekScheduleBlocksProps
+} from './WeekScheduleBlocks'
+import { WEEK_COLUMNS } from './weekScheduleDays'
+
+const MONDAY: WeekdayHours = { weekday: 1, start: '09:00', end: '17:00' }
+const WEDNESDAY: WeekdayHours = { weekday: 3, start: '16:00', end: '18:00' }
+const KEYS = WEEK_COLUMNS.map(day => day.key)
+
+interface Fiber {
+  type: unknown
+  memoizedProps?: Record<string, unknown>
+}
+
+describe('the week of schedule blocks', () => {
+  let root: Root | undefined
+  let container: HTMLElement | undefined
+  let calls: WeekdayHours[][]
+  let set: (props: Partial<WeekScheduleBlocksProps>) => void
+  /** A host that takes each save as its new value, as the screens do. */
+  let follow: boolean
+
+  function Host(
+    props: Omit<WeekScheduleBlocksProps, 'onChange'>
+  ): React.ReactElement {
+    const [over, setOver] = useState<Partial<WeekScheduleBlocksProps>>({})
+    set = next => {
+      setOver(was => ({ ...was, ...next }))
+    }
+    return (
+      <WeekScheduleBlocks
+        {...props}
+        onChange={hours => {
+          calls.push(hours)
+          if (follow) set({ value: hours })
+        }}
+        {...over}
+      />
+    )
+  }
+
+  async function render(element: React.ReactElement): Promise<void> {
+    document.body.replaceChildren()
+    const host = document.createElement('div')
+    document.body.append(host)
+    container = host
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<ThemeProvider>{element}</ThemeProvider>)
+    })
+    // A desk's width, as the browser would measure it, so each column is
+    // wide enough for the full times; jsdom lays nothing out.
+    const frame = document.querySelector<
+      Element & {
+        __reactLayoutHandler?: (event: {
+          nativeEvent: { layout: { width: number; height: number } }
+        }) => void
+      }
+    >('[data-testid="week-frame"]')
+    await act(async () => {
+      frame?.__reactLayoutHandler?.({
+        nativeEvent: { layout: { width: 1200, height: 0 } }
+      })
+    })
+  }
+  async function mount(
+    props: Partial<Omit<WeekScheduleBlocksProps, 'onChange'>> = {}
+  ): Promise<void> {
+    await render(<Host value={[MONDAY, WEDNESDAY]} {...props} />)
+  }
+  async function unmount(): Promise<void> {
+    await act(async () => root?.unmount())
+    root = undefined
+  }
+  beforeEach(() => {
+    calls = []
+    follow = false
+  })
+  afterEach(async () => {
+    await unmount()
+    document.body.replaceChildren()
+  })
+
+  async function wait(milliseconds = 10): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, milliseconds))
+    })
+  }
+  function el(testID: string): HTMLElement {
+    const found = document.querySelector<HTMLElement>(
+      `[data-testid="${testID}"]`
+    )
+    if (found == null) throw new Error(`no ${testID}`)
+    return found
+  }
+  function field(role: 'start' | 'end', key: string): HTMLInputElement {
+    return el(`week-${role}-${key}`) as HTMLInputElement
+  }
+  function week(): HTMLElement {
+    return el('week-schedule-blocks')
+  }
+  function busy(): string | null {
+    return week().getAttribute('aria-busy')
+  }
+  /**
+   * The fibers from `node`'s up to the root, in the tree React has committed:
+   * a node's own fiber pointer can be a render behind.
+   */
+  function pathTo(node: Element): Fiber[] {
+    const key = Object.keys(container!).find(k =>
+      k.startsWith('__reactContainer')
+    )!
+    const top = (container as unknown as Record<string, Fiber>)[
+      key
+    ] as Fiber & {
+      stateNode: { current: Fiber }
+    }
+    const stack: Array<[Fiber, Fiber[]]> = [[top.stateNode.current, []]]
+    while (stack.length > 0) {
+      const [fiber, above] = stack.pop()!
+      const path = [fiber, ...above]
+      if ((fiber as { stateNode?: unknown }).stateNode === node) return path
+      let child = (fiber as { child?: Fiber | null }).child
+      while (child != null) {
+        stack.push([child, path])
+        child = (child as { sibling?: Fiber | null }).sibling
+      }
+    }
+    throw new Error('not rendered')
+  }
+  /** The props of the nearest component above `node` that has `prop`. */
+  function propsWith(node: Element, prop: string): Record<string, unknown> {
+    const found = pathTo(node).find(
+      fiber => fiber.memoizedProps?.[prop] !== undefined
+    )
+    if (found == null) throw new Error(`no ${prop}`)
+    return found.memoizedProps!
+  }
+  /** A part's own style, flattened, as its component was given it. */
+  function styleOf(node: Element): Record<string, unknown> {
+    const found = pathTo(node).find(
+      fiber =>
+        typeof fiber.type !== 'string' &&
+        fiber.memoizedProps?.style != null &&
+        typeof fiber.memoizedProps.style !== 'function'
+    )
+    if (found == null) throw new Error('no style')
+    return StyleSheet.flatten(found.memoizedProps!.style as object) as Record<
+      string,
+      unknown
+    >
+  }
+  /** The opacity an ancestor of `node` (or `node` itself) draws it at. */
+  function dimmed(node: Element): number {
+    return pathTo(node)
+      .filter(fiber => typeof fiber.type !== 'string')
+      .map(fiber => {
+        const style = fiber.memoizedProps?.style
+        if (style == null || typeof style === 'function') return 1
+        const flat = StyleSheet.flatten(style) as { opacity?: number }
+        return flat?.opacity ?? 1
+      })
+      .reduce((a, b) => a * b, 1)
+  }
+  function track(key: string): {
+    start: string
+    end: string
+    off: boolean
+    readOnly: boolean
+    minuteStep: number
+    label: string
+    onDragStart: () => void
+    onDragMove: (start: string, end: string) => void
+    onDragEnd: (start: string, end: string) => void
+    onAdjust: (start: string, end: string) => void
+  } {
+    return propsWith(el(`week-track-${key}`), 'onDragEnd') as never
+  }
+  function frame(): {
+    renderDayButton: (
+      index: number,
+      size: { widthRem: number; compact: boolean }
+    ) => React.ReactElement<{ narrow: boolean }>
+    renderColumn: (
+      index: number,
+      size: { widthRem: number; compact: boolean }
+    ) => { start: React.ReactElement<{ text: string }> }
+  } {
+    return propsWith(el('week-axis'), 'renderColumn') as never
+  }
+  async function press(node: HTMLElement): Promise<void> {
+    await act(async () => {
+      node.click()
+    })
+  }
+  async function focus(node: HTMLInputElement): Promise<void> {
+    await act(async () => {
+      node.focus()
+    })
+    await wait()
+  }
+  async function blur(node: HTMLInputElement): Promise<void> {
+    await act(async () => {
+      node.blur()
+    })
+    await wait()
+  }
+  async function fill(node: HTMLInputElement, text: string): Promise<void> {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        window.HTMLInputElement.prototype,
+        'value'
+      )!.set!.call(node, text)
+      node.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+  }
+  /** Dispatches a key; true when its default was prevented. */
+  async function key(
+    node: HTMLElement,
+    name: string,
+    extra: KeyboardEventInit = {},
+    type = 'keydown'
+  ): Promise<boolean> {
+    let prevented = false
+    await act(async () => {
+      prevented = !node.dispatchEvent(
+        new window.KeyboardEvent(type, {
+          key: name,
+          bubbles: true,
+          cancelable: true,
+          ...extra
+        })
+      )
+    })
+    await wait()
+    return prevented
+  }
+  async function typeInto(
+    role: 'start' | 'end',
+    dayKey: string,
+    text: string
+  ): Promise<void> {
+    await focus(field(role, dayKey))
+    await fill(field(role, dayKey), text)
+  }
+  function alert(): HTMLElement | null {
+    return document.querySelector('[data-testid="week-error"]')
+  }
+  function focusedId(): string | undefined {
+    return (document.activeElement as HTMLElement | null)?.dataset.testid
+  }
+  /** What Tab visits, in document order. */
+  function tabbables(): string[] {
+    return [...document.querySelectorAll<HTMLElement>('input, [tabindex]')]
+      .filter(
+        node =>
+          node.getAttribute('tabindex') !== '-1' &&
+          !(node as HTMLInputElement).disabled
+      )
+      .map(node => node.dataset.testid ?? '')
+  }
+
+  it('lays out Monday to Sunday, each column its day button, start, track and end', async () => {
+    await mount()
+    expect(week().contains(el('week-axis'))).equals(true)
+    const days = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid^="week-day-"]')
+    ].map(node => node.dataset.testid)
+    expect(days).deep.equals(KEYS.map(k => `week-day-${k}`))
+    for (const k of KEYS) {
+      const parts = [
+        `week-day-${k}`,
+        `week-start-${k}`,
+        `week-track-${k}`,
+        `week-end-${k}`
+      ].map(el)
+      for (let i = 1; i < parts.length; i++)
+        expect(
+          parts[i - 1].compareDocumentPosition(parts[i]) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        ).not.equals(0)
+      expect(el(`week-track-${k}`).contains(el(`week-block-${k}`))).equals(true)
+    }
+    // Monday's column sits left of Sunday's: before it in the document.
+    expect(
+      el('week-start-mon').compareDocumentPosition(el('week-start-sun')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+  })
+
+  it('makes each day button a switch named for its day, checked when on', async () => {
+    await mount({ label: 'Field hours' })
+    const monday = el('week-day-mon')
+    expect(monday.getAttribute('role')).equals('switch')
+    expect(monday.getAttribute('aria-label')).equals('Field hours: Monday')
+    expect(monday.getAttribute('aria-checked')).equals('true')
+    expect(monday.textContent).equals('Mon')
+    expect(el('week-day-tue').getAttribute('aria-checked')).equals('false')
+    expect(el('week-day-sun').getAttribute('aria-label')).equals(
+      'Field hours: Sunday'
+    )
+    expect(field('start', 'mon').getAttribute('aria-label')).equals(
+      'Field hours: Monday starts'
+    )
+    expect(field('end', 'sat').getAttribute('aria-label')).equals(
+      'Field hours: Saturday ends'
+    )
+    expect(propsWith(monday, 'hitSlop').hitSlop).deep.equals({
+      top: 6,
+      bottom: 6
+    })
+  })
+
+  it('draws on and off day buttons as lifted pills with no border', async () => {
+    await mount()
+    const theme = getTheme()
+    const on = styleOf(el('week-day-mon'))
+    const off = styleOf(el('week-day-tue'))
+    for (const style of [on, off]) {
+      expect(style).deep.include({
+        height: 36,
+        borderRadius: 18,
+        paddingHorizontal: 18,
+        shadowColor: theme.buttonShadowColor,
+        shadowOpacity: 1
+      })
+      expect(style.borderWidth).equals(undefined)
+      expect(style.opacity).equals(undefined)
+    }
+    expect(on.backgroundColor).equals(theme.inputBackgroundColor)
+    expect(off.backgroundColor).equals(theme.tertiaryTextColor)
+    const onLabel = styleOf(el('week-day-mon').querySelector('div')!)
+    expect(onLabel).deep.include({
+      color: theme.scoreActionColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(0.875)
+    })
+    expect(styleOf(el('week-day-tue').querySelector('div')!).color).equals(
+      theme.dayOffTextColor
+    )
+    // A narrow phone column shrinks the label, never the shell.
+    expect(
+      frame().renderDayButton(0, { widthRem: 4.5, compact: true }).props.narrow
+    ).equals(true)
+    expect(
+      frame().renderDayButton(0, { widthRem: 5, compact: true }).props.narrow
+    ).equals(false)
+  })
+
+  it('turns a day on all day and saves it after the idle', async () => {
+    follow = true
+    await mount()
+    expect(busy()).equals('false')
+    await press(el('week-day-tue'))
+    expect(el('week-day-tue').getAttribute('aria-checked')).equals('true')
+    expect(field('start', 'tue').value).equals('12:00 AM')
+    expect(field('end', 'tue').value).equals('12:00 AM')
+    expect(track('tue')).deep.include({
+      start: '00:00',
+      end: '24:00',
+      off: false
+    })
+    expect(busy()).equals('true')
+    expect(calls).deep.equals([])
+    await wait(1600)
+    expect(calls).deep.equals([
+      [MONDAY, { weekday: 2, start: '00:00', end: '24:00' }, WEDNESDAY]
+    ])
+    expect(busy()).equals('false')
+  })
+
+  it('greys and locks a day turned off, keeps its times and restores them', async () => {
+    follow = true
+    await mount()
+    await press(el('week-day-mon'))
+    expect(el('week-day-mon').getAttribute('aria-checked')).equals('false')
+    const start = field('start', 'mon')
+    expect(start.readOnly).equals(true)
+    expect(start.getAttribute('tabindex')).equals('-1')
+    expect(start.value).equals('9:00 AM')
+    expect(dimmed(start)).equals(0.5)
+    expect(styleOf(start).opacity).equals(undefined)
+    expect(track('mon')).deep.include({
+      start: '09:00',
+      end: '17:00',
+      off: true
+    })
+    await wait(1600)
+    expect(calls).deep.equals([[WEDNESDAY]])
+    await press(el('week-day-mon'))
+    expect(field('start', 'mon').readOnly).equals(false)
+    expect(field('end', 'mon').value).equals('5:00 PM')
+    await wait(1600)
+    expect(calls.at(-1)).deep.equals([MONDAY, WEDNESDAY])
+  })
+
+  it('shows a day that is off at 12:00 AM to 12:00 AM, greyed, on a fresh mount', async () => {
+    await mount()
+    expect(field('start', 'thu').value).equals('12:00 AM')
+    expect(field('end', 'thu').value).equals('12:00 AM')
+    expect(field('end', 'thu').readOnly).equals(true)
+    expect(dimmed(field('end', 'thu'))).equals(0.5)
+    expect(track('thu')).deep.include({
+      start: '00:00',
+      end: '24:00',
+      off: true
+    })
+  })
+
+  it('saves nothing for a day turned off and on again within a burst', async () => {
+    await mount()
+    await press(el('week-day-mon'))
+    expect(busy()).equals('true')
+    await press(el('week-day-mon'))
+    expect(busy()).equals('false')
+    await wait(1600)
+    expect(calls).deep.equals([])
+  })
+
+  it('reads a typed 4 as 4:00 AM on leaving, moves the block, and saves once', async () => {
+    await mount()
+    const start = field('start', 'mon')
+    await focus(start)
+    // The full form, selected a tick after focus lands.
+    expect(start.value).equals('9:00 AM')
+    expect([start.selectionStart, start.selectionEnd]).deep.equals([0, 7])
+    expect(styleOf(start).borderColor).equals(getTheme().inputFocusBorderColor)
+    await fill(start, '4')
+    expect(start.value).equals('4')
+    expect(calls).deep.equals([])
+    await blur(start)
+    expect(start.value).equals('4:00 AM')
+    expect(track('mon').start).equals('04:00')
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '04:00', end: '17:00' }, WEDNESDAY]
+    ])
+    const props = propsWith(start, 'submitBehavior')
+    expect(props).deep.include({ autoCorrect: false, selectTextOnFocus: true })
+  })
+
+  it('refuses an end not after its start, a start not before its end, and what is not a time', async () => {
+    await mount()
+    await typeInto('end', 'mon', '8am')
+    expect(await key(field('end', 'mon'), 'Tab')).equals(true)
+    expect(alert()!.textContent).equals('The end must be after the start')
+    expect(alert()!.getAttribute('role')).equals('alert')
+    expect(focusedId()).equals('week-end-mon')
+    expect(track('mon').end).equals('17:00')
+    // Typing clears the message until the next leave.
+    await fill(field('end', 'mon'), '8a')
+    expect(alert()).equals(null)
+    await fill(field('end', 'mon'), 'abc')
+    expect(await key(field('end', 'mon'), 'Enter')).equals(true)
+    expect(alert()!.textContent).equals('Type a time such as 4:30 PM')
+    expect(focusedId()).equals('week-end-mon')
+    // Leaving keeps the text in the field, and saves nothing.
+    await blur(field('end', 'mon'))
+    expect(field('end', 'mon').value).equals('abc')
+    expect(alert()!.textContent).equals('Type a time such as 4:30 PM')
+    await typeInto('start', 'wed', '6pm')
+    await blur(field('start', 'wed'))
+    expect(alert()!.textContent).equals('The end must be after the start')
+    expect(track('wed').start).equals('16:00')
+    expect(calls).deep.equals([])
+  })
+
+  it('draws the alert line under the week, in the screen’s danger colour', async () => {
+    await mount()
+    await typeInto('start', 'mon', 'x')
+    await key(field('start', 'mon'), 'Enter')
+    const line = alert()!
+    expect(week().lastElementChild).equals(line)
+    expect(week().firstElementChild!.contains(line)).equals(false)
+    expect(styleOf(line)).deep.include({
+      color: getTheme().dangerColor,
+      fontSize: getTheme().rem(0.9375)
+    })
+  })
+
+  it('puts back the last time on Escape', async () => {
+    await mount()
+    await typeInto('start', 'mon', 'abc')
+    await key(field('start', 'mon'), 'Enter')
+    expect(alert()).not.equals(null)
+    expect(await key(field('start', 'mon'), 'Escape')).equals(true)
+    expect(field('start', 'mon').value).equals('9:00 AM')
+    expect(alert()).equals(null)
+    expect(focusedId()).equals('week-start-mon')
+    // Other keys, and keys while composing, are the field's own.
+    expect(await key(field('start', 'mon'), 'ArrowLeft')).equals(false)
+    expect(
+      await key(field('start', 'mon'), 'Enter', { isComposing: true })
+    ).equals(false)
+    expect(await key(field('start', 'mon'), 'Tab', { keyCode: 229 })).equals(
+      false
+    )
+    expect(focusedId()).equals('week-start-mon')
+    await blur(field('start', 'mon'))
+    expect(calls).deep.equals([])
+  })
+
+  it('tabs through the day buttons, then each day’s start and end, skipping days that are off', async () => {
+    await mount({
+      value: [MONDAY, WEDNESDAY, { weekday: 0, start: '10:00', end: '12:00' }]
+    })
+    expect(tabbables()).deep.equals([
+      ...KEYS.map(k => `week-day-${k}`),
+      'week-start-mon',
+      'week-end-mon',
+      'week-start-wed',
+      'week-end-wed',
+      'week-start-sun',
+      'week-end-sun'
+    ])
+    await focus(field('start', 'mon'))
+    const order: Array<string | undefined> = []
+    for (let i = 0; i < 5; i++) {
+      expect(await key(document.activeElement as HTMLElement, 'Tab')).equals(
+        true
+      )
+      order.push(focusedId())
+    }
+    expect(order).deep.equals([
+      'week-end-mon',
+      'week-start-wed',
+      'week-end-wed',
+      'week-start-sun',
+      'week-end-sun'
+    ])
+    // Past the last field the browser takes the focus out of the week.
+    expect(await key(field('end', 'sun'), 'Tab')).equals(false)
+    const back: Array<string | undefined> = []
+    for (let i = 0; i < 5; i++) {
+      await key(document.activeElement as HTMLElement, 'Tab', {
+        shiftKey: true
+      })
+      back.push(focusedId())
+    }
+    expect(back).deep.equals([
+      'week-start-sun',
+      'week-end-wed',
+      'week-start-wed',
+      'week-end-mon',
+      'week-start-mon'
+    ])
+    // Shift+Tab from the first field reaches the last day button.
+    expect(await key(field('start', 'mon'), 'Tab', { shiftKey: true })).equals(
+      true
+    )
+    expect(focusedId()).equals('week-day-sun')
+    // The blocks are not in the Tab sequence.
+    expect(tabbables().some(id => id.startsWith('week-block'))).equals(false)
+  })
+
+  it('toggles a day once with Space, its default prevented, and once with Enter', async () => {
+    await mount()
+    const tuesday = el('week-day-tue')
+    expect(await key(tuesday, ' ')).equals(true)
+    expect(tuesday.getAttribute('aria-checked')).equals('true')
+    await key(tuesday, ' ', {}, 'keyup')
+    expect(tuesday.getAttribute('aria-checked')).equals('true')
+    expect(await key(tuesday, 'a')).equals(false)
+    await key(tuesday, 'Enter')
+    await key(tuesday, 'Enter', {}, 'keyup')
+    expect(tuesday.getAttribute('aria-checked')).equals('false')
+  })
+
+  it('keeps typed times in the draft on Enter, and saves once focus leaves the week', async () => {
+    await mount()
+    await typeInto('start', 'mon', '8am')
+    expect(await key(field('start', 'mon'), 'Enter')).equals(true)
+    expect(focusedId()).equals('week-end-mon')
+    expect(field('start', 'mon').value).equals('8:00 AM')
+    await fill(field('end', 'mon'), '6pm')
+    await key(field('end', 'mon'), 'Enter')
+    expect(focusedId()).equals('week-start-wed')
+    expect(busy()).equals('true')
+    expect(calls).deep.equals([])
+    // Enter on the last field leaves the week.
+    await focus(field('end', 'wed'))
+    expect(await key(field('end', 'wed'), 'Enter')).equals(true)
+    await wait()
+    expect(focusedId()).not.equals('week-end-wed')
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '08:00', end: '18:00' }, WEDNESDAY]
+    ])
+  })
+
+  it('saves Monday’s start and end typed in turn once, when focus leaves the week', async () => {
+    await mount()
+    await typeInto('start', 'mon', '730')
+    await key(field('start', 'mon'), 'Tab')
+    await fill(field('end', 'mon'), '1630')
+    await blur(field('end', 'mon'))
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '07:30', end: '16:30' }, WEDNESDAY]
+    ])
+  })
+
+  it('does not count a time typed back as it was as a change', async () => {
+    await mount()
+    await typeInto('start', 'mon', '9am')
+    await key(field('start', 'mon'), 'Enter')
+    expect(busy()).equals('false')
+    await blur(field('end', 'mon'))
+    expect(calls).deep.equals([])
+  })
+
+  it('moves on with the return key on a phone, Done on the last field', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'ios'
+      await mount()
+      await typeInto('start', 'mon', '7')
+      const props = propsWith(field('start', 'mon'), 'submitBehavior')
+      expect(props).deep.include({
+        returnKeyType: 'next',
+        submitBehavior: 'submit'
+      })
+      expect(props.onKeyPress).equals(undefined)
+      await act(async () => {
+        ;(props.onSubmitEditing as () => void)()
+      })
+      await wait()
+      expect(focusedId()).equals('week-end-mon')
+      expect(field('start', 'mon').value).equals('7:00 AM')
+      expect(calls).deep.equals([])
+      // A refused time stays.
+      await fill(field('end', 'mon'), '6am')
+      await act(async () => {
+        ;(
+          propsWith(field('end', 'mon'), 'submitBehavior')
+            .onSubmitEditing as () => void
+        )()
+      })
+      expect(focusedId()).equals('week-end-mon')
+      expect(propsWith(field('end', 'wed'), 'submitBehavior')).deep.include({
+        returnKeyType: 'done',
+        submitBehavior: 'blurAndSubmit'
+      })
+    } finally {
+      Platform.OS = was
+    }
+  })
+
+  it('keeps the burst open while a phone moves the focus on, whichever event lands first', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'android'
+      await mount()
+      await typeInto('start', 'mon', '7')
+      // The end field's native focus lands a moment after the start's blur.
+      const end = field('end', 'mon')
+      const focusEnd = end.focus.bind(end)
+      end.focus = () => undefined
+      await act(async () => {
+        ;(
+          propsWith(field('start', 'mon'), 'submitBehavior')
+            .onSubmitEditing as () => void
+        )()
+      })
+      await blur(field('start', 'mon'))
+      await wait(20)
+      expect(calls).deep.equals([])
+      await act(async () => {
+        focusEnd()
+      })
+      await blur(end)
+      expect(calls).deep.equals([
+        [{ weekday: 1, start: '07:00', end: '17:00' }, WEDNESDAY]
+      ])
+    } finally {
+      Platform.OS = was
+    }
+  })
+
+  it('drops the text of a field whose day is turned off while it has focus', async () => {
+    await mount()
+    await typeInto('start', 'mon', 'abc')
+    await key(field('start', 'mon'), 'Enter')
+    expect(alert()).not.equals(null)
+    // A phone's tap on the day button leaves the field focused.
+    await press(el('week-day-mon'))
+    expect(alert()).equals(null)
+    expect(field('start', 'mon').value).equals('9:00 AM')
+    expect(field('start', 'mon').readOnly).equals(true)
+  })
+
+  it('ignores the submit on the web, where Enter moves on', async () => {
+    await mount()
+    await typeInto('start', 'mon', '7')
+    await act(async () => {
+      ;(
+        propsWith(field('start', 'mon'), 'submitBehavior')
+          .onSubmitEditing as () => void
+      )()
+    })
+    expect(focusedId()).equals('week-start-mon')
+    expect(field('start', 'mon').value).equals('7')
+  })
+
+  it('shows the compact form on a compact column, and the full form when focused', async () => {
+    await mount()
+    const compact = { widthRem: 5, compact: true }
+    expect(frame().renderColumn(0, compact).start.props.text).equals('9a')
+    expect(frame().renderColumn(2, compact).start.props.text).equals('4p')
+    expect(
+      frame().renderColumn(0, { widthRem: 7, compact: false }).start.props.text
+    ).equals('9:00 AM')
+    await focus(field('start', 'mon'))
+    expect(frame().renderColumn(0, compact).start.props.text).equals('9:00 AM')
+  })
+
+  it('rounds typed times to 30 minutes on practice hours', async () => {
+    await mount({ minuteStep: 30 })
+    expect(track('mon').minuteStep).equals(30)
+    await typeInto('start', 'mon', '4:20')
+    await blur(field('start', 'mon'))
+    expect(field('start', 'mon').value).equals('4:30 AM')
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '04:30', end: '17:00' }, WEDNESDAY]
+    ])
+  })
+
+  it('reads only: no toggle, no edit, and the locked look', async () => {
+    await mount({ readOnly: true })
+    const theme = getTheme()
+    const monday = el('week-day-mon')
+    expect(monday.getAttribute('aria-disabled')).equals('true')
+    expect(monday.getAttribute('aria-checked')).equals('true')
+    await press(monday)
+    expect(await key(monday, ' ')).equals(true)
+    expect(monday.getAttribute('aria-checked')).equals('true')
+    const style = styleOf(monday)
+    expect(style).deep.include({
+      opacity: 0.5,
+      backgroundColor: theme.inputBackgroundColor,
+      shadowColor: theme.buttonShadowColor
+    })
+    expect(style.borderWidth).equals(undefined)
+    expect(styleOf(el('week-day-tue')).backgroundColor).equals(
+      theme.tertiaryTextColor
+    )
+    const start = field('start', 'mon')
+    expect(start.readOnly).equals(true)
+    expect(start.getAttribute('tabindex')).equals('-1')
+    expect(styleOf(start)).deep.include({
+      color: theme.secondaryTextColor,
+      borderStyle: 'dashed',
+      borderWidth: 1
+    })
+    expect(dimmed(start)).equals(1)
+    expect(dimmed(field('start', 'tue'))).equals(0.5)
+    expect(track('mon')).deep.include({ readOnly: true, off: false })
+    expect(track('tue')).deep.include({ readOnly: true, off: true })
+    expect(tabbables().filter(id => id.startsWith('week-'))).deep.equals([])
+    await wait(1600)
+    expect(calls).deep.equals([])
+  })
+
+  it('passes the track its day, label, times and step', async () => {
+    await mount({ label: 'League hours' })
+    expect(track('wed')).deep.include({
+      label: 'League hours',
+      start: '16:00',
+      end: '18:00',
+      off: false,
+      readOnly: false,
+      minuteStep: 5
+    })
+  })
+
+  it('follows a drag in the fields, ends no burst while it holds, and saves after the idle', async () => {
+    await mount()
+    await act(async () => {
+      track('mon').onDragStart()
+    })
+    await act(async () => {
+      track('mon').onDragMove('09:00', '18:00')
+    })
+    expect(field('end', 'mon').value).equals('6:00 PM')
+    expect(busy()).equals('true')
+    // Focus leaving the week while the drag holds the block saves nothing.
+    await focus(field('start', 'wed'))
+    await blur(field('start', 'wed'))
+    expect(calls).deep.equals([])
+    await act(async () => {
+      track('mon').onDragEnd('09:00', '18:30')
+    })
+    await wait(1600)
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '09:00', end: '18:30' }, WEDNESDAY]
+    ])
+  })
+
+  it('follows a mouse drag through the track on the web, and saves its times once after the idle', async () => {
+    await mount()
+    /** A mouse's pointer event, at `clientY` points down the track. */
+    async function pointer(
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      clientY: number
+    ): Promise<void> {
+      const event = new window.MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        clientX: 10,
+        clientY,
+        button: 0
+      })
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+      await act(async () => {
+        ;(type === 'pointerdown' ? el('week-track-mon') : window).dispatchEvent(
+          event
+        )
+      })
+    }
+    // 16 points an hour: Monday's block ends at 5:00 PM, 272 points down.
+    await pointer('pointerdown', 272 + 4)
+    await pointer('pointermove', 272 + 4 + 8)
+    expect(field('end', 'mon').value).equals('5:30 PM')
+    expect(busy()).equals('true')
+    await pointer('pointermove', 272 + 4 + 16)
+    await pointer('pointerup', 272 + 4 + 16)
+    expect(field('end', 'mon').value).equals('6:00 PM')
+    expect(calls).deep.equals([])
+    await wait(1600)
+    expect(calls).deep.equals([
+      [{ weekday: 1, start: '09:00', end: '18:00' }, WEDNESDAY]
+    ])
+  })
+
+  it('saves an adjustable step after the idle, and waits while a field has focus', async () => {
+    await mount()
+    await act(async () => {
+      track('wed').onAdjust('16:05', '18:05')
+    })
+    await focus(field('start', 'mon'))
+    await wait(1600)
+    expect(calls).deep.equals([])
+    await blur(field('start', 'mon'))
+    expect(calls).deep.equals([
+      [MONDAY, { weekday: 3, start: '16:05', end: '18:05' }]
+    ])
+  })
+
+  describe('on unmount', () => {
+    it('saves a pending burst before the host’s own cleanups', async () => {
+      let gone = false
+      const seen: boolean[] = []
+      function Parent(): React.ReactElement {
+        useEffect(
+          () => () => {
+            gone = true
+          },
+          []
+        )
+        return (
+          <WeekScheduleBlocks
+            value={[MONDAY]}
+            onChange={hours => {
+              calls.push(hours)
+              seen.push(gone)
+            }}
+          />
+        )
+      }
+      await render(<Parent />)
+      await press(el('week-day-tue'))
+      await unmount()
+      expect(calls).deep.equals([
+        [MONDAY, { weekday: 2, start: '00:00', end: '24:00' }]
+      ])
+      expect(seen).deep.equals([false])
+    })
+
+    it('saves a time still being typed', async () => {
+      await mount()
+      await typeInto('end', 'mon', '4pm')
+      await unmount()
+      expect(calls).deep.equals([
+        [{ weekday: 1, start: '09:00', end: '16:00' }, WEDNESDAY]
+      ])
+    })
+
+    it('drops text that is not a time, saving nothing else', async () => {
+      await mount()
+      await typeInto('end', 'mon', '25')
+      await unmount()
+      expect(calls).deep.equals([])
+    })
+
+    it('saves nothing with no burst pending', async () => {
+      await mount()
+      await focus(field('end', 'mon'))
+      await unmount()
+      expect(calls).deep.equals([])
+    })
+  })
+
+  it('takes a new value only with no burst pending', async () => {
+    await mount()
+    await act(async () => {
+      set({ value: [WEDNESDAY] })
+    })
+    expect(el('week-day-mon').getAttribute('aria-checked')).equals('false')
+    await press(el('week-day-fri'))
+    await act(async () => {
+      set({ value: [MONDAY] })
+    })
+    // The draft stays: Friday on, Wednesday kept, Monday off.
+    expect(el('week-day-fri').getAttribute('aria-checked')).equals('true')
+    expect(el('week-day-wed').getAttribute('aria-checked')).equals('true')
+    expect(el('week-day-mon').getAttribute('aria-checked')).equals('false')
+    await wait(1600)
+    expect(calls).deep.equals([
+      [WEDNESDAY, { weekday: 5, start: '00:00', end: '24:00' }]
+    ])
+  })
+
+  it('drops a pending burst when the week turns read-only', async () => {
+    await mount()
+    await press(el('week-day-fri'))
+    await typeInto('start', 'mon', '5')
+    expect(busy()).equals('true')
+    await act(async () => {
+      set({ readOnly: true })
+    })
+    expect(busy()).equals('false')
+    expect(el('week-day-fri').getAttribute('aria-checked')).equals('false')
+    await blur(field('start', 'mon'))
+    await wait(1600)
+    await unmount()
+    expect(calls).deep.equals([])
+  })
+
+  it('reads busy from a burst’s first change until the host’s save answers', async () => {
+    follow = true
+    await mount()
+    expect(busy()).equals('false')
+    await act(async () => {
+      set({ saving: true })
+    })
+    expect(busy()).equals('true')
+    await act(async () => {
+      set({ saving: false })
+    })
+    expect(busy()).equals('false')
+    await typeInto('start', 'mon', '6')
+    await key(field('start', 'mon'), 'Enter')
+    expect(busy()).equals('true')
+    // The host's save is in flight once the burst is sent.
+    await act(async () => {
+      set({ saving: true })
+    })
+    await blur(field('end', 'mon'))
+    expect(calls.length).equals(1)
+    expect(busy()).equals('true')
+    await act(async () => {
+      set({ saving: false })
+    })
+    expect(busy()).equals('false')
+  })
+
+  describe('on a phone, with its keyboard', () => {
+    type Listener = () => void
+    const was = Platform.OS
+    const real = Object.getOwnPropertyDescriptors(Keyboard)
+    const inputs = window.HTMLInputElement.prototype
+    const rect = Object.getOwnPropertyDescriptor(
+      inputs,
+      'getBoundingClientRect'
+    )
+    let listeners: Listener[]
+    let visible: boolean
+    let scrolled: Array<[unknown, number]>
+    beforeEach(() => {
+      Platform.OS = 'android'
+      listeners = []
+      visible = false
+      scrolled = []
+      Object.defineProperty(inputs, 'getBoundingClientRect', {
+        configurable: true,
+        value: (): Partial<DOMRect> => ({
+          top: 700,
+          left: 0,
+          width: 80,
+          height: 48
+        })
+      })
+      Object.assign(Keyboard, {
+        metrics: () =>
+          visible
+            ? { screenX: 0, screenY: 600, width: 400, height: 300 }
+            : undefined,
+        isVisible: () => visible,
+        addListener: (event: string, listener: Listener) => {
+          if (event === 'keyboardDidShow') listeners.push(listener)
+          return {
+            remove: () => {
+              listeners = listeners.filter(item => item !== listener)
+            }
+          }
+        }
+      })
+    })
+    afterEach(() => {
+      Platform.OS = was
+      delete (Keyboard as { metrics?: unknown }).metrics
+      Object.defineProperties(Keyboard, real)
+      if (rect == null)
+        delete (inputs as { getBoundingClientRect?: unknown })
+          .getBoundingClientRect
+      else Object.defineProperty(inputs, 'getBoundingClientRect', rect)
+    })
+
+    it('scrolls a focused field the keyboard covers up above it', async () => {
+      await mount({
+        scrollToKeyboard: (input, gap) => {
+          scrolled.push([input, gap])
+        }
+      })
+      await focus(field('end', 'mon'))
+      expect(scrolled).deep.equals([])
+      visible = true
+      await act(async () => {
+        for (const listener of listeners) listener()
+      })
+      await wait()
+      expect(scrolled).deep.equals([[field('end', 'mon'), KEYBOARD_GAP]])
+      // With the keyboard already up, the next field scrolls at once.
+      await focus(field('start', 'wed'))
+      expect(scrolled.length).equals(2)
+      await blur(field('start', 'wed'))
+      expect(listeners.length).equals(0)
+    })
+
+    it('asks nothing of a host that gives no scroll', async () => {
+      visible = true
+      await mount()
+      await focus(field('end', 'mon'))
+      expect(scrolled).deep.equals([])
+    })
+  })
+})

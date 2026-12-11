@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
@@ -67,6 +68,7 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'fields')
   const paths = stagePaths(ids)
   const venueId = must(ids.venue, 'venue')
+  const fieldId = must(ids.field, 'field')
   const setup = paths.season(ids.season)
   const seasonBlackouts = async (): Promise<string[]> =>
     (
@@ -113,16 +115,19 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
       expect(await rangeRows(web)).deep.equals([
         'Dec 20 – Jan 2 · 14 days / 2026 – 2027'
       ])
-      const venue = await api<{ defaultBlackouts: string[] }>(
-        web,
-        'GET',
-        `/venues/${encodeURIComponent(venueId)}`
-      )
-      expect(venue.defaultBlackouts).length(14)
-      expect([
-        venue.defaultBlackouts[0],
-        venue.defaultBlackouts[13]
-      ]).deep.equals(['2026-12-20', '2027-01-02'])
+      // The range shows the moment it is added: read until it is saved.
+      await eventually(async () => {
+        const venue = await api<{ defaultBlackouts: string[] }>(
+          web,
+          'GET',
+          `/venues/${encodeURIComponent(venueId)}`
+        )
+        expect(venue.defaultBlackouts).length(14)
+        expect([
+          venue.defaultBlackouts[0],
+          venue.defaultBlackouts[13]
+        ]).deep.equals(['2026-12-20', '2027-01-02'])
+      })
     }
   })
   await web.m.takeScreenshot(ctx.artifact('venue-blackouts.png'))
@@ -150,6 +155,16 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
     false
   )
   await web.m.takeScreenshot(ctx.artifact('field-blackouts.png'))
+  // A reload never sends a change still waiting: the field's range is
+  // saved before the page goes.
+  await eventually(async () => {
+    const venue = await api<{
+      fields: Array<{ id: string; blackouts: string[] }>
+    }>(web, 'GET', `/venues/${encodeURIComponent(venueId)}`)
+    expect(
+      venue.fields.find(field => field.id === fieldId)?.blackouts
+    ).to.include.members(['2027-03-10', '2027-03-11'])
+  })
   // Back on the season, the April range is removed whole.
   await visit(setup)
   await pageHolds(web, 'Apr 2 – Apr 5 · 4 days')

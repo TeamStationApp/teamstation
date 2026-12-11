@@ -1,0 +1,244 @@
+import React, { useEffect, useMemo, useRef } from 'react'
+import {
+  type AccessibilityActionEvent,
+  View,
+  type ViewProps
+} from 'react-native'
+import {
+  GestureDetector,
+  PointerType,
+  usePanGesture
+} from 'react-native-gesture-handler'
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
+
+import { lightHaptic } from '../scoring/lightHaptic'
+import { useTheme } from '../theme/ThemeContext'
+import type { WeekColumnDay } from './weekScheduleDays'
+import {
+  type BlockSpan,
+  dragStep,
+  HOLD_MS,
+  POINTER_GRAB,
+  pointsAt,
+  shiftedSpan,
+  timeOf,
+  TOUCH_GRAB,
+  TRACK_HEIGHT_REM
+} from './weekScheduleGeometry'
+import {
+  type BlockDrag,
+  blockName,
+  blockTimes,
+  getTrackStyles,
+  shownSpan,
+  TrackLines,
+  useBlockDrag,
+  type WeekScheduleTrackProps
+} from './weekScheduleTrackParts'
+
+export type { WeekScheduleTrackProps } from './weekScheduleTrackParts'
+
+/**
+ * One day's track, midnight to midnight at 1 rem an hour, with its schedule
+ * block from `start` to `end`, dragged by its edges and middle.
+ *
+ * The phone's: a pan that a 250 ms hold activates, so a finger that moves
+ * sooner fails it and the screen (or the week, sideways) scrolls; the moving
+ * edge in shared values; a tick at the pick-up and at each snap. The block
+ * is an adjustable element whose increment and decrement move it whole.
+ */
+export function WeekScheduleTrack({
+  day,
+  label,
+  start,
+  end,
+  off,
+  readOnly,
+  minuteStep,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
+  onAdjust
+}: WeekScheduleTrackProps): React.ReactElement {
+  const theme = useTheme()
+  const styles = getTrackStyles(theme)
+  const height = theme.rem(TRACK_HEIGHT_REM)
+  const disabled = off || readOnly
+  const drag = useBlockDrag({
+    start,
+    end,
+    minuteStep,
+    height,
+    disabled,
+    onDragStart,
+    onDragMove,
+    onDragEnd
+  })
+  const track = useRef<React.ComponentRef<typeof View>>(null)
+  const span = shownSpan(drag.live, start, end)
+  const top = useSharedValue(pointsAt(span.start, height))
+  const bottom = useSharedValue(pointsAt(span.end, height))
+  useEffect(() => {
+    top.value = pointsAt(span.start, height)
+    bottom.value = pointsAt(span.end, height)
+  }, [span.start, span.end, height, top, bottom])
+  const placed = useAnimatedStyle(() => ({
+    top: top.value,
+    height: bottom.value - top.value
+  }))
+  const gesture = useTrackPan(drag, { top, bottom, height }, () => {
+    lightHaptic(track.current)
+  })
+  // Each callback written out: the worklets Babel plugin refuses a spread
+  // in a gesture hook's options.
+  const pan = usePanGesture({
+    runOnJS: true,
+    enabled: !disabled,
+    activateAfterLongPress: HOLD_MS,
+    shouldCancelWhenOutside: false,
+    onBegin: gesture.onBegin,
+    onActivate: gesture.onActivate,
+    onUpdate: gesture.onUpdate,
+    onDeactivate: gesture.onDeactivate,
+    onFinalize: gesture.onFinalize
+  })
+  return (
+    <GestureDetector gesture={pan}>
+      <View
+        ref={track}
+        testID={`week-track-${day.key}`}
+        style={[styles.track, off && styles.off]}
+      >
+        <TrackLines theme={theme} height={height} />
+        <Animated.View
+          testID={`week-block-${day.key}`}
+          style={[styles.block, placed]}
+          {...blockAccessibility({
+            label,
+            day,
+            span,
+            step: dragStep(minuteStep),
+            disabled,
+            onAdjust
+          })}
+        />
+      </View>
+    </GestureDetector>
+  )
+}
+
+/** The pan's callbacks, as the track gives them to `usePanGesture`. */
+export interface TrackPan {
+  onBegin: (event: { y: number; pointerType: PointerType }) => void
+  onActivate: () => void
+  onUpdate: (event: { translationY: number }) => void
+  onDeactivate: () => void
+  onFinalize: () => void
+}
+
+/**
+ * The pan over a track: the press goes to an edge or the middle by where it
+ * lands, a finger's edges twice a mouse's; the hold picks it up with a
+ * tick; each snapped change moves the block's shared values and ticks; the
+ * let-go ends the drag once.
+ */
+export function useTrackPan(
+  drag: BlockDrag,
+  block: {
+    top: SharedValue<number>
+    bottom: SharedValue<number>
+    height: number
+  },
+  tick: () => void
+): TrackPan {
+  const latest = useRef({ drag, block, tick })
+  latest.current = { drag, block, tick }
+  return useMemo(
+    () => ({
+      onBegin: event => {
+        const pointer =
+          event.pointerType === PointerType.MOUSE ||
+          event.pointerType === PointerType.STYLUS
+        latest.current.drag.press(event.y, pointer ? POINTER_GRAB : TOUCH_GRAB)
+      },
+      onActivate: () => {
+        if (latest.current.drag.begin()) latest.current.tick()
+      },
+      onUpdate: event => {
+        const { drag: current, block: moving, tick: tickNow } = latest.current
+        const next = current.move(event.translationY)
+        if (next == null) return
+        moving.top.value = pointsAt(next.start, moving.height)
+        moving.bottom.value = pointsAt(next.end, moving.height)
+        tickNow()
+      },
+      onDeactivate: () => {
+        latest.current.drag.release()
+      },
+      onFinalize: () => {
+        latest.current.drag.release()
+      }
+    }),
+    []
+  )
+}
+
+/** The block's props for a screen reader. */
+export type BlockAccessibility = Pick<
+  ViewProps,
+  | 'accessible'
+  | 'accessibilityRole'
+  | 'accessibilityLabel'
+  | 'accessibilityValue'
+  | 'accessibilityActions'
+  | 'onAccessibilityAction'
+>
+
+/**
+ * The block for a screen reader: an adjustable element named
+ * `<label>: Monday, 9:00 AM to 5:00 PM` whose increment and decrement move
+ * it whole by `step`, or, on an off day or a read-only week, that named
+ * image with no actions.
+ */
+export function blockAccessibility({
+  label,
+  day,
+  span,
+  step,
+  disabled,
+  onAdjust
+}: {
+  label: string
+  day: WeekColumnDay
+  span: BlockSpan
+  step: number
+  disabled: boolean
+  onAdjust: (start: string, end: string) => void
+}): BlockAccessibility {
+  const start = timeOf(span.start)
+  const end = timeOf(span.end)
+  const name = blockName(label, day, start, end)
+  if (disabled)
+    return {
+      accessible: true,
+      accessibilityRole: 'image',
+      accessibilityLabel: name
+    }
+  return {
+    accessible: true,
+    accessibilityRole: 'adjustable',
+    accessibilityLabel: name,
+    accessibilityValue: { text: blockTimes(start, end) },
+    accessibilityActions: [{ name: 'increment' }, { name: 'decrement' }],
+    onAccessibilityAction: (event: AccessibilityActionEvent) => {
+      const steps = event.nativeEvent.actionName === 'increment' ? 1 : -1
+      const next = shiftedSpan(span, steps, step)
+      if (next.start === span.start) return
+      onAdjust(timeOf(next.start), timeOf(next.end))
+    }
+  }
+}

@@ -10,6 +10,7 @@ import {
   element,
   FIELD_ONE_HOURS,
   fill,
+  leaveWeek,
   monthsToOctober2026,
   pageApiOk,
   PHOTO_INPUT,
@@ -21,15 +22,17 @@ import {
   STEP_MS,
   tapLabel,
   tapLast,
+  typeTime,
   until,
   visit,
+  weekSaved,
   WORLD
 } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The owner of a claimed venue sets it up: two fields, each in its sizes, a
  * venue photo, Field 2 deleted only after confirming, and Field 1 with its
- * photo, its own hours (set through the pickers), its year's dates and a
+ * photo, its own hours (typed into its week), its year's dates and a
  * day's blackout, kept after a reload. Field 1's pin, which needs Google's
  * map, is `field-pin`.
  */
@@ -128,37 +131,42 @@ export default defineHarness({
         script: 'window.scrollTo(0, 0); return true'
       })
       await admin.m.takeScreenshot(ctx.artifact('field-screen-photo.png'))
-      // Its own hours: Saturday 8:00 AM to 6:00 PM, through the pickers.
+      // Its own hours: Saturday turned on, then 8:00 AM to 6:00 PM typed.
       await admin.m.tapOn({ text: 'Its own hours', timeout: STEP_MS })
       await shown(admin.page, 'This field now keeps its own hours.')
-      await tapLabel(
+      const week = 'Field hours from Existing hours'
+      await tapLabel(admin.m, `${week}: Saturday`)
+      await typeTime(admin.m, admin.page, `${week}: Saturday starts`, '8am')
+      await typeTime(
         admin.m,
-        'Field hours from Existing hours: Saturday, Closed'
+        admin.page,
+        `${week}: Saturday ends`,
+        '6pm',
+        'tab'
       )
-      await admin.m.tapOn({ text: 'Open', timeout: STEP_MS })
-      await tapLabel(admin.m, 'Opens 9:00 AM')
-      await tapLabel(admin.m, 'Hour 08')
-      await tapLabel(admin.m, 'Period AM')
-      await admin.m.tapOn({ text: 'Use time', timeout: STEP_MS })
-      await tapLabel(admin.m, 'Closes 5:00 PM')
-      await tapLabel(admin.m, 'Hour 06')
-      await admin.m.tapOn({ text: 'Use time', timeout: STEP_MS })
-      await admin.m.tapOn({ text: 'Done', timeout: STEP_MS })
+      await leaveWeek(admin.m)
       await ctx.checkpoint(
         'saturday-hours',
         {
           readBack: async () => {
-            await shown(admin.page, '8:00 AM – 6:00 PM')
+            await element(
+              admin.page,
+              `[data-testid="week-block-sat"]${byLabel(`${week}: Saturday, 8:00 AM to 6:00 PM`)}`
+            )
           }
         },
         admin.m
       )
+      await weekSaved(admin.page)
       // The weekday evenings are set the same way; the API saves the time.
       await pageApiOk(admin.m, 'PUT', `/venues/${venueId}/fields/${fieldId}`, {
         hours: FIELD_ONE_HOURS
       })
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
-      await shown(admin.page, '5:00 PM – 9:00 PM')
+      await element(
+        admin.page,
+        `[data-testid="week-block-mon"]${byLabel(`${week}: Monday, 5:00 PM to 9:00 PM`)}`
+      )
       // The year's dates, October to September. The calendar opens on this
       // month, which can be after October 2026.
       await tapLabel(admin.m, 'Dates: Open all year')
