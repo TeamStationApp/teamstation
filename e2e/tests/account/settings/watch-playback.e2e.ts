@@ -100,6 +100,24 @@ async function tapVideo(web: WebSession, width: number): Promise<void> {
   await web.m.tapOnPoint({ point: `${centre.x},${centre.y}` })
 }
 
+/**
+ * Scrolls the page down by half its height, as a finger's swipe would. The
+ * driver's own scroll acts at the window's middle, which on a desktop
+ * browser narrowed to a phone's width lies beside the page, so the page's
+ * own scroll container (the video's nearest scrolling ancestor, else the
+ * document) is scrolled from inside it.
+ */
+async function scrollPageDown(web: WebSession): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: [
+      "let box = document.querySelector('video')",
+      'while (box !== null && !(box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY))) box = box.parentElement',
+      'const target = box === null ? document.scrollingElement : box',
+      "target.scrollBy({ top: Math.round(innerHeight / 2), behavior: 'instant' })"
+    ].join('\n')
+  })
+}
+
 export default defineHarness({
   id: 'account/settings/watch-playback',
   title:
@@ -165,7 +183,7 @@ export default defineHarness({
         await web.resize(PHONE)
         await tapVideo(web, PHONE.width)
         await waitFor(web, state => state.time > 0.5, 'started')
-        await web.m.scroll({ direction: 'DOWN' })
+        await scrollPageDown(web)
         await web.m.waitForAnimationToEnd().catch(() => undefined)
         const playingAt = (await videoState(web)).time
         await waitFor(
