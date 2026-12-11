@@ -412,6 +412,7 @@ export default defineHarness({
           })
         }
       })
+      await web.m.takeScreenshot(ctx.artifact('event-without-map.png'))
     }),
     'no-photon-when-google-answers': withProviders('keyed', async ctx => {
       const { web, origin, team, event, control, search, location } =
@@ -426,8 +427,30 @@ export default defineHarness({
         google: 2,
         photon: 0
       })
-      await openMap(web, origin, event)
+      // The page as it opens, at the top of its Info tab with nothing
+      // scrolled: the same framing as google-down-no-map's event-without-map,
+      // with Google's map drawn.
+      await web.m.openLink({
+        link: origin + '/games/' + encodeURIComponent(event)
+      })
+      await web.m.assertVisible({ id: 'event-location-map', timeout: 20000 })
       await mapProvider(web.page, 'google')
+      await ctx.checkpoint('event-with-map', {
+        expect: [
+          { id: 'event-address', timeout: 20000 },
+          { id: 'event-location-map', timeout: 20000 },
+          { text: 'Loading map', absent: true, timeout: 20000 },
+          { text: 'Retry map', absent: true },
+          { text: 'The address could not be located.*', absent: true }
+        ]
+      })
+      await web.m.takeScreenshot(ctx.artifact('event-with-map.png'))
+      // The rest of openMap, on the page already open: the map to the middle.
+      await web.m.scrollUntilVisible({
+        element: { id: 'event-location-map' },
+        direction: 'DOWN',
+        centerElement: true
+      })
       await pan(web)
       await directions(web)
       const before = await configureUpstreams(control, 'empty')

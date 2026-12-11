@@ -102,6 +102,9 @@ const tsSuites = [
   'src/server/routes/venues.integration.test.ts',
   'src/server/notifications/venueNotifications.integration.test.ts',
   'src/server/location/googlePlaces.test.ts',
+  // No map and no suggestions while Google Places is down.
+  'src/server/routes/eventLocation.unit.test.ts',
+  'src/server/routes/location.unit.test.ts',
   'src/server/media/images.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/jsonBody.integration.test.ts',
