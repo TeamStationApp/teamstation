@@ -263,7 +263,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 10,
   guards: [],
-  faults: [],
+  faults: ['api-hang', 'api-garbage', 'not-saved'],
   manual: false,
   scenarios: {
     'failed-save-retries': failedSaveRetries,
