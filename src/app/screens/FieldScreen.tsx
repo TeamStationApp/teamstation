@@ -1,10 +1,13 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
+import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
+import type { TimedBlackout } from '../../common/blackouts'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
   FIELD_SIZES,
+  type FieldSize,
   fieldSizeLabel,
   type VenueDetail,
   type VenueField
@@ -31,8 +34,45 @@ import { PlacePhoto } from '../components/PlacePhoto'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useLatestSave } from '../hooks/useLatestSave'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+
+/** A change of the field, as `updateField` takes it. */
+type FieldChange = Partial<{
+  name: string
+  sizes: FieldSize[]
+  pin: { latitude: number; longitude: number }
+  photo: AccountPicture
+  startsOn: string | null
+  endsOn: string | null
+  /** Null takes the venue's hours. */
+  windows: WindowPeriod[] | null
+  blackouts: string[]
+  timedBlackouts: TimedBlackout[]
+}>
+
+/** The venue with a change of one field made; a photo shows once saved. */
+function withField(
+  venue: VenueDetail,
+  fieldId: string,
+  change: FieldChange
+): VenueDetail {
+  const { photo, ...shown } = change
+  return {
+    ...venue,
+    fields: venue.fields.map(field =>
+      field.id === fieldId ? { ...field, ...shown } : field
+    )
+  }
+}
+
+/** Whether a field keeps hours of its own, rather than the venue's. */
+function ownsHours(field: VenueField): boolean {
+  return field.windows !== undefined
+    ? field.windows != null
+    : field.hours != null
+}
 
 /**
  * One field: its photo, where it is on the map, the sizes it can be set up
@@ -57,13 +97,33 @@ export function FieldScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const [venue, setVenue] = useState<VenueDetail>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
+  const [savingName, setSavingName] = useState(false)
   const [choosingDates, setChoosingDates] = useState(false)
+  // Every write of the field, one at a time, over the venue it answers.
+  const queue = useLatestSave<VenueDetail, FieldChange>({
+    apply: (record, change) => withField(record, fieldId, change),
+    send: async change => await client.updateField(venueId, fieldId, change),
+    onSend: () => {
+      setError('')
+      setNotice('')
+    },
+    onAnswer: setNotice,
+    onFailure: failure => {
+      setError(
+        failure instanceof Error && failure.message !== ''
+          ? failure.message
+          : 'That could not be saved. Try again.'
+      )
+    }
+  })
+  const { outside, snapshot } = queue
+  const save = (change: FieldChange, done: string): void => {
+    queue.save(change, done).catch(() => undefined)
+  }
   const begin = useLatestRequest()
   useEffect(() => {
     const current = begin()
@@ -71,35 +131,15 @@ export function FieldScreen({
     client.venue(venueId).then(
       found => {
         if (!current()) return
-        setVenue(found)
+        outside(found)
         setName(found.fields.find(field => field.id === fieldId)?.name ?? '')
       },
       () => {
         if (current()) setError('The field could not load. Try again.')
       }
     )
-  }, [client, venueId, fieldId, revision, begin])
-  const save = useCallback(
-    async (changes: Record<string, unknown>, done: string): Promise<void> => {
-      setBusy(true)
-      setError('')
-      setNotice('')
-      try {
-        const next = await client.updateField(venueId, fieldId, changes)
-        setVenue(next)
-        setNotice(done)
-      } catch (failure) {
-        setError(
-          failure instanceof Error && failure.message !== ''
-            ? failure.message
-            : 'That could not be saved. Try again.'
-        )
-      } finally {
-        setBusy(false)
-      }
-    },
-    [client, venueId, fieldId]
-  )
+  }, [client, venueId, fieldId, revision, begin, outside])
+  const venue = queue.latest
   const field: VenueField | undefined = venue?.fields.find(
     item => item.id === fieldId
   )
@@ -137,8 +177,7 @@ export function FieldScreen({
     latitude: venue.map.latitude,
     longitude: venue.map.longitude
   }
-  const ownHours =
-    field.windows !== undefined ? field.windows != null : field.hours != null
+  const ownHours = ownsHours(field)
   const fieldWindows =
     field.windows ??
     (field.windows === undefined && field.hours != null
@@ -158,14 +197,11 @@ export function FieldScreen({
               label={field.photoUrl == null ? 'Add photo' : 'Change photo'}
               kind="secondary"
               small
-              disabled={busy}
               onPress={() => {
                 pickPhoto().then(
                   picture => {
                     if (picture != null)
-                      save({ photo: picture }, 'Photo saved.').catch(
-                        () => undefined
-                      )
+                      save({ photo: picture }, 'Photo saved.')
                   },
                   (failure: unknown) => {
                     setError(
@@ -198,13 +234,22 @@ export function FieldScreen({
               maxLength={100}
               autoCapitalize="words"
             />
-            {name.trim() !== field.name && name.trim() !== '' && (
+            {(savingName ||
+              (name.trim() !== field.name && name.trim() !== '')) && (
               <Button
                 label="Save name"
-                busy={busy}
+                busy={savingName}
                 onPress={() => {
-                  save({ name: name.trim() }, 'Name saved.').catch(
-                    () => undefined
+                  // In view and busy until its own change answers, though
+                  // the field shows the new name from the press.
+                  setSavingName(true)
+                  queue.save({ name: name.trim() }, 'Name saved.').then(
+                    () => {
+                      setSavingName(false)
+                    },
+                    () => {
+                      setSavingName(false)
+                    }
                   )
                 }}
               />
@@ -227,7 +272,7 @@ export function FieldScreen({
               editable
             }}
             onMove={moved => {
-              save({ pin: moved }, 'Pin saved.').catch(() => undefined)
+              save({ pin: moved }, 'Pin saved.')
             }}
           />
         </View>
@@ -242,12 +287,12 @@ export function FieldScreen({
                 key={size}
                 label={fieldSizeLabel(size)}
                 checked={field.sizes.includes(size)}
-                disabled={!editable || busy}
+                disabled={!editable}
                 onToggle={() => {
                   const next = field.sizes.includes(size)
                     ? field.sizes.filter(item => item !== size)
                     : [...field.sizes, size]
-                  save({ sizes: next }, 'Sizes saved.').catch(() => undefined)
+                  save({ sizes: next }, 'Sizes saved.')
                 }}
               />
             ))}
@@ -259,7 +304,7 @@ export function FieldScreen({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Dates: ${datesLabel(field)}`}
-              disabled={!editable || busy}
+              disabled={!editable}
               onPress={() => {
                 setChoosingDates(true)
               }}
@@ -276,9 +321,7 @@ export function FieldScreen({
               kind="text"
               small
               onPress={() => {
-                save({ startsOn: null, endsOn: null }, 'Dates cleared.').catch(
-                  () => undefined
-                )
+                save({ startsOn: null, endsOn: null }, 'Dates cleared.')
               }}
             />
           )}
@@ -295,6 +338,8 @@ export function FieldScreen({
               selected={ownHours ? 'own' : 'venue'}
               onSelect={id => {
                 if ((id === 'own') === ownHours) return
+                // In the field's one queue: it follows a save of the week
+                // asked before it, and is the field's last.
                 save(
                   {
                     windows:
@@ -306,7 +351,7 @@ export function FieldScreen({
                   id === 'own'
                     ? 'This field now keeps its own hours.'
                     : 'This field now uses the venue’s hours.'
-                ).catch(() => undefined)
+                )
               }}
               accessibilityLabel="Venue hours or its own"
             />
@@ -314,10 +359,14 @@ export function FieldScreen({
           <TimeWindowsEditor
             label="Field hours"
             value={fieldWindows}
-            disabled={!editable || !ownHours || busy}
+            disabled={!editable || !ownHours}
             readOnly={!editable || !ownHours}
             onChange={windows => {
-              save({ windows }, 'Time windows saved.').catch(() => undefined)
+              // Once the field is on the venue's hours, a save its week
+              // asks is dropped.
+              const now = snapshot()?.fields.find(item => item.id === fieldId)
+              if (now == null || !ownsHours(now)) return
+              save({ windows }, 'Time windows saved.')
             }}
           />
           <Text style={styles.subhead}>Blackout days</Text>
@@ -340,16 +389,12 @@ export function FieldScreen({
             value={field.blackouts}
             timedValue={field.timedBlackouts}
             onTimedChange={timedBlackouts => {
-              save({ timedBlackouts }, 'Blackout days saved.').catch(
-                () => undefined
-              )
+              save({ timedBlackouts }, 'Blackout days saved.')
             }}
-            disabled={!editable || busy}
+            disabled={!editable}
             empty="No blackout days for this field."
             onChange={dates => {
-              save({ blackouts: dates }, 'Blackout days saved.').catch(
-                () => undefined
-              )
+              save({ blackouts: dates }, 'Blackout days saved.')
             }}
           />
         </View>
@@ -380,7 +425,7 @@ export function FieldScreen({
               save(
                 { startsOn: range.startsOn, endsOn: range.endsOn },
                 'Dates saved.'
-              ).catch(() => undefined)
+              )
             }}
             onCancel={() => {
               setChoosingDates(false)
@@ -406,10 +451,31 @@ function LeagueHoursSection({
 }): React.ReactElement | null {
   const styles = getStyles(useTheme())
   const [name, setName] = useState('')
-  const [hours, setHours] = useState<LeagueFieldWindows>()
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
+  // Every write, each the whole record built from the last answer as it
+  // goes, so a blackout save and a week save never undo each other.
+  const league = useLatestSave<
+    LeagueFieldWindows,
+    Partial<Omit<LeagueFieldWindows, 'fieldId'>>
+  >({
+    apply: (record, change) => ({ ...record, ...change }),
+    send: async (change, record) =>
+      await client.saveLeagueFieldHours(leagueId, fieldId, {
+        windows: record.windows,
+        blackouts: record.blackouts,
+        timedBlackouts: record.timedBlackouts,
+        ...change
+      }),
+    onSend: () => {
+      setError('')
+    },
+    onFailure: () => {
+      setError('The league’s changes could not be saved. Try again.')
+    }
+  })
+  const { outside } = league
+  const hours = league.latest
   const begin = useLatestRequest()
   useEffect(() => {
     const current = begin()
@@ -418,36 +484,16 @@ function LeagueHoursSection({
       if (!current() || !league.canManage) return
       setName(league.group.name)
       const result = await client.leagueFieldHours(leagueId, fieldId)
-      if (current()) setHours(result)
+      if (current()) outside(result)
     }
     setError('')
     load().catch(() => {
       if (current()) setError('The league’s field hours could not load.')
     })
-  }, [begin, client, leagueId, fieldId, revision])
+  }, [begin, client, leagueId, fieldId, revision, outside])
 
   function save(changes: Partial<Omit<LeagueFieldWindows, 'fieldId'>>): void {
-    if (hours == null || busy) return
-    setBusy(true)
-    setError('')
-    const { windows, blackouts, timedBlackouts } = hours
-    client
-      .saveLeagueFieldHours(leagueId, fieldId, {
-        windows,
-        blackouts,
-        timedBlackouts,
-        ...changes
-      })
-      .then(
-        result => {
-          setHours(result)
-          setBusy(false)
-        },
-        () => {
-          setError('The league’s changes could not be saved. Try again.')
-          setBusy(false)
-        }
-      )
+    league.save(changes).catch(() => undefined)
   }
   if (name === '' && error === '') return null
   return (
@@ -474,7 +520,6 @@ function LeagueHoursSection({
             label="Use league hours"
             detail="Limit when this league can schedule on the field."
             checked={hours.windows != null}
-            disabled={busy}
             onToggle={() => {
               save({ windows: hours.windows == null ? fieldWindows : null })
             }}
@@ -483,8 +528,10 @@ function LeagueHoursSection({
             <TimeWindowsEditor
               label="League hours"
               value={hours.windows}
-              disabled={busy}
               onChange={windows => {
+                // Once Use league hours is off, a save its week asks is
+                // dropped.
+                if (league.snapshot()?.windows == null) return
                 save({ windows })
               }}
             />
@@ -493,7 +540,6 @@ function LeagueHoursSection({
           <BlackoutDatesEditor
             value={hours.blackouts}
             timedValue={hours.timedBlackouts}
-            disabled={busy}
             empty="No blackout days for this league."
             onChange={blackouts => {
               save({ blackouts })
