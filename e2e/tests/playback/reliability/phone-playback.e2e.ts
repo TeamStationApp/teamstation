@@ -6,7 +6,7 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { stillFrames, videoSize } from '../../../core/video'
+import { stillFrames, videoSeconds, videoSize } from '../../../core/video'
 import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
 import {
   ChromePage,
@@ -47,6 +47,7 @@ import {
   analyzeMotion,
   CAMERA_MOTION_RULES,
   diffSeries,
+  judgedShots,
   MOTION_RULES,
   type Rect,
   samplesOf
@@ -54,22 +55,28 @@ import {
 import {
   anglesShown,
   angleTour,
+  CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
   closeAttempt,
   counterCovered,
+  filmStart,
+  liveCardNotes,
+  type LiveListing,
   openingTile,
   readoutOverlay,
   readoutSource,
   revealThenOpen,
   scrollForCard,
-  tileAboveBar
+  tileAboveBar,
+  waitListedLive
 } from '../../../rigs/playback/phoneSteps'
 import {
   judgeReadout,
   parseReadout,
-  type Readout
+  type Readout,
+  readoutLines
 } from '../../../rigs/playback/readout'
 import { type RunReport, writeReport } from '../../../rigs/playback/report'
 import {
@@ -269,6 +276,37 @@ async function liveCameras(
     : { status: listed.status, body: await listed.text() }
 }
 
+/**
+ * What the server lists as live right now (`GET /live`), as the viewer
+ * signed in on the phone is shown it: the list Home's "Live now" card is
+ * drawn from.
+ */
+async function liveList(
+  ctx: HarnessContext,
+  world: FixtureManifest,
+  viewer: { token: string }
+): Promise<unknown> {
+  const api = stackApi(ctx)
+  if (viewer.token === '') {
+    const { signInTestAccount } =
+      await import('../../../../src/test/passwordFixtures')
+    viewer.token = await naming(
+      `signing the viewer in at ${api}`,
+      async () => await signInTestAccount(api, world.accounts.viewer)
+    )
+  }
+  const listed = await naming(
+    `listing what is live at ${api}`,
+    async () =>
+      await fetch(`${api}/live`, {
+        headers: { authorization: `Bearer ${viewer.token}` }
+      })
+  )
+  return listed.ok
+    ? await listed.json()
+    : { status: listed.status, body: await listed.text() }
+}
+
 async function playbackReliability(
   ctx: HarnessContext,
   options: Options
@@ -286,6 +324,16 @@ async function playbackReliability(
     ? await liveAngles(ctx, world, count)
     : { sending: [], token: '' }
   if (!live) await recordedAngles(ctx, world)
+  // Before the page opens on Home: when the server first lists the game as
+  // live to the viewer, so a missing "Live now" card can be put down to the
+  // app or the stack (`liveCardNotes`). Not listed is noted, not thrown.
+  const viewer = { token: '' }
+  const listing: LiveListing | null = live
+    ? await waitListedLive(
+        async () => await liveList(ctx, world, viewer),
+        world.ids.liveGame
+      )
+    : null
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const artifacts = ctx.artifact('reliability')
   mkdirSync(artifacts, { recursive: true })
@@ -376,14 +424,6 @@ async function playbackReliability(
     await pause(4000)
   }
 
-  /** The debug readout's lines, as the screen's text shows them. */
-  const readoutLines = (texts: string[]): string[] =>
-    texts.filter(
-      text =>
-        / buf -?[0-9.]+s {2}ready /.test(text) ||
-        /^clock -?[0-9.]+s /.test(text)
-    )
-
   /**
    * Does `action`, then watches `regions` (screen points) for the start
    * budget and a play window, and records the step's verdict.
@@ -421,10 +461,13 @@ async function playbackReliability(
     // Filmed: the phone's own recording runs from before the action to the
     // end of the play window.
     const filming = sampling === 'recording'
-    let filmedFromMs = 0
+    // Asked for before the call: the recording runs from about then, and
+    // the call can take a second or two to answer (`filmStart`).
+    const filmAskedMs = Date.now()
+    let filmAnsweredMs = 0
     if (filming) {
       await device.startRecording({ path: slug })
-      filmedFromMs = Date.now()
+      filmAnsweredMs = Date.now()
     }
     // Empties (and on first use installs) the page's pointer log.
     if (page != null) await page.pointers()
@@ -507,7 +550,9 @@ async function playbackReliability(
     await polling
     /** The filmed pictures' size over the screen's, when filmed. */
     let filmScale = 0
+    let filmNote: string | null = null
     if (filming) {
+      const stopAskedMs = Date.now()
       const stopped = (await device.stopRecording({ path: slug })) as {
         data?: unknown
       } | null
@@ -522,9 +567,16 @@ async function playbackReliability(
       )
       // Every picture, as the motion series runs over every file in the
       // folder; each is timed, and the start is measured from the release.
+      const film = filmStart({
+        askedMs: filmAskedMs,
+        answeredMs: filmAnsweredMs,
+        stopAskedMs,
+        videoSec: videoSeconds(video)
+      })
+      filmNote = film.note
       shots = stillFrames(video, dir, FILM_FPS).map(still => ({
         file: still.file,
-        atMs: filmedFromMs + Math.round(still.atSec * 1000)
+        atMs: film.fromMs + Math.round(still.atSec * 1000)
       }))
       filmScale = videoSize(video).width / screenWidth
     }
@@ -571,14 +623,13 @@ async function playbackReliability(
       let motion = analyzeMotion(samples, releaseAtMs, rules)
       let counter: TileEvidence['counter']
       const readings: CounterReading[] = []
-      if (region.counter && motion.startMs != null) {
-        const from = releaseAtMs + motion.startMs
+      if (region.counter) {
         const box = counterBox(contentRect(picture))
         // Each tile's crop kept beside the picture, named for the tile.
         const crop = region.tile.replace(/[^A-Za-z0-9]+/g, '-')
-        for (const shot of shots.filter(
-          one => one.atMs >= from && one.atMs <= from + PLAY_MS
-        )) {
+        // Every picture the start and freeze checks judge, from the
+        // release to the step's end (`judgedShots`).
+        for (const shot of judgedShots(shots, releaseAtMs)) {
           readings.push({
             atMs: shot.atMs,
             frame: await readCounter(
@@ -588,10 +639,13 @@ async function playbackReliability(
             )
           })
         }
-        counter = judgeCounter(readings)
-        // A pair of pictures too alike for the luma, over which the counter
-        // moved on at real speed, played: no freeze there.
+        // Where the counter says the play began, and pictures too alike for
+        // the luma over which it moved on at real speed: no freeze there.
         motion = analyzeMotion(samples, releaseAtMs, rules, readings)
+        if (motion.startMs != null) {
+          const from = releaseAtMs + motion.startMs
+          counter = judgeCounter(readings.filter(one => one.atMs >= from))
+        }
       }
       // Which angle the last pictures of the window show, by the name the
       // pattern draws on it: the tile's own name is the one it should.
@@ -701,6 +755,7 @@ async function playbackReliability(
           ? undefined
           : { ...landing, gotSec }
     })
+    if (filmNote != null) verdict.notes.push(filmNote)
     if (landing != null && filming && gotSec == null) {
       verdict.notes.push(
         'where the scrub landed was not measured (filmed, no readout)'
@@ -829,7 +884,9 @@ async function playbackReliability(
    * The inline player as a step's region. Its counter is judged unless the
    * `?debug=1` readout overlay, drawn along the bottom of the inline player,
    * is on screen over the counter's box (Safari on an iPhone, where its lines
-   * wrap): the overlay's own lines in the tree say where it is.
+   * wrap): the overlay's own lines in the tree say where it is. There the
+   * overlay's own first line, the element's position (`parseReadout`), is
+   * judged for rate and freezes instead.
    */
   const inlineRegion = (
     found: { rect: Rect; nodes: Found[] },
@@ -839,7 +896,7 @@ async function playbackReliability(
     const overlay = readoutOverlay(found.nodes, found.rect)
     const covered = counterCovered(counterBox(contentRect(found.rect)), overlay)
     counterSkipped = covered
-      ? `${tile}: the counter was not judged, the debug readout covers it (${JSON.stringify(overlay)})`
+      ? `${tile}: the counter was not judged, the debug readout covers it (${JSON.stringify(overlay)}); the readout's own position was judged instead`
       : null
     return { tile, rect: found.rect, counter: !covered, named }
   }
@@ -927,41 +984,73 @@ async function playbackReliability(
     const cardButton = live ? /(^|\s)Watch live$/ : /(^|\s)Watch$/
     // The home card, then Watch, from home every time.
     await open('/')
-    // The cards sit below the teams, and a browser's tree leaves out what is
-    // below the screen: Home scrolled on until the card shows, up to three
-    // times.
-    for (let swipes = 0; ; swipes++) {
-      const until = Date.now() + (swipes === 0 ? 15_000 : 2000)
-      let seen = false
-      for (;;) {
-        seen = findExact(await tree(), cardLabel).length > 0
-        if (seen || Date.now() > until) break
-        await pause(500)
+    /** What the run saw of a live game's card, for the home card step's notes. */
+    const cardNotes: string[] = []
+    if (listing != null) {
+      // At load, and once more after a fixed wait with no swipe: whether the
+      // card was late, missing, or only below the screen (`liveCardNotes`).
+      const atLoad = findExact(await tree(), cardLabel).length > 0
+      let later: boolean | null = null
+      if (!atLoad) {
+        await pause(CARD_RECHECK_MS)
+        later = findExact(await tree(), cardLabel).length > 0
       }
-      const next = scrollForCard(seen, swipes)
-      if (next === 'found') break
-      // Records what the screen was, and fails naming the card.
-      if (next === 'missing') await waitFor(cardLabel, undefined, 0)
-      await device.swipe(CARD_SWIPE)
-      await pause(1000)
+      cardNotes.push(...liveCardNotes(listing, { atLoad, later }))
     }
-    // The browser can bring a page back where it was last scrolled to: the
-    // card and its Watch button, on screen first.
-    for (let tries = 0; tries < 4; tries++) {
-      const label = await waitFor(cardLabel)
-      const button = await waitFor(cardButton)
-      const swipe = scrollToFit(
-        label.rect.y,
-        button.rect.y + button.rect.h,
-        screenHeight
-      )
-      if (swipe == null) break
-      await device.swipe(swipe)
-      await pause(1000)
+    try {
+      // The cards sit below the teams, and a browser's tree leaves out what
+      // is below the screen: Home scrolled on until the card shows, up to
+      // three times.
+      for (let swipes = 0; ; swipes++) {
+        const until = Date.now() + (swipes === 0 ? 15_000 : 2000)
+        let seen = false
+        for (;;) {
+          seen = findExact(await tree(), cardLabel).length > 0
+          if (seen || Date.now() > until) break
+          await pause(500)
+        }
+        const next = scrollForCard(seen, swipes)
+        if (next === 'found') {
+          if (listing != null && swipes > 0) {
+            cardNotes.push(
+              `the card was found below the screen after ${swipes} swipes`
+            )
+          }
+          break
+        }
+        // Records what the screen was, and fails naming the card.
+        if (next === 'missing') await waitFor(cardLabel, undefined, 0)
+        await device.swipe(CARD_SWIPE)
+        await pause(1000)
+      }
+      // The browser can bring a page back where it was last scrolled to: the
+      // card and its Watch button, on screen first.
+      for (let tries = 0; tries < 4; tries++) {
+        const label = await waitFor(cardLabel)
+        const button = await waitFor(cardButton)
+        const swipe = scrollToFit(
+          label.rect.y,
+          button.rect.y + button.rect.h,
+          screenHeight
+        )
+        if (swipe == null) break
+        await device.swipe(swipe)
+        await pause(1000)
+      }
+    } catch (error) {
+      // The card never showed: the step fails, with what the server listed.
+      steps.push({
+        step: `${count}: home card`,
+        pass: false,
+        startMs: null,
+        reasons: [error instanceof Error ? error.message : String(error)],
+        notes: cardNotes
+      })
+      throw error
     }
     const card = await waitFor(cardLabel)
     const watchButton = await waitFor(cardButton)
-    await watch(
+    const cardStep = await watch(
       `${count}: home card`,
       async () => [
         {
@@ -979,6 +1068,7 @@ async function playbackReliability(
       undefined,
       false
     )
+    cardStep.notes.push(...cardNotes)
     /** The angles this run plays: every one recorded, or the first `count` sent live. */
     const sent: string[] = live ? ANGLES.slice(0, count) : [...ANGLES]
     /** The angle the game page opened on, read from its chips; null when unread. */

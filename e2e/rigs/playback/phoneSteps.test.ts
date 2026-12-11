@@ -7,6 +7,7 @@ import type { Found } from './device'
 import {
   anglesShown,
   angleTour,
+  CARD_RECHECK_MS,
   CARD_SWIPE,
   checkLiveAngles,
   chipRowSwipe,
@@ -15,6 +16,13 @@ import {
   closeAttempt,
   counterCovered,
   describeCameras,
+  FILM_SLACK_MS,
+  filmStart,
+  listsGame,
+  LIVE_LISTED_WITHIN_MS,
+  LIVE_POLL_MS,
+  liveCardNotes,
+  type LiveListing,
   openingAngle,
   openingTile,
   READOUT_PADDING,
@@ -24,7 +32,8 @@ import {
   revealThenOpen,
   scrollForCard,
   SHEET_DRAG,
-  tileAboveBar
+  tileAboveBar,
+  waitListedLive
 } from './phoneSteps'
 import { contentRect, counterBox, labelBox } from './testPattern'
 
@@ -333,5 +342,123 @@ describe('playback probe: phone steps', function () {
       ),
       null
     )
+  })
+
+  it("finds the game in the server's live list, and nothing in anything else", function () {
+    assert.equal(listsGame([{ gameId: 'g1' }, { gameId: 'g2' }], 'g2'), true)
+    assert.equal(listsGame([{ gameId: 'g1' }, null], 'g2'), false)
+    assert.equal(listsGame({ status: 401 }, 'g2'), false)
+  })
+
+  it('asks the live list until the game shows, and says when', async function () {
+    let clock = 1_000_000
+    const answers: unknown[] = [
+      [],
+      new Error('fetch failed'),
+      [{ gameId: 'g' }]
+    ]
+    let asks = 0
+    const listing = await waitListedLive(
+      async () => {
+        const answer = answers[asks++]
+        if (answer instanceof Error) throw answer
+        return answer
+      },
+      'g',
+      LIVE_LISTED_WITHIN_MS,
+      LIVE_POLL_MS,
+      () => clock,
+      async ms => {
+        clock += ms
+      }
+    )
+    assert.equal(listing.listedAfterMs, 2 * LIVE_POLL_MS)
+    assert.equal(listing.listedAt, new Date(1_000_000 + 4000).toISOString())
+    assert.equal(listing.polls, 3)
+  })
+
+  it('gives up on the live list after its bound, keeping the last answer', async function () {
+    let clock = 0
+    const listing = await waitListedLive(
+      async () => [{ gameId: 'other' }],
+      'g',
+      10_000,
+      2000,
+      () => clock,
+      async ms => {
+        clock += ms
+      }
+    )
+    assert.equal(listing.listedAfterMs, null)
+    assert.equal(listing.listedAt, null)
+    assert.equal(listing.polls, 6)
+    assert.equal(listing.last, '[{"gameId":"other"}]')
+    // The real clock and wait, for a game listed at once.
+    const now = await waitListedLive(async () => [{ gameId: 'g' }], 'g')
+    assert.equal(now.polls, 1)
+  })
+
+  it("says whose a missing Live now card is, from the server's list and Home", function () {
+    const listed: LiveListing = {
+      listedAfterMs: 4200,
+      listedAt: '2026-12-10T22:43:27.000Z',
+      polls: 3,
+      last: '[]'
+    }
+    const never: LiveListing = {
+      listedAfterMs: null,
+      listedAt: null,
+      polls: 31,
+      last: '[]'
+    }
+    const atLoad = liveCardNotes(listed, { atLoad: true, later: null })
+    assert.equal(atLoad.length, 2)
+    assert.match(atLoad[0], /listed the game 4200 ms after the cameras started/)
+    assert.match(atLoad[1], /showed the Live now card at load/)
+    const late = liveCardNotes(listed, { atLoad: false, later: true })
+    assert.match(
+      late[1],
+      new RegExp(
+        `no Live now card at load, and did ${CARD_RECHECK_MS / 1000} s later`
+      )
+    )
+    assert.match(late[2], /the app .*missed the server notice/)
+    const missing = liveCardNotes(listed, { atLoad: false, later: false })
+    assert.match(missing[1], /still did not/)
+    assert.match(
+      missing[2],
+      /the app \(the game was listed, but Home did not show it\)/
+    )
+    const stack = liveCardNotes(never, { atLoad: false, later: false })
+    assert.match(stack[0], /did not list the game within 60 s \(31 asks/)
+    assert.match(stack[2], /the stack/)
+  })
+
+  it('times filmed pictures from when the recording was asked for, noting a slow answer', function () {
+    const quick = filmStart({
+      askedMs: 1000,
+      answeredMs: 1200,
+      stopAskedMs: 16_000,
+      videoSec: 15
+    })
+    assert.deepEqual(quick, { fromMs: 1000, note: null })
+    // The iPhone's filmed scrub: the answer took 1.7 s.
+    const slow = filmStart({
+      askedMs: 1000,
+      answeredMs: 2700,
+      stopAskedMs: 21_000,
+      videoSec: 19.7
+    })
+    assert.equal(slow.fromMs, 1000)
+    assert.match(slow.note ?? '', /answered after 1700 ms/)
+    assert.match(slow.note ?? '', /put its start 300 ms from then/)
+    const long = filmStart({
+      askedMs: 1000,
+      answeredMs: 1100,
+      stopAskedMs: 21_000,
+      videoSec: 21
+    })
+    assert.match(long.note ?? '', /start -1000 ms/)
+    assert.ok(FILM_SLACK_MS < 1000)
   })
 })

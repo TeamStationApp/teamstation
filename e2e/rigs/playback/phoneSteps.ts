@@ -290,3 +290,146 @@ function overlap(a: Rect, b: Rect): boolean {
 export function counterCovered(counter: Rect, overlay: Rect | null): boolean {
   return overlay != null && overlap(counter, overlay)
 }
+
+/** How long the live game has to appear in the server's live list. */
+export const LIVE_LISTED_WITHIN_MS = 60_000
+/** How often the live list is asked for while waiting. */
+export const LIVE_POLL_MS = 2000
+/** How long after load Home is looked at again for its "Live now" card, without a swipe. */
+export const CARD_RECHECK_MS = 20_000
+
+/** Whether `GET /live`'s answer lists the game. */
+export function listsGame(body: unknown, gameId: string): boolean {
+  return (
+    Array.isArray(body) &&
+    body.some(
+      entry => (entry as { gameId?: unknown } | null)?.gameId === gameId
+    )
+  )
+}
+
+export interface LiveListing {
+  /** When the game was first listed, in ms after the asking began; null when it never was. */
+  listedAfterMs: number | null
+  /** When it was first listed, as the clock read. */
+  listedAt: string | null
+  polls: number
+  /** The last answer, for the notes when the game never showed. */
+  last: string
+}
+
+/**
+ * Asks the server's live list (`list`, `GET /live` as the viewer) every
+ * `everyMs` until it lists `gameId` or `withinMs` has passed. It never
+ * throws for a game not listed: the row's own card check fails it, and the
+ * listing goes in its notes.
+ */
+export async function waitListedLive(
+  list: () => Promise<unknown>,
+  gameId: string,
+  withinMs: number = LIVE_LISTED_WITHIN_MS,
+  everyMs: number = LIVE_POLL_MS,
+  now: () => number = Date.now,
+  sleep: (ms: number) => Promise<void> = async ms => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  }
+): Promise<LiveListing> {
+  const began = now()
+  let polls = 0
+  let last = ''
+  for (;;) {
+    let body: unknown
+    try {
+      body = await list()
+    } catch (error) {
+      body = { error: String(error) }
+    }
+    polls++
+    last = JSON.stringify(body)
+    const at = now()
+    if (listsGame(body, gameId)) {
+      return {
+        listedAfterMs: at - began,
+        listedAt: new Date(at).toISOString(),
+        polls,
+        last
+      }
+    }
+    if (at - began >= withinMs) {
+      return { listedAfterMs: null, listedAt: null, polls, last }
+    }
+    await sleep(everyMs)
+  }
+}
+
+/**
+ * The home card step's notes on a live game: when the server listed it,
+ * whether Home showed its card at load and, if not, `CARD_RECHECK_MS`
+ * later with no swipe, and what that makes the cause when the card is
+ * missing — so the next run decides between the app and the stack:
+ *
+ * - never listed: the stack (its cameras never made the game live);
+ * - listed, and the card only after the wait: the app (Home missed the
+ *   server's notice that the game went live);
+ * - listed, and no card at load or after the wait: the app (Home did not
+ *   show what the server lists), unless a swipe then found it below the
+ *   screen, which the step's own search says.
+ *
+ * `later` is null when the card showed at load and was not looked for again.
+ */
+export function liveCardNotes(
+  listing: LiveListing,
+  card: { atLoad: boolean; later: boolean | null },
+  withinMs: number = LIVE_LISTED_WITHIN_MS,
+  recheckMs: number = CARD_RECHECK_MS
+): string[] {
+  const listed =
+    listing.listedAfterMs == null
+      ? `the server's live list (GET /live, as the viewer) did not list the game within ${Math.round(withinMs / 1000)} s (${listing.polls} asks; last answer ${listing.last.slice(0, 300)})`
+      : `the server's live list (GET /live, as the viewer) listed the game ${listing.listedAfterMs} ms after the cameras started (${listing.listedAt}), before the page opened`
+  const seen = card.atLoad
+    ? 'Home showed the Live now card at load'
+    : `Home showed no Live now card at load, and ${card.later === true ? 'did' : 'still did not'} ${Math.round(recheckMs / 1000)} s later, with no swipe`
+  const cause =
+    listing.listedAfterMs == null
+      ? 'cause if the card is missing: the stack (never listed live)'
+      : card.atLoad
+        ? null
+        : card.later === true
+          ? 'cause: the app (the game was listed, but Home showed it only later: it missed the server notice)'
+          : 'cause if no swipe below finds it: the app (the game was listed, but Home did not show it)'
+  return cause == null ? [listed, seen] : [listed, seen, cause]
+}
+
+/** When a filmed step's recording was asked for, answered, and was asked to stop, and how long it ran. */
+export interface FilmTimes {
+  askedMs: number
+  answeredMs: number
+  stopAskedMs: number
+  videoSec: number
+}
+
+/** A disagreement over when a recording started, in ms, worth a note. */
+export const FILM_SLACK_MS = 500
+
+/**
+ * When a filmed step's first picture was taken: when the recording was
+ * asked for. The phone starts it on the way to answering, and an answer
+ * that takes a second or two put every picture that much late — a drag
+ * before the release judged as a freeze after it. Noted, for whoever checks
+ * the timing, when the answer took longer than `FILM_SLACK_MS` or the
+ * recording's length, counted back from when it was asked to stop, puts its
+ * start that far from when it was asked for.
+ */
+export function filmStart(times: FilmTimes): {
+  fromMs: number
+  note: string | null
+} {
+  const answer = times.answeredMs - times.askedMs
+  const byLength = times.stopAskedMs - times.videoSec * 1000 - times.askedMs
+  const note =
+    answer > FILM_SLACK_MS || Math.abs(byLength) > FILM_SLACK_MS
+      ? `filmed from when the recording was asked for; it answered after ${answer} ms, and its ${times.videoSec.toFixed(1)} s, counted back from when it was asked to stop, put its start ${Math.round(byLength)} ms from then`
+      : null
+  return { fromMs: times.askedMs, note }
+}
