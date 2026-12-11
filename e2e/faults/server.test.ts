@@ -103,6 +103,42 @@ describe('the fault server', function () {
     return { status: reply.status, body: await reply.json() }
   }
 
+  it('controls counted Google and Photon responses on the ordinary Places listener', async () => {
+    expect(
+      (await control('PUT', 'map-providers', { mode: 'answer' }, null)).status
+    ).equals(401)
+    // Google down is the stack's Places setting, never a stand-in answer.
+    for (const mode of ['fail', 'invalid'])
+      expect((await control('PUT', 'map-providers', { mode })).status).equals(
+        400
+      )
+    const ask = async (): Promise<Response> =>
+      await fetch(started.placesUrl + '/v1/places:searchText', {
+        method: 'POST',
+        body: JSON.stringify({ textQuery: 'Harbor' })
+      })
+    for (const mode of ['answer', 'empty']) {
+      expect(
+        (await control('PUT', 'map-providers', { mode, reset: true })).body
+      ).deep.equals({ google: 0, photon: 0 })
+      const answer = await ask()
+      expect(answer.status).equals(200)
+      expect((await answer.json()).places).length(mode === 'empty' ? 0 : 1)
+      const fallback = await fetch(started.placesUrl + '/photon/api?q=Harbor')
+      expect(
+        (await fallback.json()).features[0].geometry.coordinates
+      ).deep.equals([13, 35])
+      expect((await control('GET', 'map-providers')).body).deep.equals({
+        google: 1,
+        photon: 1
+      })
+    }
+    expect((await control('PUT', 'map-providers', null)).status).equals(200)
+    expect((await (await ask()).json()).places[0].displayName.text).equals(
+      'Neutral Field'
+    )
+  })
+
   it('answers its health with no token, and nothing else without the right one', async function () {
     // It captures nothing, so it names no service.
     expect(await control('GET', 'health', undefined, null)).deep.equals({
@@ -1084,20 +1120,23 @@ describe('the fault server’s command line', function () {
   it('reads its options and the token from its file', function () {
     const file = join(mkdtempSync(join(tmpdir(), 'e2e-faults-')), 'token')
     writeFileSync(file, `${TOKEN}\n`)
-    const { remux, valkey, ...parsed } = parseFaultServerArgs(
-      [
-        '--listen',
-        '127.0.0.1:9200',
-        '--target',
-        'http://127.0.0.1:9100',
-        '--places',
-        '127.0.0.1:9300',
-        '--token-file',
-        file
-      ],
-      {}
-    )
+    const { remux, valkey, setMapProfile, readLivePlaces, ...parsed } =
+      parseFaultServerArgs(
+        [
+          '--listen',
+          '127.0.0.1:9200',
+          '--target',
+          'http://127.0.0.1:9100',
+          '--places',
+          '127.0.0.1:9300',
+          '--token-file',
+          file
+        ],
+        {}
+      )
     expect(typeof remux).equals('function')
+    expect(typeof setMapProfile).equals('function')
+    expect(typeof readLivePlaces).equals('function')
     // The Valkey reader comes from the checkout's serverConfig.json when it
     // names redis.url (valkeyFromConfig's own test); it connects on its first read.
     expect(valkey == null || typeof valkey.read === 'function').equals(true)

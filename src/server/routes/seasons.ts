@@ -39,6 +39,7 @@ import {
   type ScheduleCursor
 } from '../schedule/scheduleCursor'
 import { scheduleRights } from '../schedule/scheduleGames'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 import { teamRecords } from '../stats/records'
 import {
   seasonParticipantCounts,
@@ -141,6 +142,7 @@ export function seasonRoutes(
           .select(['games.season_id as seasonId', 'games.id as gameId'])
           .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
           .where('games.season_id', 'in', ids)
+          .where(visibleScheduleGame())
           .groupBy(['games.season_id', 'games.id'])
           .execute()
         for (const row of gameRows) {
@@ -398,12 +400,7 @@ export async function scheduleOf(
     )
     // A game the Auto-Scheduler took away when it rescheduled leaves the
     // schedules; a rainout or a withdrawal stays on them, canceled.
-    .where(eb =>
-      eb.or([
-        eb('games.cancellation_reason', 'is', null),
-        eb('games.cancellation_reason', '!=', 'rescheduled')
-      ])
-    )
+    .where(visibleScheduleGame())
     .select([
       'games.id as id',
       'games.home_team_id as homeTeamId',
@@ -728,24 +725,39 @@ export async function scheduleOf(
     let eventQuery = db
       .selectFrom('team_events')
       .innerJoin('teams', 'teams.id', 'team_events.team_id')
+      .leftJoin('venue_fields', 'venue_fields.id', 'team_events.field_id')
+      .select('venue_fields.name as fieldName')
       .selectAll('team_events')
       .select(['teams.name as teamName', 'teams.logo_path as logoPath'])
     if (filter.teamId != null)
       eventQuery = eventQuery.where('team_events.team_id', '=', filter.teamId)
-    if (filter.seasonIds != null)
-      eventQuery = eventQuery.where('team_events.team_id', 'in', eb =>
-        eb
-          .selectFrom('season_teams')
-          .select('team_id')
-          .where('active', '=', true)
-          .where('season_id', 'in', filter.seasonIds!)
+    const seasonIds = filter.seasonIds
+    if (seasonIds != null)
+      eventQuery = eventQuery.where(eb =>
+        eb.or([
+          eb('team_events.season_id', 'in', seasonIds),
+          eb.and([
+            eb('team_events.season_id', 'is', null),
+            eb(
+              'team_events.team_id',
+              'in',
+              eb
+                .selectFrom('season_teams')
+                .select('team_id')
+                .where('active', '=', true)
+                .where('season_id', 'in', seasonIds)
+            )
+          ])
+        ])
       )
     if (filter.visible != null && !filter.visible.isAdmin)
       eventQuery = eventQuery.where('team_events.team_id', 'in', [
         ...filter.visible.teamIds
       ])
     for (const row of await eventQuery.execute())
-      nonGames.push(teamEventSchedule(row, row.teamName, row.logoPath))
+      nonGames.push(
+        teamEventSchedule(row, row.teamName, row.logoPath, row.fieldName)
+      )
   }
   const nowMs = effectiveNow.getTime()
   let combined = [

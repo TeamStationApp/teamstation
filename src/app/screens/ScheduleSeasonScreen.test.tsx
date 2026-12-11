@@ -188,9 +188,13 @@ describe('a season of the next schedule', () => {
     const original = record.client.scheduleSetup.bind(record.client)
     record.client.scheduleSetup = async id => ({
       ...(await original(id)),
-      fields
+      fields: [
+        ...fields,
+        { ...fields[0], id: 'fld_practice', name: 'Practice area', sizes: [] }
+      ]
     })
     await show(record.client)
+    expect(text()).not.includes('Practice area')
     expect(text()).includes('Season Scheduling Constraints')
     expect(text()).includes('CHOOSE REQUIRED FIELD SIZE')
     const incompatible = document.querySelector(
@@ -225,7 +229,12 @@ describe('a season of the next schedule', () => {
       name: 'Harbor Diamond',
       sizes: ['50/70']
     })
-    const venue = venueDetail({ fields: [chosen] })
+    const venue = venueDetail({
+      fields: [
+        chosen,
+        venueField({ id: 'fld_practice', name: 'Practice area', sizes: [] })
+      ]
+    })
     record.client.venues = async () => [
       {
         ...venue,
@@ -273,6 +282,7 @@ describe('a season of the next schedule', () => {
     await settle()
     await press(`${venue.name}, ${venue.address}`)
     await settle()
+    expect(text()).not.includes('Practice area')
     await press('Harbor Diamond, 50/70')
     await settle()
     expect(added).deep.equals(['fld_harbor'])
@@ -731,6 +741,22 @@ describe('a season of the next schedule', () => {
       expect(fake.extras, timezone).deep.equals([[], []])
       await unmount()
     }
+  })
+
+  it('saves timed season blackouts alongside the existing whole-day closures', async () => {
+    const fake = fakeClient({
+      ...SEASON,
+      settings: {
+        ...SEASON.settings,
+        blackouts: ['2027-04-11'],
+        timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+      }
+    })
+    await show(fake.client)
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle(20)
+    expect(fake.saves.at(-1)?.timedBlackouts).deep.equals([])
+    expect(fake.saves.at(-1)?.blackouts).deep.equals(['2027-04-11'])
   })
 
   it('sets blackout days and exhibition teams', async () => {

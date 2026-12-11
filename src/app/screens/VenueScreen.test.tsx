@@ -476,7 +476,7 @@ describe('the venue screen', () => {
       method =>
         method === 'createField'
           ? venueDetail({
-              fields: [venueField({ name: 'Tee Field', sizes: ['T-ball'] })],
+              fields: [venueField({ name: 'Practice area', sizes: [] })],
               rights: owner()
             })
           : venueDetail({ rights: owner() })
@@ -498,14 +498,14 @@ describe('the venue screen', () => {
     // T-ball and 46/60 are two choices.
     expect(hasLabel('T-ball')).equals(true)
     expect(hasLabel('46/60')).equals(true)
-    await fill('Field name', 'Tee Field')
-    await tapLabel('T-ball')
+    expect(text()).includes('Leave them unchecked for a practice-only field.')
+    await fill('Field name', 'Practice area')
     await tapText('Add field')
     await settle()
     expect(calls.createField).deep.equals([
-      ['ven_demo', { name: 'Tee Field', sizes: ['T-ball'] }]
+      ['ven_demo', { name: 'Practice area', sizes: [] }]
     ])
-    expect(text()).includes('Tee FieldT-ball')
+    expect(text()).includes('Practice areaPractice only')
     expect(addFieldControls()).deep.equals(['Add'])
     await unmount()
     const reader = fakeClient(venueDetail())
@@ -519,6 +519,34 @@ describe('the venue screen', () => {
     )
     expect(text()).includes('No fields have been set up here yet.')
     expect(hasLabel('Add field')).equals(false)
+  })
+
+  it('saves the timed venue closures and retains the entry on failure', async () => {
+    const detail = venueDetail({
+      rights: owner(),
+      defaultTimedBlackouts: [
+        { date: '2027-04-04', start: '09:00', end: '13:00' }
+      ]
+    })
+    const { client, calls } = fakeClient(
+      detail,
+      () => new Error('Save refused')
+    )
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(calls.updateVenue).deep.equals([
+      ['ven_demo', { defaultTimedBlackouts: [] }]
+    ])
+    expect(text()).includes('Save refused')
+    expect(text()).includes('Apr 4, 9:00 AM – 1:00 PM')
   })
 
   it('saves the size switch time, default hours, blackouts and photo', async () => {

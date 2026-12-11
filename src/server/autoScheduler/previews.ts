@@ -10,6 +10,7 @@ import type {
   PlannedGame,
   ScheduleOption
 } from '../../common/autoScheduler/types'
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
@@ -28,16 +29,23 @@ import type { Database, SchedulePreviewsTable } from '../db/database'
 import type { Clock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
 import { chosenSeasonIds, seasonRows, settingsOf } from '../scheduler/setup'
-import { occupancy } from '../venues/occupancy'
-import { noticeTeams, type Tallies } from './cancel'
-import { holdingOf, requireKeepsRules } from './placementChecks'
-import { proposePlanned } from './propose'
+import { occupancy, teamEventHolds } from '../venues/occupancy'
+import { datesOf } from '../venues/venues'
+import { blackoutBookings } from './blackoutBookings'
+import type { Tallies } from './cancel'
+import {
+  holdingOf,
+  refreshPlacementFields,
+  requireKeepsRules
+} from './placementChecks'
+import { proposePlanned, requireScheduleSendSupport } from './propose'
 import {
   gamesToReschedule,
   publishedStates,
   rejectPublished
 } from './reschedule'
 import { type Holding, managerConflict } from './rules'
+import { markSchedulesChanged } from './scheduleChanges'
 import {
   deviceInput,
   headCoachesOf,
@@ -47,6 +55,7 @@ import {
   snapshot,
   upcoming
 } from './snapshot'
+import { teamEventBookings } from './teamEventBookings'
 
 export { holdingOf, requireKeepsRules }
 
@@ -119,6 +128,26 @@ export async function lockScheduleForWrite(
 ): Promise<void> {
   await lockKeys(trx, ['creation:parent-graph', `schedule-league:${leagueId}`])
   await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
+}
+
+/** Hold the calendar settings and each game's field and venue until the proposal is written. */
+export async function lockGameClosures(
+  trx: Transaction<Database>,
+  leagueId: string,
+  games: ReadonlyArray<{ fieldId: string }>
+): Promise<void> {
+  if (games.length === 0) return
+  await lockKeys(trx, [`schedule-setup:${leagueId}`])
+  await trx
+    .selectFrom('venue_fields')
+    .innerJoin('venues', 'venues.id', 'venue_fields.venue_id')
+    .select('venue_fields.id')
+    .where('venue_fields.id', 'in', [
+      ...new Set(games.map(game => game.fieldId))
+    ])
+    .orderBy('venue_fields.id')
+    .forShare()
+    .execute()
 }
 
 export function snapshotOf(row: PreviewRow): Snapshot {
@@ -573,13 +602,20 @@ function planned(game: AddedGame, key: string): PlannedGame {
 /** What holds the run's fields and teams now, from the database. */
 export async function currentHoldings(
   db: Db,
+  leagueId: string,
   snap: Snapshot,
   clock: Clock,
   leaveOut: string[]
 ): Promise<{ holdings: Holding[]; headCoaches: Record<string, string> }> {
   const settings = await db
     .selectFrom('season_schedule_settings')
-    .select(['season_id', 'max_games_on_weekdays', 'max_games_on_weekend'])
+    .select([
+      'season_id',
+      'max_games_on_weekdays',
+      'max_games_on_weekend',
+      'blackouts',
+      'timed_blackouts'
+    ])
     .where(
       'season_id',
       'in',
@@ -590,10 +626,23 @@ export async function currentHoldings(
     const current = settings.find(row => row.season_id === season.id)
     season.settings = {
       ...season.settings,
+      blackouts: datesOf(current?.blackouts),
+      timedBlackouts: asTimedBlackouts(current?.timed_blackouts ?? []),
       maxGamesOnWeekdays: current?.max_games_on_weekdays ?? 1,
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
+  await refreshPlacementFields(db, leagueId, snap)
+  snap.engine.bookings = [
+    ...snap.engine.bookings.filter(
+      booking =>
+        !booking.key.startsWith('blackout:') &&
+        !booking.key.startsWith('practice-field:') &&
+        !booking.key.startsWith('team-event:') &&
+        !booking.key.startsWith('practice-day:')
+    ),
+    ...blackoutBookings(snap.engine.fields, snap.engine.seasons)
+  ]
   const teamIds = [
     ...new Set([
       ...snap.engine.seasons.flatMap(season => [
@@ -611,18 +660,13 @@ export async function currentHoldings(
     snap.avoidHeadCoachConflicts === false
       ? {}
       : await headCoachesOf(db, teamIds)
-  const holdings = (
-    await occupancy(
-      db,
-      {
-        fieldIds: snap.engine.fields.map(field => field.id),
-        teamIds: [...new Set([...teamIds, ...Object.keys(headCoaches)])],
-        keepScheduledFor: Object.keys(headCoaches),
-        from: new Date(clock.now().getTime() - 8 * 86400000)
-      },
-      clock
-    )
-  )
+  const query = {
+    fieldIds: snap.engine.fields.map(field => field.id),
+    teamIds: [...new Set([...teamIds, ...Object.keys(headCoaches)])],
+    keepScheduledFor: Object.keys(headCoaches),
+    from: new Date(clock.now().getTime() - 8 * 86400000)
+  }
+  const holdings: Holding[] = (await occupancy(db, query, clock))
     .filter(booking => !leaveOut.includes(booking.key))
     .map(booking => ({
       managerOnly: booking.managerOnly,
@@ -634,6 +678,18 @@ export async function currentHoldings(
       start: booking.start,
       end: booking.end
     }))
+  const participants = new Set(
+    snap.engine.seasons.flatMap(season => [
+      ...season.participants,
+      ...season.exhibitionTeams
+    ])
+  )
+  const liveEvents = teamEventBookings(
+    await teamEventHolds(db, query),
+    participants
+  )
+  snap.engine.bookings.push(...liveEvents)
+  holdings.push(...liveEvents.map(booking => ({ ...booking, seasonId: null })))
   return { headCoaches, holdings }
 }
 
@@ -649,7 +705,8 @@ export async function editPreview(
   actor: Actor,
   previewId: string,
   body: { option: number; rejectedGameKeys: string[]; addedGames: AddedGame[] },
-  clock: Clock
+  clock: Clock,
+  supportsScheduleSend = true
 ): Promise<SchedulePreview> {
   return await atomic(db, async trx => {
     const row = await previewFor(trx, actor, previewId, { forUpdate: true })
@@ -686,13 +743,18 @@ export async function editPreview(
       const live =
         body.addedGames.length === 0
           ? undefined
-          : await currentHoldings(trx, snap, clock, snap.replaceGameIds)
+          : await currentHoldings(
+              trx,
+              row.league_id,
+              snap,
+              clock,
+              snap.replaceGameIds
+            )
       for (const game of body.addedGames) {
         const next = planned(game, `added:${makeId('game')}`)
         const optionHoldings = kept().map(holdingOf)
         const candidate = holdingOf(next)
-        // Team and field rules retain the preview snapshot. A manager's
-        // calendar can change across leagues while this preview is open.
+        // A manager's calendar can change across leagues while a preview is open.
         if (
           live != null &&
           [...live.holdings, ...optionHoldings].some(other =>
@@ -710,6 +772,7 @@ export async function editPreview(
             ...snap.engine.bookings
               .filter(
                 booking =>
+                  !booking.key.startsWith('blackout:') &&
                   !booking.key.startsWith('rejected:') &&
                   !booking.key.startsWith('listed:')
               )
@@ -751,14 +814,17 @@ export async function editPreview(
         .where('id', '=', row.id)
         .execute()
     } else {
+      if (body.addedGames.length > 0 || body.rejectedGameKeys.length > 0)
+        requireScheduleSendSupport(supportsScheduleSend)
       // Proposing at once, it waits for the league's other publications.
       await lockScheduleForWrite(trx, actor, row.league_id)
+      await lockGameClosures(trx, row.league_id, body.addedGames)
       await rejectPublished(trx, actor, row, body.rejectedGameKeys, clock)
       const games: PlannedGame[] = []
       const live =
         body.addedGames.length === 0
           ? { holdings: [], headCoaches: {} }
-          : await currentHoldings(trx, snap, clock, [])
+          : await currentHoldings(trx, row.league_id, snap, clock, [])
       for (const game of body.addedGames) {
         const next = planned(game, `added:${makeId('game')}`)
         requireKeepsRules(
@@ -772,7 +838,11 @@ export async function editPreview(
       }
       const tallies: Tallies = new Map()
       await proposePlanned(trx, actor, row.id, snap, games, clock, tallies)
-      await noticeTeams(trx, tallies, { actorId: actor.userId })
+      await markSchedulesChanged(
+        trx,
+        games.map(game => game.seasonId),
+        clock.now()
+      )
       // The published option lists them with its own games, where they can
       // be rejected like any other.
       if (games.length > 0) {

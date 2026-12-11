@@ -80,6 +80,10 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import {
+  asLeagueFieldWindows,
+  type LeagueFieldWindows
+} from './leagueFieldWindows'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -132,6 +136,12 @@ import type {
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
 import {
+  asPracticePreparation,
+  asPracticePreview,
+  type PracticePreview
+} from './practicePreviews'
+import { asPracticeSettings, type PracticeSettings } from './practiceSettings'
+import {
   asGroupDetail,
   asPublicGame,
   asPublicGroup,
@@ -143,6 +153,7 @@ import {
 } from './publicGroups'
 import { asReplayBoxScore } from './replay/replayBoxSchema'
 import { asRole, asRoleFlag, type Role, type RoleFlag } from './roles'
+import type { ClearReview, ClearSelection } from './scheduleClearing'
 import { asPreparedPreview } from './schedulePreviews'
 import {
   type AddedGame,
@@ -157,6 +168,7 @@ import {
   type Publication,
   type SchedulePreview
 } from './schedulePreviews'
+import { EngineFailureError } from './scheduler/wire'
 import { asScoreboardState, type ScoreboardState } from './scoreboard'
 import {
   cleanAction,
@@ -197,10 +209,12 @@ import { SEARCH_RESULTS_MAX } from './search/types'
 import {
   asScheduleSetup,
   asSeasonScheduleSettings,
+  asSetupField,
   type ScheduleSettings,
   type ScheduleSetup,
   type ScheduleSetupChoice,
-  type SeasonScheduleSettings
+  type SeasonScheduleSettings,
+  type SetupField
 } from './seasonScheduling'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
@@ -4425,6 +4439,17 @@ export interface SponsorRowInput {
   startsAt: string
 }
 
+function leagueHoursResponse(raw: unknown): LeagueFieldWindows {
+  return {
+    ...asObject({ fieldId: asString })(raw),
+    ...asLeagueFieldWindows(raw)
+  }
+}
+
+function leagueHoursPath(leagueId: string, fieldId: string): string {
+  return `/leagues/${encodeURIComponent(leagueId)}/fields/${encodeURIComponent(fieldId)}/league-hours`
+}
+
 export class TeamStationClient {
   private readonly statisticsRequests = new Map<
     string,
@@ -6269,6 +6294,128 @@ export class TeamStationClient {
     ).items
   }
 
+  /** Prepare the league calendar, place practices on this device, then save the proposed times. */
+  async buildPracticePreview(
+    leagueId: string,
+    seasonIds: string[],
+    session: BuildSession = {}
+  ): Promise<PracticePreview> {
+    const { onProgress, signal } = session
+    const checkAbort = (): void => {
+      if (signal?.aborted === true)
+        throw new EngineFailureError('canceled', 'The build was canceled')
+    }
+    checkAbort()
+    onProgress?.({ kind: 'phase-start', phase: 'preparing' })
+    let started = Date.now()
+    const prepared = await this.request(
+      'POST',
+      '/leagues/' +
+        encodeURIComponent(leagueId) +
+        '/practice-previews/preparations',
+      asPracticePreparation,
+      { seasonIds }
+    )
+    const path = '/practice-previews/' + encodeURIComponent(prepared.id)
+    let sent = false
+    try {
+      onProgress?.({
+        kind: 'phase',
+        phase: 'preparing',
+        ms: Date.now() - started
+      })
+      checkAbort()
+      const { buildDevicePractices } =
+        await import('./practiceScheduler/device')
+      const result = await buildDevicePractices(prepared.input, signal)
+      checkAbort()
+      onProgress?.({ kind: 'phase-start', phase: 'upload' })
+      started = Date.now()
+      sent = true
+      const preview = await this.request(
+        'PUT',
+        path + '/result',
+        asPracticePreview,
+        result
+      )
+      onProgress?.({ kind: 'phase', phase: 'upload', ms: Date.now() - started })
+      return preview
+    } catch (error) {
+      try {
+        await this.request('DELETE', path + '/preparation', asUnknown)
+      } catch (discard) {
+        // A response may be lost after the preview has already been stored.
+        if (
+          sent &&
+          discard instanceof HttpError &&
+          discard.code === 'conflict'
+        ) {
+          const saved = await this.practicePreview(prepared.id)
+          if (saved.status === 'open' || saved.status === 'published')
+            return saved
+        }
+      }
+      checkAbort()
+      throw error
+    }
+  }
+
+  async practicePreview(id: string): Promise<PracticePreview> {
+    return await this.request(
+      'GET',
+      '/practice-previews/' + encodeURIComponent(id),
+      asPracticePreview
+    )
+  }
+
+  async publishPracticePreview(id: string): Promise<PracticePreview> {
+    return await this.request(
+      'POST',
+      '/practice-previews/' + encodeURIComponent(id) + '/publications',
+      asPracticePreview
+    )
+  }
+
+  async discardPracticePreview(id: string): Promise<void> {
+    await this.request(
+      'DELETE',
+      '/practice-previews/' + encodeURIComponent(id),
+      asUnknown
+    )
+  }
+
+  /** Count or apply a clearing over the same selected seasons and date range. */
+  async clearSchedule(
+    leagueId: string,
+    selection: ClearSelection,
+    reviewToken?: string
+  ): Promise<ClearReview> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-clearings${reviewToken === undefined ? '?dryRun=1' : ''}`,
+      asObject({
+        games: asObject({ cleared: asNumber, kept: asNumber }),
+        practices: asObject({ deleted: asNumber }),
+        pendingRequests: asNumber,
+        reviewToken: asString
+      }),
+      { ...selection, reviewToken }
+    )
+  }
+
+  /** Release pending game approvals and send the selected seasons' current team summaries. */
+  async sendSchedules(
+    leagueId: string,
+    seasonIds: string[]
+  ): Promise<{ teams: number; released: number }> {
+    return await this.request(
+      'POST',
+      `/leagues/${encodeURIComponent(leagueId)}/schedule-sends`,
+      asObject({ teams: asNumber, released: asNumber }),
+      { seasonIds }
+    )
+  }
+
   /** The league's Auto-Scheduler setup: its seasons, fields and choices. */
   async scheduleSetup(leagueId: string): Promise<ScheduleSetup> {
     return await this.request(
@@ -6450,7 +6597,7 @@ export class TeamStationClient {
       'PUT',
       `/schedule-previews/${encodeURIComponent(previewId)}`,
       asSchedulePreview,
-      edits
+      { ...edits, supportsScheduleSend: true }
     )
   }
 
@@ -6462,7 +6609,7 @@ export class TeamStationClient {
       'POST',
       `/schedule-previews/${encodeURIComponent(previewId)}/publications`,
       asPublication,
-      { option }
+      { option, supportsScheduleSend: true }
     )
   }
 
@@ -6493,6 +6640,55 @@ export class TeamStationClient {
       `/leagues/${encodeURIComponent(leagueId)}/schedule-setup`,
       asScheduleSetup,
       choice
+    )
+  }
+
+  async leagueFieldHours(
+    leagueId: string,
+    fieldId: string
+  ): Promise<LeagueFieldWindows> {
+    return await this.request(
+      'GET',
+      leagueHoursPath(leagueId, fieldId),
+      leagueHoursResponse
+    )
+  }
+
+  async saveLeagueFieldHours(
+    leagueId: string,
+    fieldId: string,
+    changes: Omit<LeagueFieldWindows, 'fieldId'>
+  ): Promise<LeagueFieldWindows> {
+    return await this.request(
+      'PUT',
+      leagueHoursPath(leagueId, fieldId),
+      leagueHoursResponse,
+      changes
+    )
+  }
+
+  async practiceSettings(
+    seasonId: string
+  ): Promise<PracticeSettings & { selectedFields: SetupField[] }> {
+    return await this.request(
+      'GET',
+      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      raw => ({
+        ...asPracticeSettings(raw),
+        ...asObject({ selectedFields: asArray(asSetupField) })(raw)
+      })
+    )
+  }
+
+  async savePracticeSettings(
+    seasonId: string,
+    settings: PracticeSettings
+  ): Promise<PracticeSettings> {
+    return await this.request(
+      'PUT',
+      `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
+      asPracticeSettings,
+      settings
     )
   }
 

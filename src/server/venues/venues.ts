@@ -1,5 +1,6 @@
 import { type Kysely, type Selectable, sql } from 'kysely'
 
+import { asTimedBlackouts, type TimedBlackout } from '../../common/blackouts'
 import {
   badRequest,
   conflict,
@@ -48,6 +49,7 @@ import { spaceConfigured } from '../media/spacesHls'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { asPictureBody } from '../teams/storeTeamPictures'
+import { occupancy } from './occupancy'
 import {
   type ClaimRow,
   decideClaim,
@@ -146,6 +148,7 @@ export function fieldOf(
           : hoursOf(row.hours),
     windows,
     blackouts: datesOf(row.blackouts),
+    timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
     photoUrl: imageUrl(media.space, row.photo_path, 640),
     photoLargeUrl: imageUrl(media.space, row.photo_path, 1280)
   }
@@ -159,6 +162,7 @@ export function venueDefaults(
   defaultWindows: WindowPeriod[]
   defaultHours: WeekdayHours[]
   defaultBlackouts: string[]
+  defaultTimedBlackouts: TimedBlackout[]
   timezone: string
 } {
   const defaultWindows = asWindowPeriods(row.default_windows)
@@ -169,6 +173,7 @@ export function venueDefaults(
         : hoursIn(defaultWindows, today),
     defaultWindows,
     defaultBlackouts: datesOf(row.default_blackouts),
+    defaultTimedBlackouts: asTimedBlackouts(row.default_timed_blackouts ?? []),
     timezone: row.timezone
   }
 }
@@ -299,6 +304,7 @@ export async function placeDetail(
     defaultHours: [],
     defaultWindows: [],
     defaultBlackouts: [],
+    defaultTimedBlackouts: [],
     photoUrl: null,
     photoLargeUrl: null,
     owners: [],
@@ -714,6 +720,13 @@ export async function updateVenue(
                 weeklyWindow(changes.defaultHours)
               )
             }),
+        ...(changes.defaultTimedBlackouts === undefined
+          ? {}
+          : {
+              default_timed_blackouts: JSON.stringify(
+                changes.defaultTimedBlackouts
+              )
+            }),
         ...(changes.defaultBlackouts == null
           ? {}
           : { default_blackouts: changes.defaultBlackouts }),
@@ -752,6 +765,7 @@ export async function updateVenue(
       (changes.sizeSwitchMinutes != null ||
         changes.defaultWindows !== undefined ||
         changes.defaultHours != null ||
+        changes.defaultTimedBlackouts !== undefined ||
         changes.defaultBlackouts != null)
     )
       await fieldsChanged(
@@ -780,6 +794,7 @@ function fieldValues(
   ends_on: string | null
   windows: string | null
   hours: string | null
+  timed_blackouts: string
   blackouts: string[]
 }> {
   return {
@@ -814,6 +829,9 @@ function fieldValues(
               ? null
               : JSON.stringify(weeklyWindow(changes.hours))
         }),
+    ...(changes.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(changes.timedBlackouts) }),
     ...(changes.blackouts == null ? {} : { blackouts: changes.blackouts })
   }
 }
@@ -863,7 +881,8 @@ export async function createField(
 async function liveField(
   db: Kysely<Database>,
   venueId: string,
-  fieldId: string
+  fieldId: string,
+  lock = false
 ): Promise<FieldRow> {
   const field = await db
     .selectFrom('venue_fields')
@@ -871,6 +890,7 @@ async function liveField(
     .where('id', '=', fieldId)
     .where('venue_id', '=', venueId)
     .where('deleted_at', 'is', null)
+    .$if(lock, qb => qb.forUpdate())
     .executeTakeFirst()
   if (field == null) throw notFound('Choose a field')
   return field
@@ -896,7 +916,28 @@ export async function updateField(
   await namingUploaded(db, services.media.space, photo?.path, async trx => {
     await lockKeys(trx, [`venue:${venueId}`])
     await requireVenueEditor(trx, actor, venueId, clock)
-    const current = await liveField(trx, venueId, fieldId)
+    const practiceOnly = changes.sizes?.length === 0
+    const current = await liveField(trx, venueId, fieldId, practiceOnly)
+    if (practiceOnly && current.sizes.length > 0) {
+      const booked = await trx
+        .selectFrom('games')
+        .select('id')
+        .where('field_id', '=', fieldId)
+        .where('status', '=', 'scheduled')
+        .where('start_at', '>', clock.now())
+        .limit(1)
+        .executeTakeFirst()
+      const now = clock.now()
+      if (
+        booked != null ||
+        (await occupancy(trx, { fieldIds: [fieldId], from: now }, clock)).some(
+          hold => hold.pending && hold.start > now.getTime()
+        )
+      )
+        throw conflict(
+          'Move the upcoming games to another field before making this field practice only.'
+        )
+    }
     if (
       changes.hours != null &&
       changes.windows === undefined &&
@@ -939,6 +980,7 @@ export async function updateField(
         changes.dates !== undefined ||
         changes.hours !== undefined ||
         changes.windows !== undefined ||
+        changes.timedBlackouts !== undefined ||
         changes.blackouts != null)
     )
       await fieldsChanged(trx, [fieldId])

@@ -10,11 +10,12 @@ import type { Database } from '../db/database'
 import { withRolesRead } from '../db/readOnce'
 import { runsOf } from '../db/runs'
 import type { Clock } from '../groups/requests'
-import { cancelAsRescheduled, noticeTeams, type Tallies } from './cancel'
+import { cancelAsRescheduled, type Tallies } from './cancel'
 import {
   currentHoldings,
   editsOf,
   holdingOf,
+  lockGameClosures,
   lockScheduleForWrite,
   optionsOf,
   previewFor,
@@ -26,6 +27,7 @@ import {
 import { type ProposeOptions, proposePlanned } from './propose'
 import { gamesToReschedule } from './reschedule'
 import { ruleProblem } from './rules'
+import { markSchedulesChanged } from './scheduleChanges'
 import {
   pendingSchedulerProposals,
   type RescheduleRef,
@@ -139,6 +141,7 @@ async function recheck(
     })
   const { holdings, headCoaches } = await currentHoldings(
     trx,
+    row.league_id,
     snap,
     clock,
     snap.replaceGameIds
@@ -238,7 +241,7 @@ async function placedAgain(
 }
 
 /** Marks these listed games resolved, those of each preview at once. */
-async function resolveListed(
+export async function resolveListed(
   trx: Db,
   refs: RescheduleRef[],
   clock: Clock
@@ -260,8 +263,8 @@ async function resolveListed(
 /**
  * Publishes one option of an open preview, once: it rechecks every game,
  * takes the replaced games off the schedules, proposes the option's games
- * as their seasons, resolves the listed games it placed again, and tells
- * each team's staff what happened to its games. A preview already
+ * as their seasons, resolves the listed games it placed again, and marks
+ * the changed seasons for a separate send to team staff. A preview already
  * published answers with what it published. `options` choose how the
  * games are proposed (`ProposeOptions`), never what is proposed.
  */
@@ -302,6 +305,7 @@ export async function publishPreview(
     const option = optionsOf(row)[optionIndex]
     if (option == null) throw badRequest('Choose one of the preview’s options')
     const games = editedGames(option, editsOf(row), optionIndex)
+    await lockGameClosures(trx, row.league_id, games)
     const stale = await recheck(trx, row, games, clock)
     if (stale.length > 0)
       throw conflict(
@@ -359,7 +363,11 @@ export async function publishPreview(
         })
         .where('id', '=', row.id)
         .execute()
-      await noticeTeams(trx, tallies, { actorId: actor.userId })
+      await markSchedulesChanged(
+        trx,
+        [...tallies.values()].flatMap(tally => [...tally.seasonIds]),
+        clock.now()
+      )
     })
     return await counts()
   })

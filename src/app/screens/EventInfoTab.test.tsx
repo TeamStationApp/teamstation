@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import type { Cleaner } from 'cleaners'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { TeamStationClient } from '../../common/api'
@@ -9,6 +9,7 @@ import { asEventInfo, type EventInfo } from '../../common/eventInfo'
 import type { UmpireGameBlock } from '../../common/umpireSchedule'
 import { userIdOfGumbo } from '../../common/userId'
 import { mapDocumentOf } from '../../test/mapFrameDom'
+import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { EventInfoTab } from './EventInfoTab'
 import type { RsvpEvent } from './EventRsvpModal'
@@ -135,6 +136,88 @@ async function click(selector: string): Promise<void> {
     button!.click()
     await Promise.resolve()
   })
+}
+/** Holds the mouse on it until its long press fires, then lets go. */
+async function longPress(selector: string): Promise<void> {
+  const node = document.querySelector<HTMLElement>(selector)
+  expect(node, selector).not.equals(null)
+  await act(async () => {
+    for (const type of ['mousedown', 'mouseup']) {
+      node!.dispatchEvent(
+        new window.MouseEvent(type, {
+          bubbles: true,
+          button: 0,
+          buttons: type === 'mousedown' ? 1 : 0
+        })
+      )
+      if (type === 'mousedown')
+        await new Promise(resolve => setTimeout(resolve, 600))
+    }
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+}
+/** Each notice the tab raised, with the tone it raised it in. */
+let raised: Array<{ message: string; tone?: 'error' }> = []
+/** The tab beside the shell's toast, which its notices go to. */
+function InfoWithToast({
+  client
+}: {
+  client: TeamStationClient
+}): React.ReactElement {
+  const [notice, setNotice] = useState<SuccessNotice>()
+  return (
+    <>
+      <EventInfoTab
+        client={client}
+        eventId="g1"
+        event={EVENT}
+        onNotice={(message, tone) => {
+          raised.push({ message, tone })
+          setNotice({ id: Date.now(), message, tone })
+        }}
+      />
+      <SuccessToast notice={notice} />
+    </>
+  )
+}
+async function renderWithToast(client: TeamStationClient): Promise<void> {
+  raised = []
+  const host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => {
+    root!.render(
+      <ThemeProvider>
+        <InfoWithToast client={client} />
+      </ThemeProvider>
+    )
+  })
+}
+/** The toast's message, outside the tab. */
+const toast = (): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>('[role="alert"]')].find(
+    node => node.closest('[data-testid="event-info"]') == null
+  )
+/**
+ * The notice shows in the toast, which floats over the page, and nowhere in
+ * the tab: no line of the tab's own pushes its cards down. A failure is
+ * raised with the error tone and drawn on the danger colour; a confirmation
+ * has no tone and keeps the blue tint.
+ */
+function expectOverlaid(message: string, tone?: 'error'): void {
+  expect(raised[raised.length - 1]).deep.equals({ message, tone })
+  const shown = toast()
+  expect(shown?.textContent).equals(message)
+  expect(getComputedStyle(shown!.parentElement!).backgroundColor).equals(
+    tone === 'error' ? 'rgba(186, 26, 26, 0.82)' : 'rgba(23, 105, 210, 0.82)'
+  )
+  let floating: HTMLElement | null = shown!
+  while (floating != null && getComputedStyle(floating).position !== 'absolute')
+    floating = floating.parentElement
+  expect(floating, 'the toast floats over the page').not.equals(null)
+  const tab = document.querySelector('[data-testid="event-info"]')!
+  expect(tab.textContent).not.includes(message)
+  expect(tab.querySelector('[aria-live="polite"]')).equals(null)
 }
 const clientFor = (info = initial()): TeamStationClient => {
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -313,6 +396,66 @@ describe('event Info location and family controls', () => {
       window.open = open
     }
   })
+  it('says over the page that directions are unavailable for a venue with no point while Google is down', async () => {
+    const client = clientFor({ ...initial(), venue: 'Demo Park' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    let openedUrl = ''
+    const open = window.open.bind(window)
+    window.open = url => {
+      openedUrl = String(url)
+      return null
+    }
+    try {
+      await renderWithToast(client)
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      })
+      const card = document.querySelector('[data-testid="event-location"]')!
+      expect(card.querySelector('iframe')).equals(null)
+      expect(card.querySelector('[aria-label="Loading map"]')).equals(null)
+      expect(card.querySelector('[role="alert"]')).equals(null)
+      expect(toast()).equals(undefined)
+      await click('[data-testid="event-directions"]')
+      expect(openedUrl).equals('')
+      expectOverlaid('Directions are unavailable right now.', 'error')
+    } finally {
+      window.open = open
+    }
+  })
+  it('says over the page that the address was copied, or could not be', async () => {
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    let copied = ''
+    let refuse = false
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text: string) => {
+          if (refuse) throw new Error('Clipboard refused')
+          copied = text
+        }
+      }
+    })
+    try {
+      await renderWithToast(
+        clientFor({ ...initial(), venue: 'Demo Park', address: '1 Demo Way' })
+      )
+      await longPress('[data-testid="event-directions"]')
+      expect(copied).equals('1 Demo Way')
+      expectOverlaid('Address copied')
+      refuse = true
+      await longPress('[data-testid="event-directions"]')
+      expectOverlaid('The address could not be copied. Try again.', 'error')
+    } finally {
+      if (clipboard == null)
+        delete (navigator as unknown as Record<string, unknown>).clipboard
+      else Object.defineProperty(navigator, 'clipboard', clipboard)
+    }
+  })
   it('shows a field-linked game’s warnings under its address, and none without them', async () => {
     const client = clientFor({
       ...initial(),
@@ -349,6 +492,36 @@ describe('event Info location and family controls', () => {
     expect(
       document.querySelector('[data-testid="event-field-warnings"]')
     ).equals(null)
+  })
+  it('shows a practice warning on its own below a game address', async () => {
+    const message = 'A practice is booked on Diamond from 5:30 PM to 7:00 PM'
+    await render(
+      clientFor({
+        ...initial(),
+        venue: 'Example Park',
+        address: '1 Example Way',
+        practiceWarnings: [{ eventId: 'practice', message }]
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-field-warnings"]')
+        ?.textContent
+    ).equals(message)
+  })
+  it('shows the assigned practice diamond beside the park name', async () => {
+    await render(
+      clientFor({
+        ...initial(),
+        eventKind: 'event',
+        eventType: 'practice',
+        venue: 'Example Park',
+        address: '1 Example Way',
+        practiceFieldName: 'North diamond'
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-place"]')?.textContent
+    ).equals('Example Park · North diamond')
   })
   it('titles a field-linked game with its venue and field, and routes to the field’s point', async () => {
     const client = clientFor({
@@ -443,12 +616,12 @@ describe('event Info location and family controls', () => {
     const info = console.info
     console.info = () => undefined
     try {
-      await render(client)
+      await renderWithToast(client)
       await click('[data-testid="event-directions"]')
       await act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0))
       })
-      expect(document.body.textContent).contains('Pop-ups are blocked.')
+      expectOverlaid('Pop-ups are blocked.', 'error')
     } finally {
       window.open = open
       console.info = info
@@ -605,6 +778,23 @@ describe('event Info location and family controls', () => {
     await click('Retry map')
     expect(mapDocumentOf(document.querySelector('iframe'))).includes('L.map')
     expect(document.body.textContent).not.includes('8:00 PM')
+  })
+  it('shows no map, no loading and no error while Google is down, keeping the address', async () => {
+    const client = clientFor({ ...initial(), address: '1 Demo Way' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    await render(client)
+    const card = document.querySelector('[data-testid="event-location"]')!
+    expect(card.querySelector('iframe')).equals(null)
+    expect(card.querySelector('[aria-label="Loading map"]')).equals(null)
+    expect(card.querySelector('[role="alert"]')).equals(null)
+    expect(card.textContent).not.includes('could not be located')
+    expect(card.textContent).not.includes('Retry map')
+    expect(card.textContent).includes('1 Demo Way')
   })
   it('leaves editing in Settings and places the map after the family cards', async () => {
     const client = clientFor({

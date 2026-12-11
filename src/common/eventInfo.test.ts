@@ -235,6 +235,50 @@ describe('event information contracts', () => {
         tileUrl: 'https://example.test/{z}/{x}/{y}'
       })
     ).property('latitude', null)
+    const tileUrl = 'https://example.test/{z}/{x}/{y}'
+    expect(
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: true
+      })
+    ).deep.equals({
+      latitude: null,
+      longitude: null,
+      tileUrl,
+      mapUnavailable: true
+    })
+    expect(() =>
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        mapUnavailable: 'yes'
+      })
+    ).throws()
+    // The text the point was resolved from, which an older server omits.
+    expect(
+      asEventLocation({
+        latitude: 40.5,
+        longitude: -73.5,
+        tileUrl,
+        resolvedFrom: '1 Demo Way'
+      })
+    ).deep.equals({
+      latitude: 40.5,
+      longitude: -73.5,
+      tileUrl,
+      resolvedFrom: '1 Demo Way'
+    })
+    expect(() =>
+      asEventLocation({
+        latitude: null,
+        longitude: null,
+        tileUrl,
+        resolvedFrom: 1
+      })
+    ).throws()
     expect(
       asEventInfo({
         id: 'e',
@@ -345,11 +389,42 @@ describe('the event info cleaner’s field', () => {
     longitude: -75.2191
   }
   it('keeps a game’s field with its id, name, size and point', () => {
+    expect(
+      asEventInfo({ ...answer, practiceFieldName: 'North diamond' })
+        .practiceFieldName
+    ).equals('North diamond')
     expect(asEventInfo({ ...answer, field: FIELD }).field).deep.equals(FIELD)
     expect(
       asEventInfo({ ...answer, field: { ...FIELD, size: 'T-ball' } }).field
         ?.size
     ).equals('T-ball')
+  })
+  it('keeps practice warnings optional and outside the installed field-warning enum', () => {
+    const practiceWarnings = [
+      {
+        eventId: 'event',
+        message: 'A practice is booked on Diamond from 5:30 PM to 7:00 PM'
+      }
+    ]
+    const fieldWarnings = [
+      { kind: 'sizeRemoved', message: 'The field size has changed' }
+    ]
+    expect(
+      asEventInfo({ ...answer, fieldWarnings, practiceWarnings })
+    ).deep.includes({ fieldWarnings, practiceWarnings })
+    expect(asEventInfo(answer)).not.property('practiceWarnings')
+    expect(() =>
+      asEventInfo({
+        ...answer,
+        practiceWarnings: [{ message: 'Missing event' }]
+      })
+    ).throws()
+    expect(() =>
+      asEventInfo({
+        ...answer,
+        fieldWarnings: [{ kind: 'practiceConflict', message: 'Wrong array' }]
+      })
+    ).throws()
   })
   it('leaves the field absent when the answer has none', () => {
     const info = asEventInfo(answer)

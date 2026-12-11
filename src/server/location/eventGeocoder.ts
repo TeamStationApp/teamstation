@@ -14,6 +14,28 @@ export interface EventGeocoder {
   lookup: (address: string) => Promise<Coordinates>
 }
 
+/**
+ * The geocoder's own refusal while too many lookups already wait on the
+ * provider, raised before the provider is asked. It says nothing about the
+ * provider being down: it stays a 503, and the Info tab offers Retry map.
+ */
+export const mapBusy = (): HttpError =>
+  new HttpError('unavailable', 'The map is busy. Try again shortly.', {
+    reason: 'mapBusy'
+  })
+
+/** A refusal `mapBusy` made. */
+export function isMapBusy(error: unknown): boolean {
+  if (!(error instanceof HttpError) || error.code !== 'unavailable')
+    return false
+  const details = error.details
+  return (
+    details != null &&
+    typeof details === 'object' &&
+    (details as { reason?: unknown }).reason === 'mapBusy'
+  )
+}
+
 export function photonCoordinates(raw: unknown): Coordinates {
   const features = isRecord(raw) ? raw.features : undefined
   const feature = Array.isArray(features) ? features[0] : undefined
@@ -54,13 +76,10 @@ export function eventGeocoder(
     'https://photon.komoot.io/api/'
   const doFetch = options.fetch ?? fetch
   const now = options.now ?? Date.now
-  // This cache belongs to the fallback provider. Google lookups always precede it
-  // and their coordinates never enter its indefinite positive cache.
+  // Photon and its indefinite positive cache serve only a server without
+  // Google: a Google outage is never answered from Photon, and Google
+  // coordinates never enter that cache.
   const google = options.googlePlaces
-  const fallback =
-    google == null
-      ? undefined
-      : eventGeocoder(db, { ...options, googlePlaces: undefined })
   const inFlight = new Map<string, Promise<Coordinates>>()
   const failed = new Map<string, number>()
   let tail: Promise<unknown> = Promise.resolve()
@@ -74,15 +93,9 @@ export function eventGeocoder(
       if (google != null) {
         const existing = inFlight.get(key)
         if (existing != null) return await existing
-        if (inFlight.size >= 8)
-          throw unavailable('The map is busy. Try again shortly.')
+        if (inFlight.size >= 8) throw mapBusy()
         const work = google
           .coordinates(address)
-          .catch(async (error: unknown) => {
-            if (!(error instanceof HttpError) || error.code !== 'unavailable')
-              throw error
-            return await fallback!.lookup(address)
-          })
           .finally(() => inFlight.delete(key))
         inFlight.set(key, work)
         return await work
@@ -122,8 +135,7 @@ export function eventGeocoder(
           throw unavailable(
             'The map is temporarily unavailable. Try again shortly.'
           )
-        if (asking >= 8)
-          throw unavailable('The map is busy. Try again shortly.')
+        if (asking >= 8) throw mapBusy()
         asking++
         const job = tail
           .then(async () => {

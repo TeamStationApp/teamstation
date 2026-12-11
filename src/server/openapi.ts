@@ -25,6 +25,7 @@ import {
   CLIP_MIN_MS,
   WALK_UP_PROVIDERS
 } from '../common/walkUpSong'
+import { practicePreviewPaths } from './autoScheduler/practicePreviewsOpenApi'
 import { schedulePreviewPaths } from './autoScheduler/schedulePreviewsOpenApi'
 import { createEventOperation, eventInfoPaths } from './events/eventInfoOpenApi'
 import { gamePlanPaths } from './games/gamePlansOpenApi'
@@ -3743,6 +3744,7 @@ export function openApiDocument(version: string): OpenApiDocument {
       ...venuePaths(errorResponse),
       ...schedulingSetupPaths(errorResponse),
       ...schedulePreviewPaths(errorResponse),
+      ...practicePreviewPaths(errorResponse),
       ...eventInfoPaths(errorResponse),
       ...gamePlanPaths(errorResponse),
       ...accountPaths,
@@ -4112,7 +4114,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Search public city and region reference data',
           description:
-            'Omitting kind keeps the city-reference response. Authenticated venue/address searches return up to five {id,name,address} suggestions, provider and attribution. Google Places is primary when configured; unavailable Google uses OpenStreetMap/Photon fallback. Valid empty Google results stay empty. Venue mode suggests named points of interest rather than streets or house numbers. Free text remains valid if lookup fails.',
+            'Omitting kind keeps the city-reference response. Authenticated venue/address searches return up to five {id,name,address} suggestions, provider and attribution. With Google Places configured it alone answers; while Google is unavailable the answer has no places and an empty attribution, and no other provider is asked. OpenStreetMap/Photon answers only a server without Google. Valid empty Google results stay empty. Venue mode suggests named points of interest rather than streets or house numbers. Free text remains valid if lookup fails.',
           parameters: [
             {
               name: 'session',

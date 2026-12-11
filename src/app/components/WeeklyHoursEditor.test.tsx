@@ -103,6 +103,29 @@ describe('the hours and blackout editors', () => {
     expect(WINDOW_OPEN_DEFAULT).deep.equals({ start: '17:00', end: '21:00' })
   })
 
+  it('offers only 00 and 30 minutes for practice hours, including a midnight closing time', async () => {
+    const changes: WeekdayHours[][] = []
+    await mount(
+      <WeeklyHoursEditor
+        minuteStep={30}
+        value={[{ weekday: 1, start: '17:00', end: '24:00' }]}
+        onChange={hours => changes.push(hours)}
+      />
+    )
+    await press('Hours: Monday, 5:00 PM – 12:00 AM')
+    await press('Opens 5:00 PM')
+    expect(hasLabel('Minute 00')).equals(true)
+    expect(hasLabel('Minute 05')).equals(false)
+    await tapLabel('Minute 30')
+    await tapText('Use time')
+    await press('Closes 12:00 AM')
+    await tapText('Use time')
+    await tapText('Done')
+    expect(changes).deep.equals([
+      [{ weekday: 1, start: '17:30', end: '24:00' }]
+    ])
+  })
+
   it('reads only when disabled', async () => {
     await mount(
       <View2>

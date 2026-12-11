@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
+import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
   FIELD_SIZES,
   fieldSizeLabel,
   type VenueDetail,
   type VenueField
 } from '../../common/venues'
-import { weeklyWindow } from '../../common/windowPeriods'
+import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
   Button,
   ButtonIcon,
@@ -42,12 +43,14 @@ export function FieldScreen({
   client,
   venueId,
   fieldId,
+  leagueId,
   onGone,
   pickPhoto = pickAccountPhoto
 }: {
   client: TeamStationClient
   venueId: string
   fieldId: string
+  leagueId?: string
   /** The field is not there any more. */
   onGone?: () => void
   pickPhoto?: typeof pickAccountPhoto
@@ -136,6 +139,11 @@ export function FieldScreen({
   }
   const ownHours =
     field.windows !== undefined ? field.windows != null : field.hours != null
+  const fieldWindows =
+    field.windows ??
+    (field.windows === undefined && field.hours != null
+      ? weeklyWindow(field.hours)
+      : (venue.defaultWindows ?? weeklyWindow(venue.defaultHours)))
   return (
     <Screen>
       <View style={styles.page}>
@@ -225,17 +233,16 @@ export function FieldScreen({
         </View>
         <View style={styles.section}>
           <SectionHeader title="Field sizes" />
+          {field.sizes.length === 0 && (
+            <Text style={styles.sentence}>Practice only</Text>
+          )}
           <ListCard>
             {FIELD_SIZES.map(size => (
               <CheckRow
                 key={size}
                 label={fieldSizeLabel(size)}
                 checked={field.sizes.includes(size)}
-                disabled={
-                  !editable ||
-                  busy ||
-                  (field.sizes.length === 1 && field.sizes.includes(size))
-                }
+                disabled={!editable || busy}
                 onToggle={() => {
                   const next = field.sizes.includes(size)
                     ? field.sizes.filter(item => item !== size)
@@ -306,24 +313,23 @@ export function FieldScreen({
           )}
           <TimeWindowsEditor
             label="Field hours"
-            value={
-              field.windows ??
-              (field.windows === undefined && field.hours != null
-                ? weeklyWindow(field.hours)
-                : (venue.defaultWindows ?? weeklyWindow(venue.defaultHours)))
-            }
+            value={fieldWindows}
             disabled={!editable || !ownHours || busy}
             onChange={windows => {
               save({ windows }, 'Time windows saved.').catch(() => undefined)
             }}
           />
           <Text style={styles.subhead}>Blackout days</Text>
-          {venue.defaultBlackouts.length > 0 && (
+          {(venue.defaultBlackouts.length > 0 ||
+            venue.defaultTimedBlackouts.length > 0) && (
             <>
               <Text style={styles.sentence}>
                 The venue is also closed on these days:
               </Text>
-              <BlackoutRangeList dates={venue.defaultBlackouts} />
+              <BlackoutRangeList
+                dates={venue.defaultBlackouts}
+                timedValue={venue.defaultTimedBlackouts}
+              />
               <Text style={styles.sentence}>
                 This field’s own blackout days:
               </Text>
@@ -331,6 +337,12 @@ export function FieldScreen({
           )}
           <BlackoutDatesEditor
             value={field.blackouts}
+            timedValue={field.timedBlackouts}
+            onTimedChange={timedBlackouts => {
+              save({ timedBlackouts }, 'Blackout days saved.').catch(
+                () => undefined
+              )
+            }}
             disabled={!editable || busy}
             empty="No blackout days for this field."
             onChange={dates => {
@@ -340,6 +352,15 @@ export function FieldScreen({
             }}
           />
         </View>
+        {leagueId != null && (
+          <LeagueHoursSection
+            key={`${leagueId}:${fieldId}`}
+            client={client}
+            leagueId={leagueId}
+            fieldId={fieldId}
+            fieldWindows={fieldWindows}
+          />
+        )}
       </View>
       {choosingDates && (
         <PickerDialog
@@ -367,6 +388,122 @@ export function FieldScreen({
         </PickerDialog>
       )}
     </Screen>
+  )
+}
+
+/** The league can impose limits on any field, regardless of who owns its venue. */
+function LeagueHoursSection({
+  client,
+  leagueId,
+  fieldId,
+  fieldWindows
+}: {
+  client: TeamStationClient
+  leagueId: string
+  fieldId: string
+  fieldWindows: WindowPeriod[]
+}): React.ReactElement | null {
+  const styles = getStyles(useTheme())
+  const [name, setName] = useState('')
+  const [hours, setHours] = useState<LeagueFieldWindows>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [revision, setRevision] = useState(0)
+  const begin = useLatestRequest()
+  useEffect(() => {
+    const current = begin()
+    async function load(): Promise<void> {
+      const league = await client.group({ kind: 'league', id: leagueId })
+      if (!current() || !league.canManage) return
+      setName(league.group.name)
+      const result = await client.leagueFieldHours(leagueId, fieldId)
+      if (current()) setHours(result)
+    }
+    setError('')
+    load().catch(() => {
+      if (current()) setError('The league’s field hours could not load.')
+    })
+  }, [begin, client, leagueId, fieldId, revision])
+
+  function save(changes: Partial<Omit<LeagueFieldWindows, 'fieldId'>>): void {
+    if (hours == null || busy) return
+    setBusy(true)
+    setError('')
+    const { windows, blackouts, timedBlackouts } = hours
+    client
+      .saveLeagueFieldHours(leagueId, fieldId, {
+        windows,
+        blackouts,
+        timedBlackouts,
+        ...changes
+      })
+      .then(
+        result => {
+          setHours(result)
+          setBusy(false)
+        },
+        () => {
+          setError('The league’s changes could not be saved. Try again.')
+          setBusy(false)
+        }
+      )
+  }
+  if (name === '' && error === '') return null
+  return (
+    <View style={styles.section}>
+      {name !== '' && <SectionHeader title={`${name} hours`} />}
+      {error !== '' && (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      )}
+      {hours == null ? (
+        error !== '' && (
+          <Button
+            label="Retry league hours"
+            kind="text"
+            onPress={() => {
+              setRevision(value => value + 1)
+            }}
+          />
+        )
+      ) : (
+        <>
+          <CheckRow
+            label="Use league hours"
+            detail="Limit when this league can schedule on the field."
+            checked={hours.windows != null}
+            disabled={busy}
+            onToggle={() => {
+              save({ windows: hours.windows == null ? fieldWindows : null })
+            }}
+          />
+          {hours.windows != null && (
+            <TimeWindowsEditor
+              label="League hours"
+              value={hours.windows}
+              disabled={busy}
+              onChange={windows => {
+                save({ windows })
+              }}
+            />
+          )}
+          <Text style={styles.subhead}>League blackout days</Text>
+          <BlackoutDatesEditor
+            value={hours.blackouts}
+            timedValue={hours.timedBlackouts}
+            disabled={busy}
+            empty="No blackout days for this league."
+            onChange={blackouts => {
+              save({ blackouts })
+            }}
+            onTimedChange={timedBlackouts => {
+              save({ timedBlackouts })
+            }}
+          />
+        </>
+      )}
+    </View>
   )
 }
 

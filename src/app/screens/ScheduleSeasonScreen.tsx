@@ -18,6 +18,7 @@ import {
   Button,
   HandoffView,
   ListCard,
+  ListRow,
   Screen,
   SectionHeader,
   useHandoff,
@@ -47,11 +48,13 @@ function plural(count: number, one: string): string {
 export function ScheduleSeasonScreen({
   client,
   leagueId,
-  seasonId
+  seasonId,
+  onOpenPractices
 }: {
   client: TeamStationClient
   leagueId: string
   seasonId: string
+  onOpenPractices?: () => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -287,10 +290,16 @@ export function ScheduleSeasonScreen({
         )}
         <SectionHeader
           title="Blackout days"
-          note={String(settings.blackouts.length)}
+          note={String(
+            settings.blackouts.length + (settings.timedBlackouts?.length ?? 0)
+          )}
         />
         <BlackoutDatesEditor
           value={settings.blackouts}
+          timedValue={settings.timedBlackouts}
+          onTimedChange={timedBlackouts => {
+            save({ timedBlackouts }, 'Blackout days saved.')
+          }}
           disabled={busy}
           today={settings.startsOn}
           empty="No blackout days. Games may be played any day of the season."
@@ -298,6 +307,11 @@ export function ScheduleSeasonScreen({
             save({ blackouts }, 'Blackout days saved.')
           }}
         />
+        {onOpenPractices != null && (
+          <ListCard>
+            <ListRow title="Practices" onPress={onOpenPractices} />
+          </ListCard>
+        )}
         <SectionHeader title="Choose required field size" />
         <ActionList bounded>
           {FIELD_SIZES.map(size => (
@@ -346,6 +360,12 @@ export function ScheduleSeasonScreen({
         />
         <ListCard>
           {setup?.fields.map(field => {
+            // A cached, previously chosen field can still be removed.
+            if (
+              field.sizes.length === 0 &&
+              settings.fieldIds?.includes(field.id) !== true
+            )
+              return null
             const compatible =
               !field.deleted && field.sizes.includes(settings.fieldSize)
             return (
@@ -480,6 +500,7 @@ export function ScheduleSeasonScreen({
       </View>
       {picking && setup != null && (
         <FieldPickerScene
+          forGames
           client={client}
           onClose={() => {
             setPicking(false)

@@ -241,11 +241,15 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{id}` | — | GET | — |
 | `/leagues/{id}/people` | — | GET | — |
 | `/leagues/{id}/people/{userId}` | — | GET | — |
+| `/leagues/{leagueId}/fields/{fieldId}/league-hours` | GET, PUT | — | — |
 | `/leagues/{leagueId}/games-to-reschedule` | — | GET | — |
 | `/leagues/{leagueId}/me/umpire-availability` | GET, PUT | — | — |
+| `/leagues/{leagueId}/schedule-clearings` | — | — | POST |
 | `/leagues/{leagueId}/schedule-previews` | — | — | POST |
 | `/leagues/{leagueId}/schedule-previews/latest` | — | — | GET |
+| `/leagues/{leagueId}/practice-previews/preparations` | — | — | POST |
 | `/leagues/{leagueId}/schedule-previews/preparations` | — | — | POST |
+| `/leagues/{leagueId}/schedule-sends` | — | — | POST |
 | `/leagues/{leagueId}/schedule-setup` | — | GET, PUT | — |
 | `/leagues/{leagueId}/sponsors` | GET | — | — |
 | `/leagues/{leagueId}/sponsors/logos` | POST | — | — |
@@ -347,6 +351,10 @@ The following table groups the published API contract by path and method. A cell
 | `/relationship-requests/{id}/decline` | — | POST | — |
 | `/relationship-requests/{id}/resend` | — | POST | — |
 | `/relationship-requests/{id}/withdraw` | — | POST | — |
+| `/practice-previews/{id}` | — | — | GET, DELETE |
+| `/practice-previews/{id}/preparation` | — | — | DELETE |
+| `/practice-previews/{id}/publications` | — | — | POST |
+| `/practice-previews/{id}/result` | — | — | PUT |
 | `/schedule-previews/{previewId}` | — | — | GET, PUT |
 | `/schedule-previews/{previewId}/preparation` | — | — | DELETE |
 | `/schedule-previews/{previewId}/publications` | — | — | POST |
@@ -362,6 +370,7 @@ The following table groups the published API contract by path and method. A cell
 | `/seasons/{id}/people/{userId}` | — | GET | — |
 | `/seasons/{seasonId}/games` | — | GET | — |
 | `/seasons/{seasonId}/memberships/{teamId}` | PUT, DELETE | — | — |
+| `/seasons/{seasonId}/practice-settings` | GET, PUT | — | — |
 | `/seasons/{seasonId}/schedule-settings` | GET, PUT | — | — |
 | `/seasons/{seasonId}/standings` | — | GET | — |
 | `/seasons/{seasonId}/stats` | — | GET | — |

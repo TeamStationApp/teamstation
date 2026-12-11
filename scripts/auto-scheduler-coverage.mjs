@@ -59,6 +59,37 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
+  'src/server/autoScheduler/send.unit.test.ts',
+  'src/server/groups/requestDecisions.unit.test.ts',
+  'src/server/schedule/pendingProjection.unit.test.ts',
+  'src/server/notifications/inbox.unit.test.ts',
+  'src/server/notifications/pendingRequests.test.ts',
+  'src/server/notifications/inboxProjection.test.ts',
+  'src/migrate/practiceSchedulingMigrations.unit.test.ts',
+  'src/common/api.test.ts',
+  'src/common/practiceScheduler/device.test.ts',
+  'src/server/venues/teamEventHolds.unit.test.ts',
+  'src/server/autoScheduler/clear.unit.test.ts',
+  'src/server/autoScheduler/managerDecisions.test.ts',
+  'src/server/schedule/visibleGames.unit.test.ts',
+  'src/server/routes/schedulePreviewRoutes.unit.test.ts',
+  'src/common/gameApprovals.test.ts',
+  'src/server/autoScheduler/practices.unit.test.ts',
+  'src/server/autoScheduler/practiceInput.unit.test.ts',
+  'src/server/routes/practicePreviewRoutes.unit.test.ts',
+  'src/server/middleware/apiRateLimits.test.ts',
+  'src/server/routes/eventInfoWarnings.unit.test.ts',
+  'src/server/events/teamEventSeasons.unit.test.ts',
+  'src/common/practiceSettings.test.ts',
+  'src/common/practiceScheduler/buildPractices.test.ts',
+  'src/server/scheduler/practiceSettings.unit.test.ts',
+  'src/common/blackouts.test.ts',
+  'src/common/leagueFieldWindows.test.ts',
+  'src/server/venues/leagueFieldWindows.unit.test.ts',
+  'src/server/routes/schedulingSetupRoutes.unit.test.ts',
+  'src/server/autoScheduler/blackoutBookings.unit.test.ts',
+  'src/server/venues/fieldWarnings.unit.test.ts',
+  'src/server/venues/venues.unit.test.ts',
   // M1: the venue registry, availability and ownership.
   'src/migrate/migrations/077venues.integration.test.ts',
   'src/app/web/mapFrame.test.ts',
@@ -71,6 +102,15 @@ const tsSuites = [
   'src/server/routes/venues.integration.test.ts',
   'src/server/notifications/venueNotifications.integration.test.ts',
   'src/server/location/googlePlaces.test.ts',
+  // No map and no suggestions while Google Places is down, and the
+  // geocoder's own busy refusal kept apart from it.
+  'src/server/location/eventGeocoder.unit.test.ts',
+  'src/server/routes/eventLocation.unit.test.ts',
+  'src/server/routes/location.unit.test.ts',
+  // A phone keeps an event's point through a Google outage.
+  'src/app/sync/cachingClient.test.ts',
+  // A Google outage reported to crash reporting at a slow rate.
+  'src/server/location/googleOutage.unit.test.ts',
   'src/server/media/images.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/jsonBody.integration.test.ts',
@@ -107,6 +147,7 @@ const tsSuites = [
   'src/server/auth/apiKeyFamilies.test.ts',
   'src/server/autoScheduler/devicePreview.unit.test.ts',
   'src/server/scheduler/deviceSettings.unit.test.ts',
+  'src/server/scheduler/managerSetup.unit.test.ts',
   'src/server/routes/devicePreviews.unit.test.ts',
   'src/common/deviceScheduling.test.ts',
   'src/common/observability/errors.test.ts',
@@ -173,6 +214,8 @@ const appSuites = [
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
   'src/app/screens/EventInfoTab.test.tsx',
+  // The event page hands the Info tab's notices to the shell's toast.
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
   'src/app/screens/GameFormScreen.create.test.tsx',
   'src/app/screens/GameFormScreen.edit.test.tsx',
   'src/app/components/EventVenueFields.test.tsx',
@@ -180,6 +223,9 @@ const appSuites = [
   'src/app/screens/AutoSchedulerScreen.test.tsx',
   'src/app/screens/SeasonScheduleGrid.test.tsx',
   'src/app/screens/ScheduleSeasonScreen.test.tsx',
+  'src/app/screens/PracticePreviewScreen.test.tsx',
+  'src/app/screens/SeasonPracticesScreen.test.tsx',
+  'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
   'src/app/screens/SchedulePreviewScreen.test.tsx',
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.

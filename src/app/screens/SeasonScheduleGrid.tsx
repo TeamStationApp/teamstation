@@ -20,6 +20,7 @@ import {
   type VerticalToggleOption
 } from '../components/VerticalToggle'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { changesNotSent } from './ScheduleSendSheet'
 
 type TextInputInstance = React.ComponentRef<typeof TextInput>
 
@@ -176,6 +177,7 @@ export function SeasonScheduleGrid({
   disabled = false,
   onEdit,
   onSaveNumber,
+  onOpenPractices,
   onOpenSeason,
   onOpenSeasonPage,
   onChooseDays,
@@ -194,6 +196,7 @@ export function SeasonScheduleGrid({
     value: number
   ) => Promise<string | null>
   /** Opens the season's other constraints. */
+  onOpenPractices?: (seasonId: string) => void
   onOpenSeason: (seasonId: string) => void
   /** Opens the season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
@@ -248,6 +251,9 @@ export function SeasonScheduleGrid({
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${season.name}`}
+                accessibilityHint={
+                  changesNotSent(season) ? 'Changes not sent' : undefined
+                }
                 style={({ pressed }) => [
                   styles.nameLink,
                   pressed && styles.pressed
@@ -262,6 +268,9 @@ export function SeasonScheduleGrid({
                 >
                   {season.name}
                 </Text>
+                {changesNotSent(season) && (
+                  <Text style={styles.sendStatus}>Changes not sent</Text>
+                )}
               </Pressable>
             </View>
           ))}
@@ -286,6 +295,17 @@ export function SeasonScheduleGrid({
               >
                 Other Constraints
               </Text>
+              {onOpenPractices != null && (
+                <Text
+                  style={[
+                    styles.cell,
+                    styles.headText,
+                    { width: theme.rem(8) }
+                  ]}
+                >
+                  Practices
+                </Text>
+              )}
             </View>
             {seasons.map(season => (
               <View key={season.id} style={row}>
@@ -361,6 +381,18 @@ export function SeasonScheduleGrid({
                 >
                   <Text style={[styles.value, styles.link]}>Change</Text>
                 </Pressable>
+                {onOpenPractices != null && (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={`${season.name}: Practices`}
+                    style={[styles.cell, { width: theme.rem(8) }]}
+                    onPress={() => {
+                      onOpenPractices(season.id)
+                    }}
+                  >
+                    <Text style={[styles.value, styles.link]}>Practices</Text>
+                  </Pressable>
+                )}
               </View>
             ))}
           </WideTable>
@@ -421,6 +453,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
   seasonName: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1)
+  },
+  sendStatus: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.75),
+    color: theme.secondaryTextColor
   },
   name: { paddingHorizontal: theme.rem(1) },
   cell: {

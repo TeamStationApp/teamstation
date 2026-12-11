@@ -202,6 +202,37 @@ describe('the event page’s automatic and explicit sections', () => {
     expect(row()).equals(null)
   })
 
+  it('hands the Info tab’s notices to the shell’s toast', async () => {
+    const { client } = fixture()
+    const info = await client.eventInfo('g1')
+    client.eventInfo = async () => ({ ...info, venue: 'Demo Park' })
+    client.eventLocation = async () => ({
+      latitude: null,
+      longitude: null,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      mapUnavailable: true
+    })
+    const shown: Array<[string, 'error' | undefined]> = []
+    await render({
+      client,
+      gameId: 'g1',
+      onNotice: (message, tone) => {
+        shown.push([message, tone])
+      }
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[data-testid="event-directions"]')!
+        .click()
+    })
+    expect(shown).deep.equals([
+      ['Directions are unavailable right now.', 'error']
+    ])
+  })
+
   it('keeps hero button dimensions fixed as capabilities change and opens DJ separately', async () => {
     const { client, game } = fixture()
     let dj = 0

@@ -9,6 +9,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
 import { asCalendarDate, isRecord } from './groupCreation'
@@ -58,6 +59,7 @@ export interface ScheduleSettings {
   startsOn: string
   endsOn: string
   blackouts: string[]
+  timedBlackouts?: TimedBlackout[]
   /**
    * The weekly game windows, each period in force from its `from` date
    * through its `until`, or until the next period or the season's end.
@@ -225,6 +227,9 @@ export function asScheduleSettings(raw: unknown): ScheduleSettings {
     startsOn,
     endsOn,
     blackouts: asBlackouts(raw.blackouts ?? []),
+    ...(raw.timedBlackouts === undefined
+      ? {}
+      : { timedBlackouts: asTimedBlackouts(raw.timedBlackouts) }),
     windows: asWindowPeriods(raw.windows ?? [])
   }
 }
@@ -269,6 +274,7 @@ export function defaultScheduleSettings(season: {
     startsOn: season.startsOn ?? `${season.year}-01-01`,
     endsOn: season.endsOn ?? `${season.year}-12-31`,
     blackouts: [],
+    timedBlackouts: [],
     windows: []
   }
 }
@@ -301,6 +307,7 @@ const asWireSettings: Cleaner<ScheduleSettings> = asObject({
   startsOn: asString,
   endsOn: asString,
   blackouts: asArray(asString),
+  timedBlackouts: asOptional(asTimedBlackouts, []),
   windows: asArray(asWirePeriod)
 })
 
@@ -313,8 +320,15 @@ export const asSeasonScheduleSettings = asObject({
 })
 export type SeasonScheduleSettings = ReturnType<typeof asSeasonScheduleSettings>
 
+/** Older setups omit a stamp; a season with no recorded change or send has null. */
+function asScheduleStamp(raw: unknown): string | null | undefined {
+  return raw === undefined ? undefined : asNullableString(raw)
+}
+
 /** One of the league's seasons, as the setup lists them. */
 const asWireSetupSeason = asObject({
+  changedAt: asScheduleStamp,
+  sentAt: asScheduleStamp,
   id: asString,
   name: asString,
   year: asNumber,
@@ -337,13 +351,22 @@ const asWireSetupSeason = asObject({
 })
 export type SetupSeason = Omit<
   ReturnType<typeof asWireSetupSeason>,
-  'seasonDates'
-> & { seasonDates?: { startsOn: string; endsOn: string } }
+  'seasonDates' | 'changedAt' | 'sentAt'
+> & {
+  changedAt?: string | null
+  sentAt?: string | null
+  seasonDates?: { startsOn: string; endsOn: string }
+}
 
-/** A season of the setup; one from a server without its own dates has none. */
+/** Keep missing fields absent on setup responses from older servers. */
 export function asSetupSeason(raw: unknown): SetupSeason {
-  const { seasonDates, ...season } = asWireSetupSeason(raw)
-  return seasonDates == null ? season : { ...season, seasonDates }
+  const { seasonDates, changedAt, sentAt, ...season } = asWireSetupSeason(raw)
+  return {
+    ...season,
+    ...(seasonDates == null ? {} : { seasonDates }),
+    ...(changedAt === undefined ? {} : { changedAt }),
+    ...(sentAt === undefined ? {} : { sentAt })
+  }
 }
 
 /** A field in the registry the run may use, and whose venue it is. */

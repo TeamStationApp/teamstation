@@ -3,9 +3,20 @@
 ## Unreleased
 
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
+- added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
+- added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
+- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
+- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice date window.
+- added: Venue owners can create practice-only fields by leaving every game size unchecked.
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
+- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
+- added: Games respect timed blackout periods on venues, fields and seasons.
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
 - changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
+- changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
+- changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
 - fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
 - fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account
 - fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match

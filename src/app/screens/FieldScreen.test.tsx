@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
+import { asGroupDetail } from '../../common/publicGroups'
 import type { VenueDetail } from '../../common/venues'
 import {
   fill,
@@ -56,6 +58,19 @@ function fakeClient(
   return record
 }
 
+const leagueDetail = (canManage: boolean): ReturnType<typeof asGroupDetail> =>
+  asGroupDetail({
+    group: { kind: 'league', id: 'lea_a', name: 'Demo League' },
+    parents: [],
+    children: [],
+    participatingSeasons: [],
+    competingTeams: [],
+    staff: [],
+    games: [],
+    nonMemberView: false,
+    canManage
+  })
+
 const owned = (fieldOverrides = {}): VenueDetail =>
   venueDetail({
     defaultBlackouts: ['2027-07-04', '2027-07-05'],
@@ -106,7 +121,12 @@ describe('the field screen', () => {
   it('reads only for someone who does not own the venue', async () => {
     const record = fakeClient(
       venueDetail({
-        fields: [venueField({ pin: { latitude: 40.021, longitude: -75.221 } })]
+        fields: [
+          venueField({
+            sizes: [],
+            pin: { latitude: 40.021, longitude: -75.221 }
+          })
+        ]
       })
     )
     await mount(
@@ -117,6 +137,10 @@ describe('the field screen', () => {
       />
     )
     expect(text()).includes('The pin marks the field.')
+    expect(text()).includes('Practice only')
+    await tapLabel('46/60')
+    expect(record.updates).deep.equals([])
+    expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
     expect(hasLabel('Add photo')).equals(false)
     expect(hasLabel('Add blackout dates')).equals(false)
@@ -131,6 +155,87 @@ describe('the field screen', () => {
       },
       foreignTiles: false
     })
+  })
+
+  it('lets a league admin narrow a field even at a venue they cannot edit', async () => {
+    const venue = venueDetail({ fields: [venueField()] })
+    const record = fakeClient(venue)
+    record.client.group = async () => leagueDetail(true)
+    const overrides: LeagueFieldWindows = {
+      fieldId: 'fld_one',
+      windows: null,
+      blackouts: ['2027-03-10'],
+      timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+    }
+    let attempts = 0
+    record.client.leagueFieldHours = async (leagueId, fieldId) => {
+      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
+      if (++attempts === 1) throw new Error('offline')
+      return overrides
+    }
+    const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
+    record.client.saveLeagueFieldHours = async (leagueId, fieldId, changes) => {
+      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
+      writes.push(changes)
+      if (writes.length === 1) throw new Error('offline')
+      return { fieldId, ...changes }
+    }
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    expect(text()).includes('DEMO LEAGUE HOURS')
+    expect(text()).includes('could not load')
+    await press('Retry league hours')
+    await settle()
+    expect(hasLabel('Field name')).equals(false)
+    await tapLabel('Use league hours')
+    await settle()
+    expect(text()).includes('could not be saved')
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[1].windows).deep.equals([
+      { from: '0001-01-01', hours: venue.defaultHours }
+    ])
+    await tapLabel(
+      'League hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
+    )
+    await tapText('Closed')
+    await tapText('Done')
+    await settle()
+    expect(writes[2].windows?.[0].hours).deep.equals([])
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[3].windows).equals(null)
+    await press('Remove blackout Wednesday, March 10, 2027')
+    await settle()
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(writes.at(-1)).deep.equals({
+      windows: null,
+      blackouts: [],
+      timedBlackouts: []
+    })
+    expect(record.updates).deep.equals([])
+  })
+
+  it('hides league controls from a venue editor who does not administer the league', async () => {
+    const record = fakeClient(owned())
+    record.client.group = async () => leagueDetail(false)
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_b"
+      />
+    )
+    expect(hasLabel('Field name')).equals(true)
+    expect(hasLabel('Use league hours')).equals(false)
   })
 
   it('saves its name, sizes, photo and pin for an owner', async () => {
@@ -191,10 +296,11 @@ describe('the field screen', () => {
     expect(text()).includes('Pin saved.')
   })
 
-  it('keeps its last size, and shows a failed save', async () => {
-    const record = fakeClient(
-      owned({ sizes: ['50/70'] }),
-      () => new Error('Refused')
+  it('turns a field into a practice-only field and shows a failed change back to game use', async () => {
+    const record = fakeClient(owned({ sizes: ['50/70'] }), changes =>
+      Array.isArray(changes.sizes) && changes.sizes.length === 0
+        ? owned({ sizes: [] })
+        : new Error('Refused')
     )
     await mount(
       <FieldScreen
@@ -206,11 +312,39 @@ describe('the field screen', () => {
     // T-ball is a size of its own, beside 46/60.
     expect(hasLabel('T-ball')).equals(true)
     expect(hasLabel('46/60')).equals(true)
+    expect(text()).not.includes('Practice only')
     await tapLabel('50/70')
-    expect(record.updates).deep.equals([])
+    await settle()
+    expect(record.updates).deep.equals([{ sizes: [] }])
+    expect(text()).includes('Practice only')
     await tapLabel('60/90')
     await settle()
+    expect(record.updates).deep.equals([{ sizes: [] }, { sizes: ['60/90'] }])
     expect(text()).includes('Refused')
+    expect(text()).includes('Practice only')
+  })
+
+  it('shows venue timed closures as inherited and saves only the field’s spans', async () => {
+    const span = { date: '2027-04-04', start: '09:00', end: '13:00' }
+    const venue = owned({ timedBlackouts: [span] })
+    venue.defaultBlackouts = []
+    venue.defaultTimedBlackouts = [{ ...span, date: '2027-04-05' }]
+    const record = fakeClient(venue, () => new Error('Save refused'))
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(text()).includes('Apr 5, 9:00 AM – 1:00 PM')
+    expect(
+      hasLabel('Remove blackout Monday, April 5, 2027, 9:00 AM – 1:00 PM')
+    ).equals(false)
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle()
+    expect(record.updates).deep.equals([{ timedBlackouts: [] }])
+    expect(text()).includes('Save refused')
   })
 
   it('sets its dates, hours and blackouts', async () => {
