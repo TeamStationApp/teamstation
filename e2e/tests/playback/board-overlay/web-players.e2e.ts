@@ -229,6 +229,10 @@ async function liveStamped(ctx: HarnessContext): Promise<void> {
   print('the live player after the outage', stalled)
   const beforeBreak = await readFrames(m, t0)
   await m.openLink({ link: url })
+  // Room for every request until the end is judged: Chrome keeps 250
+  // resource timings by default and drops the rest, and the page polls the
+  // wall timeline every 4 s for the remaining minutes.
+  await probe(m, 'performance.setResourceTimingBufferSize(100000); return true')
   await until(m, PICTURE_READY, 'the programme showed a picture again')
   // A moment for the player to settle where it starts.
   await pause(6000)
