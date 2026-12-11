@@ -62,6 +62,15 @@ export const EXCUSED: Record<string, Record<string, string>> = {
   schedule: {
     'no-audio':
       'Schedule plays its only videos, the sponsor sample and the reel preview, muted, and its sponsor spec asserts it, so a missing audio track changes nothing a person hears.'
+  },
+  // Umpire management, all of it on the web.
+  umpires: {
+    'app-crash':
+      'Every umpires scenario runs on the web: umpire management has no app surface, so there is no app process to crash.',
+    'frozen-video':
+      "Umpires' screens play no video: no spec opens a video element or a stream.",
+    'no-audio':
+      'Umpires plays no sound: no spec opens a video element or a stream.'
   }
 }
 

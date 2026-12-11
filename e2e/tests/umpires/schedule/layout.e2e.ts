@@ -416,7 +416,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: ['api-garbage'],
   manual: false,
   scenarios: {
     // The compact table: seven equal fixed columns, the sign-up and
