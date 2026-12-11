@@ -187,6 +187,70 @@ export interface HarnessDeps {
   mailPollMs?: number
   /** How a handed stack's machine is reached (`mason ssh`), for its database forward. */
   remoteFor?: (machine: string) => MachineRemote
+  /** How long the scenario's own work may run (`scenarioCeilingMs`). */
+  scenarioCeilingMs?: number
+}
+
+/**
+ * How long a scenario's own work may run: the sweep's whole-run ceiling,
+ * max(10 min, 3 × the manifest's `minutes`), applied to the scenario's own
+ * work alone (its device waits come before it and are not counted).
+ */
+export function scenarioCeilingMs(minutes: number): number {
+  return Math.max(10, 3 * minutes) * 60_000
+}
+
+/**
+ * Waits for `work` with a timer that holds the process up meanwhile: a
+ * scenario awaiting a promise nothing else holds (a socket that closed before
+ * it opened) would otherwise let Node drain and exit with no result and its
+ * fault still set. Past `ms` it fails as a harness error; the work is not
+ * stopped, so the caller must refuse what it asks after that (`runScenario`
+ * ends its context first).
+ */
+export async function settledWithin<T>(
+  work: Promise<T>,
+  ms: number,
+  what: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ceiling = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new HarnessError(`${what} ran past its ceiling of ${ms} ms`))
+    }, ms)
+  })
+  try {
+    return await Promise.race([work, ceiling])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * `control` with each of its calls, its groups' (`jev`, `pages`) too,
+ * refused once `check` throws: a scenario
+ * still running past its ceiling may not touch the stack after its run ended.
+ */
+export function endsWithScenario<T extends object>(
+  control: T,
+  check: () => void
+): T {
+  const guarded: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(control)) {
+    if (typeof value === 'function')
+      guarded[key] = (...args: unknown[]) => {
+        check()
+        return (value as (...a: unknown[]) => unknown).apply(control, args)
+      }
+    else if (
+      value != null &&
+      typeof value === 'object' &&
+      !Array.isArray(value)
+    )
+      guarded[key] = endsWithScenario(value, check)
+    else guarded[key] = value
+  }
+  return guarded as T
 }
 
 /** The mailbox a harness run's addresses are on: the stack's mail capture keeps it all. */
@@ -958,6 +1022,17 @@ async function runScenarioInRun(
   // the devices, last attached first.
   const sessions: WebSession[] = []
   const detaches: Array<() => Promise<void>> = []
+  // Set once the scenario settled or ran past its ceiling: a scenario still
+  // running after that (a slow call that came back late) may not open a
+  // browser or a device, take a checkpoint or touch the stack, so nothing
+  // it does outlives the cleanup below.
+  let ended = false
+  const stillRunning = (what: string): void => {
+    if (ended)
+      throw new HarnessError(
+        `the scenario ${scenario} asked to ${what} after it ended`
+      )
+  }
   let faultSet: StackControl | undefined
   let clearRules: (() => Promise<void>) | undefined
   let builds: ReturnType<typeof stackBuilds> | undefined
@@ -1089,15 +1164,24 @@ async function runScenarioInRun(
     })
     const running = checkpoints
 
+    // Everything the scenario reaches the stack through (its control, its
+    // builds, `fixture`, `mail`) is refused once it ended; the harness keeps
+    // `control` and `builds` for its own clean-up.
+    const stackUse = (): void => {
+      stillRunning('use the stack')
+    }
+    const scenarioStack =
+      control == null ? undefined : endsWithScenario(control, stackUse)
     // A fault applies to the whole stack, so only a spec that holds its stack
     // alone may set one; the runner's own `--fault` uses `control` directly.
     const scenarioControl =
-      control == null ? undefined : exclusiveFaults(control, spec)
+      scenarioStack == null ? undefined : exclusiveFaults(scenarioStack, spec)
     builds =
       control != null && handoff.stack.services.includes('stack-builds')
         ? stackBuilds(control, spec)
         : undefined
-    const offered = builds
+    const offered =
+      builds == null ? undefined : endsWithScenario(builds, stackUse)
     const stack: HarnessStackHandle = {
       get builds(): StackBuilds {
         if (offered == null) throw new BlockedError(NO_STACK_BUILDS)
@@ -1217,6 +1301,7 @@ async function runScenarioInRun(
       },
       fault,
       browser: async (size, emulation: Emulation = {}) => {
+        stillRunning('open a browser')
         if (handoff.browser == null) {
           throw new BlockedError('no browser: the runner opened none')
         }
@@ -1266,6 +1351,8 @@ async function runScenarioInRun(
             close
           }
           await permissions.opened(session, browser)
+          // Opened after the scenario ended: cleanup may already have run.
+          stillRunning('open a browser')
           sessions.push(session)
           watch(m, { deviceClass: session.deviceClass })
           return session
@@ -1282,22 +1369,25 @@ async function runScenarioInRun(
         return appLinks().scheme
       },
       appLinks,
-      installApp: async (role, kind) =>
-        await installWith(live.installer, role, kind),
+      installApp: async (role, kind) => {
+        stillRunning('install an app')
+        return await installWith(live.installer, role, kind)
+      },
       lastDevice: () => {
         const target = targets[targets.length - 1]
         if (target == null) throw new HarnessError('No device is attached yet')
         return target.device
       },
       fixture: async name => {
-        if (control == null) {
+        if (scenarioStack == null) {
           throw new BlockedError('this stack has no seed route')
         }
-        const manifest = await control.seed(name)
+        const manifest = await scenarioStack.seed(name)
         worlds.push(manifest)
         return manifest
       },
       signIn: async (role, on) => {
+        stillRunning(`sign "${role}" in`)
         let account
         try {
           account = findAccount(role, worlds, undefined)
@@ -1319,13 +1409,13 @@ async function runScenarioInRun(
       },
       address: freshAddresses(HARNESS_MAILBOX),
       mail: async (address, from, options = {}) => {
-        if (control == null) {
+        if (scenarioStack == null) {
           throw new BlockedError('this stack has no mail capture to read')
         }
         const since = options.since ?? attemptStarted
         const until = Date.now() + (deps.mailWaitMs ?? 120_000)
         for (;;) {
-          const reply = (await control.mail(address, since)) as {
+          const reply = (await scenarioStack.mail(address, since)) as {
             messages?: Array<{
               at?: number
               from: string
@@ -1352,6 +1442,7 @@ async function runScenarioInRun(
         }
       },
       attach: async (role, options) => {
+        stillRunning('attach a device')
         const target = byRole.get(role)
         if (target == null) {
           throw new HarnessError(
@@ -1364,6 +1455,7 @@ async function runScenarioInRun(
         return target.device
       },
       reattach: async (role, options) => {
+        stillRunning('attach a device')
         const target = byRole.get(role)
         const first = attachedWith.get(role)
         if (target == null || first == null) {
@@ -1378,6 +1470,10 @@ async function runScenarioInRun(
           ...first,
           ...(target.appId == null ? {} : { appId: target.appId })
         })
+        if (ended) {
+          await device.detach().catch(() => undefined)
+          stillRunning('attach a device')
+        }
         detaches.unshift(async () => {
           await device.detach()
         })
@@ -1397,6 +1493,7 @@ async function runScenarioInRun(
         watch(device, info)
       },
       checkpoint: async (checkpoint, checkpointSpec, on) => {
+        stillRunning(`take the checkpoint "${checkpoint}"`)
         const target = targetFor(on)
         if (target == null) {
           throw new HarnessError(
@@ -1412,13 +1509,18 @@ async function runScenarioInRun(
     let failure: Error | undefined
     const releaseFetch = holdScenarioFetch()
     try {
-      await run(ctx)
+      await settledWithin(
+        run(ctx),
+        deps.scenarioCeilingMs ?? scenarioCeilingMs(spec.minutes),
+        `the scenario ${scenario}`
+      )
     } catch (error) {
       if (error instanceof BlockedError || error instanceof HarnessError) {
         throw error
       }
       failure = error instanceof Error ? error : new Error(String(error))
     } finally {
+      ended = true
       releaseFetch()
     }
     if (failure != null) {
