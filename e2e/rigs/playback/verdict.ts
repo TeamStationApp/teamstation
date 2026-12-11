@@ -137,6 +137,28 @@ export function scenarioOutcome(steps: readonly StepVerdict[]): {
 }
 
 /**
+ * A counter that read too few samples only because the screenshots came
+ * seconds apart: a gap wider than the motion rules' `freezeMs × 4` opened
+ * while the tile played, so too few pictures were taken to count, which is
+ * the rig not seeing, not the picture failing to read. Its "only N readable"
+ * reason, and what the step says instead; null when the pictures came often
+ * enough (then too few readable samples is a failure) or the count was met.
+ */
+export function sparseCounter(
+  counter: CounterVerdict,
+  motion: MotionVerdict
+): { reason: string; unmeasured: string } | null {
+  const reason = `only ${counter.readable} readable counter samples`
+  const gaps = motion.coverage?.gaps ?? []
+  if (!counter.reasons.includes(reason) || gaps.length === 0) return null
+  const longest = Math.max(...gaps.map(gap => gap.tookMs))
+  return {
+    reason,
+    unmeasured: `not measured: ${reason}, screenshots took ${(longest / 1000).toFixed(1)} s`
+  }
+}
+
+/**
  * One step's verdict from every detector that watched it.
  *
  * A late or missing start fails the step outright: every tile must move within
@@ -214,9 +236,14 @@ export function judgeStep(
       }
     }
     if (tile.counter != null && !tile.counter.pass) {
-      reasons.push(
-        ...tile.counter.reasons.map(reason => `${tile.tile} ${reason}`)
-      )
+      const sparse = sparseCounter(tile.counter, tile.motion)
+      for (const reason of tile.counter.reasons) {
+        if (reason === sparse?.reason) {
+          unmeasured.push(`${tile.tile} ${sparse.unmeasured}`)
+        } else {
+          reasons.push(`${tile.tile} ${reason}`)
+        }
+      }
     }
   }
   if (evidence.takeEnd?.problem != null) {

@@ -8,6 +8,7 @@ import { judgeReadout, parseReadout } from './readout'
 import {
   judgeStep,
   scenarioOutcome,
+  sparseCounter,
   type TileEvidence,
   unseenStart
 } from './verdict'
@@ -367,6 +368,66 @@ describe('playback probe: step verdict', function () {
     assert.deepEqual(
       scenarioOutcome([{ ...unmeasured, unmeasured: undefined }]).unmeasured,
       ['scrub 1: not measured']
+    )
+  })
+
+  it('counts too few counter samples as not measured only when the screenshots came seconds apart', function () {
+    const few = judgeCounter([
+      { atMs: 0, frame: 600 },
+      { atMs: 2500, frame: 750 },
+      { atMs: 5000, frame: 900 }
+    ])
+    assert.equal(few.pass, false)
+    const sparse = {
+      ...motion(1000),
+      coverage: {
+        shots: 3,
+        tooFew: false,
+        gaps: [
+          { afterMs: 0, tookMs: 2500 },
+          { afterMs: 2500, tookMs: 2600 }
+        ]
+      }
+    }
+    const dense = {
+      ...motion(1000),
+      coverage: { shots: 3, tooFew: false, gaps: [] }
+    }
+    assert.deepEqual(sparseCounter(few, sparse), {
+      reason: 'only 3 readable counter samples',
+      unmeasured:
+        'not measured: only 3 readable counter samples, screenshots took 2.6 s'
+    })
+    assert.equal(sparseCounter(few, dense), null)
+    const seconds = judgeStep({
+      step: 'grid',
+      content: 'tp',
+      tiles: [{ tile: 'Home', motion: sparse, counter: few }]
+    })
+    assert.equal(seconds.pass, false)
+    assert.deepEqual(seconds.reasons, [])
+    assert.deepEqual(seconds.unmeasured, [
+      'Home not measured: only 3 readable counter samples, screenshots took 2.6 s'
+    ])
+    const often = judgeStep({
+      step: 'grid',
+      content: 'tp',
+      tiles: [{ tile: 'Home', motion: dense, counter: few }]
+    })
+    assert.deepEqual(often.reasons, ['Home only 3 readable counter samples'])
+    const slow = judgeCounter([
+      { atMs: 0, frame: 600 },
+      { atMs: 2500, frame: 660 },
+      { atMs: 5000, frame: 720 }
+    ])
+    const both = judgeStep({
+      step: 'grid',
+      content: 'tp',
+      tiles: [{ tile: 'Home', motion: sparse, counter: slow }]
+    })
+    assert.equal(
+      both.reasons.some(reason => reason.includes('real time')),
+      true
     )
   })
 })
