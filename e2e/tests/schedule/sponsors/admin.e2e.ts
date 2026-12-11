@@ -11,6 +11,14 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import {
+  type MediaCounters,
+  mediaCountersScript,
+  type PictureState,
+  pictureStateScript,
+  untilPicture,
+  untilPlayed
+} from '../../../core/video'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { type League, league, LOGO_PREVIEW, REEL_PREVIEW } from './sponsorAdmin'
 import { clip, dateTimeKeys, picture, pngSize, probe } from './sponsorMedia'
@@ -196,8 +204,51 @@ async function sampleTime(web: WebSession): Promise<number | null> {
   })
 }
 
+const SAMPLE = 'video[aria-label="Sample game video"]'
+
+/** The stack's recordings' HLS target duration (`remuxToHlsArgs`' 6 s). */
+const TARGET_MS = 6000
+
+/** The sample's picture-start readings, as `pictureStateScript` reads them. */
+async function samplePicture(web: WebSession): Promise<PictureState | null> {
+  return (await web.page.evaluate(
+    pictureStateScript(SAMPLE)
+  )) as PictureState | null
+}
+
+/** The sample's counters, as `mediaCountersScript` reads them. */
+async function sampleCounters(web: WebSession): Promise<MediaCounters> {
+  const counters = (await web.page.evaluate(
+    mediaCountersScript(SAMPLE)
+  )) as MediaCounters | null
+  if (counters == null) throw new Error('the sample: no video element')
+  return counters
+}
+
+/**
+ * The sample's picture keeps moving across two target durations, so one
+ * served segment cannot cover it; frames that stop while it plays are a
+ * `VideoCheckError` (`frozen`). It plays muted, so no sound is expected, and
+ * that it is muted is asserted: the `no-audio` excuse for schedule rests on it.
+ */
+async function samplePlays(web: WebSession): Promise<void> {
+  const last = await untilPlayed(
+    'the sample',
+    async () => await sampleCounters(web),
+    {
+      seconds: 2,
+      spanMs: 2 * TARGET_MS,
+      targetMs: TARGET_MS,
+      ms: 5 * TARGET_MS
+    }
+  )
+  expect(last.muted, 'the sample plays muted').equals(true)
+}
+
 /** Waits for the sample to play inside 30:00–32:00, and answers its time. */
 async function sampleInWindow(web: WebSession): Promise<number> {
+  // A picture that never starts, with a source, is a VideoCheckError.
+  await untilPicture('the sample', async () => await samplePicture(web), 60_000)
   let at = NaN
   await eventually(async () => {
     const time = await sampleTime(web)
@@ -233,6 +284,7 @@ async function logosFlow(
     ]
   })
   const first = await sampleInWindow(web)
+  await samplePlays(web)
 
   await web.m.uploadFile({ css: ADD_INPUT, path: jpeg, timeout: 15_000 })
   await checkpoint(ctx, web, 'logos-jpeg-refused', {
@@ -614,7 +666,7 @@ export default defineHarness({
   sendsNoMail: true,
   minutes: 9,
   guards: [],
-  faults: ['blank-screen', 'hidden-element'],
+  faults: ['blank-screen', 'hidden-element', 'frozen-video'],
   manual: false,
   scenarios: {
     'logos-desktop': web(logosFlow, DESKTOP),
