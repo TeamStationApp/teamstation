@@ -31,6 +31,7 @@ import {
   SHORT_SEASON_LINES,
   WORKER
 } from '../../../rigs/schedule/autoScheduler'
+import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * A schedule build on the web shows in a modal: a log of each step and the
@@ -312,7 +313,13 @@ export default defineHarness({
   costUsd: 0,
   minutes: 10,
   guards: [],
-  faults: ['api-500', 'blank-screen'],
+  faults: [
+    'api-500',
+    'blank-screen',
+    'hidden-element',
+    'layout-shift',
+    'missing-font'
+  ],
   manual: false,
   scenarios: {
     'log-and-cancel': async ctx => {
@@ -478,12 +485,17 @@ export default defineHarness({
         beforeLoad: `Object.defineProperty(globalThis, 'WebAssembly', { value: undefined, configurable: true })`
       })
       await web.m.tapOn({ text: 'Build schedule' })
+      // The dialog's words are the same every run, so its golden is what a
+      // lost font or a shifted page is caught by; its log's timings are not.
       await ctx.checkpoint('no-solver', {
         expect: [
           { text: NO_SOLVER, timeout: 60_000 },
           { text: '.*This browser has no WebAssembly.*' },
           { text: 'Close' }
         ],
+        golden: {
+          mask: [...EMBLEMS, { css: '[data-testid="schedule-build-log"]' }]
+        },
         readBack: async () => {
           expect(await requested(web, MODULE)).deep.equals([])
           expect(await requested(web, RESULT)).deep.equals([])

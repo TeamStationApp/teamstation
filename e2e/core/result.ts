@@ -92,7 +92,7 @@ const PAGE_WAIT_TIMEOUT = /^Waiting (failed|for selector .* failed)/
 
 /**
  * A check that failed, as opposed to the test itself breaking: an
- * assertion, maestro-d's refusal of an assertion step, a checkpoint, or a
+ * assertion, maestro-d's or Mason's refusal of a step, a checkpoint, or a
  * page condition the test waited for that never came, which is as much an
  * observation as an assertVisible that fails. A crash under a fault goes red
  * without proving any layer saw it.
@@ -101,6 +101,10 @@ export function isAssertion(error: Error): boolean {
   return (
     error.name === 'AssertionError' ||
     error.name === 'MaestroError' ||
+    // Mason's refusal of a step (an element not found, an assertion step that
+    // failed), as maestro-d's was; its other codes are the device or daemon.
+    (error.name === 'MasonError' &&
+      (error as Error & { code?: unknown }).code === 'COMMAND_FAILED') ||
     error.message.startsWith('Checkpoint "') ||
     (error.name === 'TimeoutError' && PAGE_WAIT_TIMEOUT.test(error.message))
   )
