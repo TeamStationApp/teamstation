@@ -134,15 +134,21 @@ async function paste(m: any, label: string, value: string): Promise<void> {
   await m.hideKeyboard()
 }
 
+/** What the form says of the uppercase, lowercase and number rows. */
+type Composition = 'Complete' | 'Not required with 17 or more characters'
+
 /**
  * Sets a non-ASCII `password` on the phone (its requirements checked in the
  * phone's own JavaScript runtime), then signs in with it from this process,
- * hashing as Node does: the phone's native hash and Node's agree.
+ * hashing as Node does: the phone's native hash and Node's agree. The
+ * uppercase, lowercase and number rows read `composition`: Complete below 17
+ * characters, waived from 17 on.
  */
 async function unicodeRow(
   ctx: HarnessContext,
   password: string,
-  how: 'typed' | 'pasted'
+  how: 'typed' | 'pasted',
+  composition: Composition = 'Complete'
 ): Promise<void> {
   const { m, player } = await openPasswordForm(ctx)
   const enter = how === 'typed' ? fill : paste
@@ -151,9 +157,9 @@ async function unicodeRow(
   await ctx.checkpoint('unicode-requirements', {
     expect: [
       { text: 'At least 8 characters: Complete' },
-      { text: 'An uppercase letter: Complete' },
-      { text: 'A lowercase letter: Complete' },
-      { text: 'A number: Complete' },
+      { text: `An uppercase letter: ${composition}` },
+      { text: `A lowercase letter: ${composition}` },
+      { text: `A number: ${composition}` },
       { text: '✓ Passwords match' },
       { text: 'Use at most 1024 UTF-8 bytes.', absent: true }
     ]
@@ -252,9 +258,15 @@ export default defineHarness({
       await unicodeRow(ctx, 'Argon2 parity: \u00e9', 'typed')
     },
     // The old benchmark's vector, emoji included, pasted: the only way an
-    // emoji reaches a secure field.
+    // emoji reaches a secure field. It is 17 characters, so the form waives
+    // the uppercase, lowercase and number rows.
     'unicode-password-pasted': async ctx => {
-      await unicodeRow(ctx, 'Argon2 parity: \u00e9\u{1F600}', 'pasted')
+      await unicodeRow(
+        ctx,
+        'Argon2 parity: \u00e9\u{1F600}',
+        'pasted',
+        'Not required with 17 or more characters'
+      )
     },
     // A decomposed password (é as e U+0301), pasted, as one copied from
     // somewhere that keeps the decomposed form: the phone saves its NFC form,
