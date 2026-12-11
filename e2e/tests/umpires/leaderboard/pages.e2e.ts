@@ -97,7 +97,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 2,
   guards: [],
-  faults: [],
+  faults: ['wrong-data'],
   manual: false,
   scenarios: {
     'default-answer': async ctx => {
