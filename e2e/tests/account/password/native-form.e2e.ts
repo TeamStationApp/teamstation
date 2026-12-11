@@ -18,7 +18,10 @@ import {
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
 import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
-import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
+import {
+  pinUnderHeader,
+  tapAboveTabBar
+} from '../../../rigs/platform/existingPlayerNative'
 
 /**
  * The password form on Account in the TeamStation app on iOS and Android
@@ -50,10 +53,31 @@ async function focusField(m: any, label: string): Promise<void> {
   await tapAboveTabBar(m, label)
 }
 
-/** Clears a field by its label, types `value`, and puts the keyboard away. */
+/** Whether the screen's tree has a node reading `text`. */
+async function onScreen(m: any, text: string): Promise<boolean> {
+  const has = (node: any): boolean =>
+    node != null &&
+    (node.text === text ||
+      node.accessibilityText === text ||
+      (node.children ?? []).some(has))
+  return has(await m.hierarchy())
+}
+
+/**
+ * Clears a field by its label, types `value`, and puts the keyboard away. A
+ * field holding text shows "Clear <label>", which empties it: on the Galaxy
+ * S23 `eraseText` left "Example8" in both fields and "abc" went on after it
+ * (11 bullets, "✓ At least 8 characters"), so the field's own Clear is
+ * used, and `eraseText` only where there is none.
+ */
 async function fill(m: any, label: string, value: string): Promise<void> {
   await focusField(m, label)
-  await m.eraseText({ characters: 100 })
+  if (await onScreen(m, `Clear ${label}`)) {
+    await m.tapOn({ text: `Clear ${label}` })
+    await focusField(m, label)
+  } else {
+    await m.eraseText({ characters: 100 })
+  }
   await m.inputText({ text: value })
   if (cloudAndroid.has(m)) {
     await m.swipe({ start: '50%,45%', end: '50%,35%', duration: 400 })
@@ -121,6 +145,10 @@ async function signsInWith(
   expect(session.user.id).equals(player.userId)
 }
 
+/** How much of preparing.mp4 is read for the preparing line, and how densely. */
+const PREPARING_SECONDS = 6
+const PREPARING_FPS = 60
+
 /** Puts `value` in a field by pasting it, which needs the device's clipboard. */
 async function paste(m: any, label: string, value: string): Promise<void> {
   await focusField(m, label)
@@ -153,12 +181,19 @@ async function unicodeRow(
   const enter = how === 'typed' ? fill : paste
   await enter(m, 'New password', password)
   await enter(m, 'Confirm new password', password)
+  // With 17 or more characters (the NFC form's, as the app counts them) the
+  // letter and number rules read as waived, not complete: the emoji row's.
+  const { newPasswordRequirements } =
+    await import('../../../../src/common/passwordProtocol')
+  const rule = newPasswordRequirements(password).long
+    ? 'Not required with 17 or more characters'
+    : 'Complete'
   await ctx.checkpoint('unicode-requirements', {
     expect: [
       { text: 'At least 8 characters: Complete' },
-      { text: 'An uppercase letter: Complete' },
-      { text: 'A lowercase letter: Complete' },
-      { text: 'A number: Complete' },
+      { text: `An uppercase letter: ${rule}` },
+      { text: `A lowercase letter: ${rule}` },
+      { text: `A number: ${rule}` },
       { text: '✓ Passwords match' },
       { text: 'Use at most 1024 UTF-8 bytes.', absent: true }
     ]
@@ -269,16 +304,25 @@ export default defineHarness({
     },
     'preparing-while-typing': async ctx => {
       // The form calibrates the device's costs as it opens (local work, no
-      // request): the line shows until that ends, a few seconds on a phone,
-      // which can be less than one read of the screen. So the screen is
-      // recorded from the tap on "Set password" through the first keys in
-      // "New password", and the line is read from the recording's frames.
+      // request): the line shows until that ends, four frames (about 67 ms)
+      // on an iPhone 15, far less than one read of the screen. So the screen
+      // is recorded from before the tap on "Set password" through the first
+      // keys in "New password", and the line is read from every frame of the
+      // recording's first PREPARING_SECONDS.
       const { m } = await openPasswordForm(ctx, { open: false })
+      // The line sits under "Confirm new password": with "Set password" low
+      // on the screen the form opens under the floating tab bar and the line
+      // is never on screen to record. Pinned under the header, the form
+      // opens above the bar.
+      await pinUnderHeader(m, 'Set password', { header: ['Account'] })
       const recording = await recordScreen(
         m,
         ctx.runDir,
         'preparing',
         async () => {
+          // Android's recorder gives its first frame about a second in: a tap
+          // at once opened the form, and its line went, before it.
+          await new Promise(resolve => setTimeout(resolve, 1500))
           await m.tapOn({ text: 'Set password' })
           await focusField(m, 'New password')
           await m.inputText({ text: 'Exam' })
@@ -288,14 +332,15 @@ export default defineHarness({
         recording.file,
         join(ctx.runDir, 'scratch'),
         0,
-        10
+        PREPARING_SECONDS,
+        PREPARING_FPS
       )
       const seen = frames.find(frame =>
         frame.lines.some(line => line.includes('Preparing password security'))
       )
       if (seen == null)
         throw new Error(
-          `No frame of the first 10 s of preparing.mp4 (${frames.length} read, 4 a second) shows "Preparing password security"`
+          `No frame of the first ${PREPARING_SECONDS} s of preparing.mp4 (${frames.length} read, ${PREPARING_FPS} a second) shows "Preparing password security"`
         )
       const said = `"Preparing password security" read at ${seen.atSec.toFixed(2)} s of preparing.mp4`
       writeFileSync(ctx.artifact('preparing.txt'), `${said}\n`)
