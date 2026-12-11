@@ -17,7 +17,7 @@ operator names each one and the app remembers that name against the address it a
 
 - Xcode 26.4 or newer, iPadOS 18.0 deployment target
 - Node.js 22+ for the scripts
-- Mason for UI flows: `mason` from the devops runner (`npm run e2e -- exec`), which sets `MASON_CLI_BIN`
+- Mason for UI flows: `mason` from the end-to-end runner (`npm run e2e -- exec`), which sets `MASON_CLI_BIN`
 
 ## Setup
 

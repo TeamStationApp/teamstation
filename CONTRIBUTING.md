@@ -111,8 +111,12 @@ test -x .husky/_/pre-commit
 npm run precommit
 ```
 
-The commit gate runs lint, typecheck and `npm test`, stopping at the first
-failure. It clears Git's hook-local repository variables so fixtures can
+The commit gate runs lint, typecheck, `npm run e2e.ready`, `npm test` and
+the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the
+first failure. `e2e.ready` installs the runner's packages
+(`npm run e2e.install`, into `e2e/runner/node_modules`) when the clone has
+none, and stops, saying to run `npm run e2e.install`, when they are out of
+date. It clears Git's hook-local repository variables so fixtures can
 create their own repositories safely. `npm test` runs the files in groups,
 each in a mocha process of its own, as many at once as there are cores but
 one (`TS_TEST_JOBS` sets how many; `TS_TEST_JOBS=1` runs one at a time), and

@@ -58,7 +58,10 @@ reviewed it for what follows and fixed what you found.
   production, bucket, cluster, cache and volume names, server paths, process-manager and
   reverse-proxy setup, deploy and provisioning steps, firewall rules, SSH access, which accounts can
   do what, and counts or contents of production data. Deployment scripts and runbooks are kept in a
-  separate private repository: never add them here.
+  separate private repository: never add them here. The end-to-end runner (`e2e/runner/`) is not one:
+  it assumes Mason, which is open source, the way a Jenkinsfile assumes Jenkins, and lives here. It
+  is handed every secret and infrastructure name it uses (server and host names, buckets, regions,
+  keys), and its code and comments name none of them.
 - **Personal device identifiers**: UDIDs, serial numbers, MAC addresses, device names
   (`<name>'s iPhone`), Wi-Fi network names, local hostnames, home-directory paths.
 - `Co-authored-by:` trailers.
@@ -180,7 +183,7 @@ delete an unrecovered take, so check the setting before that build.
 Every UI, simulator, emulator and device test is driven by **Mason** and written in
 **TypeScript** against its JavaScript client, `import { Mason } from '@edge.app/mason-cli'`,
 loaded from the package directory `MASON_CLI_ROOT` names (`mobile/test/maestroD.ts` shows how).
-The binary is `MASON_CLI_BIN`, never `mason` from `PATH`. Both are set by the devops runner: run
+The binary is `MASON_CLI_BIN`, never `mason` from `PATH`. Both are set by the end-to-end runner: run
 under it (`npm run e2e -- run | exec`). This
 applies to every app in the repository: TS Director, TS Cameraman, TS Watcher, TS Distributor and
 the web app in a mobile browser.
