@@ -1,4 +1,5 @@
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -37,6 +38,8 @@ import {
   retryNavigation,
   runScenario,
   SCENARIO_RATE_LIMIT_SCALE,
+  scenarioCeilingMs,
+  settledWithin,
   stackBuilds,
   stackControl
 } from './harness'
@@ -46,7 +49,7 @@ import type { MachineRemote } from './machine'
 import { handedLive } from './maestro'
 import { loadSpec, ROOT } from './manifest'
 import { withFakeMasonHomes } from './masonHomeFakes'
-import { BlockedError, type RunResult } from './result'
+import { BlockedError, HarnessError, type RunResult } from './result'
 import { runEnv } from './runScope'
 import { type HandedSettings, loadSettings, requireMasonBin } from './settings'
 import { noteShortfall, SHORTFALL, type Shortfall } from './shortfalls'
@@ -162,6 +165,26 @@ function specWith(
     ...overrides
   })
 }
+
+describe('a scenario held to its ceiling', function () {
+  it("is the sweep's run ceiling: three times the minutes, at least ten", function () {
+    expect(scenarioCeilingMs(1)).equals(600_000)
+    expect(scenarioCeilingMs(5)).equals(900_000)
+  })
+
+  it('answers what the work answered, and fails as a harness error past the ceiling', async function () {
+    expect(await settledWithin(Promise.resolve(7), 1000, 'quick')).equals(7)
+    const late = await settledWithin(
+      new Promise(() => undefined),
+      20,
+      'the scenario go'
+    ).catch((error: unknown) => error)
+    expect(late).instanceOf(HarnessError)
+    expect((late as Error).message).equals(
+      'the scenario go ran past its ceiling of 20 ms'
+    )
+  })
+})
 
 describe('the harness entry', function () {
   // The run's Mason homes, as the runner hands them: never ~/.mason.
@@ -1041,6 +1064,41 @@ describe('the harness entry', function () {
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
     expect(written.detect?.caughtBy).equals('expect')
+  })
+
+  it('ends a scenario that never settles at its ceiling, with a result, and clears its fault', async function () {
+    const faults: unknown[] = []
+    const fetchFn = (async (url: string, init: any) => {
+      if (url.endsWith('/fault'))
+        faults.push(JSON.parse(String(init.body)).fault)
+      if (url.includes('/errors')) {
+        return new Response(JSON.stringify({ errors: [] }), { status: 200 })
+      }
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const given = handoff({
+      fault: 'socket-drop',
+      stack: {
+        kind: 'isolated',
+        origin: 'https://stack.example.test',
+        services: [],
+        control: { url: 'https://stack.example.test/__e2e/', token: 't' }
+      }
+    })
+    const result = await runScenario(
+      // A socket the fault closed before it opened: nothing holds the wait.
+      specWith(async () => {
+        await new Promise(() => undefined)
+      }),
+      'go',
+      given,
+      { maestro: fakeClient([]) },
+      { ...deps, fetchFn, scenarioCeilingMs: 50 }
+    )
+    expect(result.status).equals('harness-error')
+    expect(result.reason).includes('the scenario go ran past its ceiling')
+    expect(faults).deep.equals(['socket-drop', null])
+    expect(existsSync(join(given.runDir, 'result.json'))).equals(true)
   })
 
   it("deletes the request rules a run left behind, by id, after a throw, and no other run's", async function () {
