@@ -30,20 +30,36 @@ function withFeatures(need: DeviceNeed, features: string[]): DeviceNeed {
   return realOnly ? { ...need, needs, simulator: 'never' } : { ...need, needs }
 }
 
+/** The spec's surfaces, cut to those `scenarioOn` names for `scenario`. */
+function onlyOn(
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioOn'>,
+  scenario: string
+): E2eSpec['surfaces'] {
+  const on = spec.scenarioOn ?? {}
+  if (!Object.hasOwn(on, scenario)) return spec.surfaces
+  return Object.fromEntries(
+    Object.entries(spec.surfaces).filter(([surface]) =>
+      (on[scenario] as string[]).includes(surface)
+    )
+  )
+}
+
 /**
- * The spec's surfaces as `scenario` needs them: each device role on each
+ * The spec's surfaces as `scenario` needs them, on the surfaces
+ * `scenarioOn` leaves it: each device role on each
  * surface gains the scenario's features, and a role that now needs a
  * real-only one may not use a simulator. Browsers are left as they are. A
  * scenario with no entry answers the spec's own `surfaces`.
  */
 export function scenarioSurfaces(
-  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds'>,
+  spec: Pick<E2eSpec, 'surfaces' | 'scenarioNeeds' | 'scenarioOn'>,
   scenario: string
 ): E2eSpec['surfaces'] {
+  const own = onlyOn(spec, scenario)
   const features = scenarioFeatures(spec, scenario)
-  if (features.length === 0) return spec.surfaces
+  if (features.length === 0) return own
   const surfaces: Record<string, SurfaceNeeds | undefined> = {}
-  for (const [surface, needs] of Object.entries(spec.surfaces) as Array<
+  for (const [surface, needs] of Object.entries(own) as Array<
     [string, SurfaceNeeds | undefined]
   >) {
     surfaces[surface] =
@@ -62,10 +78,22 @@ export function scenarioNeedsProblems(spec: {
   surfaces: E2eSpec['surfaces']
   scenarios?: Record<string, unknown>
   scenarioNeeds?: Record<string, string[]>
+  scenarioOn?: Record<string, string[]>
 }): string[] {
-  if (spec.scenarioNeeds == null) return []
   const problems: string[] = []
   const names = Object.keys(spec.scenarios ?? {})
+  for (const [scenario, surfaces] of Object.entries(spec.scenarioOn ?? {})) {
+    if (!names.includes(scenario))
+      problems.push(`scenarioOn: "${scenario}" names no scenario`)
+    if (surfaces.length === 0)
+      problems.push(`scenarioOn "${scenario}": lists no surface`)
+    for (const surface of surfaces)
+      if (!Object.hasOwn(spec.surfaces, surface))
+        problems.push(
+          `scenarioOn "${scenario}": "${surface}" is not one of the spec's surfaces`
+        )
+  }
+  if (spec.scenarioNeeds == null) return problems
   const entries = Object.entries(spec.scenarioNeeds)
   for (const [scenario, features] of entries) {
     if (!names.includes(scenario)) {

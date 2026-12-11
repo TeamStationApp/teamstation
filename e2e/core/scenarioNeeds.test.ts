@@ -230,3 +230,43 @@ describe('scenarioNeeds', function () {
     }
   })
 })
+
+describe('scenarioOn', function () {
+  const on = (
+    scenarioOn: Record<string, string[]>,
+    scenarioNeeds?: Record<string, string[]>
+  ): Pick<E2eSpec, 'surfaces' | 'scenarios' | 'scenarioNeeds'> & {
+    scenarioOn: Record<string, string[]>
+  } => ({ ...spec(scenarioNeeds), scenarioOn })
+
+  it('keeps a scenario to the surfaces it names, and leaves the others on every surface', function () {
+    const given = on({ shaped: ['web-safari-ios'] })
+    expect(
+      Object.keys(scenarioSurfaces(given as E2eSpec, 'shaped'))
+    ).deep.equals(['web-safari-ios'])
+    expect(scenarioSurfaces(given as E2eSpec, 'plain')).equals(given.surfaces)
+  })
+
+  it("adds a scenario's features on the surfaces it keeps", function () {
+    const given = on({ shaped: ['ios-app'] }, { shaped: ['appearance'] })
+    const kept = scenarioSurfaces(given as E2eSpec, 'shaped')
+    expect(Object.keys(kept)).deep.equals(['ios-app'])
+    expect(kept['ios-app']?.devices[0].needs).deep.equals([
+      'ios-phone',
+      'appearance'
+    ])
+  })
+
+  it('names an unknown scenario, an empty list and a surface the spec lacks', function () {
+    expect(scenarioNeedsProblems(on({ shaped: ['ios-app'] }))).deep.equals([])
+    expect(
+      scenarioNeedsProblems(
+        on({ gone: ['ios-app'], plain: [], shaped: ['android-app'] })
+      )
+    ).deep.equals([
+      'scenarioOn: "gone" names no scenario',
+      'scenarioOn "plain": lists no surface',
+      `scenarioOn "shaped": "android-app" is not one of the spec's surfaces`
+    ])
+  })
+})

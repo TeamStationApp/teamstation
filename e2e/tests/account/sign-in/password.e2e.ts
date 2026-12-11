@@ -145,6 +145,11 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
+  // No iOS keyboard sends a combining mark alone, and the Mason iOS driver
+  // drops one: the decomposed password is typed on Android and the web only.
+  scenarioOn: {
+    'decomposed-record-decomposed-typed': ['android-app', 'web-chromium']
+  },
   scenarios: {
     'baseline-account': async ctx => {
       // A plain account of its own: the roster world's player, seeded for
