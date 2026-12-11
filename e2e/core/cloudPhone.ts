@@ -5,7 +5,7 @@
  * installed, so the first fresh launch of a scenario on one needs no clear.
  *
  * Rigs launch fresh through `launchAppFresh` and never name the clear
- * themselves: the devops runner's scanner (`cloud.mjs` `scanSource`) keeps
+ * themselves: the runner's scanner (`cloud.mjs` `scanSource`) keeps
  * any spec off the cloud whose source, or a rig it imports, names it, and it
  * does not read e2e/core, where the harness's own steps are defined.
  */

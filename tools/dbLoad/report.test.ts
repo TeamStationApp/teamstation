@@ -597,7 +597,7 @@ describe('the load report', function () {
           ''
         ].join('\n')
       )
-      // As the devops stress report finds them: the heading, then the lines.
+      // As the deploy repository's stress report finds them: the heading, then the lines.
       const section = /^## (.*stream.*)$/im.exec(text)
       expect(section?.[1]).equals('Streaming')
       expect(/playlist bytes[^:]*:\s*(.+)$/im.exec(text)?.[1]).matches(

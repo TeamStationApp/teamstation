@@ -11,10 +11,11 @@ describe('select', function () {
   const all = manifest.scenarios.map(entry => entry.id)
   const streaming = all.filter(id => id.startsWith('streaming/'))
 
-  it('runs every scenario for a change to the harness, its faults, shared rigs or fixture worlds', function () {
+  it('runs every scenario for a change to the harness, the runner, its faults, shared rigs or fixture worlds', function () {
     expect(streaming.length).greaterThan(0)
     for (const file of [
       'e2e/core/harness.ts',
+      'e2e/runner/run.mjs',
       'e2e/faults/proxy.ts',
       'e2e/rigs/mobileWeb.ts',
       'src/server/dev/fixtures/streaming.ts'

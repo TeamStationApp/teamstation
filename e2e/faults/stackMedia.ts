@@ -86,8 +86,8 @@ import { RemuxError } from './remux'
 /**
  * Where the catalogue's objects are: `mediaCatalogue.json`, and the dev Space's
  * bucket, which no commit may name (a cloud resource's name), from the fault
- * server's environment, `E2E_MEDIA_BUCKET`, which teamstation-devops writes
- * into the stack's `faults.env`.
+ * server's environment, `E2E_MEDIA_BUCKET`, which the runner's stack writes
+ * into its `faults.env`.
  */
 export interface MediaCatalogue {
   version: 1
@@ -773,7 +773,7 @@ export function readCatalogue(
   if (bucket == null || bucket === '') {
     throw new RemuxError(
       501,
-      'this stack names no media catalogue: its fault server has no E2E_MEDIA_BUCKET (teamstation-devops writes the dev Space’s bucket into faults.env)'
+      'this stack names no media catalogue: its fault server has no E2E_MEDIA_BUCKET (the runner’s stack writes the dev Space’s bucket into faults.env)'
     )
   }
   const committed = JSON.parse(

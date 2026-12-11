@@ -13,7 +13,7 @@ const path = require('node:path')
 const { masonChildEnv } = require('../../../../e2e/core/masonHome.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
-/** The `mason` binary the devops runner hands over; never one from PATH. */
+/** The `mason` binary the end-to-end runner hands over; never one from PATH. */
 const RUNNER = process.env.MASON_CLI_BIN
 /** The team that signs this app: its clientConfig.json's, checked by scripts/clientConfig.mjs; empty when there is none. */
 function clientTeam() {
@@ -53,7 +53,7 @@ function main() {
   const useSimulator = args.includes('--sim')
 
   if (RUNNER == null || RUNNER === '') {
-    fail('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
+    fail('MASON_CLI_BIN is not set: run under the end-to-end runner (npm run e2e -- run | exec)')
   }
   if (!fs.existsSync(RUNNER)) {
     fail(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)

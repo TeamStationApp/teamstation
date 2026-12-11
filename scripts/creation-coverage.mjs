@@ -75,7 +75,7 @@ const suites = [
 /**
  * Files the browser end-to-end runs here used to carry over 90%: their
  * settings and map-provider steps are specs now, run on droplets by the
- * devops runner, which writes no coverage here. The unit run alone leaves
+ * end-to-end runner, which writes no coverage here. The unit run alone leaves
  * each under 90% of its lines (or of its changed lines), so both gates
  * leave them out; their coverage is printed, not checked. The converted
  * specs whose `covers` name them prove them end to end.

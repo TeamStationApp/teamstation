@@ -177,9 +177,7 @@ describe("a scoring fixture account's sign-in link", function () {
           )
         )
       ).message
-    ).contains(
-      'take it down and bring it up again through teamstation-devops: npm run e2e -- stack up'
-    )
+    ).contains('take it down and bring it up again: npm run e2e -- stack up')
     expect(
       (await failure(scoringFixtureLink(context(), "a'b@x", 'ios', deps)))
         .message

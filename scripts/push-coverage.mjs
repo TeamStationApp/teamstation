@@ -32,7 +32,7 @@
 // and takes TS_PUSH_IOS_API_PORT (9143).
 //
 // The notification scenarios on a browser and on phones are end-to-end
-// specs (`e2e/tests/platform/push/`), which the devops runner runs against
+// specs (`e2e/tests/platform/push/`), which the end-to-end runner runs against
 // a pool stack.
 import { spawnSync } from 'node:child_process'
 import {

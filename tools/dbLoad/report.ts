@@ -560,7 +560,7 @@ const figure = (value: number | null): string =>
   value == null ? 'no data' : value.toFixed(1)
 
 /**
- * The streaming section. The devops stress report reads it from the rig's
+ * The streaming section. The deploy repository's stress report reads it from the rig's
  * report by its heading and by its `playlist bytes`, `playlist requests` and
  * `cache hits` lines, so those keep their names.
  */

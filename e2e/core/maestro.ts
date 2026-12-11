@@ -30,7 +30,7 @@ export interface MasonModule {
   }
 }
 
-/** What the devops runner hands the harness: its connected clients, and the client module when it has one. */
+/** What the end-to-end runner hands the harness: its connected clients, and the client module when it has one. */
 export interface HandedLive {
   /** The client connected to the Mason target; a qualified id is attached through it. */
   maestro?: {

@@ -12,11 +12,10 @@ a JSON-line log go to the run directory.
 
 Every journey seeds a fresh `concurrent-scoring` world on its pool stack
 (`src/server/dev/fixtures/concurrentScoring.ts`): fake accounts and rostered
-players, and no mail. The devops runner runs them:
+players, and no mail. The end-to-end runner runs them, from this checkout:
 
 ```sh
-# in teamstation-devops
-npm run e2e -- run <teamstation checkout>/e2e/tests/scoring/concurrent/two-browsers.e2e.ts \
+npm run e2e -- run e2e/tests/scoring/concurrent/two-browsers.e2e.ts \
   --scenario four-innings --secrets-file <file>
 ```
 

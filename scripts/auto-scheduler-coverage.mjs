@@ -13,7 +13,7 @@
 // The combined gate (95%, the unit counters merged with a web end-to-end
 // run's browser and server counters) is retired for the Auto-Scheduler: its
 // end-to-end tests are the `schedule/auto-scheduler/*` specs, which run in
-// the devops runner and record no counters here, so a run that is neither
+// the end-to-end runner and record no counters here, so a run that is neither
 // `--unit` nor manager mode refuses. Manager mode
 // (`TS_MANAGER_COACH_COVERAGE=1`, `scripts/manager-coach-coverage.mjs`) keeps
 // it: it sets TS_AUTO_SCHEDULER_BROWSER_COVERAGE (istanbul JSON) and
@@ -52,7 +52,7 @@ const minimum = unitOnly ? 90 : 95
 
 if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
   console.error(
-    'the combined auto-scheduler gate is retired: its specs run in the devops runner; run --unit'
+    'the combined auto-scheduler gate is retired: its specs run in the end-to-end runner; run --unit'
   )
   process.exit(1)
 }

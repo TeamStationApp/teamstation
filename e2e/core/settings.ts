@@ -7,7 +7,7 @@ import { BlockedError } from './result'
 import { runVars } from './runScope'
 
 /**
- * What the devops runner hands over beside the handoff, in the file
+ * What the end-to-end runner hands over beside the handoff, in the file
  * `TS_E2E_HANDOVER` names (`<runDir>/handover.json`, mode 0600): the Mason
  * target's origin, the tools' paths, the settings a public repository must
  * not hold, and the testing secrets TeamStation reads itself. Nothing here
@@ -36,12 +36,12 @@ export interface HandedSettings {
 /** The handover file's environment variable. */
 export const HANDOVER_ENV = 'TS_E2E_HANDOVER'
 
-/** What a caller outside the devops runner is told. */
+/** What a caller outside the end-to-end runner is told. */
 export const UNDER_RUNNER =
-  'run under the devops runner (npm run e2e -- run | exec)'
+  'run under the end-to-end runner (npm run e2e -- run | exec)'
 
 /**
- * A variable the devops runner sets for this run (`runScope.ts`
+ * A variable the end-to-end runner sets for this run (`runScope.ts`
  * `runVar`); Blocked, naming it, outside the runner.
  */
 export function requireHanded(name: string, env = runVars()): string {

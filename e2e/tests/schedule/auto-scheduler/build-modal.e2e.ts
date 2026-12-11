@@ -43,7 +43,7 @@ import {
  */
 
 const COMMAND = (scenario: string): string =>
-  `(teamstation-devops) npm run e2e -- run <ts>/e2e/tests/schedule/auto-scheduler/build-modal.e2e.ts --scenario ${scenario} --surface web-chromium`
+  `npm run e2e -- run e2e/tests/schedule/auto-scheduler/build-modal.e2e.ts --scenario ${scenario} --surface web-chromium`
 
 /** The world's solver limit, which a server with `testSettings` sends. */
 const WORLD_LIMIT_MS = 3000

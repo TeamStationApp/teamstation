@@ -63,13 +63,13 @@ export function parseHandle(text: string, file: string): AttachedHandle {
 }
 
 /**
- * The first handle version the devops runner writes with its stack's Mason
+ * The first handle version the end-to-end runner writes with its stack's Mason
  * machine, which the harness reaches the stack through.
  */
 export const MIN_HANDLE_VERSION = 4
 
 /**
- * The stack a handle file describes, as the devops runner hands it over
+ * The stack a handle file describes, as the end-to-end runner hands it over
  * (`stack.handle`): read, never registered under `STACKS`.
  */
 export function readHandleFile(file: string): StackEntry {

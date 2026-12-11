@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 /**
  * Golden images: PNGs pinned from the published repository by hash. The
- * devops runner fetches them from the testing Space into a run's goldens
+ * end-to-end runner fetches them from the testing Space into a run's goldens
  * directory and accepts new ones (`npm run e2e -- goldens …`); a run here
  * compares against that directory (`compareGoldenInDir`).
  */

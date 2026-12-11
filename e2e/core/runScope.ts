@@ -4,7 +4,7 @@ import type { HandedLive } from './maestro'
 import type { Shortfall } from './shortfalls'
 
 /**
- * What the devops runner hands one run's scenario, kept for that run alone:
+ * What the end-to-end runner hands one run's scenario, kept for that run alone:
  * a sweep's Mac pass runs several scenarios at once in one process, so
  * nothing here is the process's. `env` is the run's environment (the
  * handover file, the Mason client's paths and daemon, the tools, the

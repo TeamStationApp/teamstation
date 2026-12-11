@@ -683,7 +683,10 @@ describe('ctx.signIn', function () {
   })
 
   it('asks the seat command to seed, and blocks with no command', function () {
-    expect(() => runSeatFixture({}, 'tester', 'w')).to.throw(BlockedError)
+    expect(() => runSeatFixture({}, 'tester', 'w')).to.throw(
+      BlockedError,
+      'a seat stack needs --seat-command <path> (or TS_E2E_SEAT_COMMAND)'
+    )
     const script = join(mkdtempSync(join(tmpdir(), 'seat-')), 'seat.sh')
     writeFileSync(
       script,

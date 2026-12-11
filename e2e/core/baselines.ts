@@ -1,7 +1,7 @@
 /**
  * The pinned older builds a scenario compares against (`e2e/baselines.json`):
  * a name, the full develop commit it is, and why that commit. A stack builds
- * one with `ctx.stack.builds.build(name, { ref: baseline(name) })`; the devops
+ * one with `ctx.stack.builds.build(name, { ref: baseline(name) })`; the end-to-end
  * runner reads the same file for the native baseline apps.
  */
 import { readFileSync } from 'node:fs'

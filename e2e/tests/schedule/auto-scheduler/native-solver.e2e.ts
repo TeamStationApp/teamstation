@@ -295,7 +295,7 @@ async function packedLeague(
   writeFileSync(
     ctx.artifact(`${platform}-phase-timings.log`),
     phaseTimingsText({
-      command: `(teamstation-devops) npm run e2e -- run <ts>/e2e/tests/schedule/auto-scheduler/native-solver.e2e.ts --scenario packed-league --surface ${platform}-app`,
+      command: `npm run e2e -- run e2e/tests/schedule/auto-scheduler/native-solver.e2e.ts --scenario packed-league --surface ${platform}-app`,
       platform: `${platform}-app (${ctx.device('phone').slice(0, 8)}…)`,
       scenario: 'native-solver#packed-league',
       buildToPreviewMs: watched.buildToPreviewMs,

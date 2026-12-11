@@ -38,7 +38,7 @@ export function navigationDaemonName(label: string): string {
   return `${prefix}-${label}`
 }
 /**
- * The daemon a legacy navigation rig drives through: the client the devops
+ * The daemon a legacy navigation rig drives through: the client the end-to-end
  * runner handed over (`core/maestro.ts`), a qualified id on its Mason
  * target and a browser or simulator on this machine's daemon `name`.
  * Nothing is read from a settings file.

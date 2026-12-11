@@ -8,7 +8,7 @@ import type { MasonHomes } from './masonHome'
 let made = 0
 
 /**
- * A run's three Mason homes as the devops runner hands them, under a new
+ * A run's three Mason homes as the end-to-end runner hands them, under a new
  * name in the system's temporary directory: never `~/.mason`. Nothing is
  * created; the guard takes paths that do not exist yet.
  */
