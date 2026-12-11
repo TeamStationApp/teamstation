@@ -11,7 +11,6 @@ const ROOT = join(__dirname, '../../..')
  * keeps: their typing is theirs to bring under the rule.
  */
 const NOT_LANE_B = [
-  'e2e/tests/scoring/scoring-screen/',
   'e2e/tests/scoring/modals/',
   'e2e/tests/scoring/sheet-flows/',
   'e2e/tests/scoring/phone-web/',
@@ -31,7 +30,6 @@ const ALLOWED: Record<string, string> = {
   // Puppeteer-style keyboard adapters for a web page: they type at whatever
   // has focus, as page.keyboard.type does, not into a field they tap.
   'e2e/rigs/scoring/webScorer.ts': 'a page keyboard adapter',
-  'e2e/rigs/scoring/webScoring.ts': 'a page keyboard adapter',
   // Its subject is keyboard focus movement: it types into the field the
   // keyboard's Next or Enter, or the form's reset, has just focused. On iOS
   // the tree gives its fields no value to read back, so it types a key at a

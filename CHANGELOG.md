@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
 - changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
