@@ -9,6 +9,7 @@ import { takeShortfalls } from './shortfalls'
 import {
   CLOUD_READ_BACK_MS,
   fieldHolds,
+  keyboardTop,
   readTextField,
   readTextFields,
   SLOW_KEY_MS,
@@ -947,6 +948,122 @@ describe('typeIntoField under the keyboard', function () {
     }
     expect(failure?.message).equals('Element not found: id login-password')
     expect(calls).deep.equals([])
+  })
+})
+
+describe('typeIntoField with the keyboard over the field, a tap not refused', function () {
+  const PASSWORD = { id: 'login-password', name: 'Password' }
+  const TIMING = { focusMs: 20, anyFocusMs: 10 }
+  const APP = { x: 0, y: 0, width: 1210, height: 834 }
+
+  /**
+   * An iPad in landscape as XCUITest lists it (the keyboard in the portrait
+   * axes, 370 wide and 1210 tall): the password field sits at `fieldY` until
+   * a swipe moves it up by the swipe's length.
+   */
+  function iPad(
+    fieldY: number,
+    keyboard = true
+  ): {
+    device: Record<string, any>
+    calls: unknown[]
+  } {
+    const calls: unknown[] = []
+    let y = fieldY
+    const device: Record<string, any> = {
+      platformInfo: async () => ({ platform: 'ios' }),
+      hierarchy: async () => ({
+        bounds: APP,
+        children: [
+          {
+            id: 'login-email',
+            type: 'TextField',
+            bounds: { x: 424, y: 374, width: 362, height: 45 }
+          },
+          {
+            id: 'login-password',
+            type: 'SecureTextField',
+            bounds: { x: 423, y, width: 364, height: 47 }
+          },
+          ...(keyboard
+            ? [
+                {
+                  type: 'Keyboard',
+                  bounds: { x: 3, y: 0, width: 370, height: 1210 }
+                }
+              ]
+            : [])
+        ]
+      }),
+      swipe: async (args: { startY: number; endY: number }) => {
+        calls.push(['swipe', args])
+        y -= args.startY - args.endY
+      },
+      tapOn: async (selector: unknown) => {
+        calls.push(['tap', selector])
+      },
+      eraseText: async () => undefined,
+      inputText: async (value: unknown) => {
+        calls.push(['type', value])
+      }
+    }
+    return { device, calls }
+  }
+
+  it('reads a keyboard listed in the portrait axes as standing on the bottom of a landscape app', function () {
+    expect(
+      keyboardTop(APP, [
+        { type: 'Keyboard', bounds: { x: 3, y: 0, width: 370, height: 1210 } }
+      ])
+    ).equals(464)
+    expect(
+      keyboardTop({ x: 0, y: 0, width: 393, height: 852 }, [
+        { type: 'Keyboard', bounds: { x: 0, y: 516, width: 393, height: 336 } }
+      ])
+    ).equals(516)
+    expect(keyboardTop(APP, [{ type: 'Other', bounds: APP }])).equals(undefined)
+  })
+
+  it('drags the form up until the password field is above the keyboard, then taps it (L110, iPad landscape)', async function () {
+    const { device, calls } = iPad(466)
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls[0]).deep.equals([
+      'swipe',
+      { startX: 605, startY: 186, endX: 605, endY: 43, duration: 1000 }
+    ])
+    expect(calls.slice(1)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
+  })
+
+  it('taps at once a field already clear of the keyboard, or with no keyboard up', async function () {
+    for (const [y, keyboard] of [
+      [300, true],
+      [466, false]
+    ] as const) {
+      const { device, calls } = iPad(y, keyboard)
+      await typeIntoField(device, PASSWORD, 'pw', TIMING)
+      expect(calls).deep.equals([
+        ['tap', { id: 'login-password' }],
+        ['type', { text: 'pw' }]
+      ])
+    }
+  })
+
+  it('stops after three drags that leave the field covered, and taps it', async function () {
+    const { device, calls } = iPad(466)
+    device.swipe = async (args: unknown) => {
+      calls.push(['swipe', args])
+    }
+    await typeIntoField(device, PASSWORD, 'pw', TIMING)
+    expect(calls.filter(call => (call as unknown[])[0] === 'swipe')).has.length(
+      3
+    )
+    expect(calls.slice(3)).deep.equals([
+      ['tap', { id: 'login-password' }],
+      ['type', { text: 'pw' }]
+    ])
   })
 })
 
