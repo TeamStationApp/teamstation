@@ -188,6 +188,40 @@ export interface HarnessDeps {
   mailPollMs?: number
   /** How a handed stack's machine is reached (`mason ssh`), for its database forward. */
   remoteFor?: (machine: string) => MachineRemote
+  /** How long the scenario's own work may run (`scenarioCeilingMs`). */
+  scenarioCeilingMs?: number
+}
+
+/**
+ * How long a scenario's own work may run: the sweep's ceiling for the whole
+ * run, max(10 min, 3 × the manifest's `minutes`), less its device waits.
+ */
+export function scenarioCeilingMs(minutes: number): number {
+  return Math.max(10, 3 * minutes) * 60_000
+}
+
+/**
+ * Waits for `work` with a timer that holds the process up meanwhile: a
+ * scenario awaiting a promise nothing else holds (a socket that closed before
+ * it opened) would otherwise let Node drain and exit with no result and its
+ * fault still set. Past `ms` it fails as a harness error.
+ */
+export async function settledWithin<T>(
+  work: Promise<T>,
+  ms: number,
+  what: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const ceiling = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new HarnessError(`${what} ran past its ceiling of ${ms} ms`))
+    }, ms)
+  })
+  try {
+    return await Promise.race([work, ceiling])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /** The mailbox a harness run's addresses are on: the stack's mail capture keeps it all. */
@@ -1418,7 +1452,11 @@ async function runScenarioInRun(
     let failure: Error | undefined
     const releaseFetch = holdScenarioFetch()
     try {
-      await run(ctx)
+      await settledWithin(
+        run(ctx),
+        deps.scenarioCeilingMs ?? scenarioCeilingMs(spec.minutes),
+        `the scenario ${scenario}`
+      )
     } catch (error) {
       if (error instanceof BlockedError || error instanceof HarnessError) {
         throw error
