@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 
+import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
+import type { TimedBlackout } from '../../common/blackouts'
 import {
   FIELD_SIZES,
   type FieldSize,
@@ -10,7 +12,7 @@ import {
   type VenueClaim,
   type VenueDetail
 } from '../../common/venues'
-import { weeklyWindow } from '../../common/windowPeriods'
+import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
   Badge,
   Button,
@@ -34,6 +36,7 @@ import { useSceneReveals } from '../components/sceneShown'
 import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useLatestSave } from '../hooks/useLatestSave'
 import { openEventDirections } from '../platform/eventDirections'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -48,6 +51,42 @@ export function approvalLabel(approvesAt: string): string {
     day: 'numeric',
     year: 'numeric'
   }).format(new Date(approvesAt))}`
+}
+
+/** A change of the venue's own settings, as `updateVenue` takes it. */
+type VenueChange = Partial<{
+  defaultWindows: WindowPeriod[]
+  defaultBlackouts: string[]
+  defaultTimedBlackouts: TimedBlackout[]
+  photo: AccountPicture
+  sizeSwitchMinutes: number
+}>
+
+/**
+ * The parts of the venue its settings writes set: their answers set only
+ * these, and a claim's, a field's or a load's only the rest.
+ */
+const SETTINGS: ReadonlyArray<keyof VenueDetail> = [
+  'defaultWindows',
+  'defaultHours',
+  'defaultBlackouts',
+  'defaultTimedBlackouts',
+  'photoUrl',
+  'photoLargeUrl',
+  'sizeSwitchMinutes'
+]
+
+/** The venue with a change of its settings made; a photo shows once saved. */
+function withSettings(venue: VenueDetail, change: VenueChange): VenueDetail {
+  const { photo, ...shown } = change
+  return { ...venue, ...shown }
+}
+
+/** What a failed write says. */
+function failureText(failure: unknown): string {
+  return failure instanceof Error && failure.message !== ''
+    ? failure.message
+    : 'That could not be saved. Try again.'
 }
 
 /** Approve, in the success colour of the card it sits on. */
@@ -82,10 +121,29 @@ export function VenueScreen({
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const [detail, setDetail] = useState<VenueDetail>()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // Set by claims, claim decisions and field adds; the settings' saves are
+  // ordered by their queue and lock nothing.
   const [busy, setBusy] = useState(false)
+  const [savingSwitch, setSavingSwitch] = useState(false)
+  // Every write of the venue's own settings, one at a time.
+  const venue = useLatestSave<VenueDetail, VenueChange>({
+    keys: SETTINGS,
+    apply: withSettings,
+    send: async (change, record) =>
+      await client.updateVenue(record.id ?? '', change),
+    onSend: () => {
+      setError('')
+      setNotice('')
+    },
+    onAnswer: setNotice,
+    onFailure: failure => {
+      setError(failureText(failure))
+    }
+  })
+  const { outside, save } = venue
+  const detail = venue.latest
   const [revision, setRevision] = useState(0)
   const [choosingLeague, setChoosingLeague] = useState<'claim' | 'request'>()
   const [addingField, setAddingField] = useState(false)
@@ -103,7 +161,7 @@ export function VenueScreen({
         : client.venueForPlace(placeId ?? '')
     read.then(
       found => {
-        if (current()) setDetail(found)
+        if (current()) outside(found)
       },
       (failure: unknown) => {
         if (current())
@@ -114,7 +172,7 @@ export function VenueScreen({
           )
       }
     )
-  }, [client, venueId, placeId, revision, reveals, begin])
+  }, [client, venueId, placeId, revision, reveals, begin, outside])
   const run = useCallback(
     async (
       write: () => Promise<VenueDetail>,
@@ -125,21 +183,17 @@ export function VenueScreen({
       setNotice('')
       try {
         const next = await write()
-        setDetail(next)
+        outside(next)
         if (done != null) setNotice(done)
         return next
       } catch (failure) {
-        setError(
-          failure instanceof Error && failure.message !== ''
-            ? failure.message
-            : 'That could not be saved. Try again.'
-        )
+        setError(failureText(failure))
         return undefined
       } finally {
         setBusy(false)
       }
     },
-    []
+    [outside]
   )
   if (detail == null)
     return (
@@ -201,10 +255,7 @@ export function VenueScreen({
     pickPhoto().then(
       picture => {
         if (picture == null) return
-        run(
-          async () => await client.updateVenue(id, { photo: picture }),
-          'Photo saved.'
-        ).catch(() => undefined)
+        save({ photo: picture }, 'Photo saved.').catch(() => undefined)
       },
       (failure: unknown) => {
         setError(
@@ -375,7 +426,7 @@ export function VenueScreen({
                                   id,
                                   row.claimId
                                 )
-                                if (current()) setDetail(next)
+                                if (current()) outside(next)
                               }
                             })
                           }}
@@ -454,7 +505,7 @@ export function VenueScreen({
                                   id,
                                   field.id
                                 )
-                                if (current()) setDetail(next)
+                                if (current()) outside(next)
                               }
                             })
                           }}
@@ -491,11 +542,9 @@ export function VenueScreen({
               value={detail.defaultWindows ?? weeklyWindow(detail.defaultHours)}
               disabled={busy}
               onChange={windows => {
-                run(
-                  async () =>
-                    await client.updateVenue(id, { defaultWindows: windows }),
-                  'Hours saved.'
-                ).catch(() => undefined)
+                save({ defaultWindows: windows }, 'Hours saved.').catch(
+                  () => undefined
+                )
               }}
             />
             <Text style={styles.subhead}>Default blackout days</Text>
@@ -506,19 +555,15 @@ export function VenueScreen({
               value={detail.defaultBlackouts}
               timedValue={detail.defaultTimedBlackouts}
               onTimedChange={defaultTimedBlackouts => {
-                run(
-                  async () =>
-                    await client.updateVenue(id, { defaultTimedBlackouts }),
-                  'Blackout days saved.'
-                ).catch(() => undefined)
+                save({ defaultTimedBlackouts }, 'Blackout days saved.').catch(
+                  () => undefined
+                )
               }}
               disabled={busy}
               onChange={dates => {
-                run(
-                  async () =>
-                    await client.updateVenue(id, { defaultBlackouts: dates }),
-                  'Blackout days saved.'
-                ).catch(() => undefined)
+                save({ defaultBlackouts: dates }, 'Blackout days saved.').catch(
+                  () => undefined
+                )
               }}
             />
           </View>
@@ -588,20 +633,23 @@ export function VenueScreen({
             />
             <Button
               label="Save"
-              busy={busy}
+              busy={savingSwitch}
               disabled={!/^\d{1,3}$/.test(switchTime)}
               onPress={() => {
-                run(
-                  async () =>
-                    await client.updateVenue(id, {
-                      sizeSwitchMinutes: Number(switchTime)
-                    }),
+                // The dialog waits on its own change, and stays open with
+                // the error when it is refused.
+                setSavingSwitch(true)
+                save(
+                  { sizeSwitchMinutes: Number(switchTime) },
                   'Size switch time saved.'
                 ).then(
-                  next => {
-                    if (next != null) setSwitchTime(undefined)
+                  () => {
+                    setSavingSwitch(false)
+                    setSwitchTime(undefined)
                   },
-                  () => undefined
+                  () => {
+                    setSavingSwitch(false)
+                  }
                 )
               }}
             />

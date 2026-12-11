@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React from 'react'
+import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import { rangeDates, type VenueDetail } from '../../common/venues'
@@ -8,6 +8,7 @@ import { sizesLabel } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import {
   fill,
+  find,
   mount,
   press,
   rowTextColor,
@@ -77,6 +78,76 @@ function addFieldControls(): string[] {
     node => node.textContent ?? ''
   )
 }
+
+/** One write the screen sent, answered or refused when the test says. */
+interface Held {
+  method: string
+  args: unknown[]
+  answer: (result: VenueDetail | Error) => Promise<void>
+}
+
+/** A client whose venue loads at once and whose every write waits for the test. */
+function heldClient(initial: VenueDetail): {
+  client: TeamStationClient
+  held: Held[]
+} {
+  const held: Held[] = []
+  const write =
+    (method: string) =>
+    async (...args: unknown[]): Promise<VenueDetail> =>
+      await new Promise((resolve, reject) => {
+        held.push({
+          method,
+          args,
+          answer: async result => {
+            await act(async () => {
+              if (result instanceof Error) reject(result)
+              else resolve(result)
+            })
+            await settle(0)
+          }
+        })
+      })
+  const client = {
+    venue: async () => initial,
+    ...Object.fromEntries(
+      ['updateVenue', 'createField', 'deleteField', 'decideVenueClaim'].map(
+        method => [method, write(method)]
+      )
+    )
+  } as unknown as TeamStationClient
+  return { client, held }
+}
+
+const SATURDAY = { weekday: 6, start: '08:00', end: '18:00' }
+/** A day turned open in the venue's week: 9:00 AM to 5:00 PM. */
+const opened = (weekday: number): VenueDetail['defaultHours'][number] => ({
+  weekday,
+  start: '09:00',
+  end: '17:00'
+})
+/** The venue's one undated window of these hours. */
+const existing = (
+  hours: VenueDetail['defaultHours']
+): NonNullable<VenueDetail['defaultWindows']> => [{ from: '0001-01-01', hours }]
+
+/** Turns a closed day of the venue's default hours open. */
+async function openDay(day: string): Promise<void> {
+  await press(`Default hours from Existing hours: ${day}, Closed`)
+  await tapText('Open')
+  await tapText('Done')
+}
+
+/** Whether the default hours show this day open 9:00 AM to 5:00 PM. */
+function showsOpen(day: string): boolean {
+  return hasLabel(
+    `Default hours from Existing hours: ${day}, 9:00 AM – 5:00 PM`
+  )
+}
+
+const busyButtons = (): Element[] => [
+  ...document.querySelectorAll('[role="button"][aria-busy="true"]')
+]
 
 const owner = (canEdit = true): VenueDetail['rights'] => ({
   canEdit,
@@ -621,5 +692,235 @@ describe('the venue screen', () => {
       ],
       ['ven_demo', { photo: { contentType: 'image/png', base64: 'AAAA' } }]
     ])
+  })
+
+  it('sends one settings save at a time, joins those asked meanwhile, and shows each change at once', async () => {
+    const venue = venueDetail({ rights: owner() })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await openDay('Tuesday')
+    await openDay('Wednesday')
+    await openDay('Thursday')
+    // One request in flight, and the week shows every day from its press.
+    expect(held.map(each => each.method)).deep.equals(['updateVenue'])
+    expect(held[0].args).deep.equals([
+      'ven_demo',
+      { defaultWindows: existing([opened(2), SATURDAY]) }
+    ])
+    expect(showsOpen('Wednesday')).equals(true)
+    expect(showsOpen('Thursday')).equals(true)
+    await held[0].answer({
+      ...venue,
+      defaultWindows: existing([opened(2), SATURDAY])
+    })
+    // The two asked meanwhile go as one request after it, the latest.
+    expect(held).length(2)
+    expect(held[1].args).deep.equals([
+      'ven_demo',
+      {
+        defaultWindows: existing([opened(2), opened(3), opened(4), SATURDAY])
+      }
+    ])
+    expect(showsOpen('Thursday')).equals(true)
+    await held[1].answer({
+      ...venue,
+      defaultWindows: existing([opened(2), opened(3), opened(4), SATURDAY])
+    })
+    expect(text()).includes('Hours saved.')
+    expect(showsOpen('Tuesday')).equals(true)
+  })
+
+  it('keeps a blackout save and an hours save both, the second built on the first’s answer', async () => {
+    const venue = venueDetail({
+      rights: owner(),
+      defaultBlackouts: rangeDates('2027-07-03', '2027-07-05')
+    })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Remove blackout Saturday, July 3, 2027 – Monday, July 5, 2027')
+    expect(held[0].args).deep.equals(['ven_demo', { defaultBlackouts: [] }])
+    // The blackout shows gone at once, and adding one stays open.
+    expect(text()).not.includes('Jul 3 – Jul 5')
+    expect(find('Add blackout dates')).not.equals(undefined)
+    await openDay('Tuesday')
+    expect(held).length(1)
+    // The blackout's answer carries the old hours: the week keeps the new.
+    await held[0].answer({ ...venue, defaultBlackouts: [] })
+    expect(showsOpen('Tuesday')).equals(true)
+    expect(held[1].args).deep.equals([
+      'ven_demo',
+      { defaultWindows: existing([opened(2), SATURDAY]) }
+    ])
+    await held[1].answer({
+      ...venue,
+      defaultBlackouts: [],
+      defaultWindows: existing([opened(2), SATURDAY])
+    })
+    expect(showsOpen('Tuesday')).equals(true)
+    expect(text()).not.includes('Jul 3 – Jul 5')
+    expect(text()).includes('Hours saved.')
+  })
+
+  it('keeps the new hours when a field’s delete answers last with the old ones', async () => {
+    const venue = venueDetail({ rights: owner(), fields: [venueField()] })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Delete Field 1')
+    await tapText('Delete')
+    await openDay('Tuesday')
+    expect(held.map(each => each.method)).deep.equals([
+      'deleteField',
+      'updateVenue'
+    ])
+    await held[1].answer({
+      ...venue,
+      defaultWindows: existing([opened(2), SATURDAY])
+    })
+    // The delete was read before the hours were saved, and answers last.
+    await held[0].answer({ ...venue, fields: [] })
+    expect(hasLabel('Open Field 1')).equals(false)
+    expect(showsOpen('Tuesday')).equals(true)
+  })
+
+  it('keeps a field just added when an hours save answers last without it', async () => {
+    const venue = venueDetail({ rights: owner(), fields: [venueField()] })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await openDay('Tuesday')
+    await press('Add field')
+    await fill('Field name', 'Field 2')
+    await tapText('Add field')
+    expect(held.map(each => each.method)).deep.equals([
+      'updateVenue',
+      'createField'
+    ])
+    await held[1].answer({
+      ...venue,
+      fields: [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    })
+    expect(hasLabel('Field name')).equals(false)
+    await held[0].answer({
+      ...venue,
+      defaultWindows: existing([opened(2), SATURDAY])
+    })
+    expect(hasLabel('Open Field 2')).equals(true)
+    expect(showsOpen('Tuesday')).equals(true)
+    expect(text()).includes('Hours saved.')
+  })
+
+  it('takes a claim decision’s claims and leaves the settings as the queue holds them', async () => {
+    const request = {
+      id: 'vcl_b',
+      leagueId: 'lea_b',
+      leagueName: 'Demo League B',
+      kind: 'coOwner' as const,
+      status: 'pending' as const,
+      requestedAt: '2027-04-01T00:00:00.000Z',
+      approvesAt: '2027-04-08T12:00:00.000Z'
+    }
+    const owners = [
+      { claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }
+    ]
+    const venue = venueDetail({
+      owners,
+      claims: [request],
+      rights: { ...owner(), decidableClaimIds: ['vcl_b'] },
+      defaultBlackouts: rangeDates('2027-07-03', '2027-07-05')
+    })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Remove blackout Saturday, July 3, 2027 – Monday, July 5, 2027')
+    // A save in flight locks no decision.
+    await press('Approve Demo League B')
+    expect(held.map(each => each.method)).deep.equals([
+      'updateVenue',
+      'decideVenueClaim'
+    ])
+    const decided = {
+      ...venue,
+      owners: [
+        ...owners,
+        { claimId: 'vcl_b', leagueId: 'lea_b', name: 'Demo League B' }
+      ],
+      claims: [{ ...request, status: 'approved' as const }],
+      rights: owner()
+    }
+    await held[1].answer(decided)
+    expect(text()).includes('Demo League B: approved.')
+    expect(hasLabel('Approve Demo League B')).equals(false)
+    expect(text()).not.includes('Jul 3 – Jul 5')
+    // The blackout's answer, read before the decision, comes last.
+    await held[0].answer({ ...venue, defaultBlackouts: [] })
+    expect(hasLabel('Approve Demo League B')).equals(false)
+    expect(text()).includes('OWNERS2')
+    expect(text()).not.includes('Jul 3 – Jul 5')
+  })
+
+  it('keeps the size switch dialog busy on its own change, and open with the error when it is refused', async () => {
+    const venue = venueDetail({ rights: owner() })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press('Change size switch time')
+    await fill('Minutes', '30')
+    await tapText('Save')
+    expect(held[0].args).deep.equals(['ven_demo', { sizeSwitchMinutes: 30 }])
+    expect(busyButtons()).length(1)
+    expect(hasLabel('Minutes')).equals(true)
+    await held[0].answer({ ...venue, sizeSwitchMinutes: 30 })
+    expect(hasLabel('Minutes')).equals(false)
+    expect(text()).includes('Size switch time saved.')
+    expect(text()).includes('30 minutes to change a field')
+    await press('Change size switch time')
+    await fill('Minutes', '45')
+    await tapText('Save')
+    expect(text()).includes('45 minutes to change a field')
+    await held[1].answer(new Error('Too long'))
+    expect(hasLabel('Minutes')).equals(true)
+    expect(busyButtons()).length(0)
+    expect(text()).includes('Too long')
+    // Back on the time as last saved.
+    expect(text()).includes('30 minutes to change a field')
   })
 })
