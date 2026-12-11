@@ -5,6 +5,7 @@ import type { TeamStationClient } from '../../../src/common/api'
 import type { FixtureAccount } from '../../core/fixtures'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
+import { nodePasswordKdf } from '../passwordKdfStub'
 
 /**
  * The notification scenarios' world on the stack, read and written the ways
@@ -49,12 +50,9 @@ export async function clientFor(
   account: Pick<FixtureAccount, 'email' | 'password'>
 ): Promise<TeamStationClient> {
   const { TeamStationClient } = await import('../../../src/common/api')
-  const { passwordBytes } = await import('../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: apiOf(ctx),
-    passwordKdf: async (password, parameters) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   await client.signInWithPassword(account.email, account.password)
   return client

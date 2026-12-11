@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 
 import { Agent, fetch as undiciFetch } from 'undici'
 
+import { nodePasswordKdf } from '../e2e/rigs/passwordKdfStub'
 import { ChatEngine, dmTitle } from '../src/app/chat/engine/engine'
 import {
   type ChatKeyStore,
@@ -16,9 +17,8 @@ import {
 } from '../src/app/chat/keyRecord'
 import { TeamStationClient } from '../src/common/api'
 import { makeId } from '../src/common/ids'
-import { passwordBytes } from '../src/common/passwordProtocol'
 import { addEmail } from '../src/server/auth/emails'
-import { hashPassword, nativeArgon } from '../src/server/auth/passwords'
+import { hashPassword } from '../src/server/auth/passwords'
 import { drainDirty } from '../src/server/chat/reconciler'
 import { makeDatabase } from '../src/server/db/database'
 import { mintUserId } from '../src/server/users/mintUserId'
@@ -78,8 +78,7 @@ async function fixtureProvider(
   const client = new TeamStationClient({
     baseUrl: apiUrl,
     fetch: fixtureFetch,
-    passwordKdf: async (password, parameters) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const session = await client.signInWithPassword(actor.email, actor.password)
   assert.equal(
@@ -239,8 +238,7 @@ export async function prepareRecoveryFixture(args: string[]): Promise<string> {
     const api = new TeamStationClient({
       baseUrl: owner.apiUrl,
       fetch: fixtureFetch,
-      passwordKdf: async (password, parameters) =>
-        await nativeArgon(passwordBytes(password), parameters)
+      passwordKdf: nodePasswordKdf
     })
     await api.signInWithPassword(actor.email, actor.password)
     const conversation = (await api.chatConversations()).find(
@@ -497,8 +495,7 @@ export async function prepareRecoveryFixture(args: string[]): Promise<string> {
         const admin = new TeamStationClient({
           baseUrl: owner.apiUrl,
           fetch: fixtureFetch,
-          passwordKdf: async (password, parameters) =>
-            await nativeArgon(passwordBytes(password), parameters)
+          passwordKdf: nodePasswordKdf
         })
         await admin.signInWithPassword(people.L.email, people.L.password)
         assert(await admin.setSafesport(league, true))

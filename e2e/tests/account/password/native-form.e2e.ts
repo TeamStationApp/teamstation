@@ -17,6 +17,7 @@ import {
   openInApp,
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 import { tapAboveTabBar } from '../../../rigs/platform/existingPlayerNative'
 
 /**
@@ -109,18 +110,9 @@ async function signsInWith(
   password: string
 ): Promise<void> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { legacyPasswordBytes, passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (value, parameters, options) =>
-      await nativeArgon(
-        options?.asGiven === true
-          ? legacyPasswordBytes(value)
-          : passwordBytes(value),
-        parameters
-      )
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     'signing in with the password set on the phone',

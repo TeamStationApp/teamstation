@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { retryWhileBusy } from '../../../core/busyRetry'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
 import type { E2eContext } from '../../../core/spec'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * The stack's API for the API-key specs: a session signed in with an
@@ -21,13 +22,9 @@ export async function sessionToken(
   account: FixtureAccount
 ): Promise<string> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: apiBase(ctx),
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     `signing ${account.role} in`,

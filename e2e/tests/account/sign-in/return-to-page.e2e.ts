@@ -7,6 +7,7 @@ import { EMAIL_FIELD } from '../../../core/signIn'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { typeIntoField } from '../../../core/typeInto'
 import { openInSafari } from '../../../rigs/mobileWeb'
+import { nodePasswordKdf } from '../../../rigs/passwordKdfStub'
 
 /**
  * Signing in from a game's video returns to that game, on the camera the
@@ -27,13 +28,9 @@ async function sessionToken(
   account: { email: string; password: string }
 ): Promise<string> {
   const { TeamStationClient } = await import('../../../../src/common/api')
-  const { passwordBytes } =
-    await import('../../../../src/common/passwordProtocol')
-  const { nativeArgon } = await import('../../../../src/server/auth/passwords')
   const client = new TeamStationClient({
     baseUrl: `${ctx.stack.origin.replace(/\/+$/, '')}/api/v1`,
-    passwordKdf: async (password: string, parameters: any) =>
-      await nativeArgon(passwordBytes(password), parameters)
+    passwordKdf: nodePasswordKdf
   })
   const session = await retryWhileBusy(
     'signing the guest in on the API',
