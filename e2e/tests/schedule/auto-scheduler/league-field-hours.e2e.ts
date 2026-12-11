@@ -9,12 +9,16 @@ import {
   type WebSession
 } from '../../../core/spec'
 import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
-import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  DESKTOP,
+  element,
+  tapUncovered,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   labelCss,
   labelled,
-  labelText,
   must,
   openedPreview,
   pageHolds,
@@ -120,20 +124,17 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Open Field 1')
   await pageHolds(web, `${names.league} hours`.toUpperCase())
   await tapLabel(web, 'Use league hours')
-  await tapLabel(
-    web,
-    'League hours from ' + longDay(from) + ': Wednesday, 4:00 PM – 6:00 PM'
-  )
-  await tapText(web, 'Closed')
-  await tapText(web, 'Done')
-  await labelled(
-    web,
-    'League hours from ' + longDay(from) + ': Wednesday, Closed'
-  )
+  // Wednesday turned off with its day button.
+  const wednesday = 'League hours from ' + longDay(from) + ': Wednesday'
+  await tapLabel(web, wednesday)
+  await element(web.page, labelCss(wednesday) + '[aria-checked="false"]')
   await tapLabel(web, 'Change the end of League hours from ' + longDay(from))
   await tapLabel(web, 'Choose ' + closes)
   await tapText(web, 'Use date')
   await pageHolds(web, longDay(closes))
+  // Wednesday's burst waits for its idle, and the new end shows before
+  // either save answers.
+  await weekSaved(web.page)
   await ctx.checkpoint('league-hours-saved', {
     readBack: async () => {
       const saved = await api<{ windows: unknown }>(web, 'GET', leagueHours)
@@ -174,16 +175,19 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'AVAILABILITY')
   await ctx.checkpoint('global-field-hours-remain-open', {
     readBack: async () => {
-      const label =
-        'Field hours from ' + longDay(from) + ': Wednesday, 4:00 PM – 6:00 PM'
-      expect(await labelText(web, label)).includes('4:00 PM')
+      await labelled(
+        web,
+        'Field hours from ' + longDay(from) + ': Wednesday, 4:00 PM to 6:00 PM'
+      )
       expect(await pageText(web)).not.includes(
         `${names.league} hours`.toUpperCase()
       )
     }
   })
   await web.m.scrollUntilVisible({
-    element: { text: 'Wednesday' },
+    element: {
+      css: labelCss('Field hours from ' + longDay(from) + ': Wednesday')
+    },
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('unchanged-global-field-hours.png'))

@@ -1,5 +1,6 @@
 import { deflateSync } from 'node:zlib'
 
+import { clockLabel } from '../../../src/common/clockText'
 import { eventually } from '../../core/readback'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext, WebSession } from '../../core/spec'
@@ -578,29 +579,185 @@ export async function pickTime(m: Driver, time: string): Promise<void> {
   await tapText(m, 'Use time')
 }
 
-/** Opens a day of a weekly-hours list and sets it open from start to end. */
+/** A week of schedule blocks' root while an edit of it is unsaved. */
+export const WEEK_BUSY =
+  '[data-testid="week-schedule-blocks"][aria-busy="true"]'
+
+/**
+ * Waits until no week of schedule blocks on the page is saving. A week's
+ * root reads `aria-busy` from the edit that starts a burst until the host's
+ * save of it answers, so what the week shows is no sign the save is done.
+ * Call it after the step's own check of what the page shows, so the edit
+ * has rendered and its week already reads busy.
+ */
+export async function weekSaved(
+  page: Reader,
+  timeoutMs = STEP_MS
+): Promise<void> {
+  await until(
+    page,
+    `document.querySelector(${scriptLiteral(WEEK_BUSY)}) === null`,
+    timeoutMs,
+    'every week of schedule blocks saved'
+  )
+}
+
+/** A day's short key in the week's test ids: `Monday` is `mon`. */
+export function weekKey(day: string): string {
+  return day.slice(0, 3).toLowerCase()
+}
+
+/** "HH:MM" from a time as the app writes it, `5:30 PM`. */
+function storedClock(hour: string, minute: string, period: string): string {
+  const h = (Number(hour) % 12) + (period === 'PM' ? 12 : 0)
+  return `${String(h).padStart(2, '0')}:${minute}`
+}
+
+/**
+ * A day's times from its block's accessible name, `<label>: Monday, 9:00 AM
+ * to 5:00 PM`, as stored "HH:MM": 12:00 AM is "00:00" as the start and
+ * "24:00" as the end. Null for any other name.
+ */
+export function blockTimes(
+  name: string
+): { start: string; end: string } | null {
+  const match =
+    /, (\d{1,2}):(\d{2}) (AM|PM) to (\d{1,2}):(\d{2}) (AM|PM)$/.exec(name)
+  if (match == null) return null
+  const end = storedClock(match[4], match[5], match[6])
+  return {
+    start: storedClock(match[1], match[2], match[3]),
+    end: end === '00:00' ? '24:00' : end
+  }
+}
+
+/** Minutes since midnight of an "HH:MM". */
+function minutesOf(time: string): number {
+  return Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5))
+}
+
+/** `css` inside `scope` (a week's host, where weeks share a label), outside a hidden scene. */
+function weekCss(scope: string, css: string): string {
+  return `${scope === '' ? '' : `${scope} `}${css}:not([aria-hidden="true"] *)`
+}
+
+/**
+ * The script that answers whether the field `css` finds has the focus with
+ * all of its text selected, so what is typed replaces it.
+ */
+export function selectedScript(css: string): string {
+  return `(() => {
+    const node = document.querySelector(${scriptLiteral(css)})
+    return node !== null && document.activeElement === node &&
+      node.selectionStart === 0 && node.selectionEnd === node.value.length
+  })()`
+}
+
+/**
+ * Types `text` into one of a week's time fields, `field` its accessible
+ * name (`<label>: Monday starts` or `ends`), reaching it by a tap or by Tab
+ * from the field before it. The week selects a field's text once the focus
+ * lands, so what is typed replaces it; the week reads it when the focus
+ * leaves the field.
+ */
+export async function typeTime(
+  m: Keys,
+  page: Reader,
+  field: string,
+  text: string,
+  by: 'tap' | 'tab' = 'tap',
+  scope = '',
+  timeoutMs = STEP_MS
+): Promise<void> {
+  const css = weekCss(scope, `input${byLabel(field)}`)
+  if (by === 'tab') await m.pressKey({ key: 'Tab' })
+  else await tapUncovered(m, css, timeoutMs)
+  await until(page, selectedScript(css), timeoutMs, `${field} focused`)
+  await m.inputText({ text })
+}
+
+/** The script that takes the focus off the page's focused field. */
+export const LEAVE_FIELD_SCRIPT = `
+  const node = document.activeElement
+  if (node === null || node === document.body || typeof node.blur !== 'function') return 'none'
+  node.blur()
+  return 'left'`
+
+/**
+ * Takes the focus out of the week, as a tap beside it does, so the week
+ * reads the field it was in and sends its burst.
+ */
+export async function leaveWeek(m: Driver): Promise<void> {
+  await m.evalBrowserScript({ script: LEAVE_FIELD_SCRIPT })
+}
+
+/**
+ * Sets a day of the week of schedule blocks labelled `list` open from
+ * `start` to `end` ("HH:MM", typed as they are): turns the day on with its
+ * day button when it is off, types the start, Tab, the end, leaves the
+ * week so it sends its burst, and waits for the save to land. A start that
+ * is not before the day's end is refused, so where the new start is at or
+ * after the day's end the end is typed first. `scope` holds every selector
+ * to one week's host where several weeks share a label.
+ */
 export async function setDay(
-  m: Driver,
+  m: Keys,
   page: Reader,
   list: string,
   day: string,
   start: string,
-  end: string
+  end: string,
+  scope = '',
+  timeoutMs = STEP_MS
 ): Promise<void> {
-  // A day low in the list can sit under the floating tab bar.
-  await tapUncovered(m, `[aria-label^="${cssString(`${list}: ${day}, `)}"]`)
-  await shown(page, 'Done')
-  const closed =
+  const name = `${list}: ${day}`
+  const button = weekCss(scope, byLabel(name))
+  await element(page, button, false, timeoutMs)
+  const on =
     (await page.evaluate(
-      `document.querySelector('[aria-label^="Opens "]') === null`
+      `(() => {
+        const node = document.querySelector(${scriptLiteral(button)})
+        return node !== null && node.getAttribute('aria-checked') === 'true'
+      })()`
     )) === true
-  if (closed) await tapText(m, 'Open')
-  await m.tapOn({ css: '[aria-label^="Opens "]', timeout: STEP_MS })
-  await pickTime(m, start)
-  await m.tapOn({ css: '[aria-label^="Closes "]', timeout: STEP_MS })
-  await pickTime(m, end)
-  await tapText(m, 'Done')
-  await element(page, '[aria-label^="Opens "]', true)
+  if (!on) {
+    // A day low on the page can sit under the floating tab bar.
+    await tapUncovered(m, button, timeoutMs)
+    await element(page, `${button}[aria-checked="true"]`, false, timeoutMs)
+  }
+  const block = weekCss(
+    scope,
+    `[data-testid="week-block-${weekKey(day)}"][aria-label^="${cssString(`${name}, `)}"]`
+  )
+  await element(page, block, false, timeoutMs)
+  const now = blockTimes(
+    String(
+      await page.evaluate(
+        `(() => {
+          const node = document.querySelector(${scriptLiteral(block)})
+          return node === null ? '' : node.getAttribute('aria-label')
+        })()`
+      )
+    )
+  )
+  if (now == null || minutesOf(start) < minutesOf(now.end)) {
+    await typeTime(m, page, `${name} starts`, start, 'tap', scope, timeoutMs)
+    await typeTime(m, page, `${name} ends`, end, 'tab', scope, timeoutMs)
+  } else {
+    await typeTime(m, page, `${name} ends`, end, 'tap', scope, timeoutMs)
+    await typeTime(m, page, `${name} starts`, start, 'tap', scope, timeoutMs)
+  }
+  await leaveWeek(m)
+  await element(
+    page,
+    weekCss(
+      scope,
+      `[data-testid="week-block-${weekKey(day)}"]${byLabel(`${name}, ${clockLabel(start)} to ${clockLabel(end)}`)}`
+    ),
+    false,
+    timeoutMs
+  )
+  await weekSaved(page, timeoutMs)
 }
 
 const MONTHS = [

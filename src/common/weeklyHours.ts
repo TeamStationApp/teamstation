@@ -2,6 +2,17 @@ import { addDays } from './calendarDates'
 import { gameTime } from './gameTime'
 import { isRecord } from './groupCreation'
 
+/** The days of the week by stored weekday: 0 is Sunday. */
+export const WEEKDAYS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday'
+] as const
+
 export interface WeekdayHours {
   /** 0 is Sunday. */
   weekday: number

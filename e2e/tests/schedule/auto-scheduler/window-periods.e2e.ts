@@ -6,6 +6,7 @@ import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   api,
+  centerOnPhone,
   labelCss,
   labelled,
   literal,
@@ -68,9 +69,11 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('period-ends-may-20', {
     readBack: async () => {
       expect(await pageText(web)).not.includes('Mar 1 – May 31')
-      // Each period has its Starts and Ends card, so the section is tall:
-      // with its title just under the header, as the legacy shot framed it,
-      // both periods' headings sit clear of the floating nav bar.
+      // Each period has its Starts and Ends rows and its week, so the
+      // section is tall: with its title just under the header, the first
+      // period's heading sits below the header and clear of the floating
+      // nav bar, framed with its dates and the top of its week; the second
+      // period's heading, a week further down, is read by its text above.
       const frame = await web.page.evaluate(() => {
         const box = (text: string): DOMRect =>
           [...document.querySelectorAll('div, span')]
@@ -81,14 +84,13 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
         const nav = document.querySelector('[role="tablist"]:not([aria-label])')
         const title = box('TIME WINDOWS').top
         return {
-          // Where each heading is once the title sits 22 px down.
+          // Where the heading is once the title sits 22 px down.
           first: box('Mar 1 – May 20').top + 22 - title,
-          second: box('Jun 1 – Jul 31').bottom + 22 - title,
           nav: nav === null ? innerHeight : nav.getBoundingClientRect().top
         }
       })
       expect(frame.first).greaterThan(56)
-      expect(frame.second).lessThan(frame.nav)
+      expect(frame.first).lessThan(frame.nav)
     }
   })
   await web.m.takeScreenshot(ctx.artifact('window-periods-after.png'))
@@ -175,12 +177,13 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
   await visit(stagePaths(ids).season(ids.playoffs))
   await m.assertVisible({ text: literal(NO_WINDOWS), timeout: 20000 })
   const copy = async (): Promise<void> => {
-    await m.scrollUntilVisible({
-      element: { text: 'Copy from another season' },
-      centerElement: true,
-      timeout: 20000
-    })
-    await m.waitForAnimationToEnd()
+    // Once the playoffs have a period, its week fills the middle of the
+    // screen, and a swipe from there holds instead of scrolling.
+    await centerOnPhone(
+      m,
+      node => node.text === 'Copy from another season',
+      'Copy from another season'
+    )
     await m.tapOn({ text: 'Copy from another season', timeout: 15000 })
     await m.waitForAnimationToEnd()
     await m.assertVisible({ text: 'Copy game windows from', timeout: 20000 })
@@ -190,8 +193,8 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
   await copy()
   // The seasons start together, and the Regular season's June period starts
   // after the playoffs end, so only its first, open-ended period comes
-  // across.
-  const copied = [{ from: '2027-03-01', until: undefined }]
+  // across; the save cuts it at the playoffs' last day.
+  const copied = [{ from: '2027-03-01', until: '2027-05-31' }]
   await ctx.checkpoint(
     'windows-copied',
     {
@@ -225,13 +228,8 @@ async function phoneCopy(ctx: HarnessContext): Promise<void> {
     await new Promise(resolve => setTimeout(resolve, 500))
   }
   // The notice is under the title, above where the second copy scrolled to.
-  await m.scrollUntilVisible({
-    element: { text: copiedText },
-    direction: 'UP',
-    maxScrolls: 10,
-    timeout: 20000
-  })
-  await m.waitForAnimationToEnd()
+  const notice = `Game windows copied from ${names.regular}.`
+  await centerOnPhone(m, node => node.text === notice, 'the notice')
   await ctx.checkpoint(
     'windows-replaced',
     {

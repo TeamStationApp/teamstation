@@ -82,10 +82,14 @@ const tsSuites = [
   'src/server/events/teamEventSeasons.unit.test.ts',
   'src/common/practiceSettings.test.ts',
   'src/common/practiceScheduler/buildPractices.test.ts',
+  // Practice Scheduling 2: the week of schedule blocks' geometry.
+  'src/app/components/weekScheduleGeometry.test.ts',
   'src/server/scheduler/practiceSettings.unit.test.ts',
   'src/common/blackouts.test.ts',
   'src/common/leagueFieldWindows.test.ts',
   'src/common/clockText.test.ts',
+  // Practice Scheduling 2: the week of schedule blocks' draft and its bursts.
+  'src/app/components/weekScheduleDraft.test.ts',
   'src/server/venues/leagueFieldWindows.unit.test.ts',
   'src/server/routes/schedulingSetupRoutes.unit.test.ts',
   'src/server/autoScheduler/blackoutBookings.unit.test.ts',
@@ -209,8 +213,9 @@ const appSuites = [
   'src/app/screens/FieldScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
-  'src/app/components/WeeklyHoursEditor.test.tsx',
   'src/app/components/TimeWindowsEditor.test.tsx',
+  // Practice Scheduling 2: the week of schedule blocks.
+  'src/app/components/WeekScheduleBlocks.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
@@ -232,7 +237,12 @@ const appSuites = [
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
+  'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
+  // Practice Scheduling 2: the week of schedule blocks' frame and track.
+  'src/app/components/WeekScheduleFrame.test.tsx',
+  'src/app/components/WeekScheduleTrack.test.tsx',
+  'src/app/components/WeekScheduleTrack.native.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
   // Fixes M4: blackout ranges.
   'src/app/components/BlackoutDatesEditor.test.tsx',

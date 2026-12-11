@@ -1,0 +1,625 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  Keyboard,
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Text,
+  TextInput,
+  View
+} from 'react-native'
+
+import { clockLabel, compactClockLabel } from '../../common/clockText'
+import type { WeekdayHours } from '../../common/weeklyHours'
+import { pillPadding, pillShadow } from '../theme/pill'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
+import {
+  WEEK_COLUMNS,
+  type WeekColumnDay,
+  type WeekColumnSize
+} from './weekScheduleDays'
+import {
+  adjust,
+  type DayTimes,
+  dayTimes,
+  draftOf,
+  dragEnd,
+  dragMove,
+  dragStart,
+  dropBurst,
+  endBurst,
+  type FieldKey,
+  IDLE_MS,
+  nextField,
+  NOT_TIME_MESSAGE,
+  ORDER_MESSAGE,
+  toggleDay,
+  typedTimes,
+  typeTimes,
+  type WeekDraft,
+  withValue
+} from './weekScheduleDraft'
+import { WeekScheduleFrame } from './WeekScheduleFrame'
+import { WeekScheduleTrack } from './WeekScheduleTrack'
+import { useWideTableHold } from './WideTable'
+
+type Input = React.ComponentRef<typeof TextInput>
+type DayButton = React.ComponentRef<typeof View>
+
+export interface WeekScheduleBlocksProps {
+  /** One entry per day that is on; weekday 0 is Sunday. */
+  value: WeekdayHours[]
+  /** Called once per burst of edits, with the whole week. */
+  onChange: (hours: WeekdayHours[]) => void
+  /** Leads every accessible name: `<label>: Monday starts`. */
+  label?: string
+  /** Typed times round to this step: 5 minutes, or 30 on practice hours. */
+  minuteStep?: 5 | 30
+  /** Shows the times with no drag, toggle, edit or adjustment. */
+  readOnly?: boolean
+  /** The host's save of this week is unanswered: marks the week busy. */
+  saving?: boolean
+  /** The host holds the week in a card of its own. */
+  inCard?: boolean
+  /** Scrolls the screen so a focused field sits `gap` above the keyboard. */
+  scrollToKeyboard?: (input: Input, gap: number) => void
+}
+
+/** The field being typed in: its text, and the text it showed when focused. */
+interface Editing extends FieldKey {
+  before: string
+  text: string
+}
+
+function fieldId({ weekday, role }: FieldKey): string {
+  return `${weekday}:${role}`
+}
+
+/** The last day button, which Shift+Tab from the first field reaches. */
+const LAST_DAY = WEEK_COLUMNS[WEEK_COLUMNS.length - 1].weekday
+
+/**
+ * The week of schedule blocks: every time-per-weekday editor. Monday to
+ * Sunday, each day a button that turns it on or off, its start and end
+ * fields, and its track with the day's block between them. Typed times are
+ * read as people type them (`4pm`, `1630`); the week keeps its edits as a
+ * draft and calls `onChange` once per burst: when focus leaves the week, 1.5 s
+ * after the last change made with no field focused, and on unmount.
+ */
+export function WeekScheduleBlocks({
+  value,
+  onChange,
+  label = 'Hours',
+  minuteStep = 5,
+  readOnly = false,
+  saving = false,
+  inCard = false,
+  scrollToKeyboard
+}: WeekScheduleBlocksProps): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const [draft, setDraft] = useState(() => draftOf(value))
+  const current = useRef(draft)
+  const update = (next: WeekDraft): void => {
+    if (next === current.current) return
+    current.current = next
+    setDraft(next)
+  }
+  const [editing, setEditingState] = useState<Editing>()
+  const held = useRef<Editing | undefined>(undefined)
+  const setEditing = (next: Editing | undefined): void => {
+    held.current = next
+    setEditingState(next)
+  }
+  const [error, setError] = useState('')
+  const focused = useRef<string | undefined>(undefined)
+  const [focusedId, setFocusedId] = useState<string>()
+  const inputs = useRef(new Map<string, Input>())
+  const dayButtons = useRef(new Map<number, DayButton>())
+  const leaving = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const latest = useRef({ onChange, readOnly, minuteStep, scrollToKeyboard })
+  latest.current = { onChange, readOnly, minuteStep, scrollToKeyboard }
+
+  const send = (unmounting = false): void => {
+    const ended = endBurst(current.current, unmounting)
+    if (unmounting) current.current = ended.draft
+    else update(ended.draft)
+    if (ended.send != null) latest.current.onChange(ended.send)
+  }
+  // The typed text, read as leaving the field reads it: a time joins the
+  // draft; anything else stays in the field. True once the field can be left.
+  const parse = (quiet = false): boolean => {
+    const edit = held.current
+    if (edit == null) return true
+    if (edit.text !== edit.before) {
+      const times = typedTimes(
+        current.current,
+        edit.weekday,
+        edit.role,
+        edit.text,
+        latest.current.minuteStep
+      )
+      if (typeof times === 'string') {
+        if (!quiet)
+          setError(times === 'notTime' ? NOT_TIME_MESSAGE : ORDER_MESSAGE)
+        return false
+      }
+      current.current = typeTimes(current.current, edit.weekday, times)
+    }
+    if (quiet) return true
+    setDraft(current.current)
+    setEditing(undefined)
+    setError('')
+    return true
+  }
+
+  // The effects below reach the latest steps through a ref.
+  const steps = useRef({ send, parse })
+  steps.current = { send, parse }
+  useLayoutEffect(() => {
+    update(withValue(current.current, value))
+  }, [value])
+  useLayoutEffect(() => {
+    if (!readOnly) return
+    update(dropBurst(current.current))
+    setEditing(undefined)
+    setError('')
+  }, [readOnly])
+  useEffect(() => {
+    if (draft.idle === 0) return
+    const timer = setTimeout(() => {
+      if (focused.current == null) steps.current.send()
+    }, IDLE_MS)
+    return () => {
+      clearTimeout(timer)
+    }
+  }, [draft.idle])
+  // Before the host's own cleanups: a burst pending as the screen goes is
+  // saved, with a still-focused field's time.
+  useLayoutEffect(
+    () => () => {
+      clearTimeout(leaving.current)
+      if (latest.current.readOnly) return
+      const edit = held.current
+      if (edit != null && focused.current === fieldId(edit))
+        steps.current.parse(true)
+      steps.current.send(true)
+    },
+    []
+  )
+  // A phone's keyboard covers the bottom of the screen; a focused field there
+  // scrolls up above it once the keyboard is up.
+  useEffect(() => {
+    if (focusedId == null || Platform.OS === 'web') return
+    const reveal = (): void => {
+      const scroll = latest.current.scrollToKeyboard
+      if (scroll != null)
+        revealAboveKeyboard(inputs.current.get(focusedId) ?? null, scroll)
+    }
+    const shown = Keyboard.addListener('keyboardDidShow', reveal)
+    if (Keyboard.isVisible()) reveal()
+    return () => {
+      shown.remove()
+    }
+  }, [focusedId])
+
+  const focusField = (key: FieldKey): void => {
+    // Held as focused at once: on a phone the old field's blur can reach
+    // the week before this one's focus, and the focus has not left the week.
+    focused.current = fieldId(key)
+    inputs.current.get(fieldId(key))?.focus()
+  }
+  const focus = (key: FieldKey): void => {
+    const id = fieldId(key)
+    focused.current = id
+    setFocusedId(id)
+    clearTimeout(leaving.current)
+    if (held.current == null || fieldId(held.current) !== id) {
+      const text = clockLabel(dayTimes(current.current, key.weekday)[key.role])
+      setEditing({ ...key, before: text, text })
+      setError('')
+    }
+    selectAllAfterFocus(
+      inputs.current.get(id) ?? null,
+      () => held.current?.text.length
+    )
+  }
+  const blur = (key: FieldKey): void => {
+    const id = fieldId(key)
+    if (focused.current === id) {
+      focused.current = undefined
+      setFocusedId(undefined)
+    }
+    if (held.current != null && fieldId(held.current) === id) parse()
+    clearTimeout(leaving.current)
+    // Another field of the week may be taking the focus.
+    leaving.current = setTimeout(() => {
+      if (focused.current == null) send()
+    }, 0)
+  }
+  const type = (key: FieldKey, text: string): void => {
+    const edit = held.current
+    if (edit == null || fieldId(edit) !== fieldId(key)) return
+    setEditing({ ...edit, text })
+    setError('')
+  }
+  /** The return key: keep the time and move on, in field order. */
+  const moveOn = (key: FieldKey): void => {
+    if (!parse()) return
+    const to = nextField(current.current, key, 'next')
+    if (to != null) focusField(to)
+  }
+  const restore = (key: FieldKey): void => {
+    const edit = held.current
+    if (edit == null) return
+    setEditing({ ...edit, text: edit.before })
+    setError('')
+    selectAllAfterFocus(
+      inputs.current.get(fieldId(key)) ?? null,
+      () => held.current?.text.length
+    )
+  }
+  const webKey = (
+    key: FieldKey,
+    event: NativeSyntheticEvent<unknown>
+  ): void => {
+    const pressed = event.nativeEvent as {
+      key: string
+      shiftKey?: boolean
+      isComposing?: boolean
+      keyCode?: number
+    }
+    if (pressed.isComposing === true || pressed.keyCode === 229) return
+    if (pressed.key === 'Escape') {
+      event.preventDefault()
+      restore(key)
+      return
+    }
+    if (pressed.key !== 'Enter' && pressed.key !== 'Tab') return
+    const back = pressed.key === 'Tab' && pressed.shiftKey === true
+    if (!parse()) {
+      event.preventDefault()
+      return
+    }
+    const to = nextField(current.current, key, back ? 'previous' : 'next')
+    if (to != null) {
+      event.preventDefault()
+      focusField(to)
+    } else if (pressed.key === 'Enter') {
+      event.preventDefault()
+      inputs.current.get(fieldId(key))?.blur()
+    } else if (back) {
+      event.preventDefault()
+      dayButtons.current.get(LAST_DAY)?.focus()
+    }
+    // Tab past the last field: the browser takes the focus out of the week.
+  }
+  const toggle = (weekday: number): void => {
+    if (latest.current.readOnly) return
+    if (held.current?.weekday === weekday) {
+      setEditing(undefined)
+      setError('')
+    }
+    update(toggleDay(current.current, weekday))
+  }
+  const onTrack = (change: (draft: WeekDraft) => WeekDraft): void => {
+    update(change(current.current))
+  }
+
+  const field = (
+    day: WeekColumnDay,
+    role: FieldKey['role'],
+    size: WeekColumnSize
+  ): React.ReactNode => {
+    const key = { weekday: day.weekday, role }
+    const id = fieldId(key)
+    const times = dayTimes(draft, day.weekday)
+    const isFocused = focusedId === id
+    const shown =
+      editing != null && fieldId(editing) === id
+        ? editing.text
+        : size.compact && !isFocused
+          ? compactClockLabel(times[role])
+          : clockLabel(times[role])
+    const last = nextField(draft, key, 'next') == null
+    return (
+      <WeekTimeField
+        day={day}
+        role={role}
+        label={label}
+        text={shown}
+        focused={isFocused}
+        off={times.off}
+        readOnly={readOnly}
+        last={last}
+        inputRef={input => {
+          if (input == null) inputs.current.delete(id)
+          else inputs.current.set(id, input)
+        }}
+        onFocus={() => {
+          focus(key)
+        }}
+        onBlur={() => {
+          blur(key)
+        }}
+        onChangeText={text => {
+          type(key, text)
+        }}
+        onKeyPress={event => {
+          webKey(key, event)
+        }}
+        onSubmitEditing={() => {
+          if (Platform.OS !== 'web') moveOn(key)
+        }}
+      />
+    )
+  }
+
+  const busy = draft.burst || saving
+  return (
+    <View
+      testID="week-schedule-blocks"
+      aria-busy={busy}
+      accessibilityState={{ busy }}
+    >
+      <WeekScheduleFrame
+        inCard={inCard}
+        renderDayButton={(index, size) => {
+          const day = WEEK_COLUMNS[index]
+          return (
+            <WeekDayButton
+              day={day}
+              label={label}
+              on={!dayTimes(draft, day.weekday).off}
+              readOnly={readOnly}
+              narrow={size.widthRem <= 4.5}
+              buttonRef={button => {
+                if (button == null) dayButtons.current.delete(day.weekday)
+                else dayButtons.current.set(day.weekday, button)
+              }}
+              onToggle={() => {
+                toggle(day.weekday)
+              }}
+            />
+          )
+        }}
+        renderColumn={(index, size) => {
+          const day = WEEK_COLUMNS[index]
+          const times = dayTimes(draft, day.weekday)
+          const at =
+            (change: (d: WeekDraft, t: DayTimes) => WeekDraft) =>
+            (start: string, end: string) => {
+              onTrack(d => change(d, { start, end }))
+            }
+          return {
+            start: field(day, 'start', size),
+            track: (
+              <WeekScheduleTrack
+                day={day}
+                label={label}
+                start={times.start}
+                end={times.end}
+                off={times.off}
+                readOnly={readOnly}
+                minuteStep={minuteStep}
+                onDragStart={() => {
+                  onTrack(dragStart)
+                }}
+                onDragMove={at((d, t) => dragMove(d, day.weekday, t))}
+                onDragEnd={at((d, t) => dragEnd(d, day.weekday, t))}
+                onAdjust={at((d, t) => adjust(d, day.weekday, t))}
+              />
+            ),
+            end: field(day, 'end', size)
+          }
+        }}
+      />
+      {error !== '' && (
+        <Text
+          testID="week-error"
+          accessibilityRole="alert"
+          style={styles.error}
+        >
+          {error}
+        </Text>
+      )}
+    </View>
+  )
+}
+
+/**
+ * A day's button: `Mon` … `Sun` in `Button`'s compact pill shell, a switch
+ * that turns the day on or off. On the web Space toggles it here, and Enter
+ * through react-native-web's press responder.
+ */
+export function WeekDayButton({
+  day,
+  label,
+  on,
+  readOnly,
+  narrow,
+  buttonRef,
+  onToggle
+}: {
+  day: WeekColumnDay
+  label: string
+  on: boolean
+  readOnly: boolean
+  /** A narrow phone column: the label shrinks, never the shell or target. */
+  narrow: boolean
+  buttonRef?: React.Ref<DayButton>
+  onToggle: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <Pressable
+      ref={buttonRef}
+      testID={`week-day-${day.key}`}
+      accessibilityRole="switch"
+      accessibilityLabel={`${label}: ${day.name}`}
+      accessibilityState={{ checked: on, disabled: readOnly }}
+      // react-native-web does not render `aria-checked` from the state above.
+      aria-checked={on}
+      aria-disabled={readOnly}
+      disabled={readOnly}
+      hitSlop={{ top: 6, bottom: 6 }}
+      onPress={onToggle}
+      {...(Platform.OS === 'web'
+        ? {
+            onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
+              const key = (event.nativeEvent as { key?: string }).key
+              if (key !== ' ') return
+              event.preventDefault()
+              if (!readOnly) onToggle()
+            }
+          }
+        : {})}
+      style={({ pressed }) => [
+        styles.day,
+        on ? styles.dayOn : styles.dayOff,
+        pressed && !readOnly && styles.lowered,
+        readOnly && styles.inert
+      ]}
+    >
+      <Text
+        numberOfLines={1}
+        selectable={false}
+        style={[
+          styles.dayLabel,
+          on ? styles.dayLabelOn : styles.dayLabelOff,
+          narrow && styles.dayLabelNarrow
+        ]}
+      >
+        {day.short}
+      </Text>
+    </Pressable>
+  )
+}
+
+/**
+ * A start or end field: `TextField`'s frame on a bare `TextInput`, narrow
+ * enough for a 4.5 rem column. Locked as `TextField`'s `locked` when the week
+ * is read-only, and greyed with its day when the day is off.
+ */
+export function WeekTimeField({
+  day,
+  role,
+  label,
+  text,
+  focused,
+  off,
+  readOnly,
+  last,
+  inputRef,
+  onFocus,
+  onBlur,
+  onChangeText,
+  onKeyPress,
+  onSubmitEditing
+}: {
+  day: WeekColumnDay
+  role: FieldKey['role']
+  label: string
+  text: string
+  focused: boolean
+  off: boolean
+  readOnly: boolean
+  /** The last field that is on: its return key reads Done and blurs it. */
+  last: boolean
+  inputRef: (input: Input | null) => void
+  onFocus: () => void
+  onBlur: () => void
+  onChangeText: (text: string) => void
+  onKeyPress: (event: NativeSyntheticEvent<unknown>) => void
+  onSubmitEditing: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const hold = useWideTableHold()
+  const editable = !readOnly && !off
+  return (
+    // An off day greys the field's wrapper, so the input keeps its own look.
+    <View style={off && styles.inert}>
+      <TextInput
+        ref={inputRef}
+        testID={`week-${role}-${day.key}`}
+        accessibilityLabel={`${label}: ${day.name} ${role === 'start' ? 'starts' : 'ends'}`}
+        value={text}
+        editable={editable}
+        {...(editable ? {} : { tabIndex: -1 as const })}
+        autoCorrect={false}
+        autoCapitalize="none"
+        selectTextOnFocus
+        returnKeyType={last ? 'done' : 'next'}
+        submitBehavior={last ? 'blurAndSubmit' : 'submit'}
+        onFocus={() => {
+          // Android's sideways scroll view can jump as a field opens in it.
+          hold?.keep(undefined)
+          onFocus()
+        }}
+        onBlur={onBlur}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSubmitEditing}
+        {...(Platform.OS === 'web' ? { onKeyPress } : {})}
+        style={[
+          styles.field,
+          focused && styles.fieldFocused,
+          readOnly && styles.fieldLocked
+        ]}
+      />
+    </View>
+  )
+}
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  day: {
+    height: 36,
+    minHeight: 36,
+    borderRadius: 18,
+    paddingHorizontal: pillPadding(36),
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
+    ...pillShadow(theme)
+  },
+  dayOn: { backgroundColor: theme.inputBackgroundColor },
+  dayOff: { backgroundColor: theme.tertiaryTextColor },
+  /** Pressed, it settles, as `Button`'s `lowered`. */
+  lowered: {
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 1
+  },
+  /** `Button`'s `inert`. */
+  inert: { opacity: 0.5 },
+  dayLabel: {
+    fontFamily: theme.semiBoldTextFont,
+    fontSize: theme.rem(0.875),
+    fontWeight: '600' as const
+  },
+  dayLabelNarrow: { fontSize: theme.rem(0.75) },
+  dayLabelOn: { color: theme.scoreActionColor },
+  dayLabelOff: { color: theme.dayOffTextColor },
+  field: {
+    minHeight: theme.rem(3),
+    paddingHorizontal: theme.rem(theme.spaceXsRem),
+    borderRadius: theme.rem(theme.radiusRem),
+    borderWidth: 1,
+    borderColor: theme.inputBorderColor,
+    backgroundColor: theme.inputBackgroundColor,
+    color: theme.inputTextColor,
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.875),
+    textAlign: 'center' as const
+  },
+  /** One point, as `ScoringTextInput`'s, so the text does not shift. */
+  fieldFocused: { borderColor: theme.inputFocusBorderColor },
+  /** `TextField`'s `inputLocked`. */
+  fieldLocked: {
+    color: theme.secondaryTextColor,
+    borderStyle: 'dashed' as const
+  },
+  error: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.9375),
+    color: theme.dangerColor
+  }
+}))
