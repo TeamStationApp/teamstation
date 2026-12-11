@@ -138,7 +138,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 3,
   guards: [],
-  faults: [],
+  faults: ['missing-font'],
   manual: false,
   scenarios: {
     'baseline-account': async ctx => {
@@ -167,7 +167,13 @@ export default defineHarness({
       )
       expect(refused).equals(true)
       await ctx.checkpoint('still-signed-out', {
-        expect: [{ text: 'Wrong e-mail or password.*' }]
+        expect: [{ text: 'Wrong e-mail or password.*' }],
+        // The sign-in page's words are the same every run, so on the web its
+        // golden is what a lost font is caught by; the fields hold the
+        // world's e-mail, new each run.
+        ...(ctx.surface === 'web-chromium'
+          ? { golden: { mask: [{ css: 'input', every: true }] } }
+          : {})
       })
     },
     // A record saved decomposed, before passwords were normalized, signs in
