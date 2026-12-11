@@ -4,6 +4,7 @@
 
 - added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
 - added: Dragging a runner into an occupied base lets the scorekeeper call each runner Safe, Out or Back. The scorebook records steals, errors and missed pitches at the count when they happened, including on ball four and strike three. Only a run forced home on ball four earns a walk RBI.
+- changed: Mason builds prefer an on-prem builder, then a cloud pool.
 - changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
