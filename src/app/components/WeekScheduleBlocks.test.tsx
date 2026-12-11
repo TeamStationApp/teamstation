@@ -626,6 +626,37 @@ describe('the week of schedule blocks', () => {
     }
   })
 
+  it('keeps the burst open while a phone moves the focus on, whichever event lands first', async () => {
+    const was = Platform.OS
+    try {
+      Platform.OS = 'android'
+      await mount()
+      await typeInto('start', 'mon', '7')
+      // The end field's native focus lands a moment after the start's blur.
+      const end = field('end', 'mon')
+      const focusEnd = end.focus.bind(end)
+      end.focus = () => undefined
+      await act(async () => {
+        ;(
+          propsWith(field('start', 'mon'), 'submitBehavior')
+            .onSubmitEditing as () => void
+        )()
+      })
+      await blur(field('start', 'mon'))
+      await wait(20)
+      expect(calls).deep.equals([])
+      await act(async () => {
+        focusEnd()
+      })
+      await blur(end)
+      expect(calls).deep.equals([
+        [{ weekday: 1, start: '07:00', end: '17:00' }, WEDNESDAY]
+      ])
+    } finally {
+      Platform.OS = was
+    }
+  })
+
   it('ignores the submit on the web, where Enter moves on', async () => {
     await mount()
     await typeInto('start', 'mon', '7')

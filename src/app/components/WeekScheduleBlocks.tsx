@@ -204,6 +204,9 @@ export function WeekScheduleBlocks({
   }, [focusedId])
 
   const focusField = (key: FieldKey): void => {
+    // Held as focused at once: on a phone the old field's blur can reach
+    // the week before this one's focus, and the focus has not left the week.
+    focused.current = fieldId(key)
     inputs.current.get(fieldId(key))?.focus()
   }
   const focus = (key: FieldKey): void => {
