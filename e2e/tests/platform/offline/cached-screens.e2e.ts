@@ -45,6 +45,9 @@ import { seedGolden } from '../../../rigs/platform/seedMasks'
 
 const golden = { mask: OFFLINE_MASK }
 
+/** The initials tiles the online screens draw: the scorer, Bruce Bochy, and the world's teams, league and season. */
+const INITIALS = ['BB', 'OO', 'OF', 'OH', 'OD']
+
 /** The texts of an online screen that follow the run's clock: times, days, months. */
 const CLOCK_TEXTS = [
   /\d{1,2}:\d{2}.*/,
@@ -55,8 +58,10 @@ const CLOCK_TEXTS = [
 /**
  * An online screen's golden, read off the phone just before the checkpoint:
  * a mask for each drawn text the run's clock or world makes (none asked for
- * that is not drawn, which a real phone fails as not found), and the phone's
- * own status bar, which no selector reaches.
+ * that is not drawn, which a real phone fails as not found), the season's
+ * row, whose dates (a month back to three ahead of the run) a phone reads
+ * only inside the row's own label, and the phone's own status bar, which no
+ * selector reaches.
  */
 async function onlineGolden(
   phone: OfflinePhone,
@@ -65,7 +70,11 @@ async function onlineGolden(
   return {
     ...(await seedGolden(phone.m, {
       nonce: world.manifest.nonce,
-      ids: ['emblem'],
+      // The season's row reads its run-relative dates under this one label;
+      // the initials tiles take their tint from the world's ids.
+      texts: [`Open ${NAMES.season}`, ...INITIALS],
+      // The past game's poster is the frame the player stopped on.
+      ids: ['emblem', 'gameVideoZones'],
       patterns: CLOCK_TEXTS
     })),
     ...STATUS_BAR_VARIES
