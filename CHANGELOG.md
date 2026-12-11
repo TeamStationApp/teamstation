@@ -28,6 +28,7 @@
 - fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed
 - fixed: Add Existing Player: typing a player's name words in any order finds them ("mar maria" finds Maria), each typed word needs a name word of its own, a player found by a full name you only see shortened ranks with the others instead of last, and a search that finds nobody answers at once; on the web, opening Add People's account results no longer logs a Back-button warning, and on iPhone those results no longer redraw at each typed key
 - fixed: Test infrastructure: the chat tests that drag during a held jump run the screen's jump start cap on the test's own clock, and a jump the reader drags over no longer lands by itself, so they no longer fail on a slow test runner
+- fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Chat on Android: holding a message or a reply's quote opens its actions even while older messages load
 - fixed: Chat on the web and Android: scrolling up with a mouse wheel or trackpad stops following new messages
 - fixed: Chat on Android: a conversation you left near its end reopens where you were, not behind the composer and tab bar

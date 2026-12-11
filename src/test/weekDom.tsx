@@ -114,15 +114,12 @@ export function weekProps(label: string): WeekScheduleBlocksProps {
   throw new Error(`No week labelled ${label}`)
 }
 
-/**
- * What the week's `scrollToKeyboard` asks of the screen's scroll view, the
- * nearest around the week, for Monday's start field: each
- * `scrollResponderScrollNativeHandleToKeyboard` call's arguments.
- */
-export async function keyboardScrolls(label: string): Promise<unknown[][]> {
-  type Scroller = HTMLElement & {
-    scrollResponderScrollNativeHandleToKeyboard: (...args: unknown[]) => void
-  }
+type Scroller = HTMLElement & {
+  scrollResponderScrollNativeHandleToKeyboard: (...args: unknown[]) => void
+}
+
+/** The screen's scroll view: the nearest around the week. */
+function pageOf(label: string): Scroller {
   let page = weekRoot(label).parentElement
   while (
     page != null &&
@@ -130,7 +127,49 @@ export async function keyboardScrolls(label: string): Promise<unknown[][]> {
   )
     page = page.parentElement
   expect(page, 'the screen’s scroll view').not.equals(null)
-  const scroller = page as Scroller
+  return page as Scroller
+}
+
+/**
+ * The screen's scroll view scrolls, as a browser scrolls it to bring a field
+ * that took the focus into view.
+ */
+export async function scrollPage(label: string): Promise<void> {
+  const page = pageOf(label)
+  await act(async () => {
+    page.dispatchEvent(new window.Event('scroll'))
+  })
+  await settle(10)
+}
+
+/**
+ * Presses Tab in the focused field: true when the week took the key, its
+ * default prevented.
+ */
+export async function pressTab(): Promise<boolean> {
+  const field = document.activeElement as HTMLElement
+  let prevented = false
+  await act(async () => {
+    prevented = !field.dispatchEvent(
+      new window.KeyboardEvent('keydown', {
+        key: 'Tab',
+        bubbles: true,
+        cancelable: true
+      })
+    )
+  })
+  // Past the select-all a tick after focus.
+  await settle(10)
+  return prevented
+}
+
+/**
+ * What the week's `scrollToKeyboard` asks of the screen's scroll view, the
+ * nearest around the week, for Monday's start field: each
+ * `scrollResponderScrollNativeHandleToKeyboard` call's arguments.
+ */
+export async function keyboardScrolls(label: string): Promise<unknown[][]> {
+  const scroller = pageOf(label)
   const calls: unknown[][] = []
   const was = scroller.scrollResponderScrollNativeHandleToKeyboard
   scroller.scrollResponderScrollNativeHandleToKeyboard = (...args) => {
