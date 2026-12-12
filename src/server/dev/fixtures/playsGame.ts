@@ -54,11 +54,12 @@ type Teams = Record<Side, { id: string; name: string }>
  *   every ball put in play, so every pitch has a speed and every fair ball an
  *   exit velocity.
  * - `inProgress`: cut one pitch into Muncy's at-bat in the bottom of the 2nd.
- * - `mixed`: the first two innings imported with no pitches, the 3rd on
- *   scored in TeamStation.
- * - `imported`: the whole game as an importer stores it, no pitch detail,
- *   final. The server writes each play the record of what it says happened,
- *   a ball put in play among it, so the game counts as begun.
+ * - `mixed`: the first two innings imported with no pitches, stored as the
+ *   importer's posts were before import API v1, the 3rd on scored in
+ *   TeamStation.
+ * - `imported`: the whole game as an importer stored it before import API
+ *   v1, no pitch detail, final. Nothing gives its plays records, so nobody
+ *   has pitched in it and it has no Plays pill.
  * - `onePitch`: the game's first pitch and nothing more, in progress.
  * - `unplayed`: nothing stored, nobody has pitched.
  *
@@ -395,7 +396,9 @@ async function post(
   system: 'teamstation' | 'importer',
   live = system === 'teamstation'
 ): Promise<void> {
-  // Posted as the app posts them, naming nobody.
+  // Posted as the app posts them, naming nobody. An importer's plays are
+  // stored as its posts were before import API v1 (`legacyOutside`), the
+  // shape of the stored legacy games the server still reads.
   await postGamePlays(
     db,
     gameId,
@@ -414,6 +417,6 @@ async function post(
     }),
     undefined,
     undefined,
-    { answer: 'all' }
+    { answer: 'all', legacyOutside: system === 'importer' }
   )
 }

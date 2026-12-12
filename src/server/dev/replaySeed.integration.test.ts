@@ -5,6 +5,7 @@ import { Kysely, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { FINAL_INDEX } from '../../common/scoring/document'
 import { withNames } from '../../common/scoring/storedNames'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -21,6 +22,7 @@ import { pitchingLines } from '../stats'
 import { pitchingOrder } from '../stats/boxScoreOrder'
 import { statRows } from '../stats/rows'
 import {
+  REPLAY_IMPORTER,
   REPLAY_SEED,
   type ReplaySeed,
   seedJersey,
@@ -108,20 +110,66 @@ describe('replay seed', function () {
     expect(
       (await game(REPLAY_SEED.games.importedThenScored)).scoringOwner
     ).equals('teamstation')
-    expect((await game(REPLAY_SEED.games.imported)).scoringOwner).not.equals(
-      'teamstation'
-    )
-    const recorded = (
-      await db!
-        .selectFrom('events')
-        .select(['gameId', 'gumbo'])
-        .where('gameId', 'in', Object.values(REPLAY_SEED.games))
-        .execute()
-    ).filter(row => 'teamStation' in (row.gumbo as object))
-    const gamesWithRecords = new Set(recorded.map(row => row.gameId))
-    // The imported game's plays are given records as they are posted.
-    expect(gamesWithRecords.has(REPLAY_SEED.games.imported)).equals(true)
-    expect(gamesWithRecords.has(REPLAY_SEED.games.final)).equals(true)
+    expect(await game(REPLAY_SEED.games.imported)).includes({
+      status: 'final',
+      scoringOwner: 'teamstation'
+    })
+  })
+
+  it('imports its imported games through import v1, every imported play holding its record', async function () {
+    const rows = async (
+      gameId: string
+    ): Promise<Array<{ index: number; inning: number; recorded: boolean }>> =>
+      (
+        await db!
+          .selectFrom('events')
+          .select(['atBatIndex', 'gumbo'])
+          .where('gameId', '=', gameId)
+          .orderBy('atBatIndex')
+          .execute()
+      ).map(row => {
+        const gumbo = row.gumbo as { about: { inning?: number } }
+        return {
+          index: row.atBatIndex,
+          inning: gumbo.about.inning ?? 0,
+          recorded: 'teamStation' in gumbo
+        }
+      })
+    const imported = await rows(REPLAY_SEED.games.imported)
+    expect(imported.length).greaterThan(0)
+    expect(imported.every(row => row.recorded)).equals(true)
+    const mixed = await rows(REPLAY_SEED.games.importedThenScored)
+    // Every play is stored, the imported innings' last one too: the import
+    // closed it before the scorer took over. The final score stands apart.
+    const turns = mixed.filter(row => row.index !== FINAL_INDEX)
+    expect(turns.map(row => row.index)).deep.equals(turns.map((_, i) => i))
+    const firstTwo = mixed.filter(row => row.inning < 3)
+    expect(firstTwo.length).greaterThan(0)
+    expect(firstTwo.every(row => row.recorded)).equals(true)
+    expect(mixed.some(row => row.inning >= 3)).equals(true)
+
+    const importedFrom = async (gameId: string): Promise<unknown> =>
+      (
+        await db!
+          .selectFrom('games')
+          .select('imported_from')
+          .where('id', '=', gameId)
+          .executeTakeFirstOrThrow()
+      ).imported_from
+    for (const gameId of [
+      REPLAY_SEED.games.imported,
+      REPLAY_SEED.games.importedThenScored
+    ])
+      expect(await importedFrom(gameId), gameId).includes({
+        system: REPLAY_IMPORTER,
+        eventId: gameId
+      })
+    for (const gameId of [
+      REPLAY_SEED.games.final,
+      REPLAY_SEED.games.inProgress,
+      REPLAY_SEED.games.rally
+    ])
+      expect(await importedFrom(gameId), gameId).equals(null)
   })
 
   it('stores the rally game finished, its grand slam scoring three runners', async function () {

@@ -14,6 +14,7 @@ import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { creditsForHighlight, creditsForPlayer } from './credits'
 import {
   battingTeamForHalf,
@@ -260,7 +261,7 @@ describe('scoring events', function () {
     expect(highlights.get(replaced[0].id)?.[0].eventType).equals('single')
   })
 
-  it("stores an outside scorer's credits with their structure, naming only a person with no id, and copies it into eventCredits", async function () {
+  it("reads a legacy game's stored credits with their structure, naming only a person with no id, and copies them into eventCredits", async function () {
     const fielder = mintUserId(id => id === player.userId)
     await insertFixtureUsers(db, {
       id: userIdOfGumbo(fielder.userId),
@@ -309,25 +310,22 @@ describe('scoring events', function () {
         ]
       }
     ]
-    await postGamePlays(
-      db,
-      outsideGame,
-      asPostEventsBody({
-        mode: 'replace',
-        source: { system: 'acme' },
-        plays: [
-          {
-            about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
-            result: { eventType: 'single', awayScore: 0, homeScore: 0 },
-            matchup: {
-              batter: { fullName: 'Kyle Tucker' },
-              pitcher: { id: player.userId, fullName: 'Adam Dunn' }
-            },
-            credits: sent
-          }
-        ]
-      })
-    )
+    // Stored as the importer's posts were before import API v1.
+    await storeLegacyGame(db, outsideGame, {
+      mode: 'replace',
+      source: { system: 'acme' },
+      plays: [
+        {
+          about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+          result: { eventType: 'single', awayScore: 0, homeScore: 0 },
+          matchup: {
+            batter: { fullName: 'Kyle Tucker' },
+            pitcher: { id: player.userId, fullName: 'Adam Dunn' }
+          },
+          credits: sent
+        }
+      ]
+    })
     const stored = await db
       .selectFrom('events')
       .select(['id', 'gumbo'])

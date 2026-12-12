@@ -49,6 +49,7 @@ import {
   mergedNoticeSender,
   sendInvitation
 } from './email/sendMail'
+import { importRoutes } from './import/v1/routes'
 import { jsonBody } from './jsonBody'
 import { DIRECTOR_CLAIM_LABEL } from './live/streamKeys'
 import { livingWorkers } from './livingWorkers'
@@ -826,10 +827,10 @@ function runWorker(): void {
           .digest('base64url')
       : undefined
   const limits = apiRateLimits(rateStore.spend, mode, metrics, loopbackKey)
-  app.use(['/api/v1', '/oauth'], limits.beforeAuth)
+  app.use(['/api/v1', '/api/import/v1', '/oauth'], limits.beforeAuth)
   app.use(spokenRequests())
   app.use(withActor(db))
-  app.use(['/api/v1', '/oauth'], limits.afterAuth)
+  app.use(['/api/v1', '/api/import/v1', '/oauth'], limits.afterAuth)
   app.use(withApiKeyCeiling())
   if (serverConfig.oauth?.enabled === true) {
     const provider = createOAuthProvider(db, serverConfig.oauth, publicUrl)
@@ -1013,6 +1014,7 @@ function runWorker(): void {
       minimumProtocol: serverConfig.gameSocketMinimumProtocol
     })
   )
+  app.use('/api/import/v1', importRoutes(db, { onGameWritten }))
   app.use(
     '/api/v1',
     lineupRoutes(db, {

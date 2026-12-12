@@ -37,6 +37,7 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import {
   addGame,
   addPerson,
+  addScorableTeams,
   addTeam,
   connectedClient,
   dropPrefix,
@@ -48,7 +49,9 @@ import {
   testPrefix,
   until
 } from '../../test/scoreboardKit'
+import { importScored, rosterSetup } from '../../test/scoredPlays'
 import type { Database } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import { jsonBody } from '../jsonBody'
 import { withActor } from '../middleware/withAuth'
@@ -816,19 +819,15 @@ describe('the board timeline', function () {
           description: 'Single'
         }
       })
-      await postGamePlays(
-        db,
-        gameId,
-        asPostEventsBody({
-          plays: [
-            play(0, 1, 0, base + 10_000),
-            play(1, null, null, base + 20_000),
-            play(2, 1, 2, base + 30_000),
-            play(3, 1, 4, null)
-          ],
-          source: { system: 'external' }
-        })
-      )
+      await storeLegacyGame(db, gameId, {
+        plays: [
+          play(0, 1, 0, base + 10_000),
+          play(1, null, null, base + 20_000),
+          play(2, 1, 2, base + 30_000),
+          play(3, 1, 4, null)
+        ],
+        source: { system: 'external' }
+      })
       const game = await db
         .selectFrom('games')
         .select(['status', 'home_score', 'away_score'])
@@ -926,55 +925,51 @@ describe('the board timeline', function () {
         matchup: { batter: ref(people[0]), pitcher: ref(people[1]) },
         ...(playEvents == null ? {} : { playEvents })
       })
-      await postGamePlays(
-        db,
-        gameId,
-        asPostEventsBody({
-          plays: [
-            play(
-              0,
-              'top',
-              3,
-              [avery, pat],
-              0,
-              [0, 0],
-              [
-                event(1, [1, 0, 0]),
-                event(2, [1, 1, 0]),
-                event(3, [1, 1, 0], { first: avery })
-              ]
-            ),
-            // A steal during the next at-bat is that at-bat's event.
-            play(
-              1,
-              'top',
-              6,
-              [blake, pat],
-              1,
-              [0, 0],
-              [
-                event(4, [0, 0, 0], { pitch: false, second: avery }),
-                event(5, [0, 1, 0], { second: avery }),
-                event(6, [0, 2, 1], { second: avery })
-              ]
-            ),
-            // Nothing but its tap: the third out, and the next half begins.
-            play(2, 'top', 7, [null, pat], 3, [0, 0]),
-            play(
-              3,
-              'bottom',
-              8,
-              [drew, quinn],
-              0,
-              [0, 1],
-              [event(8, [0, 0, 0], { score: [0, 1] })]
-            ),
-            // Never tapped: its score is not shown early, or at all.
-            play(4, 'bottom', null, [null, quinn], 1, [0, 5])
-          ],
-          source: { system: 'external' }
-        })
-      )
+      await storeLegacyGame(db, gameId, {
+        plays: [
+          play(
+            0,
+            'top',
+            3,
+            [avery, pat],
+            0,
+            [0, 0],
+            [
+              event(1, [1, 0, 0]),
+              event(2, [1, 1, 0]),
+              event(3, [1, 1, 0], { first: avery })
+            ]
+          ),
+          // A steal during the next at-bat is that at-bat's event.
+          play(
+            1,
+            'top',
+            6,
+            [blake, pat],
+            1,
+            [0, 0],
+            [
+              event(4, [0, 0, 0], { pitch: false, second: avery }),
+              event(5, [0, 1, 0], { second: avery }),
+              event(6, [0, 2, 1], { second: avery })
+            ]
+          ),
+          // Nothing but its tap: the third out, and the next half begins.
+          play(2, 'top', 7, [null, pat], 3, [0, 0]),
+          play(
+            3,
+            'bottom',
+            8,
+            [drew, quinn],
+            0,
+            [0, 1],
+            [event(8, [0, 0, 0], { score: [0, 1] })]
+          ),
+          // Never tapped: its score is not shown early, or at all.
+          play(4, 'bottom', null, [null, quinn], 1, [0, 5])
+        ],
+        source: { system: 'external' }
+      })
 
       const steps = (await computeBoardTimeline(db, gameId))?.steps ?? []
       expect(
@@ -2117,8 +2112,8 @@ describe('the board timeline', function () {
         `${worker.ws}/${gameId}/socket?timeline=1`,
         runner
       )
-      // Another service's plays: nothing TeamStation scored, so nothing is
-      // written to the live board, but the score baseline has moved.
+      // A play with no record: nothing TeamStation can replay, so nothing
+      // is written to the live board, but the score baseline has moved.
       const answer = await fetch(`${worker.base}/games/${gameId}/events`, {
         method: 'POST',
         headers: {
@@ -2127,6 +2122,7 @@ describe('the board timeline', function () {
           [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
         },
         body: JSON.stringify({
+          source: { system: 'teamstation' },
           plays: [
             {
               about: {
@@ -2207,35 +2203,26 @@ describe('the board timeline', function () {
 
     it('builds the timeline again when a team is renamed', async function () {
       const cache = makeBoardTimelineCache(2)
-      const renamed = await addTeam(db, 'Rockets')
+      // Imported: an away home run, between teams of their own.
+      const lineups = await addScorableTeams(db, {
+        home: 'Rockets',
+        away: 'Satellites'
+      })
+      await rosterSetup(db, lineups.setup)
+      const renamed = lineups.teams.home.id
       const gameId = await addGame(db, {
         homeTeamId: renamed,
-        awayTeamId: teams.away.id,
+        awayTeamId: lineups.teams.away.id,
         startAt: new Date(clock)
       })
-      await postGamePlays(
+      await importScored(
         db,
         gameId,
-        asPostEventsBody({
-          plays: [
-            {
-              about: {
-                atBatIndex: 0,
-                inning: 1,
-                halfInning: 'top',
-                startTime: new Date(clock).toISOString(),
-                endTime: new Date(clock + 1000).toISOString()
-              },
-              count: { outs: 0 },
-              result: {
-                eventType: 'home_run',
-                awayScore: 1,
-                homeScore: 0,
-                description: 'Home run'
-              }
-            }
-          ]
-        })
+        [
+          { type: 'ballInPlay', contact: 'swing' },
+          { type: 'result', eventType: 'home_run' }
+        ],
+        { lineups, timeOf: i => clock + i * 1000 }
       )
       const first = await cache.get(db, gameId)
       expect(first?.steps.at(-1)?.state.homeTeam.toLowerCase()).equals(
