@@ -61,3 +61,17 @@ export function seekBy(video: VideoHandle, delta: number): void {
   const next = video.currentTime + delta
   seekTo(video, Math.min(Math.max(0, next), duration), 'seek_by')
 }
+
+/**
+ * The card's step on the game clock: `delta` seconds on from wall time
+ * `wallMs`, kept inside the game window. A step lands on a moment, not on a
+ * picture: one into a hole or before the angle starts parks the card there
+ * (`placeOnAngle`), and one across zero is no different from any other.
+ */
+export function stepWall(
+  wallMs: number,
+  delta: number,
+  window: { fromMs: number; toMs: number }
+): number {
+  return Math.min(window.toMs, Math.max(window.fromMs, wallMs + delta * 1000))
+}

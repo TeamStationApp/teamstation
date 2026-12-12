@@ -12,6 +12,18 @@ describe("a tile's notice", function () {
     waiting: false
   }
 
+  it('names a hole in its recording in its own words', function () {
+    expect(tileNotice({ ...none, parked: 'hole' })).equals(
+      'No video from this angle at this moment'
+    )
+    expect(tileNotice({ ...none, parked: 'beforeStart' })).equals(
+      'Not recording yet'
+    )
+    expect(tileNotice({ ...none, parked: 'afterEnd' })).equals(
+      'Stopped recording'
+    )
+  })
+
   it('says the first thing that is true, in order', function () {
     const said = (patch: Partial<TileNoticeState>): string =>
       tileNotice({ ...none, ...patch })
@@ -30,6 +42,7 @@ describe("a tile's notice", function () {
     expect(said({ parked: 'afterEnd', waiting: true })).equals(
       lstrings.angles_stopped
     )
+    expect(said({ parked: 'hole', waiting: true })).equals(lstrings.angles_hole)
     expect(said({ parked: 'notYet', waiting: true })).equals(
       lstrings.angles_tile_waiting_live
     )
