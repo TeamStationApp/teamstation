@@ -420,6 +420,31 @@ async function makePlayer(
   return !membership.is_player
 }
 
+/** Create a player identity inside the caller's transaction before assigning a destination. */
+export async function createPlayerIdentity(
+  trx: Transaction<Database>,
+  player: Pick<NewRosterPlayer, 'firstName' | 'lastName'> &
+    Partial<Pick<NewRosterPlayer, 'bats' | 'throws'>>,
+  poolLeagueId?: string
+): Promise<string> {
+  const handed = player.bats != null || player.throws != null
+  const userId = await insertRosterUser(trx, {
+    displayName: displayNameOf(player.firstName, player.lastName, 'Player'),
+    firstName: player.firstName,
+    lastName: player.lastName,
+    loginEnabled: false,
+    ...(player.bats == null ? {} : { bats: player.bats }),
+    ...(player.throws == null ? {} : { throws: player.throws }),
+    ...(handed ? { batsSource: 'manual' as const } : {})
+  })
+  if (poolLeagueId != null)
+    await trx
+      .insertInto('league_pool_identities')
+      .values({ user_id: userId, league_id: poolLeagueId })
+      .execute()
+  return userId
+}
+
 /**
  * A person created by a roster manager: a user who cannot sign in, with no
  * e-mail, and a player membership on the team. Hands are `manual`, so a
@@ -434,16 +459,7 @@ export async function createRosterPlayer(
   made?: (trx: Transaction<Database>, userId: string) => Promise<void>
 ): Promise<string> {
   return await atomic(db, async trx => {
-    const handed = player.bats != null || player.throws != null
-    const userId = await insertRosterUser(trx, {
-      displayName: displayNameOf(player.firstName, player.lastName, 'Player'),
-      firstName: player.firstName,
-      lastName: player.lastName,
-      loginEnabled: false,
-      ...(player.bats == null ? {} : { bats: player.bats }),
-      ...(player.throws == null ? {} : { throws: player.throws }),
-      ...(handed ? { batsSource: 'manual' as const } : {})
-    })
+    const userId = await createPlayerIdentity(trx, player)
     await makePlayer(trx, teamId, userId, player.jersey, player.positions)
     await made?.(trx, userId)
     return userId

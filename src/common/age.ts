@@ -4,7 +4,7 @@ import { asLiteral } from './asLiteral'
 import { strictBody } from './strictBody'
 
 /**
- * A person's age from their birth month, which is all TeamStation keeps.
+ * A person’s account age from the month and year kept on their account.
  *
  * Without a day, somebody born in month M of year Y is taken to reach age N
  * on the first day of the month **after** M, in year Y + N, in UTC: never a

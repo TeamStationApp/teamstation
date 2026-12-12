@@ -1,0 +1,363 @@
+import { type Kysely, sql, type Transaction } from 'kysely'
+
+import {
+  type DraftMetricMapping,
+  type DraftRatings,
+  draftRatings
+} from '../../common/draftRatings'
+import { notFound } from '../../common/errors'
+import { leagueAgeOn } from '../../common/leagueAge'
+import {
+  type DraftBoard,
+  type DraftSummary,
+  type DraftTeamPage,
+  teamOnTurn
+} from '../../common/leagueDrafts'
+import { lockPlayerEdits } from '../admin/people'
+import {
+  draftTeamCandidates,
+  draftTeamEligible
+} from '../assessments/candidates'
+import { readPlayerRegistrations } from '../assessments/playerRegistrations'
+import { readDraftSource } from '../assessments/results'
+import type { Actor } from '../auth/sessions'
+import { lockKeysShared } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
+import { atomic } from '../db/atomic'
+import type { Database } from '../db/database'
+import { canAdminister } from '../groups/rights'
+import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
+import type { SpaceSettings } from '../media/spacesHls'
+import { cityLineOf, groupFacts } from '../search/engine'
+import type { GroupCandidate } from '../search/gather'
+import { rowsOfPeople } from '../teams/teamStaff'
+import { shortNamesOf } from '../users/nameBook'
+import { readerOf } from '../users/readerNames'
+import { survivorsOf } from '../users/survivors'
+import {
+  availablePoolIds,
+  type DraftRow,
+  draftTeams,
+  lockedDraft,
+  poolIds,
+  representativeRows
+} from './turns'
+
+const summaryFields = [
+  'id',
+  'league_id',
+  'season_id',
+  'name',
+  'state',
+  'version',
+  'pick_order'
+] as const
+function summary(
+  draft: Pick<DraftRow, (typeof summaryFields)[number]>
+): DraftSummary {
+  return {
+    id: draft.id,
+    leagueId: draft.league_id,
+    seasonId: draft.season_id,
+    name: draft.name,
+    state: draft.state,
+    version: draft.version,
+    pickOrder: draft.pick_order
+  }
+}
+
+export async function listDrafts(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string
+): Promise<{ canAdmin: boolean; drafts: DraftSummary[] }> {
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    const canAdmin = await canAdminister(trx, actor, {
+      kind: 'league',
+      id: leagueId
+    })
+    let selection = trx
+      .selectFrom('league_drafts')
+      .select(summaryFields)
+      .where('league_id', '=', leagueId)
+      .where(eb =>
+        eb.exists(
+          eb
+            .selectFrom('seasons')
+            .select('seasons.id')
+            .whereRef('seasons.id', '=', 'league_drafts.season_id')
+            .where('seasons.league_id', '=', leagueId)
+        )
+      )
+    if (!canAdmin) {
+      const identities = await rowsOfPeople(trx, [actor.userId])
+      selection = selection.where(eb =>
+        eb.exists(
+          eb
+            .selectFrom('draft_teams')
+            .innerJoin('teams', 'teams.id', 'draft_teams.team_id')
+            .innerJoin('scope_roles', 'scope_roles.scope_id', 'teams.id')
+            .select('draft_teams.draft_id')
+            .whereRef('draft_teams.draft_id', '=', 'league_drafts.id')
+            .where('scope_roles.is_head_coach', '=', true)
+            .where('scope_roles.user_id', '=', anyOf(identities))
+            .where(
+              draftTeamEligible(leagueId, sql.ref('league_drafts.season_id'))
+            )
+        )
+      )
+    }
+    const records = await selection
+      .orderBy('created_at', 'desc')
+      .orderBy('id')
+      .execute()
+    const drafts = records.map(summary)
+    if (!canAdmin && drafts.length === 0) throw notFound()
+    return { canAdmin, drafts }
+  })
+}
+
+export function draftFieldKeys(pool: DraftRatings): Set<string> {
+  return new Set(
+    pool.metrics.flatMap(m =>
+      m.sources.map(s => JSON.stringify([s.assessmentId, s.rating.id]))
+    )
+  )
+}
+
+export async function projectPool(
+  trx: Transaction<Database>,
+  actor: Actor,
+  draft: DraftRow,
+  mappings?: DraftMetricMapping[],
+  projectedRows?: Map<string, string>
+): Promise<DraftRatings> {
+  await lockPlayerEdits(trx)
+  const representatives =
+    projectedRows ??
+    representativeRows(await survivorsOf(trx, await poolIds(trx, draft.id)))
+  const ids = [...new Set(representatives.values())]
+  const names = await shortNamesOf(trx, ids, { reader: readerOf(actor) })
+  const pool = ids.map(userId => ({ userId, name: names.get(userId) ?? '' }))
+  const links = await trx
+    .selectFrom('draft_player_sources')
+    .select(['assessment_id', 'user_id'])
+    .where('draft_id', '=', draft.id)
+    .orderBy('assessment_id')
+    .orderBy('user_id')
+    .execute()
+  const bySource = new Map<string, string[]>()
+  for (const row of links) {
+    const players = bySource.get(row.assessment_id) ?? []
+    players.push(row.user_id)
+    bySource.set(row.assessment_id, players)
+  }
+  const sources = []
+  for (const [id, importedPlayerIds] of bySource) {
+    const current = await readDraftSource(
+      trx,
+      actor,
+      draft.league_id,
+      id,
+      importedPlayerIds
+    )
+    sources.push({ ...current, importedPlayerIds })
+  }
+  return draftRatings(pool, sources, mappings ?? draft.mappings, {
+    representatives,
+    reviewConflicts: mappings == null
+  })
+}
+
+export async function readDraftBoard(
+  db: Kysely<Database>,
+  actor: Actor,
+  leagueId: string,
+  id: string
+): Promise<DraftBoard> {
+  return await atomic(db, async trx => {
+    await lockKeysShared(trx, ['creation:parent-graph'])
+    const draft = await lockedDraft(trx, leagueId, id)
+    const canAdmin = await canAdminister(trx, actor, {
+      kind: 'league',
+      id: leagueId
+    })
+    const teams = await draftTeams(trx, draft)
+    if (!canAdmin && !teams.some(team => team.managerId === actor.userId))
+      throw notFound()
+    await lockPlayerEdits(trx)
+    const ids = await poolIds(trx, id)
+    const survivors = await survivorsOf(trx, ids)
+    const representatives = representativeRows(survivors)
+    const pool = await projectPool(
+      trx,
+      actor,
+      draft,
+      undefined,
+      representatives
+    )
+    const history = await trx
+      .selectFrom('draft_picks')
+      .selectAll()
+      .where('draft_id', '=', id)
+      .orderBy('created_at')
+      .orderBy('turn')
+      .execute()
+    const picks = history.map(p => ({
+      id: p.id,
+      teamId: p.team_id,
+      playerId: representatives.get(p.player_id)!,
+      originalPlayerId: p.player_id,
+      turn: p.turn,
+      actorId: p.actor_id,
+      proxy: p.proxy,
+      at: p.created_at.toISOString(),
+      undoneAt: p.undone_at?.toISOString() ?? null,
+      undoneBy: p.undone_by
+    }))
+    const pickedIds = new Set(
+      picks.filter(p => p.undoneAt == null).map(p => p.playerId)
+    )
+    const available = await availablePoolIds(trx, ids, [...pickedIds])
+    const unavailablePlayerIds = [...new Set(representatives.values())].filter(
+      id => !available.has(id) && !pickedIds.has(id)
+    )
+    const season = await trx
+      .selectFrom('seasons')
+      .innerJoin('leagues', 'leagues.id', 'seasons.league_id')
+      .select([
+        'seasons.name',
+        'seasons.year',
+        sql<string | null>`to_char(leagues.league_age_cutoff, 'YYYY-MM-DD')`.as(
+          'cutoff'
+        )
+      ])
+      .where('seasons.id', '=', draft.season_id)
+      .executeTakeFirstOrThrow()
+    const birthdays =
+      season.cutoff == null || ids.length === 0
+        ? []
+        : await trx
+            .selectFrom('users')
+            .select(['id', 'birth_year', 'birth_month'])
+            .where('id', '=', anyOf([...new Set(survivors.values())]))
+            .execute()
+    const registrations = await readPlayerRegistrations(
+      trx,
+      leagueId,
+      birthdays.map(person => person.id)
+    )
+    const ages = new Map(
+      birthdays.map(p => [
+        p.id,
+        leagueAgeOn(
+          season.cutoff,
+          p.birth_year,
+          p.birth_month,
+          registrations.get(p.id)?.birthDate
+        )
+      ])
+    )
+    const nextTeamId =
+      ['published', 'finished'].includes(draft.state) ||
+      teams.some(t => !t.affiliated)
+        ? null
+        : (teamOnTurn(
+            teams,
+            picks.filter(p => p.undoneAt == null).length,
+            draft.pick_order
+          )?.teamId ?? null)
+    const fields = draftFieldKeys(pool)
+    return {
+      ...summary(draft),
+      ...pool,
+      leagueAgeCutoff: season.cutoff,
+      seasonYear: season.year,
+      players: pool.players.map(p => ({
+        ...p,
+        leagueAge: ages.get(survivors.get(p.userId)!) ?? null
+      })),
+      unavailablePlayerIds,
+      canAdmin,
+      seasonName: season.name,
+      teams,
+      picks,
+      nextTeamId,
+      mappings: draft.mappings.filter(
+        m =>
+          fields.has(JSON.stringify([m.assessmentId, m.ratingId])) &&
+          fields.has(JSON.stringify([m.targetAssessmentId, m.targetRatingId]))
+      )
+    }
+  })
+}
+
+/**
+ * Draft setup's Add teams: a page of the season's eligible teams
+ * (`draftTeamCandidates`), each with the picture, city line and associations
+ * the Search screen draws a team with, its associations read by the search
+ * engine's own `groupFacts`.
+ */
+export async function draftTeamSearch(
+  db: Kysely<Database>,
+  actor: Actor,
+  space: SpaceSettings,
+  query: Record<string, unknown>
+): Promise<DraftTeamPage> {
+  const page = await draftTeamCandidates(db, actor, query)
+  const rows =
+    page.items.length === 0
+      ? []
+      : await db
+          .selectFrom('teams')
+          .select([
+            'id',
+            'name',
+            'logo_path',
+            'league_id',
+            sql<string | null>`locality->>'city'`.as('city'),
+            sql<string | null>`locality->>'region'`.as('region'),
+            sql<string | null>`locality->>'country'`.as('country')
+          ])
+          .where(
+            'id',
+            'in',
+            page.items.map(item => item.id)
+          )
+          .execute()
+  // Each team as the engine gathers one, for its lines.
+  const groups = new Map(
+    rows.map((row): [string, GroupCandidate] => [
+      row.id,
+      {
+        kind: 'team',
+        id: row.id,
+        name: row.name,
+        place: [row.city, row.region, row.country],
+        logoPath: row.logo_path,
+        leagueLogoPath: null,
+        leagueId: row.league_id,
+        startsOn: null,
+        endsOn: null,
+        inside: true,
+        miles: null,
+        lastActivityAt: null
+      }
+    ])
+  )
+  const [, associations] = await groupFacts(db, actor, [...groups.values()])
+  return {
+    items: page.items.map(item => {
+      const group = groups.get(item.id)
+      return {
+        ...item,
+        imageUrl:
+          group == null ? null : imageUrl(space, group.logoPath, PROFILE_SIZE),
+        cityLine: group == null ? null : cityLineOf(group),
+        associations: associations.get('team:' + item.id) ?? ''
+      }
+    }),
+    nextCursor: page.nextCursor
+  }
+}

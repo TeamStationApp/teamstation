@@ -241,6 +241,27 @@ The following table groups the published API contract by path and method. A cell
 | `/leagues/{id}` | — | GET | — |
 | `/leagues/{id}/people` | — | GET | — |
 | `/leagues/{id}/people/{userId}` | — | GET | — |
+| `/leagues/{leagueId}/assessments` | GET, POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}` | GET, PATCH | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/assessors/{userId}` | PUT, DELETE | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/commit` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/enrollment/preview` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/entries/{playerId}/{ratingId}` | PUT | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/inclusions/{playerId}/{assessorId}` | PUT | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/numbering` | POST | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/players/{userId}` | PUT, DELETE | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/results` | GET | — | — |
+| `/leagues/{leagueId}/assessments/{assessmentId}/rubric` | PUT | — | — |
+| `/leagues/{leagueId}/drafts` | GET, POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}` | GET, PATCH | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/announcements/send` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/import-preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/picks` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/commit` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/publication/preview` | POST | — | — |
+| `/leagues/{leagueId}/drafts/{draftId}/state` | POST | — | — |
+| `/leagues/{leagueId}/player-registrations/{userId}` | GET, PUT | — | — |
 | `/leagues/{leagueId}/games-to-reschedule` | — | GET | — |
 | `/leagues/{leagueId}/me/umpire-availability` | GET, PUT | — | — |
 | `/leagues/{leagueId}/schedule-previews` | — | — | POST |

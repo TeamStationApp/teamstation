@@ -25,7 +25,9 @@ import {
   CLIP_MIN_MS,
   WALK_UP_PROVIDERS
 } from '../common/walkUpSong'
+import { assessmentPaths } from './assessments/openApi'
 import { schedulePreviewPaths } from './autoScheduler/schedulePreviewsOpenApi'
+import { draftPaths } from './drafts/openApi'
 import { createEventOperation, eventInfoPaths } from './events/eventInfoOpenApi'
 import { gamePlanPaths } from './games/gamePlansOpenApi'
 import { MAX_READS } from './graphql/restReader'
@@ -3762,6 +3764,8 @@ export function openApiDocument(version: string): OpenApiDocument {
     },
     paths: {
       ...creationPaths(errorResponse),
+      ...assessmentPaths(errorResponse),
+      ...draftPaths(errorResponse),
       ...gameApprovalPaths(errorResponse),
       ...umpirePaths(errorResponse),
       ...tessPaths(errorResponse),
@@ -4749,6 +4753,27 @@ export function openApiDocument(version: string): OpenApiDocument {
             'unchanged; an empty one is refused.',
           security: [{}, { bearer: [] }],
           parameters: [
+            {
+              name: 'poolLeague',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'For a league administrator, return historical player filter choices as {id,name} rows for teams managed by this league or its seasons. Takes no other filters.'
+            },
+            {
+              name: 'draftLeague',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'League whose administrator is selecting draft teams. Requires one season in the same league. Returns {items:[{id,name,sources,imageUrl,cityLine,associations}],nextCursor}: each team\u2019s picture, city line and associations as the Search screen shows them.'
+            },
+            {
+              name: 'after',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'Exclusive last team ID for draftLeague paging.'
+            },
+
             {
               name: 'q',
               in: 'query',
@@ -8202,6 +8227,42 @@ export function openApiDocument(version: string): OpenApiDocument {
             'see but may not add to is 403.',
           security: [{ bearer: [] }],
           parameters: [
+            {
+              name: 'poolLeague',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'League whose administrator is selecting assessment or draft participants. Requires poolRole. Returns {items:[{id,name,sources}],nextCursor}. Pass a non-null nextCursor as after even when a filtered page has no matches.'
+            },
+            {
+              name: 'poolRole',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'player or assessor. Players are anybody associated with the league: a member of it or of one of its seasons, a role holder on it, its seasons or the teams it owns (created in it or parented by one of its seasons), a member of one of those teams, or one of its pool identities. Assessors are those of them whose account can sign in (sign-in enabled, with an email).'
+            },
+            ...['registrationFirstName', 'registrationLastName'].map(name => ({
+              name,
+              in: 'query',
+              allowEmptyValue: true,
+              schema: { type: 'string', maxLength: 100 },
+              description:
+                'Supply both known name parts with only poolLeague and poolRole=player to review eligible exact matches as {matches:[{userId,name,registrationVersion,sources?}]}. Multiple matches include league-scoped team and season labels. One name part may be blank.'
+            })),
+            {
+              name: 'sourceTeam',
+              in: 'query',
+              schema: { type: 'string' },
+              description: 'Optional historical team ID; poolRole=player only.'
+            },
+            {
+              name: 'sourceSeason',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                'Optional historical season ID; poolRole=player only.'
+            },
+
             {
               name: 'forGroupKind',
               in: 'query',

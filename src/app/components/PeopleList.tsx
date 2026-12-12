@@ -5,7 +5,7 @@ import type { RosterEntry, RosterSection } from '../../common/api'
 import type { StringKey } from '../locales/en_US'
 import { lstrings, sprintf } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { Button } from './Button'
+import { ActionButton } from './ActionButton'
 import { ListCard } from './ListCard'
 import { ListRow } from './ListRow'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
@@ -86,11 +86,10 @@ export function PeopleList({
             />
             {listed.length === 0 ? (
               add == null ? null : (
-                <Button
+                <ActionButton
                   label={add.label}
                   accessibilityLabel={add.accessibilityLabel}
                   testID={testID}
-                  color={theme.scoreActionColor}
                   style={styles.emptyAdd}
                   onPress={() => {
                     add.onPress()

@@ -7,11 +7,13 @@ import {
   asObject,
   asOptional,
   asString,
-  asValue
+  asValue,
+  type Cleaner
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
 import { withEventMetadata } from './eventInfo'
+import { asLeagueAgeCutoff } from './leagueAge'
 import { asLocality } from './locality'
 import {
   asPlayerNamePrivacy,
@@ -44,7 +46,14 @@ export const asPublicGroup = asObject({
    */
   leaguePictureUrl: asOptional(nullable(asString), null)
 })
-export type PublicGroup = ReturnType<typeof asPublicGroup>
+export type PublicGroup = ReturnType<typeof asPublicGroup> & {
+  leagueAgeCutoff?: string | null
+}
+/** The settings returned on group detail and on saving a group. */
+export const asEditableGroup: Cleaner<PublicGroup> = asObject({
+  ...asPublicGroup.shape,
+  leagueAgeCutoff: asEither(asNull, asOptional(asLeagueAgeCutoff))
+})
 /**
  * A row of a public search or suggestion: a group, and for a team the seasons
  * it is in, newest first, and its staff as public short names, coaches first.
@@ -110,7 +119,7 @@ function asPublicStaff(
   return person
 }
 export const asGroupDetail = asObject({
-  group: asPublicGroup,
+  group: asEditableGroup,
   parents: asArray(asPublicGroup),
   children: asArray(asPublicGroup),
   participatingSeasons: asArray(asPublicGroup),
@@ -133,6 +142,8 @@ export const asGroupDetail = asObject({
    * for members, for nobody signed in, and on every season and league.
    */
   nonMemberView: asBoolean,
+  canOpenAssessments: asOptional(asBoolean),
+  canOpenDrafts: asOptional(asBoolean),
   canManage: asBoolean,
   /**
    * An administrator, coach or assistant of this group: they open anybody on
@@ -186,4 +197,9 @@ export const asGroupDetail = asObject({
     null
   )
 })
-export type GroupDetail = ReturnType<typeof asGroupDetail>
+type CleanGroupDetail = ReturnType<typeof asGroupDetail>
+export type GroupDetail = Omit<
+  CleanGroupDetail,
+  'canOpenAssessments' | 'canOpenDrafts'
+> &
+  Partial<Pick<CleanGroupDetail, 'canOpenAssessments' | 'canOpenDrafts'>>

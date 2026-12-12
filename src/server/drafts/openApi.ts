@@ -1,0 +1,230 @@
+const text = { type: 'string' }
+const strings = { type: 'array', items: text, uniqueItems: true }
+const version = { type: 'integer', minimum: 0 }
+const pickOrder = {
+  enum: ['snake', 'round_robin'],
+  description:
+    'snake (the default) reverses the team order every other round; round_robin starts every round with the first team.'
+}
+
+const boardContent = {
+  'application/json': {
+    schema: {
+      type: 'object',
+      properties: {
+        pickOrder,
+        leagueAgeCutoff: { type: ['string', 'null'], format: 'date' },
+        seasonYear: {
+          type: 'integer',
+          description: 'Playing year of the selected season.'
+        },
+        players: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              leagueAge: {
+                type: ['integer', 'null'],
+                minimum: 0,
+                description:
+                  'Completed years on the league cutoff, or null when uncertain. Only the derived age is shared.'
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+export function draftPaths(errorResponse: unknown): Record<string, unknown> {
+  const paths: Record<string, Record<string, unknown>> = {}
+  const root = '/leagues/{leagueId}/drafts'
+  const one = root + '/{draftId}'
+  function route(
+    path: string,
+    method: string,
+    summary: string,
+    properties?: Record<string, unknown>,
+    required = Object.keys(properties ?? {})
+  ): void {
+    paths[path] ??= {}
+    paths[path][method] = {
+      summary,
+      security: [{ bearer: [] }],
+      parameters: Array.from(path.matchAll(/\{(\w+)\}/g), m => ({
+        name: m[1],
+        in: 'path',
+        required: true,
+        schema: text
+      })),
+      ...(properties == null
+        ? {}
+        : {
+            requestBody: {
+              required: true,
+              content: {
+                'application/json': {
+                  schema: { type: 'object', properties, required }
+                }
+              }
+            }
+          }),
+      responses: {
+        [method === 'post' && path === root ? 201 : 200]: {
+          description: summary,
+          ...(path === one && method === 'get' ? { content: boardContent } : {})
+        },
+        400: errorResponse,
+        401: errorResponse,
+        403: errorResponse,
+        404: errorResponse,
+        409: errorResponse
+      }
+    }
+  }
+  route(
+    root,
+    'get',
+    'List drafts visible to this league administrator or participating Manager/Head Coach'
+  )
+  route(
+    root,
+    'post',
+    'Create an independent draft for one league season',
+    { id: text, name: text, seasonId: text, pickOrder },
+    ['id', 'name', 'seasonId']
+  )
+  route(
+    one,
+    'get',
+    'Read turn, order, pick history, participants, current source observations and editable-source warnings'
+  )
+  route(
+    one,
+    'patch',
+    'Change draft setup after reviewing the current version',
+    {
+      version,
+      action: {
+        enum: [
+          'teams',
+          'pickOrder',
+          'import',
+          'mappings',
+          'addPlayer',
+          'removePlayer'
+        ]
+      },
+      pickOrder,
+      teamIds: strings,
+      proxyTeamIds: strings,
+      assessmentIds: strings,
+      sourceVersions: { type: 'object', additionalProperties: version },
+      playerIds: strings,
+      mappings: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            assessmentId: text,
+            ratingId: text,
+            targetAssessmentId: text,
+            targetRatingId: text,
+            sourceDefinition: text,
+            targetDefinition: text
+          }
+        }
+      },
+      userId: text,
+      matchUserId: {
+        ...text,
+        description:
+          'Choose a current eligible exact match from a 409 or from GET /users with registrationFirstName and registrationLastName.'
+      },
+      registrationVersion: {
+        ...version,
+        description:
+          'The current version of the chosen registration. Required when name.birthDate is supplied for that player.'
+      },
+      createDistinct: {
+        type: 'boolean',
+        enum: [true],
+        description:
+          'Explicitly create a different person with the same name. Mutually exclusive with matchUserId.'
+      },
+      operationId: {
+        type: 'string',
+        description:
+          'Reuse this key when confirming or retrying the same named player. Successful confirmation binds the chosen identity or distinct creation to the key.'
+      },
+      name: {
+        type: 'object',
+        properties: {
+          firstName: text,
+          lastName: text,
+          birthDate: {
+            type: ['string', 'null'],
+            format: 'date',
+            description:
+              'Optional private birth date for registration in this league.'
+          }
+        }
+      }
+    },
+    ['version', 'action']
+  )
+  route(
+    one + '/import-preview',
+    'post',
+    'Review unique source players and rating definitions before importing',
+    { assessmentIds: strings }
+  )
+  route(
+    one + '/state',
+    'post',
+    'Start, pause, resume or finish a draft, or undo the latest pick',
+    {
+      version,
+      action: { enum: ['start', 'pause', 'resume', 'finish', 'undo'] },
+      pickId: text
+    },
+    ['version', 'action']
+  )
+  route(
+    one + '/picks',
+    'post',
+    'Confirm the current team’s reserved pick, or make an explicit administrator proxy pick',
+    {
+      version,
+      pickId: text,
+      playerId: text,
+      teamId: text,
+      proxy: { type: 'boolean' }
+    },
+    ['version', 'pickId', 'playerId', 'teamId']
+  )
+  route(
+    one + '/publication/preview',
+    'post',
+    'Review existing placements, additions and approval requests before publishing'
+  )
+  route(
+    one + '/publication/commit',
+    'post',
+    'Confirm the reviewed roster changes and retain outstanding approval requests',
+    { version, token: text }
+  )
+  route(
+    one + '/announcements/preview',
+    'post',
+    'Review family recipients for effective team placements'
+  )
+  route(
+    one + '/announcements/send',
+    'post',
+    'Send the confirmed family announcements once per placement and recipient',
+    { version, token: text }
+  )
+  return paths
+}

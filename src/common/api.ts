@@ -80,6 +80,9 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import type { LeaguePlayerRegistration } from './leagueAge'
+import { leagueAssessmentClient } from './leagueAssessmentClient'
+import { leagueDraftClient } from './leagueDraftClient'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -132,6 +135,7 @@ import type {
 import { asStatSplit, asStatSplitBy } from './playerStatSplits'
 import { asPlayingTimeRules, type PlayingTimeRules } from './playingTimeRules'
 import {
+  asEditableGroup,
   asGroupDetail,
   asPublicGame,
   asPublicGroup,
@@ -3351,6 +3355,8 @@ const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
   'image/gif': 'image',
   'image/webp': 'image',
   'text/csv': 'csv',
+  'text/tab-separated-values': 'text',
+  'application/json': 'text',
   'text/plain': 'text',
   'text/markdown': 'markdown'
 }
@@ -3371,6 +3377,8 @@ const TESS_EXTENSIONS: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   webp: 'image/webp',
   csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  json: 'application/json',
   txt: 'text/plain',
   md: 'text/markdown',
   markdown: 'text/markdown'
@@ -4425,7 +4433,16 @@ export interface SponsorRowInput {
   startsAt: string
 }
 
+const asLeagueRegistration = asObject({
+  birthDate: asNullable(asString),
+  version: asNumber
+})
+const playerRegistrationPath = (leagueId: string, userId: string): string =>
+  `/leagues/${encodeURIComponent(leagueId)}/player-registrations/${encodeURIComponent(userId)}`
+
 export class TeamStationClient {
+  readonly drafts = leagueDraftClient(this.request.bind(this))
+  readonly assessments = leagueAssessmentClient(this.request.bind(this))
   private readonly statisticsRequests = new Map<
     string,
     Promise<GameStatistics>
@@ -5827,6 +5844,30 @@ export class TeamStationClient {
     )
   }
 
+  async leaguePlayerRegistration(
+    leagueId: string,
+    userId: string
+  ): Promise<LeaguePlayerRegistration> {
+    return await this.request(
+      'GET',
+      playerRegistrationPath(leagueId, userId),
+      asLeagueRegistration
+    )
+  }
+
+  async updateLeaguePlayerRegistration(
+    leagueId: string,
+    userId: string,
+    update: LeaguePlayerRegistration
+  ): Promise<LeaguePlayerRegistration> {
+    return await this.request(
+      'PUT',
+      playerRegistrationPath(leagueId, userId),
+      asLeagueRegistration,
+      update
+    )
+  }
+
   async group(ref: GroupRef): Promise<GroupDetail> {
     return await this.request('GET', groupPath(ref), asGroupDetail)
   }
@@ -5859,6 +5900,8 @@ export class TeamStationClient {
   async updateGroup(
     ref: GroupRef,
     fields: Partial<Omit<CreateGroup, 'kind' | 'parent' | 'idempotencyKey'>> & {
+      /** A league-wide civil date. Null clears it. */
+      leagueAgeCutoff?: string | null
       /** Null goes back to Default. */
       playerNamePrivacy?: PlayerNamePrivacy | null
       /**
@@ -5871,7 +5914,7 @@ export class TeamStationClient {
     return await this.request(
       'PUT',
       `/groups/${ref.kind}/${encodeURIComponent(ref.id)}`,
-      asPublicGroup,
+      asEditableGroup,
       fields
     )
   }

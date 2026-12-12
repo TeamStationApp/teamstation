@@ -23,6 +23,7 @@ import {
 } from '../../common/groupCreation'
 import { asParentActions } from '../../common/groupLinks'
 import { makeId } from '../../common/ids'
+import { asLeagueAgeCutoff } from '../../common/leagueAge'
 import { asLocality } from '../../common/locality'
 import type {
   GuardianTerms,
@@ -94,6 +95,8 @@ import { groupScopeIds, noteScopeChange } from '../socket/syncRevision'
 import { followMerges } from '../teams/followMerges'
 import { outsideSpoken } from '../users/readerNames'
 import { inviteUrl } from './invites'
+import { registerLeagueAssessmentRoutes } from './leagueAssessments'
+import { registerLeagueDraftRoutes } from './leagueDrafts'
 import { publicGamesRoute } from './publicGames'
 
 function clean<T>(fn: (raw: unknown) => T, raw: unknown): T {
@@ -352,6 +355,8 @@ export function groupRoutes(
   }
 ): Router {
   const router = Router()
+  registerLeagueAssessmentRoutes(router, db)
+  registerLeagueDraftRoutes(router, db)
   const deliverPerson = async (
     request: Awaited<ReturnType<typeof createRelationshipRequest>>
   ): Promise<void> => {
@@ -1169,6 +1174,19 @@ export function groupRoutes(
             })
             .where('id', '=', ref.id)
             .execute()
+        if (Object.hasOwn(req.body ?? {}, 'leagueAgeCutoff')) {
+          if (ref.kind !== 'league')
+            throw badRequest('League age cutoff belongs to a league')
+          const cutoff =
+            req.body.leagueAgeCutoff === null
+              ? null
+              : clean(asLeagueAgeCutoff, req.body.leagueAgeCutoff)
+          await trx
+            .updateTable('leagues')
+            .set({ league_age_cutoff: cutoff, updated_at: clock.now() })
+            .where('id', '=', ref.id)
+            .execute()
+        }
         const privacy = privacyChange
           ? req.body.playerNamePrivacy === null
             ? null

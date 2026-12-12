@@ -13768,6 +13768,475 @@
       "file": "e2e/tests/assistant/chat/weekly-usage.e2e.ts"
     },
     {
+      "id": "league/assessments/enrollment#review-two-batches",
+      "title": "Tess clarifies an attached birth date, reviews two batches and saves only confirmed league registrations",
+      "kind": "integration",
+      "covers": [
+        "src/server/assessments/enrollment.ts",
+        "src/server/assessments/playerRegistrations.ts",
+        "src/server/tess/**",
+        "src/common/assessmentEnrollment.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [
+        "real-model"
+      ],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0.25,
+      "minutes": 5,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/assessments/enrollment",
+      "file": "e2e/tests/league/assessments/enrollment.integration.ts"
+    },
+    {
+      "id": "league/assessments/entry-motion#wheel-and-sheet",
+      "title": "The rating wheel glides and snaps to one save without moving its row, and the rating sheet slides up, is dragged off and leaves on a choice",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/HorizontalWheel.tsx",
+        "src/app/components/wheelTouch.ts",
+        "src/app/components/DragSheet.tsx",
+        "src/app/assessments/AssessmentEntry.tsx",
+        "src/app/assessments/AssessmentWheel.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "bench-webcam"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "league/assessments/entry-motion",
+      "file": "e2e/tests/league/assessments/entry-motion.e2e.ts"
+    },
+    {
+      "id": "league/assessments/field-entry#phone-width-field",
+      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/AssessmentEntry.tsx",
+        "src/app/assessments/AssessmentWheel.tsx",
+        "src/app/assessments/AssessorSheet.tsx",
+        "src/server/assessments/service.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "league/assessments/field-entry",
+      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
+    },
+    {
+      "id": "league/assessments/field-entry#rate-and-reopen",
+      "title": "An assigned assessor records a rating and multiline note and reads the authored result",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/AssessmentEntry.tsx",
+        "src/app/assessments/AssessmentWheel.tsx",
+        "src/app/assessments/AssessorSheet.tsx",
+        "src/server/assessments/service.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "assessor",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android",
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "api-hang",
+        "api-garbage",
+        "wrong-data",
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "league/assessments/field-entry",
+      "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
+    },
+    {
+      "id": "league/assessments/people#screens-and-search",
+      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/LeagueAssessmentsScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/service.ts",
+        "src/server/search/gather.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/assessments/people",
+      "file": "e2e/tests/league/assessments/people.e2e.ts"
+    },
+    {
+      "id": "league/draft/league-age#cutoff-and-sort",
+      "title": "A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
+        "src/app/components/LeagueAgeCutoffRow.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/drafts/DraftSort.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/server/drafts/board.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "layout-shift",
+        "hidden-element",
+        "missing-font",
+        "blank-screen"
+      ],
+      "manual": false,
+      "spec": "league/draft/league-age",
+      "file": "e2e/tests/league/draft/league-age.e2e.ts"
+    },
+    {
+      "id": "league/draft/native-publication#manager-to-family",
+      "title": "A coach sorts a draft by league age and ratings, confirms picks, and a guardian receives the published placement",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftPool.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts",
+        "src/server/drafts/board.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 11,
+      "guards": [],
+      "faults": [
+        "app-crash"
+      ],
+      "manual": false,
+      "spec": "league/draft/native-publication",
+      "file": "e2e/tests/league/draft/native-publication.e2e.ts"
+    },
+    {
+      "id": "league/draft/publish#live-source-and-close",
+      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "league/draft/publish",
+      "file": "e2e/tests/league/draft/publish.e2e.ts"
+    },
+    {
+      "id": "league/draft/publish#manager-to-family",
+      "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/drafts/DraftImports.tsx",
+        "src/app/drafts/DraftPublication.tsx",
+        "src/server/drafts/publication.ts",
+        "src/server/drafts/turns.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "socket-drop"
+      ],
+      "manual": false,
+      "spec": "league/draft/publish",
+      "file": "e2e/tests/league/draft/publish.e2e.ts"
+    },
+    {
+      "id": "league/draft/team-setup#order-and-add-teams",
+      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams with switches",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/components/RemoveBadge.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/server/drafts/board.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/draft/team-setup",
+      "file": "e2e/tests/league/draft/team-setup.e2e.ts"
+    },
+    {
       "id": "messaging/age-gate/apple-answers#adult-no-modal",
       "title": "On an iPhone, Apple’s age answer shows the under-13 notice, narrows the modal to 13 to 15, or opens chat for an adult",
       "kind": "e2e",

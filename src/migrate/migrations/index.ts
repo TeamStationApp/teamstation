@@ -152,6 +152,12 @@ import { migration131ScoreboardLateRows } from './131scoreboardLateRows'
 import { migration131SponsorFeatures } from './131sponsorFeatures'
 import { migration132NotificationInboxIndexes } from './132notificationInboxIndexes'
 import { migration133BadgeNoticesHold } from './133badgeNoticesHold'
+import { migration134LeagueAssessments } from './134leagueAssessments'
+import { migration135LeagueDrafts } from './135leagueDrafts'
+import { migration136TessRegistrationPages } from './136tessRegistrationPages'
+import { migration137LeagueAgeCutoff } from './137leagueAgeCutoff'
+import { migration138LeaguePlayerRegistrations } from './138leaguePlayerRegistrations'
+import { migration139DraftPickOrder } from './139draftPickOrder'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -307,5 +313,11 @@ export const migrations: Migration[] = [
   migration131ScoreboardLateRows,
   migration131SponsorFeatures,
   migration132NotificationInboxIndexes,
-  migration133BadgeNoticesHold
+  migration133BadgeNoticesHold,
+  migration134LeagueAssessments,
+  migration135LeagueDrafts,
+  migration136TessRegistrationPages,
+  migration137LeagueAgeCutoff,
+  migration138LeaguePlayerRegistrations,
+  migration139DraftPickOrder
 ]

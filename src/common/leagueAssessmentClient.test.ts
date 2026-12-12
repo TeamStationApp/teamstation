@@ -1,0 +1,106 @@
+import { expect } from 'chai'
+import type { Cleaner } from 'cleaners'
+import { describe, it } from 'mocha'
+
+import { fieldExample } from '../test/assessmentExamples'
+import { leagueAssessmentClient } from './leagueAssessmentClient'
+
+describe('league assessment client', () => {
+  it('encodes identities and query parameters and sends versioned edits to the collection they belong to', async () => {
+    const captured: Array<{ method: string; path: string; body: unknown }> = []
+    let response: unknown = { version: 2 }
+    const api = leagueAssessmentClient(
+      async <T>(
+        method: string,
+        path: string,
+        clean: Cleaner<T>,
+        body?: unknown
+      ): Promise<T> => {
+        captured.push({ method, path, body })
+        return clean(response)
+      }
+    )
+    const league = 'my/league'
+    const record = 'Saturday #1'
+    const root = '/leagues/my%2Fleague/assessments/Saturday%20%231'
+    await api.update(league, record, { version: 1, state: 'closed' })
+    await api.rubric(league, record, { version: 1, ratings: [] })
+    await api.participant(league, record, 'players', 'a/b', false, {
+      version: 1,
+      number: 0
+    })
+    await api.participant(league, record, 'assessors', 'c', true, {
+      version: 1
+    })
+    response = { version: 2, numbered: 3 }
+    expect(await api.number(league, record, 1)).deep.eq(response)
+    response = { version: 2 }
+    await api.entry(league, record, 'p', 'A', 0, 1, 'c')
+    await api.include(league, record, 'p', 'c', false, 1)
+    await api.enroll(league, record, 'batch', [])
+    expect(captured.map(c => [c.method, c.path.replace(root, '')])).deep.eq([
+      ['PATCH', ''],
+      ['PUT', '/rubric'],
+      ['PUT', '/players/a%2Fb'],
+      ['DELETE', '/assessors/c'],
+      ['POST', '/numbering'],
+      ['PUT', '/entries/p/A'],
+      ['PUT', '/inclusions/p/c'],
+      ['POST', '/enrollment/commit']
+    ])
+    expect(captured[5].body).deep.eq({
+      version: 1,
+      value: 0,
+      expectedAssessorId: 'c'
+    })
+    const fixture = fieldExample()
+    response = fixture.assessment
+    expect((await api.detail(league, record)).assigned).eq(true)
+    response = fixture
+    expect(
+      (await api.results(league, record)).players[0].observations[0].note
+    ).eq('Clean throw')
+    response = { canAdmin: false, assessments: [fixture.assessment] }
+    expect((await api.list(league)).assessments).length(1)
+    response = { id: 'new' }
+    expect(await api.create(league, { id: 'new', name: 'Sunday' })).deep.eq(
+      response
+    )
+    response = { rows: [] }
+    await api.preview(league, record, [])
+    response = { csv: 'Player #' }
+    expect(
+      (await api.csv(league, record, new URLSearchParams('format=csv-json')))
+        .csv
+    ).eq('Player #')
+    response = {
+      items: [{ id: 'p', name: 'Frank Thomas', sources: ['Fall'] }],
+      nextCursor: null
+    }
+    const search = new URLSearchParams({ q: 'Frank Thomas' })
+    expect(
+      (await api.search(league, 'player', search)).items[0].sources
+    ).deep.eq(['Fall'])
+    await api.teams(league, 'season', search)
+    expect(captured.at(-2)?.path).eq(
+      '/users?q=Frank+Thomas&poolLeague=my%2Fleague&poolRole=player'
+    )
+    expect(captured.at(-1)?.path).eq(
+      '/teams?q=Frank+Thomas&draftLeague=my%2Fleague&season=season'
+    )
+    response = [{ id: 'winter', name: 'Winter team' }]
+    expect(await api.priorTeams(league)).deep.eq(response)
+    expect(captured.at(-1)?.path).eq('/teams?poolLeague=my%2Fleague')
+    expect(search.has('poolRole')).eq(false)
+    response = { version: 3 }
+    await api.participant(league, record, 'players', 'a/b', true, {
+      version: 2,
+      discardEntries: true
+    })
+    expect(captured.at(-1)).deep.eq({
+      method: 'DELETE',
+      path: root + '/players/a%2Fb',
+      body: { version: 2, discardEntries: true }
+    })
+  })
+})

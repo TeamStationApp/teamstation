@@ -901,6 +901,11 @@ export async function openCacheStore(
        WHERE state = 'inflight' AND (lease_until IS NULL OR lease_until < ?)`,
       [now()]
     )
+    // Older clients kept the whole Tess conversation, including private registration dates.
+    await tx.execute(
+      `DELETE FROM documents WHERE key COLLATE NOCASE IN ('/me/tess', '/me/tess/')
+       OR key LIKE '/me/tess?%' OR key LIKE '/me/tess/?%'`
+    )
     await upgradeSchedule(tx)
   })
 

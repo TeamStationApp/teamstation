@@ -1,0 +1,598 @@
+import assert from 'node:assert/strict'
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { type Request, type Response, Router } from 'express'
+import type { Kysely } from 'kysely'
+import { afterEach, beforeEach, describe, it } from 'mocha'
+
+import type { RatingDefinition } from '../../common/assessmentRubric'
+import type { AssessmentResults } from '../../common/leagueAssessments'
+import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
+import type { Database } from '../db/database'
+import * as rights from '../groups/rights'
+import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
+import * as names from '../users/nameBook'
+
+const user = { userId: 'assessor', isAdmin: false, scopes: [] }
+const ratings: RatingDefinition[] = [
+  {
+    id: 'run',
+    letter: 'A',
+    name: 'Run',
+    description: '',
+    type: 'integer',
+    minimum: 0,
+    maximum: 5
+  },
+  {
+    id: 'scale',
+    letter: 'B',
+    name: 'Scaled',
+    description: '',
+    type: 'formula',
+    formula: '=A/2'
+  },
+  {
+    id: 'note',
+    letter: 'C',
+    name: 'Field notes',
+    description: '',
+    type: 'text'
+  }
+]
+const migratedRubric = ratings.map(field => ({
+  ...field,
+  origin: 'legacy:' + JSON.stringify(['spring', field.id])
+}))
+const record = {
+  id: 'spring',
+  league_id: 'league1',
+  name: 'Spring',
+  state: 'open',
+  version: 5,
+  rubric: ratings,
+  created_at: new Date('2025-01-01'),
+  closed_at: null,
+  closed_by: null,
+  first_entry_at: null
+}
+const lock: QueryStep = ['pg_advisory_xact_lock_shared', []]
+const row: QueryStep = ['for update', [record]]
+const changed: QueryStep = ['update "league_assessments" set "version"', []]
+const assigned: QueryStep = [
+  'from "assessment_assessors" as "s"',
+  [{ user_id: 'assessor' }]
+]
+const player: QueryStep = ['from "assessment_players"', [{ user_id: 'runner' }]]
+const selected: QueryStep = ['from "users"', [{ id: 'runner' }]]
+const collection = '/leagues/league1/assessments'
+const url = collection + '/spring'
+
+async function request(
+  db: Kysely<Database>,
+  method: string,
+  path: string,
+  body?: unknown,
+  query: Record<string, unknown> = {}
+): Promise<unknown> {
+  return await new Promise((resolve, reject) => {
+    const res = {
+      json: resolve,
+      send: resolve,
+      status: () => res,
+      attachment: () => res,
+      type: () => res
+    }
+    const router = Router()
+    registerLeagueAssessmentRoutes(router, db)
+    router(
+      { method, url: path, actor: user, body, query } as unknown as Request,
+      res as unknown as Response,
+      reject
+    )
+  })
+}
+
+async function write(
+  method: string,
+  suffix: string,
+  body: Record<string, unknown>,
+  steps: QueryStep[],
+  expected: object = { version: 6 }
+): Promise<void> {
+  await withQueryReplies(steps, async db => {
+    expect(await request(db, method, url + suffix, body)).deep.equals(expected)
+  })
+}
+describe('assessment API decisions with independent database replies', () => {
+  beforeEach(() => {
+    mock.method(rights, 'currentActor', async () => user)
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    mock.method(rights, 'canAdminister', async () => true)
+    mock.method(
+      names,
+      'shortNamesOf',
+      async () => new Map([['runner', 'R. Runner']])
+    )
+  })
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('copies only the source rubric and eligible sign-in assessors into the new pool', async () => {
+    await withQueryReplies(
+      [
+        lock,
+        ['pg_advisory_xact_lock(', []],
+        ['from "league_assessments"', []],
+        ['for share', [record]],
+        [
+          'insert into "league_assessments"',
+          [],
+          q =>
+            expect(JSON.parse(String(q.parameters[3]))).deep.eq(migratedRubric)
+        ],
+        [
+          'insert into "assessment_assessors"',
+          [],
+          q => expect(q.sql).includes('"users"."disabled_at" is null')
+        ]
+      ],
+      async db => {
+        expect(
+          await request(db, 'POST', collection, {
+            id: 'copy',
+            name: 'Sunday',
+            copyFrom: 'spring'
+          })
+        ).deep.equals({ id: 'copy' })
+      }
+    )
+  })
+
+  it('validates setup before changing state and stamps the league admin on closure', async () => {
+    await write('PATCH', '', { version: 5, name: 'Sat' }, [
+      lock,
+      row,
+      ['set "name"', []],
+      changed
+    ])
+    await write('PUT', '/rubric', { version: 5, ratings }, [
+      lock,
+      row,
+      [
+        'set "rubric"',
+        [],
+        q => expect(JSON.parse(String(q.parameters[0]))).deep.eq(migratedRubric)
+      ],
+      changed
+    ])
+    for (const [from, to] of [
+      ['setup', 'open'],
+      ['open', 'completed'],
+      ['completed', 'closed']
+    ]) {
+      await write('PATCH', '', { version: 5, state: to }, [
+        lock,
+        ['for update', [{ ...record, state: from }]],
+        [
+          'set "state"',
+          [],
+          q => {
+            expect(q.parameters).includes(to)
+            if (to === 'closed') expect(q.parameters).includes(user.userId)
+          }
+        ],
+        changed
+      ])
+    }
+    await withQueryReplies([lock, row], async db => {
+      await assert.rejects(
+        request(db, 'PATCH', url, { version: 4, state: 'closed' }),
+        /changed/
+      )
+    })
+    await withQueryReplies(
+      [lock, ['for update', [{ ...record, first_entry_at: new Date() }]]],
+      async db => {
+        await assert.rejects(
+          request(db, 'PUT', url + '/rubric', { version: 5, ratings }),
+          /first entry/
+        )
+      }
+    )
+  })
+
+  it('preserves the original participant when a league admin re-adds a merged identity or edits its tryout number', async () => {
+    const steps = (id: string): QueryStep[] => [
+      lock,
+      row,
+      [
+        'with recursive up',
+        ['runner', 'before'].map(alias => ({
+          start: id,
+          survivor: 'runner',
+          id: alias
+        }))
+      ],
+      selected,
+      ['from "assessment_players"', [{ user_id: 'before', number: 9 }]]
+    ]
+    await write('PUT', '/players/runner', { version: 5, number: 9 }, [
+      ...steps('runner'),
+      changed
+    ])
+    await withQueryReplies(steps('runner'), async db => {
+      await assert.rejects(
+        request(db, 'PUT', url + '/players/runner', { version: 5, number: 7 }),
+        /different tryout number/
+      )
+    })
+    await write('PUT', '/players/before', { version: 5, number: 7 }, [
+      ...steps('before'),
+      ['from "assessment_players"', []],
+      [
+        'insert into "assessment_players"',
+        [],
+        q => expect(q.parameters).includes('before')
+      ],
+      changed
+    ])
+  })
+
+  it('numbers only unnumbered players, in last-name order, with the lowest free numbers, and counts them', async () => {
+    const numbers: unknown[][] = []
+    const update = (id: string): QueryStep => [
+      'update "assessment_players"',
+      [],
+      q => {
+        expect(q.parameters).includes(id)
+        numbers.push([id, q.parameters[0]])
+      }
+    ]
+    await write(
+      'POST',
+      '/numbering',
+      { version: 5 },
+      [
+        lock,
+        row,
+        [
+          'from "assessment_players" as "p"',
+          [
+            { user_id: 'aaron', number: null },
+            { user_id: 'banks', number: 2 },
+            { user_id: 'clemente', number: null },
+            { user_id: 'dawson', number: null }
+          ],
+          q =>
+            expect(q.sql).includes(
+              'order by "users"."last_name", "users"."first_name", "p"."user_id"'
+            )
+        ],
+        update('aaron'),
+        update('clemente'),
+        update('dawson'),
+        changed
+      ],
+      { version: 6, numbered: 3 }
+    )
+    expect(numbers).deep.eq([
+      ['aaron', 1],
+      ['clemente', 3],
+      ['dawson', 4]
+    ])
+    await write(
+      'POST',
+      '/numbering',
+      { version: 5 },
+      [
+        lock,
+        row,
+        [
+          'from "assessment_players" as "p"',
+          [
+            { user_id: 'aaron', number: 1 },
+            { user_id: 'banks', number: 2 }
+          ]
+        ],
+        changed
+      ],
+      { version: 6, numbered: 0 }
+    )
+  })
+
+  it('deletes a removed player’s entries only when asked, and never an assessor’s', async () => {
+    await write(
+      'DELETE',
+      '/players/runner',
+      { version: 5, discardEntries: true },
+      [
+        lock,
+        row,
+        [
+          'delete from "assessment_entries"',
+          [],
+          q => expect(q.sql).includes('"player_id" =')
+        ],
+        ['delete from "assessment_inclusions"', []],
+        ['delete from "assessment_players"', []],
+        changed
+      ]
+    )
+    for (const [method, table, flag] of [
+      ['DELETE', 'assessors', true],
+      ['PUT', 'players', true],
+      ['DELETE', 'players', 'yes']
+    ] as const)
+      await withQueryReplies([], async db => {
+        await assert.rejects(
+          request(db, method, url + '/' + table + '/runner', {
+            version: 5,
+            discardEntries: flag
+          }),
+          /discard/
+        )
+      })
+  })
+
+  it('verifies candidates, preserves occupied numbers and removes unused registrations', async () => {
+    await write('PUT', '/assessors/new', { version: 5 }, [
+      lock,
+      row,
+      selected,
+      ['insert into "assessment_assessors"', []],
+      changed
+    ])
+    await write('PUT', '/players/runner', { version: 5, number: 1 }, [
+      lock,
+      row,
+      [
+        'with recursive up',
+        [{ start: 'runner', survivor: 'runner', id: 'runner' }]
+      ],
+      [
+        'from "users"',
+        [{ id: 'runner' }],
+        q => expect(q.sql).includes('league_pool_identities')
+      ],
+      ['from "assessment_players"', []],
+      [
+        'insert into "assessment_players"',
+        [],
+        q => expect(q.parameters).includes(1)
+      ],
+      changed
+    ])
+    for (const table of ['players', 'assessors']) {
+      await write('DELETE', '/' + table + '/runner', { version: 5 }, [
+        lock,
+        row,
+        ['from "assessment_entries"', []],
+        ['delete from "assessment_inclusions"', []],
+        ['delete from "assessment_' + table + '"', []],
+        changed
+      ])
+    }
+  })
+
+  it('records own numeric zero and shared notes under the correct compound key, then recognizes a replay', async () => {
+    for (const [id, value] of [
+      ['run', 0],
+      ['note', 'Clear follow-through']
+    ] as const) {
+      await write(
+        'PUT',
+        '/entries/runner/' + id,
+        { version: 0, value },
+        [
+          lock,
+          row,
+          assigned,
+          player,
+          ['from "assessment_entries"', []],
+          [
+            'insert into "assessment_entries"',
+            [],
+            q =>
+              expect(q.parameters).to.include.members([
+                'spring',
+                'runner',
+                'assessor',
+                id,
+                value
+              ])
+          ],
+          ['set "first_entry_at"', []],
+          [
+            'update "assessment_assessors"',
+            [],
+            q => {
+              if (id === 'run') expect(q.sql).includes('last_rating_id')
+              else expect(q.sql).not.includes('last_rating_id')
+            }
+          ]
+        ],
+        { version: 1 }
+      )
+    }
+    await write(
+      'PUT',
+      '/entries/runner/run',
+      { version: 0, value: 0 },
+      [
+        lock,
+        row,
+        assigned,
+        player,
+        ['from "assessment_entries"', [{ version: 1, reading: 0 }]]
+      ],
+      { version: 1 }
+    )
+    await withQueryReplies(
+      [lock, row, ['from "assessment_assessors"', []]],
+      async db => {
+        await assert.rejects(
+          request(db, 'PUT', url + '/entries/runner/run', {
+            version: 0,
+            value: 5
+          }),
+          /assigned assessor/
+        )
+      }
+    )
+  })
+
+  it('scopes inclusion to exactly one player and assessor with its own version', async () => {
+    const exists: QueryStep = [
+      'from "assessment_assessors"',
+      [{ user_id: 'assessor' }]
+    ]
+    await write(
+      'PUT',
+      '/inclusions/runner/assessor',
+      { version: 0, included: false },
+      [
+        lock,
+        row,
+        player,
+        exists,
+        ['from "assessment_inclusions"', []],
+        [
+          'insert into "assessment_inclusions"',
+          [],
+          q =>
+            expect(q.parameters).to.include.members([
+              'spring',
+              'runner',
+              'assessor',
+              false
+            ])
+        ]
+      ],
+      { version: 1 }
+    )
+    await write(
+      'PUT',
+      '/inclusions/runner/assessor',
+      { version: 0, included: false },
+      [
+        lock,
+        row,
+        player,
+        exists,
+        ['from "assessment_inclusions"', [{ version: 1, included: false }]]
+      ],
+      { version: 1 }
+    )
+  })
+
+  it('presents the public player label, authored notes and each formula result through both result formats', async () => {
+    const detail: QueryStep[] = [
+      ['for share', [record]],
+      [
+        'from "assessment_players" as "p"',
+        [
+          {
+            userId: 'runner',
+            number: 2,
+            firstName: 'Private',
+            lastName: 'Runner',
+            displayName: 'Private Runner'
+          }
+        ]
+      ],
+      [
+        'from "assessment_assessors" as "s"',
+        [
+          {
+            userId: 'assessor',
+            name: 'Coach',
+            started: true,
+            last_player_id: 'runner',
+            last_rating_id: 'run'
+          }
+        ]
+      ],
+      selected,
+      [
+        'count(distinct "player_id")',
+        [{ rated: '1' }],
+        q => {
+          expect(q.sql).includes('"reading" is not null')
+          expect(q.parameters).deep.equals(['spring', 'assessor'])
+        }
+      ]
+    ]
+    const scores: QueryStep[] = [
+      [
+        'from "assessment_entries"',
+        [
+          {
+            player_id: 'runner',
+            assessor_id: 'assessor',
+            rating_id: 'run',
+            reading: 4,
+            version: 2
+          },
+          {
+            player_id: 'runner',
+            assessor_id: 'assessor',
+            rating_id: 'note',
+            note: 'Good arm',
+            version: 1
+          }
+        ]
+      ],
+      ['from "assessment_inclusions"', []]
+    ]
+    await withQueryReplies(
+      [
+        [
+          'from "league_assessments" as "a"',
+          [{ ...record, playerCount: '1', assessorCount: '1' }]
+        ]
+      ],
+      async db => {
+        expect(await request(db, 'GET', collection)).deep.includes({
+          canAdmin: true
+        })
+      }
+    )
+    await withQueryReplies([...detail], async db => {
+      expect(await request(db, 'GET', url)).includes({
+        assigned: true,
+        myRatedPlayerCount: 1,
+        lastPlayerId: 'runner'
+      })
+    })
+    await withQueryReplies([...detail, ...scores], async db => {
+      const results = (await request(
+        db,
+        'GET',
+        url + '/results'
+      )) as AssessmentResults
+      expect(results.players[0]).includes({
+        firstName: 'R.',
+        lastName: 'Runner',
+        name: 'R. Runner',
+        observed: 1
+      })
+      expect(results.players[0].combined.scale).deep.equals({
+        value: 2,
+        contributors: 1
+      })
+      expect(results.players[0].observations[0]).includes({ note: 'Good arm' })
+    })
+    await withQueryReplies([...detail, ...scores], async db => {
+      const csv = await request(db, 'GET', url + '/results', undefined, {
+        format: 'csv',
+        mine: '1',
+        coverage: 'complete',
+        column: ['number', 'firstName']
+      })
+      expect(csv).is.a('string').and.includes('R.')
+    })
+  })
+})

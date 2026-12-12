@@ -8,6 +8,7 @@ import type {
   SearchPersonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
+import { nativeProp } from '../../test/assessmentUiHarness'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   FOLLOW_HEIGHT_REM,
@@ -279,6 +280,85 @@ describe('a search result row', function () {
       root = undefined
       document.body.replaceChildren()
     }
+  })
+
+  it('puts a switch in the chevron’s place with a toggle, which a press on the row or the switch flips', async function () {
+    const flips: boolean[] = []
+    const draw = async (value: boolean, disabled = false): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SearchResultRow
+              result={person}
+              accessibilityLabel="Mike Trout, Demo Hawks"
+              toggle={{
+                value,
+                disabled,
+                accessibilityLabel: 'Add Mike Trout',
+                onValueChange: on => flips.push(on)
+              }}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount(<SearchResultRow result={person} accessibilityLabel="Open" />)
+    expect(document.querySelector('[aria-label="Add Mike Trout"]')).equals(null)
+    await draw(false)
+    const row = document.querySelector('[data-testid="search-result-row"]')!
+    expect(row.textContent).includes('Demo Hawks')
+    expect(row.querySelector('input[type="checkbox"]')).not.equals(null)
+    const toggle = document.querySelector<HTMLElement>(
+      '[aria-label="Add Mike Trout"]'
+    )!
+    const target = control('Mike Trout, Demo Hawks')!
+    expect(target.contains(toggle)).equals(false)
+    const value = (): boolean => {
+      const node = document.querySelector('[aria-label="Add Mike Trout"]')!
+      return (
+        node.matches('input') ? node : node.querySelector('input')!
+      ).matches(':checked')
+    }
+    expect(value()).equals(false)
+    await act(async () => {
+      target.click()
+    })
+    await draw(true)
+    expect(value()).equals(true)
+    await act(async () => {
+      control('Mike Trout, Demo Hawks')!.click()
+    })
+    await act(async () => {
+      nativeProp<(on: boolean) => void>(
+        document.querySelector('[aria-label="Add Mike Trout"]')!,
+        'onValueChange'
+      )(false)
+    })
+    expect(flips).deep.equals([true, false, false])
+    await draw(true, true)
+    await act(async () => {
+      control('Mike Trout, Demo Hawks')!.click()
+    })
+    expect(flips).length(3)
+  })
+
+  it('opens the result through its chevron row, with no switch, when given no toggle', async function () {
+    let opened = 0
+    await mount(
+      <SearchResultRow
+        result={person}
+        accessibilityLabel="Open Mike Trout"
+        onPress={() => {
+          opened++
+        }}
+      />
+    )
+    const open = control('Open Mike Trout')!
+    expect(document.querySelector('input[type="checkbox"]')).equals(null)
+    await act(async () => {
+      open.click()
+    })
+    expect(opened).equals(1)
   })
 
   it('breaks a name between words: what fits beside the pills, and the rest on the full-width line', function () {
