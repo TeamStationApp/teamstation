@@ -22,7 +22,6 @@ import {
   CONTROL_TIMEOUTS_MS,
   type Handoff,
   handoffProblem,
-  HARNESS_VERSION,
   holdScenarioFetch,
   installWith,
   keptRules,
@@ -168,7 +167,6 @@ describe('the harness entry', function () {
   let scratch: string
   let n = 0
   const handoff = (overrides: Partial<Handoff> = {}): Handoff => ({
-    version: HARNESS_VERSION,
     surface: 'ios-app',
     devices: {
       coach: { id: 'PHONE-A@node-a', deviceClass: 'ios-phone', real: true },
@@ -194,9 +192,10 @@ describe('the harness entry', function () {
     rmSync(scratch, { recursive: true, force: true })
   })
 
-  it('is a harness error for a handoff of another version, and writes result.json', async function () {
+  it('takes a handover with no version, as the runner of the same checkout writes it, and writes result.json', async function () {
     const calls: string[] = []
-    const given = handoff({ version: 1 })
+    const given = handoff()
+    expect(Object.keys(given)).not.contains('version')
     const result = await runScenario(
       specWith(async () => undefined),
       'go',
@@ -204,13 +203,11 @@ describe('the harness entry', function () {
       { maestro: fakeClient(calls) },
       deps
     )
-    expect(result.status).equals('harness-error')
-    expect(result.reason).contains('version 1')
-    expect(calls).deep.equals([])
+    expect(result.status).equals('passed')
     const written = JSON.parse(
       readFileSync(join(given.runDir, 'result.json'), 'utf8')
     ) as RunResult
-    expect(written.status).equals('harness-error')
+    expect(written.status).equals('passed')
   })
 
   it('never runs a disabled scenario: warns naming its issue and reports it blocked as disabled', async function () {
@@ -592,8 +589,7 @@ describe('the harness entry', function () {
     expect(handedLive()).equals(undefined)
   })
 
-  it('reads version 3: hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
-    expect(HARNESS_VERSION).equals(3)
+  it('hands its live clients to core/maestro for the scenario, and writes the shortfalls it met', async function () {
     const calls: string[] = []
     const live = { maestro: fakeClient(calls) }
     // An earlier scenario's note is not this one's.
@@ -627,18 +623,6 @@ describe('the harness entry', function () {
       SHORTFALL.gog,
       SHORTFALL.seatCommand
     ])
-    const old = await runScenario(
-      specWith(async () => undefined),
-      'go',
-      { ...handoff(), version: 1 },
-      live,
-      deps
-    )
-    expect(old.status).equals('harness-error')
-    expect(old.reason).equals(
-      'the handoff is version 1; this harness reads version 3'
-    )
-    expect(old.shortfalls).deep.equals([])
   })
 
   it('attaches the devices by id in role order and detaches them when the scenario throws', async function () {
@@ -1850,7 +1834,7 @@ describe('the harness entry', function () {
     ])
   })
 
-  /** A version-`version` pool stack handle file, as the devops runner writes it. */
+  /** A version-`version` pool stack handle file, as the runner writes it. */
   const handleFile = (version = 4): string => {
     const file = join(scratch, `handle-${n++}.json`)
     writeFileSync(
@@ -2110,21 +2094,6 @@ describe('the harness entry', function () {
     }
   })
 
-  it('refuses a version-2 handoff', async function () {
-    expect(HARNESS_VERSION).equals(3)
-    const result = await runScenario(
-      specWith(async () => undefined),
-      'go',
-      handoff({ version: 2 }),
-      { maestro: fakeClient([]) },
-      deps
-    )
-    expect(result.status).equals('harness-error')
-    expect(result.reason).equals(
-      'the handoff is version 2; this harness reads version 3'
-    )
-  })
-
   it("launches a TV role's teamstation-tvos app, and an iPhone's and an Android phone's as before", async function () {
     const calls: string[] = []
     const result = await runScenario(
@@ -2232,7 +2201,6 @@ describe('the needs vocabulary', function () {
       needs.surfaces
     )[0] as keyof typeof needs.surfaces
     const given: Handoff = {
-      version: HARNESS_VERSION,
       surface,
       devices: Object.fromEntries(
         (needs.surfaces[surface]?.devices ?? []).map(role => [
@@ -3437,7 +3405,6 @@ describe("the stack's builds", function () {
         ...overrides
       })
     const given = (services: string[]): Handoff => ({
-      version: HARNESS_VERSION,
       surface: 'ios-app',
       devices: {},
       apps: {},

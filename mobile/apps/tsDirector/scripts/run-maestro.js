@@ -20,7 +20,7 @@ const { resolveDevice } = require('./deviceTarget')
 const ROOT = path.resolve(__dirname, '..')
 const FLOW_DIR = path.join(ROOT, 'maestro', 'flows')
 const REPORT_DIR = path.join(ROOT, 'maestro', 'reports')
-/** The `mason` binary the devops runner hands over; never one from PATH. */
+/** The `mason` binary the end-to-end runner hands over; never one from PATH. */
 const RUNNER = process.env.MASON_CLI_BIN
 /** The team that signs this app: its clientConfig.json's, checked by scripts/clientConfig.mjs; empty when there is none. */
 function clientTeam() {
@@ -149,7 +149,7 @@ function main() {
   }
 
   if (RUNNER == null || RUNNER === '') {
-    throw new Error('MASON_CLI_BIN is not set: run under the devops runner (npm run e2e -- run | exec)')
+    throw new Error('MASON_CLI_BIN is not set: run under the end-to-end runner (npm run e2e -- run | exec)')
   }
   if (!fs.existsSync(RUNNER)) throw new Error(`mason not found at ${RUNNER} (MASON_CLI_BIN)`)
   // The run's Mason homes, checked before anything starts (never ~/.mason). `mason test` drives

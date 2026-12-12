@@ -157,7 +157,7 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'gamesAdmin')
       const { m } = admin
       const lines = [
-        `$ (teamstation-devops) npm run e2e -- run <ts>/e2e/tests/schedule/auto-scheduler/week-parts.e2e.ts --scenario maximums-hold --surface web-chromium`
+        `$ npm run e2e -- run e2e/tests/schedule/auto-scheduler/week-parts.e2e.ts --scenario maximums-hold --surface web-chromium`
       ]
       const path = `/seasons/${ids.gamesSeason}/schedule-settings`
       const settings = {

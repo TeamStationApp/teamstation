@@ -62,7 +62,7 @@ export function runSeatFixture(
 ): FixtureManifest {
   if (settings.seatCommand == null) {
     throw new BlockedError(
-      'no seat command: the handed settings have no seatCommand'
+      'a seat stack needs --seat-command <path> (or TS_E2E_SEAT_COMMAND): the handed settings have no seatCommand'
     )
   }
   const output = runSeatCommand(settings.seatCommand, [

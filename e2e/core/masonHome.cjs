@@ -10,7 +10,7 @@
  * `~/.mason/daemon`), the `mason` CLI's config (`MASON_CONFIG`, else
  * `$HOME/.mason/config.json`), and its ssh store and data directory
  * (`$HOME/.mason`, movable only through HOME). On a bench Mac that is the
- * deployed Mason worker's own home. So the devops runner hands each run
+ * deployed Mason worker's own home. So the end-to-end runner hands each run
  * three paths in its scratch, and every launch refuses when one is missing,
  * relative, or inside `~/.mason`, whatever symlinks lie on the way:
  *
@@ -39,8 +39,9 @@ const MASON_HOME_VARS = Object.freeze([
   'TS_E2E_MASON_HOME'
 ])
 
-/** What a caller outside the devops runner is told. */
-const UNDER_RUNNER = 'run under the devops runner (npm run e2e -- run | exec)'
+/** What a caller outside the end-to-end runner is told. */
+const UNDER_RUNNER =
+  'run under the end-to-end runner (npm run e2e -- run | exec)'
 
 /** A launch refused for its Mason homes; the harness reports it as Blocked. */
 class MasonHomeRefused extends Error {

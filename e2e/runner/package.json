@@ -1,0 +1,15 @@
+{
+  "private": true,
+  "description": "TeamStation's end-to-end runner: its own dependencies, kept out of the app's",
+  "dependencies": {
+    "@edge.app/mason-cli": "file:vendor/mason/edge.app-mason-cli-2.5.0-202612111834.tgz",
+    "@edge.app/mason-types": "file:vendor/mason/edge.app-mason-types-2.5.0-202612111834.tgz",
+    "@tesseract.js-data/eng": "1.0.0",
+    "ffmpeg-static": "5.3.0",
+    "ffprobe-static": "3.1.0",
+    "tesseract.js": "7.0.0"
+  },
+  "overrides": {
+    "@edge.app/mason-cli-darwin-arm64": "file:vendor/mason/no-platform-binary"
+  }
+}

@@ -4,7 +4,7 @@
  *
  * The JavaScript client is `@edge.app/mason-cli`, loaded from MASON_CLI_ROOT
  * (that package's directory); the binary it spawns the daemon from is
- * MASON_CLI_BIN. Both are required: the devops runner sets them
+ * MASON_CLI_BIN. Both are required: the end-to-end runner sets them
  * (`npm run e2e -- run | exec`), and nothing falls back to `mason` on PATH.
  * The client's docs are in Mason's engine/docs/daemon/. MASON_TEAM_ID is the
  * team that signs WebDriverAgent on a physical iOS device attached to this

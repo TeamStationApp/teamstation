@@ -17,7 +17,7 @@
 // (istanbul JSON, `TS_PLAYER_BROWSER_COVERAGE`) and a server's V8 coverage
 // (`NODE_V8_COVERAGE` directory, `TS_PLAYER_SERVER_COVERAGE`) given to it.
 // The end-to-end scenarios (`e2e/tests/playback/player-layouts/`) run on a
-// stack through the devops runner and record no browser coverage, so only a
+// stack through the end-to-end runner and record no browser coverage, so only a
 // file made some other way feeds the combined gate. A changed file no suite
 // loaded fails.
 //

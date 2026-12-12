@@ -1,6 +1,6 @@
 # Streaming end-to-end scenarios
 
-The streaming suite drives a real game's live video from publishers to every kind of watcher on the bench: the TeamStation Develop app on an iPhone, an Android phone and an iPad, TeamStation TV, iPhone Safari and desktop Chrome. Every scenario runs through teamstation-devops's runner, on a pool stack it brings up with the stack's publisher, and on devices it leases through Mason; none runs from this checkout's own command line or against this Mac's own stack.
+The streaming suite drives a real game's live video from publishers to every kind of watcher on the bench: the TeamStation Develop app on an iPhone, an Android phone and an iPad, TeamStation TV, iPhone Safari and desktop Chrome. Every scenario runs through the end-to-end runner (`e2e/runner/`), on a pool stack it brings up with the stack's publisher, and on devices it leases through Mason; none runs against this Mac's own stack.
 
 | Scenario                                         | What it shows                                                                                                                                                                                         | Video                               | Watchers                                               | Minutes |
 | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------ | ------- |
@@ -50,19 +50,19 @@ Not tested here: TV01 (needs more than four cameras; runs use at most four), IOS
 - **The app builds:** TeamStation Develop and TeamStation TV builds, given to the runner as `--app`, installed on the leased devices and pointed at the stack by `e2e/rigs/app/setServer.ts`, which sets the server for the next fresh launch.
 - **No local settings:** no settings or secrets file of this checkout's; the runner hands over everything a run reads (`e2e/README.md`, What the runner hands over).
 - **Simulated video:** every targeted scenario publishes only synthetic cameras. Each is a 30-minute pre-encoded fixture, its label and the time since its start burned into every frame, replayed over RTMP by the stack's publisher machine (`e2e/publisher/replayServer.ts`) and driven through the stack's `/__e2e/publishers` routes (`DropletPublisher`). The runner's machine encodes nothing: it orchestrates the watchers and collects the logs. A reading of a burned clock becomes wall time from when the publisher started that camera, and which 30-minute loop the picture can be in. No phone publishes, so the leased phones are free to be watchers.
-- **The fixtures:** rendered from `e2e/publisher/renderFixture.ts` and kept in the dev Space by teamstation-devops (`npm run e2e-fixtures -- render|upload|verify`, its `src/daily/e2eFixtures.json`). A change to what a frame shows is rendered and uploaded again there, and the next stack replays it.
+- **The fixtures:** rendered from `e2e/publisher/renderFixture.ts` and kept in the dev Space by the runner (`npm run e2e-fixtures -- render|upload|verify`, `e2e/runner/fixtures/synthetic.json`). A change to what a frame shows is rendered and uploaded again with it, and the next stack replays it.
 
 ## Running
 
-In teamstation-devops:
+From this checkout:
 
 ```sh
-npm run e2e -- run <this checkout>/e2e/tests/streaming/targeted/<behaviour>.e2e.ts \
+npm run e2e -- run e2e/tests/streaming/targeted/<behaviour>.e2e.ts \
   --scenario <scenario> --surface web-chromium \
   --app teamstation-ios=<app id> --app teamstation-android=<app id> [--app teamstation-tvos=<app id>]
 ```
 
-The runner's flags, exit codes and run directory are in the runner's own README (and `npm run e2e -- --help`); `npm run e2e -- sweep --category streaming` runs every row. Chrome is the browser the run opens. In the runner's environment, `TARGETED_WATCHERS` (a comma list, such as `iphone,android,chrome`) keeps only those watchers of each targeted scenario's own, for a bench without one (no spare iPad), and `BASIC_WATCHERS` does the same for the basic soak; `SAFARI_DEBUG=1` opens Safari's game page under `?debug=1`, so each of its screenshots carries the player's readout of what its element is doing, and `SOAK_MINUTES=15` compresses a soak into its dry run. The basic soak's report also says how loaded the runner's machine was (`## This Mac`, and `mac-load.jsonl` in the run directory). Runs of two hours or more go detached (`nohup`), because an agent's background command is stopped at two hours.
+The runner's flags, exit codes and run directory are in the runner's own README, `e2e/runner/README.md` (and `npm run e2e -- --help`); `npm run e2e -- sweep --category streaming` runs every row. Chrome is the browser the run opens. In the runner's environment, `TARGETED_WATCHERS` (a comma list, such as `iphone,android,chrome`) keeps only those watchers of each targeted scenario's own, for a bench without one (no spare iPad), and `BASIC_WATCHERS` does the same for the basic soak; `SAFARI_DEBUG=1` opens Safari's game page under `?debug=1`, so each of its screenshots carries the player's readout of what its element is doing, and `SOAK_MINUTES=15` compresses a soak into its dry run. The basic soak's report also says how loaded the runner's machine was (`## This Mac`, and `mac-load.jsonl` in the run directory). Runs of two hours or more go detached (`nohup`), because an agent's background command is stopped at two hours.
 
 ## Reading a run
 

@@ -69,7 +69,7 @@ export function qrLinkOnStack(ctx: HarnessContext, request: TvRequest): string {
 /**
  * Throws unless the stack answers the QR link with the server's redirect to
  * `server`'s approval page, as a TeamStation host does: its proxy sends
- * `/tv-login` to the server (devops `src/deploy/Caddyfile`,
+ * `/tv-login` to the server (the deploy repository's `src/deploy/Caddyfile`,
  * `siteAppLinkPaths`). Answers the QR link, which a browser then opens.
  */
 export async function expectQrRedirect(

@@ -13,8 +13,8 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  *   node -r sucrase/register e2e/faults/stackConfig.ts serverConfig.json \
  *     --places 127.0.0.1:9300
  *
- * The devops stack runs it when the ref ships it. Places goes to the Places
- * stand-in on the port devops names; Tess's model and dictation's model and
+ * The runner's stack (`e2e/runner/stacks/pool.mjs`) runs it when the ref
+ * ships it. Places goes to the Places stand-in on the port the stack names; Tess's model and dictation's model and
  * recogniser go to the stand-ins on their own loopback ports. The keys are
  * placeholders the stand-ins never check. Mail goes to the fault server's
  * mail capture and pushes to its push capture (`rewriteConfigFile`). Every
@@ -24,7 +24,7 @@ import { MODEL_PORT, SPEECH_PATH, SPEECH_PORT } from './standIns'
  * take dictation's placeholder key to xAI's real text to speech, which fails
  * while `/health` says narration is on. An empty `speech.apiKey` is set, not
  * left out, since only a missing one falls back to dictation's. So a stack
- * whose dictation is later put back on xAI (devops' `real-dictation`) must
+ * whose dictation is later put back on xAI (the runner's `real-dictation`) must
  * write `speech` with the real key too, or its narration stays off.
  *
  * With `capture`, the stack's mail and pushes go to the fault server's

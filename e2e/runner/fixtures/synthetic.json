@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "minutes": 30,
+  "renderedFrom": "0b40a875d7c23ba14ceff20518ecc40e2f1a89ff",
+  "angles": [
+    {
+      "label": "SynthA",
+      "sha256": "8654763d8eae21e16ccadc3f2bcfc86f6002d682bbbff6ac0d4dfaddb402434c",
+      "bytes": 25387617,
+      "key": "e2e-fixtures/synthetic/8654763d8eae21e16ccadc3f2bcfc86f6002d682bbbff6ac0d4dfaddb402434c/SynthA.flv"
+    },
+    {
+      "label": "SynthB",
+      "sha256": "2fc3dc4464a5f8eab641ea62eaf4469621166f6610157cefe01630ce2159ee9e",
+      "bytes": 25402052,
+      "key": "e2e-fixtures/synthetic/2fc3dc4464a5f8eab641ea62eaf4469621166f6610157cefe01630ce2159ee9e/SynthB.flv"
+    },
+    {
+      "label": "SynthC",
+      "sha256": "e60f972d98e0f8a544844e7f29618b8372c7d12f295b2d4eee945551af86b06f",
+      "bytes": 25425836,
+      "key": "e2e-fixtures/synthetic/e60f972d98e0f8a544844e7f29618b8372c7d12f295b2d4eee945551af86b06f/SynthC.flv"
+    },
+    {
+      "label": "SynthD",
+      "sha256": "9e893a13c2446fa52ed4ab82f1ed5dc4cd8107a4dfbec43b1ee8222318cae9da",
+      "bytes": 25341130,
+      "key": "e2e-fixtures/synthetic/9e893a13c2446fa52ed4ab82f1ed5dc4cd8107a4dfbec43b1ee8222318cae9da/SynthD.flv"
+    },
+    {
+      "label": "Synthetic",
+      "sha256": "910dd4bcd5f1a1a014be881476b1abf2a0c0d38457aa81dc271997ab3359e15c",
+      "bytes": 25893415,
+      "key": "e2e-fixtures/synthetic/910dd4bcd5f1a1a014be881476b1abf2a0c0d38457aa81dc271997ab3359e15c/Synthetic.flv"
+    }
+  ]
+}

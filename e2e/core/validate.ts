@@ -10,7 +10,7 @@ import { dumpProblems, type PgTool } from './dumps'
 import { globToRegExp } from './glob'
 import { readGoldenSuite } from './goldens'
 import { type LegacyReport, legacyReport, readLegacy } from './legacy'
-import { lintFile, noInfraProblems } from './lint'
+import { lintFile, noInfraProblems, noRunnerImportProblems } from './lint'
 import {
   buildManifest,
   loadSpec,
@@ -71,9 +71,9 @@ export function oldVocabularyProblems(
 }
 
 /**
- * `no-infra` and `no-ask` over every test and rig source file, less the rigs
- * waiting on their legacy category, and mocha unit tests, which run on no
- * runner.
+ * `no-runner-import` over every test and rig source file, and `no-infra` and
+ * `no-ask` over the same files less the rigs waiting on their legacy
+ * category, and mocha unit tests, which run on no runner.
  */
 export function infraProblems(
   root: string,
@@ -82,9 +82,12 @@ export function infraProblems(
 ): string[] {
   const problems: string[] = []
   for (const file of tracked) {
-    if (!NO_INFRA_FILE.test(file) || isUnitTest(file)) continue
-    if (waiting.has(file)) continue
+    if (!NO_INFRA_FILE.test(file)) continue
     const text = readFileSync(join(root, file), 'utf8')
+    for (const problem of noRunnerImportProblems(file, text)) {
+      problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
+    }
+    if (isUnitTest(file) || waiting.has(file)) continue
     for (const problem of noInfraProblems(file, text)) {
       problems.push(`${problem.file}: ${problem.rule}: ${problem.detail}`)
     }

@@ -41,7 +41,7 @@ import {
  */
 
 const COMMAND = (scenario: string): string =>
-  `(teamstation-devops) npm run e2e -- run <ts>/e2e/tests/schedule/auto-scheduler/exact-counts.e2e.ts --scenario ${scenario} --surface web-chromium`
+  `npm run e2e -- run e2e/tests/schedule/auto-scheduler/exact-counts.e2e.ts --scenario ${scenario} --surface web-chromium`
 
 /** Builds in the modal and waits for the preview: Build to preview, in ms. */
 async function build(web: WebSession): Promise<number> {

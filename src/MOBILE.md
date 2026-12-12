@@ -297,7 +297,7 @@ xcrun simctl install <udid> build-sim/Build/Products/Release-iphonesimulator/Tea
 ```
 
 then run the end-to-end spec `messaging/phone-chat/crypto-bench`
-(`e2e/tests/messaging/phone-chat/crypto-bench.e2e.ts`) from the devops
+(`e2e/tests/messaging/phone-chat/crypto-bench.e2e.ts`) from the end-to-end
 runner with that build as the app; with any other build it blocks, naming
 the bench build it needs. It fails under 100 MB/s.
 Compare with `node scripts/chatCryptoBench.mjs`. Like `TS_API_BASE_URL`, the
@@ -737,7 +737,7 @@ None of these are in git, and none should be:
 ### Testing it on a simulator and an emulator
 
 There is no Firebase on the emulator and no APNs on the simulator. The
-notification scenarios are end-to-end specs the devops runner runs against a
+notification scenarios are end-to-end specs the end-to-end runner runs against a
 pool stack, whose push capture takes every push the server sends:
 `e2e/tests/platform/push/browser.e2e.ts` and `league-management.e2e.ts` in a
 browser, and `phone.e2e.ts` on real phones (`push`, never a simulator).
@@ -769,7 +769,7 @@ lines combined and 90% of the isolated logic in unit tests alone.
 - The scenarios themselves are `platform/push/browser`,
   `platform/push/league-management` and `platform/push/phone`
   (`e2e/tests/platform/push/`, with their rigs in `e2e/rigs/push/`), run with
-  devops's `npm run e2e -- run <file>` against a stack with `push-capture`.
+  `npm run e2e -- run <file>` against a stack with `push-capture`.
 
 **What the simulator cannot show.** In Xcode 27.2, `simctl push` delivers an
 alert without running the Notification Service Extension, and it refuses a

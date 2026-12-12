@@ -1,0 +1,11 @@
+{
+  "$about": "The Mason release the runner pins: its mason-cli bundles, fetched from the release when MASON_CLI_BIN is not set, and their SHA-256s, copied from the release's SHA256SUMS.cli. The JavaScript client is packed from the same version's source into vendor/mason/ (Mason v2.5.0, e7b430ad).",
+  "version": "2.5.0",
+  "release": "https://github.com/EdgeApp/mason/releases/download/v2.5.0",
+  "sha256": {
+    "mason-cli-2.5.0-darwin-arm64.tar.gz": "1516bc0377f49f0c810114212ccb6fc34d895c5207e089eb0fb712e16c468fdf",
+    "mason-cli-2.5.0-darwin-x64.tar.gz": "f2eeee99424ece8a695d858255cacc0dde90aeb28fe0a225e29150f64b1520d6",
+    "mason-cli-2.5.0-linux-arm64.tar.gz": "931c6e53fbf8c963245da6fb9cc4c7bf4d9e3117e02500a1e3c067421dc414f0",
+    "mason-cli-2.5.0-linux-x64.tar.gz": "7285c9ea5918d8bf9711d94521326c9156aa30ff258715a5ef97a38fe99df648"
+  }
+}

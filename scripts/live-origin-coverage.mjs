@@ -1,6 +1,6 @@
 // Test infrastructure: merge unit and integration counters from exactly one
 // committed revision before applying the changed-line gate. The live origin's
-// end-to-end run is the devops runner's (playback/live-origin/space-playback).
+// end-to-end run is the end-to-end runner's (playback/live-origin/space-playback).
 import { spawnSync } from 'node:child_process'
 import {
   mkdirSync,

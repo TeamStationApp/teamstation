@@ -1,0 +1,7 @@
+{
+  "build": 1,
+  "ffmpeg": {
+    "url": "https://github.com/TeamStationApp/teamstation/releases/download/tools-ffmpeg-9.0.2/ffmpeg-n9.0.2-39-g7adfbe40dc-linux64-gpl-9.0.tar.xz",
+    "sha256": "2f787799c77ac8eda96f74fee82e7b18ef8f7c8c57ff99da68cb45046937092c"
+  }
+}

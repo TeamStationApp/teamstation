@@ -5,7 +5,7 @@ import { coverageSource } from './coverage-source.mjs'
 
 // The manager and head coach unit gate: the web build, then every changed
 // runtime line the unit suites reach, at 90%. The head-coach browser path is
-// proved end to end by `people/roles/head-coach` through the devops runner.
+// proved end to end by `people/roles/head-coach` through the end-to-end runner.
 const base = process.argv.indexOf('--base')
 const env = {
   ...process.env,
