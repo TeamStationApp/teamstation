@@ -284,7 +284,7 @@ import {
   type VenueSummary
 } from './venues'
 import { asWalkUpSong, type WalkUpSong } from './walkUpSong'
-import type { WallTimeline } from './wallTimeline'
+import type { GameClock, WallTimeline } from './wallTimeline'
 
 /**
  * The client the app talks to the server through.
@@ -4297,13 +4297,35 @@ export const asDjGame = asObject({
 })
 export type DjGame = ReturnType<typeof asDjGame>
 
+const asWallSource = asLiteral('sei', 'arrival', 'start')
+const asWallConfidence = asLiteral('frame', 'clock', 'approximate')
+
 /** `GET /videos/:videoId/wall-timeline`: a video's points on the server clock. */
 export const asWallTimeline: Cleaner<WallTimeline> = asObject({
   anchors: asArray(asTuple(asNumber, asNumber)),
-  source: asLiteral('sei', 'arrival', 'start'),
-  confidence: asLiteral('frame', 'clock', 'approximate'),
+  source: asWallSource,
+  confidence: asWallConfidence,
   live: asBoolean,
   startAt: asNullable(asString)
+})
+
+/** `GET /games/:gameId/game-clock`: the game on one clock, and each angle's spans. */
+export const asGameClock: Cleaner<GameClock> = asObject({
+  zeroMs: asNumber,
+  firstPictureMs: asNullable(asNumber),
+  angles: asArray(
+    asObject({
+      videoId: asString,
+      label: asString,
+      spans: asArray(asTuple(asNumber, asNumber)),
+      source: asWallSource,
+      confidence: asWallConfidence,
+      live: asBoolean,
+      throughMs: asNullable(asNumber),
+      unplaceable: asBoolean
+    })
+  ),
+  live: asBoolean
 })
 
 /** One step of a game's board: what it showed from `at` until the next. */
@@ -6925,6 +6947,26 @@ export class TeamStationClient {
       'GET',
       `/videos/${encodeURIComponent(videoId)}/wall-timeline${query}`,
       asWallTimeline
+    )
+  }
+
+  /**
+   * The game on one clock: its start, its first picture, and the wall spans
+   * each visible angle covers. `after` maps a video to the `throughMs` its
+   * last answer gave, and the angles named are answered from there on.
+   */
+  async gameClock(
+    gameId: string,
+    after?: ReadonlyMap<string, number>
+  ): Promise<GameClock> {
+    const cursors = [...(after ?? new Map<string, number>())].map(
+      ([videoId, ms]) => `${encodeURIComponent(videoId)}:${Math.floor(ms)}`
+    )
+    const query = cursors.length === 0 ? '' : `?after=${cursors.join(',')}`
+    return await this.request(
+      'GET',
+      `/games/${encodeURIComponent(gameId)}/game-clock${query}`,
+      asGameClock
     )
   }
 

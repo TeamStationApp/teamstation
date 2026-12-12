@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- added: API: `GET /api/v1/games/{gameId}/game-clock` puts a game on one clock: zero at the game's start, playback from its earliest picture, and the wall-clock spans each visible angle really has pictures for, with a reconnect or a filled outage as a gap; a live game's poll reads each angle from its own cursor
 - changed: API: Import API v1 (`/api/import/v1`, documented at `/api/import/v1/openapi.json`) imports a game from another app: find or create the game, map its people, and send its plays as TeamStation scoring actions, which the server replays on the source's times and stores exactly as a game scored in TeamStation, with `imported_from` beside it; `?dryRun=1` checks the plays without writing. `POST /games/:gameId/events` now takes only TeamStation's own posts and answers any other sender `400 imports use /api/import/v1`, `replaceFinal` is gone, and the server no longer converts imported plays itself
 
 ## 1.6.0 (2026-12-11)
