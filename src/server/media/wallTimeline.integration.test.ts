@@ -28,8 +28,11 @@ import { openApiDocument } from '../openapi'
 import { mediaRoutes } from '../routes/media'
 import {
   anchorSummaryQuery,
+  bracketAnchors,
+  bracketAnchorsQuery,
   cursorAnchorsQuery,
   gameClockOf,
+  placementOf,
   storeWallPoints,
   wallTimelineOf
 } from './wallTimeline'
@@ -880,6 +883,251 @@ describe("a video's wall-clock timeline (U20)", function () {
         await logged.destroy()
       } finally {
         await pool.end().catch(() => undefined)
+      }
+    })
+  })
+
+  describe('placing wall times by the anchors around them (M3)', function () {
+    /**
+     * Ten minutes of pictures, a reconnect that closed 20 s, ten minutes,
+     * one that closed 40 s, and ten more: 1,800 points, 60 s closed in all.
+     */
+    async function closedRecording(): Promise<{
+      videoId: string
+      video: {
+        id: string
+        startAt: Date
+        syncOffsetSec: number
+        durationSec: number
+      }
+    }> {
+      const game = await newGame()
+      const videoId = await addVideo({ game, durationSec: 1800 })
+      await storeWallPoints(db, videoId, [
+        ...seiPoints(0, 600_000, T0),
+        ...seiPoints(600_000, 1_200_000, T0 + 620_000),
+        ...seiPoints(1_200_000, 1_800_000, T0 + 1_260_000)
+      ])
+      await sql`analyze video_wall_anchors`.execute(db)
+      return {
+        videoId,
+        video: {
+          id: videoId,
+          startAt: new Date(T0),
+          syncOffsetSec: 0,
+          durationSec: 1800
+        }
+      }
+    }
+
+    it('reads the two anchors around each wall time of a recording with closed gaps, and says a wall time in a hole or outside it is so', async function () {
+      const { videoId, video } = await closedRecording()
+      // On the pictures before the first gap, inside it, after it, inside
+      // the second, after it.
+      const walls = [300_250, 610_000, 700_000, 1_240_000, 1_300_000].map(
+        ms => T0 + ms
+      )
+      const asks = walls.map(wallMs => ({
+        videoId,
+        wallMs,
+        boundMs: wallMs - T0 + 2000
+      }))
+      const { rows } = await bracketAnchorsQuery(asks).execute(db)
+      const around = rows
+        .sort((a, b) => a.i - b.i)
+        .map(row => [
+          [row.lowMediaMs, new Date(row.lowWall!).getTime() - T0],
+          [row.highMediaMs, new Date(row.highWall!).getTime() - T0]
+        ])
+      expect(around).deep.equals([
+        [
+          [300_000, 300_000],
+          [300_500, 300_500]
+        ],
+        [
+          [599_500, 599_500],
+          [600_000, 620_000]
+        ],
+        [
+          [680_000, 700_000],
+          [680_500, 700_500]
+        ],
+        [
+          [1_199_500, 1_219_500],
+          [1_200_000, 1_260_000]
+        ],
+        [
+          [1_240_000, 1_300_000],
+          [1_240_500, 1_300_500]
+        ]
+      ])
+
+      const placement = (
+        await bracketAnchors(db, [
+          {
+            video,
+            walls: [...walls, T0 - 5_000, T0 + 1_900_000]
+          }
+        ])
+      ).get(videoId)!
+      expect(placement.read).equals('bracket')
+      expect(walls.map(wall => placement.place(wall))).deep.equals([
+        { in: 'picture', mediaMs: 300_250 },
+        { in: 'hole', stopMs: 600_000, resumeMs: 600_000 },
+        { in: 'picture', mediaMs: 680_000 },
+        { in: 'hole', stopMs: 1_200_000, resumeMs: 1_200_000 },
+        { in: 'picture', mediaMs: 1_240_000 }
+      ])
+      // Before its first picture and after its end: outside the recording.
+      expect(placement.place(T0 - 5_000)).deep.equals({ in: 'before' })
+      expect(placement.place(T0 + 1_900_000)).deep.equals({
+        in: 'after',
+        endMs: 1_800_000
+      })
+    })
+
+    it('reads only the holes of a stretch asked as a span, and bounds a stretch across a gap to the pictures around its wall time, as a whole read does', async function () {
+      const { videoId, video } = await closedRecording()
+      // A play 5 s before the first gap, its stretch running 40 s past it;
+      // one 10 s after it, its stretch starting 15 s before it.
+      const before = [T0 + 595_000, T0 + 590_000, T0 + 640_000] as const
+      const after = [T0 + 630_000, T0 + 605_000, T0 + 635_000] as const
+      const statements: CompiledQuery[] = []
+      const pool = new Pool({ connectionString: url, max: 1 })
+      const logged = new Kysely<Database>({
+        dialect: new PostgresDialect({ pool }),
+        log: event => {
+          if (event.level === 'query') statements.push(event.query)
+        }
+      })
+      try {
+        const spanned = (
+          await bracketAnchors(logged, [
+            {
+              video,
+              walls: [...before, ...after],
+              spans: [
+                [before[1], before[2]],
+                [after[1], after[2]]
+              ]
+            }
+          ])
+        ).get(videoId)!
+        expect(spanned.read).equals('bracket')
+        expect(statements.length).equals(3)
+        expect(statements[2].sql).includes('lead(')
+        // The two stretches overlap and are read as one, and only the pair
+        // of points the gap parts comes back.
+        expect((await db.executeQuery(statements[2])).rows.length).equals(1)
+        const rows = await db
+          .selectFrom('video_wall_anchors')
+          .select(['media_ms', 'wall'])
+          .where('video_id', '=', videoId)
+          .orderBy('media_ms')
+          .execute()
+        const memory = placementOf(
+          rows.map(row => [row.media_ms, new Date(row.wall).getTime()]),
+          'sei',
+          1_800_000
+        )
+        // The pictures stop at the gap: 600 s on the wall, and come back
+        // 20 s later.
+        expect(spanned.run(...before)).deep.equals([T0 + 590_000, T0 + 600_000])
+        expect(spanned.run(...after)).deep.equals([T0 + 620_000, T0 + 635_000])
+        for (const [play, from, to] of [before, after]) {
+          const run = spanned.run(play, from, to)
+          expect(run).deep.equals(memory.run(play, from, to))
+          // Each wall time asked, and the ends the run answers.
+          for (const wall of [play, from, to, ...run])
+            expect(spanned.place(wall)).deep.equals(memory.place(wall))
+        }
+        // Wall times outside every stretch are left to their own brackets.
+        expect(
+          spanned.run(T0 + 300_000, T0 + 290_000, T0 + 310_000)
+        ).deep.equals([T0 + 290_000, T0 + 310_000])
+      } finally {
+        await logged.destroy()
+      }
+    })
+
+    it('reads a video whole once its closed time passes the cap, and places it the same', async function () {
+      const { videoId, video } = await closedRecording()
+      // 60 s closed: three wall times bracket (3 × 62 s is under its 30
+      // minutes of media), forty read it whole (40 × 62 s is over).
+      const few = [300_250, 610_000, 700_000].map(ms => T0 + ms)
+      const many = Array.from(
+        { length: 40 },
+        (_, i) => T0 + 100_000 + i * 42_000
+      )
+      let statements: string[] = []
+      const pool = new Pool({ connectionString: url, max: 1 })
+      const logged = new Kysely<Database>({
+        dialect: new PostgresDialect({ pool }),
+        log: event => {
+          if (event.level === 'query') statements.push(event.query.sql)
+        }
+      })
+      try {
+        const bracketed = (
+          await bracketAnchors(logged, [{ video, walls: [...few, ...many] }])
+        ).get(videoId)!
+        expect(bracketed.read).equals('whole')
+        expect(statements.length).equals(2)
+        expect(statements[1]).includes('as whole(video_id)')
+        statements = []
+        const small = (
+          await bracketAnchors(logged, [{ video, walls: few }])
+        ).get(videoId)!
+        expect(small.read).equals('bracket')
+        expect(statements.length).equals(2)
+        expect(statements[1]).includes('with ordinality')
+        // Placed the same either way, and as a read of every point places it.
+        const rows = await db
+          .selectFrom('video_wall_anchors')
+          .select(['media_ms', 'wall'])
+          .where('video_id', '=', videoId)
+          .orderBy('media_ms')
+          .execute()
+        const memory = placementOf(
+          rows.map(row => [row.media_ms, new Date(row.wall).getTime()]),
+          'sei',
+          1_800_000
+        )
+        for (const wall of few) {
+          expect(bracketed.place(wall)).deep.equals(small.place(wall))
+          expect(bracketed.place(wall)).deep.equals(memory.place(wall))
+        }
+        for (const wall of many)
+          expect(bracketed.place(wall)).deep.equals(memory.place(wall))
+
+        // A video with no anchors is placed from its start, and reads one
+        // statement; no videos read none.
+        const bare = await addVideo({ game: await newGame() })
+        statements = []
+        const byStart = (
+          await bracketAnchors(logged, [
+            {
+              video: {
+                id: bare,
+                startAt: new Date(T0),
+                syncOffsetSec: 0,
+                durationSec: null
+              },
+              walls: [T0 + 1000]
+            }
+          ])
+        ).get(bare)!
+        expect(byStart.read).equals('start')
+        expect(byStart.place(T0 + 1000)).deep.equals({
+          in: 'picture',
+          mediaMs: 1000
+        })
+        expect(statements.length).equals(1)
+        statements = []
+        expect((await bracketAnchors(logged, [])).size).equals(0)
+        expect(statements.length).equals(0)
+      } finally {
+        await logged.destroy()
       }
     })
   })
