@@ -5,8 +5,8 @@ import { ROOT } from './manifest'
 
 /**
  * The app modules a scenario category and a legacy script can belong to.
- * `pendingCategories` is this list, so a category here is not yet held to the
- * full fault catalogue.
+ * `pendingCategories` is an ordered subset of this list; a category in it is
+ * not yet held to the full fault catalogue.
  */
 export const MODULES = [
   'account',
@@ -154,11 +154,13 @@ export function moduleProblems(list: ModuleAssignment, root = ROOT): string[] {
   if (list.modules == null) return []
   const problems: string[] = []
   const pending = list.pendingCategories ?? []
+  const places = pending.map(name => MODULES.indexOf(name as ModuleName))
   if (
-    pending.length !== MODULES.length ||
-    pending.some((name, i) => name !== MODULES[i])
+    places.some((place, i) => place < 0 || (i > 0 && place <= places[i - 1]))
   ) {
-    problems.push('pendingCategories must be the module list')
+    problems.push(
+      'pendingCategories must be modules from the module list, in its order'
+    )
   }
   const helpers = new Set(list.helpers)
   const parked = new Set(list.parked)
