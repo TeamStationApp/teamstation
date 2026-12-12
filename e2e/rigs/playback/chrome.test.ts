@@ -3,13 +3,15 @@ import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { BlockedError } from '../../core/result'
 import {
   ChromePage,
   coverScript,
   framesOver,
   NODES_SCRIPT,
   READOUT_SCRIPT,
-  toScreen
+  toScreen,
+  WEBVIEW_SCRIPT_GAP
 } from './chrome'
 
 describe('playback probe: Chrome over DevTools', function () {
@@ -231,5 +233,32 @@ describe('playback probe: Chrome over DevTools', function () {
     assert.equal(await page.passwordFocused(), false)
     assert.deepEqual(await page.viewport(), {})
     await assert.rejects(page.nodes(0), /did not answer/)
+  })
+
+  it("blocks on Mason's refusal of a page script, and passes any other failure on", async function () {
+    const refused = new ChromePage({
+      evalWebViewScript: async () => {
+        throw new Error(
+          "evalWebViewScript: Step type '*flow.EvalWebViewScriptStep' is not supported (cause: unknown step type: *flow.EvalWebViewScriptStep) (COMMAND_FAILED)"
+        )
+      }
+    })
+    await assert.rejects(
+      refused.nodes(0),
+      (error: unknown) =>
+        error instanceof BlockedError && error.message === WEBVIEW_SCRIPT_GAP
+    )
+    await assert.rejects(refused.cover(null), BlockedError)
+    const broken = new ChromePage({
+      evalWebViewScript: async () => {
+        throw new Error('evalWebViewScript: the page went away')
+      }
+    })
+    await assert.rejects(
+      broken.readout(),
+      (error: unknown) =>
+        !(error instanceof BlockedError) &&
+        String(error).includes('the page went away')
+    )
   })
 })

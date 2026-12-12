@@ -915,7 +915,12 @@ async function playbackReliability(
     await device.tapOn({ point: await gridRow(0) })
   }
 
-  const showBar = async (): Promise<Found> => {
+  /**
+   * The bar, with the tree it was found in: the bar hides again before an
+   * iPhone's tree can be read a second time, so what sits beside it (the
+   * take's length, the knob's time) is read from this same tree.
+   */
+  const showBar = async (): Promise<{ bar: Found; nodes: Found[] }> => {
     await callBar()
     // The browser names the slider; Android's app tree gives a SeekBar its
     // value as text instead, so there it is found by what it is.
@@ -925,9 +930,11 @@ async function playbackReliability(
       const bar =
         findExact(nodes, 'Position in the game')[0] ??
         nodes.find(node => node.type === 'SeekBar' && node.rect.w > 0)
-      if (bar != null) return bar
-      if (Date.now() > until)
-        return await waitFor('Position in the game', undefined, 1)
+      if (bar != null) return { bar, nodes }
+      if (Date.now() > until) {
+        const found = await waitFor('Position in the game', undefined, 1)
+        return { bar: found, nodes: [found] }
+      }
       await pause(300)
     }
   }
@@ -1295,8 +1302,8 @@ async function playbackReliability(
       // The track and the game's length are read once: the bar hides two
       // seconds after it is called up, and reading an iPhone's screen takes
       // longer than that, so each drag follows its tap at once.
-      let bar = await showBar()
-      let track = bar.rect
+      let shown = await showBar()
+      let track = shown.bar.rect
       /**
        * Each tile above the scrub line: the line is drawn on the bottom of
        * the pictures, and its moving playhead and clock are not the picture
@@ -1309,21 +1316,19 @@ async function playbackReliability(
           ...region,
           ...tileAboveBar(region.rect, track)
         }))
-      let firstNodes = await tree()
-      // The bar shows 0:00 until the player has the take's length: read
-      // again for a few seconds, and fail when it never comes.
-      let read = barTotal(firstNodes, track)
+      // The bar shows 0:00 until the player has the take's length: call it
+      // up again, once the controls have hidden, and fail when it never comes.
+      let read = barTotal(shown.nodes, track)
       for (let tries = 0; 'reason' in read && tries < 3; tries++) {
-        await pause(1000)
-        bar = await showBar()
-        track = bar.rect
-        firstNodes = await tree()
-        read = barTotal(firstNodes, track)
+        await pause(2500)
+        shown = await showBar()
+        track = shown.bar.rect
+        read = barTotal(shown.nodes, track)
       }
       if ('reason' in read)
         throw new Error(`the take's length could not be read: ${read.reason}`)
       const total = read.seconds
-      let from = knobFraction(firstNodes, track) ?? 0
+      let from = knobFraction(shown.nodes, track) ?? 0
       // A live game's bar runs to now, so it grows as the steps go.
       const totalReadAt = Date.now()
       const totalNow = (): number =>
