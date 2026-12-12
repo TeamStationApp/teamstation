@@ -49,18 +49,10 @@ export const BEHIND_SEC = 20
  */
 export const LEAVE_OUT_MS = 10_000
 
-/**
- * How long the gate waits for an hls.js tile, one of several, before trusting
- * its player's own word. A lone tile, and a tile Safari's own HLS plays, are
- * taken at their player's word at once (`readyWhereItStands`).
- */
+/** How long the gate waits for a tile before trusting its player's own word. */
 export const HOLD_LIMIT_MS = 2000
 
-/**
- * What such a tile, released on its player's word, must still hold where it
- * stands. A lone tile, and a tile Safari's own HLS plays, need only hold
- * something (`readyWhereItStands`).
- */
+/** What a tile released on its player's word must still hold where it stands. */
 export const STAND_AHEAD_SEC = 1
 
 /** `HAVE_FUTURE_DATA`: the player can play on from where it stands. */
@@ -75,13 +67,6 @@ const CAN_PLAY = 3
  * ahead and then stops, so that measure could stay short for ever over a
  * player saying, correctly, that it was ready — and a lone angle has no other
  * to be left out for. That was the freeze behind "Waiting for the pictures".
- *
- * So a lone angle, and a tile Safari's own HLS plays (`loadsItself`), are
- * never held to a measure of ours: paused, Safari's player loads about half a
- * second and stops, so even `STAND_AHEAD_SEC` is a second it would only fetch
- * by playing, and the grid would not let it play until it had. Their player's
- * word decides at once, with anything at all in hand. An hls.js tile, one of
- * several, waits `HOLD_LIMIT_MS` and must hold `STAND_AHEAD_SEC`.
  */
 export function readyWhereItStands(tile: {
   waitedMs: number
@@ -92,32 +77,11 @@ export function readyWhereItStands(tile: {
    * its player's word decides at once, as a lone video's would.
    */
   alone?: boolean
-  /** The browser's own HLS plays it, and decides how far ahead it loads (`loadsItself`). */
-  loadsItself?: boolean
 }): boolean {
-  if (tile.alone === true || tile.loadsItself === true) {
-    return (
-      tile.readyState >= CAN_PLAY &&
-      (tile.aheadSec == null || tile.aheadSec > 0)
-    )
-  }
   return (
-    tile.waitedMs >= HOLD_LIMIT_MS &&
+    tile.waitedMs >= (tile.alone === true ? 0 : HOLD_LIMIT_MS) &&
     tile.readyState >= CAN_PLAY &&
     (tile.aheadSec == null || tile.aheadSec >= STAND_AHEAD_SEC)
-  )
-}
-
-/**
- * Whether the browser's own HLS plays this tile: its address is the playlist
- * itself, as `attachNativeHls` sets it, not hls.js's Media Source `blob:`. A
- * phone's player has no `src` and is never one.
- */
-export function loadsItself(tile: { src?: string }): boolean {
-  return (
-    typeof tile.src === 'string' &&
-    tile.src !== '' &&
-    !tile.src.startsWith('blob:')
   )
 }
 
@@ -284,14 +248,8 @@ export function isReady(tile: TileBuffer): boolean {
  * Not a tile at the end of what there is: running out of a recording that
  * has ended, or reaching the live edge, is not a shortage the grid can wait
  * out.
- *
- * `byWord` is for a tile the gate takes at its player's word (a lone angle,
- * or one Safari's own HLS plays): it was let go with under a second in hand,
- * so while its player says it can play on it is not dry, or the grid would
- * hold it again straight after letting it go. Otherwise the usual measure.
  */
-export function isDry(tile: TileBuffer, byWord = false): boolean {
-  if (byWord && tile.readyState >= HAVE_FUTURE_DATA) return false
+export function isDry(tile: TileBuffer): boolean {
   if (tile.aheadSec == null) return tile.readyState < HAVE_FUTURE_DATA
   if (tile.aheadSec >= LOW_AHEAD_SEC) return false
   return tile.leftSec == null || tile.leftSec - tile.aheadSec > LOW_AHEAD_SEC
