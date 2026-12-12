@@ -74,7 +74,10 @@ const tsSuites = [
   // The phone's icon font, with the event card's full-screen icon (M5).
   'src/app/components/iconFont.test.ts',
   // Viewing analytics, which a seek's landing play must not count.
-  'src/app/observability/watchPlayer.test.ts'
+  'src/app/observability/watchPlayer.test.ts',
+  // The game clock's links, `gt=` (game timeline M4).
+  'src/app/navigation/routes.test.ts',
+  'src/app/navigation/deepLink.test.ts'
 ]
 
 /**
@@ -94,7 +97,9 @@ const appSuites = [
   'src/app/screens/HomeScreen.recentGame.test.tsx',
   'src/app/screens/HomeScreen.test.tsx',
   'src/app/screens/gameLivePlayback.test.tsx',
-  'src/app/screens/NodeSettingsCard.test.tsx'
+  'src/app/screens/NodeSettingsCard.test.tsx',
+  // A player's highlights, opened at their wall time (game timeline M4).
+  'src/app/screens/PlayerScreen.test.tsx'
 ]
 
 const base = process.env.TS_COVERAGE_BASE
