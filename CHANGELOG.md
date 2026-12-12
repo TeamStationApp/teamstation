@@ -157,6 +157,7 @@
 - fixed: On iPhone and Android, a message that comes onto a page moves what is below it smoothly, instead of all at once
 - fixed: Tests: the phone's full screen sheet test waits for its fade to end, so a slow machine no longer fails it
 - fixed: Tests: the tab strip's label fade is sampled on a held clock, so a slow machine no longer skips it
+- fixed: Highlights open at the play's moment on every angle, before and after an outage: each play is placed in a recording by its wall anchors, so a reconnect the recording closed no longer leaves every later highlight late, a play in one angle's hole is offered only on the angles that have it (a player's page picks the recording that covers it), and a tail stops where the pictures stop; highlights carry `startWallMs`, `playWallMs` and `endWallMs`, and the anchors are read once per request (or per batch of a player's page), never more than one whole read of a recording
 
 ## 1.6.2 (2026-12-18)
 
