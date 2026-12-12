@@ -370,11 +370,13 @@ async function phoneMap(ctx: HarnessContext): Promise<void> {
     },
     holdDuration: 1500
   })
+  // The notice shows in the toast over the screen while it lasts: it is
+  // read as it comes, not after the checkpoint's own reads.
+  await m.assertVisible({ text: 'Pin saved.', timeout: 20000 })
   let dragged = start
   await ctx.checkpoint(
     'pin-saved',
     {
-      expect: [{ text: 'Pin saved.', timeout: 20000 }],
       readBack: async () => {
         dragged = (await storedPin(ctx, fieldId))!
         // Up and to the right on the map is north and east.

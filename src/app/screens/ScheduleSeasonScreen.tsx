@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Switch, Text, View } from 'react-native'
+import {
+  ActivityIndicator,
+  type ScrollView,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { seasonFields } from '../../common/autoScheduler/seasonZones'
@@ -30,14 +36,31 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
-import { WINDOW_OPEN_DEFAULT } from '../components/WeeklyHoursEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useLatestSave } from '../hooks/useLatestSave'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
 
 function plural(count: number, one: string): string {
   return `${count} ${count === 1 ? one : `${one}s`}`
+}
+
+/**
+ * A change of the season's settings, or one worked out from the settings as
+ * they are when it is written, so one that waited behind another write
+ * builds on that write.
+ */
+type Changes =
+  | Partial<ScheduleSettings>
+  | ((current: ScheduleSettings) => Partial<ScheduleSettings>)
+
+/** What a failed write says. */
+function failureText(failure: unknown): string {
+  return failure instanceof Error && failure.message !== ''
+    ? failure.message
+    : 'That could not be saved. Try again.'
 }
 
 /**
@@ -49,18 +72,20 @@ export function ScheduleSeasonScreen({
   client,
   leagueId,
   seasonId,
-  onOpenPractices
+  onOpenPractices,
+  onNotice
 }: {
   client: TeamStationClient
   leagueId: string
   seasonId: string
   onOpenPractices?: () => void
+  /** A save went through: the shell's notice over the page. */
+  onNotice?: (message: string) => void
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const [season, setSeason] = useState<SetupSeason | null>()
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [setup, setSetup] = useState<ScheduleSetup>()
   const [picking, setPicking] = useState(false)
@@ -77,6 +102,8 @@ export function ScheduleSeasonScreen({
       active.current = false
     }
   }, [leagueId, seasonId])
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
   const { headerHeight } = useHeaderSlot()
   const handoff = useHandoff(headerHeight)
   const progress = handoff.progress
@@ -93,6 +120,62 @@ export function ScheduleSeasonScreen({
     )
   )
   const [revision, setRevision] = useState(0)
+  // How many times another season's windows were copied here: the windows
+  // editor is keyed by it, so a copy remounts it with the copied hours, and
+  // a change from an editor built before the copy is dropped.
+  const copies = useRef(0)
+  const [copied, setCopied] = useState(0)
+  // Sent one at a time, each built as it goes from the latest answered
+  // settings, whether the screen is still mounted or not: a save asked as
+  // it closes still goes. Only showing the answer waits on it being open.
+  const persist = async (changes: Changes): Promise<ScheduleSettings> => {
+    const pending = writes.current.then(async () => {
+      const before = currentSeason.current
+      if (currentKey.current !== screenKey || before?.id !== seasonId)
+        throw new Error('This season is no longer open here.')
+      const saved = await client.saveScheduleSettings(before.id, {
+        ...before.settings,
+        ...(typeof changes === 'function' ? changes(before.settings) : changes)
+      })
+      if (currentKey.current === screenKey) {
+        // The answered settings, windows included, over the latest season,
+        // so its teams stay as they are now.
+        const answered = (
+          latest: SetupSeason | null | undefined
+        ): SetupSeason | null | undefined =>
+          latest == null
+            ? latest
+            : { ...latest, saved: true, settings: saved.settings }
+        currentSeason.current = answered(currentSeason.current)
+        if (active.current) setSeason(answered)
+      }
+      return saved.settings
+    })
+    writes.current = pending.then(
+      () => undefined,
+      () => undefined
+    )
+    return await pending
+  }
+  // The windows' saves: the week's and a copy's, joined while one is in
+  // flight, sent through persist outside run, so they never set busy.
+  const windowsSave = useLatestSave<
+    { windows: WindowPeriod[] },
+    { windows: WindowPeriod[] }
+  >({
+    apply: (record, change) => ({ ...record, ...change }),
+    send: async change => ({ windows: (await persist(change)).windows }),
+    onSend: () => {
+      setError('')
+    },
+    onAnswer: notice => {
+      if (notice !== '') onNotice?.(notice)
+    },
+    onFailure: failure => {
+      setError(failureText(failure))
+    }
+  })
+  const { outside } = windowsSave
   // The league's other seasons with game windows, newest first.
   const [sources, setSources] = useState<SetupSeason[]>([])
   const [copying, setCopying] = useState(false)
@@ -103,12 +186,13 @@ export function ScheduleSeasonScreen({
     setError('')
     setSeason(undefined)
     setBusy(false)
-    setNotice('')
     client.scheduleSetup(leagueId).then(
       setup => {
         if (!current()) return
         setSetup(setup)
-        setSeason(setup.seasons.find(item => item.id === seasonId) ?? null)
+        const found = setup.seasons.find(item => item.id === seasonId)
+        setSeason(found ?? null)
+        if (found != null) outside({ windows: found.settings.windows })
         setSources(
           setup.seasons
             .filter(
@@ -125,7 +209,7 @@ export function ScheduleSeasonScreen({
         if (current()) setError('The season could not load. Try again.')
       }
     )
-  }, [client, leagueId, seasonId, revision, begin])
+  }, [client, leagueId, seasonId, revision, begin, outside])
   const run = useCallback(
     async (work: () => Promise<void>, done: string): Promise<void> => {
       const key = currentKey.current
@@ -133,26 +217,22 @@ export function ScheduleSeasonScreen({
         active.current && currentKey.current === key
       setBusy(true)
       setError('')
-      setNotice('')
       try {
         await work()
-        if (current()) setNotice(done)
+        if (current()) onNotice?.(done)
       } catch (failure) {
-        if (current())
-          setError(
-            failure instanceof Error && failure.message !== ''
-              ? failure.message
-              : 'That could not be saved. Try again.'
-          )
+        if (current()) setError(failureText(failure))
       } finally {
         if (current()) setBusy(false)
       }
     },
-    []
+    [onNotice]
   )
   if (season == null)
     return (
-      <Screen>
+      // The loaded screen's own Screen, which keeps the scroll ref it
+      // mounted with.
+      <Screen scrollRef={page}>
         <View style={styles.page}>
           {season === null ? (
             <Text style={styles.meta}>
@@ -177,67 +257,52 @@ export function ScheduleSeasonScreen({
       </Screen>
     )
   const settings = season.settings
-  // A change worked out from the settings as they are when it is written,
-  // so one that waited behind another write builds on that write.
-  type Changes =
-    | Partial<ScheduleSettings>
-    | ((current: ScheduleSettings) => Partial<ScheduleSettings>)
-  const persist = async (changes: Changes): Promise<void> => {
-    const pending = writes.current
-      .catch(() => undefined)
-      .then(async () => {
-        if (!active.current || currentKey.current !== screenKey) return
-        const before = currentSeason.current
-        if (before?.id !== seasonId) return
-        const saved = await client.saveScheduleSettings(before.id, {
-          ...before.settings,
-          ...(typeof changes === 'function'
-            ? changes(before.settings)
-            : changes)
-        })
-        if (active.current && currentKey.current === screenKey) {
-          const next = { ...before, saved: true, settings: saved.settings }
-          currentSeason.current = next
-          setSeason(next)
-        }
-      })
-    writes.current = pending
-    await pending
-  }
+  // The windows as their latest save shows them, before it answers.
+  const windows = windowsSave.latest?.windows ?? settings.windows
   const save = (changes: Changes, done: string): void => {
     run(async () => {
       await persist(changes)
     }, done).catch(() => undefined)
   }
-  const setWindows = (windows: WindowPeriod[], done: string): void => {
-    // The periods are checked here as the server checks them, so a date
-    // that would overlap another period says why without a round trip.
+  // The periods are checked here as the server checks them, so a date that
+  // would overlap another period says why without a round trip.
+  const valid = (periods: WindowPeriod[]): boolean => {
     try {
-      asWindowPeriods(windows)
+      asWindowPeriods(periods)
+      return true
     } catch (failure) {
-      setNotice('')
       setError(`${(failure as Error).message}.`)
-      return
+      return false
     }
-    save({ windows }, done)
+  }
+  const setWindows = (periods: WindowPeriod[], done: string): void => {
+    if (valid(periods))
+      windowsSave.save({ windows: periods }, done).catch(() => undefined)
   }
   const copyFrom = (source: SetupSeason): void => {
     // The copy keeps its place after this season's first window day, and is
     // cut only at the season's own last day: the windows it replaces don't
     // bound it.
-    const windows = copyWindowPeriods(source.settings, {
+    const periods = copyWindowPeriods(source.settings, {
       startsOn: settings.startsOn,
       endsOn: season.seasonDates?.endsOn ?? settings.endsOn
     })
-    if (windows.length === 0) {
-      setNotice('')
+    if (periods.length === 0) {
       setError(`${source.name}’s windows all fall after this season ends.`)
       return
     }
-    setWindows(windows, `Game windows copied from ${source.name}.`)
+    if (!valid(periods)) return
+    // The copy replaces every window, so it overtakes whatever a week was
+    // still holding: the editor remounts with the copied hours, and a save
+    // its weeks ask as they go is dropped.
+    copies.current += 1
+    setCopied(copies.current)
+    windowsSave
+      .save({ windows: periods }, `Game windows copied from ${source.name}.`)
+      .catch(() => undefined)
   }
   return (
-    <Screen onScroll={handoff.handleScroll}>
+    <Screen scrollRef={page} onScroll={handoff.handleScroll}>
       <View style={styles.page}>
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -251,31 +316,26 @@ export function ScheduleSeasonScreen({
             {error}
           </Text>
         )}
-        {notice !== '' && (
-          <Text accessibilityLiveRegion="polite" style={styles.notice}>
-            {notice}
-          </Text>
-        )}
-        <SectionHeader
-          title="Time Windows"
-          note={String(settings.windows.length)}
-        />
+        <SectionHeader title="Time Windows" note={String(windows.length)} />
         <Text style={styles.meta}>
           When games may be played each week. A period is in force from its
           start through its end date or, with none, until the next period
           begins. Days no period covers have no games.
         </Text>
         <TimeWindowsEditor
+          key={copied}
           label="Windows"
-          openDefault={WINDOW_OPEN_DEFAULT}
-          value={settings.windows}
+          value={windows}
           today={settings.startsOn}
           // The season's own last day: its settings' dates are its windows'.
           endDate={season.seasonDates?.endsOn ?? settings.endsOn}
           requireEnd
           disabled={busy}
-          onChange={windows => {
-            setWindows(windows, 'Time windows saved.')
+          saving={windowsSave.pending != null}
+          scrollToKeyboard={scrollPageToKeyboard(page)}
+          onChange={periods => {
+            if (copies.current !== copied) return
+            setWindows(periods, 'Time windows saved.')
           }}
         />
         {sources.length > 0 && (
@@ -544,7 +604,7 @@ export function ScheduleSeasonScreen({
                   label: source.name,
                   detail: `${source.year} · ${plural(source.settings.windows.length, 'period')}`,
                   onPress: () => {
-                    if (settings.windows.length > 0) setReplacing(source)
+                    if (windows.length > 0) setReplacing(source)
                     else copyFrom(source)
                   }
                 }))
@@ -554,7 +614,7 @@ export function ScheduleSeasonScreen({
                 choices: [
                   {
                     label: 'Replace game windows',
-                    detail: `${replacing.name}’s windows take the place of this season’s ${plural(settings.windows.length, 'period')}.`,
+                    detail: `${replacing.name}’s windows take the place of this season’s ${plural(windows.length, 'period')}.`,
                     destructive: true,
                     onPress: () => {
                       copyFrom(replacing)
@@ -594,10 +654,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.dangerColor
-  },
-  notice: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.primaryTextColor
   }
 }))

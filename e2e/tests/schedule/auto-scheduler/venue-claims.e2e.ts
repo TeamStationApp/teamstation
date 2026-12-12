@@ -258,11 +258,13 @@ export default defineHarness({
       await shown(admin.page, 'Request to co-own ·')
       await admin.m.takeScreenshot(ctx.artifact('venue-requests.png'))
       await tapLabel(admin.m, `Decline ${named.neighbour}`)
+      // The notice shows in the toast over the page while it lasts: it is
+      // read as it comes, not after the checkpoint's own reads.
+      await shown(admin.page, `${named.neighbour}: declined.`)
       await ctx.checkpoint(
         'declined',
         {
           readBack: async () => {
-            await shown(admin.page, `${named.neighbour}: declined.`)
             const told = await inboxItems(neighbour.m, true)
             expect(told.map(item => item.title)).includes(
               `${named.park}: request declined`
@@ -275,11 +277,16 @@ export default defineHarness({
       const site = await signedIn(ctx, 'siteAdmin')
       await visit(ctx, site, `/venues/${venueId}`)
       await tapLabel(site.m, `Approve ${named.neighbour}`)
+      await shown(site.page, `${named.neighbour}: approved.`)
       await ctx.checkpoint(
         'approved',
         {
           readBack: async () => {
-            await shown(site.page, `${named.neighbour}: approved.`)
+            await element(
+              site.page,
+              byLabel(`Approve ${named.neighbour}`),
+              true
+            )
           }
         },
         site.m

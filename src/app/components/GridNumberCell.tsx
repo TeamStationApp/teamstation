@@ -5,6 +5,7 @@ import {
   type NativeSyntheticEvent,
   Platform,
   Pressable,
+  type ScrollView,
   type StyleProp,
   Text,
   TextInput,
@@ -139,17 +140,38 @@ export function revealAboveKeyboard(
   })
 }
 
+/**
+ * A screen's `scrollToKeyboard`, built from its `Screen`'s `scrollRef` as the
+ * Auto-Scheduler builds its grid's: scrolls the page so `input` sits `gap`
+ * above the keyboard. React Native's sum takes the scroll view to start at
+ * the window's top; the measured top keeps it right if not.
+ */
+export function scrollPageToKeyboard(
+  page: React.RefObject<React.ComponentRef<typeof ScrollView> | null>
+): (input: Input, gap: number) => void {
+  return (input, gap) => {
+    const view = page.current
+    view?.measureInWindow((_x, top) => {
+      view.scrollResponderScrollNativeHandleToKeyboard(input, gap + top, true)
+    })
+  }
+}
+
 /** Selects the whole text of a focused input: the DOM's or the native one. */
 /**
  * Selects the whole number a tick after focus lands. iOS ignores
  * selectTextOnFocus for a field focused as it mounts and puts the caret
- * after the number, replacing a selection made as focus lands.
+ * after the number, replacing a selection made as focus lands. Only while the
+ * input keeps the focus: a browser's select() focuses its input, and keys
+ * can move the focus on before the tick, so selecting a field already left
+ * would take the focus back to it.
  */
 export function selectAllAfterFocus(
   input: Input | null,
   length: () => number | undefined
 ): void {
   setTimeout(() => {
+    if (input?.isFocused() !== true) return
     const chars = length()
     if (chars != null) selectAll(input, chars)
   }, 0)
