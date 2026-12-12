@@ -48,6 +48,7 @@ import { guardianInviteAs } from '../groups/requests'
 import {
   HIGHLIGHT_EVENT_COLUMNS,
   highlightEvent,
+  highlightWalls,
   withDropped
 } from '../highlights'
 import { cleanBody } from '../jsonBody'
@@ -55,6 +56,7 @@ import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
 import { stillUrl } from '../media/stills'
 import { warmVideoStills } from '../media/videoStills'
+import { bracketAnchors, type PlacementVideo } from '../media/wallTimeline'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
@@ -474,6 +476,9 @@ export function playerRoutes(
         startOffsetSec: number
         playOffsetSec: number
         endOffsetSec: number
+        startWallMs: number
+        playWallMs: number
+        endWallMs: number
         stillUrl: string
         storage: 'peertube' | 'local' | 'spaces'
         /** Only for cutting its still; never sent. */
@@ -536,7 +541,8 @@ export function playerRoutes(
           usable.flatMap(row => [row.homeTeamId, row.awayTeamId])
         )
 
-        for (const row of usable) {
+        // The plays this person has a part in, each with its game's videos.
+        const candidates = usable.flatMap(row => {
           const credits = creditsByEvent.get(row.id) ?? []
           // The play's credits for this person, by any of their rows.
           const mine = credits.filter(
@@ -544,23 +550,44 @@ export function playerRoutes(
               outcome.creditUserId != null &&
               creditedIds.includes(outcome.creditUserId)
           )
-          if (mine.length === 0) continue
+          if (mine.length === 0) return []
+          const event = highlightEvent(row, credits, id =>
+            books.get(row.gameId)?.nameOf(id)
+          )
+          const covering = videos.filter(item => item.gameId === row.gameId)
+          return [{ row, mine, event, covering }]
+        })
+        // One anchor read for the batch: every play's moments on every video
+        // of its game, whatever the number of videos.
+        const walls = new Map<string, number[]>()
+        for (const { event, covering } of candidates) {
+          const moments = highlightWalls([event], settings)
+          for (const video of covering) {
+            const held = walls.get(video.id)
+            if (held == null) walls.set(video.id, [...moments])
+            else held.push(...moments)
+          }
+        }
+        const placements = await bracketAnchors(
+          db,
+          videos
+            .filter(video => walls.has(video.id))
+            .map(video => ({
+              video: placementVideoOf(video),
+              walls: walls.get(video.id) ?? []
+            }))
+        )
 
+        for (const { row, mine, event, covering } of candidates) {
           // The video that was running when the play happened, in the order
-          // above: the program file first.
-          for (const video of videos.filter(
-            item => item.gameId === row.gameId
-          )) {
+          // above: the program file first. A recording with no picture of the
+          // moment (a hole, or before or after it) gives way to the next.
+          for (const video of covering) {
             const computed = withDropped(
-              [
-                highlightEvent(row, credits, id =>
-                  books.get(row.gameId)?.nameOf(id)
-                )
-              ],
+              [event],
               {
-                startAt: video.startAt == null ? null : new Date(video.startAt),
-                syncOffsetSec: video.syncOffsetSec,
-                durationSec: video.durationSec
+                ...placementVideoOf(video),
+                placement: placements.get(video.id)
               },
               settings,
               standings
@@ -584,6 +611,9 @@ export function playerRoutes(
               startOffsetSec: highlight.startOffsetSec,
               playOffsetSec: highlight.playOffsetSec,
               endOffsetSec: highlight.endOffsetSec,
+              startWallMs: highlight.startWallMs,
+              playWallMs: highlight.playWallMs,
+              endWallMs: highlight.endWallMs,
               stillUrl: stillUrl(media, video.id, highlight.playOffsetSec, now),
               storage: video.storage,
               spaceSecret: video.spaceSecret
@@ -1291,5 +1321,20 @@ function existingResultOf(held: string): ExistingAdd {
     userId,
     requestId: requestId === '' ? null : requestId,
     told: told === undefined || told === '' ? null : (told as PlayerAddTold)
+  }
+}
+
+/** A video row as placement reads it. */
+function placementVideoOf(video: {
+  id: string
+  startAt: Date | string | null
+  syncOffsetSec: number
+  durationSec: number | null
+}): PlacementVideo & { startAt: Date | null } {
+  return {
+    id: video.id,
+    startAt: video.startAt == null ? null : new Date(video.startAt),
+    syncOffsetSec: video.syncOffsetSec,
+    durationSec: video.durationSec
   }
 }

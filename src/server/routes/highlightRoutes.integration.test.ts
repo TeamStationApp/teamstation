@@ -5,12 +5,13 @@ import { join } from 'node:path'
 
 import { expect } from 'chai'
 import express from 'express'
-import { Kysely, PostgresDialect } from 'kysely'
+import { CompiledQuery, Kysely, PostgresDialect, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
+import { HOLE_MS, KEEP_EVERY_MS } from '../../common/wallTimeline'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
@@ -20,10 +21,13 @@ import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makePool } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
+import { leadFor } from '../highlights'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
+import { storeWallPoints } from '../media/wallTimeline'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
+import { highlightSettings } from '../settings'
 import { playerRoutes } from './players'
 import { teamRoutes } from './teams'
 
@@ -116,6 +120,8 @@ describe('the highlight routes', function () {
   const namedGame = { gameId: makeId('game'), videoId: makeId('video') }
   /** Every statement the routes send, for counting the names queries. */
   const queries: string[] = []
+  /** The same, with their parameters, for running one again under explain. */
+  const compiled: CompiledQuery[] = []
   const namesQueries = (): number =>
     queries.filter(sql => sql.includes('from "gumbo_ids" inner join "users"'))
       .length
@@ -146,7 +152,10 @@ describe('the highlight routes', function () {
     db = new Kysely<Database>({
       dialect: new PostgresDialect({ pool: makePool(scratchUrl) }),
       log: event => {
-        if (event.level === 'query') queries.push(event.query.sql)
+        if (event.level === 'query') {
+          queries.push(event.query.sql)
+          compiled.push(event.query)
+        }
       }
     })
     await seed(db)
@@ -216,6 +225,290 @@ describe('the highlight routes', function () {
   const eventIdsOf = (body: {
     highlights: Array<{ eventId: string }>
   }): string[] => body.highlights.map(highlight => highlight.eventId)
+
+  describe('placed by the wall anchors (M3)', function () {
+    /** A point every 500 ms over media `[fromMs, toMs)`, `offsetMs` past `start`. */
+    const sei = (
+      fromMs: number,
+      toMs: number,
+      start: Date,
+      offsetMs = 0
+    ): Array<{
+      mediaMs: number
+      wallMs: number
+      source: 'sei'
+      corrected: boolean
+    }> =>
+      Array.from({ length: (toMs - fromMs) / 500 }, (_, i) => ({
+        mediaMs: fromMs + i * 500,
+        wallMs: start.getTime() + fromMs + i * 500 + offsetMs,
+        source: 'sei' as const,
+        corrected: true
+      }))
+
+    /** A game, its angles, and plays at wall times, by type, nobody credited. */
+    const addGame = async (
+      start: Date,
+      angles: Array<{
+        videoId: string
+        durationSec: number | null
+        live?: boolean
+      }>,
+      playWalls: Date[],
+      prefix: string
+    ): Promise<string> => {
+      const gameId = makeId('game')
+      await db!
+        .insertInto('games')
+        .values({
+          id: gameId,
+          home_team_id: home,
+          away_team_id: away,
+          start_at: start,
+          status: 'final'
+        })
+        .execute()
+      for (const [i, angle] of angles.entries()) {
+        await db!
+          .insertInto('videos')
+          .values({
+            id: angle.videoId,
+            game_id: gameId,
+            kind: angle.live === true ? 'live' : 'program',
+            title: `Angle ${i + 1}`,
+            storage: 'spaces',
+            status: angle.live === true ? 'live' : 'ready',
+            start_at: start,
+            duration_sec: angle.durationSec
+          })
+          .execute()
+      }
+      const { lagSec } = await highlightSettings(db!, true)
+      for (const [atBatIndex, wall] of playWalls.entries()) {
+        // Tapped the node's lag after the play.
+        const tap = new Date(wall.getTime() + lagSec * 1000).toISOString()
+        await db!
+          .insertInto('events')
+          .values({
+            id: `${prefix}_${atBatIndex}`,
+            gameId,
+            startTime: tap,
+            battingTeamId: away,
+            gumbo: {
+              about: {
+                atBatIndex,
+                inning: 1,
+                halfInning: 'top',
+                isScoringPlay: false,
+                startTime: tap
+              },
+              result: { eventType: 'single', awayScore: 0, homeScore: 0 }
+            }
+          })
+          .execute()
+      }
+      return gameId
+    }
+
+    /** The statements of `run` that read the anchors. */
+    const anchorStatements = async (
+      run: () => Promise<unknown>
+    ): Promise<CompiledQuery[]> => {
+      const from = compiled.length
+      await run()
+      return compiled
+        .slice(from)
+        .filter(query => query.sql.includes('video_wall_anchors'))
+    }
+
+    it("offers a play in one angle's hole only on the other, from one anchor read that the stills and whyEmpty share", async function () {
+      const start = new Date('2026-08-01T18:00:00.000Z')
+      const at = (sec: number): Date => new Date(start.getTime() + sec * 1000)
+      const holed = makeId('video')
+      const whole = makeId('video')
+      // The first angle's recording closed a 60 s reconnect ten minutes in.
+      await addGame(
+        start,
+        [
+          { videoId: holed, durationSec: 1200 },
+          { videoId: whole, durationSec: 1260 }
+        ],
+        [at(300), at(630), at(900)],
+        'evt_angles'
+      )
+      await storeWallPoints(db!, holed, [
+        ...sei(0, 600_000, start),
+        ...sei(600_000, 1_200_000, start, 60_000)
+      ])
+      await storeWallPoints(db!, whole, sei(0, 1_260_000, start))
+      const settings = await highlightSettings(db!, true)
+
+      let holedAnswer: any
+      const read = await anchorStatements(async () => {
+        holedAnswer = (await get(`/videos/${holed}/highlights`)).body
+      })
+      // One placement: each angle's ends, then the anchors around each wall time.
+      expect(read.length, read.map(q => q.sql).join('\n')).equals(2)
+      expect(read[1].sql).includes('with ordinality')
+      const wholeAnswer = (await get(`/videos/${whole}/highlights`)).body
+
+      expect(eventIdsOf(holedAnswer)).deep.equals([
+        'evt_angles_0',
+        'evt_angles_2'
+      ])
+      expect(eventIdsOf(wholeAnswer)).deep.equals([
+        'evt_angles_0',
+        'evt_angles_1',
+        'evt_angles_2'
+      ])
+      const offsets = (answer: any): number[] =>
+        answer.highlights.map((h: any) => h.playOffsetSec)
+      // The play after the outage at its anchored position on the first angle.
+      expect(offsets(holedAnswer)).deep.equals([300, 840])
+      expect(offsets(wholeAnswer)).deep.equals([300, 630, 900])
+      // The same wall times on both angles: the play's own.
+      const walls = (answer: any, id: string): number[] => {
+        const h = answer.highlights.find((one: any) => one.eventId === id)
+        return [h.startWallMs, h.playWallMs, h.endWallMs]
+      }
+      const playMs = at(900).getTime()
+      expect(walls(holedAnswer, 'evt_angles_2')).deep.equals([
+        playMs - leadFor('single', settings) * 1000,
+        playMs,
+        playMs + settings.tailSec * 1000
+      ])
+      expect(walls(wholeAnswer, 'evt_angles_2')).deep.equals(
+        walls(holedAnswer, 'evt_angles_2')
+      )
+      // Each still is the frame at the play on its own angle.
+      for (const answer of [holedAnswer, wholeAnswer])
+        for (const h of answer.highlights)
+          expect(h.stillUrl).includes(
+            `/stills/${Math.round(h.playOffsetSec)}.jpg`
+          )
+      expect(holedAnswer.withheld).equals(null)
+
+      // A game whose only play is in the hole: outside the recording, said so.
+      const lone = makeId('video')
+      await addGame(
+        start,
+        [{ videoId: lone, durationSec: 1200 }],
+        [at(630)],
+        'evt_lone'
+      )
+      await storeWallPoints(db!, lone, [
+        ...sei(0, 600_000, start),
+        ...sei(600_000, 1_200_000, start, 60_000)
+      ])
+      let loneAnswer: any
+      const loneRead = await anchorStatements(async () => {
+        loneAnswer = (await get(`/videos/${lone}/highlights`)).body
+      })
+      expect(loneAnswer.highlights).deep.equals([])
+      expect(loneAnswer.withheld).equals('scoredAfterRecording')
+      expect(loneRead.length).lessThanOrEqual(3)
+    })
+
+    it('examines at most one read of a recording with minutes of closed time, and a few points per wall time of one with none', async function () {
+      this.timeout(180_000)
+      const start = new Date('2026-08-08T18:00:00.000Z')
+      const at = (sec: number): Date => new Date(start.getTime() + sec * 1000)
+      const closed = makeId('video')
+      const clean = makeId('video')
+      // Forty plays from an hour in, forty seconds apart.
+      const plays = Array.from({ length: 40 }, (_, i) => at(3600 + i * 40))
+      await addGame(
+        start,
+        [
+          { videoId: closed, durationSec: null, live: true },
+          { videoId: clean, durationSec: 5400 }
+        ],
+        plays,
+        'evt_size'
+      )
+      // An hour and a half on the wall, live, whose five reconnects each
+      // closed a minute before the plays: 85 minutes of media.
+      const minute = 60_000
+      await storeWallPoints(db!, closed, [
+        ...[0, 1, 2, 3, 4, 5].flatMap(k =>
+          sei(
+            k * 10 * minute,
+            k === 5 ? 85 * minute : (k + 1) * 10 * minute,
+            start,
+            k * minute
+          )
+        )
+      ])
+      // Beside it an hour and a half with no gap: 10,800 points.
+      await storeWallPoints(db!, clean, sei(0, 90 * minute, start))
+      await sql`analyze video_wall_anchors`.execute(db!)
+
+      interface Node {
+        'Relation Name'?: string
+        'Actual Rows': number
+        'Actual Loops': number
+        'Rows Removed by Filter'?: number
+        'Rows Removed by Index Recheck'?: number
+        Plans?: Node[]
+      }
+      /** The anchor rows a statement examines, run again under explain. */
+      const examined = async (query: CompiledQuery): Promise<number> => {
+        const explained = await db!.executeQuery<{ 'QUERY PLAN': unknown }>(
+          CompiledQuery.raw(`explain (analyze, format json) ${query.sql}`, [
+            ...query.parameters
+          ])
+        )
+        const [root] = explained.rows[0]['QUERY PLAN'] as Array<{
+          Plan: Node
+        }>
+        let rows = 0
+        const walk = (node: Node): void => {
+          if (node['Relation Name'] === 'video_wall_anchors') {
+            rows +=
+              (node['Actual Rows'] +
+                (node['Rows Removed by Filter'] ?? 0) +
+                (node['Rows Removed by Index Recheck'] ?? 0)) *
+              node['Actual Loops']
+          }
+          for (const child of node.Plans ?? []) walk(child)
+        }
+        walk(root.Plan)
+        return Math.round(rows)
+      }
+
+      let closedAnswer: any
+      const closedRead = await anchorStatements(async () => {
+        closedAnswer = (await get(`/videos/${closed}/highlights`)).body
+      })
+      expect(closedAnswer.highlights.length).equals(40)
+      // The closed minutes are not in the media: the first play is five
+      // minutes earlier in it than on the wall.
+      expect(closedAnswer.highlights[0].playOffsetSec).equals(3300)
+      expect(closedRead.length).equals(2)
+      expect(closedRead[1].sql).includes('= any(')
+      const closedRows = await Promise.all(closedRead.map(examined))
+      expect(closedRows[1]).equals(85 * 120)
+      expect(closedRows[0] + closedRows[1]).lessThanOrEqual(10_800)
+
+      let cleanAnswer: any
+      const cleanRead = await anchorStatements(async () => {
+        cleanAnswer = (await get(`/videos/${clean}/highlights`)).body
+      })
+      expect(cleanAnswer.highlights.length).equals(40)
+      expect(cleanAnswer.highlights[0].playOffsetSec).equals(3600)
+      expect(cleanRead.length).equals(2)
+      expect(cleanRead[1].sql).includes('with ordinality')
+      const [ends, brackets] = await Promise.all(cleanRead.map(examined))
+      // The first statement reads two points on the key, the first and the
+      // last; the brackets a few points per wall time.
+      expect(ends).lessThanOrEqual(2)
+      expect(brackets).lessThanOrEqual(3 * 40 * (HOLE_MS / KEEP_EVERY_MS + 2))
+      // And each play is where a whole read of the recording places it.
+      expect(closedAnswer.highlights.map((h: any) => h.playWallMs)).deep.equals(
+        cleanAnswer.highlights.map((h: any) => h.playWallMs)
+      )
+    })
+  })
 
   it('answers for a player credited on more plays than a statement has parameters', async function () {
     const copies = 65_600

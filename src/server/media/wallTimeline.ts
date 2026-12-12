@@ -5,6 +5,9 @@ import {
   coverageOf,
   type GameClock,
   type GameClockAngle,
+  HOLE_MS,
+  pictureRunMs,
+  splitsAt,
   type WallAnchor,
   type WallSource,
   type WallTimeline
@@ -372,4 +375,390 @@ export async function gameClockOf(
     angles,
     live: angles.some(angle => angle.live)
   }
+}
+
+/**
+ * Where a wall-clock instant falls in one recording.
+ *
+ * - `picture`: on its pictures, at `mediaMs`.
+ * - `hole`: in a stretch it has no pictures for (`splitsAt`). The pictures
+ *   stopped at `stopMs` and came back at `resumeMs`, both media times; across
+ *   a reconnect the recording closed they are the same.
+ * - `before`: before its first picture, which is at media time zero.
+ * - `after`: after its last, at `endMs`, the end of the media.
+ * - `unplaced`: nothing places the recording on the clock: no points and no
+ *   `start_at`.
+ */
+export type WallPlace =
+  | { in: 'picture'; mediaMs: number }
+  | { in: 'hole'; stopMs: number; resumeMs: number }
+  | { in: 'before' }
+  | { in: 'after'; endMs: number }
+  | { in: 'unplaced' }
+
+/** How a recording's placement was read. */
+export type PlacementRead = 'bracket' | 'whole' | 'start' | 'none'
+
+/** One recording's placement of the wall times it was asked about. */
+export interface VideoPlacement {
+  read: PlacementRead
+  place: (wallMs: number) => WallPlace
+}
+
+/** What placement needs of a video. */
+export interface PlacementVideo {
+  id: string
+  startAt: Date | string | null
+  syncOffsetSec: number
+  durationSec: number | null
+}
+
+/** A recording's ends and kind, which every placement in it reads. */
+interface RecordingEnds {
+  first: WallAnchor
+  last: WallAnchor
+  source: WallSource
+  durationMs: number | null
+}
+
+/**
+ * Where `wallMs` falls, from the recording's ends and the two neighbouring
+ * points around it (`low` at or before it, `high` the point after `low`).
+ *
+ * Before the first point the media runs back from it at 1×, to media time
+ * zero; after the last it runs on at 1× to the end of the media, or without
+ * end while the length is not known (a recording still streaming). Between
+ * two points `mediaAt` interpolates, and `splitsAt` on them says the instant
+ * is in a hole once the pictures past `low` have run out.
+ */
+function placeAround(
+  ends: RecordingEnds,
+  around: readonly [low: WallAnchor, high: WallAnchor | null] | null,
+  wallMs: number
+): WallPlace {
+  const { first, last, source, durationMs } = ends
+  if (wallMs < first[1]) {
+    const mediaMs = first[0] + (wallMs - first[1])
+    return mediaMs < 0 ? { in: 'before' } : { in: 'picture', mediaMs }
+  }
+  const [low, high] =
+    wallMs >= last[1] || around == null ? [last, null] : around
+  if (high == null) {
+    const mediaMs = low[0] + (wallMs - low[1])
+    return durationMs != null && mediaMs > durationMs
+      ? { in: 'after', endMs: durationMs }
+      : { in: 'picture', mediaMs }
+  }
+  if (source !== 'start' && splitsAt(low, high, source)) {
+    const run = pictureRunMs(low, high, source)
+    return wallMs - low[1] <= run
+      ? { in: 'picture', mediaMs: low[0] + (wallMs - low[1]) }
+      : { in: 'hole', stopMs: low[0] + run, resumeMs: high[0] }
+  }
+  return {
+    in: 'picture',
+    mediaMs: Math.min(low[0] + (wallMs - low[1]), high[0])
+  }
+}
+
+/**
+ * A recording placed from all of its points, in memory: the last point at
+ * or before each wall time by halving, and the one after it.
+ */
+export function placementOf(
+  anchors: readonly WallAnchor[],
+  source: WallSource,
+  durationMs: number | null,
+  read: PlacementRead = 'whole'
+): VideoPlacement {
+  if (anchors.length === 0) {
+    return { read: 'none', place: () => ({ in: 'unplaced' }) }
+  }
+  const ends: RecordingEnds = {
+    first: anchors[0],
+    last: anchors[anchors.length - 1],
+    source,
+    durationMs
+  }
+  return {
+    read,
+    place: wallMs => {
+      let low = 0
+      let high = anchors.length - 1
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        if (anchors[middle][1] <= wallMs) low = middle
+        else high = middle - 1
+      }
+      return placeAround(ends, [anchors[low], anchors[low + 1] ?? null], wallMs)
+    }
+  }
+}
+
+/**
+ * A recording with no points, placed from its `start_at` as the highlights
+ * always were: media time zero at the start less the angle's sync offset,
+ * the point `wallTimelineOf` answers for it. With no start it is unplaced.
+ */
+export function startPlacement(
+  video: Omit<PlacementVideo, 'id'>
+): VideoPlacement {
+  const durationMs = durationMsOf(video.durationSec)
+  if (video.startAt == null) return placementOf([], 'start', durationMs)
+  const zero = new Date(video.startAt).getTime() - video.syncOffsetSec * 1000
+  return placementOf([[0, zero]], 'start', durationMs, 'start')
+}
+
+function durationMsOf(durationSec: number | null): number | null {
+  return durationSec == null ? null : Math.round(durationSec * 1000)
+}
+
+/** Each candidate video's first and last point and kind, for placement. */
+interface PlacementSummary {
+  videoId: string
+  firstMediaMs: number | null
+  firstWall: Date | string | null
+  lastMediaMs: number | null
+  lastWall: Date | string | null
+  allSei: boolean
+}
+
+/**
+ * Every candidate video's first and last point on the primary key, and
+ * whether every point is SEI (`anchorSummaryQuery`'s partial index): two
+ * rows per video however long the recording.
+ */
+export function placementSummariesQuery(
+  videoIds: readonly string[]
+): RawBuilder<PlacementSummary> {
+  return sql<PlacementSummary>`
+    select
+      c.video_id as "videoId",
+      f.media_ms as "firstMediaMs",
+      f.wall as "firstWall",
+      l.media_ms as "lastMediaMs",
+      l.wall as "lastWall",
+      not exists (
+        select 1 from video_wall_anchors
+        where video_id = c.video_id and source <> 'sei'
+      ) as "allSei"
+    from unnest(${[...videoIds]}::text[]) as c(video_id)
+    left join lateral (
+      select media_ms, wall from video_wall_anchors
+      where video_id = c.video_id
+      order by media_ms
+      limit 1
+    ) f on true
+    left join lateral (
+      select media_ms, wall from video_wall_anchors
+      where video_id = c.video_id
+      order by media_ms desc
+      limit 1
+    ) l on true`
+}
+
+/** One wall time to bracket: its video, the instant, and the scan's bound. */
+export interface BracketAsk {
+  videoId: string
+  wallMs: number
+  /** The largest media time the instant can be at, from the first point. */
+  boundMs: number
+}
+
+/**
+ * The two points around each (video, wall time), in one statement.
+ *
+ * Per pair, a backward scan of the primary key from `boundMs` for the first
+ * point at or before the wall time, and a forward read of the point after
+ * it. Wall time never runs slower than media in a recording (a gap only adds
+ * wall time), so the instant's media time is at most the first point's plus
+ * the wall time since it; the bound adds `HOLE_MS` for the frames' jitter.
+ * The scan examines the points between the bound and the instant: about
+ * `HOLE_MS / KEEP_EVERY_MS` on a recording with no closed time, and the
+ * closed time before the instant on one with.
+ */
+export function bracketAnchorsQuery(asks: readonly BracketAsk[]): RawBuilder<{
+  i: number
+  lowMediaMs: number | null
+  lowWall: Date | string | null
+  highMediaMs: number | null
+  highWall: Date | string | null
+}> {
+  return sql`
+    select
+      c.i::int as "i",
+      b.media_ms as "lowMediaMs",
+      b.wall as "lowWall",
+      n.media_ms as "highMediaMs",
+      n.wall as "highWall"
+    from unnest(
+      ${asks.map(ask => ask.videoId)}::text[],
+      ${asks.map(ask => new Date(ask.wallMs).toISOString())}::timestamptz[],
+      ${asks.map(ask => ask.boundMs)}::int[]
+    ) with ordinality as c(video_id, wall, bound, i)
+    left join lateral (
+      select media_ms, wall from video_wall_anchors a
+      where a.video_id = c.video_id and a.media_ms <= c.bound
+        and a.wall <= c.wall
+      order by a.media_ms desc
+      limit 1
+    ) b on true
+    left join lateral (
+      select media_ms, wall from video_wall_anchors a
+      where a.video_id = c.video_id and a.media_ms > b.media_ms
+      order by a.media_ms
+      limit 1
+    ) n on true`
+}
+
+/** Every point of the videos read whole, in one statement. */
+export function wholeAnchorsQuery(
+  videoIds: readonly string[]
+): RawBuilder<{ videoId: string; mediaMs: number; wall: Date | string }> {
+  return sql<{ videoId: string; mediaMs: number; wall: Date | string }>`
+    select video_id as "videoId", media_ms as "mediaMs", wall
+    from video_wall_anchors
+    where video_id = any(${[...videoIds]}::text[])
+    order by video_id, media_ms`
+}
+
+/** The largest value an `integer` column holds. */
+const INT_MAX = 2_147_483_647
+
+/**
+ * Places wall times in recordings, reading only the points around each.
+ *
+ * `asks` names each video and the wall times to place in it (a highlight's
+ * lead-in, play and tail). At most three statements, whatever the number of
+ * videos and the recordings' lengths:
+ *
+ * 1. Each video's first and last point and kind (`placementSummariesQuery`).
+ *    A video with no points is placed from its `start_at`
+ *    (`startPlacement`), and reads nothing more.
+ * 2. For the others, the two points around each wall time that falls
+ *    between its first and last point (`bracketAnchorsQuery`). A wall time
+ *    outside them is placed from the first or the last.
+ * 3. **The cap.** A video whose closed time `G` (the wall its reconnects
+ *    added beyond the media) makes its bracket reads examine more points
+ *    than it holds, `walls × (G + HOLE_MS)` against its media length, is read
+ *    whole instead, once, with the others like it (`wholeAnchorsQuery`), and
+ *    placed in memory (`placementOf`).
+ *
+ * So a request examines, per video, the smaller of its bracket reads and one
+ * read of the recording. Every placement goes through `placeAround`, which
+ * reads only a wall time's ends and its two neighbouring points, so the
+ * three ways of reading place a wall time the same.
+ */
+export async function bracketAnchors(
+  db: Kysely<Database>,
+  asks: ReadonlyArray<{ video: PlacementVideo; walls: readonly number[] }>
+): Promise<Map<string, VideoPlacement>> {
+  const placements = new Map<string, VideoPlacement>()
+  const wallsOf = new Map<string, Set<number>>()
+  const videoOf = new Map<string, PlacementVideo>()
+  for (const { video, walls } of asks) {
+    videoOf.set(video.id, video)
+    const held = wallsOf.get(video.id) ?? new Set<number>()
+    for (const wall of walls) held.add(wall)
+    wallsOf.set(video.id, held)
+  }
+  if (videoOf.size === 0) return placements
+
+  const { rows: summaries } = await placementSummariesQuery([
+    ...videoOf.keys()
+  ]).execute(db)
+  const ends = new Map<string, RecordingEnds>()
+  const whole: string[] = []
+  const bracketAsks: BracketAsk[] = []
+  for (const row of summaries) {
+    const video = videoOf.get(row.videoId)
+    if (video == null) continue
+    if (
+      row.firstMediaMs == null ||
+      row.firstWall == null ||
+      row.lastMediaMs == null ||
+      row.lastWall == null
+    ) {
+      placements.set(row.videoId, startPlacement(video))
+      continue
+    }
+    const first: WallAnchor = [
+      row.firstMediaMs,
+      new Date(row.firstWall).getTime()
+    ]
+    const last: WallAnchor = [row.lastMediaMs, new Date(row.lastWall).getTime()]
+    const recording: RecordingEnds = {
+      first,
+      last,
+      source: row.allSei ? 'sei' : 'arrival',
+      durationMs: durationMsOf(video.durationSec)
+    }
+    ends.set(row.videoId, recording)
+    // Only the wall times between the first and the last point need their
+    // neighbours read; the rest are placed from the ends.
+    const inner = [...(wallsOf.get(row.videoId) ?? [])].filter(
+      wall => wall >= first[1] && wall < last[1]
+    )
+    const closedMs = last[1] - last[0] - (first[1] - first[0])
+    if (inner.length * (Math.max(0, closedMs) + HOLE_MS) > last[0] - first[0]) {
+      whole.push(row.videoId)
+      continue
+    }
+    for (const wallMs of inner) {
+      bracketAsks.push({
+        videoId: row.videoId,
+        wallMs,
+        boundMs: Math.min(
+          INT_MAX,
+          first[0] + Math.ceil(wallMs - first[1]) + HOLE_MS
+        )
+      })
+    }
+  }
+
+  const around = new Map<string, Map<number, [WallAnchor, WallAnchor | null]>>()
+  if (bracketAsks.length > 0) {
+    const { rows } = await bracketAnchorsQuery(bracketAsks).execute(db)
+    for (const row of rows) {
+      const ask = bracketAsks[row.i - 1]
+      if (row.lowMediaMs == null || row.lowWall == null) continue
+      const low: WallAnchor = [row.lowMediaMs, new Date(row.lowWall).getTime()]
+      const high: WallAnchor | null =
+        row.highMediaMs == null || row.highWall == null
+          ? null
+          : [row.highMediaMs, new Date(row.highWall).getTime()]
+      const held = around.get(ask.videoId) ?? new Map()
+      held.set(ask.wallMs, [low, high])
+      around.set(ask.videoId, held)
+    }
+  }
+  if (whole.length > 0) {
+    const { rows } = await wholeAnchorsQuery(whole).execute(db)
+    const points = new Map<string, WallAnchor[]>()
+    for (const row of rows) {
+      const list = points.get(row.videoId) ?? []
+      list.push([row.mediaMs, new Date(row.wall).getTime()])
+      points.set(row.videoId, list)
+    }
+    for (const videoId of whole) {
+      const recording = ends.get(videoId)!
+      placements.set(
+        videoId,
+        placementOf(
+          points.get(videoId) ?? [],
+          recording.source,
+          recording.durationMs
+        )
+      )
+    }
+  }
+  for (const [videoId, recording] of ends) {
+    if (placements.has(videoId)) continue
+    const held = around.get(videoId) ?? new Map()
+    placements.set(videoId, {
+      read: 'bracket',
+      place: wallMs => placeAround(recording, held.get(wallMs) ?? null, wallMs)
+    })
+  }
+  return placements
 }

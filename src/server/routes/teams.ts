@@ -69,6 +69,7 @@ import { publicNames } from '../groups/playerNamePrivacy'
 import {
   HIGHLIGHT_EVENT_COLUMNS,
   highlightEvent,
+  highlightWalls,
   withDropped
 } from '../highlights'
 import { cleanBody } from '../jsonBody'
@@ -78,6 +79,7 @@ import type { MediaContext } from '../media/mediaContext'
 import { posterSecond, posterUrl, warmPosters } from '../media/posters'
 import { stillUrl } from '../media/stills'
 import { warmVideoStills } from '../media/videoStills'
+import { bracketAnchors } from '../media/wallTimeline'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
@@ -941,15 +943,27 @@ export function teamRoutes(
       const teams = await teamStandings(db)
 
       const settings = await highlightSettings(db)
+      // `undefined` keeps a play nobody has looked at; `[]` drops one that
+      // was looked at and credited to nobody.
+      const plays = events.map(row =>
+        highlightEvent(row, credits.get(row.id), nameOf)
+      )
+      const placed = {
+        id: videoId,
+        startAt: video.startAt == null ? null : new Date(video.startAt),
+        syncOffsetSec: video.syncOffsetSec,
+        durationSec: video.durationSec
+      }
+      // One anchor read places every play of the game in this recording;
+      // the stills and `whyEmpty` are worked out from its answer.
+      const placement = (
+        await bracketAnchors(db, [
+          { video: placed, walls: highlightWalls(plays, settings) }
+        ])
+      ).get(videoId)
       const computed = withDropped(
-        // `undefined` keeps a play nobody has looked at; `[]` drops one that
-        // was looked at and credited to nobody.
-        events.map(row => highlightEvent(row, credits.get(row.id), nameOf)),
-        {
-          startAt: video.startAt == null ? null : new Date(video.startAt),
-          syncOffsetSec: video.syncOffsetSec,
-          durationSec: video.durationSec
-        },
+        plays,
+        { ...placed, placement },
         settings,
         teams
       )
@@ -979,7 +993,9 @@ export function teamRoutes(
       }))
 
       res.json({
-        withheld: whyEmpty(highlights, events, video),
+        withheld: whyEmpty(highlights, events, {
+          placeable: placement != null && placement.read !== 'none'
+        }),
         // How many plays were left out because nobody could be named on them.
         // An empty list can then say which kind of empty it is.
         droppedCount: computed.dropped,

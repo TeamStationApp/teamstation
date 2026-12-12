@@ -153,6 +153,21 @@ function filledAfter(source: WallSource): number {
 }
 
 /**
+ * How far the pictures run on past point `a` when `a` and `b` split
+ * (`splitsAt`): to `b`'s media time across a closed reconnect, where the
+ * media never stopped, and one point's spacing across a filled hole, where
+ * the pictures stopped and the filler began.
+ */
+export function pictureRunMs(
+  a: WallAnchor,
+  b: WallAnchor,
+  source: WallSource
+): number {
+  const media = b[0] - a[0]
+  return Math.max(0, media > filledAfter(source) ? spacingOf(source) : media)
+}
+
+/**
  * The wall spans a recording has pictures for, in order.
  *
  * Walks the points in media order and starts a new span wherever `splitsAt`
@@ -181,9 +196,7 @@ export function coverageOf(
     const a = anchors[i - 1]
     const b = anchors[i]
     if (source === 'start' || !splitsAt(a, b, source)) continue
-    const media = b[0] - a[0]
-    const ran = media > filledAfter(source) ? spacingOf(source) : media
-    spans.push([from, a[1] + Math.max(0, ran)])
+    spans.push([from, a[1] + pictureRunMs(a, b, source)])
     from = b[1]
   }
   const last = anchors[anchors.length - 1]
