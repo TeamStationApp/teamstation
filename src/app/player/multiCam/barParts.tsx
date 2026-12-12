@@ -5,6 +5,7 @@ import { ButtonIcon } from '../../components/ButtonIcon'
 import type { IconName } from '../../components/Icon'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { gameLabel, type WallSpan } from '../gameClock'
 import { type PlacedIcon, placeIcons } from '../pressGrid'
 import { intersects } from '../scoreboardOverlay/overlayLayout'
 import type { Window } from '../wallClock'
@@ -32,9 +33,12 @@ export function barHeightRem(theme: Theme): number {
 export interface BarAngle {
   id: string
   name: string
-  /** The stretch of wall-clock time this camera actually covers. */
-  fromMs: number
-  toMs: number
+  /**
+   * The stretches of wall-clock time this camera actually has pictures for,
+   * in order: one for a recording that never stopped, and a gap in the strip
+   * wherever it dropped out.
+   */
+  spans: WallSpan[]
 }
 
 /** The bar's left edge, width and distance up from the bottom. */
@@ -50,6 +54,12 @@ export interface MultiCamBarProps {
   window: Window
   atMs: number
   angles: BarAngle[]
+  /**
+   * The game's start on the wall (`GameClock.zeroMs`): the bar's times and
+   * its slider's value are read from it (`barReading`). None for a lone
+   * recording no clock places, which reads on its own media time.
+   */
+  zeroMs?: number | null
   /**
    * Where the drawn track is, in the press layer's coordinates, whenever it
    * is laid out: a press on the bottom row of the press grid lands where the
@@ -78,9 +88,93 @@ export function fractionOf(take: Window, ms: number): number {
 }
 
 /**
+ * The share of the window under which a gap between two of a camera's spans
+ * is not drawn: a fraction of a pixel on any track, so a flaky link's many
+ * short drop-outs over a long game do not each become a view.
+ */
+export const MERGE_FRACTION = 1 / 1000
+
+/**
+ * The spans to draw on a track spanning `take`: those whose gap is under
+ * `MERGE_FRACTION` of it joined, so a row has at most about a thousand
+ * segments however many holes the camera has.
+ */
+export function drawnSpans(take: Window, spans: WallSpan[]): WallSpan[] {
+  const least = Math.max(0, take.toMs - take.fromMs) * MERGE_FRACTION
+  const drawn: WallSpan[] = []
+  for (const [fromMs, toMs] of spans) {
+    const last = drawn.at(-1)
+    if (last != null && fromMs - last[1] < least)
+      drawn[drawn.length - 1] = [last[0], Math.max(last[1], toMs)]
+    else drawn.push([fromMs, toMs])
+  }
+  return drawn
+}
+
+/** Whether two bars' angles draw the same rows: by value, not identity. */
+function sameAngles(a: BarAngle[], b: BarAngle[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  return a.every((angle, index) => {
+    const other = b[index]
+    return (
+      angle.id === other.id &&
+      angle.spans.length === other.spans.length &&
+      angle.spans.every(
+        ([fromMs, toMs], at) =>
+          other.spans[at][0] === fromMs && other.spans[at][1] === toMs
+      )
+    )
+  })
+}
+
+/**
+ * Each camera's row of spans. Its own memoized component, given only the
+ * window and the spans: the playhead's every move (a drag, at a frame a
+ * time) draws the played part and the head again, not every span.
+ */
+const CoverageRows = React.memo(
+  function CoverageRows(props: {
+    fromMs: number
+    toMs: number
+    angles: BarAngle[]
+  }): React.ReactElement {
+    const { fromMs: start, toMs: end, angles } = props
+    const take = { fromMs: start, toMs: end }
+    const theme = useTheme()
+    const styles = getBarStyles(theme)
+    return (
+      <>
+        {angles.flatMap((angle, index) =>
+          drawnSpans(take, angle.spans).map(([fromMs, toMs]) => (
+            <View
+              key={`${angle.id}:${fromMs}`}
+              testID={`trackStrip-${angle.id}`}
+              style={[
+                styles.coverage,
+                {
+                  top: index * theme.rem(0.3125),
+                  left: `${fractionOf(take, fromMs) * 100}%`,
+                  width: `${(fractionOf(take, toMs) - fractionOf(take, fromMs)) * 100}%`
+                }
+              ]}
+            />
+          ))
+        )}
+      </>
+    )
+  },
+  (before, after) =>
+    before.fromMs === after.fromMs &&
+    before.toMs === after.toMs &&
+    sameAngles(before.angles, after.angles)
+)
+
+/**
  * The visible strip of the track: one line per camera, so what each was there
  * for is visible rather than discovered by scrubbing into an empty tile, the
- * part played, and the playhead.
+ * part played, and the playhead. Each of a camera's spans is a `coverage`
+ * segment on its row, so a hole reads as a gap in its strip.
  */
 export function TrackStrips(props: {
   take: Window
@@ -92,19 +186,7 @@ export function TrackStrips(props: {
   const styles = getBarStyles(theme)
   return (
     <>
-      {angles.map((angle, index) => (
-        <View
-          key={angle.id}
-          style={[
-            styles.coverage,
-            {
-              top: index * theme.rem(0.3125),
-              left: `${fractionOf(take, angle.fromMs) * 100}%`,
-              width: `${(fractionOf(take, angle.toMs) - fractionOf(take, angle.fromMs)) * 100}%`
-            }
-          ]}
-        />
-      ))}
+      <CoverageRows fromMs={take.fromMs} toMs={take.toMs} angles={angles} />
       <View
         style={[styles.played, { width: `${fractionOf(take, atMs) * 100}%` }]}
       />
@@ -267,6 +349,13 @@ export function exitTopClear(
   return y
 }
 
+/**
+ * The game clock's label (`gameClock.ts`): the signed time from the game's
+ * start, `0:01:00` after it and `-1:00` before it. Beside `clock`, which
+ * stays for a recording no clock places and its other uses.
+ */
+export { gameLabel }
+
 /** `1:04:11` into the take, counted from when the first camera started. */
 export function clock(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000))
@@ -277,6 +366,40 @@ export function clock(ms: number): string {
   return hours > 0
     ? `${hours}:${pad(minutes)}:${pad(seconds)}`
     : `${minutes}:${pad(seconds)}`
+}
+
+/**
+ * What the bar says: the time at the playhead and at the window's end, and
+ * the slider's accessible value in whole seconds (`min`, `max`, `now`).
+ *
+ * On the game clock, the signed time from the game's start (`gameLabel`),
+ * so the full screen reads as the card does and a moment before the start
+ * reads, and is announced, as negative. A lone recording no clock places
+ * (`zeroMs` none) reads on its own media time from the window's start
+ * (`clock`), as the bar always did.
+ */
+export function barReading(
+  take: Window,
+  atMs: number,
+  zeroMs: number | null | undefined
+): { at: string; end: string; min: number; max: number; now: number } {
+  const seconds = (ms: number): number => Math.round(ms / 1000)
+  if (zeroMs == null) {
+    return {
+      at: clock(atMs - take.fromMs),
+      end: clock(take.toMs - take.fromMs),
+      min: 0,
+      max: seconds(Math.max(1, take.toMs - take.fromMs)),
+      now: seconds(atMs - take.fromMs)
+    }
+  }
+  return {
+    at: gameLabel(atMs - zeroMs),
+    end: gameLabel(take.toMs - zeroMs),
+    min: seconds(take.fromMs - zeroMs),
+    max: seconds(take.toMs - zeroMs),
+    now: seconds(atMs - zeroMs)
+  }
 }
 
 export const getBarStyles = cacheStyles((theme: Theme) => ({

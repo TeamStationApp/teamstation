@@ -382,7 +382,20 @@ export type Pushed =
       autoPlay?: boolean | 'live'
       /** Which video, and where in it, from a link to a moment. */
       videoId?: string
+      /**
+       * An older link's moment (`t=`): seconds into `videoId`, or into the
+       * take of `angles`. The game screen places it and rewrites it to
+       * `gameAt`.
+       */
       at?: number
+      /** The moment on the game clock (`gt=`): signed seconds from the game's start. */
+      gameAt?: number
+      /**
+       * A highlight chosen on another page: its own wall times, where the
+       * player opens and stops. Never written to the address.
+       */
+      atWallMs?: number
+      highlightUntilWallMs?: number
       /** The angles showing at once, in the order they are laid out. */
       angles?: string[]
       /** Which angle is heard, and which fills the picture. */
@@ -3939,7 +3952,7 @@ function Shell(props: AppProps): React.ReactElement {
             })
           )
         }}
-        onOpenMoment={(gameId, videoId, atSec, title, untilSec) => {
+        onOpenMoment={(gameId, videoId, atSec, title, untilSec, wall) => {
           push({
             name: 'game',
             gameId,
@@ -3947,7 +3960,13 @@ function Shell(props: AppProps): React.ReactElement {
             videoId,
             at: atSec,
             autoPlay: true,
-            ...(untilSec == null ? {} : { highlightUntil: untilSec })
+            ...(untilSec == null ? {} : { highlightUntil: untilSec }),
+            ...(wall?.startWallMs == null
+              ? {}
+              : { atWallMs: wall.startWallMs }),
+            ...(wall?.endWallMs == null
+              ? {}
+              : { highlightUntilWallMs: wall.endWallMs })
           })
         }}
         onRemovedFromTeam={(teamId, name, notice) => {
@@ -4273,6 +4292,9 @@ function Shell(props: AppProps): React.ReactElement {
         autoPlay={top.autoPlay}
         initialVideoId={top.videoId}
         startAtSec={top.at}
+        gameAt={top.gameAt}
+        startAtWallMs={top.atWallMs}
+        highlightUntilWallMs={top.highlightUntilWallMs}
         onTab={next => {
           writeTop(current => {
             const held = current[tab]
@@ -4305,7 +4327,9 @@ function Shell(props: AppProps): React.ReactElement {
           if (next.from === null && top.from != null && live())
             stepBackTo(routeOf(tab, withAngles(top, next), filters))
         }}
-        onMoment={(videoId, atSec) => {
+        onMoment={(videoId, moment) => {
+          // In place: the moment the reader is at is the address's, not a
+          // page of its own in the history.
           markInPlace(true)
           writeTop(current => {
             const held = current[tab]
@@ -4313,7 +4337,15 @@ function Shell(props: AppProps): React.ReactElement {
             if (last?.name !== 'game') return current
             return {
               ...current,
-              [tab]: [...held.slice(0, -1), { ...last, videoId, at: atSec }]
+              [tab]: [
+                ...held.slice(0, -1),
+                {
+                  ...last,
+                  videoId,
+                  at: moment.gameAt == null ? moment.at : undefined,
+                  gameAt: moment.gameAt
+                }
+              ]
             }
           })
         }}
@@ -4959,9 +4991,14 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
           tab: route.tab,
           // A link to a moment plays it; one to a game's Videos plays it if live.
           autoPlay:
-            route.at != null ? true : route.tab === 'watch' ? 'live' : false,
+            route.at != null || route.gameAt != null
+              ? true
+              : route.tab === 'watch'
+                ? 'live'
+                : false,
           videoId: route.videoId,
           at: route.at,
+          gameAt: route.gameAt,
           angles: route.angles,
           audio: route.audio,
           zoom: route.zoom
@@ -5155,6 +5192,7 @@ function routeOf(
       tab: top.tab,
       videoId: top.videoId,
       at: top.at,
+      gameAt: top.gameAt,
       angles: top.angles,
       audio: top.audio,
       zoom: top.zoom

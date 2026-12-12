@@ -55,20 +55,39 @@ export function useVideoListRefresh(options: {
 
 /**
  * Which video a game page opens on: a live one whose camera is sending now,
- * then any live one, then one that is ready, then any.
+ * then any live one, then the ready one that started first, then any.
  *
  * A video stays live after its camera drops, so the recording can resume on
  * the same row, and the first live one in the list was often a camera that
  * had stopped while another went on sending: "Watch live" opened on a picture
  * that never moved.
+ *
+ * A recorded game opens at its earliest picture, on the angle that has it
+ * (the game clock's `firstPictureMs`, which the page confirms once the clock
+ * answers): the earliest start is that angle in the common case, so the
+ * page attaches it first rather than the first in the list and then another.
  */
 export function openingVideo(videos: VideoSummary[]): VideoSummary | undefined {
   return (
     videos.find(item => item.status === 'live' && item.receiving) ??
     videos.find(item => item.status === 'live') ??
-    videos.find(item => item.status === 'ready') ??
+    earliestStart(videos.filter(item => item.status === 'ready')) ??
     videos[0]
   )
+}
+
+/** The video that started first; one with no start after any with one. */
+function earliestStart(videos: VideoSummary[]): VideoSummary | undefined {
+  let first: VideoSummary | undefined
+  let firstMs = Infinity
+  for (const item of videos) {
+    const ms = item.startAt == null ? NaN : Date.parse(item.startAt)
+    if (Number.isFinite(ms) && ms < firstMs) {
+      first = item
+      firstMs = ms
+    }
+  }
+  return first ?? videos[0]
 }
 
 /**
