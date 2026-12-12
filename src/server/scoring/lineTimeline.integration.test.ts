@@ -23,7 +23,9 @@ import {
   addScorableTeams,
   scratchDatabase
 } from '../../test/scoreboardKit'
+import { importScored, rosterSetup } from '../../test/scoredPlays'
 import type { Database } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import {
   computeLineTimeline,
@@ -144,6 +146,8 @@ describe('the line timeline (U2)', function () {
   before(async function () {
     ;({ db, drop } = await scratchDatabase('line_timeline'))
     context = await addScorableTeams(db, { home: 'Owls', away: 'Herons' })
+    // On their teams' rosters, so an import can name them.
+    await rosterSetup(db, context.setup)
   })
 
   beforeEach(function () {
@@ -238,7 +242,26 @@ describe('the line timeline (U2)', function () {
     expect(await computeLineTimeline(db, 'gam_nothere')).equals(undefined)
   })
 
-  it("follows an imported game's plays at their ends", async function () {
+  it("steps an imported game at its source's times, days before the import", async function () {
+    const gameId = await newGame()
+    const actions = [...homeRun, ...single, ...strikeout]
+    const start = clock - 3 * 86_400_000
+    const times = actions.map((_, i) => start + i * 1000)
+    await importScored(db, gameId, actions, {
+      lineups: context,
+      timeOf: i => times[i]
+    })
+    const steps = (await computeLineTimeline(db, gameId))!.steps
+    expect(steps).deep.equals(expected(gameId, actions, times))
+    expect(steps.at(-1)!.line.away).deep.equals({
+      innings: [1],
+      r: 1,
+      h: 2,
+      e: 0
+    })
+  })
+
+  it("follows a legacy imported game's record-less plays at their ends", async function () {
     const gameId = await newGame()
     const at = (seconds: number): string =>
       new Date(clock + seconds * 1000).toISOString()
@@ -260,19 +283,15 @@ describe('the line timeline (U2)', function () {
       count: { outs: 3 },
       result: { eventType, awayScore: score[0], homeScore: score[1] }
     })
-    await postGamePlays(
-      db,
-      gameId,
-      asPostEventsBody({
-        plays: [
-          play(0, 1, 'top', 10, [1, 0], 'home_run'),
-          play(1, 1, 'bottom', 20, [1, 0], 'strikeout'),
-          play(2, 2, 'top', 30, [1, 0], 'field_error')
-        ],
-        mode: 'replace',
-        source: { system: 'external' }
-      })
-    )
+    await storeLegacyGame(db, gameId, {
+      plays: [
+        play(0, 1, 'top', 10, [1, 0], 'home_run'),
+        play(1, 1, 'bottom', 20, [1, 0], 'strikeout'),
+        play(2, 2, 'top', 30, [1, 0], 'field_error')
+      ],
+      mode: 'replace',
+      source: { system: 'external' }
+    })
     const steps = (await computeLineTimeline(db, gameId))!.steps
     expect(steps.map(step => step.at)).deep.equals([
       clock + 10_000,

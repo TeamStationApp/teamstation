@@ -15,6 +15,7 @@ import {
   asCurrentPlay,
   asGumboPlay,
   asPostEventsBody,
+  isTurnAtBat,
   withTeamStationNames
 } from './gumboPlay'
 
@@ -28,6 +29,23 @@ const correction = {
 }
 
 describe('a Gumbo play', function () {
+  it('is a turn at bat unless it is a lineup change or a placeholder', function () {
+    const play = (eventType: string): Parameters<typeof isTurnAtBat>[0] =>
+      asGumboPlay({
+        ...correction,
+        result: { ...correction.result, eventType }
+      })
+    expect(isTurnAtBat(play('strikeout'))).equals(true)
+    expect(isTurnAtBat(play('stolen_base_2b'))).equals(true)
+    for (const eventType of [
+      'score_correction',
+      'final_score',
+      'game_advisory',
+      'defensive_substitution'
+    ])
+      expect(isTurnAtBat(play(eventType)), eventType).equals(false)
+  })
+
   it('carries scoring ancestry through the live wire cleaner', () => {
     const scoringHistory = [asGumboPlay(correction)]
     const body = liveEventsBody({ plays: [], remove: [], scoringHistory })
