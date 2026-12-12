@@ -11542,6 +11542,55 @@ export function openApiDocument(version: string): OpenApiDocument {
           }
         }
       },
+      '/games/{gameId}/game-clock': {
+        get: {
+          summary: 'The game on one clock, and what each angle covers',
+          description:
+            '`{ zeroMs, firstPictureMs, angles, live }`. `zeroMs` is the ' +
+            "game's start (epoch ms): zero on the game clock, which reads " +
+            'negative before it. `firstPictureMs` is the earliest first ' +
+            "picture of the game's visible (not hidden, not replaced) " +
+            'videos, where playback opens, or null with none placed. ' +
+            '`angles` lists each visible video in the order the game lists ' +
+            'them: `{ videoId, label, spans, source, confidence, live, ' +
+            'throughMs, unplaceable }`. `spans` are `[fromMs, toMs]` ' +
+            'server-clock stretches the video has pictures for, of the ' +
+            'anchors this answer read: a reconnect the recording closed, or ' +
+            'a stretch of filled media with no anchor, is a gap between two ' +
+            'spans. `source` and `confidence` are as the wall timeline ' +
+            'says. `throughMs` is the media time of the last anchor read, ' +
+            'or null with none. `unplaceable` is true for a video with no ' +
+            'start and no anchors, listed with no spans. `live` is true ' +
+            'while any angle is still streaming. 404 for no such game, or ' +
+            'one this caller cannot see.',
+          security: [{ bearer: [] }],
+          parameters: [
+            gameIdParam,
+            {
+              name: 'after',
+              in: 'query',
+              schema: { type: 'string' },
+              description:
+                "Each angle's cursor, `<videoId>:<mediaMs>` comma-separated " +
+                '(at most 64): its `throughMs` from the last answer. An ' +
+                'angle named is read from that anchor on, and its `spans` ' +
+                'start there, to be joined to the spans the caller holds; an ' +
+                'angle not named is read whole. Omitted, every angle whole.'
+            }
+          ],
+          responses: {
+            200: {
+              description:
+                '`{ zeroMs, firstPictureMs, angles, live }`, each angle ' +
+                '`{ videoId, label, spans, source, confidence, live, ' +
+                'throughMs, unplaceable }`'
+            },
+            400: errorResponse,
+            401: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
       '/videos/{videoId}': {
         delete: {
           summary: 'Delete a recording, its files, and its copy in the Space',

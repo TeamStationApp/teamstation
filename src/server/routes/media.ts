@@ -9,6 +9,7 @@ import {
 } from '../../common/errors'
 import { adminScopes, canSeeGame, visibleScopes } from '../access'
 import type { Database } from '../db/database'
+import { requireVisibleGame } from '../events/requireVisibleGame'
 import { deleteVideo } from '../media/deleteVideo'
 import { videoFrameSource } from '../media/locations'
 import type { FeedHolder, MediaContext } from '../media/mediaContext'
@@ -31,7 +32,7 @@ import {
   stillSubject
 } from '../media/stills'
 import type { VideoPath } from '../media/videoPrefix'
-import { readWallTimeline } from '../media/wallTimeline'
+import { gameClockOf, readWallTimeline } from '../media/wallTimeline'
 import { setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
@@ -153,6 +154,26 @@ export function mediaRoutes(
       if (!canSeeGame(scopes, video)) throw membersOnly()
 
       res.json(await readWallTimeline(db, video, afterMs))
+    })
+  )
+
+  /**
+   * The game on one clock: zero at its start, and the wall spans each of its
+   * visible angles has pictures for. The game's to read: anybody it is not
+   * visible to gets 404. A live game's players poll it, each sending back
+   * every angle's `throughMs` in `after`, and are answered the spans from
+   * there on.
+   */
+  router.get(
+    '/games/:gameId/game-clock',
+    requireActor,
+    withAsync(async (req, res) => {
+      const actor = req.actor
+      if (actor == null) throw unauthorized()
+      const gameId = pathParam(req.params.gameId)
+      const cursors = cursorsParam(req.query.after)
+      await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
+      res.json(await gameClockOf(db, gameId, cursors))
     })
   )
 
@@ -584,6 +605,34 @@ function afterMsParam(value: unknown): number | undefined {
     throw badRequest('afterMs must be a whole number of milliseconds.')
   }
   return ms
+}
+
+/** The most angles one `after` may name. */
+const MAX_CURSORS = 64
+
+/**
+ * `after`: each angle's cursor, `<videoId>:<mediaMs>`, comma-separated, or
+ * absent. Each media time as `afterMs` takes it.
+ */
+function cursorsParam(value: unknown): Map<string, number> {
+  const cursors = new Map<string, number>()
+  if (value == null || value === '') return cursors
+  if (typeof value !== 'string') {
+    throw badRequest('after must be videoId:mediaMs pairs.')
+  }
+  const pairs = value.split(',')
+  if (pairs.length > MAX_CURSORS) {
+    throw badRequest(`after may name at most ${MAX_CURSORS} videos.`)
+  }
+  for (const pair of pairs) {
+    const match = /^([^:,]+):(\d+)$/.exec(pair)
+    const ms = match == null ? NaN : Number(match[2])
+    if (match == null || !Number.isSafeInteger(ms) || ms > MAX_MEDIA_MS) {
+      throw badRequest('after must be videoId:mediaMs pairs.')
+    }
+    cursors.set(match[1], ms)
+  }
+  return cursors
 }
 
 function pathParam(value: string | string[] | undefined): string {
