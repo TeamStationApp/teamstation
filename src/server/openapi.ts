@@ -7397,7 +7397,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             're-synced video fixes them all at once. A highlight is a ' +
             'timestamp into the full video, never a separate clip: it starts ' +
             'at `startOffsetSec` and stops at `endOffsetSec`, the node’s ' +
-            '`highlights.tailSec` past the play or the end of the recording. When the ' +
+            '`highlights.tailSec` past the play or where the recording’s ' +
+            'pictures stop first, at a hole or at its end. Plays are placed ' +
+            'by the video’s wall anchors (by its start when it has none): a ' +
+            'play in one of the recording’s holes, or outside it, is not in ' +
+            'the list. `startWallMs`, `playWallMs` and `endWallMs` are the ' +
+            'lead-in, the play and the tail on the server’s wall clock in ms, ' +
+            'the same on every angle of the game. When the ' +
             "game's plays did not add up to its imported line score, " +
             '`withheld` is `scoreMismatch` and the list is empty. Guests and ' +
             'nonmembers may read the list and signed stills; playback remains members-only.',
@@ -7588,7 +7594,11 @@ export function openApiDocument(version: string): OpenApiDocument {
             'narrow the games the same way `/players/{userId}/stats` does, ' +
             'before the page is cut; `teamId` is the team the player played ' +
             'for. With none of them the answer is the career. Each highlight ' +
-            'plays from `startOffsetSec` to `endOffsetSec`.',
+            'plays from `startOffsetSec` to `endOffsetSec` of `videoId`, the ' +
+            'first of the game’s videos with a picture of the play (a ' +
+            'recording with a hole at that moment gives way to the next); ' +
+            '`startWallMs`, `playWallMs` and `endWallMs` are its lead-in, play ' +
+            'and tail on the server’s wall clock in ms.',
           security: [{ bearer: [] }],
           parameters: [
             userIdParam,

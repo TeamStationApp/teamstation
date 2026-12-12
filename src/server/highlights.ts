@@ -5,6 +5,11 @@ import { completedPlayTag, type TagDocument } from '../common/eventTags'
 import { eventTypeName } from '../common/gumboEventTypes'
 import { creditLabel, type NameOf } from '../common/scoring/storedNames'
 import type { EventsTable } from './db/database'
+import {
+  startPlacement,
+  type VideoPlacement,
+  type WallPlace
+} from './media/wallTimeline'
 import type { HighlightSettings } from './settings'
 
 /**
@@ -222,6 +227,12 @@ export interface HighlightVideo {
   startAt: Date | null
   syncOffsetSec: number
   durationSec: number | null
+  /**
+   * Where each wall time falls in the recording, read from its wall anchors
+   * (`bracketAnchors`). Without one the recording is placed from `startAt`
+   * (`startPlacement`), as a recording with no anchors is.
+   */
+  placement?: VideoPlacement
 }
 
 export interface Highlight {
@@ -240,10 +251,23 @@ export interface Highlight {
   /** Where the play itself is, for a still or a marker. */
   playOffsetSec: number
   /**
-   * Where the highlight stops: `tailSec` past the play, or the end of the
-   * recording where that comes first.
+   * Where the highlight stops: `tailSec` past the play, or where the
+   * recording's pictures stop first, at a hole or at its end.
    */
   endOffsetSec: number
+  /**
+   * The lead-in and the play on the server's wall clock, in ms: the play's
+   * own moments, the same on every angle of its game (a lead-in in a hole
+   * parks a player that seeks by wall time until the pictures come back),
+   * where the offsets above are this recording's positions of them.
+   */
+  startWallMs: number
+  playWallMs: number
+  /**
+   * Where the highlight stops on the wall clock: `tailSec` past the play, or
+   * where this recording's pictures stop first, as `endOffsetSec` does.
+   */
+  endWallMs: number
   /**
    * When the play happened, by the clock on the wall.
    *
@@ -257,10 +281,17 @@ export interface Highlight {
   isScoringPlay: boolean
 }
 
+/** A play's lead-in, moment and tail on the wall clock, in ms. */
+export interface PlayMoments {
+  startMs: number
+  playMs: number
+  endMs: number
+}
+
 /**
- * Turns plays into seek points in one video.
- *
- * The timing, in order:
+ * When a play happened, and where its highlight starts and stops, on the
+ * wall clock; null for a play that has no highlight to place (hidden, or
+ * with no time).
  *
  * 1. The end time, or the start time when there is none, is when the
  *    scorekeeper **tapped**, which is `lagSec` after the play. Subtract the
@@ -269,9 +300,69 @@ export interface Highlight {
  *    per-play correction, not a second lead setting.
  * 3. Back up by the lead for that event type, so the viewer sees the wind-up
  *    rather than landing on the contact.
- * 4. Convert to an offset in this video, allowing for the video's own clock
- *    correction.
- * 5. Stop `tailSec` after the play, or where the recording stops.
+ * 4. Stop `tailSec` after the play.
+ */
+export function playMoments(
+  event: Pick<
+    HighlightEvent,
+    'hidden' | 'startTime' | 'endTime' | 'timeNudgeSec' | 'eventType'
+  >,
+  settings: HighlightSettings
+): PlayMoments | null {
+  if (event.hidden) return null
+  const tappedAt = event.endTime ?? event.startTime
+  if (tappedAt == null) return null
+  const tapMs = tappedAt.getTime() + event.timeNudgeSec * 1000
+  const playMs = tapMs - settings.lagSec * 1000
+  return {
+    startMs: playMs - leadFor(event.eventType, settings) * 1000,
+    playMs,
+    endMs: playMs + settings.tailSec * 1000
+  }
+}
+
+/**
+ * Each play's stretch from its lead-in to its tail on the wall clock, for
+ * `bracketAnchors` to read whole: `withDropped` places every wall time in it
+ * and bounds the highlight to the pictures around the play (`run`).
+ */
+export function highlightSpans(
+  events: HighlightEvent[],
+  settings: HighlightSettings
+): Array<[number, number]> {
+  return events.flatMap(event => {
+    const moments = playMoments(event, settings)
+    return moments == null ? [] : [[moments.startMs, moments.endMs]]
+  })
+}
+
+/** Every wall time `withDropped` places for these plays, for `bracketAnchors`. */
+export function highlightWalls(
+  events: HighlightEvent[],
+  settings: HighlightSettings
+): number[] {
+  return events.flatMap(event => {
+    const moments = playMoments(event, settings)
+    return moments == null
+      ? []
+      : [moments.startMs, moments.playMs, moments.endMs]
+  })
+}
+
+/**
+ * Turns plays into seek points in one video.
+ *
+ * Each play's moments (`playMoments`) are placed in the recording by its
+ * wall anchors (`VideoPlacement`), or by its start where it has none:
+ *
+ * - A play whose moment falls in one of the recording's holes, before its
+ *   first picture or after its last is not in this recording. That is normal
+ *   for a game recorded in two parts, or an angle that dropped out.
+ * - A lead-in before the first picture starts at it, and one in a hole or
+ *   across one where the pictures come back.
+ * - A tail that runs into a hole or across one stops where the pictures
+ *   stopped, and one past the end at the end; its wall time (`endWallMs`)
+ *   stops there with it.
  *
  * Plays are returned in game order, oldest first, which is how a game is read.
  */
@@ -298,14 +389,13 @@ export function withDropped(
   teams = new Map<string, TeamStanding>()
 ): { highlights: Highlight[]; dropped: number } {
   let dropped = 0
-  if (video.startAt == null) return { highlights: [], dropped }
-  const videoStartMs = video.startAt.getTime()
+  const placement = video.placement ?? startPlacement(video)
+  if (placement.read === 'none') return { highlights: [], dropped }
 
   const highlights: Highlight[] = []
   for (const event of events) {
-    if (event.hidden) continue
-    const tappedAt = event.endTime ?? event.startTime
-    if (tappedAt == null) continue
+    const moments = playMoments(event, settings)
+    if (moments == null) continue
     // A fielding error is nobody's highlight: not the fielder's, and not the
     // batter's either, who reached on somebody else's mistake. A person who
     // gave the play a title of their own has said otherwise, and that stands.
@@ -313,23 +403,30 @@ export function withDropped(
       continue
     }
 
-    const tapMs = tappedAt.getTime() + event.timeNudgeSec * 1000
-    const playMs = tapMs - settings.lagSec * 1000
-    const lead = leadFor(event.eventType, settings)
-    const startMs = playMs - lead * 1000
-
-    const playOffsetSec = toOffset(playMs, videoStartMs, video.syncOffsetSec)
-    const startOffsetSec = toOffset(startMs, videoStartMs, video.syncOffsetSec)
-    const tailOffsetSec = toOffset(
-      playMs + settings.tailSec * 1000,
-      videoStartMs,
-      video.syncOffsetSec
-    )
-
-    // A play before the recording started, or after it stopped, is not in this
-    // video. That is normal for a game recorded in two parts.
-    if (playOffsetSec < 0) continue
-    if (video.durationSec != null && playOffsetSec > video.durationSec) continue
+    // A play this recording has no picture of is not in it: before it
+    // started, after it stopped, or in one of its holes.
+    const play = placement.place(moments.playMs)
+    if (play.in !== 'picture') continue
+    const { playMs } = moments
+    // The lead-in and the tail stay on the pictures around the play: a hole
+    // between them and the play, even one they cross whole, bounds them.
+    const [fromMs, toMs] = placement.run(playMs, moments.startMs, moments.endMs)
+    const fromPlace = placement.place(fromMs)
+    const toPlace = placement.place(toMs)
+    const startMediaMs = leadInMs(fromPlace, play.mediaMs)
+    const endMediaMs = tailMs(toPlace, play.mediaMs)
+    const playOffsetSec = toOffset(play.mediaMs)
+    const startOffsetSec = toOffset(startMediaMs)
+    const endOffsetSec = toOffset(endMediaMs)
+    // The tail on the wall clock is where this recording's pictures stop, so
+    // a player that ends a highlight by wall time stops there too.
+    const tailCut =
+      toMs !== moments.endMs ||
+      toPlace.in !== 'picture' ||
+      toPlace.mediaMs !== endMediaMs
+    const endWallMs = tailCut
+      ? playMs + (endMediaMs - play.mediaMs)
+      : moments.endMs
 
     // A play yields one or more credited outcomes, and they are grouped back
     // together when they were logged close enough to be one moment: a walk
@@ -364,12 +461,12 @@ export function withDropped(
         credits: shown
       }),
       playAt: new Date(playMs),
-      startOffsetSec: Math.max(0, startOffsetSec),
+      startOffsetSec,
       playOffsetSec,
-      endOffsetSec:
-        video.durationSec == null
-          ? tailOffsetSec
-          : Math.min(tailOffsetSec, video.durationSec),
+      endOffsetSec,
+      startWallMs: moments.startMs,
+      playWallMs: playMs,
+      endWallMs,
       eventType: event.eventType,
       isScoringPlay:
         event.isScoringPlay || shown.some(o => o.eventType === 'run')
@@ -391,12 +488,41 @@ export function leadFor(
     : settings.leadSec
 }
 
-function toOffset(
-  atMs: number,
-  videoStartMs: number,
-  syncOffsetSec: number
-): number {
-  return Math.round(((atMs - videoStartMs) / 1000 + syncOffsetSec) * 10) / 10
+/** A media time in ms as a highlight's offset: seconds, to a tenth. */
+function toOffset(mediaMs: number): number {
+  return Math.round(mediaMs / 100) / 10
+}
+
+/**
+ * Where the lead-in starts: at its moment, at the first picture when that is
+ * earlier, and where the pictures come back when it is in a hole.
+ */
+function leadInMs(place: WallPlace, playMediaMs: number): number {
+  switch (place.in) {
+    case 'picture':
+      return Math.max(0, place.mediaMs)
+    case 'hole':
+      return Math.min(place.resumeMs, playMediaMs)
+    default:
+      return 0
+  }
+}
+
+/**
+ * Where the tail stops: at its moment, where the pictures stopped when it
+ * runs into a hole, and at the end of the media when past it.
+ */
+function tailMs(place: WallPlace, playMediaMs: number): number {
+  switch (place.in) {
+    case 'picture':
+      return place.mediaMs
+    case 'hole':
+      return Math.max(place.stopMs, playMediaMs)
+    case 'after':
+      return Math.max(place.endMs, playMediaMs)
+    default:
+      return playMediaMs
+  }
 }
 
 /**
