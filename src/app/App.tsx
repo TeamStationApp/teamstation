@@ -3055,6 +3055,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         leagueId={top.leagueId}
         seasonId={top.seasonId}
+        onNotice={notify}
       />
     ) : top.name === 'fieldManager' ? (
       <FieldManagerScreen
@@ -3088,6 +3089,7 @@ function Shell(props: AppProps): React.ReactElement {
             ...venueLeagueContext(top.leagueId)
           })
         }}
+        onNotice={notify}
       />
     ) : top.name === 'venueField' ? (
       <FieldScreen
@@ -3097,6 +3099,7 @@ function Shell(props: AppProps): React.ReactElement {
         fieldId={top.fieldId}
         leagueId={top.leagueId}
         onGone={pop}
+        onNotice={notify}
       />
     ) : top.name === 'seasonTimeFrame' ? (
       <SeasonTimeFrameScreen

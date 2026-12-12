@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { weekSaved } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   fillLabel,
@@ -15,6 +16,7 @@ import {
   pageHolds,
   pageText,
   stagePaths,
+  tapLabel,
   tapText
 } from '../../../rigs/schedule/seasonStages'
 
@@ -22,8 +24,8 @@ import {
  * A venue with no fields offers a whole "Add field" row in place of the
  * header's Add (legacy F5 and I3b, `src/app/autoSchedulerFixes{,IOS}.e2e.ts`).
  * On the web, Add field lists T-ball and 46/60 as two sizes, the row gives way
- * to the header's Add once a field exists, and a day turned open fills 9 to
- * 5. On the iPhone the row's icon tile draws its plus from the app's icon
+ * to the header's Add once a field exists, and a day turned on is open all
+ * day. On the iPhone the row's icon tile draws its plus from the app's icon
  * font.
  */
 
@@ -98,19 +100,16 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
       ])
     }
   })
-  // Monday, opened from Closed, fills 9:00 AM to 5:00 PM.
-  await web.m.tapOn({
-    css: labelCss('Default hours from Existing hours: Monday, Closed'),
-    timeout: 15000
-  })
-  await pageHolds(web, 'Done')
-  await tapText(web, 'Open')
-  await labelled(web, 'Opens 9:00 AM')
-  await labelled(web, 'Closes 5:00 PM')
+  // Monday, turned on with its day button, is open all day.
+  await tapLabel(web, 'Default hours from Existing hours: Monday')
+  await labelled(
+    web,
+    'Default hours from Existing hours: Monday, 12:00 AM to 12:00 AM'
+  )
   await web.m.takeScreenshot(ctx.artifact('hours-default-after.png'))
-  await tapText(web, 'Done')
+  await weekSaved(web.page)
   await pageHolds(web, 'Hours saved.')
-  await ctx.checkpoint('monday-nine-to-five', {
+  await ctx.checkpoint('monday-all-day', {
     readBack: async () => {
       const hours = await api<{ defaultWindows: Array<{ hours: unknown[] }> }>(
         web,
@@ -118,7 +117,7 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
         `/venues/${encodeURIComponent(venueId)}`
       )
       expect(hours.defaultWindows[0].hours).deep.equals([
-        { weekday: 1, start: '09:00', end: '17:00' }
+        { weekday: 1, start: '00:00', end: '24:00' }
       ])
     }
   })
@@ -157,7 +156,7 @@ async function phoneVenue(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'schedule/auto-scheduler/add-field-row',
   title:
-    'A venue with no fields offers a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned open fills 9 to 5',
+    'A venue with no fields offers a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned on is open all day',
   kind: 'e2e',
   covers: [
     'src/app/screens/VenueScreen.tsx',

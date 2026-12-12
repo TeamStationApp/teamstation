@@ -163,13 +163,12 @@ async function tapToFocus(m: any, css: string): Promise<boolean> {
  * brought to the middle of its scroller first, as a person scrolls to it:
  * one at the foot of a phone's form sits under the floating tab bar.
  *
- * The first tap need not keep the focus. Focusing one place field hides the
- * other's suggestions (`EventVenueFields`' onFocus), the form gets shorter,
- * and a page scrolled to its foot scrolls up to fit; react-native-web's
- * ScrollView dismisses the keyboard on any scroll (`Screen`'s
- * `keyboardDismissMode="on-drag"`), so the field is blurred at once and the
- * keys go to the page. The second tap is on a settled form. Typing waits
- * until the field holds the focus, and fails naming what holds it instead.
+ * The first tap need not land on the field. Focusing one place field hides
+ * the other's suggestions (`EventVenueFields`' onFocus), the form gets
+ * shorter, and a page scrolled to its foot scrolls up to fit, moving the
+ * field from under the tap. The second tap is on a settled form. Typing
+ * waits until the field holds the focus, and fails naming what holds it
+ * instead.
  */
 export async function fill(
   m: any,
