@@ -15,6 +15,7 @@ import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { importScored, STRIKEOUT } from '../../test/scoredPlays'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
 import { postGamePlays } from '../events/postPlays'
@@ -48,6 +49,11 @@ const media: MediaContext = {
 }
 
 const viewer = mintUserId(() => false)
+/** A player on each team, so a game between them can be imported. */
+const homePlayer = mintUserId(id => id === viewer.userId)
+const awayPlayer = mintUserId(
+  id => id === viewer.userId || id === homePlayer.userId
+)
 
 describe('the fence a game is played to', function () {
   this.timeout(60000)
@@ -134,6 +140,33 @@ describe('the fence a game is played to', function () {
         { id: home, name: 'Home' },
         { id: away, name: 'Away' }
       ])
+      .execute()
+    await insertFixtureUsers(
+      db,
+      [
+        { made: homePlayer, name: 'Hal' },
+        { made: awayPlayer, name: 'Ava' }
+      ].map(({ made, name }) => ({
+        id: made.userId,
+        legacyId: made.legacyId,
+        display_name: name,
+        created_at: now,
+        updated_at: now
+      }))
+    )
+    await db
+      .insertInto('memberships')
+      .values(
+        [
+          { made: homePlayer, teamId: home },
+          { made: awayPlayer, teamId: away }
+        ].map(({ made, teamId }) => ({
+          id: makeId('membership'),
+          user_id: userIdOfGumbo(made.userId),
+          team_id: teamId,
+          is_player: true
+        }))
+      )
       .execute()
     await db
       .insertInto('games')
@@ -239,6 +272,7 @@ describe('the fence a game is played to', function () {
       about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
       result: { eventType: 'stolen_base', awayScore: null, homeScore: null }
     }
+    /** The scorer's post, giving the fence his documents were sized by. */
     const post = async (
       id: string,
       plays: unknown[],
@@ -249,10 +283,14 @@ describe('the fence a game is played to', function () {
         id,
         asPostEventsBody({
           plays,
-          source: { system: 'manual' },
+          source: { system: 'teamstation' },
           fenceDistanceFt
         })
       )
+    }
+    /** An import of a plate appearance, which names no fence. */
+    const imported = async (id: string): Promise<void> => {
+      await importScored(db!, id, STRIKEOUT)
     }
     const stored = async (id: string): Promise<number | null> =>
       (
@@ -267,19 +305,19 @@ describe('the fence a game is played to', function () {
     // A post with no plays starts nothing, so nothing is fixed.
     await post(scored, [])
     expect(await stored(scored)).equals(null)
-    await post(scored, [stolen])
+    await imported(scored)
     expect(await stored(scored)).equals(230)
     // The league and season move on; the game keeps the fence it began with.
     await setFence('leagues', league, 260)
     await setFence('seasons', season, 205)
     expect(await fenceDistanceFor(db, scored)).equals(230)
-    await post(scored, [stolen])
+    await imported(scored)
     expect(await stored(scored)).equals(230)
     // A game's own fence stays its own.
-    await post(ownFence, [stolen])
+    await imported(ownFence)
     expect(await stored(ownFence)).equals(150)
     // A cancelled game with plays has them all the same.
-    await post(cancelled, [stolen])
+    await imported(cancelled)
     expect(await stored(cancelled)).equals(205)
     await setFence('seasons', season, 215)
     expect(await fenceDistanceFor(db, cancelled)).equals(205)
@@ -309,7 +347,7 @@ describe('the fence a game is played to', function () {
         raced,
         asPostEventsBody({
           plays: [stolen],
-          source: { system: 'manual' },
+          source: { system: 'teamstation' },
           fenceDistanceFt
         })
       )

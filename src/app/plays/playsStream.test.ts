@@ -1,8 +1,11 @@
 import { expect } from 'chai'
 import { before, describe, it } from 'mocha'
 
-import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
-import { isTurnAtBat } from '../../common/scoring/importedRecord'
+import {
+  type CurrentPlay,
+  type GumboPlay,
+  isTurnAtBat
+} from '../../common/gumboPlay'
 import type { StoredGame } from '../../common/scoring/session'
 import {
   asImported,
