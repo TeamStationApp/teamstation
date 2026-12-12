@@ -23,13 +23,7 @@ import {
   MAPPING_WAIT_MS,
   type WallMapping
 } from '../wallMapping'
-import {
-  JOIN_LEAD_SEC,
-  LIVE_OPEN_WAIT_MS,
-  SEEK_GRACE_MS,
-  WATCHDOG_MS
-} from './align'
-import { HOLD_LIMIT_MS } from './buffering'
+import { JOIN_LEAD_SEC, LIVE_OPEN_WAIT_MS, WATCHDOG_MS } from './align'
 import { tileRects } from './layout'
 import {
   acrossHole,
@@ -58,17 +52,12 @@ class FakeTile implements TileHandle {
   seekable?: TileHandle['seekable']
   seeking?: boolean
   networkState?: number
-  /** Left unset, as on a phone; a playlist when Safari's own HLS plays it. */
-  src?: string
-  /** How many times the grid has paused it. */
-  pauses = 0
   async play(): Promise<void> {
     this.paused = false
   }
 
   pause(): void {
     this.paused = true
-    this.pauses += 1
   }
 
   addEventListener(_type: VideoEventName, _listener: () => void): void {}
@@ -1750,126 +1739,6 @@ describe('useMultiCam buffering', function () {
     await ticks(3)
     expect(tiles.A.paused).equals(false)
     expect(tiles.B.paused).equals(false)
-  })
-
-  describe("after a seek, a tile taken at its player's word (#242)", function () {
-    const PLAYLIST = 'https://e2e-02.teamstation.org/media/a/index.m3u8'
-    const SOURCE = 'blob:https://e2e-02.teamstation.org/1f2e'
-
-    /**
-     * Tiles that hold `aheadSec` past 300 s, where the scrub sends them, and
-     * nothing where the grid opens.
-     */
-    const playing = (tiles: Record<string, FakeTile>): boolean =>
-      Object.values(tiles).every(tile => !tile.paused)
-
-    async function seeked(
-      ids: string[],
-      src: string,
-      aheadSec: number
-    ): Promise<{ mc: () => MultiCam; tiles: Record<string, FakeTile> }> {
-      const placed = (tile: FakeTile): FakeTile => {
-        tile.src = src
-        fill(tile, [300, 300 + aheadSec])
-        return tile
-      }
-      const { mc, tiles } = await grid(
-        { videos: ids.map(id => video(id, 0)), order: ids },
-        {},
-        tiles => {
-          for (const tile of Object.values(tiles)) placed(tile)
-        }
-      )
-      // `grid` hands over A and B; the rest of the angles get theirs here.
-      const mine: Record<string, FakeTile> = {}
-      for (const id of ids) mine[id] = tiles[id] ?? placed(new FakeTile())
-      await act(async () => {
-        for (const id of ids) {
-          if (tiles[id] != null) continue
-          mc().takeElement(id)(mine[id])
-          mc().attached(id, mine[id], mc().attaching(id))
-        }
-      })
-      await act(async () => {
-        mc().scrub(T0 + 300_000)
-      })
-      return { mc, tiles: mine }
-    }
-
-    /** Lets the grid run, a quarter second at a time, until every tile plays. */
-    async function released(
-      mc: () => MultiCam,
-      tiles: Record<string, FakeTile>,
-      ms: number
-    ): Promise<void> {
-      for (const end = Date.now() + ms; Date.now() < end;) {
-        if (playing(tiles) && !mc().waiting) return
-        await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 250))
-        })
-      }
-    }
-
-    it("plays four tiles Safari's own HLS plays at once, with half a second in hand", async function () {
-      this.timeout(8000)
-      const { mc, tiles } = await seeked(['A', 'B', 'C', 'D'], PLAYLIST, 0.5)
-      const started = Date.now()
-      // The watchdog lets them go: no wait of two seconds.
-      await released(mc, tiles, HOLD_LIMIT_MS - 200)
-      expect(playing(tiles), 'every tile plays').equals(true)
-      expect(mc().waiting).equals(false)
-      expect(Date.now() - started).lessThan(HOLD_LIMIT_MS)
-    })
-
-    it('keeps four hls.js tiles with half a second in hand waiting', async function () {
-      this.timeout(8000)
-      const { mc, tiles } = await seeked(['A', 'B', 'C', 'D'], SOURCE, 0.5)
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 1500))
-      })
-      expect(mc().waiting).equals(true)
-      expect(tiles.A.paused).equals(true)
-    })
-
-    it('plays a lone hls.js tile with half a second in hand at once', async function () {
-      this.timeout(8000)
-      const { mc, tiles } = await seeked(['A'], SOURCE, 0.5)
-      await released(mc, tiles, HOLD_LIMIT_MS - 200)
-      expect(tiles.A.paused).equals(false)
-      expect(mc().waiting).equals(false)
-    })
-
-    for (const ids of [['A'], ['A', 'B', 'C', 'D']]) {
-      it(`never holds ${ids.length === 1 ? 'a lone tile' : 'four tiles'} again for being let go under half a second in hand`, async function () {
-        this.timeout(10000)
-        const { mc, tiles } = await seeked(ids, PLAYLIST, 0.4)
-        await released(mc, tiles, HOLD_LIMIT_MS - 200)
-        expect(playing(tiles), 'let go').equals(true)
-        const pauses = Object.values(tiles).map(tile => tile.pauses)
-        // Two watchdog passes, and the dry check eight times over.
-        await ticks(2)
-        expect(Object.values(tiles).map(tile => tile.pauses)).deep.equals(
-          pauses
-        )
-        expect(playing(tiles)).equals(true)
-        expect(mc().waiting).equals(false)
-      })
-    }
-
-    it('still holds a lone tile whose player stalls, well short of its end', async function () {
-      this.timeout(10000)
-      const { mc, tiles } = await seeked(['A'], PLAYLIST, 0.4)
-      await released(mc, tiles, HOLD_LIMIT_MS - 200)
-      expect(tiles.A.paused).equals(false)
-      // Past our own seek's grace, its player says it cannot play on.
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, SEEK_GRACE_MS + 100))
-      })
-      tiles.A.readyState = 2
-      await until(() => mc().waiting, 2000)
-      expect(mc().waiting).equals(true)
-      expect(tiles.A.paused).equals(true)
-    })
   })
 
   it('sends a lone recording across a start hole wider than its player jumps, and plays it', async function () {

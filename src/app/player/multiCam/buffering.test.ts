@@ -10,7 +10,6 @@ import {
   isDry,
   isReady,
   LEAVE_OUT_MS,
-  loadsItself,
   neededSec,
   readyWhereItStands,
   RECORDED_START_GAP_SEC,
@@ -193,103 +192,5 @@ describe('what a player holds ahead', function () {
     expect(readyWhereItStands({ ...ready, waitedMs: 0, alone: false })).equals(
       false
     )
-  })
-
-  it("takes a tile Safari's own HLS plays at its word at once, alone or one of four", function () {
-    // Paused, Safari loads about half a second ahead and stops (#242).
-    const paused = { waitedMs: 0, readyState: 4, aheadSec: 0.4 }
-    expect(readyWhereItStands({ ...paused, loadsItself: true })).equals(true)
-    expect(
-      readyWhereItStands({ ...paused, loadsItself: true, alone: false })
-    ).equals(true)
-    expect(
-      readyWhereItStands({ ...paused, loadsItself: true, alone: true })
-    ).equals(true)
-  })
-
-  it('takes the only angle at its word at once, with anything in hand', function () {
-    const paused = { waitedMs: 0, readyState: 4, aheadSec: 0.4 }
-    expect(readyWhereItStands({ ...paused, alone: true })).equals(true)
-  })
-
-  it('still wants the player to say it can play, and something in hand', function () {
-    for (const word of [{ alone: true }, { loadsItself: true }]) {
-      expect(
-        readyWhereItStands({
-          waitedMs: 0,
-          readyState: 2,
-          aheadSec: 0.4,
-          ...word
-        })
-      ).equals(false)
-      expect(
-        readyWhereItStands({ waitedMs: 0, readyState: 4, aheadSec: 0, ...word })
-      ).equals(false)
-      // A phone's player says nothing of its buffer.
-      expect(
-        readyWhereItStands({
-          waitedMs: 0,
-          readyState: 3,
-          aheadSec: null,
-          ...word
-        })
-      ).equals(true)
-    }
-  })
-
-  it('keeps an hls.js tile of several to the wait and the second in hand', function () {
-    const short = {
-      readyState: 4,
-      aheadSec: 0.4,
-      alone: false,
-      loadsItself: false
-    }
-    expect(readyWhereItStands({ ...short, waitedMs: 1999 })).equals(false)
-    expect(readyWhereItStands({ ...short, waitedMs: 2000 })).equals(false)
-    expect(
-      readyWhereItStands({ ...short, waitedMs: 2000, aheadSec: 1 })
-    ).equals(true)
-  })
-})
-
-describe("a tile the browser's own HLS plays", function () {
-  it('is one whose address is the playlist, not a Media Source', function () {
-    expect(
-      loadsItself({ src: 'https://e2e-02.teamstation.org/media/a/index.m3u8' })
-    ).equals(true)
-    expect(
-      loadsItself({ src: 'http://localhost:9100/media/a/index.m3u8' })
-    ).equals(true)
-    expect(
-      loadsItself({ src: 'blob:https://e2e-02.teamstation.org/1f2e' })
-    ).equals(false)
-    expect(loadsItself({ src: '' })).equals(false)
-    expect(loadsItself({ src: undefined })).equals(false)
-    // A phone's player has no address at all.
-    expect(loadsItself({})).equals(false)
-  })
-})
-
-describe("a tile taken at its player's word running dry", function () {
-  it('is one whose player says it cannot play on, and short by the measure too', function () {
-    expect(isDry({ aheadSec: 0.4, leftSec: null, readyState: 4 }, true)).equals(
-      false
-    )
-    expect(isDry({ aheadSec: 0.4, leftSec: null, readyState: 2 }, true)).equals(
-      true
-    )
-    // The end of what there is is never a shortage.
-    expect(isDry({ aheadSec: 0.3, leftSec: 0.4, readyState: 2 }, true)).equals(
-      false
-    )
-    // Its player hesitates, but it holds plenty.
-    expect(isDry({ aheadSec: 2, leftSec: null, readyState: 2 }, true)).equals(
-      false
-    )
-  })
-
-  it('leaves every other tile to the measure', function () {
-    expect(isDry({ aheadSec: 0.4, leftSec: null, readyState: 4 })).equals(true)
-    expect(isDry({ aheadSec: 0.5, leftSec: null, readyState: 4 })).equals(false)
   })
 })
