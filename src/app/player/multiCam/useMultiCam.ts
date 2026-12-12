@@ -70,7 +70,6 @@ import {
   heldAhead,
   isDry,
   isReady,
-  loadsItself,
   readyWhereItStands,
   START_GAP_SEC,
   strayed,
@@ -1567,20 +1566,13 @@ export function useMultiCam(
    * the restart that followed moved the tiles again: a loop that kept a Pixel
    * standing still for half a minute at a time. A browser tile says how many
    * seconds it holds, which a seek does not fake, so it is taken at its word.
-   *
-   * A tile the gate let go on its player's word (`alone`, or one Safari's own
-   * HLS plays) is judged by that same word, with the same grace after our
-   * own seek as a phone's: it was let go with under a second in hand, and
-   * measured by its seconds it would be held again straight away.
    */
   const runningDry = useCallback(
-    (video: VideoSummary, now: number, alone: boolean): boolean => {
-      const element = elements.current.get(video.id)
-      const buffer = bufferOf(element)
-      const byWord = alone || loadsItself(element ?? {})
-      if (!isDry(buffer, byWord)) return false
+    (video: VideoSummary, now: number): boolean => {
+      const buffer = bufferOf(elements.current.get(video.id))
+      if (!isDry(buffer)) return false
       return (
-        (buffer.aheadSec != null && !byWord) ||
+        buffer.aheadSec != null ||
         !isOurSilence(now, seekedAt.current.get(video.id))
       )
     },
@@ -1691,8 +1683,7 @@ export function useMultiCam(
         // A player that says it can play where it stands is not kept waiting
         // for seconds it will never fetch: Safari loads little ahead of a
         // paused video, so the grid's own measure, taken at its clock, can
-        // stay short for ever — a lone angle has nobody to be left out for,
-        // and a tile Safari's own HLS plays is taken at its word at once.
+        // stay short for ever — a lone angle has nobody to be left out for.
         const since = shortSince.current.get(video.id) ?? now
         if (
           !ready &&
@@ -1701,8 +1692,7 @@ export function useMultiCam(
             waitedMs: now - since,
             readyState: element.readyState,
             aheadSec: bufferOf(element).aheadSec,
-            alone,
-            loadsItself: loadsItself(element)
+            alone
           })
         ) {
           ready = true
@@ -1795,8 +1785,7 @@ export function useMultiCam(
     const instant = atWallRef.current
     if (instant == null) return
     const now = Date.now()
-    const list = awaited(instant)
-    const dry = list.some(video => runningDry(video, now, list.length === 1))
+    const dry = awaited(instant).some(video => runningDry(video, now))
     if (!dry) return
     hold()
     setWaiting(anyPicture())
@@ -2112,8 +2101,9 @@ export function useMultiCam(
      */
     const waitingNow = playing && covering.length > 0 && showing.length === 0
     if (playing && instant != null) {
-      const list = awaited(instant, finishedNow)
-      const dry = list.some(video => runningDry(video, now, list.length === 1))
+      const dry = awaited(instant, finishedNow).some(video =>
+        runningDry(video, now)
+      )
       if (flowing.current && (waitingNow || dry)) hold()
       if (!flowing.current) {
         if (gate(instant, finishedNow)) return
