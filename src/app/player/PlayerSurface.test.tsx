@@ -16,6 +16,14 @@ import {
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
 import {
+  expectFadeToward,
+  opacityByFrame,
+  opacityOf,
+  opacityUntil,
+  watchArrival
+} from '../../test/fadeSamples'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
+import {
   boardStep,
   layOutBoards,
   OVERLAY_T0,
@@ -24,12 +32,26 @@ import {
   wallTimelineOf
 } from '../../test/overlayFixtures'
 import { LivePill } from '../components/LivePill'
+import { SceneShownProvider } from '../components/sceneShown'
 import { lstrings } from '../locales/strings'
 import { GameScreen } from '../screens/GameScreen'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { PlayerSurface } from './PlayerSurface'
+import {
+  forgetGameClocks,
+  type GameClock,
+  type GameClockAngle
+} from './gameClock'
+import { type CardHandle, PARK_TICK_MS, PlayerSurface } from './PlayerSurface'
+import { WALL_POLL_MS } from './scoreboardOverlay/useWallTimeline'
 import { boardPlaceSpace, logoRect, reelRect } from './sponsors/overlayRects'
 import type { VideoHandle } from './videoHandle'
+import { fromAnchors, fromMedia, type WallMapping } from './wallMapping'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 let root: Root | undefined
 
@@ -1463,5 +1485,872 @@ describe('U19 the sponsor reel on the card', function () {
     await settle(80)
     expect(drawnReel()).equals(null)
     expect(video.volume).equals(1)
+  })
+})
+
+describe('the card on the game clock (M4)', function () {
+  afterEach(unmount)
+  const W = 400
+  const H = 200
+  /** Zero: the game's start. */
+  const Z = OVERLAY_T0
+  /**
+   * Angle `a` starts a minute before zero and has a 30 s hole a minute after
+   * it; its last picture is at 3:00. Angle `b` runs from 0:30 to 4:00, the
+   * game window's end.
+   */
+  const aSpans: Array<[number, number]> = [
+    [Z - 60_000, Z + 60_000],
+    [Z + 90_000, Z + 180_000]
+  ]
+  const bSpans: Array<[number, number]> = [[Z + 30_000, Z + 240_000]]
+  /** `a` with its gap closed: the media runs straight on across it. */
+  const aClosed = fromAnchors([
+    [0, Z - 60_000],
+    [120_000, Z + 90_000]
+  ])
+  /** `a` with its gap filled: 30 s of filler, no anchor, in the media. */
+  const aFilled = fromAnchors([
+    [0, Z - 60_000],
+    [150_000, Z + 90_000]
+  ])
+  const bMapping = fromAnchors([[0, Z + 30_000]])
+  function clockOf(
+    angles: Array<Partial<GameClockAngle> & { videoId: string }>
+  ): GameClock {
+    return {
+      zeroMs: Z,
+      firstPictureMs: Z - 60_000,
+      live: false,
+      angles: angles.map(angle => ({
+        label: angle.videoId,
+        spans: [],
+        source: 'sei',
+        confidence: 'frame',
+        live: false,
+        throughMs: null,
+        unplaceable: false,
+        ...angle
+      }))
+    }
+  }
+  const twoAngles = clockOf([
+    { videoId: 'a', spans: aSpans },
+    { videoId: 'b', spans: bSpans }
+  ])
+
+  /**
+   * The park tick, the game clock's poll and `performance.now`, run by hand:
+   * `ticking` counts the park ticks set, and `poll` runs the polls due.
+   */
+  interface ClockHand {
+    advance: (ms: number) => Promise<void>
+    ticking: () => number
+    poll: () => Promise<void>
+  }
+  let clockHand: ClockHand | null = null
+  let restore: (() => void) | null = null
+  function fakeTimers(): ClockHand {
+    let now = 1_000_000
+    const realNow = Object.getOwnPropertyDescriptor(performance, 'now')
+    Object.defineProperty(performance, 'now', {
+      configurable: true,
+      value: () => now
+    })
+    const realSet = globalThis.setInterval
+    const realClear = globalThis.clearInterval
+    const ticks = new Map<object, () => void>()
+    globalThis.setInterval = ((run: () => void, ms?: number) => {
+      if (ms !== PARK_TICK_MS) return realSet(run, ms)
+      const id = {}
+      ticks.set(id, run)
+      return id
+    }) as typeof setInterval
+    globalThis.clearInterval = (id: unknown) => {
+      if (id != null && typeof id === 'object' && ticks.has(id)) {
+        ticks.delete(id)
+        return
+      }
+      realClear(id as ReturnType<typeof setInterval>)
+    }
+    const realTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    const polls = new Map<object, () => void>()
+    globalThis.setTimeout = ((run: () => void, ms?: number) => {
+      if (ms !== WALL_POLL_MS) return realTimeout(run, ms)
+      const id = {}
+      polls.set(id, run)
+      return id
+    }) as typeof setTimeout
+    globalThis.clearTimeout = (id: unknown) => {
+      if (id != null && typeof id === 'object' && polls.has(id)) {
+        polls.delete(id)
+        return
+      }
+      realClearTimeout(id as ReturnType<typeof setTimeout>)
+    }
+    restore = () => {
+      globalThis.setTimeout = realTimeout
+      globalThis.clearTimeout = realClearTimeout
+      globalThis.setInterval = realSet
+      globalThis.clearInterval = realClear
+      if (realNow != null) Object.defineProperty(performance, 'now', realNow)
+      else delete (performance as { now?: unknown }).now
+    }
+    return {
+      advance: async ms => {
+        for (let run = 0; run < ms; run += PARK_TICK_MS) {
+          now += PARK_TICK_MS
+          await act(async () => {
+            for (const tick of [...ticks.values()]) tick()
+          })
+        }
+      },
+      ticking: () => ticks.size,
+      poll: async () => {
+        const due = [...polls.values()]
+        polls.clear()
+        await act(async () => {
+          for (const run of due) run()
+        })
+        await settle()
+      }
+    }
+  }
+  afterEach(function () {
+    restore?.()
+    restore = null
+    clockHand = null
+  })
+
+  interface Card {
+    video: ReturnType<typeof fakeVideo>
+    handle: { current: CardHandle | null }
+    left: () => string
+    right: () => string
+    head: () => number
+    notice: () => string | null
+    press: (x: number, y: number) => Promise<void>
+    scrubTo: (fraction: number) => Promise<void>
+    select: (
+      videoId: string,
+      mapping: WallMapping,
+      at: number,
+      duration: number,
+      holdWallMs?: number | null
+    ) => Promise<void>
+    /** The page covered beneath another screen, or shown again. */
+    cover: (covered: boolean) => Promise<void>
+  }
+
+  async function gameCard(options: {
+    clock: GameClock
+    /** The clock's later answers, one per poll; the last stays. */
+    later?: GameClock[]
+    videoId: string
+    mapping: WallMapping
+    at: number
+    duration: number
+    sponsors?: GameSponsors
+    timeline?: Array<[number, number]>
+    steps?: boolean
+  }): Promise<Card> {
+    const server = overlayServer()
+    if (options.timeline != null)
+      server.timelines.set(options.videoId, wallTimelineOf(options.timeline))
+    if (options.steps === true)
+      server.steps.set('g1', [boardStep(Z - 120_000, 1)])
+    const client = new TeamStationClient({
+      baseUrl: '/api/v1',
+      fetch: server.fetch
+    })
+    const answers = [options.clock, ...(options.later ?? [])]
+    client.gameClock = async () =>
+      answers.length > 1 ? answers.shift()! : answers[0]
+    let video = fakeVideo()
+    video.currentTime = options.at
+    Object.assign(video, { duration: options.duration })
+    const ref = { current: video as VideoHandle }
+    const handle: { current: CardHandle | null } = { current: null }
+    let selected = { videoId: options.videoId, mapping: options.mapping }
+    let hold: number | null = null
+    let shown = true
+    const view = (): React.ReactElement => (
+      <SceneShownProvider value={shown}>
+        <ThemeProvider>
+          <GestureHandlerRootView>
+            <PlayerSurface
+              videoRef={ref}
+              player={video}
+              width={W}
+              height={H}
+              scoreboard={{
+                client,
+                gameId: 'g1',
+                videoId: selected.videoId,
+                live: false,
+                durationSec: video.duration,
+                picture: { x: 0, y: 0, w: W, h: H }
+              }}
+              sponsors={options.sponsors}
+              gameId="g1"
+              mapping={() => selected.mapping}
+              handle={handle}
+              holdWallMs={hold}
+            >
+              <div data-testid="picture" />
+            </PlayerSurface>
+          </GestureHandlerRootView>
+        </ThemeProvider>
+      </SceneShownProvider>
+    )
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(view())
+    })
+    await settle()
+    const line = (): HTMLElement =>
+      document.querySelector<HTMLElement>('[data-testid="gameVideoScrubLine"]')!
+    const leaves = (): string[] =>
+      [...line().querySelectorAll<HTMLElement>('div')]
+        .filter(node => node.childElementCount === 0)
+        .map(node => node.textContent ?? '')
+        .filter(text => text !== '')
+    const mouse = async (type: string, x: number, y: number): Promise<void> => {
+      const layer = document.querySelector('[data-testid="gameVideoZones"]')!
+      await act(async () => {
+        layer.dispatchEvent(
+          new window.MouseEvent(type, {
+            bubbles: true,
+            clientX: x,
+            clientY: y,
+            button: 0,
+            buttons: type === 'mouseup' ? 0 : 1
+          })
+        )
+      })
+    }
+    const press = async (x: number, y: number): Promise<void> => {
+      await mouse('mousedown', x, y)
+      await mouse('mouseup', x, y)
+    }
+    const card: Card = {
+      get video() {
+        return video
+      },
+      handle,
+      left: () =>
+        document.querySelector('[data-testid="gameClockLabel"]')!.textContent ??
+        '',
+      right: () => leaves().at(-1) ?? '',
+      head: () => {
+        const track = line().children[1] as HTMLElement
+        return Number.parseFloat(
+          (track.lastElementChild as HTMLElement).style.left
+        )
+      },
+      notice: () =>
+        document.querySelector('[data-testid="parkedNotice"]')?.textContent ??
+        null,
+      press,
+      scrubTo: async fraction => {
+        // Up first, then the press on the bottom row.
+        await press(W * 0.5, 10)
+        await press(W * fraction, H * 0.9)
+      },
+      select: async (videoId, mapping, at, duration, holdWallMs = null) => {
+        selected = { videoId, mapping }
+        hold = holdWallMs
+        video = fakeVideo()
+        video.currentTime = at
+        Object.assign(video, { duration })
+        ref.current = video
+        await act(async () => {
+          root!.render(view())
+        })
+        await settle()
+      },
+      cover: async covered => {
+        shown = !covered
+        await act(async () => {
+          root!.render(view())
+        })
+        await settle()
+      }
+    }
+    return card
+  }
+
+  /** The fraction of the game window, 5:00 long from -1:00, at a wall time. */
+  const along = (wallMs: number): number => (wallMs - (Z - 60_000)) / 300_000
+
+  it('opens a recorded game at the earliest picture, with a negative label, and its end on the right', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 0,
+      duration: 210
+    })
+    expect(card.left()).equals('-1:00')
+    expect(card.head()).equals(0)
+    // The right-hand time is the game window's end, in the bar's style.
+    expect(card.right()).equals('0:04:00')
+    expect(card.handle.current!.wallNow()).equals(Z - 60_000)
+  })
+
+  it('keeps its label across an angle switch', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    expect(card.left()).equals('0:00:40')
+    const head = card.head()
+    // `b` started 0:30 after zero: ten seconds into it is the same moment.
+    await card.select('b', bMapping, 10, 210)
+    expect(card.left()).equals('0:00:40')
+    expect(card.head()).equals(head)
+    expect(card.right()).equals('0:04:00')
+  })
+
+  it('holds its label at the moment an angle switch is taking it to while the new player still shows its first frame', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    expect(card.left()).equals('0:00:40')
+    const head = card.head()
+    // `b`'s player is mounted at its first frame, 0:30, before it is sent on.
+    await card.select('b', bMapping, 0, 210, Z + 40_000)
+    expect(card.left()).equals('0:00:40')
+    expect(card.head()).equals(head)
+    // Sent there, the switch lets go: the label is the player's again.
+    await card.select('b', bMapping, 10, 210, null)
+    expect(card.left()).equals('0:00:40')
+    await card.select('b', bMapping, 0, 210, null)
+    expect(card.left()).equals('0:00:30')
+  })
+
+  it('draws the selected angle’s hole as a gap in its row of the track', async function () {
+    await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 0,
+      duration: 210
+    })
+    const strips = [
+      ...document.querySelectorAll<HTMLElement>('[data-testid="trackStrip-a"]')
+    ]
+    expect(strips).has.length(2)
+    const [first, second] = strips.map(strip => ({
+      left: Number.parseFloat(strip.style.left),
+      width: Number.parseFloat(strip.style.width)
+    }))
+    expect(first.left).equals(0)
+    expect(first.width).closeTo(40, 1e-9)
+    // From 1:00 to 1:30 nothing: the second starts ten percent further on.
+    expect(second.left).closeTo(50, 1e-9)
+    expect(second.left - (first.left + first.width)).closeTo(10, 1e-9)
+    expect(document.querySelector('[data-testid="trackStrip-b"]')).equals(null)
+  })
+
+  it('parks under the notice, over the picture and the logo and under the reel, the board and the scrub line', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210,
+      timeline: [
+        [0, Z - 60_000],
+        [120_000, Z + 90_000]
+      ],
+      steps: true,
+      sponsors: {
+        leagueId: 'lea_al',
+        logo: {
+          url: 'https://cdn.example.test/logo.png',
+          width: 480,
+          height: 120
+        },
+        // A reel at the moment parked at: drawn by the cursor's time.
+        reels: [
+          {
+            id: 'srp_card',
+            reelId: 'srl_card',
+            url: 'https://cdn.example.test/reel.mp4',
+            width: 640,
+            height: 360,
+            startMs: Z + 70_000,
+            durationMs: 12_000
+          }
+        ],
+        overlay: {
+          logo: defaultSponsorSettings.logo,
+          reel: {
+            ...defaultSponsorSettings.reel,
+            landscape1: { maxWidth: 0.3, maxHeight: 0.3 }
+          }
+        }
+      }
+    })
+    await layOutBoards(607, 247)
+    await card.scrubTo(along(Z + 75_000))
+    // The reels read the cursor's time: a frame or two to find it.
+    await settle()
+    expect(card.notice()).equals(lstrings.angles_hole)
+    expect(card.notice()).equals('No video from this angle at this moment')
+    expect(card.video.paused).equals(true)
+    expect(card.left()).equals('0:01:15')
+    const surface = document.querySelector(
+      '[data-testid="picture"]'
+    )!.parentElement!
+    const order = [...surface.children]
+    const at = (selector: string): number =>
+      order.findIndex(
+        node => node.matches(selector) || node.querySelector(selector) != null
+      )
+    const notice = at('[data-testid="parkedNotice"]')
+    expect(notice).greaterThan(at('[data-testid="picture"]'))
+    expect(notice).greaterThan(at('[data-testid="sponsor-logo"]'))
+    expect(at('[data-testid="sponsor-reel"]')).greaterThan(notice)
+    expect(at('[data-testid="gameVideoScrubLine"]')).greaterThan(notice)
+    const board = at('[data-testid="scoreboard-overlay"]')
+    if (board >= 0) expect(board).greaterThan(notice)
+    // No layer of its own: it sits where it is drawn.
+    const drawn = document.querySelector<HTMLElement>(
+      '[data-testid="parkedNotice"]'
+    )!
+    expect(drawn.style.zIndex).equals('')
+    // Its words end above play or pause, a gap clear of it, so the controls
+    // that show after every press never cover them.
+    const toggle = document.querySelector<HTMLElement>(
+      '[data-testid="zoneIcon-play_arrow"], [data-testid="zoneIcon-pause"]'
+    )!
+    const words = [...drawn.querySelectorAll<HTMLElement>('div')].find(
+      node =>
+        node.style.height !== '' && node.textContent === lstrings.angles_hole
+    )!
+    expect(getComputedStyle(words).top).equals('0px')
+    expect(Number.parseFloat(words.style.height)).equals(
+      Number.parseFloat(toggle.style.top) - 4
+    )
+    expect(getComputedStyle(words).justifyContent).equals('flex-end')
+  })
+
+  it('fades the notice in from nothing as the card parks, and out before it goes at the hand-back', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 10,
+      duration: 210
+    })
+    const arrival = watchArrival('[data-testid="parkedNotice"]')
+    let frames: FrameClock | undefined
+    try {
+      // Before `b` starts: parked.
+      await card.scrubTo(along(Z + 10_000))
+      expect(card.notice()).equals(lstrings.angles_not_recording_yet)
+      const notice = arrival.node()!
+      expect(arrival.opacity(), 'as it arrives').equals(0)
+      const rising = await opacityUntil(notice, 1, 2000)
+      expectFadeToward([0, ...rising], 0, 1, false)
+      expect(rising.at(-1)).equals(1)
+      // Back into `b`'s picture: the notice is gone at once for what reads
+      // it, and fades from the picture frame by frame.
+      frames = installFrameClock()
+      await card.scrubTo(along(Z + 60_000))
+      expect(card.notice()).equals(null)
+      expect(notice.isConnected).equals(true)
+      expect(opacityOf(notice)).equals(1)
+      expect(notice.textContent).equals(lstrings.angles_not_recording_yet)
+      const { seen, gone } = await opacityByFrame(notice, frames, 14)
+      expectFadeToward([1, ...seen], 1, 0)
+      expect(gone).equals(true)
+    } finally {
+      arrival.stop()
+      frames?.restore()
+    }
+  })
+
+  it('says “Not recording yet” before the angle starts, and “Stopped recording” after it ends', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 10,
+      duration: 210
+    })
+    await card.scrubTo(along(Z + 10_000))
+    expect(card.notice()).equals(lstrings.angles_not_recording_yet)
+    expect(card.left()).equals('0:00:10')
+    await card.select('a', aClosed, 100, 210)
+    expect(card.notice()).equals(null)
+    await card.scrubTo(along(Z + 210_000))
+    expect(card.notice()).equals(lstrings.angles_stopped)
+    // Back into a picture: the notice goes and the angle is sought there.
+    await card.scrubTo(along(Z + 30_000))
+    expect(card.notice()).equals(null)
+    expect(card.video.currentTime).equals(90)
+  })
+
+  it('runs its clock on while parked by a switch to an angle before its start, the play button holding it, and hands back at its first picture', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 0,
+      duration: 210
+    })
+    await act(async () => {
+      expect(card.handle.current!.parkAt(Z + 20_000, true)).equals(true)
+    })
+    expect(card.notice()).equals(lstrings.angles_not_recording_yet)
+    expect(card.left()).equals('0:00:20')
+    const head = card.head()
+    await clockHand.advance(5000)
+    expect(card.left()).equals('0:00:25')
+    expect(card.head() - head).closeTo((5000 / 300_000) * 100, 1e-6)
+    expect(card.handle.current!.wallNow()).equals(Z + 25_000)
+    expect(card.video.paused).equals(true)
+    // The play button holds the cursor, and runs it again.
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    expect(card.handle.current!.parked()).deep.equals({
+      wallMs: Z + 25_000,
+      playing: false
+    })
+    await clockHand.advance(2000)
+    expect(card.left()).equals('0:00:25')
+    await card.press(W * 0.5, H * 0.5)
+    await clockHand.advance(4000)
+    expect(card.left()).equals('0:00:29')
+    expect(card.video.calls).not.includes('play')
+    // At 0:30, `b`'s first picture: sought to its seconds there, playing.
+    await clockHand.advance(1000)
+    expect(card.notice()).equals(null)
+    expect(card.video.currentTime).equals(0)
+    expect(card.video.calls.at(-1)).equals('play')
+    expect(card.handle.current!.parked()).equals(null)
+  })
+
+  it('runs its clock on while parked in a closed gap it was sought into, and hands back where the pictures start again', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    await card.press(W * 0.5, H * 0.5)
+    expect(card.video.paused).equals(false)
+    await card.scrubTo(along(Z + 75_000))
+    expect(card.notice()).equals(lstrings.angles_hole)
+    expect(card.video.paused).equals(true)
+    await clockHand.advance(5000)
+    expect(card.left()).equals('0:01:20')
+    expect(card.handle.current!.wallNow()).equals(Z + 80_000)
+    expect(card.video.paused).equals(true)
+    await clockHand.advance(10_000)
+    expect(card.notice()).equals(null)
+    // `secondsAt` of 1:30 on `a`: where its media picks up after the gap.
+    expect(card.video.currentTime).equals(120)
+    expect(card.video.paused).equals(false)
+  })
+
+  it('parks on reaching a filled hole while playing, its filler paused under the notice, and hands back after it', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aFilled,
+      at: 118,
+      duration: 240
+    })
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    expect(card.notice()).equals(null)
+    // Into the filler: 125 s in is 1:05, inside the hole.
+    card.video.currentTime = 125
+    await act(async () => {
+      card.video.emit('timeupdate')
+    })
+    expect(card.notice()).equals(lstrings.angles_hole)
+    expect(card.video.paused).equals(true)
+    expect(card.left()).equals('0:01:05')
+    await clockHand.advance(5000)
+    expect(card.left()).equals('0:01:10')
+    expect(card.handle.current!.wallNow()).equals(Z + 70_000)
+    await clockHand.advance(20_000)
+    expect(card.notice()).equals(null)
+    expect(card.video.currentTime).equals(150)
+    expect(card.video.paused).equals(false)
+  })
+
+  it('stops at the window’s end with no later picture to hand back to', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    await act(async () => {
+      card.handle.current!.parkAt(Z + 230_000, true)
+    })
+    expect(card.notice()).equals(lstrings.angles_stopped)
+    await clockHand.advance(15_000)
+    expect(card.left()).equals('0:04:00')
+    expect(card.handle.current!.parked()).deep.equals({
+      wallMs: Z + 240_000,
+      playing: false
+    })
+    // Stopped, nothing ticks.
+    expect(clockHand.ticking()).equals(0)
+    // Play at the end runs nothing on.
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    await clockHand.advance(1000)
+    expect(card.handle.current!.parked()!.playing).equals(false)
+    expect(card.left()).equals('0:04:00')
+  })
+
+  it('ticks only while its cursor runs: not while paused under the notice, nor stopped at the end', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 0,
+      duration: 210
+    })
+    await act(async () => {
+      card.handle.current!.parkAt(Z + 20_000, false)
+    })
+    expect(card.notice()).equals(lstrings.angles_not_recording_yet)
+    expect(clockHand.ticking()).equals(0)
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    expect(clockHand.ticking()).equals(1)
+    await clockHand.advance(2000)
+    expect(card.left()).equals('0:00:22')
+    await card.press(W * 0.5, H * 0.5)
+    expect(clockHand.ticking()).equals(0)
+    expect(card.left()).equals('0:00:22')
+  })
+
+  it('runs its cursor on as a live game’s window grows, rather than stopping at the end it parked with', async function () {
+    clockHand = fakeTimers()
+    const live = (toMs: number): GameClock => ({
+      ...clockOf([
+        { videoId: 'a', spans: aSpans },
+        {
+          videoId: 'b',
+          spans: [[Z + 30_000, toMs]],
+          live: true,
+          throughMs: toMs - Z
+        }
+      ]),
+      live: true
+    })
+    const card = await gameCard({
+      clock: live(Z + 240_000),
+      later: [live(Z + 260_000)],
+      videoId: 'a',
+      mapping: aClosed,
+      at: 100,
+      duration: 210
+    })
+    // After `a`'s last picture, `b` still sending: parked, the clock running.
+    await act(async () => {
+      card.handle.current!.parkAt(Z + 230_000, true)
+    })
+    expect(card.notice()).equals(lstrings.angles_stopped)
+    await clockHand.advance(15_000)
+    // At the live edge it waits, still playing, for the window to grow.
+    expect(card.left()).equals('0:04:00')
+    expect(card.handle.current!.parked()).deep.equals({
+      wallMs: Z + 240_000,
+      playing: true
+    })
+    await clockHand.poll()
+    await clockHand.advance(5000)
+    expect(card.left()).equals('0:04:05')
+    expect(card.handle.current!.parked()!.playing).equals(true)
+  })
+
+  it('gives its park up to a screen pushed over the page, nothing ticking behind it, and keeps its clock', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 0,
+      duration: 210
+    })
+    await act(async () => {
+      card.handle.current!.parkAt(Z + 20_000, true)
+    })
+    expect(clockHand.ticking()).equals(1)
+    await card.cover(true)
+    // The page reads the cursor's moment before the cover takes it (its
+    // resume parks the card there again); behind the cover nothing ticks.
+    expect(card.handle.current!.parked()).equals(null)
+    expect(clockHand.ticking()).equals(0)
+    await card.cover(false)
+    // Its clock kept: it parks again where the page's resume says.
+    await act(async () => {
+      expect(card.handle.current!.parkAt(Z + 20_000, true)).equals(true)
+    })
+    expect(card.left()).equals('0:00:20')
+  })
+
+  it('parks at the end of an angle played to its end while another runs on, the clock stopping at the window’s end', async function () {
+    clockHand = fakeTimers()
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 205,
+      duration: 210
+    })
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    card.video.currentTime = 210
+    Object.assign(card.video, { paused: true })
+    await act(async () => {
+      card.video.emit('ended')
+    })
+    expect(card.notice()).equals(lstrings.angles_stopped)
+    expect(card.left()).equals('0:03:00')
+    const head = card.head()
+    await clockHand.advance(5000)
+    expect(card.left()).equals('0:03:05')
+    expect(card.handle.current!.wallNow()).equals(Z + 185_000)
+    expect(card.head()).greaterThan(head)
+    await clockHand.advance(60_000)
+    expect(card.left()).equals('0:04:00')
+    expect(card.handle.current!.parked()).deep.equals({
+      wallMs: Z + 240_000,
+      playing: false
+    })
+  })
+
+  it('parks an angle whose media reaches its length while the window runs on', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 205,
+      duration: 210
+    })
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    card.video.currentTime = 210
+    await act(async () => {
+      card.video.emit('timeupdate')
+    })
+    expect(card.notice()).equals(lstrings.angles_stopped)
+    // At the end of its last picture, the cursor a moment on from it.
+    expect(card.handle.current!.parked()!.wallMs).closeTo(Z + 180_000, 50)
+  })
+
+  it('stops at the end of the angle that ends the window, as a player does', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'b',
+      mapping: bMapping,
+      at: 205,
+      duration: 210
+    })
+    card.video.currentTime = 210
+    await act(async () => {
+      card.video.emit('ended')
+    })
+    expect(card.notice()).equals(null)
+    expect(card.left()).equals('0:04:00')
+  })
+
+  it('plays straight across a closed gap, keeping its picture, the label jumping by the gap', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 119,
+      duration: 210
+    })
+    await card.press(W * 0.5, 10)
+    await card.press(W * 0.5, H * 0.5)
+    expect(card.left()).equals('0:00:59')
+    card.video.currentTime = 121
+    await act(async () => {
+      card.video.emit('timeupdate')
+    })
+    expect(card.left()).equals('0:01:31')
+    expect(card.notice()).equals(null)
+    expect(card.video.paused).equals(false)
+  })
+
+  it('steps ten seconds on the game clock, into a hole and back out of it', async function () {
+    const card = await gameCard({
+      clock: twoAngles,
+      videoId: 'a',
+      mapping: aClosed,
+      at: 115,
+      duration: 210
+    })
+    await card.press(W * 0.5, 10)
+    // 0:00:55 on: 1:05, in the hole.
+    await card.press(W * 0.9, H * 0.5)
+    expect(card.notice()).equals(lstrings.angles_hole)
+    expect(card.left()).equals('0:01:05')
+    await card.press(W * 0.9, H * 0.5)
+    await card.press(W * 0.9, H * 0.5)
+    expect(card.notice()).equals(lstrings.angles_hole)
+    // 1:25 is still in it; ten seconds on, 1:35, five seconds after it.
+    await card.press(W * 0.9, H * 0.5)
+    expect(card.notice()).equals(null)
+    expect(card.video.currentTime).closeTo(125, 0.01)
+    await card.press(W * 0.1, H * 0.5)
+    expect(card.notice()).equals(lstrings.angles_hole)
+    expect(card.left()).equals('0:01:25')
+  })
+
+  it('plays a selected recording with no start on its own media time, with clock labels, never parked', async function () {
+    const card = await gameCard({
+      clock: clockOf([
+        { videoId: 'a', spans: aSpans },
+        { videoId: 'u', unplaceable: true }
+      ]),
+      videoId: 'u',
+      mapping: fromMedia(),
+      at: 2,
+      duration: 600
+    })
+    expect(card.left()).equals('0:02')
+    expect(card.right()).equals('10:00')
+    expect(card.handle.current!.wallNow()).equals(null)
+    expect(card.handle.current!.parkAt(Z, true)).equals(false)
+    await card.scrubTo(0.75)
+    expect(card.video.currentTime).equals(450)
+    expect(card.notice()).equals(null)
+    card.video.currentTime = 600
+    await act(async () => {
+      card.video.emit('ended')
+    })
+    expect(card.notice()).equals(null)
   })
 })

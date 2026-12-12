@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { userIdOfGumbo } from '../../common/userId'
 import { routeOfUrl } from './deepLink'
+import { routePath } from './routes'
 
 describe('routeOfUrl', function () {
   it('keeps the TV issuer through an approved app host and discards foreign hosts', () => {
@@ -34,6 +35,33 @@ describe('routeOfUrl', function () {
     // which is why nothing here uses it.
     expect(routeOfUrl('teamstation://games/g1?t=734')).deep.equals(
       routeOfUrl('https://app.teamstation.app/games/g1?t=734')
+    )
+  })
+
+  it('reads a moment on the game clock, negative before the game’s start, in either form', function () {
+    for (const url of [
+      'https://app.teamstation.app/games/g1?video=v1&gt=-95',
+      'teamstation://games/g1?video=v1&gt=-95'
+    ])
+      expect(routeOfUrl(url)).deep.equals({
+        name: 'game',
+        gameId: 'g1',
+        tab: 'watch',
+        videoId: 'v1',
+        gameAt: -95,
+        at: undefined
+      })
+    expect(
+      routePath(routeOfUrl('https://app.teamstation.app/games/g1?gt=3600'))
+    ).equals('/games/g1?gt=3600')
+  })
+
+  it('reads an older link’s `t=` with its old meaning, beside a video and beside angles', function () {
+    expect(
+      routeOfUrl('https://app.teamstation.app/games/g1?video=v1&t=90')
+    ).deep.include({ videoId: 'v1', at: 90 })
+    expect(routeOfUrl('teamstation://games/g1?t=90&angles=v1,v2')).deep.include(
+      { at: 90, angles: ['v1', 'v2'] }
     )
   })
 
