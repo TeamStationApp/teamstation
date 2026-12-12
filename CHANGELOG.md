@@ -291,6 +291,7 @@
 - fixed: On phones, what comes into view on a field's league time screens grows into place, without first showing whole for a moment or stopping part-way
 - fixed: A list read again after its first row was deleted elsewhere no longer keeps that row at the top
 - fixed: A game page whose live connection gets no answer tries again after about 6 seconds, instead of showing an old score for half a minute or more
+- fixed: Highlights open at the play's moment on every angle, before and after an outage: each play is placed in a recording by its wall anchors, so a reconnect the recording closed no longer leaves every later highlight late, a play in one angle's hole is offered only on the angles that have it (a player's page picks the recording that covers it), and a tail stops where the pictures stop; highlights carry `startWallMs`, `playWallMs` and `endWallMs`, and the anchors are read once per request (or per batch of a player's page), never more than one whole read of a recording
 
 ## 1.6.2 (2026-12-18)
 

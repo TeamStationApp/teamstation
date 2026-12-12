@@ -15,6 +15,8 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import type { Database } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { storeLegacyGame } from '../dev/legacyGame'
+import { highlightWalls, withDropped } from '../highlights'
+import { bracketAnchors, storeWallPoints } from '../media/wallTimeline'
 import { creditsForHighlight, creditsForPlayer } from './credits'
 import {
   battingTeamForHalf,
@@ -99,31 +101,109 @@ describe('scoring events', function () {
   })
 
   it('says why a highlight list is empty', function () {
+    expect(whyEmpty([{}], [{ startTime: null }], { placeable: false })).equals(
+      null
+    )
+    expect(whyEmpty([], [], { placeable: false })).equals(null)
+    expect(whyEmpty([], [{ startTime: null }], { placeable: true })).equals(
+      'noPlayTimes'
+    )
     expect(
-      whyEmpty([{}], [{ startTime: null }], {
-        startAt: null,
-        durationSec: null
-      })
-    ).equals(null)
-    expect(whyEmpty([], [], { startAt: null, durationSec: null })).equals(null)
-    expect(
-      whyEmpty([], [{ startTime: null }], {
-        startAt: new Date(),
-        durationSec: 1
-      })
-    ).equals('noPlayTimes')
-    expect(
-      whyEmpty([], [{ startTime: new Date() }], {
-        startAt: null,
-        durationSec: 1
-      })
+      whyEmpty([], [{ startTime: new Date() }], { placeable: false })
     ).equals('noVideoStart')
     expect(
-      whyEmpty([], [{ startTime: new Date() }], {
-        startAt: new Date(),
-        durationSec: 1
+      whyEmpty([], [{ startTime: new Date() }], { placeable: true })
+    ).equals('scoredAfterRecording')
+  })
+
+  it('says a play in a hole of the recording is outside it', async function () {
+    // A recording with a 60 s outage it closed: SEI every 500 ms for ten
+    // minutes, then the wall clock jumps a minute while the media runs on.
+    const videoId = makeId('video')
+    const start = Date.parse('2026-05-02T18:00:00.000Z')
+    await db
+      .insertInto('videos')
+      .values({
+        id: videoId,
+        game_id: gameId,
+        kind: 'program',
+        title: 'Programme',
+        storage: 'spaces',
+        status: 'ready',
+        start_at: new Date(start),
+        duration_sec: 1200
+      })
+      .execute()
+    const points = Array.from({ length: 2400 }, (_, i) => {
+      const mediaMs = i * 500
+      return {
+        mediaMs,
+        wallMs: start + mediaMs + (mediaMs >= 600_000 ? 60_000 : 0),
+        source: 'sei' as const,
+        corrected: true
+      }
+    })
+    await storeWallPoints(db, videoId, points)
+    const settings = {
+      lagSec: 0,
+      leadSec: 10,
+      leadSecByEventType: {},
+      mergeWithinSec: 5,
+      tailSec: 5
+    }
+    // The play is 30 s into the outage: the recording has no picture of it.
+    const inHole = {
+      id: 'evt_hole',
+      atBatIndex: 0,
+      startTime: new Date(start + 630_000),
+      endTime: null,
+      eventType: 'single',
+      inning: 1,
+      halfInning: 'top',
+      awayScore: 0,
+      homeScore: 0,
+      titleOverride: 'In the hole',
+      timeNudgeSec: 0,
+      hidden: false,
+      isScoringPlay: false
+    }
+    const video = {
+      id: videoId,
+      startAt: new Date(start),
+      syncOffsetSec: 0,
+      durationSec: 1200
+    }
+    const placement = (
+      await bracketAnchors(db, [
+        { video, walls: highlightWalls([inHole], settings) }
+      ])
+    ).get(videoId)!
+    expect(placement.place(start + 630_000).in).equals('hole')
+    const { highlights } = withDropped(
+      [inHole],
+      { ...video, placement },
+      settings
+    )
+    expect(highlights).deep.equals([])
+    expect(
+      whyEmpty(highlights, [inHole], {
+        placeable: placement.read !== 'none'
       })
     ).equals('scoredAfterRecording')
+    // The same play a minute later is on the pictures again.
+    const after = { ...inHole, startTime: new Date(start + 700_000) }
+    const placedAfter = (
+      await bracketAnchors(db, [
+        { video, walls: highlightWalls([after], settings) }
+      ])
+    ).get(videoId)!
+    const [shown] = withDropped(
+      [after],
+      { ...video, placement: placedAfter },
+      settings
+    ).highlights
+    expect(shown.playOffsetSec).equals(640)
+    expect(whyEmpty([shown], [after], { placeable: true })).equals(null)
   })
 
   it('replaces every play, keeping what people set on each index', async function () {
