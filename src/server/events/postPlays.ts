@@ -81,7 +81,6 @@ import {
   teamIdsOnCredits,
   upsertGameEvents
 } from './eventWrite'
-import { type ImportedCounts, writeImportedRecords } from './importedWrite'
 import { radarReadings, scheduleRadarRefresh } from './radarSpeeds'
 import { namedScoringAuthorship } from './scoringAuthorship'
 import {
@@ -134,10 +133,10 @@ export interface PostedDigests {
   /** The game's play generation, which a post never changes. */
   generation: number
   /**
-   * An outside or typed-in post's plays and the records they now hold
-   * (`writeImportedRecords`). A TeamStation post answers none.
+   * On an import's whole-game replace (`PostOptions.importReplace`), every
+   * index the game held before that the import does not: each taken away.
    */
-  imported?: ImportedCounts
+  removed?: number[]
 }
 
 /** A post's answer of every stored play (`all`). */
@@ -223,11 +222,31 @@ export interface PostOptions {
    */
   cache?: ValkeyCache
   /**
-   * A node administrator's repair of an outside scorer's final game: the
-   * route sets it for a body asking `replaceFinal`, and nothing else does.
+   * The import's whole-game replace (import API v1's `PUT`), which only
+   * `importPlays` passes: the body, a live TeamStation post of every play
+   * and the at-bat in progress, is the game. No scoring-base, frontier or
+   * lineups-base check is made; every stored row it does not hold is
+   * deleted (`replaceGameEvents`) and answered and noticed as removed; the
+   * game takes a fresh scoring mutation; and a final game stays final.
    */
-  replaceFinal?: boolean
+  importReplace?: boolean
+  /**
+   * The outside app an import brought the game from: stored, with what the
+   * import wrote, as `games.imported_from` in the post's transaction. Only
+   * `importPlays` passes it, and no rule reads it.
+   */
+  importedFrom?: { system: string; eventId: string | null }
+  /**
+   * Stores an outside body as the importer's posts were stored before
+   * import v1 (`source = 'external'`, its credits and typed names as given,
+   * no records): only `storeLegacyGame` passes it, so fixtures and tests can
+   * hold a game shaped like the stored legacy games. Nothing else does.
+   */
+  legacyOutside?: boolean
 }
+
+/** The answer to a post that is not TeamStation's own. */
+export const IMPORTS_MOVED = 'imports use /api/import/v1'
 
 /** The refusal of a post made against the game before its last reset. */
 export const RESET_SINCE_READ = 'This game was reset since it was read'
@@ -260,11 +279,30 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
   ) => Promise<void>,
   options: PostOptions & { answer?: A } = {}
 ): Promise<PostedAnswer<A>> {
-  // TeamStation and a person typing name themselves. Every other sender, and
-  // a post that names none, is an outside scorer: the least trusted one.
+  // Only TeamStation's own posts are taken. Every other sender, and a post
+  // that names none, imports through import API v1. A stored legacy game,
+  // for fixtures, keeps the old reading: a person typing, or an outside
+  // scorer.
   const sent = sentBody.source?.system
+  if (sent !== 'teamstation' && options.legacyOutside !== true)
+    throw badRequest(IMPORTS_MOVED)
   const system: PlaySource =
     sent === 'teamstation' || sent === 'manual' ? sent : 'external'
+  const importReplace = options.importReplace === true
+  if (
+    importReplace &&
+    (system !== 'teamstation' ||
+      sentBody.mode !== 'live' ||
+      sentBody.currentPlay === undefined ||
+      sentBody.remove !== undefined ||
+      sentBody.scoringBase !== undefined ||
+      sentBody.scoringMutation !== undefined ||
+      sentBody.scoringHistory !== undefined ||
+      sentBody.lineupsBase !== undefined)
+  )
+    throw new Error(
+      "An import's replace is a live TeamStation post of the whole game"
+    )
   const indexes = sentBody.plays.map(play => play.about.atBatIndex)
   if (new Set(indexes).size !== indexes.length) {
     throw badRequest('Two plays share an about.atBatIndex')
@@ -348,12 +386,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     const hadPlays = priorRows.length > 0
     const live = body.mode === 'live'
     // A final game takes a scorer's correction, whoever scored it before:
-    // the post takes it over, as any TeamStation post does. An outside
-    // scorer's final game takes a node administrator's repair of its plays.
-    const repair =
-      options.replaceFinal === true &&
-      system === 'external' &&
-      game.scoringOwner !== 'teamstation'
+    // the post takes it over, as any TeamStation post does. The import's
+    // whole-game replace takes it too, and leaves it final.
     // Only a game whose plays hold the records a scorer replays can be
     // corrected: one owned here, or an import given its records.
     const correctable =
@@ -362,13 +396,19 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     if (
       game.status === 'final' &&
       !(live && system === 'teamstation' && correctable) &&
-      !repair
+      !importReplace
     ) {
       throw conflict('This game is final')
     }
-    if (repair && body.plays.length < priorRows.length)
-      throw badRequest('replaceFinal needs every play of the game')
     if (authorize != null) await authorize(trx, game)
+    // The import's replace is the whole game: every index stored now that
+    // the body does not hold is taken away, as if its `remove` named it.
+    if (importReplace) {
+      const held = new Set([...body.plays.map(play => play.about.atBatIndex)])
+      body.remove = priorRows
+        .map(row => row.atBatIndex)
+        .filter(index => !held.has(index))
+    }
     if (system === 'external' && game.scoringOwner === 'teamstation') {
       throw conflict('This game is scored in TeamStation')
     }
@@ -401,6 +441,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     if (
       live &&
       system === 'teamstation' &&
+      !importReplace &&
       (mutation != null || options.scoringAuthor === true) &&
       body.scoringBase === undefined
     )
@@ -573,21 +614,35 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         body.scoringBase !== undefined &&
         scoring(history, true) === priorDecisions
       )
-    const acceptedMutation =
-      mutation ??
-      (authorsScoring
-        ? {
-            at: Math.min(
-              MAX_SCORING_TIME,
-              Math.max(Date.now(), (priorMutation?.at ?? -1) + 1)
-            ),
-            id: `legacy-${fingerprint.slice(0, 24)}`,
-            revision: 0,
-            frontier:
-              body.currentPlay?.about.atBatIndex ??
-              Math.max(-1, ...body.plays.map(play => play.about.atBatIndex)) + 1
-          }
-        : priorMutation)
+    const acceptedMutation: ScoringMutation | undefined = importReplace
+      ? // The import's write is a new version of the game: a device that
+        // read it before posts on the old base and is answered superseded.
+        {
+          at: Math.min(
+            MAX_SCORING_TIME,
+            Math.max(Date.now(), (priorMutation?.at ?? -1) + 1)
+          ),
+          id: `import-${randomUUID()}`,
+          revision: 0,
+          frontier:
+            body.currentPlay?.about.atBatIndex ??
+            Math.max(-1, ...body.plays.map(play => play.about.atBatIndex)) + 1
+        }
+      : (mutation ??
+        (authorsScoring
+          ? {
+              at: Math.min(
+                MAX_SCORING_TIME,
+                Math.max(Date.now(), (priorMutation?.at ?? -1) + 1)
+              ),
+              id: `legacy-${fingerprint.slice(0, 24)}`,
+              revision: 0,
+              frontier:
+                body.currentPlay?.about.atBatIndex ??
+                Math.max(-1, ...body.plays.map(play => play.about.atBatIndex)) +
+                  1
+            }
+          : priorMutation))
     // The lineup digest also includes scoring-derived due/bench state. A
     // winning branch with the same authored lineup history may restore its
     // scoring ancestry despite that derived difference. Compare the full
@@ -818,66 +873,18 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       awayTeamId: game.away_team_id,
       plays
     }
-    if (live) {
+    // The import's replace writes the game whole, so no row it does not
+    // hold is left, at any index.
+    if (live && !importReplace) {
       await upsertGameEvents(trx, { ...write, remove: body.remove ?? [] })
     } else {
       await replaceGameEvents(trx, write)
     }
-    // An outside or typed-in post's game is given its records again
-    // (`writeImportedRecords`); a TeamStation post's carry their own. A post
-    // that finishes the game converts it as final, so its last record ends
-    // it: the status this post leaves, as worked out below, is final when
-    // its plays carry the final score.
-    const finalAfter = async (): Promise<boolean> => {
-      if (game.status === 'cancelled') return false
-      const written = await readPlays(trx, gameId)
-      return live
-        ? written.some(row => row.eventType === 'final_score')
-        : game.status === 'final' ||
-            Object.values(scoresOf(written)).every(score => score != null)
-    }
-    const imported =
-      system !== 'teamstation'
-        ? await writeImportedRecords(
-            trx,
-            {
-              id: gameId,
-              home_team_id: game.home_team_id,
-              away_team_id: game.away_team_id,
-              status: (await finalAfter()) ? 'final' : game.status,
-              scoringOwner: game.scoringOwner
-            },
-            {
-              // A post that only adds plays after the last, or takes away
-              // the last ones, continues from those before.
-              rebuild:
-                !live ||
-                body.plays.some(
-                  play =>
-                    storedBefore.has(play.about.atBatIndex) ||
-                    play.about.atBatIndex < Math.max(-1, ...storedBefore)
-                ) ||
-                (body.remove ?? []).some(index =>
-                  [...storedBefore].some(
-                    kept => kept > index && !(body.remove ?? []).includes(kept)
-                  )
-                )
-            }
-          )
-        : null
-    // Records just built give their pitches the times the radar waits on.
-    if (imported?.radarDelay != null)
-      refreshDelay = Math.min(refreshDelay ?? Infinity, imported.radarDelay)
-    const postedIndexes = new Set(
-      plays.map(play => play.gumbo.about.atBatIndex)
-    )
-    const convertedOthers =
-      imported?.rewritten.some(index => !postedIndexes.has(index)) === true
     // A live post writes the plays it names and no other, and this one holds
-    // the game's row: the rest stand as they were read, unless their records
-    // were built again.
+    // the game's row: the rest stand as they were read. The import's replace
+    // is read back: the body's plays alone.
     const stored =
-      live && !convertedOthers
+      live && !importReplace
         ? await playsAfterLivePost(trx, gameId, priorRows, plays, body.remove)
         : await readPlays(trx, gameId)
     // A reopened at-bat keeps its event row for stable identity and metadata,
@@ -935,9 +942,14 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       )
       .where('games.id', '=', gameId)
       .executeTakeFirstOrThrow()
-    const status = live
-      ? statusAfterLivePost(game.status, stored, hasStarted)
-      : statusAfterPost(game.status, posted, hasStarted)
+    // The import's replace leaves a final game final, and otherwise what a
+    // live post leaves.
+    const status =
+      importReplace && game.status === 'final'
+        ? 'final'
+        : live
+          ? statusAfterLivePost(game.status, stored, hasStarted)
+          : statusAfterPost(game.status, posted, hasStarted)
     // Who added each stored action, kept beside the records with every write.
     const recordsByAtBat = (
       plays: readonly unknown[]
@@ -983,7 +995,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
               scoring_mutation: {
                 ...acceptedMutation,
                 fingerprint:
-                  mutation != null || authorsScoring
+                  mutation != null || authorsScoring || importReplace
                     ? fingerprint
                     : (game.scoring_mutation as { fingerprint?: string })
                         ?.fingerprint
@@ -1010,8 +1022,10 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
               stored,
               currentPlay,
               game.pregame,
-              // This post finds no play and no at-bat stored: it may begin it.
-              priorRows.length === 0 && game.currentPlay == null
+              // This post finds no play and no at-bat stored: it may begin
+              // it. The import's replace begins the game afresh.
+              (priorRows.length === 0 && game.currentPlay == null) ||
+                importReplace
             )
           : {}),
         ...lineups,
@@ -1024,6 +1038,21 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     const { rewritten } = await repairEventTags(trx, gameId, stored)
     const taggedStored =
       rewritten.length > 0 ? await readPlays(trx, gameId) : stored
+    // What the import wrote, once its rows are: their count and latest
+    // write, so a later change to them reads as made since the import.
+    if (options.importedFrom != null)
+      await sql`
+        update games set imported_from = jsonb_build_object(
+          'system', ${options.importedFrom.system}::text,
+          'eventId', ${options.importedFrom.eventId}::text,
+          'plays', (select count(*)::int from events where "gameId" = ${gameId}),
+          'writtenAt', (
+            select to_jsonb(max("updatedAt")) from events
+            where "gameId" = ${gameId}
+          )
+        )
+        where id = ${gameId}
+      `.execute(trx)
     const taggedGame = await trx
       .selectFrom('games')
       .select(['currentPlay', 'pregame', ...LIST_FIELDS])
@@ -1070,8 +1099,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // rewrote; the indexes it took away that it did not write again.
     const edited = new Set([
       ...body.plays.map(play => play.about.atBatIndex),
-      ...rewritten,
-      ...(imported?.rewritten ?? [])
+      ...rewritten
     ])
     const storedAt = new Set(taggedStored.map(row => row.atBatIndex))
     const removed = [...new Set(body.remove ?? [])].filter(
@@ -1095,9 +1123,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       playsDigest: playsDigest(taggedStored, taggedCurrent),
       priorPlaysDigest: prior,
       generation: game.play_generation,
-      ...(system === 'teamstation' || imported == null
-        ? {}
-        : { imported: imported.counts })
+      ...(importReplace ? { removed } : {})
     }
     const senderHalves = (await options.halves?.(trx, game)) ?? []
     // Every viewer of the game may be sent what this post wrote, named as

@@ -24,14 +24,19 @@ import {
   mapScorebookFixture,
   parseFixtureArgs,
   postStatsFixture,
-  type RosterPlayer
+  type RosterPlayer,
+  scorebookImportBody,
+  scorebookLineups,
+  STATS_FIXTURE_SYSTEM
 } from '../dev/postStatsFixture'
+import { importRoutes } from '../import/v1/routes'
 import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
 import { eventRoutes } from '../routes/events'
 import { teamRoutes } from '../routes/teams'
+import { gameStatLines } from '../stats/gumboStats'
 
 const adminUrl = testDatabaseUrl
 const scratchName = `teamstation_stats_fix_${Date.now()}`
@@ -196,6 +201,7 @@ describe('postStatsFixture', function () {
     app.use(withActor(db))
     app.use('/api/v1', teamRoutes(db, media))
     app.use('/api/v1', eventRoutes(db))
+    app.use('/api/import/v1', importRoutes(db))
     app.use(errorHandler)
     await new Promise<void>(resolve => {
       server = app.listen(0, '127.0.0.1', () => {
@@ -348,7 +354,63 @@ describe('postStatsFixture', function () {
     )
   })
 
-  it('posts mapped plays and writes expected; options reshape plays', async function () {
+  it("scores the scorebook through a session to the scorebook's own stat lines", async function () {
+    const fixture = loadScorebookFixture()
+    const roster = Array.from({ length: 19 }, (_, i) => ({
+      userId: userIdOfGumbo(3000 + i),
+      gumboId: 3000 + i,
+      isPlayer: true
+    }))
+    const teams = { awayTeamId: 'tm_away', homeTeamId: 'tm_home' }
+    const mapped = mapScorebookFixture(
+      fixture,
+      roster.slice(0, 10),
+      roster.slice(10),
+      teams
+    )
+    // The scorebook's opponent with no id, seated as a guest.
+    const guest = 3999
+    const notes: string[] = []
+    const { body, plays } = await scorebookImportBody(
+      mapped.plays,
+      scorebookLineups(
+        mapped.idMap,
+        teams,
+        new Map(roster.map(row => [row.gumboId, row.userId])),
+        new Map([[guest, { userId: userIdOfGumbo(guest), side: 'home' }]])
+      ),
+      { system: STATS_FIXTURE_SYSTEM, eventId: 'scorebook' },
+      {
+        gameId: 'scorebook',
+        start: new Date('2026-05-02T17:00:00Z'),
+        batterOf: play =>
+          play.matchup?.batter != null && play.matchup.batter.id == null
+            ? guest
+            : null,
+        onProblem: note => notes.push(note)
+      }
+    )
+    expect(notes).deep.equals([])
+    expect(body.importedFrom).deep.equals({
+      system: STATS_FIXTURE_SYSTEM,
+      eventId: 'scorebook'
+    })
+    expect(body.plays[0].actions[0]).includes({
+      type: 'lineup',
+      kind: 'roster'
+    })
+    const result = gameStatLines(
+      plays,
+      teams,
+      new Set([...roster.map(row => row.gumboId), guest])
+    )
+    if (result.kind !== 'lines') throw new Error(result.detail)
+    expect(
+      result.lines.filter(line => line.gumboId !== guest)
+    ).to.have.deep.members(mapped.expected)
+  })
+
+  it('imports mapped plays and writes expected; options reshape plays', async function () {
     if (db == null) this.skip()
     const written: Record<string, string> = {}
     const mapped = await postStatsFixture({
@@ -363,13 +425,29 @@ describe('postStatsFixture', function () {
     expect(written[`${gameId}.expected.json`]).includes(
       String(mapped.expected[0].gumboId)
     )
+    expect(mapped.notes).deep.equals([])
 
+    // Stored through import v1: every play holds its record, and the game
+    // ends final, as the scorebook does.
     const stored = await db
       .selectFrom('events')
-      .select(eb => eb.fn.countAll<string>().as('n'))
+      .select('gumbo')
       .where('gameId', '=', gameId)
+      .execute()
+    expect(stored).length(mapped.scored)
+    expect(stored.every(row => 'teamStation' in (row.gumbo as object))).equals(
+      true
+    )
+    const imported = await db
+      .selectFrom('games')
+      .select(['status', 'away_score', 'home_score', 'imported_from'])
+      .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
-    expect(Number(stored.n)).equals(mapped.plays.length)
+    expect(imported).includes({ status: 'final', away_score: 5, home_score: 4 })
+    expect(imported.imported_from).includes({
+      system: STATS_FIXTURE_SYSTEM,
+      eventId: gameId
+    })
 
     await db
       .updateTable('games')
@@ -637,7 +715,7 @@ describe('postStatsFixture', function () {
     )
     const failPost: typeof fetch = async (input, init) => {
       const url = urlOf(input)
-      if (url.endsWith('/events') && init?.method === 'POST') {
+      if (url.endsWith('/plays') && init?.method === 'PUT') {
         return new Response('nope', { status: 500 })
       }
       return await fetch(input, init)

@@ -1,9 +1,10 @@
 import { asPostEventsBody, type GumboPlay } from '../../../common/gumboPlay'
 import { makeId } from '../../../common/ids'
+import { importBodyOf } from '../../../common/scoring/importBody'
 import type { StoredGame } from '../../../common/scoring/session'
 import { withoutNames } from '../../../common/scoring/storedNames'
+import type { UserId } from '../../../common/userId'
 import {
-  asImportedWithPitches,
   AWAY_PLAYERS,
   finalGame,
   HOME_PLAYERS,
@@ -15,9 +16,10 @@ import {
   replaySetup
 } from '../../../test/replayGameFixture'
 import { postGamePlays } from '../../events/postPlays'
+import { importPlays } from '../../import/v1/replay'
 import { drain } from '../../statsBuilder/builder'
 import { ensureGumboId, insertUser } from '../../users/insertUser'
-import { seedJersey } from '../replaySeed'
+import { firstTwoInningsBody, REPLAY_IMPORTER, seedJersey } from '../replaySeed'
 import {
   createAccount,
   type FixtureManifest,
@@ -28,9 +30,10 @@ import {
  * The replay seed's league (`src/server/dev/replaySeed.ts`) under ids of
  * its own, so a world never meets another on a shared stack: one season,
  * the Harbor Hawks visiting the Valley Pines, the replay fixture's game
- * stored four ways (final, in progress, imported then scored, and imported
- * whole with its pitches), the short rally game whose grand slam scores
- * three runners, and the seed's five people:
+ * stored four ways (final, in progress, its first two innings imported and
+ * the rest scored, and imported whole, each import through import API v1),
+ * the short rally game whose grand slam scores three runners, and the
+ * seed's five people:
  *
  * - `team`, a member of the Pines; `scorer`, a member who keeps their score;
  * - `season`, a member of the season; `league`, a member of the league;
@@ -74,6 +77,7 @@ export async function runReplayLeague(
       .execute()
   }
   const gumboIds = new Map<Player, number>()
+  const userIds = new Map<number, UserId>()
   const jerseys = new Map<Player, string>()
   for (const [side, teamId, players] of [
     ['away', away, AWAY_PLAYERS],
@@ -101,7 +105,9 @@ export async function runReplayLeague(
         })
         .execute()
       jerseys.set(player, jersey)
-      gumboIds.set(player, await ensureGumboId(db, userId))
+      const gumboId = await ensureGumboId(db, userId)
+      gumboIds.set(player, gumboId)
+      userIds.set(gumboId, userId)
     }
 
   const team = await createAccount(context, world, 'team', {
@@ -192,14 +198,11 @@ export async function runReplayLeague(
         .replaceAll(REPLAY_TEAMS.away.id, away)
         .replaceAll(REPLAY_TEAMS.home.id, home)
     ) as T
+  const final = await finalGame(setup)
   // As the seed posts them: naming nobody, ids and structured credits only.
-  // An importer following a game still being played posts live, as a
-  // scorer does; one posting a game whole replaces its plays.
   const post = async (
     gameId: string,
-    stored: { plays: GumboPlay[]; currentPlay: StoredGame['currentPlay'] },
-    system: 'teamstation' | 'importer',
-    live = system === 'teamstation'
+    stored: { plays: GumboPlay[]; currentPlay: StoredGame['currentPlay'] }
   ): Promise<void> => {
     const plays = ours(stored.plays)
     const currentPlay = ours(stored.currentPlay)
@@ -208,49 +211,50 @@ export async function runReplayLeague(
       gameId,
       asPostEventsBody({
         plays: plays.map(play => withoutNames(play)),
-        ...(live
-          ? {
-              currentPlay:
-                currentPlay == null ? currentPlay : withoutNames(currentPlay),
-              mode: 'live'
-            }
-          : {}),
-        source: { system }
+        currentPlay:
+          currentPlay == null ? currentPlay : withoutNames(currentPlay),
+        mode: 'live',
+        source: { system: 'teamstation' }
       }),
       undefined,
       undefined,
       { answer: 'all' }
     )
   }
-  const final = await finalGame(setup)
-  await post(games.finalGame, final, 'teamstation')
-  await post(games.inProgressGame, await inProgressGame(setup), 'teamstation')
+  // As the seed imports them: plays TeamStation scored, sent through import
+  // API v1 as their records' actions and times, each player named by his
+  // account.
+  const importScored = async (
+    gameId: string,
+    body: typeof firstTwoInningsBody
+  ): Promise<void> => {
+    await importPlays(
+      db,
+      gameId,
+      body(
+        ours(final.plays),
+        id => {
+          const userId = userIds.get(id)
+          if (userId == null) throw new Error(`No seeded player ${id}`)
+          return userId
+        },
+        { system: REPLAY_IMPORTER, eventId: gameId },
+        { away: { id: away }, home: { id: home } }
+      )
+    )
+  }
+  await post(games.finalGame, final)
+  await post(games.inProgressGame, await inProgressGame(setup))
+  // The first two innings came through import v1, as the final game scored
+  // them, and the scorer picked the game up from there.
   const mixed = await importedThenScoredGame(setup)
-  // The importer followed the game while it was being played, and the
-  // scorer picked it up from there.
-  await post(
-    games.importedThenScoredGame,
-    {
-      plays: mixed.plays.filter(play => !('teamStation' in play)),
-      currentPlay: null
-    },
-    'importer',
-    true
-  )
-  await post(
-    games.importedThenScoredGame,
-    {
-      plays: mixed.plays.filter(play => 'teamStation' in play),
-      currentPlay: mixed.currentPlay
-    },
-    'teamstation'
-  )
-  await post(games.rallyGame, await rallyGame(setup), 'teamstation')
-  await post(
-    games.importedGame,
-    { plays: final.plays.map(asImportedWithPitches), currentPlay: null },
-    'importer'
-  )
+  await importScored(games.importedThenScoredGame, firstTwoInningsBody)
+  await post(games.importedThenScoredGame, {
+    plays: mixed.plays.filter(play => 'teamStation' in play),
+    currentPlay: mixed.currentPlay
+  })
+  await post(games.rallyGame, await rallyGame(setup))
+  await importScored(games.importedGame, importBodyOf)
   await drain(db, () => new Date())
   return {
     world,

@@ -94,10 +94,15 @@ async function noPageErrors(web: EventWeb): Promise<void> {
   await web.session.close()
 }
 
-/** A play that begins the game: it has a pitch put in play. */
+/**
+ * A play that begins the game: it has a pitch put in play. A live
+ * TeamStation post on a game nobody has scored yet, of a play made by hand
+ * with no record, which a TeamStation post may still send.
+ */
 const FIRST_PLAY = {
   mode: 'live',
-  source: { system: 'manual' },
+  source: { system: 'teamstation' },
+  scoringBase: null,
   plays: [
     {
       about: {

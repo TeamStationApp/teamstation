@@ -27,6 +27,7 @@ import {
 import { setupOf } from '../../common/scoring/state'
 import { withNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
+import { importScored, rosterSetup, scoredPlays } from '../../test/importV1Seed'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import {
   addGame,
@@ -812,6 +813,7 @@ describe('scoring mutation ordering', function () {
     gameId: string
     requests: SaveChange[]
     hooks: { read?: () => Promise<void>; scoringUserId?: string }
+    importPrefix: () => Promise<void>
   }> {
     const context = await addScorableTeams(db, { home: 'Owls', away: 'Jays' })
     const gameId = await addGame(db, {
@@ -888,7 +890,28 @@ describe('scoring mutation ordering', function () {
           clearTimer: () => undefined
         }
       )
-    return { open, load, gameId, requests, hooks }
+    // A strikeout on three called strikes, imported through import API v1
+    // a minute before anyone scores here.
+    const importPrefix = async (): Promise<void> => {
+      const started = Date.now() - 60_000
+      await rosterSetup(db, context.setup)
+      await importScored(
+        db,
+        gameId,
+        await scoredPlays(
+          { gamePk: gameId, ...context },
+          [
+            { type: 'pitch', call: 'C' },
+            { type: 'pitch', call: 'C' },
+            { type: 'pitch', call: 'C' },
+            { type: 'gameFlow', kind: 'closePlay' }
+          ],
+          i => new Date(started + i * 1000).toISOString()
+        ),
+        context.teams
+      )
+    }
+    return { open, load, gameId, requests, hooks, importPrefix }
   }
   for (const change of ['order', 'pitcher', 'substitute'] as const)
     it(`defers a later-boundary coach ${change} across a winning unfinished at-bat and reopen`, async () => {
@@ -1433,27 +1456,8 @@ describe('scoring mutation ordering', function () {
   })
 
   it('orders resumed scoring without treating an imported prefix as a coach edit', async () => {
-    const { open, gameId, load, requests } = await sessions()
-    await postGamePlays(
-      db,
-      gameId,
-      asPostEventsBody({
-        plays: [
-          {
-            about: {
-              atBatIndex: 0,
-              inning: 1,
-              halfInning: 'top',
-              isComplete: true
-            },
-            result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
-            count: { outs: 1 },
-            playEvents: []
-          }
-        ],
-        source: { system: 'outside' }
-      })
-    )
+    const { open, gameId, load, requests, importPrefix } = await sessions()
+    await importPrefix()
     await db
       .updateTable('games')
       .set({ status: 'inProgress' })
@@ -1478,27 +1482,8 @@ describe('scoring mutation ordering', function () {
   })
 
   it('preserves imported history when ending before any editable at-bat', async () => {
-    const { open, gameId, load, requests } = await sessions()
-    await postGamePlays(
-      db,
-      gameId,
-      asPostEventsBody({
-        plays: [
-          {
-            about: {
-              atBatIndex: 0,
-              inning: 1,
-              halfInning: 'top',
-              isComplete: true
-            },
-            result: { eventType: 'strikeout', awayScore: 0, homeScore: 0 },
-            count: { outs: 1 },
-            playEvents: []
-          }
-        ],
-        source: { system: 'outside' }
-      })
-    )
+    const { open, gameId, load, requests, importPrefix } = await sessions()
+    await importPrefix()
     await db
       .updateTable('games')
       .set({ status: 'inProgress' })

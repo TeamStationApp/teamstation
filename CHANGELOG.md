@@ -1,5 +1,9 @@
 # teamstation
 
+## Unreleased
+
+- changed: API: Import API v1 (`/api/import/v1`, documented at `/api/import/v1/openapi.json`) imports a game from another app: find or create the game, map its people, and send its plays as TeamStation scoring actions, which the server replays on the source's times and stores exactly as a game scored in TeamStation, with `imported_from` beside it; `?dryRun=1` checks the plays without writing. `POST /games/:gameId/events` now takes only TeamStation's own posts and answers any other sender `400 imports use /api/import/v1`, `replaceFinal` is gone, and the server no longer converts imported plays itself
+
 ## 1.6.0 (2026-12-11)
 
 - added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.

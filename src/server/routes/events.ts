@@ -51,7 +51,6 @@ import {
   tagChoices,
   writeEventTag
 } from '../events/eventTags'
-import type { ImportedCounts } from '../events/importedWrite'
 import { addPlayEvents, asPlayEventsBody } from '../events/playEventTimes'
 import {
   documentOf,
@@ -132,11 +131,10 @@ function requireCurrentApp(
  * sits at index 9999 after a game's other plays, or at index 0 in a game that
  * has nothing else.
  *
- * `source.system` is `teamstation`, `manual`, or an outside system spelled as
- * an external id's system is, stored as `external`. A post that names none
- * counts as an outside one, so that a sender has to say it is TeamStation's
- * own before it may write a game
- * TeamStation scores or have its play text kept.
+ * `source.system` is `teamstation`, as an older app's name for it reads too:
+ * the route is the app's own. Any other sender, and a post that names
+ * none, is answered `400 imports use /api/import/v1` and writes nothing:
+ * imports send TeamStation scoring actions through import API v1.
  *
  * A replace post whose plays carry both teams' scores sets the game `final`,
  * with the last score each side's plays carry, and a final game refuses every
@@ -193,10 +191,10 @@ function requireCurrentApp(
  * and forget: it never delays the answer, and whatever it throws is logged
  * and never fails the post.
  *
- * `PATCH /games/:gameId/events` is for a node administrator: it puts every
- * event, with its time, on plays an outside scorer's import stored without
- * them, a final game's included, and writes nothing else; statistics and tags
- * follow the events the next time they are worked out (`addPlayEvents`).
+ * `PATCH /games/:gameId/events` is for a node administrator, and writes
+ * nothing: it once put events on plays an outside scorer stored without
+ * them, and answers the same 400, imports using import API v1
+ * (`addPlayEvents`).
  */
 export function eventRoutes(
   db: Kysely<Database>,
@@ -290,19 +288,14 @@ export function eventRoutes(
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
-      const body = cleanBody(asPlayEventsBody, req.body)
+      cleanBody(asPlayEventsBody, req.body)
       await requireNodeAdmin(
         db,
         actor,
         'Only a node administrator can add events to stored plays'
       )
-      const added = await addPlayEvents(db, gameId, body)
-      // The board's timeline steps at the new events from its next read, the
-      // game's updated_at having moved; a viewer watching it is told now, as
-      // after a post. The live board itself does not change: nothing it reads
-      // from a play's result does, and an imported game writes none.
-      tellGameWritten(options.onGameWritten, gameId)
-      res.json(added)
+      // Imports send their plays, timed, through import API v1.
+      await addPlayEvents(db, gameId)
     })
   )
 
@@ -314,12 +307,6 @@ export function eventRoutes(
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
       const body = cleanBody(asPostEventsBody, req.body)
-      if (body.replaceFinal === true)
-        await requireNodeAdmin(
-          db,
-          actor,
-          "Only a node administrator can replace a final game's plays"
-        )
       requireCurrentApp(
         req,
         actor,
@@ -387,10 +374,7 @@ export function eventRoutes(
                   const kept: LivePostDigests = {
                     superseded: posted.superseded,
                     priorPlaysDigest: posted.priorPlaysDigest,
-                    lineupsDigest: posted.lineupsDigest,
-                    ...(posted.imported == null
-                      ? {}
-                      : { imported: posted.imported })
+                    lineupsDigest: posted.lineupsDigest
                   }
                   await claim(trx, {
                     status: 200,
@@ -408,8 +392,7 @@ export function eventRoutes(
                 ),
               answer: edits ? 'edits' : 'all',
               listFullNamesFor: readerOf(actor),
-              cache: options.cache,
-              replaceFinal: body.replaceFinal === true
+              cache: options.cache
             }
           )
           wrote = response.superseded !== true
@@ -725,8 +708,6 @@ interface LivePostDigests {
   superseded?: boolean
   priorPlaysDigest: string | null
   lineupsDigest: string | null
-  /** What an outside post said its plays hold (`writeImportedRecords`). */
-  imported?: ImportedCounts
 }
 
 /** A game's plays as `GET /games/:gameId/events` answers them. */

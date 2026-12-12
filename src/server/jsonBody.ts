@@ -143,6 +143,17 @@ const LARGE_BODIES: ReadonlyArray<{
     parser: gameBody
   },
   {
+    // An import's plays are a whole game too.
+    method: 'PUT',
+    path: /^\/api\/import\/v1\/games\/[^/]+\/plays$/,
+    parser: gameBody
+  },
+  {
+    method: 'POST',
+    path: /^\/api\/import\/v1\/games\/[^/]+\/plays$/,
+    parser: gameBody
+  },
+  {
     // A whole game's events, as large as the plays they go on.
     method: 'PATCH',
     path: /^\/api\/v1\/games\/[^/]+\/events$/,

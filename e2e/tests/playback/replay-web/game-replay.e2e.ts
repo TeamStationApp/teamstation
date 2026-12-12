@@ -560,8 +560,9 @@ async function replay(m: Device): Promise<void> {
   const path = await evalJson<string>(m, 'return location.pathname')
   assert.equal(path, `/games/${worldGame('finalGame')}`)
 
-  // An imported game is given its records: its pill opens its replay, which
-  // steps through its pitches as the scored game's does.
+  // An imported game comes through import v1, which gives it its records:
+  // its pill opens its replay, which steps through its pitches as the scored
+  // game's does.
   await openGame(m, worldGame('importedGame'))
   assert.ok((await pillLabels(m)).includes('Replay'), 'imported has no Replay')
   await m.openBrowser({
@@ -2292,8 +2293,9 @@ async function rewind(): Promise<void> {
   }
 
   // R13 at a tablet's size, on the final game and on the game whose first
-  // innings were imported: posted before the scorer took over, they carry
-  // records, so it replays from its first play with no imported-innings note.
+  // innings were imported: imported through import v1 before the scorer
+  // took over, they carry records, so it replays from its first play with
+  // no imported-innings note.
   const tablet = await attachWeb('1024x1366', 'rewindTablet')
   try {
     await signInWeb(tablet, LEAGUE)

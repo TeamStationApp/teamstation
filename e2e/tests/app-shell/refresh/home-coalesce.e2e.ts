@@ -78,6 +78,8 @@ interface Scoring {
   api: string
   token: string
   gameId: string
+  /** The scoring the last post left, which the next one builds on. */
+  base: unknown
 }
 
 async function scoringOf(
@@ -89,7 +91,20 @@ async function scoringOf(
   const origin = ctx.stack.origin.replace(/\/+$/, '')
   const api = `${origin}/api/v1`
   const token = await signInTestAccount(api, world.accounts.scorer)
-  return { origin, api, token, gameId: world.ids.game }
+  const read = (await readJson(
+    origin,
+    `/api/v1/games/${world.ids.game}/events`,
+    {
+      headers: { authorization: `Bearer ${token}` }
+    }
+  )) as { scoringMutation?: unknown }
+  return {
+    origin,
+    api,
+    token,
+    gameId: world.ids.game,
+    base: read.scoringMutation ?? null
+  }
 }
 
 /** The game's stored plays, as the scorer reads them. */
@@ -104,7 +119,11 @@ async function playsOf(
   return nextAtBat(plays)
 }
 
-/** A live post of `plays` (and the at-bat in progress), as a scorer sends it. */
+/**
+ * A live TeamStation post of `plays` (and the at-bat in progress), on the
+ * scoring the last post left, as the scorer's app sends one. The plays are
+ * made by hand and carry no record, which a TeamStation post may still send.
+ */
 async function postLive(
   scoring: Scoring,
   body: { plays: unknown[]; currentPlay?: unknown }
@@ -121,7 +140,8 @@ async function postLive(
       },
       body: JSON.stringify({
         mode: 'live',
-        source: { system: 'manual' },
+        source: { system: 'teamstation' },
+        scoringBase: scoring.base,
         ...body
       })
     }
@@ -129,6 +149,12 @@ async function postLive(
   const text = await response.text()
   if (response.status !== 200)
     expect.fail(`a post answered ${response.status} ${text}`)
+  const answer = JSON.parse(text) as {
+    scoringMutation?: unknown
+    superseded?: boolean
+  }
+  if (answer.superseded === true) expect.fail(`a post was superseded ${text}`)
+  scoring.base = answer.scoringMutation ?? null
 }
 
 interface Frame {

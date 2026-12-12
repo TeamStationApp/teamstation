@@ -366,6 +366,12 @@ export interface GamesTable {
    * removal records. Outside the scoring fingerprint.
    */
   scoring_authorship: Json | null
+  /**
+   * Which outside app an import (import API v1) brought the game from, and
+   * what it wrote: `{ system, eventId, plays, writtenAt }`. Only an import
+   * writes it, and no rule of the app reads it.
+   */
+  imported_from: Generated<Json | null>
   /** Which set of plays the game holds: one more after each reset. */
   play_generation: Generated<number>
   created_at: Timestamp

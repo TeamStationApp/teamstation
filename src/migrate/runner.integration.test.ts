@@ -14,7 +14,12 @@ import {
   STEP_BATCH
 } from './runner'
 import { schemaSnapshot } from './schemaSnapshot'
-import { dropScratchDatabase, testDatabaseUrl } from './testDatabase'
+import {
+  createMigratedDatabase,
+  dropScratchDatabase,
+  testDatabaseUrl,
+  testDatabaseUrlOf
+} from './testDatabase'
 
 /** The catalog through 104, which the coach cases were written against. */
 const coachEnd =
@@ -119,8 +124,11 @@ describe('migrations', function () {
     expect(second.alreadyApplied.length).equals(migrations.length)
   })
 
-  it('rolls back the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
+  it('rolls back the games imported-from column, the badge notices hold, the notification inbox indexes, the sponsor features, the scoreboard late rows index, the umpire notifications, the refresh notices, the umpire sort, the dropped chat age columns, the umpire availability, the hidden chat history, the league umpire chat, the age bands, the group coordinates, the solver limit, the push notifications, the covered administrators, the imported records, scheduling and device sessions, then scoring authorship and the statistics rebuild before scoring mutation and game plans', async () => {
     await migrateUp(pool, migrations)
+    expect(await migrateDown(pool, migrations)).deep.equals([
+      '134gamesImportedFrom'
+    ])
     expect(await migrateDown(pool, migrations)).deep.equals([
       '133badgeNoticesHold'
     ])
@@ -741,7 +749,8 @@ for (const history of ['oauth', 'chat', 'deployed'] as const) {
           '131scoreboardLateRows',
           '131sponsorFeatures',
           '132notificationInboxIndexes',
-          '133badgeNoticesHold'
+          '133badgeNoticesHold',
+          '134gamesImportedFrom'
         ])
       expect(result.alreadyApplied).deep.equals(priorNames)
       const { rows } = await pool.query(
@@ -885,5 +894,77 @@ describe("a migration's step", function () {
       { n: 2, keep: false, doubled: 4 },
       { n: 3, keep: true }
     ])
+  })
+})
+
+describe('122 since the conversion moved to the importer', function () {
+  this.timeout(120000)
+  const name = `teamstation_notice_122_${process.pid}_${Date.now()}`
+  const through = migrations.findIndex(m => m.name === '122importedRecords')
+  let admin: Pool | undefined
+  let pool: Pool | undefined
+  const notices: string[] = []
+
+  before(async function () {
+    admin = new Pool({ connectionString: testDatabaseUrl })
+    await createMigratedDatabase(admin, name, migrations.slice(0, through))
+    pool = new Pool({ connectionString: testDatabaseUrlOf(name) })
+    // Every connection's notices, the migration's own among them.
+    pool.on('connect', client => {
+      client.on('notice', notice => {
+        notices.push(notice.message ?? '')
+      })
+    })
+  })
+
+  after(async function () {
+    await pool?.end()
+    if (admin != null) {
+      await dropScratchDatabase(admin, name)
+      await admin.end()
+    }
+  })
+
+  it('runs as a notice and writes nothing on a database holding an outside game', async function () {
+    const live = pool!
+    await live.query(
+      `insert into teams (id, name) values ('tem_home', 'Hosts'), ('tem_away', 'Visitors')`
+    )
+    await live.query(
+      `insert into games (id, home_team_id, away_team_id, start_at, status)
+       values ('gam_outside', 'tem_home', 'tem_away', now(), 'final')`
+    )
+    // Record-less plays, as the importer posted them before import v1.
+    for (const index of [0, 1])
+      await live.query(
+        `insert into events (id, "gameId", gumbo, source) values ($1, 'gam_outside', $2, 'external')`,
+        [
+          `evt_outside_${index}`,
+          JSON.stringify({
+            about: { atBatIndex: index, inning: 1, halfInning: 'top' },
+            result: { eventType: 'single', awayScore: index, homeScore: 0 },
+            count: { outs: 0 }
+          })
+        ]
+      )
+    const rows = async (): Promise<unknown[]> => [
+      ...(
+        await live.query(
+          `select to_jsonb(e) as row from events e where "gameId" = 'gam_outside' order by "atBatIndex"`
+        )
+      ).rows,
+      ...(
+        await live.query(
+          `select to_jsonb(g) as row from games g where id = 'gam_outside'`
+        )
+      ).rows
+    ]
+    const before = await rows()
+    const result = await migrateUp(live, migrations.slice(0, through + 1))
+    expect(result.applied).deep.equals(['122importedRecords'])
+    expect(
+      notices.filter(notice => notice.startsWith('122importedRecords'))
+    ).length(1)
+    expect(await rows()).deep.equals(before)
   })
 })
