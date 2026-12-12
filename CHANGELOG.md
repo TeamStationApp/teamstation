@@ -17,6 +17,8 @@
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
+- changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
+- changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
 - fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
 - fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account
 - fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match
@@ -27,6 +29,7 @@
 - fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed
 - fixed: Add Existing Player: typing a player's name words in any order finds them ("mar maria" finds Maria), each typed word needs a name word of its own, a player found by a full name you only see shortened ranks with the others instead of last, and a search that finds nobody answers at once; on the web, opening Add People's account results no longer logs a Back-button warning, and on iPhone those results no longer redraw at each typed key
 - fixed: Test infrastructure: the chat tests that drag during a held jump run the screen's jump start cap on the test's own clock, and a jump the reader drags over no longer lands by itself, so they no longer fail on a slow test runner
+- fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Chat on Android: holding a message or a reply's quote opens its actions even while older messages load
 - fixed: Chat on the web and Android: scrolling up with a mouse wheel or trackpad stops following new messages
 - fixed: Chat on Android: a conversation you left near its end reopens where you were, not behind the composer and tab bar

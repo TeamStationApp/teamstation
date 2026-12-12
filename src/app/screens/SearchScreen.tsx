@@ -353,9 +353,10 @@ export function SearchScreen({
     <View style={styles.fill}>
       <Screen
         onScroll={handoff.handleScroll}
-        // `Screen` already drops the keyboard on a drag; this puts it away
-        // through the keyboard controller, whose dismissal the dock follows
-        // frame by frame on Android too.
+        // In the apps `Screen` already drops the keyboard on a drag; this
+        // puts it away through the keyboard controller, whose dismissal the
+        // dock follows frame by frame on Android too. react-native-web never
+        // calls it: in a browser a scroll leaves the keyboard as it is.
         onScrollBeginDrag={top ? undefined : dismissKeyboard}
       >
         <View style={styles.page}>

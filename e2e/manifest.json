@@ -50164,7 +50164,7 @@
     },
     {
       "id": "schedule/auto-scheduler/add-field-row#empty-venue-add-field",
-      "title": "A venue with no fields offers a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned open fills 9 to 5",
+      "title": "A venue with no fields offers a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned on is open all day",
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
@@ -52048,6 +52048,226 @@
       "manual": false,
       "spec": "schedule/auto-scheduler/week-parts",
       "file": "e2e/tests/schedule/auto-scheduler/week-parts.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#drag-and-tab",
+      "title": "Hours are set in a week of schedule blocks: typed times autocorrect, blocks drag by touch after a hold and by mouse at once, Tab runs the day buttons then the times, and a day turned on is open all day",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekSchedule*.tsx",
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/weekSchedule*.ts",
+        "src/app/components/weekSchedule*.tsx",
+        "src/app/hooks/useLatestSave.ts",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/common/clockText.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#phone-hold-and-scroll",
+      "title": "Hours are set in a week of schedule blocks: typed times autocorrect, blocks drag by touch after a hold and by mouse at once, Tab runs the day buttons then the times, and a day turned on is open all day",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekSchedule*.tsx",
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/weekSchedule*.ts",
+        "src/app/components/weekSchedule*.tsx",
+        "src/app/hooks/useLatestSave.ts",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/common/clockText.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#practice-hours",
+      "title": "Hours are set in a week of schedule blocks: typed times autocorrect, blocks drag by touch after a hold and by mouse at once, Tab runs the day buttons then the times, and a day turned on is open all day",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekSchedule*.tsx",
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/weekSchedule*.ts",
+        "src/app/components/weekSchedule*.tsx",
+        "src/app/hooks/useLatestSave.ts",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/common/clockText.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/week-schedule-blocks#type-and-correct",
+      "title": "Hours are set in a week of schedule blocks: typed times autocorrect, blocks drag by touch after a hold and by mouse at once, Tab runs the day buttons then the times, and a day turned on is open all day",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/WeekSchedule*.tsx",
+        "src/app/components/WeekScheduleBlocks.tsx",
+        "src/app/components/weekSchedule*.ts",
+        "src/app/components/weekSchedule*.tsx",
+        "src/app/hooks/useLatestSave.ts",
+        "src/app/components/TimeWindowsEditor.tsx",
+        "src/common/clockText.ts",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        },
+        "ios-app": {
+          "devices": [
+            {
+              "role": "admin",
+              "needs": [
+                "ios-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-ios"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/week-schedule-blocks",
+      "file": "e2e/tests/schedule/auto-scheduler/week-schedule-blocks.e2e.ts"
     },
     {
       "id": "schedule/auto-scheduler/window-periods#end-and-copy",

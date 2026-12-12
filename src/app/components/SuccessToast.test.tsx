@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { FLOATING_BOTTOM_REM, FLOATING_HEIGHT_REM } from './AppNav'
-import { SuccessToast } from './SuccessToast'
+import { ChannelToast, noticeChannel, SuccessToast } from './SuccessToast'
 
 let root: Root | undefined
 let restoreTimers: (() => void) | undefined
@@ -244,5 +244,49 @@ describe('success confirmation toast', () => {
       )
     })
     expect(document.querySelector('[role="alert"]')).equals(null)
+  })
+
+  it('draws a channel’s notice in its toast alone, never the host that holds the channel', async () => {
+    controlledDismissals()
+    const channel = noticeChannel()
+    let shellDraws = 0
+    function Shell(): React.ReactElement {
+      shellDraws++
+      return (
+        <ThemeProvider>
+          <ChannelToast channel={channel} />
+        </ThemeProvider>
+      )
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<Shell />)
+    })
+    expect(document.querySelector('[role="alert"]')).equals(null)
+    expect(shellDraws).equals(1)
+    await act(async () => {
+      channel.show({ id: 1, message: 'Hours saved.' })
+    })
+    expect(document.querySelector('[role="alert"]')!.textContent).equals(
+      'Hours saved.'
+    )
+    await act(async () => {
+      channel.show({ id: 2, message: 'Not saved', tone: 'error' })
+    })
+    expect(document.querySelector('[role="alert"]')!.textContent).equals(
+      'Not saved'
+    )
+    expect(channel.current()).deep.equals({
+      id: 2,
+      message: 'Not saved',
+      tone: 'error'
+    })
+    expect(shellDraws).equals(1)
+    // A toast gone stops listening.
+    await act(async () => root?.unmount())
+    root = undefined
+    channel.show({ id: 3, message: 'After' })
   })
 })

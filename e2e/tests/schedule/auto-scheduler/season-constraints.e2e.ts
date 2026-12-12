@@ -1,11 +1,13 @@
 import { expect } from 'chai'
 
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { gone } from '../../../rigs/schedule/schedulerSteps'
 import {
   labelCss,
   labelled,
@@ -172,10 +174,14 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals('true')
     }
   })
+  // Each save's notice is the toast over the page, which fades: a notice
+  // the next save repeats is waited out first, so the one read is its own.
+  await gone(web.page, 'Field size saved.')
   await tapLabel(web, 'Required field size 50/70')
   await pageHolds(web, 'Field size saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
+  await gone(web.page, 'Fields saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('no-field-chosen', {
@@ -278,8 +284,14 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
         { text: 'Season Scheduling Constraints' }
       ],
       readBack: async () => {
-        const after = await storedSettings(ctx, ids.season)
-        expect(after?.windows.length).greaterThan(settings!.windows.length)
+        // The screen shows the window from the tap, before its save
+        // answers: read until its row is stored.
+        await eventually(async () => {
+          const after = await storedSettings(ctx, ids.season)
+          expect(after?.windows.length, 'stored windows').greaterThan(
+            settings!.windows.length
+          )
+        })
       }
     },
     m

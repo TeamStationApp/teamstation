@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Animated, Platform, Text, View } from 'react-native'
 
 import { useInsets } from '../platform/safeArea'
@@ -12,6 +12,52 @@ export interface SuccessNotice {
   message: string
   /** A failure: drawn on the danger colour, never as a confirmation. */
   tone?: 'error'
+}
+
+/**
+ * A shell's notices, held apart from the shell's state: showing one draws
+ * only the `ChannelToast` that reads it, not the shell and every scene it
+ * holds.
+ */
+export interface NoticeChannel {
+  /** Shows a notice, replacing the one before. Stable. */
+  show: (notice: SuccessNotice) => void
+  subscribe: (listener: () => void) => () => void
+  /** The notice last shown. */
+  current: () => SuccessNotice | undefined
+}
+
+export function noticeChannel(): NoticeChannel {
+  let notice: SuccessNotice | undefined
+  const listeners = new Set<() => void>()
+  return {
+    show: next => {
+      notice = next
+      for (const listener of listeners) listener()
+    },
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    current: () => notice
+  }
+}
+
+/** The toast of a channel's notices, as `SuccessToast` draws them. */
+export function ChannelToast({
+  channel,
+  ...props
+}: Omit<React.ComponentProps<typeof SuccessToast>, 'notice'> & {
+  channel: NoticeChannel
+}): React.ReactElement | null {
+  const notice = useSyncExternalStore(
+    channel.subscribe,
+    channel.current,
+    channel.current
+  )
+  return <SuccessToast notice={notice} {...props} />
 }
 
 /**

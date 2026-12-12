@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -17,7 +17,19 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayOn,
+  keyboardScrolls,
+  leaveWeek,
+  toggleDay,
+  typeTime,
+  weekBusy,
+  weekProps
+} from '../../test/weekDom'
 import { SeasonPracticesScreen } from './SeasonPracticesScreen'
+
+const HOURS = 'Practice hours'
 
 function fixture(initial = asPracticeSettings({})): {
   client: TeamStationClient
@@ -55,6 +67,32 @@ function fixture(initial = asPracticeSettings({})): {
   } as unknown as TeamStationClient
   return { client, read: () => saved }
 }
+/** One practice window from Feb 2 to Feb 8, of Monday evenings. */
+const ONE_WINDOW = asPracticeSettings({
+  blocks: [
+    {
+      from: '2027-02-02',
+      until: '2027-02-08',
+      hours: [{ weekday: 1, start: '17:00', end: '21:00' }],
+      weekdayPractices: 1,
+      weekendPractices: 0
+    }
+  ]
+})
+
+/** Each settings save the client was asked for, by season. */
+function recorded(
+  client: TeamStationClient
+): Array<[string, PracticeSettings]> {
+  const sent: Array<[string, PracticeSettings]> = []
+  const save = client.savePracticeSettings.bind(client)
+  client.savePracticeSettings = async (id, next) => {
+    sent.push([id, next])
+    return await save(id, next)
+  }
+  return sent
+}
+
 async function show(client: TeamStationClient): Promise<void> {
   await mount(
     <SeasonPracticesScreen
@@ -91,9 +129,10 @@ describe('season practice settings', () => {
     await chooseDateRange('2027-02-03', '2027-02-09')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekend practices per week')
-    await press('Practice hours: Monday, Closed')
-    await tapText('Open')
-    await tapText('Done')
+    // A day turned on is open all day, saved after the idle.
+    await toggleDay(HOURS, 'Monday')
+    expect(dayHours(HOURS, 'Monday')).equals('12:00 AM to 12:00 AM')
+    await settle(1600)
     await press('Add blackout dates')
     await chooseDateRange('2027-02-04', '2027-02-05')
     await press('Add blackout dates')
@@ -103,7 +142,7 @@ describe('season practice settings', () => {
     expect(read().blocks[0]).deep.equals({
       from: '2027-02-03',
       until: '2027-02-09',
-      hours: [{ weekday: 1, start: '17:00', end: '21:00' }],
+      hours: [{ weekday: 1, start: '00:00', end: '24:00' }],
       weekdayPractices: 2,
       weekendPractices: 1,
       blackouts: ['2027-02-04', '2027-02-05'],
@@ -117,7 +156,8 @@ describe('season practice settings', () => {
     expect(read().blocks[0].until).equals('2027-02-09')
     await unmount()
     await show(client)
-    expect(hasLabel('Practice hours: Monday, 5:00 PM – 9:00 PM')).equals(true)
+    expect(dayOn(HOURS, 'Monday')).equals(true)
+    expect(dayHours(HOURS, 'Monday')).equals('12:00 AM to 12:00 AM')
     await tapLabel('Remove date window 2')
     expect(read().blocks).length(1)
   })
@@ -214,5 +254,168 @@ describe('season practice settings', () => {
     client.savePracticeSettings = save
     await tapLabel('Practice area')
     expect(read().fieldIds).deep.equals([])
+  })
+  it('keeps a window’s hours when its Date range moves it, and lands later hours on it', async () => {
+    const monday = { weekday: 1, start: '17:00', end: '21:00' }
+    const { client, read } = fixture(
+      asPracticeSettings({
+        blocks: [
+          {
+            from: '2027-02-02',
+            until: '2027-02-08',
+            hours: [monday],
+            weekdayPractices: 1,
+            weekendPractices: 0
+          }
+        ]
+      })
+    )
+    await show(client)
+    await press('Date range')
+    await chooseDateRange('2027-02-03', '2027-02-09')
+    expect(read().blocks[0]).deep.include({
+      from: '2027-02-03',
+      until: '2027-02-09',
+      hours: [monday]
+    })
+    await toggleDay(HOURS, 'Tuesday')
+    await typeTime(HOURS, 'Tuesday', 'starts', '5pm')
+    await typeTime(HOURS, 'Tuesday', 'ends', '9pm')
+    await leaveWeek()
+    expect(read().blocks[0].hours).deep.equals([
+      monday,
+      { ...monday, weekday: 2 }
+    ])
+    // Moved again, it keeps them all.
+    await press('Date range')
+    await chooseDateRange('2027-02-04', '2027-02-10')
+    expect(read().blocks).length(1)
+    expect(read().blocks[0]).deep.include({
+      from: '2027-02-04',
+      until: '2027-02-10',
+      hours: [monday, { ...monday, weekday: 2 }]
+    })
+  })
+  it('passes each window’s week the screen’s scroll, and its saves in flight', async () => {
+    const { client } = fixture(ONE_WINDOW)
+    await show(client)
+    expect(await keyboardScrolls(HOURS)).deep.equals([
+      [
+        document.querySelector(
+          'input[aria-label="Practice hours: Monday starts"]'
+        ),
+        16,
+        true
+      ]
+    ])
+    expect(weekProps(HOURS).saving).equals(false)
+    const save = client.savePracticeSettings.bind(client)
+    let release: () => void = () => {}
+    const pending = new Promise<void>(resolve => {
+      release = resolve
+    })
+    client.savePracticeSettings = async (id, next) => {
+      await pending
+      return await save(id, next)
+    }
+    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await leaveWeek()
+    expect(weekProps(HOURS).saving).equals(true)
+    expect(weekBusy(HOURS)).equals(true)
+    await act(async () => {
+      release()
+      await pending
+    })
+    await settle(0)
+    expect(weekProps(HOURS).saving).equals(false)
+    expect(weekBusy(HOURS)).equals(false)
+    expect(dayHours(HOURS, 'Monday')).equals('5:00 PM to 8:00 PM')
+  })
+  it('draws no window’s week again when the screen draws for something else', async () => {
+    const { client } = fixture(ONE_WINDOW)
+    await show(client)
+    const week = weekProps(HOURS)
+    // The practice length's picker opens and closes over the screen.
+    await tapLabel('Practice length')
+    await tapText('Cancel')
+    expect(weekProps(HOURS)).equals(week)
+  })
+  it('saves a burst pending as the screen goes, typed or toggled', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
+    const sent = recorded(client)
+    await show(client)
+    // A typed time, its field still focused.
+    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await unmount()
+    await settle(0)
+    expect(sent.map(([id, next]) => [id, next.blocks[0].hours])).deep.equals([
+      ['season', [{ weekday: 1, start: '17:00', end: '20:00' }]]
+    ])
+    // A day turned off, within the idle.
+    await show(client)
+    await toggleDay(HOURS, 'Monday')
+    await unmount()
+    await settle(0)
+    expect(sent).length(2)
+    expect(read().blocks[0].hours).deep.equals([])
+  })
+  it('saves a burst asked once the screen has closed its session for another season', async () => {
+    const { client } = fixture(ONE_WINDOW)
+    const sent = recorded(client)
+    let open: (seasonId: string) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [seasonId, setSeasonId] = useState('season')
+      open = setSeasonId
+      return (
+        <SeasonPracticesScreen
+          client={client}
+          leagueId="league"
+          seasonId={seasonId}
+        />
+      )
+    }
+    await mount(<Host />)
+    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    // The screen moves to another season with the field still focused: its
+    // session closes before the week goes, and the save still goes out.
+    await act(async () => {
+      open('another')
+    })
+    await settle()
+    expect(sent.map(([id, next]) => [id, next.blocks[0].hours])).deep.equals([
+      ['season', [{ weekday: 1, start: '17:00', end: '20:00' }]]
+    ])
+  })
+  it('drops a burst in a window removed while its field has the focus', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
+    const sent = recorded(client)
+    await show(client)
+    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await tapLabel('Remove date window 1')
+    await settle(0)
+    expect(sent.map(([, next]) => next.blocks)).deep.equals([[]])
+    expect(read().blocks).deep.equals([])
+  })
+  it('keeps hours typed before a window’s Date range moves it, with its new dates', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
+    const sent = recorded(client)
+    await show(client)
+    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    // The tap on Date range leaves the typed field focused, as on a phone.
+    await press('Date range')
+    await chooseDateRange('2027-02-03', '2027-02-09')
+    // The re-date first, then the week's burst as it goes, mapped onto the
+    // window's new start.
+    expect(
+      sent.map(([, next]) => [next.blocks[0].from, next.blocks[0].hours])
+    ).deep.equals([
+      ['2027-02-03', [{ weekday: 1, start: '17:00', end: '21:00' }]],
+      ['2027-02-03', [{ weekday: 1, start: '17:00', end: '20:00' }]]
+    ])
+    expect(read().blocks[0]).deep.include({
+      from: '2027-02-03',
+      until: '2027-02-09',
+      hours: [{ weekday: 1, start: '17:00', end: '20:00' }]
+    })
   })
 })

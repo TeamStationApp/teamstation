@@ -121,12 +121,14 @@ export default defineHarness({
         duration: 800,
         timeout: STEP_MS
       })
+      // The notice shows in the toast over the page while it lasts: it is
+      // read as it comes, not after the checkpoint's own reads.
+      await shown(admin.page, 'Pin saved.')
       let dropped = START
       await ctx.checkpoint(
         'pin-saved',
         {
           readBack: async () => {
-            await shown(admin.page, 'Pin saved.')
             dropped = await stored()
             // Dragged up and to the right: north-east of where it was.
             expect(dropped.latitude).greaterThan(START.latitude)

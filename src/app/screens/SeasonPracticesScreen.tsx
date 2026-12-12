@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, Text, View } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { addDays } from '../../common/calendarDates'
@@ -17,11 +17,15 @@ import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
 import { DateRangePicker } from '../components/DateRangePicker'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PickerDialog } from '../components/PickerDialog'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
-import { WeeklyHoursEditor } from '../components/WeeklyHoursEditor'
+import {
+  WeekScheduleBlocks,
+  type WeekScheduleBlocksProps
+} from '../components/WeekScheduleBlocks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
 import {
@@ -36,19 +40,34 @@ const lengths = Array.from(
   (_, i) => PRACTICE_MINUTES.min + i * 30
 )
 
-function PracticeBlockCard({
+/**
+ * One practice date window. Memoized, with callbacks the screen keeps per
+ * window: a render of the screen draws only the cards whose window changed.
+ */
+const PracticeBlockCard = React.memo(function PracticeBlockCard({
   block,
   index,
+  saving,
+  scrollToKeyboard,
   update,
   remove
 }: {
   block: PracticeBlock
   index: number
+  /** A save the screen sent is unanswered: marks the week busy. */
+  saving: boolean
+  scrollToKeyboard: WeekScheduleBlocksProps['scrollToKeyboard']
   update: (patch: Partial<PracticeBlock>) => void
   remove: () => void
 }): React.ReactElement {
   const [dates, setDates] = useState(false)
   const styles = getStyles(useTheme())
+  const changeHours = useCallback(
+    (hours: PracticeBlock['hours']) => {
+      update({ hours })
+    },
+    [update]
+  )
   return (
     <View testID={`practice-block-${index + 1}`} style={styles.block}>
       <SectionHeader title={`Date window ${index + 1}`} />
@@ -82,13 +101,13 @@ function PracticeBlockCard({
           }}
         />
       </ListCard>
-      <WeeklyHoursEditor
+      <WeekScheduleBlocks
         label="Practice hours"
         minuteStep={30}
         value={block.hours}
-        onChange={hours => {
-          update({ hours })
-        }}
+        saving={saving}
+        scrollToKeyboard={scrollToKeyboard}
+        onChange={changeHours}
       />
       <BlackoutDatesEditor
         today={block.from}
@@ -126,7 +145,7 @@ function PracticeBlockCard({
       )}
     </View>
   )
-}
+})
 
 /** Show edits immediately and save validated snapshots in order for each season. */
 export function SeasonPracticesScreen({
@@ -149,11 +168,35 @@ export function SeasonPracticesScreen({
   const [length, setLength] = useState(false)
   const session = useRef<
     | {
+        /** The season it edits, which the screen may since have left. */
+        seasonId: string
         saved: PracticeSettings
         draft: PracticeSettings
       }
     | undefined
   >(undefined)
+  // The session the effect's cleanup closed, so a save asked in a cleanup
+  // (a week's, as the screen goes) still goes out.
+  const closed = useRef<typeof session.current>(undefined)
+  // Each start a window's Date range moved, to the window's start now: a
+  // week keyed by the old start still lands on its window.
+  const [moved] = useState(() => new Map<string, string>())
+  // How many saves sent from this screen are unanswered: the weeks read busy
+  // until none is.
+  const [unanswered, setUnanswered] = useState(0)
+  const open = useRef(true)
+  useEffect(() => {
+    open.current = true
+    return () => {
+      open.current = false
+    }
+  }, [])
+  const count = (step: number): void => {
+    if (open.current) setUnanswered(sent => sent + step)
+  }
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
   useEffect(() => {
     let active = true
     setSettings(undefined)
@@ -178,7 +221,8 @@ export function SeasonPracticesScreen({
             [...setup.fields, ...selectedFields].map(field => [field.id, field])
           ).values()
         ])
-        session.current = { saved, draft: saved }
+        session.current = { seasonId, saved, draft: saved }
+        moved.clear()
         setSettings(saved)
       })
       .catch((cause: unknown) => {
@@ -191,14 +235,20 @@ export function SeasonPracticesScreen({
       })
     return () => {
       active = false
+      closed.current = session.current
       session.current = undefined
     }
-  }, [client, leagueId, seasonId, retry])
+  }, [client, leagueId, seasonId, retry, moved])
+  /**
+   * Saves the draft with `change` made, whether the screen is still open
+   * or not; a change that leaves the draft as it is saves nothing. Whether
+   * the change was kept.
+   */
   const persist = (
     change: (before: PracticeSettings) => PracticeSettings
-  ): void => {
-    const target = session.current
-    if (target == null) return
+  ): boolean => {
+    const target = session.current ?? closed.current
+    if (target == null) return false
     const showError = (cause: unknown): void => {
       setError(
         cause instanceof Error
@@ -208,16 +258,20 @@ export function SeasonPracticesScreen({
     }
     let next: PracticeSettings
     try {
-      next = asPracticeSettings(change(target.draft))
+      const changed = change(target.draft)
+      if (changed === target.draft) return false
+      next = asPracticeSettings(changed)
     } catch (cause) {
       showError(cause)
-      return
+      return false
     }
     target.draft = next
     setSettings(next)
     setError('')
-    savePracticeDraft(client, seasonId, next).then(
+    count(1)
+    savePracticeDraft(client, target.seasonId, next).then(
       saved => {
+        count(-1)
         target.saved = saved
         if (session.current === target && target.draft === next) {
           target.draft = target.saved
@@ -225,6 +279,7 @@ export function SeasonPracticesScreen({
         }
       },
       (cause: unknown) => {
+        count(-1)
         if (session.current === target && target.draft === next) {
           target.draft = target.saved
           setSettings(target.saved)
@@ -232,6 +287,64 @@ export function SeasonPracticesScreen({
         }
       }
     )
+    return true
+  }
+  // By the window's start in the settings as they are now, or the start
+  // its Date range moved it to; a removed window's change is dropped.
+  const updateBlock = (from: string, patch: Partial<PracticeBlock>): void => {
+    const kept = persist(before => {
+      const start = before.blocks.some(item => item.from === from)
+        ? from
+        : moved.get(from)
+      if (!before.blocks.some(item => item.from === start)) return before
+      return {
+        ...before,
+        blocks: before.blocks.map(item =>
+          item.from === start ? { ...item, ...patch } : item
+        )
+      }
+    })
+    if (kept && patch.from != null && patch.from !== from) {
+      for (const [old, now] of moved)
+        if (now === from) moved.set(old, patch.from)
+      moved.set(from, patch.from)
+    }
+  }
+  const removeBlock = (from: string): void => {
+    persist(before => ({
+      ...before,
+      blocks: before.blocks.filter(item => item.from !== from)
+    }))
+  }
+  const blockSteps = useRef({ updateBlock, removeBlock })
+  blockSteps.current = { updateBlock, removeBlock }
+  const [blockActions] = useState(
+    () =>
+      new Map<
+        string,
+        { update: (patch: Partial<PracticeBlock>) => void; remove: () => void }
+      >()
+  )
+  /** A window's card's callbacks, kept per start for the screen's life. */
+  const actionsOf = (
+    from: string
+  ): {
+    update: (patch: Partial<PracticeBlock>) => void
+    remove: () => void
+  } => {
+    let found = blockActions.get(from)
+    if (found == null) {
+      found = {
+        update: patch => {
+          blockSteps.current.updateBlock(from, patch)
+        },
+        remove: () => {
+          blockSteps.current.removeBlock(from)
+        }
+      }
+      blockActions.set(from, found)
+    }
+    return found
   }
   const toggle = (field: Field): void => {
     const id = field.id
@@ -248,7 +361,7 @@ export function SeasonPracticesScreen({
     }))
   }
   return (
-    <Screen onScroll={handoff.handleScroll}>
+    <Screen scrollRef={page} onScroll={handoff.handleScroll}>
       <View style={styles.page}>
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -338,22 +451,9 @@ export function SeasonPracticesScreen({
                 key={block.from}
                 block={block}
                 index={index}
-                update={patch => {
-                  persist(before => ({
-                    ...before,
-                    blocks: before.blocks.map(item =>
-                      item.from === block.from ? { ...item, ...patch } : item
-                    )
-                  }))
-                }}
-                remove={() => {
-                  persist(before => ({
-                    ...before,
-                    blocks: before.blocks.filter(
-                      item => item.from !== block.from
-                    )
-                  }))
-                }}
+                saving={unanswered > 0}
+                scrollToKeyboard={scrollToKeyboard}
+                {...actionsOf(block.from)}
               />
             ))}
             <Button
