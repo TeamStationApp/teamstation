@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -14,6 +14,15 @@ import {
   type LogoPlacement
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
+import type { GameClock } from '../../common/wallTimeline'
+import {
+  expectFadeToward,
+  opacityByFrame,
+  opacityOf,
+  opacityUntil,
+  watchArrival
+} from '../../test/fadeSamples'
+import { type FrameClock, installFrameClock } from '../../test/frameClock'
 import {
   boardStep,
   layOutBoards,
@@ -26,10 +35,17 @@ import {
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { forgetGameClocks } from './gameClock'
 import { tileRects } from './multiCam/layout'
 import { GAP, playerLayout } from './multiCam/playerLayout'
 import { MultiCamView } from './MultiCamView'
 import { logoRect } from './sponsors/overlayRects'
+
+// The game-clock store keeps a game's clock after its last subscriber
+// leaves: one test's is not the next one's.
+afterEach(function () {
+  forgetGameClocks()
+})
 
 let root: Root | undefined
 
@@ -115,6 +131,10 @@ async function grid(options: {
   onEndReached?: () => void
   /** The game's sponsorship, as the game screen read it. */
   sponsors?: GameSponsors
+  /** What the game clock answers; refused (404) without it. */
+  gameClock?: GameClock
+  /** Angles' timelines, in place of the ones each is given here. */
+  timelines?: Record<string, Array<[number, number]>>
 }): Promise<ReturnType<typeof overlayServer>> {
   await windowSize(options.width, options.height)
   const server = overlayServer()
@@ -124,6 +144,8 @@ async function grid(options: {
   server.timelines.set('b', wallTimelineOf([[0, OVERLAY_T0 + 90_000]]))
   server.timelines.set('c', wallTimelineOf([[0, OVERLAY_T0]]))
   server.timelines.set('d', wallTimelineOf([[0, OVERLAY_T0]]))
+  for (const [id, anchors] of Object.entries(options.timelines ?? {}))
+    server.timelines.set(id, wallTimelineOf(anchors))
   server.steps.set('g1', options.steps ?? [])
   if (options.lines != null) server.lines.set('g1', options.lines)
   if (options.pointless != null)
@@ -139,6 +161,8 @@ async function grid(options: {
     baseUrl: '/api/v1',
     fetch: server.fetch
   })
+  const gameClock = options.gameClock
+  if (gameClock != null) client.gameClock = async () => gameClock
   const hold = options.hold
   if (hold != null) {
     const wallTimeline = client.wallTimeline.bind(client)
@@ -501,6 +525,178 @@ describe('the grid coming and going', function () {
         'currentTime',
         time
       )
+    }
+  })
+})
+
+describe('the grid on the game clock (M4)', function () {
+  afterEach(unmount)
+
+  const T0 = OVERLAY_T0
+  /** The game starts a minute after a's first picture; b, later, has a hole. */
+  const clock: GameClock = {
+    zeroMs: T0 + 60_000,
+    firstPictureMs: T0,
+    angles: [
+      {
+        videoId: 'a',
+        label: 'Angle a',
+        spans: [[T0, T0 + 600_000]],
+        source: 'sei',
+        confidence: 'frame',
+        live: false,
+        throughMs: 600_000,
+        unplaceable: false
+      },
+      {
+        videoId: 'b',
+        label: 'Angle b',
+        spans: [
+          [T0 + 90_000, T0 + 190_000],
+          [T0 + 198_000, T0 + 698_000]
+        ],
+        source: 'sei',
+        confidence: 'frame',
+        live: false,
+        throughMs: 600_000,
+        unplaceable: false
+      }
+    ],
+    live: false
+  }
+  /** b's own timeline: placed 90 s in, its camera away 8 s after 100 s. */
+  const holedB: Record<string, Array<[number, number]>> = {
+    b: [
+      [0, T0 + 90_000],
+      [100_000, T0 + 198_000]
+    ]
+  }
+
+  /** The grid on b alone at `atMs`, its player opened. */
+  const lateAngle = async (atMs: number): Promise<HTMLElement> => {
+    await grid({
+      width: 1280,
+      height: 720,
+      gameId: 'g1',
+      playable: true,
+      ids: ['b'],
+      audioId: 'b',
+      atMs,
+      gameClock: clock,
+      timelines: holedB
+    })
+    const [video] = document.querySelectorAll('video')
+    await act(async () => {
+      Object.defineProperty(video, 'readyState', {
+        configurable: true,
+        value: 1
+      })
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await settle(60)
+    return video.parentElement!
+  }
+  const notice = (tile: HTMLElement): string | null =>
+    tile.querySelector('[data-testid="parkedNotice"]')?.textContent ?? null
+
+  // The test DOM's players neither play nor pause.
+  const media = window.HTMLMediaElement.prototype
+  let held: Array<readonly [string, PropertyDescriptor]> = []
+  beforeEach(function () {
+    held = (['play', 'pause'] as const).map(
+      name => [name, Object.getOwnPropertyDescriptor(media, name)!] as const
+    )
+    Object.defineProperty(media, 'play', {
+      configurable: true,
+      value: async () => undefined
+    })
+    Object.defineProperty(media, 'pause', {
+      configurable: true,
+      value: () => undefined
+    })
+  })
+  afterEach(function () {
+    for (const [name, descriptor] of held)
+      Object.defineProperty(media, name, descriptor)
+  })
+
+  it('reads the clock from the game’s start with only the late angle on screen', async function () {
+    await lateAngle(T0 + 120_000)
+    const label = document.querySelector('[data-testid="gameClockLabel"]')
+    // A minute after the game's start, though half a minute into b.
+    expect(label?.textContent).equals('0:01:00')
+    const slider = document.querySelector('[role="slider"]')
+    expect(slider?.getAttribute('aria-valuetext')).equals('0:01:00')
+    // The game's window, from a's first picture to b's last.
+    expect(slider?.getAttribute('aria-valuemin')).equals('-60')
+    expect(slider?.getAttribute('aria-valuemax')).equals('638')
+    expect(layer().textContent).includes('0:10:38')
+    // b's hole is a gap between its two strips.
+    expect(document.querySelectorAll('[data-testid="trackStrip-b"]')).lengthOf(
+      2
+    )
+  })
+
+  it('shows the hole notice on a tile in its own hole', async function () {
+    const tile = await lateAngle(T0 + 193_000)
+    expect(notice(tile)).equals(lstrings.angles_hole)
+  })
+
+  it('shows the notice as before a tile’s start and after its end', async function () {
+    expect(notice(await lateAngle(T0 + 30_000))).equals(
+      lstrings.angles_not_recording_yet
+    )
+    await unmount()
+    document.body.replaceChildren()
+    expect(notice(await lateAngle(T0 + 699_000))).equals(
+      lstrings.angles_stopped
+    )
+  })
+
+  it('fades a tile’s notice in from nothing, and out before it goes once its picture is there', async function () {
+    const arrival = watchArrival('[data-testid="parkedNotice"]')
+    let frames: FrameClock | undefined
+    try {
+      // In b's first span, before its player has a picture.
+      await grid({
+        width: 1280,
+        height: 720,
+        gameId: 'g1',
+        playable: true,
+        ids: ['b'],
+        audioId: 'b',
+        atMs: T0 + 120_000,
+        gameClock: clock,
+        timelines: holedB
+      })
+      const notice = arrival.node()!
+      expect(arrival.opacity(), 'as it arrives').equals(0)
+      const rising = await opacityUntil(notice, 1, 2000)
+      expectFadeToward([0, ...rising], 0, 1, false)
+      expect(opacityOf(notice)).equals(1)
+      // The picture arrives: the notice is gone at once for what reads it,
+      // and fades from the tile frame by frame.
+      frames = installFrameClock()
+      const [video] = document.querySelectorAll('video')
+      await act(async () => {
+        for (const [name, value] of [
+          ['readyState', 4],
+          ['buffered', { length: 1, start: () => 0, end: () => 600 }]
+        ] as const)
+          Object.defineProperty(video, name, { configurable: true, value })
+        video.dispatchEvent(new window.Event('loadedmetadata'))
+        video.dispatchEvent(new window.Event('loadeddata'))
+      })
+      expect(document.querySelector('[data-testid="parkedNotice"]')).equals(
+        null
+      )
+      expect(notice.isConnected).equals(true)
+      const { seen, gone } = await opacityByFrame(notice, frames, 14)
+      expectFadeToward([1, ...seen], 1, 0)
+      expect(gone).equals(true)
+    } finally {
+      arrival.stop()
+      frames?.restore()
     }
   })
 })

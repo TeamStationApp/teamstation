@@ -480,6 +480,49 @@ describe('addresses', function () {
     ).equals('/games/gam_1?video=vid_2&t=734')
   })
 
+  it('carries a moment on the game clock, before the game’s start too, and writes it back', function () {
+    for (const gameAt of [734, 0, -95, -3725]) {
+      const route = parseRoute('/games/gam_1', `video=vid_2&gt=${gameAt}`)
+      expect(route).deep.equals({
+        name: 'game',
+        gameId: 'gam_1',
+        tab: 'watch',
+        videoId: 'vid_2',
+        gameAt,
+        at: undefined
+      })
+      expect(routePath(route)).equals(`/games/gam_1?video=vid_2&gt=${gameAt}`)
+    }
+    // Beside the angles, the same moment on the game clock.
+    const grid = parseRoute('/games/gam_1', 'gt=-30&angles=a,b')
+    expect(grid).deep.include({ gameAt: -30, angles: ['a', 'b'] })
+    expect(routePath(grid)).equals('/games/gam_1?gt=-30&angles=a%2Cb')
+  })
+
+  it('reads an older link’s moment as it was meant, and writes the game clock’s over it', function () {
+    // `t=` beside `video=` is seconds into it; beside `angles=`, into the
+    // take. The game screen places it and rewrites it to `gt=`.
+    expect(parseRoute('/games/gam_1', 'video=vid_2&t=734')).deep.include({
+      videoId: 'vid_2',
+      at: 734
+    })
+    expect(parseRoute('/games/gam_1', 't=90&angles=a,b')).deep.include({
+      at: 90,
+      angles: ['a', 'b']
+    })
+    // Both on one address: the game clock's says where.
+    const both = parseRoute('/games/gam_1', 'video=vid_2&t=734&gt=12')
+    expect(both).deep.include({ gameAt: 12, at: undefined })
+    expect(
+      routePath({ name: 'game', gameId: 'gam_1', at: 734, gameAt: -12 })
+    ).equals('/games/gam_1?gt=-12')
+    // An empty or unreadable `gt=` is no moment.
+    expect(parseRoute('/games/gam_1', 'gt=&video=v')).not.has.property('gameAt')
+    expect(parseRoute('/games/gam_1', 'gt=soon&video=v')).not.has.property(
+      'gameAt'
+    )
+  })
+
   it('carries the angles showing at once, in the order they are laid out', function () {
     expect(
       parseRoute('/games/gam_1', 'angles=a,b,c,d&audio=b&zoom=c')

@@ -267,7 +267,17 @@ export type Route =
       gameId: string
       tab?: 'info' | 'boxScore' | 'watch' | 'score'
       videoId?: string
-      /** Seconds into the video. The link somebody pastes into a group chat. */
+      /**
+       * The moment on the game clock: signed seconds from the game's start
+       * (`gt=`), negative before it. The link somebody pastes into a group
+       * chat, the same moment on every angle and every platform.
+       */
+      gameAt?: number
+      /**
+       * An older link's moment (`t=`): seconds into the video beside
+       * `video=`, or into the angles' take beside `angles=`. Read with that
+       * meaning, placed on the game clock and rewritten to `gameAt`.
+       */
       at?: number
       /**
        * The angles showing at once, in the order they are laid out.
@@ -384,7 +394,10 @@ function peopleRoute(
   return { name: 'league', leagueId: id }
 }
 
-/** `/games/g1?video=v1&t=734` → the game, the video, and where in it. */
+/**
+ * `/games/g1?video=v1&gt=734` → the game, the video, and where on the game
+ * clock (an older `t=734`, seconds into the video, is read as `at`).
+ */
 export function parseRoute(path: string, search = ''): Route {
   if (path === '/node') return { name: 'nodeAdministration' }
   if (path === '/node/users') {
@@ -720,6 +733,11 @@ export function parseRoute(path: string, search = ''): Route {
         return { name: 'scoreboardOverride', gameId: id }
       }
       const at = Number(query.get('t'))
+      const gameAtText = query.get('gt')
+      const gameAt =
+        gameAtText == null || gameAtText.trim() === ''
+          ? NaN
+          : Number(gameAtText)
       // Empty entries dropped, and capped at four: the address is somewhere
       // anybody can type, and the view draws four tiles at most.
       const angles = (query.get('angles') ?? '')
@@ -744,11 +762,17 @@ export function parseRoute(path: string, search = ''): Route {
                 : query.get('tab') === 'watch' ||
                     query.has('video') ||
                     query.has('t') ||
+                    query.has('gt') ||
                     angles.length > 0
                   ? 'watch'
                   : undefined,
         videoId: query.get('video') ?? undefined,
-        at: Number.isFinite(at) && at > 0 ? at : undefined,
+        ...(Number.isFinite(gameAt) ? { gameAt } : {}),
+        // An older link's moment, only while no `gt=` says where.
+        at:
+          Number.isFinite(at) && at > 0 && !Number.isFinite(gameAt)
+            ? at
+            : undefined,
         ...(angles.length > 0 ? { angles } : {}),
         ...(angles.length > 0 && audio != null ? { audio } : {}),
         ...(angles.length > 0 && zoom != null ? { zoom } : {})
@@ -1051,11 +1075,14 @@ export function routePath(route: Route): string {
         (route.tab !== 'watch' ||
           (route.videoId == null &&
             route.at == null &&
+            route.gameAt == null &&
             (route.angles?.length ?? 0) === 0))
       )
         query.set('tab', route.tab)
       if (route.videoId != null) query.set('video', route.videoId)
-      if (route.at != null) query.set('t', String(Math.round(route.at)))
+      if (route.gameAt != null)
+        query.set('gt', String(Math.round(route.gameAt)))
+      else if (route.at != null) query.set('t', String(Math.round(route.at)))
       if (route.angles != null && route.angles.length > 0) {
         query.set('angles', route.angles.join(','))
         if (route.audio != null) query.set('audio', route.audio)

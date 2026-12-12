@@ -517,8 +517,8 @@ describe('a non-member’s game page', function () {
         autoPlay
         signedIn={state}
         onSignIn={onSignIn}
-        onMoment={(id, sec) => {
-          moments.push([id, sec])
+        onMoment={(id, moment) => {
+          moments.push([id, moment.gameAt ?? moment.at ?? 0])
         }}
       />
     )

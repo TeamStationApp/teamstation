@@ -870,6 +870,73 @@ describe('a player’s highlights (U25)', function () {
     expect(text()).includes(lstrings.player_videos_empty)
   })
 
+  it('opens a highlight at its wall time on a recording with an outage before it', async function () {
+    // A 30 s outage the recording closed before the play: 60 s into it is
+    // the play's place in the file, and its wall time says where it is on
+    // the game clock, which the recording's start alone would put 30 s early.
+    const playAt = Date.parse('2026-04-01T18:01:30Z')
+    const client = playerClient([], [], {
+      pages: readsOf({
+        first: {
+          highlights: [
+            {
+              ...highlight('e1'),
+              endOffsetSec: 68,
+              startWallMs: playAt,
+              playWallMs: playAt + 2000,
+              endWallMs: playAt + 8000
+            },
+            highlight('e2')
+          ],
+          nextBefore: null,
+          withoutVideo: 0
+        }
+      })
+    })
+    const opened: unknown[][] = []
+    await render(
+      <PlayerScreen
+        client={client}
+        userId={userIdOfGumbo(7)}
+        onOpenMoment={(...args) => {
+          opened.push(args)
+        }}
+      />
+    )
+    await settled()
+    const row = (id: string): HTMLElement =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="player-highlight-${id}"] [role="button"], [data-testid="player-highlight-${id}"][role="button"]`
+      )!
+    await act(async () => {
+      row('e1').click()
+      await delay(20)
+    })
+    expect(opened).deep.equals([
+      [
+        'g1',
+        'v1',
+        60,
+        'Single e1',
+        68,
+        { startWallMs: playAt, endWallMs: playAt + 8000 }
+      ]
+    ])
+    // A play from an older server, with no wall times, opens by its seconds.
+    await act(async () => {
+      row('e2').click()
+      await delay(20)
+    })
+    expect(opened[1]).deep.equals([
+      'g1',
+      'v1',
+      60,
+      'Single e2',
+      undefined,
+      undefined
+    ])
+  })
+
   it('opens a mounted row with the handler the page has now', async function () {
     const client = playerClient([], [], {
       pages: readsOf({ first: pageOf(['e1'], null) })
