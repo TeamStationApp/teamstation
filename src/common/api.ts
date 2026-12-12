@@ -1337,6 +1337,14 @@ export const asHighlight = asObject({
   playOffsetSec: asNumber,
   /** Where it stops; absent from a server from before the setting. */
   endOffsetSec: asOptional(asNumber),
+  /**
+   * The lead-in, the play and the tail on the server's wall clock, in ms:
+   * the play's own moments, the same on every angle. The offsets are this
+   * recording's positions of them. Absent from a server from before them.
+   */
+  startWallMs: asOptional(asNumber),
+  playWallMs: asOptional(asNumber),
+  endWallMs: asOptional(asNumber),
   eventType: asNullable(asString),
   isScoringPlay: asBoolean,
   /** One frame of the video at the moment of the play. */
@@ -1351,10 +1359,13 @@ export const asHighlight = asObject({
 })
 export type Highlight = Omit<
   ReturnType<typeof asHighlight>,
-  'tag' | 'endOffsetSec'
+  'tag' | 'endOffsetSec' | 'startWallMs' | 'playWallMs' | 'endWallMs'
 > & {
   tag?: string | null
   endOffsetSec?: number
+  startWallMs?: number
+  playWallMs?: number
+  endWallMs?: number
 }
 
 export const asHighlightsResponse = asObject({
@@ -2026,12 +2037,22 @@ export const asPlayerHighlight = asObject({
   playOffsetSec: asNumber,
   /** Where it stops; absent from a server from before the setting. */
   endOffsetSec: asOptional(asNumber),
+  /** The lead-in, the play and the tail on the wall clock, as `Highlight`'s. */
+  startWallMs: asOptional(asNumber),
+  playWallMs: asOptional(asNumber),
+  endWallMs: asOptional(asNumber),
   stillUrl: asString
 })
 export type PlayerHighlight = Omit<
   ReturnType<typeof asPlayerHighlight>,
-  'tag' | 'endOffsetSec'
-> & { tag?: string | null; endOffsetSec?: number }
+  'tag' | 'endOffsetSec' | 'startWallMs' | 'playWallMs' | 'endWallMs'
+> & {
+  tag?: string | null
+  endOffsetSec?: number
+  startWallMs?: number
+  playWallMs?: number
+  endWallMs?: number
+}
 
 export const asPlayerHighlights = asObject({
   highlights: asArray(asPlayerHighlight),

@@ -23,8 +23,10 @@ import type { Database, ScopeRolesTable } from '../db/database'
 import { attachInt8Parser } from '../db/int8'
 import { createGuestPlayer } from '../games/guestPlayers'
 import type { MediaContext } from '../media/mediaContext'
+import { storeWallPoints } from '../media/wallTimeline'
 import { withAudit } from '../middleware/withAudit'
 import { errorHandler } from '../middleware/withErrors'
+import { highlightSettings } from '../settings'
 import { meRoutes } from './me'
 import { peopleRoutes } from './people'
 import { playerRoutes, teamsOf } from './players'
@@ -1582,6 +1584,122 @@ describe('a player, and who may change their name', function () {
     } finally {
       await rename(kept.first_name ?? 'Jordan', kept.last_name ?? 'Pacheco')
     }
+  })
+  it("places a player's highlight on the recording that covers it, past one with a hole there", async function () {
+    const gameId = makeId('game')
+    const program = makeId('video')
+    const live = makeId('video')
+    // Older than every other game of his, so it is last on his page.
+    const start = new Date('2026-04-01T18:00:00.000Z')
+    await db
+      .insertInto('games')
+      .values({
+        id: gameId,
+        home_team_id: teamId,
+        away_team_id: otherTeamId,
+        start_at: start,
+        status: 'final'
+      })
+      .execute()
+    for (const [id, kind] of [
+      [program, 'program'],
+      [live, 'live']
+    ] as const) {
+      await db
+        .insertInto('videos')
+        .values({
+          id,
+          game_id: gameId,
+          kind,
+          title: kind,
+          storage: 'spaces',
+          status: 'ready',
+          start_at: start,
+          duration_sec: 1260
+        })
+        .execute()
+    }
+    const points = (
+      from: number,
+      to: number,
+      offsetMs: number
+    ): Parameters<typeof storeWallPoints>[2] =>
+      Array.from({ length: (to - from) / 500 }, (_, i) => ({
+        mediaMs: from + i * 500,
+        wallMs: start.getTime() + from + i * 500 + offsetMs,
+        source: 'sei' as const,
+        corrected: true
+      }))
+    // The program file's recording closed a 20 s reconnect five minutes in.
+    await storeWallPoints(db, program, [
+      ...points(0, 300_000, 0),
+      ...points(300_000, 1_200_000, 20_000)
+    ])
+    await storeWallPoints(db, live, points(0, 1_260_000, 0))
+    const { lagSec } = await highlightSettings(db, true)
+    const ids = { inHole: makeId('event'), after: makeId('event') }
+    for (const [atBatIndex, [id, wallSec]] of [
+      [ids.inHole, 310],
+      [ids.after, 400]
+    ].entries()) {
+      const tap = new Date(
+        start.getTime() + (Number(wallSec) + lagSec) * 1000
+      ).toISOString()
+      await db
+        .insertInto('events')
+        .values({
+          id: String(id),
+          gameId,
+          startTime: tap,
+          battingTeamId: otherTeamId,
+          gumbo: {
+            about: {
+              atBatIndex,
+              inning: 1,
+              halfInning: 'top',
+              isScoringPlay: false,
+              startTime: tap
+            },
+            result: { eventType: 'single', awayScore: 0, homeScore: 0 },
+            credits: [
+              {
+                eventType: 'single',
+                head: 'Single',
+                teamId,
+                creditUserId: childId,
+                credit: { role: 'batter', position: null },
+                assists: [],
+                assistWord: 'from'
+              }
+            ]
+          }
+        })
+        .execute()
+    }
+    const answer = await get(
+      `/players/${userIdOfGumbo(childId)}/highlights?limit=50`,
+      siteAdminId
+    )
+    expect(answer.status).equals(200)
+    const rows = (
+      answer.body as {
+        highlights: Array<{
+          eventId: string
+          videoId: string
+          playOffsetSec: number
+        }>
+      }
+    ).highlights.filter(
+      row => row.eventId === ids.inHole || row.eventId === ids.after
+    )
+    expect(
+      rows.map(row => [row.eventId, row.videoId, row.playOffsetSec])
+    ).deep.equals([
+      // After the reconnect the program file is 20 s behind the wall clock.
+      [ids.after, program, 380],
+      // In its hole: the live recording beside it has the picture.
+      [ids.inHole, live, 310]
+    ])
   })
   it('shows a season member to the season’s coach in full, and grants no change', async function () {
     // Mike Trout is a member of Spring and plays on no team of it, but on the

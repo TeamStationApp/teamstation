@@ -1,10 +1,27 @@
+import type { Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { expect } from 'chai'
-import { sql } from 'kysely'
+import express from 'express'
+import { Kysely, PostgresDialect, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
+import { Pool } from 'pg'
 
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  addGame as addScratchGame,
+  addPerson,
+  addTeam,
+  scratchDatabase
+} from '../../test/scoreboardKit'
+import type { Database } from '../db/database'
+import { storeWallPoints } from '../media/wallTimeline'
+import { withActor } from '../middleware/withAuth'
+import { errorHandler } from '../middleware/withErrors'
+import { highlightSettings } from '../settings'
+import { playerRoutes } from './players'
 
 /**
  * `GET /players/:userId/highlights` on rows a page has to read past: plays the
@@ -220,6 +237,76 @@ describe('a player highlight page (U10)', function () {
       { id: 'evt_lit_1', at: minute(30) },
       { id: 'evt_lit_2', at: minute(29) }
     ])
+
+    // 105: a game on two angles. The program file's recording closed a 60 s
+    // reconnect ten minutes in; the live recording beside it never dropped.
+    const angles = await addGame({ covered: true })
+    const [program] = await f.h.db
+      .selectFrom('videos')
+      .select('id')
+      .where('game_id', '=', angles)
+      .execute()
+    programWithHole = program.id
+    liveBeside = makeId('video')
+    await f.h.db
+      .insertInto('videos')
+      .values({
+        id: liveBeside,
+        game_id: angles,
+        kind: 'live',
+        title: 'Home vs Away — Primary',
+        storage: 'spaces',
+        status: 'ready',
+        start_at: START,
+        duration_sec: 7200
+      })
+      .execute()
+    const points = (
+      from: number,
+      to: number,
+      offsetMs: number
+    ): Parameters<typeof storeWallPoints>[2] =>
+      Array.from({ length: (to - from) / 500 }, (_, i) => ({
+        mediaMs: from + i * 500,
+        wallMs: START.getTime() + from + i * 500 + offsetMs,
+        source: 'sei' as const,
+        corrected: true
+      }))
+    await storeWallPoints(f.h.db, programWithHole, [
+      ...points(0, 600_000, 0),
+      ...points(600_000, 1_200_000, 60_000)
+    ])
+    await storeWallPoints(f.h.db, liveBeside, points(0, 1_260_000, 0))
+    // Tapped the node's lag after each play: one in the hole, one after it.
+    const { lagSec } = await highlightSettings(f.h.db, true)
+    await addPlays(105, angles, [
+      { id: 'evt_after_hole', at: minute(15, lagSec) },
+      { id: 'evt_in_hole', at: minute(10, 30 + lagSec) }
+    ])
+  })
+
+  let programWithHole = ''
+  let liveBeside = ''
+
+  it("picks the recording that covers the play: the program file, or beside it where the program's has a hole", async () => {
+    const answer = await read(route(105))
+    const rows = answer.highlights as Array<{
+      eventId: string
+      videoId: string
+      playOffsetSec: number
+      playWallMs: number
+    }>
+    expect(rows.map(row => [row.eventId, row.videoId])).deep.equals([
+      ['evt_after_hole', programWithHole],
+      ['evt_in_hole', liveBeside]
+    ])
+    // After the hole the program file is a minute behind the wall clock.
+    expect(rows.map(row => row.playOffsetSec)).deep.equals([840, 630])
+    expect(rows.map(row => row.playWallMs)).deep.equals([
+      minute(15).getTime(),
+      minute(10, 30).getTime()
+    ])
+    expect(answer.withoutVideo).equals(0)
   })
 
   after(async () => {
@@ -341,5 +428,184 @@ describe('a player highlight page (U10)', function () {
     ])
     expect(second.withoutVideo).equals(20)
     expect(second.nextBefore).equals(null)
+  })
+})
+
+/**
+ * A player's pages over many recordings: one anchor read per batch of plays,
+ * whatever the number of videos and their lengths.
+ */
+describe('a player highlight page at size (M3)', function () {
+  this.timeout(600_000)
+  const GAMES = 20
+  const POINTS = 14_400
+  let db: Kysely<Database>
+  let drop: (() => Promise<void>) | undefined
+  let url = ''
+  let server: Server | undefined
+  let base = ''
+  let token = ''
+  let player = 0
+  const statements: string[] = []
+  let logged: Kysely<Database> | undefined
+
+  before(async function () {
+    ;({ db, drop, url } = await scratchDatabase('player_pages_size'))
+    const home = await addTeam(db, 'Home')
+    const away = await addTeam(db, 'Away')
+    const owner = await addPerson(db, 'owner', { owns: home })
+    const credited = await addPerson(db, 'player')
+    token = owner.token
+    player = credited.gumboId
+    const day = 86_400_000
+    const first = Date.parse('2026-04-01T18:00:00.000Z')
+    const videoIds: string[] = []
+    let index = 0
+    for (let g = 0; g < GAMES; g += 1) {
+      const start = new Date(first + g * day)
+      const gameId = await addScratchGame(db, {
+        homeTeamId: home,
+        awayTeamId: away,
+        startAt: start
+      })
+      for (const kind of ['program', 'live'] as const) {
+        const id = makeId('video')
+        videoIds.push(id)
+        await db
+          .insertInto('videos')
+          .values({
+            id,
+            game_id: gameId,
+            kind,
+            title: kind,
+            storage: 'spaces',
+            status: 'ready',
+            start_at: start,
+            duration_sec: 7200
+          })
+          .execute()
+        // Two hours, a point every 500 ms.
+        await sql`
+          insert into video_wall_anchors (video_id, media_ms, wall, source)
+          select ${id}, n * 500,
+            ${start}::timestamptz + n * interval '500 milliseconds', 'sei'
+          from generate_series(0, ${POINTS - 1}) as n`.execute(db)
+      }
+      // Five plays of his a game, ten minutes apart.
+      for (let p = 0; p < 5; p += 1) {
+        const at = new Date(start.getTime() + (20 + p * 10) * 60_000)
+        await db
+          .insertInto('events')
+          .values({
+            id: `evt_size_${g}_${p}`,
+            gameId,
+            startTime: at.toISOString(),
+            battingTeamId: away,
+            gumbo: {
+              about: {
+                atBatIndex: index++,
+                inning: 1,
+                halfInning: 'top',
+                isScoringPlay: false,
+                startTime: at.toISOString()
+              },
+              result: { eventType: 'single', awayScore: 0, homeScore: 0 },
+              credits: [
+                {
+                  eventType: 'single',
+                  head: 'Single',
+                  teamId: away,
+                  creditUserId: player,
+                  credit: { role: 'batter', position: null },
+                  assists: [],
+                  assistWord: 'from'
+                }
+              ]
+            }
+          })
+          .execute()
+      }
+    }
+    const { rows } = await sql<{ n: number }>`
+      select count(*)::int as n from video_wall_anchors
+      where video_id = any(${videoIds}::text[])`.execute(db)
+    expect(rows[0].n).equals(GAMES * 2 * POINTS)
+    await sql`analyze video_wall_anchors`.execute(db)
+
+    logged = new Kysely<Database>({
+      dialect: new PostgresDialect({
+        pool: new Pool({ connectionString: url, max: 4 })
+      }),
+      log: event => {
+        if (event.level === 'query') statements.push(event.query.sql)
+      }
+    })
+    const app = express()
+    app.use(withActor(logged))
+    app.use(
+      '/api/v1',
+      playerRoutes(logged, {
+        ffmpegPath: 'ffmpeg',
+        mediaRoot: '/nonexistent',
+        mediaSecret: 'secret',
+        publicUrl: 'http://127.0.0.1',
+        space: {
+          endpoint: '',
+          region: '',
+          bucket: '',
+          accessKeyId: '',
+          secretAccessKey: '',
+          pathStyle: true
+        }
+      })
+    )
+    app.use(errorHandler)
+    server = app.listen(0, '127.0.0.1')
+    await new Promise<void>(resolve => server?.once('listening', resolve))
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/v1`
+  })
+
+  after(async function () {
+    const listening = server
+    if (listening != null)
+      await new Promise(resolve => listening.close(resolve))
+    await logged?.destroy()
+    await drop?.()
+  })
+
+  it('reads the anchors in at most three statements a batch, over 40 videos of two hours', async function () {
+    let before: string | null = null
+    let pages = 0
+    let shown = 0
+    do {
+      const from = statements.length
+      const query: string =
+        before == null ? '' : `&before=${encodeURIComponent(before)}`
+      const response = await fetch(
+        `${base}/players/${userIdOfGumbo(player)}/highlights?limit=20${query}`,
+        { headers: { authorization: `Bearer ${token}` } }
+      )
+      expect(response.status).equals(200)
+      const body = (await response.json()) as {
+        highlights: Array<{ videoId: string; playOffsetSec: number }>
+        nextBefore: string | null
+      }
+      const page = statements.slice(from)
+      const batches = page.filter(text =>
+        text.includes('from "events" inner join "games"')
+      ).length
+      const anchors = page.filter(text =>
+        text.includes('video_wall_anchors')
+      ).length
+      expect(batches, page.join('\n')).greaterThan(0)
+      expect(anchors, page.join('\n')).lessThanOrEqual(3 * batches)
+      expect(anchors).greaterThan(0)
+      shown += body.highlights.length
+      before = body.nextBefore
+      pages += 1
+      expect(pages).lessThan(20)
+    } while (before != null)
+    expect(shown).equals(GAMES * 5)
+    expect(pages).equals(5)
   })
 })
