@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { describe, it } from 'mocha'
 
 import {
+  barTotal,
   centre,
   chipFor,
   chipRowOf,
+  chromePageBottom,
   clockSeconds,
   dragAlong,
   findExact,
@@ -419,6 +421,19 @@ describe('playback probe: device', function () {
       ),
       null
     )
+    // The take's length comes from the right-hand clock, and a missing or
+    // 0:00 clock is a reason, never a length of 0.
+    assert.deepEqual(barTotal(nodes, track), { seconds: 5630 })
+    assert.deepEqual(barTotal(nodes.slice(0, 1), track), {
+      reason: "no clock beside the scrub bar's right end"
+    })
+    assert.deepEqual(
+      barTotal([...nodes.slice(0, 1), { ...nodes[1], text: '0:00' }], track),
+      { reason: "the scrub bar's length reads 0:00" }
+    )
+    assert.deepEqual(barTotal([nodes[2]], track), {
+      reason: "no clock beside the scrub bar's right end"
+    })
   })
 
   it('samples screenshots until the deadline, stamped halfway through each call', async function () {
@@ -486,6 +501,39 @@ describe('playback probe: device', function () {
       height: 1900
     })
     assert.equal(findWebView({ type: 'WebView' }), null)
+    assert.equal(chromePageBottom(root), 2200)
+    assert.equal(chromePageBottom({ type: 'FrameLayout' }), null)
+    // Chrome 158 on a Pixel 10: the page's view is a FrameLayout labelled
+    // "Web View", with Chrome's bottom toolbar drawn over its foot.
+    const pixel10: HierarchyNode = {
+      type: 'FrameLayout',
+      children: [
+        {
+          type: 'FrameLayout',
+          id: 'com.android.chrome:id/compositor_view_holder',
+          bounds: { x: 0, y: 173, width: 1080, height: 2251 },
+          children: [
+            {
+              type: 'FrameLayout',
+              text: 'Web View',
+              bounds: { x: 0, y: 173, width: 1080, height: 2251 }
+            }
+          ]
+        },
+        {
+          type: 'FrameLayout',
+          id: 'com.android.chrome:id/bottom_container_slot',
+          bounds: { x: 0, y: 2214, width: 1080, height: 147 }
+        }
+      ]
+    }
+    assert.deepEqual(findWebView(pixel10), {
+      x: 0,
+      y: 173,
+      width: 1080,
+      height: 2251
+    })
+    assert.equal(chromePageBottom(pixel10), 2214)
     assert.equal(statusBarBottomOf(root), 128)
     assert.equal(statusBarBottomOf({ children: [{ id: 'other' }] }), 0)
   })

@@ -348,6 +348,31 @@ export function knobFraction(nodes: Found[], track: Rect): number | null {
 }
 
 /**
+ * The take's length, from the clock beside the scrub bar's right end, in
+ * seconds. A reason instead when there is no such clock or it reads 0 (the
+ * player has not loaded the length yet): never a stand-in 0, which would
+ * judge every scrub against the start.
+ */
+export function barTotal(
+  nodes: Found[],
+  track: Rect
+): { seconds: number } | { reason: string } {
+  const right = nodes.filter(
+    node =>
+      clockSeconds(node.text) != null &&
+      node.rect.x >= track.x + track.w - 1 &&
+      node.rect.y < track.y + track.h &&
+      node.rect.y + node.rect.h > track.y
+  )
+  if (right.length === 0)
+    return { reason: "no clock beside the scrub bar's right end" }
+  const seconds = clockSeconds(right[0].text)
+  if (seconds == null || seconds <= 0)
+    return { reason: `the scrub bar's length reads ${right[0].text}` }
+  return { seconds }
+}
+
+/**
  * A finger dragged along a track from one fraction of it to another, held
  * long enough to be a drag rather than a flick. The track is in the screen's
  * points; the swipe is given as percentages of the screen, because maestro-d
@@ -383,9 +408,41 @@ export function pngHeight(png: Uint8Array): number {
 export function findWebView(
   node: HierarchyNode
 ): HierarchyNode['bounds'] | null {
-  if (node.type === 'WebView' && node.bounds != null) return node.bounds
+  // Chrome 158 names its page's view by its label, on a FrameLayout.
+  if (
+    (node.type === 'WebView' || node.text === 'Web View') &&
+    node.bounds != null
+  )
+    return node.bounds
   for (const child of node.children ?? []) {
     const found = findWebView(child)
+    if (found != null) return found
+  }
+  return null
+}
+
+/**
+ * Where Chrome's page ends on an Android phone, from the system tree: the
+ * bottom of its web view, or the top of Chrome's bottom toolbar when that
+ * toolbar is drawn over the web view (Chrome 158 on a Pixel 10). Null when
+ * the tree has no web view.
+ */
+export function chromePageBottom(root: HierarchyNode): number | null {
+  const web = findWebView(root)
+  if (web == null) return null
+  const bottom = web.y + web.height
+  const bar = findById(root, /^com\.android\.chrome:id\/bottom_container_slot$/)
+  return bar != null && bar.y > web.y && bar.y < bottom ? bar.y : bottom
+}
+
+function findById(
+  node: HierarchyNode,
+  id: RegExp
+): HierarchyNode['bounds'] | null {
+  if (id.test(node.id ?? '') && node.bounds != null && node.bounds.height > 0)
+    return node.bounds
+  for (const child of node.children ?? []) {
+    const found = findById(child, id)
     if (found != null) return found
   }
   return null

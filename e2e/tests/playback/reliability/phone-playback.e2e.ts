@@ -25,14 +25,14 @@ import {
   takeEndAt
 } from '../../../rigs/playback/counter'
 import {
+  barTotal,
   centre,
   chipFor,
   chipRowOf,
-  clockSeconds,
+  chromePageBottom,
   type DeviceDriver,
   dragAlong,
   findExact,
-  findWebView,
   flatten,
   type Found,
   type HierarchyNode,
@@ -1064,9 +1064,9 @@ async function playbackReliability(
       // Read the page from here on. Where Chrome's page ends, and where the
       // status bar does, come from the system tree, once.
       const root = await device.hierarchy()
-      const web = findWebView(root)
-      if (web == null) throw new Error('no Chrome page on screen')
-      contentBottom = web.y + web.height
+      const bottom = chromePageBottom(root)
+      if (bottom == null) throw new Error('no Chrome page on screen')
+      contentBottom = bottom
       pageTop = statusBarBottomOf(root)
       page = new ChromePage(device as never)
     }
@@ -1295,8 +1295,8 @@ async function playbackReliability(
       // The track and the game's length are read once: the bar hides two
       // seconds after it is called up, and reading an iPhone's screen takes
       // longer than that, so each drag follows its tap at once.
-      const bar = await showBar()
-      const track = bar.rect
+      let bar = await showBar()
+      let track = bar.rect
       /**
        * Each tile above the scrub line: the line is drawn on the bottom of
        * the pictures, and its moving playhead and clock are not the picture
@@ -1309,22 +1309,25 @@ async function playbackReliability(
           ...region,
           ...tileAboveBar(region.rect, track)
         }))
-      const firstNodes = await tree()
+      let firstNodes = await tree()
+      // The bar shows 0:00 until the player has the take's length: read
+      // again for a few seconds, and fail when it never comes.
+      let read = barTotal(firstNodes, track)
+      for (let tries = 0; 'reason' in read && tries < 3; tries++) {
+        await pause(1000)
+        bar = await showBar()
+        track = bar.rect
+        firstNodes = await tree()
+        read = barTotal(firstNodes, track)
+      }
+      if ('reason' in read)
+        throw new Error(`the take's length could not be read: ${read.reason}`)
+      const total = read.seconds
       let from = knobFraction(firstNodes, track) ?? 0
-      const total = findExact(firstNodes, /^\d+(:\d\d){1,2}$/)
-        .filter(
-          node =>
-            node.rect.x >= track.x + track.w - 1 &&
-            node.rect.y < track.y + track.h &&
-            node.rect.y + node.rect.h > track.y
-        )
-        .map(node => clockSeconds(node.text) ?? 0)[0]
       // A live game's bar runs to now, so it grows as the steps go.
       const totalReadAt = Date.now()
-      const totalNow = (): number | undefined =>
-        total == null
-          ? undefined
-          : total + (live ? (Date.now() - totalReadAt) / 1000 : 0)
+      const totalNow = (): number =>
+        total + (live ? (Date.now() - totalReadAt) / 1000 : 0)
       for (const [index, target] of options.scrubs.entries()) {
         await watch(
           `${count}: scrub ${index + 1} to ${Math.round(target * 100)} %`,
@@ -1342,12 +1345,10 @@ async function playbackReliability(
               })
             )
           },
-          total == null
-            ? undefined
-            : {
-                wantSec: target * (totalNow() ?? total),
-                toleranceSec: Math.max(60, (totalNow() ?? total) * 0.02)
-              },
+          {
+            wantSec: target * totalNow(),
+            toleranceSec: Math.max(60, totalNow() * 0.02)
+          },
           true,
           // A recorded take ends; a live one runs on.
           live ? undefined : LAST_FRAME
