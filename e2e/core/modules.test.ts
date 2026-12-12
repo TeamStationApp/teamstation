@@ -85,6 +85,30 @@ describe('moduleOf', function () {
     expect(moduleProblems(readLegacy(ROOT))).deep.equals([])
   })
 
+  it('pendingCategories is an ordered subset of the module list', function () {
+    const pendingProblems = (pendingCategories: string[]): string[] =>
+      moduleProblems({
+        tests: [],
+        helpers: [],
+        parked: [],
+        modules: {},
+        pendingCategories
+      })
+    expect(pendingProblems([])).deep.equals([])
+    expect(pendingProblems(['app-shell', 'people', 'streaming'])).deep.equals(
+      []
+    )
+    for (const wrong of [
+      ['app-shell', 'not-a-module'],
+      ['people', 'app-shell'],
+      ['people', 'people']
+    ]) {
+      expect(pendingProblems(wrong)).deep.equals([
+        'pendingCategories must be modules from the module list, in its order'
+      ])
+    }
+  })
+
   it('a disagreement fails validate', function () {
     const problems = moduleProblems({
       tests: ['src/app/chat/chat.e2e.ts'],
@@ -96,10 +120,12 @@ describe('moduleOf', function () {
         'appletv/e2e/auth.e2e.ts': 'platform',
         'notes.txt': 'not-a-module'
       },
-      pendingCategories: ['account']
+      pendingCategories: ['schedule', 'account']
     })
     const text = problems.join('\n')
-    expect(text).includes('pendingCategories must be the module list')
+    expect(text).includes(
+      'pendingCategories must be modules from the module list, in its order'
+    )
     expect(text).includes('moduleOf says messaging')
     expect(text).includes('a helper or a parked path is in modules')
     expect(text).includes('unknown module "not-a-module"')
