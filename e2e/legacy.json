@@ -42,11 +42,8 @@
     "messaging",
     "people",
     "platform",
-    "playback",
-    "schedule",
     "scoring",
-    "streaming",
-    "umpires"
+    "streaming"
   ],
   "modules": {}
 }

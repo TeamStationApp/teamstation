@@ -91,7 +91,9 @@ The golden store is gone: devops's `npm run e2e -- judge-eval` scores the judges
 
 `faults/catalogue.ts` lists every fault, each applied from outside the app, and the layers meant to catch it. A spec names the faults it must catch in `faults`. The devops runner's `run <file> --fault <fault>` sets the fault (a proxy fault on the stack's fault server, a style fault on the page, `app-crash` as maestro-d `stopApp`) before the scenario, clears it after, and appends the result's row to its ledger; it exits 0 when the scenario went red under the fault and records which layer turned it red. A test that merely crashed is `test-crash`, which no fault expects. `npm run -s e2e -- scorecard --ledger <path>` counts those rows.
 
-Once a category leaves `pendingCategories` in `legacy.json`, `validate` fails unless its specs name every fault, or `EXCUSED` in the catalogue says why one cannot reach it.
+Once a category leaves `pendingCategories` in `legacy.json` (an ordered subset of `MODULES` in `core/modules.ts`), `validate` fails unless its specs name every fault, or `EXCUSED` in the catalogue says why one cannot reach it. Schedule, umpires and playback have left it, so they are held to the full catalogue.
+
+The stream faults, `frozen-video` and `no-audio`, are applied by the fault server to the HLS the API answers (`faults/streamFaults.ts`): `frozen-video` serves a player its first segment and holds the rest, `no-audio` strips every track but the video one. A `VideoCheckError` from `core/video.ts` (a picture that never starts, a picture that stops, an audio track that decodes nothing) is the `video` layer.
 
 ## Worlds, accounts and mail
 
