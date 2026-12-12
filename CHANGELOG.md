@@ -123,6 +123,7 @@
 - changed: The header's glass grows down over a screen's pinned tabs and sticky sections as they scroll up to it, so what scrolls under them blurs as it does under the header
 - fixed: Safari on iPhone: a live game's angle grid starts playing soon after going full screen or a scrub, instead of seconds late or not at all
 - changed: TeamStation and TS Cameraman for Android build their releases with R8 in full mode, so their code is optimized and obfuscated
+- fixed: Highlights open at the play's moment on every angle, before and after an outage: each play is placed in a recording by its wall anchors, so a reconnect the recording closed no longer leaves every later highlight late, a play in one angle's hole is offered only on the angles that have it (a player's page picks the recording that covers it), and a tail stops where the pictures stop; highlights carry `startWallMs`, `playWallMs` and `endWallMs`, and the anchors are read once per request (or per batch of a player's page), never more than one whole read of a recording
 
 ## 1.6.2 (2026-12-18)
 
