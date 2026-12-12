@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { WallAnchor } from '../../../common/wallTimeline'
+import { lstrings } from '../../locales/strings'
 import type { AngleVideo } from '../wallClock'
 import { fromAnchors } from '../wallMapping'
 import {
@@ -18,9 +19,11 @@ import {
   masterOf,
   NUDGE_LIMIT,
   nudgeRate,
+  type ParkReason,
   type Placeable,
   worthCorrecting
 } from './align'
+import { tileNotice } from './tileNotice'
 
 const at = (
   startAt: string | null,
@@ -339,5 +342,22 @@ describe('the far side of a hole in a recording', function () {
     for (let at = 0; at < 600_000; at += 777) {
       expect(farSideOfHole(video, T0 + at), `at ${at}`).equals(null)
     }
+  })
+})
+
+describe('why a tile is parked', function () {
+  it('has a reason for a moment in one of its holes, with its own words', function () {
+    const words = (parked: ParkReason): string =>
+      tileNotice({
+        unavailable: false,
+        unplaceable: false,
+        parked,
+        waiting: false
+      })
+    expect(words('hole')).equals(lstrings.angles_hole)
+    expect(words('hole')).equals('No video from this angle at this moment')
+    // The others keep theirs.
+    expect(words('beforeStart')).equals(lstrings.angles_not_recording_yet)
+    expect(words('afterEnd')).equals(lstrings.angles_stopped)
   })
 })
