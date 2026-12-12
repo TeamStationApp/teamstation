@@ -625,7 +625,7 @@ describe('renames told to the games they name', function () {
       LIVE,
       asPostEventsBody({
         mode: 'live',
-        source: { system: 'manual' },
+        source: { system: 'teamstation' },
         plays: [
           {
             about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
@@ -740,7 +740,7 @@ describe('renames told to the games they name', function () {
       JUNIOR,
       asPostEventsBody({
         mode: 'live',
-        source: { system: 'manual' },
+        source: { system: 'teamstation' },
         plays: [
           {
             about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
@@ -921,7 +921,7 @@ describe('renames told to the games they name', function () {
         gameId,
         asPostEventsBody({
           mode: 'live',
-          source: { system: 'manual' },
+          source: { system: 'teamstation' },
           plays: [
             {
               about: { atBatIndex: index, inning: 1, halfInning: 'top' },

@@ -1164,31 +1164,9 @@ const scoringAuthorshipSchema = {
 }
 
 /** What every answer of a post says of the game it leaves. */
-/** A game's plays and the records they hold, once a write of them is done. */
-const importedCountsSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['plays', 'pitches', 'records', 'corrections'],
-  properties: {
-    plays: { type: 'integer' },
-    pitches: { type: 'integer' },
-    records: { type: 'integer' },
-    corrections: { type: 'integer' },
-    unconvertible: {
-      type: 'string',
-      enum: ['unnamedPlayers', 'noPlayByPlay', 'unreadable']
-    }
-  }
-} as const
-
 const postedDigests = {
   scoringMutation: scoringMutationSchema,
   scoringAuthorship: scoringAuthorshipSchema,
-  imported: {
-    ...importedCountsSchema,
-    description:
-      "An outside or typed-in post's plays and the TeamStation records they now hold. A TeamStation post answers none."
-  },
   superseded: {
     type: 'boolean',
     description:
@@ -5974,23 +5952,14 @@ export function openApiDocument(version: string): OpenApiDocument {
       '/games/{gameId}/events': {
         patch: {
           summary:
-            "Add every event, with its time, to a game's stored plays (a partial update: a play not named keeps its events)",
+            "Formerly added events to an outside scorer's stored plays; now refused",
           description:
-            "For a node administrator. Puts each named play's `playEvents` " +
-            '(each pitch, ball in play, base-running and line-up event, each ' +
-            "with its `startTime`) on the play an outside scorer's import " +
-            "stored at that `atBatIndex`, a final game's included. Nothing " +
-            'else is written: the plays, their times, scores, people, runners ' +
-            "and credits and the game's status stay as stored, and a play not " +
-            'named keeps its events. No statistics rebuild is asked for: the ' +
-            'stored statistics stand until the next one, which then counts ' +
-            'pitches, called third strikes, wild pitches and balks from the ' +
-            'events; event tags follow the events the next time the plays are ' +
-            "read. Each event's " +
-            '`description` is not stored. The whole body is refused for a game ' +
-            'TeamStation scores (409), and for a play the game does not have, ' +
-            'a play named twice, or an event that is not a GUMBO play event or ' +
-            'has no `startTime` (400).',
+            'For a node administrator. It once put timed events on the ' +
+            "record-less plays an outside scorer's import stored. Imports now " +
+            'send their plays as TeamStation scoring actions, each with its ' +
+            'time, through import API v1 (`/api/import/v1`), so it writes ' +
+            'nothing: a game TeamStation scores answers 409, and every other ' +
+            '400 `imports use /api/import/v1`.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -6028,26 +5997,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           },
           responses: {
-            '200': {
-              description: 'How many plays and events were written',
-              content: {
-                'application/json': {
-                  schema: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['plays', 'events', 'imported'],
-                    properties: {
-                      plays: { type: 'integer' },
-                      events: { type: 'integer' },
-                      imported: importedCountsSchema
-                    }
-                  }
-                }
-              }
-            },
             '400': {
-              description:
-                'A play the game lacks, or an event that is not timed or not GUMBO'
+              description: 'Imports use /api/import/v1, or a malformed body'
             },
             '401': { description: 'Authentication required' },
             '403': { description: 'Node administrator required' },
@@ -6064,14 +6015,14 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`about.atBatIndex` is already stored, and a stored index that is ' +
             'not in the body is deleted, including a legacy line-score-only ' +
             '`final_score` play, at index 9999 or, in a game with no other ' +
-            'plays, at index 0. `source.system` names the sender: ' +
-            '`teamstation`, `manual`, or an outside system spelled as an ' +
-            "external id's system is, and a post with no `source` or no " +
-            '`source.system` counts as an outside one. `teamstation` sets ' +
-            '`scoringOwner`. An outside post is stored as `external`, is ' +
-            'rejected once that owner is set, and its ' +
-            "plays' `result.description` and `playEvents[].description` are " +
-            "not stored. A post whose plays carry both teams' scores sets " +
+            'plays, at index 0. This route is the TeamStation app’s own: ' +
+            '`source.system` is `teamstation`, as an older app’s name for it ' +
+            'reads too, and it sets `scoringOwner`. A post naming any ' +
+            'other system (`manual`, `external`, `gamechanger` or any name) ' +
+            'or none is answered 400 `imports use /api/import/v1` and writes ' +
+            'nothing: a game from another app is imported through import ' +
+            'API v1, documented at `/api/import/v1/openapi.json`. ' +
+            "A post whose plays carry both teams' scores sets " +
             'the game `final`, and a final game refuses every later post with ' +
             '409, so a game is posted once it is over. Otherwise a ' +
             'game becomes `inProgress` only with a surviving pitch or ball ' +
@@ -6154,10 +6105,15 @@ export function openApiDocument(version: string): OpenApiDocument {
                     },
                     source: {
                       type: 'object',
+                      required: ['system'],
                       properties: {
                         system: {
                           type: 'string',
-                          pattern: '^[a-z][a-zA-Z0-9]{0,31}$'
+                          enum: ['teamstation'],
+                          description:
+                            '`teamstation`, as an older app’s name for it ' +
+                            'reads too. Any other system, or none, is ' +
+                            'answered 400 `imports use /api/import/v1`.'
                         }
                       }
                     },

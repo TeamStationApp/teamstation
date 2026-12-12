@@ -53,10 +53,16 @@ import { playsReadAgainDuring } from '../../test/playNotices'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { atBatOf } from '../events/atBatInProgress'
 import { pregameFold } from '../events/currentPlay'
 import { type PlayWrite, replaceGameEvents } from '../events/eventWrite'
-import { postGamePlays, readPlays, RESET_SINCE_READ } from '../events/postPlays'
+import {
+  IMPORTS_MOVED,
+  postGamePlays,
+  readPlays,
+  RESET_SINCE_READ
+} from '../events/postPlays'
 import { type ListFields, listFieldsChanged } from '../events/postPlays'
 import {
   lineupContext,
@@ -187,7 +193,6 @@ describe('posting and reading plays', function () {
   const unscoredId = makeId('game')
   const cancelledId = makeId('game')
   const pendingId = makeId('game')
-  const outsideId = makeId('game')
   const ownId = makeId('game')
   const twiceId = makeId('game')
   const liveId = makeId('game')
@@ -385,7 +390,6 @@ describe('posting and reading plays', function () {
           start_at: now
         },
         ...[
-          outsideId,
           ownId,
           twiceId,
           liveId,
@@ -581,12 +585,47 @@ describe('posting and reading plays', function () {
     expect(stored.startTime).to.be.instanceOf(Date)
   })
 
-  it('rejects an outside post onto a TeamStation-owned game', async function () {
-    const rejected = await ask(`/games/${lockedId}/events`, 'POST', {
-      plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-      source: { system: 'acme' }
+  /**
+   * Posts `body` to the game and expects `400 imports use /api/import/v1`,
+   * with the game's plays and row as they were.
+   */
+  const importsMoved = async (
+    gameId: string,
+    body: Record<string, unknown>
+  ): Promise<void> => {
+    const held = async (): Promise<unknown> => ({
+      plays: await db!
+        .selectFrom('events')
+        .selectAll()
+        .where('gameId', '=', gameId)
+        .orderBy('atBatIndex')
+        .execute(),
+      game: await db!
+        .selectFrom('games')
+        .selectAll()
+        .where('id', '=', gameId)
+        .executeTakeFirstOrThrow()
     })
-    expect(rejected.status).equals(409)
+    const before = await held()
+    const refused = await ask(`/games/${gameId}/events`, 'POST', body)
+    expect(refused, JSON.stringify(body.source)).deep.equals({
+      status: 400,
+      body: { code: 'badRequest', message: IMPORTS_MOVED }
+    })
+    expect(await held()).deep.equals(before)
+  }
+
+  it('answers an outside sender that imports use import API v1, and writes nothing', async function () {
+    // Any system but TeamStation's own, on a game TeamStation owns or not.
+    for (const [gameId, system] of [
+      [lockedId, 'acme'],
+      [lockedId, 'teamScorer2'],
+      [openId, 'acme']
+    ])
+      await importsMoved(gameId, {
+        plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
+        source: { system }
+      })
   })
 
   it('lets a scorer post and refuses a teammate who cannot score', async function () {
@@ -595,7 +634,7 @@ describe('posting and reading plays', function () {
       'POST',
       {
         plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-        source: { system: 'manual' }
+        source: { system: 'teamstation' }
       },
       MEMBER
     )
@@ -605,17 +644,18 @@ describe('posting and reading plays', function () {
       'POST',
       {
         plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-        source: { system: 'manual' }
+        source: { system: 'teamstation' }
       },
       MANAGER
     )
     expect(posted.status).equals(200)
   })
 
-  it('refuses a save from an app older than the protocol, and takes one from a tool as before', async function () {
+  it("refuses a save from an app older than the protocol, and answers a tool's outside post that imports use import API v1", async function () {
     const post = async (
       headers: Record<string, string>,
-      scored = false
+      scored = false,
+      system = 'teamstation'
     ): Promise<{ status: number; body: Record<string, unknown> }> => {
       const posted = play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })
       const response = await fetch(`${base}/games/${openId}/events`, {
@@ -631,7 +671,7 @@ describe('posting and reading plays', function () {
               ? { ...posted, teamStation: { version: 2, actions: [] } }
               : posted
           ],
-          source: { system: 'manual' }
+          source: { system }
         })
       })
       return {
@@ -700,7 +740,7 @@ describe('posting and reading plays', function () {
           },
           body: JSON.stringify({
             plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-            source: { system: 'manual' }
+            source: { system: 'teamstation' }
           })
         }
       )
@@ -709,27 +749,29 @@ describe('posting and reading plays', function () {
     } finally {
       await new Promise(resolve => pinnedServer.close(resolve))
     }
-    // Past the gate, each is answered as any post to this game, which an
-    // earlier test made final.
-    for (const headers of [
-      {
-        'x-teamstation-app': 'TS',
-        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
-      },
-      {}
-    ] as Array<Record<string, string>>) {
-      const passed = await post(headers)
-      expect(passed.body, JSON.stringify(headers)).deep.equals({
-        code: 'conflict',
-        message: 'This game is final'
-      })
-    }
+    // Past the gate, a current app's save is answered as any post to this
+    // game, which an earlier test made final.
+    const passed = await post({
+      'x-teamstation-app': 'TS',
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+    })
+    expect(passed.body).deep.equals({
+      code: 'conflict',
+      message: 'This game is final'
+    })
+    // A tool that names no app, posting as an outside scorer, imports
+    // through import API v1 now.
+    const tool = await post({}, false, 'manual')
+    expect(tool).deep.equals({
+      status: 400,
+      body: { code: 'badRequest', message: IMPORTS_MOVED }
+    })
   })
 
   it('lets a scorekeeper post, and refuses a coach, a songkeeper and a videographer', async function () {
     const body = {
       plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     }
     for (const flag of ['coach', 'songkeeper', 'videographer'] as const) {
       const refused = await ask(
@@ -1067,14 +1109,6 @@ describe('posting and reading plays', function () {
     expect(rejected.status).equals(400)
   })
 
-  it('treats any other system as an outside scorer', async function () {
-    const rejected = await ask(`/games/${lockedId}/events`, 'POST', {
-      plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
-      source: { system: 'teamScorer2' }
-    })
-    expect(rejected.status).equals(409)
-  })
-
   it('answers 400 naming the play for a value Postgres could not store', async function () {
     const cast = await ask(`/games/${refusedId}/events`, 'POST', {
       plays: [
@@ -1083,7 +1117,7 @@ describe('posting and reading plays', function () {
           result: { eventType: 'single', awayScore: '3a', homeScore: 0 }
         }
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(cast.status).equals(400)
     expect(String(cast.body.message)).contains('play 3')
@@ -1102,7 +1136,7 @@ describe('posting and reading plays', function () {
             ]
           }
         ],
-        source: { system: 'manual' }
+        source: { system: 'teamstation' }
       })
       expect(external.status).equals(400)
       expect(String(external.body.message)).contains(
@@ -1120,7 +1154,7 @@ describe('posting and reading plays', function () {
           credits: [{ creditUserId: nobody, label: 'Ghost' }]
         }
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(ghost.status).equals(400)
     expect(String(ghost.body.message)).equals(
@@ -1140,7 +1174,7 @@ describe('posting and reading plays', function () {
           play({ atBatIndex: 0, awayScore: 0, homeScore: 0 }),
           { ...play({ atBatIndex: 6, awayScore: 1, homeScore: 0 }), ...extra }
         ],
-        source: { system: 'manual' }
+        source: { system: 'teamstation' }
       })
       expect(refused.status, JSON.stringify(extra)).equals(400)
       expect(String(refused.body.message)).equals(
@@ -1164,7 +1198,7 @@ describe('posting and reading plays', function () {
           play({ atBatIndex: 0, awayScore: 0, homeScore: 0 }),
           play({ atBatIndex: 1, awayScore: 2, homeScore: 1 })
         ],
-        source: { system: 'manual' }
+        source: { system: 'teamstation' }
       })
     const answers = await Promise.all([post(), post()])
     expect(
@@ -1172,17 +1206,17 @@ describe('posting and reading plays', function () {
     ).deep.equals([200, 409])
   })
 
-  it('treats a post with no source as an outside scorer', async function () {
-    const rejected = await ask(`/games/${lockedId}/events`, 'POST', {
-      plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })]
-    })
-    expect(rejected.status).equals(409)
+  it('answers a post with no source that imports use import API v1, and writes nothing', async function () {
+    for (const gameId of [lockedId, openId])
+      await importsMoved(gameId, {
+        plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })]
+      })
   })
 
   it('keeps scoreMismatch when the posted totals match, and sets it when they do not', async function () {
     const same = await ask(`/games/${mismatchId}/events`, 'POST', {
       plays: [play({ atBatIndex: 0, awayScore: 2, homeScore: 0 })],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(same.status).equals(200)
     const kept = await db!
@@ -1195,7 +1229,7 @@ describe('posting and reading plays', function () {
 
     const changed = await ask(`/games/${driftId}/events`, 'POST', {
       plays: [play({ atBatIndex: 0, awayScore: 9, homeScore: 1 })],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(changed.status).equals(200)
     const broken = await db!
@@ -1534,12 +1568,12 @@ describe('posting and reading plays', function () {
       'batter_put_on_base',
       'inning_changed_by_scorekeeper'
     ]
-    const posted = await ask(`/games/${legacyId}/events`, 'POST', {
+    // Stored as the importer's posts were before import API v1.
+    await storeLegacyGame(db!, legacyId, {
       plays: codes.map((eventType, atBatIndex) =>
         play({ atBatIndex, awayScore: 0, homeScore: 0, eventType })
       )
     })
-    expect(posted.status).equals(200)
     const rows = await db!
       .selectFrom('events')
       .select('eventType')
@@ -1572,7 +1606,7 @@ describe('posting and reading plays', function () {
           result: { eventType: 'stolen_base', awayScore: null, homeScore: null }
         }
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(posted.status).equals(200)
     const game = await db!
@@ -1603,7 +1637,7 @@ describe('posting and reading plays', function () {
       ).status
     const onCancelled = await ask(`/games/${cancelledId}/events`, 'POST', {
       plays: [stolen],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(onCancelled.status).equals(200)
     expect(await statusOf(cancelledId)).equals('cancelled')
@@ -1614,20 +1648,20 @@ describe('posting and reading plays', function () {
           result: { eventType: 'single', awayScore: 1, homeScore: 0 }
         }
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(scored.status).equals(200)
     expect(await statusOf(cancelledId)).equals('cancelled')
 
     const nothing = await ask(`/games/${pendingId}/events`, 'POST', {
       plays: [],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(nothing.status).equals(200)
     expect(await statusOf(pendingId)).equals('scheduled')
     const started = await ask(`/games/${pendingId}/events`, 'POST', {
       plays: [stolen],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(started.status).equals(200)
     expect(await statusOf(pendingId)).equals('scheduled')
@@ -1657,7 +1691,7 @@ describe('posting and reading plays', function () {
           result: { eventType: 'final_score', awayScore: 1, homeScore: 2 }
         }
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(scored.status).equals(200)
     const retained = await db!
@@ -1682,19 +1716,16 @@ describe('posting and reading plays', function () {
       .execute()
   })
 
-  it("drops an outside sender's play text and keeps TeamStation's own", async function () {
+  it("keeps TeamStation's own play text", async function () {
     const worded = {
       ...play({ atBatIndex: 0, awayScore: 1, homeScore: 0 }),
       playEvents: [{ type: 'pitch', description: 'Ball 1' }],
       source: { id: 'kept nowhere' }
     }
-    const described = async (
-      id: string,
-      source?: { system: string }
-    ): Promise<unknown[]> => {
+    const described = async (id: string): Promise<unknown[]> => {
       const posted = await ask(`/games/${id}/events`, 'POST', {
         plays: [worded],
-        ...(source == null ? {} : { source })
+        source: { system: 'teamstation' }
       })
       expect(posted.status).equals(200)
       const read = await ask(`/games/${id}/events`)
@@ -1711,18 +1742,7 @@ describe('posting and reading plays', function () {
         stored.gumbo.playEvents[0].description
       ]
     }
-    // No source counts as an outside sender, like `acme`.
-    expect(await described(outsideId)).deep.equals([undefined, undefined])
-    expect(await described(ownId, { system: 'teamstation' })).deep.equals([
-      'Single',
-      'Ball 1'
-    ])
-    const row = await db!
-      .selectFrom('events')
-      .select('gumbo')
-      .where('gameId', '=', outsideId)
-      .executeTakeFirstOrThrow()
-    expect(JSON.stringify(row.gumbo)).not.contains('description')
+    expect(await described(ownId)).deep.equals(['Single', 'Ball 1'])
   })
 
   it('refuses malformed or unsupported TeamStation records, naming the play, and writes nothing', async function () {
@@ -1793,7 +1813,7 @@ describe('posting and reading plays', function () {
         play({ atBatIndex: 4, awayScore: 0, homeScore: 0 }),
         play({ atBatIndex: 4, awayScore: 1, homeScore: 0 })
       ],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(refused.status).equals(400)
     expect(refused.body.message).equals('Two plays share an about.atBatIndex')
@@ -1815,7 +1835,7 @@ describe('posting and reading plays', function () {
     if (db == null) this.skip()
     const posted = await ask(`/games/${pendingId}/events`, 'POST', {
       plays: [play({ atBatIndex: 0, awayScore: 0, homeScore: 0 })],
-      source: { system: 'manual' }
+      source: { system: 'teamstation' }
     })
     expect(posted.status).equals(200)
     const owed = await db
@@ -2038,7 +2058,7 @@ describe('posting and reading plays', function () {
     expect(await gameRow(liveId)).deep.include({ status: 'inProgress' })
   })
 
-  it('refuses an outside scorer on a game TeamStation scored, final or not', async function () {
+  it('answers a person typing that imports use import API v1, on a game TeamStation scored, final or not', async function () {
     await live(liveId, {
       plays: [
         play({
@@ -2049,13 +2069,13 @@ describe('posting and reading plays', function () {
         })
       ]
     })
-    const outsider = await ask(`/games/${liveId}/events`, 'POST', {
-      plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })]
+    await importsMoved(liveId, {
+      plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
+      source: { system: 'manual' }
     })
-    expect(outsider.status).equals(409)
     // A final game nobody scored here, whose plays hold no records, has
-    // nothing a scorer could correct; an import given its records does
-    // (importedRecords.integration.test.ts).
+    // nothing a scorer could correct; one an import wrote through import
+    // API v1 holds TeamStation's records, and does (`src/server/import/v1`).
     const ownerless = await live(ownerlessFinalId, {
       plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })]
     })
@@ -4553,7 +4573,7 @@ describe('the team default lineup a live post keeps (U10)', function () {
     expect(await defaultOf(awayTeam)).deep.equals(retaken)
   })
 
-  it('is never taken by a replace post or an outside post', async function () {
+  it('is never taken by a replace post, nor written by an outside post', async function () {
     const [, , , g4, g5, g6] = games
     const session = await scoring(g4)
     await apply(
@@ -4585,18 +4605,18 @@ describe('the team default lineup a live post keeps (U10)', function () {
       plays: stored.plays
     })
     expect(replaced.status).equals(200)
+    // An outside post imports through import API v1 now, and writes nothing.
     const outside = await post(g6, {
       mode: 'live',
       source: { system: 'acme' },
       plays: stored.plays,
       currentPlay: stored.currentPlay
     })
-    expect(outside.status).equals(200)
+    expect(outside.status).equals(400)
     for (const gameId of [g5, g6]) {
       expect((await gameRow(gameId)).lineup_started_at, gameId).equals(null)
+      expect((await gameRow(gameId)).lineups_digest, gameId).equals(null)
     }
-    expect((await gameRow(g5)).lineups_digest).equals(null)
-    expect((await gameRow(g6)).lineups_digest).a('string')
     expect(await defaultOf(awayTeam)).equals(null)
   })
 

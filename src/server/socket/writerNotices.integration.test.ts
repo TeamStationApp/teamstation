@@ -5,12 +5,15 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { makeId } from '../../common/ids'
+import type { SessionContext } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   demoLocality,
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { importScored, scoredPlays } from '../../test/importV1Seed'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import {
   announcedDuring,
   databaseUrlOf,
@@ -19,6 +22,7 @@ import {
   type ScopeSocket,
   type ScreenScopeNotices
 } from '../../test/screenScopeNotices'
+import { startingContext } from '../routes/lineups'
 import { attachGameSocket, type GameSocketHandle } from './gameSocket'
 
 /**
@@ -102,16 +106,68 @@ describe('notices from the writes', function () {
     return response
   }
 
+  /**
+   * `body`, a live TeamStation post, on the scoring the game holds now, as a
+   * scorer who has read it posts.
+   */
+  const onScoring = async (id: string, body: object): Promise<object> => ({
+    ...body,
+    scoringBase:
+      (
+        await f.h.db
+          .selectFrom('games')
+          .select('scoring_mutation')
+          .where('id', '=', id)
+          .executeTakeFirstOrThrow()
+      ).scoring_mutation ?? null
+  })
+
   /** A post that moves the game to `inning`, past the 1st: a change its lists show. */
   const livePost = (inning: number): object => ({
     mode: 'live',
-    source: { system: 'manual' },
+    source: { system: 'teamstation' },
     plays: [],
     currentPlay: {
       about: { atBatIndex: 0, inning, halfInning: 'top', isComplete: false },
       result: { awayScore: 0, homeScore: 0 }
     }
   })
+
+  /**
+   * Nine players for each side of `gameId`, on its teams' rosters, so that an
+   * import can name them: the game's starting context with them in it.
+   */
+  const nines = async (): Promise<Pick<SessionContext, 'teams' | 'setup'>> => {
+    for (const [side, teamId] of [
+      ['away', f.standaloneTeam],
+      ['home', f.teamA]
+    ] as const)
+      for (let i = 0; i < 9; i++) {
+        const id = (side === 'away' ? 400 : 420) + i
+        await insertFixtureUsers(f.h.db, {
+          id,
+          legacyId: `usr_writer_notices_${id}`,
+          display_name: `Demo ${side} ${i + 1}`
+        })
+        await f.h.db
+          .insertInto('memberships')
+          .values({
+            id: makeId('membership'),
+            user_id: user(id),
+            team_id: teamId,
+            role: 'member',
+            is_player: true,
+            jersey: String(i + 1)
+          })
+          .execute()
+      }
+    return await startingContext(
+      f.h.db,
+      gameId,
+      { home_team_id: f.teamA, away_team_id: f.standaloneTeam },
+      () => true
+    )
+  }
 
   const scopeSocket = async (by: number): Promise<ScopeSocket> => {
     const opened = await openScopeSocket(socketUrl, f.h.tokens.get(by)!)
@@ -126,7 +182,12 @@ describe('notices from the writes', function () {
 
   it('tells a live play’s game, with no revision, committed before a later read of it (Commit order)', async function () {
     const mark = notices.mark()
-    await ok('POST', `/games/${gameId}/events`, livePost(2), 101)
+    await ok(
+      'POST',
+      `/games/${gameId}/events`,
+      await onScoring(gameId, livePost(2)),
+      101
+    )
     const notice = await notices.named(mark, { gameId })
     expect(notice).deep.equals({ gameId, byPost: true })
     const read = await f.h.request(
@@ -374,7 +435,11 @@ describe('notices from the writes', function () {
     await ok(
       'POST',
       `/games/${finalGame}/events`,
-      { mode: 'live', source: { system: 'manual' }, plays: [play(0, 0)] },
+      await onScoring(finalGame, {
+        mode: 'live',
+        source: { system: 'teamstation' },
+        plays: [play(0, 0)]
+      }),
       101
     )
     const played = await notices.since(mark)
@@ -386,7 +451,7 @@ describe('notices from the writes', function () {
     await ok(
       'POST',
       `/games/${finalGame}/events`,
-      { source: { system: 'manual' }, plays: [play(0, 0), play(1, 3)] },
+      { source: { system: 'teamstation' }, plays: [play(0, 0), play(1, 3)] },
       101
     )
     const row = await f.h.db
@@ -420,7 +485,12 @@ describe('notices from the writes', function () {
     await quiet()
     const from = [event, home, stranger].map(each => each.frames.length)
     const mark = notices.mark()
-    await ok('POST', `/games/${gameId}/events`, livePost(3), 101)
+    await ok(
+      'POST',
+      `/games/${gameId}/events`,
+      await onScoring(gameId, livePost(3)),
+      101
+    )
     await notices.named(mark, { gameId })
     await quiet()
     expect(event.changes(from[0])).deep.equals([
@@ -439,11 +509,27 @@ describe('notices from the writes', function () {
       await event.ask({ type: 'subscribe', scope: 'event', gameId })
     ).deep.include({ type: 'subscribed', scope: 'event' })
     await quiet()
+    // Two imports of the game at once, through import API v1: each writes
+    // the game whole, three strikeouts and six, and moves its half on. Two
+    // scorers' posts at once would leave one refused as stale.
+    const context = await nines()
+    const strikeouts = async (outs: number): Promise<unknown[]> =>
+      await scoredPlays(
+        { gamePk: gameId, ...context },
+        Array.from({ length: outs }, () => [
+          { type: 'pitch', call: 'C' } as const,
+          { type: 'pitch', call: 'C' } as const,
+          { type: 'pitch', call: 'C' } as const,
+          { type: 'gameFlow', kind: 'closePlay' } as const
+        ]).flat(),
+        i => new Date(Date.now() - 3_600_000 + i * 1000).toISOString()
+      )
+    const [three, six] = await Promise.all([strikeouts(3), strikeouts(6)])
     const from = event.frames.length
     const mark = notices.mark()
     await Promise.all([
-      ok('POST', `/games/${gameId}/events`, livePost(4), 101),
-      ok('POST', `/games/${gameId}/events`, livePost(5), 101)
+      importScored(f.h.db, gameId, three, context.teams),
+      importScored(f.h.db, gameId, six, context.teams)
     ])
     const heard = await notices.since(mark)
     expect(heard.map(payload => payload.gameId)).deep.equals([gameId, gameId])
@@ -538,7 +624,7 @@ describe('notices from the writes', function () {
     /** The at-bat in progress, `calls` pitched, as a scorer posts it. */
     const atBat = (calls: readonly string[], at = about(0)): object => ({
       mode: 'live',
-      source: { system: 'manual' },
+      source: { system: 'teamstation' },
       plays: [],
       currentPlay: {
         about: at,
@@ -553,7 +639,7 @@ describe('notices from the writes', function () {
     /** A home run on at-bat 0 for the visitors, then at-bat 1 begins. */
     const homeRun = {
       mode: 'live',
-      source: { system: 'manual' },
+      source: { system: 'teamstation' },
       plays: [
         {
           about: { ...about(0), isComplete: true, isScoringPlay: true },
@@ -587,7 +673,12 @@ describe('notices from the writes', function () {
           start_at: new Date(Date.now() - 600_000)
         })
         .execute()
-      await ok('POST', `/games/${id}/events`, atBat(['B']), 101)
+      await ok(
+        'POST',
+        `/games/${id}/events`,
+        await onScoring(id, atBat(['B'])),
+        101
+      )
       return id
     }
 
@@ -624,8 +715,18 @@ describe('notices from the writes', function () {
       const { event, home, schedule } = await watching(gameId)
       const from = [event, home, schedule].map(each => each.frames.length)
       const sent = await announcedDuring(async () => {
-        await ok('POST', `/games/${gameId}/events`, atBat(['B', 'C']), 101)
-        await ok('POST', `/games/${gameId}/events`, atBat(['B', 'C', 'F']), 101)
+        await ok(
+          'POST',
+          `/games/${gameId}/events`,
+          await onScoring(gameId, atBat(['B', 'C'])),
+          101
+        )
+        await ok(
+          'POST',
+          `/games/${gameId}/events`,
+          await onScoring(gameId, atBat(['B', 'C', 'F'])),
+          101
+        )
       })
       expect(sent).deep.equals([])
       await quiet()
@@ -650,7 +751,12 @@ describe('notices from the writes', function () {
       const shown = async (body: object): Promise<void> => {
         const from = [home.frames.length, schedule.frames.length]
         const sent = await announcedDuring(async () => {
-          await ok('POST', `/games/${gameId}/events`, body, 101)
+          await ok(
+            'POST',
+            `/games/${gameId}/events`,
+            await onScoring(gameId, body),
+            101
+          )
         })
         expect(sent).lengthOf(1)
         expect(sent[0]).deep.include({ gameId, byPost: true })
@@ -671,7 +777,7 @@ describe('notices from the writes', function () {
       // The game ends: its teams' records and season are told, as before.
       const final = {
         mode: 'live',
-        source: { system: 'manual' },
+        source: { system: 'teamstation' },
         plays: [
           {
             about: { ...about(1, 2), isComplete: true },
@@ -680,7 +786,12 @@ describe('notices from the writes', function () {
         ]
       }
       const sent = await announcedDuring(async () => {
-        await ok('POST', `/games/${gameId}/events`, final, 101)
+        await ok(
+          'POST',
+          `/games/${gameId}/events`,
+          await onScoring(gameId, final),
+          101
+        )
       })
       expect(sent).lengthOf(1)
       expect(sent[0]).deep.members([

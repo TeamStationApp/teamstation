@@ -11,23 +11,23 @@ import { readTvStatistics, statisticsAt } from '../../app/tv/replayStatistics'
 import { TeamStationClient } from '../../common/api'
 import { PROTOCOL_HEADER } from '../../common/gameSocket'
 import { statisticsForCount } from '../../common/gameStatistics'
-import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { replayBoxScore } from '../../common/replay/replayBoxScore'
 import {
   readReplaySource,
   replaySourceOf
 } from '../../common/replay/replaySource'
+import type { ScoringAction } from '../../common/scoring/actions'
 import {
   SCORING_FEATURE_HEADER,
   SCORING_FEATURES
 } from '../../common/scoring/teamRecord'
+import { importScored, rosterSetup } from '../../test/importScored'
 import { REPLAY_TEAMS } from '../../test/replayGameFixture'
 import {
   addGame,
   addPerson,
   addScorableTeams,
-  addTeam,
   type Person,
   scoreDirectly,
   scratchDatabase
@@ -35,8 +35,8 @@ import {
 import { USER_API_KEY_PREFIX } from '../auth/sessions'
 import { hashToken, makeToken } from '../auth/tokens'
 import type { Database } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { seedReplay } from '../dev/replaySeed'
-import { postGamePlays } from '../events/postPlays'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
@@ -51,13 +51,38 @@ describe('unified box-score HTTP resource', function () {
   let owner: Person,
     stranger: Person,
     gameId: string,
+    legacyId: string,
     base: string,
-    client: TeamStationClient
+    client: TeamStationClient,
+    context: Awaited<ReturnType<typeof addScorableTeams>>
   const epoch = Date.parse('2026-01-01T12:00:00Z')
+  // Two home runs in the top of the first, each play's actions taken at
+  // its own moment: ten and twenty seconds in.
+  const homeRun: ScoringAction[] = [
+    { type: 'ballInPlay', contact: 'swing' },
+    { type: 'result', eventType: 'home_run' },
+    { type: 'gameFlow', kind: 'closePlay' }
+  ]
+  const importHomeRuns = async (
+    count: number
+  ): ReturnType<typeof importScored> =>
+    await importScored(
+      db,
+      gameId,
+      context,
+      Array.from({ length: count }, () => homeRun).flat(),
+      i =>
+        new Date(
+          epoch + (Math.floor(i / homeRun.length) + 1) * 10000
+        ).toISOString(),
+      { system: 'statsImporter', eventId: 'unified-statistics' }
+    )
   before(async () => {
     ;({ db, drop } = await scratchDatabase('unified_statistics'))
-    const home = await addTeam(db, 'Owls')
-    const away = await addTeam(db, 'Herons')
+    context = await addScorableTeams(db, { home: 'Owls', away: 'Herons' })
+    await rosterSetup(db, context)
+    const home = context.teams.home.id
+    const away = context.teams.away.id
     owner = await addPerson(db, 'owner', { owns: home })
     stranger = await addPerson(db, 'stranger')
     gameId = await addGame(db, {
@@ -65,23 +90,27 @@ describe('unified box-score HTTP resource', function () {
       awayTeamId: away,
       startAt: new Date(epoch)
     })
-    await postGamePlays(
-      db,
-      gameId,
-      asPostEventsBody({
-        mode: 'replace',
-        source: { system: 'external' },
-        plays: [0, 1].map(index => ({
-          about: {
-            atBatIndex: index,
-            inning: 1,
-            halfInning: 'top',
-            endTime: new Date(epoch + (index + 1) * 10000).toISOString()
-          },
-          result: { eventType: 'single', awayScore: index + 1, homeScore: 0 }
-        }))
-      })
-    )
+    await importHomeRuns(2)
+    // A game the importer stored before import v1: its plays' inning scores
+    // and no players.
+    legacyId = await addGame(db, {
+      homeTeamId: home,
+      awayTeamId: away,
+      startAt: new Date(epoch)
+    })
+    await storeLegacyGame(db, legacyId, {
+      mode: 'replace',
+      source: { system: 'external' },
+      plays: [0, 1].map(index => ({
+        about: {
+          atBatIndex: index,
+          inning: 1,
+          halfInning: 'top',
+          endTime: new Date(epoch + (index + 1) * 10000).toISOString()
+        },
+        result: { eventType: 'single', awayScore: index + 1, homeScore: 0 }
+      }))
+    })
     const app = express()
     app.use(withActor(db))
     app.use('/api/v1', eventRoutes(db))
@@ -108,8 +137,24 @@ describe('unified box-score HTTP resource', function () {
     await fetch(base + path, {
       headers: token === undefined ? {} : { authorization: `Bearer ${token}` }
     })
-  it('serves imported inning scores even when player details are incomplete', async () => {
+  it("serves an imported game's inning scores and boxes from its records", async () => {
     const answer = await client.gameStatistics(gameId)
+    expect(answer.line.steps.map(step => step.line.away.r)).deep.equals([1, 2])
+    expect(answer.boxes.every(step => step.box !== null)).equals(true)
+    expect(answer.source.plays).length(2)
+    expect(
+      answer.source.plays.every(play => play.teamStation !== undefined)
+    ).equals(true)
+    console.log('$ GET /games/<imported-game>/box-score?view=playback')
+    console.log(
+      JSON.stringify({
+        lines: answer.line.steps.map(s => s.line.away.r),
+        boxes: answer.boxes.length
+      })
+    )
+  })
+  it("serves a legacy import's inning scores even when player details are incomplete", async () => {
+    const answer = await client.gameStatistics(legacyId)
     expect(answer.line.steps.map(step => step.line.away.r)).deep.equals([1, 2])
     expect(answer.boxes.every(step => step.box === null)).equals(true)
     expect(answer.boxes[0].message).includes('incomplete')
@@ -117,13 +162,6 @@ describe('unified box-score HTTP resource', function () {
     expect(
       answer.source.plays.every(play => play.teamStation === undefined)
     ).equals(true)
-    console.log('$ GET /games/<imported-game>/box-score?view=playback')
-    console.log(
-      JSON.stringify({
-        lines: answer.line.steps.map(s => s.line.away.r),
-        statistics: answer.boxes.map(s => s.message)
-      })
-    )
   })
   it('keeps aliases and canonical time windows equivalent without leaking future scores', async () => {
     const at = epoch + 15000
@@ -394,26 +432,13 @@ describe('unified box-score HTTP resource', function () {
   })
   it('replaces obsolete imported history on a correction', async () => {
     const before = await client.gameStatistics(gameId)
-    await db
-      .updateTable('games')
-      .set({ status: 'inProgress' })
-      .where('id', '=', gameId)
-      .execute()
-    const play = structuredClone(before.source.plays[0])
-    play.result.awayScore = 4
-    await postGamePlays(
-      db,
-      gameId,
-      asPostEventsBody({
-        mode: 'replace',
-        source: { system: 'external' },
-        plays: [play]
-      })
-    )
+    // The importer sends the game again with its second home run taken
+    // away.
+    expect((await importHomeRuns(1)).removed).deep.equals([1])
     const after = await client.gameStatistics(gameId)
     expect(after.version).not.equals(before.version)
-    expect(after.line.steps.map(step => step.line.away.r)).deep.equals([4])
-    expect(after.boxes).length(1)
+    expect(after.line.steps.map(step => step.line.away.r)).deep.equals([1])
+    expect(after.boxes.length).lessThan(before.boxes.length)
     expect(after.source.plays).length(1)
   })
   it('enforces membership for every projection', async () => {

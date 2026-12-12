@@ -4,11 +4,16 @@ import type { Kysely } from 'kysely'
 
 import { asPostEventsBody, type GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
+import {
+  importBodyOf,
+  type ImportBodyV1,
+  type ImportedFromV1
+} from '../../common/scoring/importBody'
 import type { StoredGame } from '../../common/scoring/session'
 import { withoutNames } from '../../common/scoring/storedNames'
+import type { SideTeams } from '../../common/scoring/teamRecord'
 import type { UserId } from '../../common/userId'
 import {
-  asImportedWithPitches,
   AWAY_PLAYERS,
   finalGame,
   HOME_PLAYERS,
@@ -23,6 +28,7 @@ import { addEmail, findUserByEmail } from '../auth/emails'
 import { hashPassword } from '../auth/passwords'
 import { type Database, makeDatabase } from '../db/database'
 import { postGamePlays } from '../events/postPlays'
+import { importPlays } from '../import/v1/replay'
 import { serverConfig } from '../serverConfig'
 import { drain } from '../statsBuilder/builder'
 import { ensureGumboId, insertUser } from '../users/insertUser'
@@ -30,8 +36,10 @@ import { ensureGumboId, insertUser } from '../users/insertUser'
 /**
  * The games the replay's end-to-end scenarios run against, in a development
  * database: a made-up league with one season and two teams, the replay
- * fixture's game stored four ways, a short rally game whose grand slam
- * scores three runners, and five accounts to sign in with.
+ * fixture's game stored four ways (final, in progress, its first two
+ * innings imported and the rest scored, and imported whole, each import
+ * through import API v1), a short rally game whose grand slam scores three
+ * runners, and five accounts to sign in with.
  *
  *   node -r sucrase/register src/server/dev/replaySeed.ts [--password <pw>]
  *
@@ -57,6 +65,9 @@ export const REPLAY_SEED = {
     outsider: 'replay-outsider@example.test'
   }
 } as const
+
+/** The outside app the seeds' imported games name as their source. */
+export const REPLAY_IMPORTER = 'demoImporter'
 
 export interface ReplaySeed {
   games: typeof REPLAY_SEED.games
@@ -123,14 +134,15 @@ export function seedJersey(side: 'away' | 'home', index: number): string {
 
 /**
  * A player of the team, found by name or made, with a rostered membership
- * wearing `jersey`. Their scoring id is what the game names them by.
+ * wearing `jersey`: their account, and the scoring id the game names them
+ * by.
  */
 async function ensurePlayer(
   db: Db,
   teamId: string,
   player: Player,
   jersey: string
-): Promise<number> {
+): Promise<{ userId: UserId; gumboId: number }> {
   const found = await db
     .selectFrom('memberships')
     .innerJoin('users', 'users.id', 'memberships.user_id')
@@ -145,7 +157,7 @@ async function ensurePlayer(
       .set({ jersey })
       .where('id', '=', found.membershipId)
       .execute()
-    return await ensureGumboId(db, found.id)
+    return { userId: found.id, gumboId: await ensureGumboId(db, found.id) }
   }
   const userId = await insertUser(db, {
     display_name: `${player.first} ${player.last}`,
@@ -166,7 +178,7 @@ async function ensurePlayer(
       positions: player.position == null ? [] : [player.position]
     })
     .execute()
-  return await ensureGumboId(db, userId)
+  return { userId, gumboId: await ensureGumboId(db, userId) }
 }
 
 async function ensureTeamMember(
@@ -196,11 +208,7 @@ async function post(
   db: Db,
   gameId: string,
   plays: GumboPlay[],
-  currentPlay: StoredGame['currentPlay'],
-  system: 'teamstation' | 'importer',
-  // An importer following a game still being played posts live, as a
-  // scorer does; one posting a game whole replaces its plays.
-  live = system === 'teamstation'
+  currentPlay: StoredGame['currentPlay']
 ): Promise<void> {
   // Posted as the app posts them, naming nobody: ids and structured credits
   // only, every name read from the accounts.
@@ -209,19 +217,43 @@ async function post(
     gameId,
     asPostEventsBody({
       plays: plays.map(play => withoutNames(play)),
-      ...(live
-        ? {
-            currentPlay:
-              currentPlay == null ? currentPlay : withoutNames(currentPlay),
-            mode: 'live'
-          }
-        : {}),
-      source: { system }
+      currentPlay:
+        currentPlay == null ? currentPlay : withoutNames(currentPlay),
+      mode: 'live',
+      source: { system: 'teamstation' }
     }),
     undefined,
     undefined,
     { answer: 'all' }
   )
+}
+
+/**
+ * The import v1 body of the first two innings of a game TeamStation scored
+ * whole (`plays`), as the importer of the imported-then-scored game sends
+ * them. A play is closed by the first actions of the next play's record, so
+ * the body ends with the third inning's first record cut to its leading
+ * `gameFlow` actions: they close the second inning, and the scorer's first
+ * record starts after them.
+ */
+export function firstTwoInningsBody(
+  plays: readonly GumboPlay[],
+  userIdOf: (gumboId: number) => string,
+  importedFrom: ImportedFromV1,
+  teams: SideTeams
+): ImportBodyV1 {
+  const third = plays.findIndex(play => (play.about.inning ?? 0) >= 3)
+  const body = importBodyOf(
+    plays.slice(0, third + 1),
+    userIdOf,
+    importedFrom,
+    teams
+  )
+  const closing = body.plays.at(-1)!
+  const kept = closing.actions.findIndex(action => action.type !== 'gameFlow')
+  closing.actions = closing.actions.slice(0, kept)
+  closing.actionTimes = closing.actionTimes.slice(0, kept)
+  return body
 }
 
 export async function seedReplay(
@@ -262,6 +294,7 @@ export async function seedReplay(
   }
 
   const gumboIds = new Map<Player, number>()
+  const userIds = new Map<number, UserId>()
   const jerseys = new Map<Player, string>()
   for (const [side, teamId, players] of [
     ['away', REPLAY_TEAMS.away.id, AWAY_PLAYERS],
@@ -270,8 +303,15 @@ export async function seedReplay(
     for (const [index, player] of players.entries()) {
       const jersey = seedJersey(side, index)
       jerseys.set(player, jersey)
-      gumboIds.set(player, await ensurePlayer(db, teamId, player, jersey))
+      const made = await ensurePlayer(db, teamId, player, jersey)
+      gumboIds.set(player, made.gumboId)
+      userIds.set(made.gumboId, made.userId)
     }
+  const userIdOf = (gumboId: number): UserId => {
+    const userId = userIds.get(gumboId)
+    if (userId == null) throw new Error(`No seeded player ${gumboId}`)
+    return userId
+  }
 
   const passwordHash = await hashPassword(options.password)
   const account = async (email: string): Promise<UserId> =>
@@ -348,54 +388,42 @@ export async function seedReplay(
   for (const [player, jersey] of jerseys)
     setup.players[gumboIds.get(player)!].jersey = jersey
   const final = await finalGame(setup)
-  await post(
-    db,
-    REPLAY_SEED.games.final,
-    final.plays,
-    final.currentPlay,
-    'teamstation'
-  )
+  await post(db, REPLAY_SEED.games.final, final.plays, final.currentPlay)
   const live = await inProgressGame(setup)
-  await post(
-    db,
-    REPLAY_SEED.games.inProgress,
-    live.plays,
-    live.currentPlay,
-    'teamstation'
-  )
+  await post(db, REPLAY_SEED.games.inProgress, live.plays, live.currentPlay)
+  // The first two innings came through import v1, as the final game scored
+  // them, and the scorer picked the game up from there.
   const mixed = await importedThenScoredGame(setup)
-  const imported = mixed.plays.filter(play => !('teamStation' in play))
-  // The importer followed the game while it was being played, and the
-  // scorer picked it up from there.
-  await post(
+  await importPlays(
     db,
     REPLAY_SEED.games.importedThenScored,
-    imported,
-    null,
-    'importer',
-    true
+    firstTwoInningsBody(
+      final.plays,
+      userIdOf,
+      {
+        system: REPLAY_IMPORTER,
+        eventId: REPLAY_SEED.games.importedThenScored
+      },
+      REPLAY_TEAMS
+    )
   )
   await post(
     db,
     REPLAY_SEED.games.importedThenScored,
     mixed.plays.filter(play => 'teamStation' in play),
-    mixed.currentPlay,
-    'teamstation'
+    mixed.currentPlay
   )
   const rally = await rallyGame(setup)
-  await post(
-    db,
-    REPLAY_SEED.games.rally,
-    rally.plays,
-    rally.currentPlay,
-    'teamstation'
-  )
-  await post(
+  await post(db, REPLAY_SEED.games.rally, rally.plays, rally.currentPlay)
+  await importPlays(
     db,
     REPLAY_SEED.games.imported,
-    final.plays.map(asImportedWithPitches),
-    null,
-    'importer'
+    importBodyOf(
+      final.plays,
+      userIdOf,
+      { system: REPLAY_IMPORTER, eventId: REPLAY_SEED.games.imported },
+      REPLAY_TEAMS
+    )
   )
   await drain(db, clock)
   return { games: REPLAY_SEED.games, accounts, password: options.password }

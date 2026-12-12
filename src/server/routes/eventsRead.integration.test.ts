@@ -20,6 +20,7 @@ import { hashToken } from '../auth/tokens'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { eventTagsNeedRepair } from '../events/eventTags'
 import { postGamePlays } from '../events/postPlays'
 import { jsonBody } from '../jsonBody'
@@ -192,6 +193,23 @@ describe('reading a game without taking its row', function () {
     return { status: response.status, playsDigest: body.playsDigest }
   }
 
+  /**
+   * A game whose plays an importer stored before import API v1, with no
+   * records: read as the stored legacy games are.
+   */
+  const legacyGame = async (
+    name: string,
+    plays: unknown[]
+  ): Promise<string> => {
+    const id = await newGame(name)
+    await storeLegacyGame(db, id, {
+      mode: 'live',
+      source: { system: 'external' },
+      plays
+    })
+    return id
+  }
+
   /** A write that left its plays with no tag identities, as an import may. */
   const stripTags = async (id: string): Promise<void> => {
     await sql`update events set gumbo = gumbo - 'tagTargets' where "gameId" = ${id}`.execute(
@@ -256,8 +274,7 @@ describe('reading a game without taking its row', function () {
   })
 
   it('reads its plays and its game row in one snapshot, when a write commits in the middle of the read', async function () {
-    const id = await newGame('gam_read_midway')
-    expect((await post(id, [play(0)])).status).equals(200)
+    const id = await legacyGame('gam_read_midway', [play(0)])
     const before = await read(id)
     // The read has its snapshot by the time it reaches this table, and waits.
     const hold = await db.connection().execute(async connection => {
@@ -367,8 +384,7 @@ describe('reading a game without taking its row', function () {
   })
 
   it('reads a game’s plays once, for the tag check and the answer both', async function () {
-    const id = await newGame('gam_read_once')
-    expect((await post(id, [play(0), play(1)])).status).equals(200)
+    const id = await legacyGame('gam_read_once', [play(0), play(1)])
     const statements: string[] = []
     const pool = new Pool({ connectionString: scratchUrl })
     const logged = new Kysely<Database>({
@@ -417,8 +433,7 @@ describe('reading a game without taking its row', function () {
   })
 
   it('repairs a game left unreconciled once, under its lock, for readers at the same time', async function () {
-    const id = await newGame('gam_read_repair')
-    expect((await post(id, [play(0)])).status).equals(200)
+    const id = await legacyGame('gam_read_repair', [play(0)])
     const first = await read(id)
     const target = tagTargets(first.plays[0].gumbo)[0].id
     await db
@@ -485,8 +500,7 @@ describe('reading a game without taking its row', function () {
   })
 
   it('waits for an open post before it repairs, and answers what the post left', async function () {
-    const id = await newGame('gam_read_repair_waits')
-    expect((await post(id, [play(0)])).status).equals(200)
+    const id = await legacyGame('gam_read_repair_waits', [play(0)])
     await stripTags(id)
     let reading: Promise<Read> | undefined
     await duringOpenPost(id, [play(1)], async () => {
@@ -508,8 +522,7 @@ describe('reading a game without taking its row', function () {
   })
 
   it('reads under the lock when a repair will not hold, and still answers', async function () {
-    const id = await newGame('gam_read_no_hold')
-    expect((await post(id, [play(0)])).status).equals(200)
+    const id = await legacyGame('gam_read_no_hold', [play(0)])
     await sql`create function keep_stripped() returns trigger language plpgsql as $$
       begin new.gumbo := new.gumbo - 'tagTargets'; return new; end $$`.execute(
       db

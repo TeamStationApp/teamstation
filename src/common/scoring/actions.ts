@@ -639,8 +639,12 @@ export function spokenAction<
   return { ...cleaned, action: { ...action, keepAtBat: true } }
 }
 
-/** The fields of an action that name one player, and those that name several. */
-const PLAYER_FIELDS = [
+/**
+ * The fields of an action that name one player, and those that name several:
+ * what `mapPlayers` walks. Exported for import API v1's test, which holds its
+ * document to them.
+ */
+export const PLAYER_FIELDS = [
   'fielder',
   'error',
   'runner',
@@ -650,7 +654,7 @@ const PLAYER_FIELDS = [
   'batter',
   'pitcher'
 ]
-const PLAYERS_FIELDS = [
+export const PLAYERS_FIELDS = [
   'fielders',
   'order',
   'bases',
@@ -658,7 +662,11 @@ const PLAYERS_FIELDS = [
   'retainPitchFor'
 ]
 /** The fields that may name an empty position's stand-in (`FielderRef`). */
-const STAND_IN_FIELDS = new Set(['fielder', 'error', 'fielders'])
+export const STAND_IN_FIELDS: ReadonlySet<string> = new Set([
+  'fielder',
+  'error',
+  'fielders'
+])
 
 /**
  * Each player an action names, through `each`, field by field: a runner of a

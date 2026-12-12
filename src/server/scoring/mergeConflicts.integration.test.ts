@@ -15,11 +15,12 @@ import { asLegacyGameSetup } from '../../common/scoring/state'
 import { withoutNames } from '../../common/scoring/storedNames'
 import { userIdOfGumbo } from '../../common/userId'
 import { type AccountHarness, accountHarness } from '../../test/accountHarness'
+import { importScored, rosterSetup } from '../../test/importV1Seed'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { closeInto } from '../admin/people'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
-import { addPlayEvents } from '../events/playEventTimes'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { postGamePlays, readPlays } from '../events/postPlays'
 import { createGuestPlayer } from '../games/guestPlayers'
 import { setRostered } from '../games/unroster'
@@ -111,17 +112,19 @@ describe('account merges preserve distinct physical scoring roles', function () 
       )
     )
   }
-  const importHistory = async (stored: StoredGame): Promise<void> => {
-    await postGamePlays(
+  /**
+   * History an importer stored before import API v1, with no records: the
+   * stored legacy games a merge still reads and checks (`storeLegacyGame`).
+   */
+  const legacyHistory = async (stored: StoredGame): Promise<void> => {
+    await storeLegacyGame(
       fixture.db,
       context.gamePk,
-      asPostEventsBody(
-        structuredClone({
-          ...stored,
-          mode: 'live',
-          source: { system: 'external' }
-        })
-      )
+      structuredClone({
+        ...stored,
+        mode: 'live',
+        source: { system: 'external' }
+      })
     )
   }
   const withoutActions = (
@@ -221,6 +224,33 @@ describe('account merges preserve distinct physical scoring roles', function () 
         { role: 'batter', gumboId: 102, name: 'Lou G' },
         { role: 'first', gumboId: 101, name: 'Babe R' }
       ]
+    })
+    expect(await accountState()).deep.equals(before)
+    expect(await raw()).deep.equals(stored)
+  })
+
+  it('refuses the five-pitch reproduction in a game an import wrote, as in one scored here', async () => {
+    // Imported through import API v1, the plays hold TeamStation's records,
+    // which a merge replays like any scored play.
+    const scored = await pitches(['B', 'B', 'B', 'B', 'B'])
+    await rosterSetup(fixture.db, setup)
+    await importScored(
+      fixture.db,
+      context.gamePk,
+      [...scored.plays, scored.currentPlay],
+      teams
+    )
+    const before = await accountState()
+    const stored = await raw()
+    const error = await refusal(
+      closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
+    )
+    expect(error.details).deep.includes({
+      gameId: context.gamePk,
+      atBatIndex: 1,
+      inning: 1,
+      halfInning: 'top',
+      outs: 0
     })
     expect(await accountState()).deep.equals(before)
     expect(await raw()).deep.equals(stored)
@@ -565,7 +595,7 @@ describe('account merges preserve distinct physical scoring roles', function () 
     it(`checks imported ${base} occupants during merges, reads and stale saves`, async () => {
       const document = imported([importedPitch(base)])
       expect(scoringIdsIn(document)).members([101, 102, 110])
-      await importHistory(document)
+      await legacyHistory(document)
       const before = await accountState()
       const stored = await raw()
       await refusal(
@@ -597,7 +627,7 @@ describe('account merges preserve distinct physical scoring roles', function () 
       expect(json(unnamed(projected))).deep.equals(json(unnamed(expected)))
       expect(projected.plays[0].matchup?.batter?.fullName).equals('Babe R')
       await refusal(
-        importHistory(
+        legacyHistory(
           imported([
             importedPitch(base),
             { ...(importedPitch(base) as object), pitcher: { id: 201 } }
@@ -606,87 +636,6 @@ describe('account merges preserve distinct physical scoring roles', function () 
       )
       expect(await raw()).deep.equals(stored)
     })
-
-  const patch = async (): Promise<unknown> =>
-    await addPlayEvents(fixture.db, context.gamePk, {
-      plays: [{ atBatIndex: 0, playEvents: [importedPitch()] }]
-    })
-  it('refuses an unsafe administrator patch atomically and still allows safe event updates', async () => {
-    await importHistory(imported())
-    await closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
-    const before = await raw()
-    const game = await fixture.db.selectFrom('games').selectAll().execute()
-    await refusal(patch())
-    expect(await raw()).deep.equals(before)
-    expect(
-      await fixture.db.selectFrom('games').selectAll().execute()
-    ).deep.equals(game)
-    expect(
-      await addPlayEvents(fixture.db, context.gamePk, {
-        plays: [
-          {
-            atBatIndex: 0,
-            playEvents: [
-              { ...(importedPitch() as object), pitcher: { id: 110 } }
-            ]
-          }
-        ]
-      })
-    ).deep.include({ plays: 1, events: 1 })
-  })
-
-  it('checks untouched plays and current history before any administrator patch update', async () => {
-    const stored = imported()
-    stored.plays.push({
-      ...structuredClone(stored.plays[0]),
-      about: { ...stored.plays[0].about, atBatIndex: 1 },
-      matchup: { batter: { id: 103 } }
-    })
-    await importHistory(stored)
-    await closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
-    const before = await raw()
-    await refusal(
-      addPlayEvents(fixture.db, context.gamePk, {
-        plays: [
-          { atBatIndex: 0, playEvents: [] },
-          { atBatIndex: 1, playEvents: [importedPitch()] }
-        ]
-      })
-    )
-    expect(await raw()).deep.equals(before)
-    // The first play need not be in the PATCH to participate in its check.
-    await refusal(
-      addPlayEvents(fixture.db, context.gamePk, {
-        plays: [{ atBatIndex: 1, playEvents: [importedPitch()] }]
-      })
-    )
-    expect(await raw()).deep.equals(before)
-    // An alias in the live at-bat participates even when no completed play
-    // contains it and the patch updates a different completed play.
-    const current = imported()
-    current.currentPlay = {
-      ...current.plays[0],
-      about: { ...current.plays[0].about, isComplete: false }
-    }
-    current.plays = [stored.plays[1]]
-    await postGamePlays(
-      fixture.db,
-      context.gamePk,
-      asPostEventsBody({
-        ...current,
-        mode: 'live',
-        remove: [0],
-        source: { system: 'external' }
-      })
-    )
-    const withCurrent = await raw()
-    await refusal(
-      addPlayEvents(fixture.db, context.gamePk, {
-        plays: [{ atBatIndex: 1, playEvents: [importedPitch()] }]
-      })
-    )
-    expect(await raw()).deep.equals(withCurrent)
-  })
 
   for (const closing of [110, 201])
     it(`refuses opposing-side merges through account ${closing} before changing readable history`, async () => {
@@ -752,26 +701,22 @@ describe('account merges preserve distinct physical scoring roles', function () 
           }
         ]
       }
-      await importHistory(stored)
+      await legacyHistory(stored)
       const accounts = await accountState()
       const before = await raw()
       const error = await refusal(
         closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
       )
-      // An outside post's completed plays are given records, which a merge
-      // replays like any scored play, and refuses for what it finds there.
-      // Only an at-bat in progress posted without its actions stays one
-      // nobody can replay.
-      if (mode === 'current-only' || mode === 'mixed-current') {
-        expect(error.message).includes('scoring actions are unavailable')
+      // A legacy game's plays hold no records, which a merge cannot replay,
+      // completed or in progress.
+      expect(error.message).includes('scoring actions are unavailable')
+      if (mode === 'current-only' || mode === 'mixed-current')
         expect(error.details).deep.includes({
           gameId: context.gamePk,
           atBatIndex: 1,
           inning: 1,
           halfInning: 'top'
         })
-      } else if (mode === 'completed')
-        expect(error.message).includes('occupy different roles')
       expect(await accountState()).deep.equals(accounts)
       expect(await raw()).deep.equals(before)
     })
@@ -806,11 +751,11 @@ describe('account merges preserve distinct physical scoring roles', function () 
     const stale = withoutActions(await pitches(['B', 'B', 'B', 'B', 'B']))
     await closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
     const before = await raw()
-    const error = await refusal(importHistory(stale))
+    const error = await refusal(legacyHistory(stale))
     expect(error.message).includes('scoring actions are unavailable')
     expect(await raw()).deep.equals(before)
     const valid = withoutActions(await pitches(['B']))
-    await importHistory(valid)
+    await legacyHistory(valid)
     expect((await raw()).currentPlay).deep.equals(valid.currentPlay)
   })
 
@@ -818,7 +763,7 @@ describe('account merges preserve distinct physical scoring roles', function () 
     const mixed = withoutActions(await pitches(['B', 'B', 'B', 'B', 'B']), [0])
     await closeInto(fixture.db, userIdOfGumbo(102), userIdOfGumbo(101))
     const before = await raw()
-    await refusal(importHistory(mixed))
+    await refusal(legacyHistory(mixed))
     expect(await raw()).deep.equals(before)
   })
 
@@ -1075,11 +1020,10 @@ describe('account merges preserve distinct physical scoring roles', function () 
         await refusal(post(invalid))
       })
 
-  for (const writer of ['save', 'patch', 'availability'] as const)
+  for (const writer of ['save', 'availability'] as const)
     for (const first of ['write', 'merge'] as const)
       it(`serializes ${first} before the other ${writer} transaction and refuses the conflicting second operation`, async () => {
         if (writer === 'save') await post(await pitches(['B']))
-        else if (writer === 'patch') await importHistory(imported())
         else {
           await member(101, 'away')
           await member(102, 'home')
@@ -1091,10 +1035,6 @@ describe('account merges preserve distinct physical scoring roles', function () 
         }
         const stale = await pitches(['B', 'B', 'B', 'B', 'B'])
         const write = async (db: Kysely<Database>): Promise<unknown> => {
-          if (writer === 'patch')
-            return await addPlayEvents(db, context.gamePk, {
-              plays: [{ atBatIndex: 0, playEvents: [importedPitch()] }]
-            })
           if (writer === 'availability')
             return await setRostered(db, actor, context.gamePk, {
               side: 'away',

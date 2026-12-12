@@ -51,6 +51,7 @@ import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { hashToken } from '../auth/tokens'
 import { type Database, makeDatabase } from '../db/database'
+import { storeLegacyGame } from '../dev/legacyGame'
 import { atBatInProgress } from '../events/atBatInProgress'
 import { postGamePlays, readPlays, RESET_SINCE_READ } from '../events/postPlays'
 import { playedForOther } from '../games/guestChecks'
@@ -365,30 +366,27 @@ describe('the lineup routes (U11)', function () {
     await session.flush()
     expect(session.problem).equals(null)
 
-    // An imported game: a substitution and nothing TeamStation recorded.
-    await postGamePlays(
-      db,
-      imported,
-      asPostEventsBody({
-        plays: [
-          {
-            about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
-            result: { eventType: 'single', awayScore: 0, homeScore: 0 },
-            playEvents: [
-              {
-                isSubstitution: true,
-                details: {
-                  eventType: 'pitching_substitution',
-                  description: 'Pitching Change: Hal replaces Hank.'
-                },
-                player: { fullName: 'Hal' },
-                position: { abbreviation: 'P' }
-              }
-            ]
-          }
-        ]
-      })
-    )
+    // An imported game stored before import v1: a substitution and nothing
+    // TeamStation recorded.
+    await storeLegacyGame(db, imported, {
+      plays: [
+        {
+          about: { atBatIndex: 0, inning: 1, halfInning: 'top' },
+          result: { eventType: 'single', awayScore: 0, homeScore: 0 },
+          playEvents: [
+            {
+              isSubstitution: true,
+              details: {
+                eventType: 'pitching_substitution',
+                description: 'Pitching Change: Hal replaces Hank.'
+              },
+              player: { fullName: 'Hal' },
+              position: { abbreviation: 'P' }
+            }
+          ]
+        }
+      ]
+    })
 
     const app = express()
     app.use(jsonBody)

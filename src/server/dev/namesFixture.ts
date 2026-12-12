@@ -29,6 +29,7 @@ import { createRelationshipRequest } from '../groups/requests'
 import { grantAt, notifyGrant } from '../invites/grants'
 import { serverConfig } from '../serverConfig'
 import { ensureGumboId, insertUser } from '../users/insertUser'
+import { storeLegacyGame } from './legacyGame'
 
 /**
  * The data the player-name end-to-end scenarios run against, in a
@@ -658,23 +659,21 @@ export async function createNamesFixture(
   const betts = byLast('home', 'Betts')
   const freeman = byLast('home', 'Freeman')
   const soto = byLast('away', 'Soto')
-  await postGamePlays(
-    db,
-    outsideGameId,
-    asPostEventsBody({
-      plays: outsidePlays(
-        teams,
-        {
-          glasnow: glasnow.gumboId,
-          betts: betts.gumboId,
-          freeman: freeman.gumboId,
-          soto: soto.gumboId
-        },
-        { glasnow: glasnow.name, betts: betts.name, freeman: freeman.name }
-      ),
-      source: { system: 'gameChanger' }
-    })
-  )
+  // Stored as the importer stored its games before import API v1: its
+  // typed opponent has no id, which a v1 body cannot name.
+  await storeLegacyGame(db, outsideGameId, {
+    plays: outsidePlays(
+      teams,
+      {
+        glasnow: glasnow.gumboId,
+        betts: betts.gumboId,
+        freeman: freeman.gumboId,
+        soto: soto.gumboId
+      },
+      { glasnow: glasnow.name, betts: betts.name, freeman: freeman.name }
+    ),
+    source: { system: 'gameChanger' }
+  })
 
   // The scored game's video, from the first pitch to well after the last.
   const videoId = makeId('video')
