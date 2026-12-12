@@ -9,6 +9,7 @@ import {
   UNDO,
   withFieldPlays
 } from '../../../rigs/scoring/port/field-plays'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /** The scoreboard's label once `pitches` pitches of a 1–2 count are in. */
 const counted = (pitches: number): string =>
@@ -127,7 +128,7 @@ export default defineHarness({
             expect(rows, 'one row a pitch').equals(6)
           })
           // The visible backdrop margin, outside the full-width rows.
-          await f.m.tapOnPoint({ x: 6, y: 100 })
+          await f.m.tapOnPoint(tapPoint({ x: 6, y: 100 }))
           await f.gone(HISTORY)
           const afterClose = await undoLabel(f)
           await f.verify('history-closes-without-undo', () => {

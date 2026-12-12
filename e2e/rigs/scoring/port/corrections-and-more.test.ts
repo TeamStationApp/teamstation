@@ -406,7 +406,7 @@ describe('corrections-and-more rig', function () {
       m
     )
     await pressUncovered(desk, '#backdrop')
-    expect(steps).deep.equals([['tapOnPoint', { x: 10, y: 21 }]])
+    expect(steps).deep.equals([['tapOnPoint', { point: '10,21' }]])
     const covered = fakeDesk(fakePage(), m)
     let error: unknown
     await pressUncovered(covered.desk, '#backdrop').catch((e: unknown) => {
@@ -627,6 +627,6 @@ describe('corrections-and-more rig', function () {
     })
     expect(
       steps.filter(step => step[0] === 'tapOnPoint').at(-1)[1]
-    ).deep.equals({ x: 300, y: 400 })
+    ).deep.equals({ point: '300,400' })
   })
 })

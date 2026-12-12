@@ -8,6 +8,7 @@ import {
   maestroDriver,
   setTrajectory
 } from '../../../e2e/rigs/fieldPointer'
+import { tapPoint } from '../../../e2e/rigs/tapPoint'
 import { applyFieldCamera } from '../../app/field/cameraModel'
 import { BASES } from '../../app/field/fieldModel'
 import { TeamStationClient } from '../../common/api'
@@ -489,11 +490,7 @@ export class ConcurrentScoringRig {
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
     }, jersey)
     const from = `${Math.round(point.x)},${Math.round(point.y)}`
-    if (base == null)
-      await this.clients[index].m.tapOnPoint({
-        x: Math.round(point.x),
-        y: Math.round(point.y)
-      })
+    if (base == null) await this.clients[index].m.tapOnPoint(tapPoint(point))
     else {
       const rect = await this.clients[index].page!.evaluate(() => {
         const r = document.querySelector('canvas')!.getBoundingClientRect()

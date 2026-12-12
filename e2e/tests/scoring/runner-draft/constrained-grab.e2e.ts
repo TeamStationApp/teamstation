@@ -24,6 +24,7 @@ import {
   undoLabel,
   withGame
 } from '../../../rigs/scoring/port/corrections-and-more'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Player 6 alone on first, second or third after a ball. A tap on empty
@@ -59,7 +60,7 @@ async function grabAt(desk: Desk, base: 1 | 2 | 3): Promise<void> {
         0.7
       )
     )
-  await desk.m.tapOnPoint({ x: Math.round(empty[0]), y: Math.round(empty[1]) })
+  await desk.m.tapOnPoint(tapPoint({ x: empty[0], y: empty[1] }))
   await check(desk, `base-${base}-tap-is-no-grab`, async () => {
     expect(await present(desk, SAFE)).equals(false)
   })

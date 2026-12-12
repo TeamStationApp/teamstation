@@ -6,6 +6,7 @@ import {
   type Rosters,
   WORLD
 } from '../../../rigs/scoring/port/rosters-and-defense'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Reordering the lineup from the keyboard: Space grabs the focused row,
@@ -32,10 +33,9 @@ const order = async (r: Rosters): Promise<Array<string | null>> =>
 async function focusJordan(r: Rosters): Promise<void> {
   const row = '[aria-label="Reorder Jordan K."]'
   const box = await r.still(row)
-  await r.m.tapOnPoint({
-    x: Math.round(box.x + box.width * 0.45),
-    y: Math.round(box.y + box.height / 2)
-  })
+  await r.m.tapOnPoint(
+    tapPoint({ x: box.x + box.width * 0.45, y: box.y + box.height / 2 })
+  )
   await r.until(
     'Jordan K.’s row focused',
     (css: string) => document.activeElement === document.querySelector(css),

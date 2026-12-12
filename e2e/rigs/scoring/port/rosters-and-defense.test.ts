@@ -204,9 +204,9 @@ describe('rosters-and-defense', function () {
     await r.type('First Name', 'Alex')
     const tapped = steps.filter(([name]) => name === 'tapOnPoint')
     expect(tapped).deep.equals([
-      ['tapOnPoint', { x: 25, y: 40 }],
-      ['tapOnPoint', { x: 25, y: 40 }],
-      ['tapOnPoint', { x: 25, y: 40 }]
+      ['tapOnPoint', { point: '25,40' }],
+      ['tapOnPoint', { point: '25,40' }],
+      ['tapOnPoint', { point: '25,40' }]
     ])
     expect(steps).deep.include(['pressKey', { key: 'enter' }])
     expect(steps).deep.include(['inputText', { text: 'Alex' }])

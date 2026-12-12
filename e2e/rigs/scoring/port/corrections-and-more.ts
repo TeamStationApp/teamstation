@@ -8,6 +8,7 @@ import {
   setTrajectory
 } from '../../fieldPointer'
 import { scriptLiteral } from '../../pageScript'
+import { tapPoint } from '../../tapPoint'
 import { type WebScorer, webScorer } from '../webScorer'
 
 /**
@@ -190,7 +191,7 @@ export async function pressUncovered(desk: Desk, css: string): Promise<void> {
     `(${UNCOVERED})(${scriptLiteral(css)})`
   )) as Point | null
   if (at == null) throw new Error(`${css} is covered everywhere`)
-  await desk.m.tapOnPoint({ x: Math.round(at[0]), y: Math.round(at[1]) })
+  await desk.m.tapOnPoint(tapPoint({ x: at[0], y: at[1] }))
 }
 
 /** Waits until `css` is on the page, or fails after `timeout`. */

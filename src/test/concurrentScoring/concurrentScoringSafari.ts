@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { PerspectiveCamera, Vector3 } from 'three'
 
+import { tapPoint } from '../../../e2e/rigs/tapPoint'
 import { applyFieldCamera } from '../../app/field/cameraModel'
 import { BASES } from '../../app/field/fieldModel'
 import { initialHitTarget } from '../../app/field/trajectoryGuide'
@@ -100,10 +101,12 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
           node => node.type === (secure ? 'SecureTextField' : 'TextField')
         )?.bounds
         assert(field != null, 'The password form input is visible')
-        await m.tapOnPoint({
-          x: Math.round(field.x + field.width / 2),
-          y: Math.round(field.y + field.height / 2)
-        })
+        await m.tapOnPoint(
+          tapPoint({
+            x: field.x + field.width / 2,
+            y: field.y + field.height / 2
+          })
+        )
       }
       await focus(false)
       await m.inputText({ text: account.email })
@@ -116,10 +119,12 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
         .at(-1)?.bounds
       // Some iOS keyboards submit the form when their Done key dismisses them.
       if (signIn != null)
-        await m.tapOnPoint({
-          x: Math.round(signIn.x + signIn.width / 2),
-          y: Math.round(signIn.y + signIn.height / 2)
-        })
+        await m.tapOnPoint(
+          tapPoint({
+            x: signIn.x + signIn.width / 2,
+            y: signIn.y + signIn.height / 2
+          })
+        )
       await m.assertVisible({ text: 'Account, .*', timeout: 30000 })
     }
     await openAccount()
@@ -284,11 +289,7 @@ export class ConcurrentScoringSafariRig extends ConcurrentScoringRig {
       x: bounds.x + bounds.width / 2,
       y: bounds.y + bounds.height / 2
     }
-    if (base == null)
-      await this.clients[index].m.tapOnPoint({
-        x: Math.round(from.x),
-        y: Math.round(from.y)
-      })
+    if (base == null) await this.clients[index].m.tapOnPoint(tapPoint(from))
     else {
       const g = await this.geometry(index)
       await this.drag(index, from, g.project(BASES[base].x, BASES[base].z, 0))

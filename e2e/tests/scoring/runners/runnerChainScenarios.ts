@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { runnerTargets } from '../../../../src/app/scoring/runnerDrag'
+import { tapPoint } from '../../../rigs/tapPoint'
 import type { ScoringField } from './runnerField'
 import { plateOf } from './runnerObservations'
 
@@ -149,7 +150,7 @@ async function tapFielder(
   position: string
 ): Promise<void> {
   const at = (await field.field()).fielder(position, 5)
-  await field.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+  await field.m.tapOnPoint(tapPoint(at))
 }
 
 /** Caught Stealing: the catcher throws to `receiver`, who makes the tag. */

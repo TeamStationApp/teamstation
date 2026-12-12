@@ -25,6 +25,7 @@ import {
   windowOf
 } from '../../../rigs/scoring/scorerSheets'
 import { enabled, pressControl } from '../../../rigs/scoring/webScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /** Centre of a drawn control, in Mason screen coordinates. */
 async function centre(s: Scorer, label: string): Promise<[number, number]> {
@@ -255,7 +256,7 @@ export default defineHarness({
         ctx.runDir,
         'runner-window',
         async () => {
-          await s.m.tapOnPoint({ x: Math.round(mid[0]), y: Math.round(mid[1]) })
+          await s.m.tapOnPoint(tapPoint({ x: mid[0], y: mid[1] }))
           if (s.web != null) await s.shown('Drag any other runners')
           numeral = await counterBox(s)
           await s.m.takeScreenshot({
