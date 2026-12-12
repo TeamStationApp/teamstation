@@ -11,7 +11,12 @@ import {
   TeamStationClient,
   type VideoSummary
 } from '../../../common/api'
-import type { WallAnchor } from '../../../common/wallTimeline'
+import type {
+  GameClock,
+  GameClockAngle,
+  WallAnchor,
+  WallSpan
+} from '../../../common/wallTimeline'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { NativeVideoHandle } from '../nativeVideoHandle'
 import { SLOW_RATE } from '../slowMotion'
@@ -844,8 +849,8 @@ describe('useMultiCam', function () {
     const take = mc().take
     if (take == null) throw new Error('no take')
     expect(mc().barAngles(take)).deep.equals([
-      { id: 'A', name: 'A', fromMs: T0, toMs: T0 + 600_000 },
-      { id: 'B', name: 'B', fromMs: T0 + 60_000, toMs: T0 + 660_000 }
+      { id: 'A', name: 'A', spans: [[T0, T0 + 600_000]] },
+      { id: 'B', name: 'B', spans: [[T0 + 60_000, T0 + 660_000]] }
     ])
     expect(mc().tileWaiting('A')).equals(false)
   })
@@ -2185,12 +2190,13 @@ describe('useMultiCam with a live camera behind the game (U27)', function () {
     expect(tiles.A.paused).equals(false)
 
     // The camera is back: the server's timeline goes on past the hole, while
-    // B's player, paused, still says 92 s.
+    // B's player, paused, still says 92 s. The moment is in B's hole now: it
+    // parks there under the hole's notice, at its first picture after it.
     held.B = holed(100)
-    await until(() => mc().tiles.B?.parked === null, 5000)
-    expect(mc().tiles.B?.parked ?? null).equals(null)
-    // Sent to the first picture after the hole, or just ahead of it.
+    await until(() => mc().tiles.B?.parked === 'hole', 5000)
+    expect(mc().tiles.B?.parked).equals('hole')
     expect(tiles.B.currentTime).within(100, 100 + JOIN_LEAD_SEC)
+    expect(tiles.B.paused).equals(true)
     expect(mc().waiting).equals(false)
   })
 
@@ -2902,10 +2908,11 @@ describe('useMultiCam with a live camera behind the game (U27)', function () {
       )
     })
 
-    it('starts only the tile the game goes on from, when two wait at the far sides of their holes', async function () {
+    it('runs the clock through two holes and starts only the tile whose next span it reaches first', async function () {
       this.timeout(20_000)
-      // A is back 30 s after its hole begins, B 40 s after: the game goes on
-      // from A's return, and B waits for it there.
+      // A is back 30 s after its hole begins, B 40 s after: both park in
+      // their holes, the clock runs on with no picture, A rejoins at its
+      // return and carries the game, and B waits for it at its own.
       const held: Record<string, WallMapping> = {
         A: holedAt(100, 30, 400),
         B: holedAt(100, 40, 400)
@@ -2941,12 +2948,21 @@ describe('useMultiCam with a live camera behind the game (U27)', function () {
       }, 20)
       try {
         await act(async () => {
-          mc().scrub(T0 + 110_000)
+          mc().scrub(T0 + 126_000)
         })
         await act(async () => {
-          await new Promise(resolve => setTimeout(resolve, 4000))
+          await new Promise(resolve => setTimeout(resolve, 1500))
+        })
+        expect(mc().tiles.A?.parked).equals('hole')
+        expect(mc().tiles.B?.parked).equals('hole')
+        expect(tiles.A.paused).equals(true)
+        // No picture carries it: the clock runs on by itself.
+        expect(mc().wallNow() ?? 0).greaterThan(T0 + 127_000)
+        await act(async () => {
+          await new Promise(resolve => setTimeout(resolve, 4500))
         })
         expect(tiles.A.paused, 'A carries the game').equals(false)
+        expect(mc().tiles.A?.parked ?? null).equals(null)
         expect(tiles.B.paused, 'B waits for the game at its return').equals(
           true
         )
@@ -3320,10 +3336,11 @@ describe('useMultiCam with one live angle on Safari’s own player', function ()
     })
   }
 
-  it('crosses a real 8 s hole in its camera’s recording, scrubbed into', async function () {
+  it('parks in a real 8 s hole in its camera’s recording, scrubbed into, runs the clock through it and plays on from its far side', async function () {
     this.timeout(60_000)
-    // Before, it waited at the first picture after the hole for the game to
-    // get there, and the game is only ever where a playing tile is.
+    // It waits at the first picture after the hole under the hole's notice,
+    // and with no picture to carry the game the clock runs on by itself
+    // until it gets there.
     const { mc, tile, stop } = await alone({
       anchors: [
         [0, T0],
@@ -3338,7 +3355,12 @@ describe('useMultiCam with one live angle on Safari’s own player', function ()
       await act(async () => {
         mc().scrub(T0 + 103_000)
       })
-      await run(3000)
+      await run(2000)
+      expect(mc().tiles.A?.parked).equals('hole')
+      expect(tile.paused).equals(true)
+      expect(mc().wallNow() ?? 0).within(T0 + 104_500, T0 + 105_500)
+      await run(4000)
+      expect(mc().tiles.A?.parked ?? null).equals(null)
       await playsOn(mc, tile)
       // From the far side of the hole, and the clock with it.
       expect(mc().wallNow() ?? 0).greaterThan(T0 + 108_000)
@@ -3569,5 +3591,323 @@ describe('a tile a hole away from the moment', function () {
       [200_500, T0 + 200_500]
     ])
     expect(acrossHole(video, 200, T0 + 200_000, 2)).equals(false)
+  })
+})
+
+describe('useMultiCam on the game clock (M4)', function () {
+  /** A client whose game clock answers `clock`, and every angle plays. */
+  const clocked = (clock: GameClock): TeamStationClient => {
+    const client = new TeamStationClient({ baseUrl: '/api/v1' })
+    client.playback = async (id: string) => ({
+      videoId: id,
+      storage: 'spaces',
+      url: `https://media/${id}.m3u8`,
+      expiresAt: null,
+      durationSec: null,
+      unavailable: false
+    })
+    client.gameClock = async () => clock
+    return client
+  }
+  const angle = (videoId: string, spans: WallSpan[]): GameClockAngle => ({
+    videoId,
+    label: videoId,
+    spans,
+    source: 'sei',
+    confidence: 'frame',
+    live: false,
+    throughMs: null,
+    unplaceable: false
+  })
+  /** A's recording: its camera away for 8 s after its first 100 s. */
+  const holed = fromAnchors([
+    [0, T0],
+    [100_000, T0 + 108_000]
+  ])
+  const holedSpans: WallSpan[] = [
+    [T0, T0 + 100_000],
+    [T0 + 108_000, T0 + 608_000]
+  ]
+  /** The game's start a minute into A, and C, not on the grid, longer. */
+  const clockOf = (...angles: GameClockAngle[]): GameClock => ({
+    zeroMs: T0 + 60_000,
+    firstPictureMs: Math.min(...angles.map(one => one.spans[0][0])),
+    angles,
+    live: false
+  })
+
+  /**
+   * The wall clock, the monotonic clock and the timers, all moved by hand
+   * (`advance`), with each playing tile's picture moving at its rate.
+   */
+  let now = 0
+  let restore: Array<() => void> = []
+  const fakeTime = (): void => {
+    now = Date.now()
+    const wall = mock.method(Date, 'now', () => now)
+    const perf = mock.method(performance, 'now', () => now)
+    mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+    restore = [
+      () => {
+        mock.timers.reset()
+      },
+      () => {
+        perf.mock.restore()
+      },
+      () => {
+        wall.mock.restore()
+      }
+    ]
+  }
+  afterEach(function () {
+    for (const undo of restore) undo()
+    restore = []
+  })
+  const advance = async (ms: number, tiles: FakeTile[]): Promise<void> => {
+    await act(async () => {
+      for (let done = 0; done < ms; done += 50) {
+        now += 50
+        for (const tile of tiles)
+          if (!tile.paused) tile.currentTime += 0.05 * tile.playbackRate
+        mock.timers.tick(50)
+      }
+    })
+  }
+
+  /** A alone at 90 s, its game clock answering `clock`. */
+  const lone = async (
+    clock: GameClock,
+    mapping: WallMapping | null = holed
+  ): Promise<{ mc: () => MultiCam; tile: FakeTile }> => {
+    const { mc, tiles } = await grid(
+      {
+        client: clocked(clock),
+        gameId: 'clocked',
+        videos: [video('A', 0)],
+        order: ['A'],
+        audioId: 'A',
+        atMs: T0 + 90_000
+      },
+      { fallbackMapping: id => (id === 'A' ? mapping : null) },
+      given => {
+        delete (given as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    return { mc, tile: tiles.A }
+  }
+
+  it('parks a lone tile scrubbed into its hole, runs the clock on the cursor at 1× and rejoins at its next span', async function () {
+    fakeTime()
+    const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))
+    expect(tile.paused).equals(false)
+    await advance(2000, [tile])
+    await act(async () => {
+      mc().scrub(T0 + 103_000)
+    })
+    // Parked under the hole's notice, at its first picture after the hole.
+    expect(mc().tiles.A?.parked).equals('hole')
+    expect(tile.paused).equals(true)
+    expect(tile.currentTime).equals(100)
+    // The clock runs on with no picture, at 1×: the label and the board.
+    await advance(2000, [tile])
+    expect(mc().wallNow()).equals(T0 + 105_000)
+    expect(mc().atWallMs).within(T0 + 104_700, T0 + 105_000)
+    expect(tile.paused).equals(true)
+    expect(mc().tiles.A?.parked).equals('hole')
+    // At its next span's start it plays from where it stands, carries the
+    // game, and the notice goes.
+    await advance(3500, [tile])
+    expect(tile.paused).equals(false)
+    expect(mc().tiles.A?.parked ?? null).equals(null)
+    const shown = holed.wallAt(tile.currentTime) ?? 0
+    expect(mc().wallNow()).equals(shown)
+    expect(shown).within(T0 + 108_000, T0 + 109_000)
+    // And the cursor has stopped: the clock is the picture's.
+    await advance(1000, [tile])
+    expect(mc().wallNow()).equals(holed.wallAt(tile.currentTime))
+  })
+
+  it('pauses the cursor with the view, and runs it on when it plays', async function () {
+    fakeTime()
+    const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))
+    await act(async () => {
+      mc().scrub(T0 + 101_000)
+    })
+    await advance(1000, [tile])
+    await act(async () => {
+      mc().toggle()
+    })
+    const held = mc().wallNow() ?? 0
+    expect(held).equals(T0 + 102_000)
+    await advance(3000, [tile])
+    expect(mc().wallNow()).equals(held)
+    expect(mc().atWallMs).equals(held)
+    expect(tile.paused).equals(true)
+    await act(async () => {
+      mc().toggle()
+    })
+    await advance(2000, [tile])
+    expect(mc().wallNow()).equals(held + 2000)
+    expect(mc().tiles.A?.parked).equals('hole')
+  })
+
+  it('starts a tile parked before its camera’s start on its first picture, the clock running to it', async function () {
+    fakeTime()
+    // C, not on the grid, began twenty seconds before A.
+    const { mc, tile } = await lone(
+      clockOf(
+        angle('A', [[T0, T0 + 600_000]]),
+        angle('C', [[T0 - 20_000, T0 + 600_000]])
+      ),
+      null
+    )
+    await act(async () => {
+      mc().scrub(T0 - 5000)
+    })
+    expect(mc().tiles.A?.parked).equals('beforeStart')
+    expect(tile.currentTime).equals(0)
+    await advance(3000, [tile])
+    expect(mc().wallNow()).equals(T0 - 2000)
+    expect(tile.paused).equals(true)
+    await advance(3000, [tile])
+    expect(tile.paused).equals(false)
+    expect(mc().tiles.A?.parked ?? null).equals(null)
+    expect(mc().wallNow()).equals(T0 + tile.currentTime * 1000)
+    expect(tile.currentTime).within(0.9, 1.3)
+  })
+
+  it('gives the clock to a crawl begun while the cursor carries it, and back after', async function () {
+    fakeTime()
+    const { mc, tile } = await lone(clockOf(angle('A', holedSpans)))
+    await act(async () => {
+      mc().scrub(T0 + 101_000)
+    })
+    await advance(1000, [tile])
+    expect(mc().wallNow()).equals(T0 + 102_000)
+    await act(async () => {
+      mc().beginSlow()
+    })
+    await advance(2000, [tile])
+    // A quarter as fast while the crawl steps it.
+    expect(mc().wallNow()).within(T0 + 102_400, T0 + 102_600)
+    await act(async () => {
+      mc().endSlow()
+    })
+    const after = mc().wallNow() ?? 0
+    await advance(2000, [tile])
+    expect(mc().wallNow()).within(after + 1000, after + 2000)
+    expect(mc().tiles.A?.parked).equals('hole')
+  })
+
+  it('stops the cursor at the game window’s end', async function () {
+    fakeTime()
+    // C, not on the grid, runs a minute and a half past A's end.
+    const { mc, tile } = await lone(
+      clockOf(
+        angle('A', [[T0, T0 + 600_000]]),
+        angle('C', [[T0, T0 + 690_000]])
+      ),
+      null
+    )
+    expect(mc().take).deep.equals({ fromMs: T0, toMs: T0 + 690_000 })
+    await act(async () => {
+      mc().scrub(T0 + 680_000)
+    })
+    expect(mc().tiles.A?.parked).equals('afterEnd')
+    await advance(4000, [tile])
+    expect(mc().wallNow()).equals(T0 + 684_000)
+    await advance(12_000, [tile])
+    expect(mc().wallNow()).equals(T0 + 690_000)
+    expect(mc().ended).equals(true)
+    await advance(2000, [tile])
+    expect(mc().wallNow()).equals(T0 + 690_000)
+  })
+
+  it('keeps the other tile’s picture as the clock while one waits in its hole, and starts that one there', async function () {
+    fakeTime()
+    const { mc, tiles } = await grid(
+      {
+        client: clocked(
+          clockOf(angle('A', [[T0, T0 + 600_000]]), angle('B', holedSpans))
+        ),
+        gameId: 'clocked',
+        videos: [video('A', 0), video('B', 0)],
+        order: ['A', 'B'],
+        audioId: 'A',
+        atMs: T0 + 90_000
+      },
+      { fallbackMapping: id => (id === 'B' ? holed : null) }
+    )
+    const both = [tiles.A, tiles.B]
+    await act(async () => {
+      mc().scrub(T0 + 103_000)
+    })
+    expect(mc().tiles.B?.parked).equals('hole')
+    expect(tiles.B.paused).equals(true)
+    expect(tiles.A.paused).equals(false)
+    await advance(2000, both)
+    // The clock is A's picture, not a cursor.
+    expect(mc().wallNow()).equals(T0 + tiles.A.currentTime * 1000)
+    expect(tiles.A.currentTime).within(104.9, 105.1)
+    expect(tiles.B.paused).equals(true)
+    // A's picture reaches B's return: B starts from where it stands.
+    await advance(3500, both)
+    expect(tiles.B.paused).equals(false)
+    expect(mc().tiles.B?.parked ?? null).equals(null)
+    expect(holed.wallAt(tiles.B.currentTime) ?? 0).within(
+      T0 + tiles.A.currentTime * 1000 - 300,
+      T0 + tiles.A.currentTime * 1000 + 300
+    )
+  })
+
+  it('scrubs the game’s window, reads from its start, and draws each angle’s spans with their holes', async function () {
+    const clock = clockOf(
+      angle('A', holedSpans),
+      angle('C', [[T0 - 30_000, T0 + 700_000]])
+    )
+    const { mc } = await grid(
+      { client: clocked(clock), gameId: 'clocked' },
+      { fallbackMapping: id => (id === 'A' ? holed : null) }
+    )
+    await until(() => mc().zeroMs != null)
+    // From C's first picture, before A's, to its last: the game's window,
+    // though C is not on the grid.
+    expect(mc().take).deep.equals({ fromMs: T0 - 30_000, toMs: T0 + 700_000 })
+    expect(mc().zeroMs).equals(T0 + 60_000)
+    const take = mc().take
+    if (take == null) throw new Error('no take')
+    expect(mc().barAngles(take)).deep.equals([
+      { id: 'A', name: 'A', spans: holedSpans },
+      // B, which the clock does not list, as the bar always drew it.
+      { id: 'B', name: 'B', spans: [[T0 + 60_000, T0 + 660_000]] }
+    ])
+  })
+
+  it('keeps a lone recording with no start on its own window, with no zero', async function () {
+    const unstarted = { ...video('A', 0), startAt: null }
+    const { mc } = await grid(
+      {
+        client: clocked({
+          zeroMs: T0,
+          firstPictureMs: null,
+          angles: [{ ...angle('A', []), unplaceable: true }],
+          live: false
+        }),
+        gameId: 'clocked',
+        videos: [unstarted],
+        order: ['A'],
+        atMs: undefined
+      },
+      {},
+      given => {
+        delete (given as Partial<Record<string, FakeTile>>).B
+      }
+    )
+    await until(() => mc().take != null)
+    expect(mc().take).deep.equals({ fromMs: 0, toMs: 600_000 })
+    expect(mc().zeroMs).equals(null)
+    expect(mc().barAngles({ fromMs: 0, toMs: 600_000 })).deep.equals([
+      { id: 'A', name: 'A', spans: [[0, 600_000]] }
+    ])
   })
 })

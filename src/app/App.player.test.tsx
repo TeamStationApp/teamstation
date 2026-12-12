@@ -138,6 +138,46 @@ describe('the full-screen player in the shell (U12)', () => {
     expect(window.location.search).includes('angles=v1')
   })
 
+  it('rewrites an older link’s seconds into the video to the game clock once the picture is there', async () => {
+    const api = TeamStationClient.prototype
+    // The game started at 18:01; the recording at 18:00, so its 90 s in is
+    // 30 s after the game's start.
+    api.game = async () => ({
+      ...gameFixture,
+      startAt: '2026-10-19T18:01:00Z',
+      status: 'final',
+      canScore: false,
+      videos: [video]
+    })
+    showRoute(
+      { name: 'game', gameId: 'g1', tab: 'watch', videoId: 'v1', at: 90 },
+      true
+    )
+    await mount(<App />)
+    await settle(200)
+    const element = document.querySelector('video')!
+    element.play = async () => undefined
+    await act(async () => {
+      element.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await settle(100)
+    expect(currentRoute()).deep.include({ name: 'game', gameAt: 30 })
+    expect((currentRoute() as { at?: number }).at).equals(undefined)
+    expect(window.location.search).includes('gt=30')
+    expect(window.location.search).not.includes('t=90')
+  })
+
+  it('opens a game-clock link (`gt=`) as a link to a moment', async () => {
+    showRoute(
+      { name: 'game', gameId: 'g1', tab: 'watch', videoId: 'v1', gameAt: -60 },
+      true
+    )
+    await mount(<App />)
+    await settle(200)
+    expect(currentRoute()).deep.include({ name: 'game', gameAt: -60 })
+    expect(window.location.search).includes('gt=-60')
+  })
+
   for (const platform of ['ios', 'web'] as const)
     it(`${platform === 'ios' ? 'in the app, opens a highlight chosen on a player page straight into the player' : 'in a browser, opens a highlight chosen on a player page in the game page’s picture'}, and Back returns there`, async () => {
       const was = Platform.OS
@@ -176,6 +216,11 @@ describe('the full-screen player in the shell (U12)', () => {
               startOffsetSec: 142,
               playOffsetSec: 172,
               endOffsetSec: 177,
+              // The play's own moments on the wall (M3), which the game page
+              // opens and stops the highlight at.
+              startWallMs: Date.parse('2026-10-19T18:02:22Z'),
+              playWallMs: Date.parse('2026-10-19T18:02:52Z'),
+              endWallMs: Date.parse('2026-10-19T18:02:57Z'),
               stillUrl: ''
             }
           ],

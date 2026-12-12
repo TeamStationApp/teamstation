@@ -1,15 +1,38 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { type GestureResponderEvent, Pressable, Text, View } from 'react-native'
 
 import type { GameSponsors } from '../../common/sponsors/types'
-import type { WallTimeline } from '../../common/wallTimeline'
+import { HOLE_MS, type WallTimeline } from '../../common/wallTimeline'
 import { livePillBox, LivePillTop } from '../components/LivePill'
 import { lstrings } from '../locales/strings'
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { CARD_HIDE_MS, cardSeekTarget } from './cardScrub'
+import {
+  CARD_HIDE_MS,
+  cardSeekTarget,
+  mediaWindow,
+  placeOnAngle
+} from './cardScrub'
 import { seekTo } from './explicitSeek'
+import {
+  angleOf,
+  type GameClock,
+  type GameClockAngle,
+  gameLabel,
+  gameWindow,
+  spanAt,
+  useGameClock,
+  wallCursor
+} from './gameClock'
 import { SlowMoBadge } from './GestureFeedback'
+import type { ParkReason } from './multiCam/align'
 import {
   clock,
   getBarStyles,
@@ -17,7 +40,9 @@ import {
   TrackStrips
 } from './multiCam/barParts'
 import type { Rect } from './multiCam/layout'
+import { ParkedNotice } from './multiCam/ParkedNotice'
 import { scrubSeeks } from './multiCam/scrubSeeks'
+import { tileNotice } from './multiCam/tileNotice'
 import { markSeek } from './playbackSession'
 import {
   type ControlGroup,
@@ -53,14 +78,54 @@ import {
 } from './sponsors/useGameVolume'
 import { useReelNow } from './sponsors/useReelNow'
 import { seekableEndOf, type VideoHandle } from './videoHandle'
+import type { Window } from './wallClock'
+import type { WallMapping } from './wallMapping'
 import { ZoneIcons } from './ZoneIcons'
-import { beyondSlop, HOLD_MS, seekBy, STEP_SECONDS } from './zones'
+import { beyondSlop, HOLD_MS, seekBy, STEP_SECONDS, stepWall } from './zones'
 
 /** No client: the overlay is asked for no game. */
 const noClient: PictureScoreboardProps['client'] = Object.create(null)
 
 /** How long the bar shows a seek's target before the player's own time. */
 const AIM_HOLD_MS = 3000
+
+/**
+ * How often a parked card reads its wall cursor: the label, the track and
+ * the hand-back at the angle's next picture.
+ */
+export const PARK_TICK_MS = 250
+
+/**
+ * The card's hold on the game clock, for the game page: what moment it
+ * shows, and a moment to go to on the selected angle.
+ */
+export interface CardHandle {
+  /** The wall time on screen: the picture's, or the cursor's while parked. Null off the clock. */
+  wallNow: () => number | null
+  /** While parked: where the cursor is, and whether the view is playing. */
+  parked: () => { wallMs: number; playing: boolean } | null
+  /**
+   * Puts the card at wall time `wallMs`, playing or not: true when the
+   * selected angle has no pictures there and the card parked; false when it
+   * has (or the card is off the clock), and the caller seeks its player as
+   * it would.
+   */
+  parkAt: (wallMs: number, playing: boolean) => boolean
+}
+
+/** What the card has parked for, and whether the view plays on while it is. */
+interface Parked {
+  reason: ParkReason
+  playing: boolean
+}
+
+/** The game clock as the card reads it, with its selected angle placed on it. */
+interface OnClock {
+  angle: GameClockAngle
+  window: Window
+  zeroMs: number
+  mapping: WallMapping
+}
 
 export interface PlayerSurfaceProps {
   videoRef: React.RefObject<VideoHandle | null>
@@ -107,6 +172,18 @@ export interface PlayerSurfaceProps {
   /** The card is silent until its own sound square turns the sound on. */
   muted?: boolean
   onMutedChange?: (muted: boolean) => void
+  /**
+   * The selected angle's mapping onto the wall clock (the game page's
+   * `inlineMapping`), read whenever the card places a moment. With the
+   * game's clock placing that angle, the card is on the game clock: its
+   * labels, its track and its steps are the game's. Absent, or for a
+   * recording no clock places, the card is on the recording's own time.
+   */
+  mapping?: () => WallMapping | null
+  /** Told the game's clock each time it changes. */
+  onClock?: (clock: GameClock | null) => void
+  /** Filled with the card's hold on the game clock (`CardHandle`). */
+  handle?: React.RefObject<CardHandle | null>
   children: React.ReactNode
 }
 
@@ -148,6 +225,9 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     muted = true,
     live = false,
     onMutedChange,
+    mapping,
+    onClock,
+    handle,
     children
   } = props
   const theme = useTheme()
@@ -162,9 +242,60 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   // long the video is (live, as far as it can be sought), in seconds.
   const [playing, setPlaying] = useState(false)
   const [place, setPlace] = useState({ at: 0, length: 0 })
-  // Where the finger has asked the video to be, in seconds: the bar shows it
-  // while a drag is in hand and until the player says it is there, so the
-  // time and the playhead follow the finger rather than the throttled seeks.
+
+  // The game's clock, asked only while the card has the screen, as its board
+  // is: behind the full-screen player the grid asks for it itself.
+  const gameClock = useGameClock(
+    active ? (scoreboard?.client ?? null) : null,
+    active ? (scoreboard?.gameId ?? null) : null
+  )
+  useEffect(() => {
+    onClock?.(gameClock)
+  }, [gameClock, onClock])
+  const mappingRef = useRef(mapping)
+  mappingRef.current = mapping
+  const selected = angleOf(gameClock, scoreboard?.videoId)
+  const mappingNow = mapping?.() ?? null
+  // On the game clock only where it places the selected angle: a recording
+  // with no start plays on its own media time, as it always has.
+  const gameWin =
+    selected == null ||
+    selected.unplaceable ||
+    mappingNow == null ||
+    mappingNow.source === 'media'
+      ? null
+      : gameWindow(gameClock, live ? mappingNow.newestWall() : null)
+  const onGame: OnClock | null =
+    gameWin == null ||
+    gameClock == null ||
+    selected == null ||
+    mappingNow == null
+      ? null
+      : {
+          angle: selected,
+          window: gameWin,
+          zeroMs: gameClock.zeroMs,
+          mapping: mappingNow
+        }
+  const onGameRef = useRef(onGame)
+  onGameRef.current = onGame
+
+  // The clock with no picture: while the selected angle has no footage at
+  // the moment, its player is paused under the notice and the moment runs
+  // on here, at 1x, while the view plays.
+  const cursor = useMemo(() => wallCursor(), [])
+  const [parked, setParkedState] = useState<Parked | null>(null)
+  const parkedRef = useRef<Parked | null>(null)
+  const setParked = (next: Parked | null): void => {
+    parkedRef.current = next
+    setParkedState(next)
+  }
+  const [, setTick] = useState(0)
+
+  // Where the finger has asked the card to be, on the line's own axis (a
+  // wall time on the game clock, media ms off it): the bar shows it while a
+  // drag is in hand and until the player says it is there, so the time and
+  // the playhead follow the finger rather than the throttled seeks.
   const [aimed, setAimed] = useState<number | null>(null)
   const aiming = useRef<{ at: number | null; dragging: boolean }>({
     at: null,
@@ -190,6 +321,176 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     },
     []
   )
+
+  /**
+   * Parks the card at wall time `wallMs` for `reason`: the player paused
+   * under the notice, and the cursor run from there to the window's end,
+   * running while the view plays.
+   */
+  const park = (wallMs: number, reason: ParkReason, plays: boolean): void => {
+    const game = onGameRef.current
+    setParked({ reason, playing: plays })
+    cursor.start(wallMs, game?.window.toMs ?? null)
+    if (!plays) cursor.pause()
+    // A drag's target is shown while the finger is down; a seek's would hold
+    // the label still while the cursor runs.
+    if (!aiming.current.dragging) aimAt(null, false)
+    const video = videoRef.current
+    if (video != null && !video.paused) video.pause()
+  }
+  const unpark = (): void => {
+    if (parkedRef.current == null) return
+    cursor.stop()
+    setParked(null)
+  }
+  /**
+   * The card to wall time `wallMs` on the game clock: the selected angle
+   * sought there, playing on if the view was, or parked where it has no
+   * pictures.
+   */
+  const goWall = (wallMs: number, kind: 'scrub' | 'seek_by'): void => {
+    const game = onGameRef.current
+    const video = videoRef.current
+    if (game == null || video == null) return
+    const held = parkedRef.current
+    const plays = held != null ? held.playing : !video.paused
+    const target = placeOnAngle(
+      game.angle,
+      wallMs,
+      at => mappingRef.current?.()?.secAt(at) ?? null
+    )
+    if (target.kind === 'park') {
+      park(wallMs, target.reason, plays)
+      return
+    }
+    unpark()
+    seekTo(video, target.sec, kind, kind !== 'scrub')
+    if (held?.playing === true) video.play().catch(() => undefined)
+  }
+  const goWallRef = useRef(goWall)
+  goWallRef.current = goWall
+  /**
+   * What the player's own progress parks: playing into a filled hole (its
+   * black filler paused under the notice), or to the end of the angle's
+   * last picture while the game window runs on past it. A gap the recording
+   * closed is played straight across, its media running on.
+   */
+  const watch = useRef<(player: VideoHandle, ended: boolean) => void>(
+    () => undefined
+  )
+  watch.current = (player, ended) => {
+    const game = onGameRef.current
+    if (game == null || parkedRef.current != null || aiming.current.dragging)
+      return
+    const wallMs = game.mapping.wallAt(player.currentTime)
+    if (wallMs == null) return
+    const length = Number.isFinite(player.duration) ? player.duration : null
+    const atEnd =
+      ended ||
+      (length != null &&
+        length > 0 &&
+        !player.paused &&
+        player.currentTime >= length)
+    if (atEnd && !game.angle.live) {
+      const where = spanAt(game.angle, wallMs)
+      const end =
+        where.kind === 'inside'
+          ? where.span[1]
+          : where.kind === 'afterEnd'
+            ? where.last[1]
+            : wallMs
+      // The window ends with this angle: it stops at its end, as a player
+      // does, with its last picture.
+      if (game.window.toMs - end > HOLE_MS) park(end, 'afterEnd', true)
+      return
+    }
+    if (!player.paused && spanAt(game.angle, wallMs).kind === 'hole')
+      park(wallMs, 'hole', true)
+  }
+  // While parked, the cursor is read four times a second: the label and the
+  // track move with it, and at the angle's next picture the card hands back
+  // to its player. With no later picture it stops at the window's end.
+  const isParked = parked != null
+  useEffect(() => {
+    if (!isParked) return
+    const timer = setInterval(() => {
+      const game = onGameRef.current
+      const held = parkedRef.current
+      const at = cursor.at()
+      if (game == null || held == null || at == null) return
+      if (held.playing) {
+        const where = spanAt(game.angle, at)
+        if (where.kind === 'inside') {
+          const sec = mappingRef.current?.()?.secAt(where.span[0]) ?? null
+          cursor.stop()
+          setParked(null)
+          const video = videoRef.current
+          if (video != null && sec != null) {
+            seekTo(video, sec, 'restore')
+            video.play().catch(() => undefined)
+          }
+          return
+        }
+        if (cursor.ended()) setParked({ ...held, playing: false })
+      }
+      setTick(tick => tick + 1)
+    }, PARK_TICK_MS)
+    return () => {
+      clearInterval(timer)
+    }
+  }, [isParked, cursor, videoRef])
+  // Another angle, another player, or the card giving the screen up: the
+  // notice was this one's, and the moment goes with the page's resume.
+  const selectedId = scoreboard?.videoId
+  const placesGame = onGame != null
+  useEffect(() => {
+    if (parkedRef.current == null) return
+    cursor.stop()
+    setParked(null)
+  }, [selectedId, player, active, placesGame, cursor])
+  /** The wall time on screen: the cursor's while parked, else the picture's. */
+  const wallOnScreen = (): number | null => {
+    const game = onGameRef.current
+    if (game == null) return null
+    if (parkedRef.current != null) return cursor.at()
+    const video = videoRef.current
+    return video == null ? null : game.mapping.wallAt(video.currentTime)
+  }
+  useLayoutEffect(() => {
+    if (handle == null) return
+    handle.current = {
+      wallNow: wallOnScreen,
+      parked: () => {
+        const held = parkedRef.current
+        const at = cursor.at()
+        return held == null || at == null
+          ? null
+          : { wallMs: at, playing: held.playing }
+      },
+      parkAt: (wallMs, plays) => {
+        const game = onGameRef.current
+        if (game == null) return false
+        const target = placeOnAngle(
+          game.angle,
+          wallMs,
+          at => mappingRef.current?.()?.secAt(at) ?? null
+        )
+        if (target.kind === 'park') {
+          park(wallMs, target.reason, plays)
+          return true
+        }
+        unpark()
+        return false
+      }
+    }
+  })
+  useEffect(
+    () => () => {
+      if (handle != null) handle.current = null
+    },
+    [handle]
+  )
+
   useEffect(() => {
     // A target is the last player's: a new one, or none, starts clear.
     if (aimTimer.current != null) clearTimeout(aimTimer.current)
@@ -206,10 +507,22 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       setPlaying(!player.paused)
       // The player has got to where the finger left it.
       const { at, dragging } = aiming.current
-      if (at != null && !dragging && Math.abs(player.currentTime - at) < 0.5) {
+      const game = onGameRef.current
+      const here =
+        game == null
+          ? player.currentTime * 1000
+          : game.mapping.wallAt(player.currentTime)
+      if (
+        at != null &&
+        !dragging &&
+        here != null &&
+        parkedRef.current == null &&
+        Math.abs(here - at) < 500
+      ) {
         aiming.current = { at: null, dragging: false }
         setAimed(null)
       }
+      watch.current(player, false)
       const length = Number.isFinite(player.duration)
         ? player.duration
         : (seekableEndOf(player) ?? 0)
@@ -219,6 +532,10 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       })
     }
     read()
+    const ended = (): void => {
+      read()
+      watch.current(player, true)
+    }
     const events = [
       'play',
       'pause',
@@ -227,8 +544,10 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       'durationchange'
     ] as const
     for (const name of events) player.addEventListener(name, read)
+    player.addEventListener('ended', ended)
     return () => {
       for (const name of events) player.removeEventListener(name, read)
+      player.removeEventListener('ended', ended)
     }
   }, [player])
 
@@ -301,12 +620,19 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     },
     [takeTimeline]
   )
+  // While parked the paused picture says nothing of the moment: the board
+  // and the reels read the cursor.
+  const heldWall = useCallback(
+    (): number | null => (parkedRef.current == null ? null : cursor.at()),
+    [cursor]
+  )
   const wallNow = useCallback((): number | null => {
+    if (parkedRef.current != null) return cursor.at()
     const video = videoRef.current
     const known = timelineRef.current
     if (video == null || known == null) return null
     return wallAt(known.anchors, video.currentTime * 1000)
-  }, [videoRef])
+  }, [videoRef, cursor])
   const reels = sponsors?.reels ?? null
   const reelNow = useReelNow({ reels, wallNow })
   const picture = scoreboard?.picture ?? box
@@ -360,7 +686,11 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
   // lands where the finger is on it, as the full-screen bar's does.
   const track = useRef<Rect | null>(null)
 
-  /** Seconds into the video for a point of the bottom row; null unknown. */
+  /**
+   * The time a point of the bottom row stands for, on the line's axis: a
+   * wall time across the game window, or media ms across the recording's
+   * own length; null unknown.
+   */
   const scrubTarget = (x: number): number | null => {
     const video = videoRef.current
     if (video == null) return null
@@ -368,18 +698,26 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       track.current != null && track.current.w > 0
         ? scrubFraction(x, track.current)
         : x / Math.max(1, width)
-    return cardSeekTarget(along, {
-      duration: video.duration,
-      seekableEnd: seekableEndOf(video)
-    })
+    return cardSeekTarget(
+      along,
+      onGameRef.current?.window ??
+        mediaWindow({
+          duration: video.duration,
+          seekableEnd: seekableEndOf(video)
+        })
+    )
   }
   // A drag's seeks, at most four a second and always where the finger
   // lifts, as the full-screen bar's: a seek a move stutters a player.
   const seeks = useMemo(
     () =>
-      scrubSeeks(sec => {
+      scrubSeeks(at => {
+        if (onGameRef.current != null) {
+          goWallRef.current(at, 'scrub')
+          return
+        }
         const video = videoRef.current
-        if (video != null) seekTo(video, sec, 'scrub', false)
+        if (video != null) seekTo(video, at / 1000, 'scrub', false)
       }),
     [videoRef]
   )
@@ -417,7 +755,24 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     }
     if (video == null || zone === 'reveal') return
     if (zone === 'seekBack' || zone === 'seekForward') {
-      seekBy(video, zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS)
+      const step = zone === 'seekBack' ? -STEP_SECONDS : STEP_SECONDS
+      const game = onGameRef.current
+      const from = wallOnScreen()
+      // On the game clock the step moves the moment, kept in the window,
+      // which the angle may have no pictures for.
+      if (game != null && from != null)
+        goWall(stepWall(from, step, game.window), 'seek_by')
+      else seekBy(video, step)
+      return
+    }
+    // Parked, the play button runs and holds the cursor; the player stays
+    // paused under the notice. At the window's end there is nothing to run.
+    const held = parkedRef.current
+    if (held != null) {
+      if (held.playing) cursor.pause()
+      else if (!cursor.ended()) cursor.resume()
+      else return
+      setParked({ ...held, playing: !held.playing })
       return
     }
     if (video.paused) video.play().catch(() => undefined)
@@ -514,6 +869,37 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
     theme.rem(theme.spaceSmRem)
   )
 
+  // The scrub line: on the game clock, the game window with the selected
+  // angle's spans and the signed time from the game's start; off it, the
+  // recording's own length and media time.
+  const lineWindow: Window = onGame?.window ?? {
+    fromMs: 0,
+    toMs: Math.max(1, place.length * 1000)
+  }
+  const lineNow =
+    onGame == null
+      ? place.at * 1000
+      : parked != null
+        ? (cursor.at() ?? lineWindow.fromMs)
+        : (onGame.mapping.wallAt(place.at) ?? lineWindow.fromMs)
+  const shownAt = aimed ?? lineNow
+  const leftLabel =
+    onGame == null ? clock(shownAt) : gameLabel(shownAt - onGame.zeroMs)
+  const rightLabel =
+    onGame == null
+      ? clock(place.length * 1000)
+      : gameLabel(onGame.window.toMs - onGame.zeroMs)
+  const strips =
+    onGame == null
+      ? [
+          {
+            id: 'video',
+            name: '',
+            spans: [[0, place.length * 1000]] as Array<[number, number]>
+          }
+        ]
+      : [{ id: onGame.angle.videoId, name: '', spans: onGame.angle.spans }]
+
   return (
     <View style={[styles.surface, { width, height }]}>
       <LivePillTop.Provider value={pillTop}>{children}</LivePillTop.Provider>
@@ -524,13 +910,25 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
           placement={sponsors.overlay.logo.single}
         />
       ) : null}
+      {/* Over the picture and the logo, under the reel, the board and the
+          scrub line, which stay usable above it: as a grid tile's. */}
+      {parked != null ? (
+        <ParkedNotice
+          text={tileNotice({
+            unavailable: false,
+            unplaceable: false,
+            parked: parked.reason,
+            waiting: false
+          })}
+        />
+      ) : null}
       {active ? (
         <SponsorReel
           reels={reels ?? []}
           wallNow={wallNow}
           rect={reelSpace}
           muted={muted}
-          paused={!playing}
+          paused={!(parked?.playing ?? playing)}
           game={
             gameId == null
               ? undefined
@@ -542,6 +940,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
         <PictureScoreboard
           {...scoreboard}
           videoRef={videoRef}
+          heldWall={heldWall}
           onTimeline={onTimeline}
           onPlaced={setBoard}
           reelPlaying={reelSpace != null}
@@ -584,7 +983,7 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
       <ZoneIcons
         icons={icons}
         visible={playable && shown}
-        playing={playing}
+        playing={parked?.playing ?? playing}
         soundOff={muted}
         corner={onOpen != null ? 'fullscreen' : undefined}
       />
@@ -601,8 +1000,8 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
           { opacity: playable && shown ? 1 : 0 }
         ]}
       >
-        <Text pointerEvents="none" style={bar.time}>
-          {clock((aimed ?? place.at) * 1000)}
+        <Text testID="gameClockLabel" pointerEvents="none" style={bar.time}>
+          {leftLabel}
         </Text>
         <View
           pointerEvents="none"
@@ -612,18 +1011,13 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
             track.current = { x, y, w, h }
           }}
         >
-          {/* The full-screen bar's strips: the card has one video, so one
-              strip the whole length, where the grid draws one per camera. */}
-          <TrackStrips
-            take={{ fromMs: 0, toMs: Math.max(1, place.length * 1000) }}
-            atMs={(aimed ?? place.at) * 1000}
-            angles={[
-              { id: 'video', name: '', fromMs: 0, toMs: place.length * 1000 }
-            ]}
-          />
+          {/* The full-screen bar's strips: the card has one angle, so one
+              row, where the grid draws one per camera, with a gap wherever
+              the angle has no pictures. */}
+          <TrackStrips take={lineWindow} atMs={shownAt} angles={strips} />
         </View>
         <Text pointerEvents="none" style={bar.time}>
-          {clock(place.length * 1000)}
+          {rightLabel}
         </Text>
         {live ? (
           <JumpToPresent
@@ -639,8 +1033,11 @@ export function PlayerSurface(props: PlayerSurfaceProps): React.ReactElement {
               if (end == null || !Number.isFinite(end) || end <= 0) return
               const to = Math.max(video.currentTime, end)
               markSeek(video, 'jump_to_present')
-              aimAt(to, false)
-              seeks.end(to)
+              const game = onGameRef.current
+              const line = game == null ? to * 1000 : game.mapping.wallAt(to)
+              if (line == null) return
+              aimAt(line, false)
+              seeks.end(line)
             }}
           />
         ) : null}

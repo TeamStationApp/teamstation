@@ -51,6 +51,23 @@ describe("the game frame's full-screen player (U12)", function () {
     expect(routePath(route)).equals('/games/g1?t=12&angles=v2&audio=v2')
   })
 
+  it('takes the grid’s moment on the game clock in place of an older link’s, and clears it', function () {
+    const moved = withAngles(
+      { ...page, angles: ['v1', 'v2'] },
+      { gameAt: -95, at: null }
+    )
+    expect(moved.gameAt).equals(-95)
+    expect(moved.at).equals(undefined)
+    const { title: _title, ...route } = moved
+    expect(routePath(route)).equals('/games/g1?gt=-95&angles=v1%2Cv2')
+    // A later move keeps to the game clock; one that says nothing keeps it.
+    expect(withAngles(moved, { gameAt: 30 }).gameAt).equals(30)
+    expect(withAngles(moved, { audio: 'v2' }).gameAt).equals(-95)
+    const closed = withAngles(moved, { angles: [], gameAt: null, at: null })
+    expect('gameAt' in closed).equals(false)
+    expect(closed.at).equals(undefined)
+  })
+
   it('makes the opening a page of its own, and nothing else', function () {
     expect(anglesOpenPage({ angles: ['v2'], from })).equals(true)
     expect(anglesOpenPage({ angles: ['v1', 'v2'], audio: 'v1' })).equals(false)

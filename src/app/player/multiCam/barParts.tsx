@@ -5,6 +5,7 @@ import { ButtonIcon } from '../../components/ButtonIcon'
 import type { IconName } from '../../components/Icon'
 import { lstrings } from '../../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../../theme/ThemeContext'
+import { gameLabel, type WallSpan } from '../gameClock'
 import { type PlacedIcon, placeIcons } from '../pressGrid'
 import { intersects } from '../scoreboardOverlay/overlayLayout'
 import type { Window } from '../wallClock'
@@ -32,9 +33,12 @@ export function barHeightRem(theme: Theme): number {
 export interface BarAngle {
   id: string
   name: string
-  /** The stretch of wall-clock time this camera actually covers. */
-  fromMs: number
-  toMs: number
+  /**
+   * The stretches of wall-clock time this camera actually has pictures for,
+   * in order: one for a recording that never stopped, and a gap in the strip
+   * wherever it dropped out.
+   */
+  spans: WallSpan[]
 }
 
 /** The bar's left edge, width and distance up from the bottom. */
@@ -50,6 +54,12 @@ export interface MultiCamBarProps {
   window: Window
   atMs: number
   angles: BarAngle[]
+  /**
+   * The game's start on the wall (`GameClock.zeroMs`): the bar's times and
+   * its slider's value are read from it (`barReading`). None for a lone
+   * recording no clock places, which reads on its own media time.
+   */
+  zeroMs?: number | null
   /**
    * Where the drawn track is, in the press layer's coordinates, whenever it
    * is laid out: a press on the bottom row of the press grid lands where the
@@ -80,7 +90,8 @@ export function fractionOf(take: Window, ms: number): number {
 /**
  * The visible strip of the track: one line per camera, so what each was there
  * for is visible rather than discovered by scrubbing into an empty tile, the
- * part played, and the playhead.
+ * part played, and the playhead. Each of a camera's spans is a `coverage`
+ * segment on its row, so a hole reads as a gap in its strip.
  */
 export function TrackStrips(props: {
   take: Window
@@ -92,19 +103,22 @@ export function TrackStrips(props: {
   const styles = getBarStyles(theme)
   return (
     <>
-      {angles.map((angle, index) => (
-        <View
-          key={angle.id}
-          style={[
-            styles.coverage,
-            {
-              top: index * theme.rem(0.3125),
-              left: `${fractionOf(take, angle.fromMs) * 100}%`,
-              width: `${(fractionOf(take, angle.toMs) - fractionOf(take, angle.fromMs)) * 100}%`
-            }
-          ]}
-        />
-      ))}
+      {angles.flatMap((angle, index) =>
+        angle.spans.map(([fromMs, toMs]) => (
+          <View
+            key={`${angle.id}:${fromMs}`}
+            testID={`trackStrip-${angle.id}`}
+            style={[
+              styles.coverage,
+              {
+                top: index * theme.rem(0.3125),
+                left: `${fractionOf(take, fromMs) * 100}%`,
+                width: `${(fractionOf(take, toMs) - fractionOf(take, fromMs)) * 100}%`
+              }
+            ]}
+          />
+        ))
+      )}
       <View
         style={[styles.played, { width: `${fractionOf(take, atMs) * 100}%` }]}
       />
@@ -267,6 +281,13 @@ export function exitTopClear(
   return y
 }
 
+/**
+ * The game clock's label (`gameClock.ts`): the signed time from the game's
+ * start, `0:01:00` after it and `-1:00` before it. Beside `clock`, which
+ * stays for a recording no clock places and its other uses.
+ */
+export { gameLabel }
+
 /** `1:04:11` into the take, counted from when the first camera started. */
 export function clock(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000))
@@ -277,6 +298,40 @@ export function clock(ms: number): string {
   return hours > 0
     ? `${hours}:${pad(minutes)}:${pad(seconds)}`
     : `${minutes}:${pad(seconds)}`
+}
+
+/**
+ * What the bar says: the time at the playhead and at the window's end, and
+ * the slider's accessible value in whole seconds (`min`, `max`, `now`).
+ *
+ * On the game clock, the signed time from the game's start (`gameLabel`),
+ * so the full screen reads as the card does and a moment before the start
+ * reads, and is announced, as negative. A lone recording no clock places
+ * (`zeroMs` none) reads on its own media time from the window's start
+ * (`clock`), as the bar always did.
+ */
+export function barReading(
+  take: Window,
+  atMs: number,
+  zeroMs: number | null | undefined
+): { at: string; end: string; min: number; max: number; now: number } {
+  const seconds = (ms: number): number => Math.round(ms / 1000)
+  if (zeroMs == null) {
+    return {
+      at: clock(atMs - take.fromMs),
+      end: clock(take.toMs - take.fromMs),
+      min: 0,
+      max: seconds(Math.max(1, take.toMs - take.fromMs)),
+      now: seconds(atMs - take.fromMs)
+    }
+  }
+  return {
+    at: gameLabel(atMs - zeroMs),
+    end: gameLabel(take.toMs - zeroMs),
+    min: seconds(take.fromMs - zeroMs),
+    max: seconds(take.toMs - zeroMs),
+    now: seconds(atMs - zeroMs)
+  }
 }
 
 export const getBarStyles = cacheStyles((theme: Theme) => ({

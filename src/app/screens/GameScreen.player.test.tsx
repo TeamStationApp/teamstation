@@ -18,6 +18,7 @@ import { SceneShownProvider } from '../components/sceneShown'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import type { AnglesChange } from '../navigation/gameAngles'
+import type { GameClock } from '../player/gameClock'
 import { HAVE_METADATA } from '../player/videoHandle'
 import { MAPPING_WAIT_MS } from '../player/wallMapping'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -32,6 +33,8 @@ import { GameScreen } from './GameScreen'
  * `useMultiCam`'s tests; the frame and the address are `gameAngles.test.ts`.
  */
 let root: Root | undefined
+/** How many times the game-clock route was asked, since the last page. */
+let clockAsks = 0
 /** Whether the stack has the game's screen on show. */
 let sceneShown = true
 
@@ -98,6 +101,15 @@ async function page(
     timelines?: Record<string, Array<[number, number]>>
     /** Each video's playback, when not at once. */
     playback?: (videoId: string) => Promise<Playback>
+    /** The game's start, zero on the game clock; none by default. */
+    startAt?: string
+    /** Each listed play's own wall time, by its place in the list. */
+    highlightWalls?: number[]
+    /**
+     * The game-clock route's answer: the clock, or refused as a guest's
+     * (401) and a non-member's (404) are. Counted in `clockAsks`.
+     */
+    clock?: GameClock | 401 | 404
   } = {}
 ): Promise<Page> {
   const client = new TeamStationClient({ baseUrl: '/api/v1' })
@@ -105,8 +117,19 @@ async function page(
     ...gameFixture,
     status: 'final',
     nonMemberView: options.nonMember === true,
+    ...(options.startAt == null ? {} : { startAt: options.startAt }),
     videos
   })
+  client.gameClock = async () => {
+    clockAsks += 1
+    const answer = options.clock
+    if (answer == null || typeof answer === 'number')
+      throw new HttpError(
+        answer === 401 ? 'unauthorized' : 'notFound',
+        'no clock'
+      )
+    return answer
+  }
   client.highlights = async () =>
     asHighlightsResponse({
       withheld: null,
@@ -121,6 +144,12 @@ async function page(
         startOffsetSec: 120 * (index + 1),
         playOffsetSec: 120 * (index + 1) + 3,
         endOffsetSec: 120 * (index + 1) + 8,
+        ...(options.highlightWalls?.[index] == null
+          ? {}
+          : {
+              startWallMs: options.highlightWalls[index],
+              endWallMs: options.highlightWalls[index] + 8000
+            }),
         eventType: 'single',
         isScoringPlay: true,
         stillUrl: '',
@@ -138,6 +167,7 @@ async function page(
     return wallTimelineOf(anchors)
   }
   const changes: AnglesChange[] = []
+  clockAsks = 0
   const host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -297,6 +327,7 @@ describe("the videos page's picture and the full-screen player (U12)", function 
       audio: 'v1',
       zoom: null,
       at: null,
+      gameAt: null,
       from: {
         videoId: 'v1',
         sec: 41.5,
@@ -676,6 +707,7 @@ describe("the videos page's picture and the full-screen player (U12)", function 
         audio: null,
         zoom: null,
         at: null,
+        gameAt: null,
         from: null
       })
       video.currentTime = 0
@@ -1404,7 +1436,9 @@ describe('a game’s highlights (U26)', function () {
       })
       expect(listProps().extraData).deep.equals({
         activeEventId: 'e2',
-        signedIn: true
+        signedIn: true,
+        // The game's start, which the rows' times are read from: none here.
+        zeroMs: null
       })
       expect(row('Second single').className).not.equals(unmarked)
       expect(row('First single').className).equals(unmarked)
@@ -1414,7 +1448,9 @@ describe('a game’s highlights (U26)', function () {
       })
       expect(listProps().extraData).deep.equals({
         activeEventId: 'e3',
-        signedIn: true
+        signedIn: true,
+        // The game's start, which the rows' times are read from: none here.
+        zeroMs: null
       })
       expect(row('Second single').className).equals(unmarked)
       expect(row('Third single').className).not.equals(unmarked)
@@ -1612,5 +1648,311 @@ describe('a browser that cannot play the video (U32)', function () {
     expect(said.length).at.least(2)
     for (const video of document.querySelectorAll('video'))
       expect(video.getAttribute('src')).equals(null)
+  })
+})
+
+describe('the videos page on the game clock (M4)', function () {
+  this.timeout(20_000)
+  let platformWas: typeof Platform.OS | null = null
+  const asApp = (): void => {
+    platformWas ??= Platform.OS
+    Platform.OS = 'ios'
+  }
+  afterEach(function () {
+    if (platformWas != null) Platform.OS = platformWas
+    platformWas = null
+  })
+
+  /** Zero: the game's start. */
+  const Z = Date.parse(START)
+  const iso = (ms: number): string => new Date(ms).toISOString()
+  /**
+   * `a` starts a minute before zero and dropped out from 1:00 to 1:30, a gap
+   * its recording closed; `b` starts at 0:30.
+   */
+  const a = videoOf('a', iso(Z - 60_000))
+  const b = videoOf('b', iso(Z + 30_000))
+  const timelines: Record<string, Array<[number, number]>> = {
+    a: [
+      [0, Z - 60_000],
+      [120_000, Z + 90_000]
+    ],
+    b: [[0, Z + 30_000]]
+  }
+  const angle = (
+    videoId: string,
+    spans: Array<[number, number]>
+  ): GameClock['angles'][number] => ({
+    videoId,
+    label: videoId,
+    spans,
+    source: 'sei',
+    confidence: 'frame',
+    live: false,
+    throughMs: null,
+    unplaceable: false
+  })
+  const clock: GameClock = {
+    zeroMs: Z,
+    firstPictureMs: Z - 60_000,
+    live: false,
+    angles: [
+      angle('a', [
+        [Z - 60_000, Z + 60_000],
+        [Z + 90_000, Z + 270_000]
+      ]),
+      angle('b', [[Z + 30_000, Z + 330_000]])
+    ]
+  }
+  const label = (): string =>
+    document.querySelector('[data-testid="gameClockLabel"]')?.textContent ?? ''
+  const notice = (): string | null =>
+    document.querySelector('[data-testid="parkedNotice"]')?.textContent ?? null
+  async function pick(index: number): Promise<void> {
+    const tab = document.querySelectorAll<HTMLElement>(
+      '[aria-label="Camera angles"] [role="tab"]'
+    )[index]
+    await act(async () => {
+      tab.click()
+    })
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+  }
+  const loaded = async (video: HTMLVideoElement): Promise<void> => {
+    await act(async () => {
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await act(async () => {
+      video.dispatchEvent(new window.Event('timeupdate'))
+      await new Promise(resolve => setTimeout(resolve, 30))
+    })
+  }
+  const badge = (eventId: string): string =>
+    document.querySelector(`[data-testid="game-highlight-${eventId}"]`)
+      ?.textContent ?? ''
+
+  it('opens a link’s moment in a hole parked under the notice, and another angle chosen there plays at the same label', async function () {
+    const moments: Array<{ gameAt?: number; at?: number }> = []
+    await page(
+      [a, b],
+      {
+        initialVideoId: 'a',
+        gameAt: 75,
+        autoPlay: false,
+        onMoment: (_videoId, moment) => {
+          moments.push(moment)
+        }
+      },
+      { startAt: START, clock, timelines }
+    )
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(notice()).equals(lstrings.angles_hole)
+    expect(label()).equals('0:01:15')
+    // `b` has pictures there: chosen in the strip, it plays at that moment.
+    await pick(1)
+    drive(video, 0)
+    await loaded(video)
+    expect(notice()).equals(null)
+    expect(video.currentTime).closeTo(45, 0.01)
+    // The seek done, the card reads its player again.
+    Object.defineProperty(video, 'duration', {
+      configurable: true,
+      get: () => 300
+    })
+    await act(async () => {
+      video.dispatchEvent(new window.Event('seeked'))
+    })
+    expect(label()).equals('0:01:15')
+    // The address says it on the game clock.
+    expect(moments.at(-1)?.gameAt).equals(75)
+  })
+
+  it('reads a highlight row’s time on the game clock, the same on every angle', async function () {
+    await page(
+      [a, b],
+      { initialVideoId: 'a' },
+      {
+        startAt: START,
+        clock,
+        timelines,
+        highlights: ['Early single', 'Late single'],
+        highlightWalls: [Z - 30_000, Z + 125_000]
+      }
+    )
+    expect(badge('e1')).includes('-0:30')
+    expect(badge('e2')).includes('0:02:05')
+    await pick(1)
+    expect(badge('e1')).includes('-0:30')
+    expect(badge('e2')).includes('0:02:05')
+  })
+
+  for (const viewer of ['a non-member', 'a guest'] as const)
+    it(`reads the rows’ times from the game’s start for ${viewer}, asking for no clock`, async function () {
+      await page([a, b], viewer === 'a guest' ? { signedIn: false } : {}, {
+        nonMember: viewer === 'a non-member',
+        startAt: START,
+        clock: viewer === 'a guest' ? 401 : 404,
+        highlights: ['Late single'],
+        highlightWalls: [Z + 125_000]
+      })
+      expect(
+        document.querySelector('[data-testid="gameVideoPreview"]')
+      ).not.equals(null)
+      expect(badge('e1')).includes('0:02:05')
+      expect(clockAsks).equals(0)
+    })
+
+  it('keeps a row’s seconds into the recording where the play has no wall time', async function () {
+    await page([a], {}, { startAt: START, clock, highlight: true })
+    expect(badge('e1')).includes('2:00')
+    expect(badge('e1')).not.includes('0:02:00')
+  })
+
+  it('in the app, opens a highlight chosen on another page at its wall time, past an outage before it', async function () {
+    asApp()
+    // A 30 s outage the recording closed before the play: by its start
+    // alone, 90 s in is 1:30, where the play's own wall time is 2:00.
+    const view = await page(
+      [videoOf('v1', START)],
+      {
+        initialVideoId: 'v1',
+        startAtSec: 90,
+        autoPlay: true,
+        highlightUntil: 98,
+        startAtWallMs: Z + 120_000,
+        highlightUntilWallMs: Z + 128_000
+      },
+      { startAt: START }
+    )
+    const opens = view.changes.filter(change => change.from != null)
+    expect(opens).length(1)
+    expect(opens[0].from).deep.equals({
+      videoId: 'v1',
+      sec: 90,
+      wallMs: Z + 120_000,
+      untilSec: 98,
+      untilWallMs: Z + 128_000
+    })
+  })
+
+  it('seeks a highlight on the page by its wall time through the angle’s timeline, past an outage before it', async function () {
+    const moments: Array<{ gameAt?: number; at?: number }> = []
+    await page(
+      [videoOf('v1', START)],
+      {
+        onMoment: (_videoId, moment) => {
+          moments.push(moment)
+        }
+      },
+      {
+        startAt: START,
+        timeline: [
+          [0, Z],
+          [60_000, Z + 90_000]
+        ],
+        highlights: ['Selected single'],
+        highlightWalls: [Z + 120_000]
+      }
+    )
+    const video = inline()
+    drive(video, 0)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+    // Ninety seconds into the media, where its own timeline has 2:00.
+    expect(video.currentTime).equals(90)
+    expect(moments.at(-1)).deep.equals({ gameAt: 120 })
+  })
+
+  it('in the app, opens a highlight on the page at its wall time, the full screen keeping the card’s clock', async function () {
+    asApp()
+    const view = await page(
+      [videoOf('v1', START)],
+      {},
+      {
+        startAt: START,
+        timeline: [
+          [0, Z],
+          [60_000, Z + 90_000]
+        ],
+        highlights: ['Selected single'],
+        highlightWalls: [Z + 120_000]
+      }
+    )
+    drive(inline(), 0)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(
+          '[aria-label="Play highlight: Selected single"]'
+        )!
+        .click()
+    })
+    expect(view.changes.at(-1)?.from).deep.equals({
+      videoId: 'v1',
+      sec: 90,
+      wallMs: Z + 120_000,
+      untilSec: 98,
+      untilWallMs: Z + 128_000
+    })
+  })
+
+  it('opens a recorded game with no moment at its earliest picture, on the angle that has it', async function () {
+    // The page opens on `b`; `a`'s first picture is a minute before zero.
+    await page([b, a], {}, { startAt: START, clock, timelines })
+    const tabs = (): string[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Camera angles"] [role="tab"]'
+        )
+      ].map(tab => tab.getAttribute('aria-selected') ?? '')
+    expect(tabs()).deep.equals(['false', 'true', 'false'])
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(video.currentTime).closeTo(0, 0.01)
+    expect(label()).equals('-1:00')
+  })
+
+  it('lands an older link’s seconds into the video where they were, and says them on the game clock', async function () {
+    const moments: Array<{ gameAt?: number; at?: number }> = []
+    await page(
+      [a],
+      {
+        initialVideoId: 'a',
+        startAtSec: 30,
+        onMoment: (_videoId, moment) => {
+          moments.push(moment)
+        }
+      },
+      { startAt: START, clock, timelines }
+    )
+    const video = inline()
+    drive(video, 0)
+    await loaded(video)
+    expect(video.currentTime).equals(30)
+    // Thirty seconds into `a` is half a minute before zero.
+    expect(moments).deep.equals([{ gameAt: -30 }])
+  })
+
+  it('lands an older grid link’s seconds into the take at the same moment, and rewrites it to the game clock', async function () {
+    const view = await page(
+      [a, b],
+      { angles: ['a', 'b'], audioId: 'a', startAtSec: 90 },
+      { startAt: START, clock, timelines }
+    )
+    // The take began with `a`, a minute before zero: 90 s into it is 0:30.
+    expect(view.changes).deep.includes({ gameAt: 30, at: null })
+    // Read once: drawn again with the address rewritten, nothing more.
+    const writes = view.changes.length
+    await view.rerender({ startAtSec: undefined, gameAt: 30 })
+    expect(view.changes).length(writes)
+    await view.rerender({ angles: undefined, audioId: undefined })
   })
 })

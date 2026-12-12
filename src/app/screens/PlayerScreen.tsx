@@ -147,7 +147,13 @@ export interface PlayerScreenProps {
     videoId: string,
     atSec: number,
     title: string,
-    untilSec?: number
+    untilSec?: number,
+    /**
+     * The play's own wall times, the same on every angle: where the player
+     * opens and stops by the game clock, which the recording's start alone
+     * places late after an outage before the play.
+     */
+    wall?: { startWallMs?: number; endWallMs?: number }
   ) => void
 }
 
@@ -436,7 +442,15 @@ export function PlayerScreen(props: PlayerScreenProps): React.ReactElement {
       highlight.videoId,
       highlight.startOffsetSec,
       highlight.outcome,
-      highlight.endOffsetSec
+      highlight.endOffsetSec,
+      highlight.startWallMs == null
+        ? undefined
+        : {
+            startWallMs: highlight.startWallMs,
+            ...(highlight.endWallMs == null
+              ? {}
+              : { endWallMs: highlight.endWallMs })
+          }
     )
   }, [])
   const renderHighlight = useCallback(

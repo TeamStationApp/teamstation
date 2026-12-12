@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import { afterEach, describe, it } from 'mocha'
+import { afterEach, beforeEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -13,6 +13,7 @@ import {
   type LogoPlacement
 } from '../../common/nodeSettings'
 import type { GameSponsors } from '../../common/sponsors/types'
+import type { GameClock } from '../../common/wallTimeline'
 import {
   boardStep,
   layOutBoards,
@@ -95,6 +96,16 @@ async function grid(options: {
   playable?: boolean
   /** The game's sponsorship, as the game screen read it. */
   sponsors?: GameSponsors
+  /** The angles shown; all four by default. */
+  ids?: string[]
+  /** The moment the grid opens on. */
+  atMs?: number
+  /** What the game clock answers; refused (404) without it. */
+  gameClock?: GameClock
+  /** Angles' timelines, in place of the ones each is given here. */
+  timelines?: Record<string, Array<[number, number]>>
+  /** Leaves the players where they open, rather than twenty seconds in. */
+  unmoved?: boolean
 }): Promise<void> {
   await windowSize(options.width, options.height)
   const server = overlayServer()
@@ -104,11 +115,15 @@ async function grid(options: {
   server.timelines.set('b', wallTimelineOf([[0, OVERLAY_T0 + 90_000]]))
   server.timelines.set('c', wallTimelineOf([[0, OVERLAY_T0]]))
   server.timelines.set('d', wallTimelineOf([[0, OVERLAY_T0]]))
+  for (const [id, anchors] of Object.entries(options.timelines ?? {}))
+    server.timelines.set(id, wallTimelineOf(anchors))
   server.steps.set('g1', options.steps ?? STEPS)
   const client = new TeamStationClient({
     baseUrl: '/api/v1',
     fetch: server.fetch
   })
+  const gameClock = options.gameClock
+  if (gameClock != null) client.gameClock = async () => gameClock
   client.playback =
     options.playable === true
       ? async videoId => ({
@@ -131,9 +146,10 @@ async function grid(options: {
           client={client}
           gameId={'gameId' in options ? options.gameId : 'g1'}
           sponsors={options.sponsors}
-          videos={IDS.map(angle)}
-          order={IDS}
+          videos={(options.ids ?? IDS).map(angle)}
+          order={options.ids ?? IDS}
           audioId="b"
+          atMs={options.atMs}
           zoomedId={null}
           onChange={() => undefined}
           onClose={() => undefined}
@@ -142,6 +158,7 @@ async function grid(options: {
     )
   })
   await settle(60)
+  if (options.unmoved === true) return
   // Twenty seconds into every angle: the heard one's frame is 110 s on the
   // wall by its own timeline.
   for (const video of document.querySelectorAll('video'))
@@ -334,6 +351,129 @@ describe('the board over the phone’s grid (C5)', function () {
           Object.defineProperty(media, name, descriptor)
       }
     })
+})
+
+describe('the phone’s grid on the game clock (M4)', function () {
+  afterEach(unmount)
+
+  const T0 = OVERLAY_T0
+  /** The game starts a minute after a's first picture; b, later, has a hole. */
+  const clock: GameClock = {
+    zeroMs: T0 + 60_000,
+    firstPictureMs: T0,
+    angles: [
+      {
+        videoId: 'a',
+        label: 'Angle a',
+        spans: [[T0, T0 + 600_000]],
+        source: 'sei',
+        confidence: 'frame',
+        live: false,
+        throughMs: 600_000,
+        unplaceable: false
+      },
+      {
+        videoId: 'b',
+        label: 'Angle b',
+        spans: [
+          [T0 + 90_000, T0 + 190_000],
+          [T0 + 198_000, T0 + 698_000]
+        ],
+        source: 'sei',
+        confidence: 'frame',
+        live: false,
+        throughMs: 600_000,
+        unplaceable: false
+      }
+    ],
+    live: false
+  }
+
+  /** The phone's grid on b alone at `atMs`, its player opened. */
+  const lateAngle = async (atMs: number): Promise<HTMLElement> => {
+    await grid({
+      Grid: PhoneGrid,
+      width: 402,
+      height: 874,
+      playable: true,
+      ids: ['b'],
+      atMs,
+      gameClock: clock,
+      // b placed 90 s in, its camera away 8 s after 100 s.
+      timelines: {
+        b: [
+          [0, T0 + 90_000],
+          [100_000, T0 + 198_000]
+        ]
+      },
+      unmoved: true
+    })
+    const [video] = document.querySelectorAll('video')
+    await act(async () => {
+      Object.defineProperty(video, 'readyState', {
+        configurable: true,
+        value: 1
+      })
+      video.dispatchEvent(new window.Event('loadedmetadata'))
+    })
+    await settle(60)
+    let tile: HTMLElement | null = video.parentElement
+    while (
+      tile != null &&
+      tile.querySelector('[data-testid="parkedNotice"]') == null
+    )
+      tile = tile.parentElement
+    return tile ?? video.parentElement!
+  }
+  const notice = (tile: HTMLElement): string | null =>
+    tile.querySelector('[data-testid="parkedNotice"]')?.textContent ?? null
+
+  // The test DOM's players neither play nor pause.
+  const media = window.HTMLMediaElement.prototype
+  let held: Array<readonly [string, PropertyDescriptor]> = []
+  beforeEach(function () {
+    held = (['play', 'pause'] as const).map(
+      name => [name, Object.getOwnPropertyDescriptor(media, name)!] as const
+    )
+    Object.defineProperty(media, 'play', {
+      configurable: true,
+      value: async () => undefined
+    })
+    Object.defineProperty(media, 'pause', {
+      configurable: true,
+      value: () => undefined
+    })
+  })
+  afterEach(function () {
+    for (const [name, descriptor] of held)
+      Object.defineProperty(media, name, descriptor)
+  })
+
+  it('reads the clock from the game’s start with only the late angle on screen', async function () {
+    await lateAngle(T0 + 120_000)
+    const label = document.querySelector('[data-testid="gameClockLabel"]')
+    // A minute after the game's start, though half a minute into b.
+    expect(label?.textContent).equals('0:01:00')
+    // The window's end, from the game's start: b's last picture.
+    expect(document.body.textContent).includes('0:10:38')
+    expect(document.querySelectorAll('[data-testid="trackStrip-b"]')).lengthOf(
+      2
+    )
+  })
+
+  it('shows the hole notice on a tile in its own hole', async function () {
+    expect(notice(await lateAngle(T0 + 193_000))).equals(lstrings.angles_hole)
+  })
+
+  it('shows the notice as before a tile’s start and after its end', async function () {
+    expect(notice(await lateAngle(T0 + 30_000))).equals(
+      lstrings.angles_not_recording_yet
+    )
+    await unmount()
+    expect(notice(await lateAngle(T0 + 699_000))).equals(
+      lstrings.angles_stopped
+    )
+  })
 })
 
 describe('the phone’s grid and the browser’s place the board alike (U39)', function () {

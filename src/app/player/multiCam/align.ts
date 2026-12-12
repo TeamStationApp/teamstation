@@ -225,9 +225,10 @@ export type Correction =
 
 /**
  * Why a tile is held where it is: the moment is before its camera started,
- * after it stopped, or — live — past the newest footage it has yet.
+ * after it stopped, in one of its holes (a stretch its recording has no
+ * pictures for, `spanAt`), or — live — past the newest footage it has yet.
  */
-export type ParkReason = 'beforeStart' | 'afterEnd' | 'notYet'
+export type ParkReason = 'beforeStart' | 'afterEnd' | 'hole' | 'notYet'
 
 export interface FollowerState {
   video: AngleVideo

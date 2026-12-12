@@ -5,7 +5,7 @@ import { useTheme } from '../theme/ThemeContext'
 import {
   type BarAngle,
   barHeightRem,
-  clock,
+  barReading,
   getBarStyles,
   JumpToPresent,
   type MultiCamBarProps,
@@ -27,7 +27,7 @@ export { barHeightRem, type BarAngle, type MultiCamBarProps }
 export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
   const { window: take, atMs, angles, onTrackRect, visible, frame } = props
   const styles = getBarStyles(useTheme())
-  const span = Math.max(1, take.toMs - take.fromMs)
+  const reading = barReading(take, atMs, props.zeroMs)
   const left = frame?.left ?? 0
   // The track's place in the bar, from its own layout; its place in the
   // press layer also moves with the frame, which its layout does not see.
@@ -59,16 +59,19 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
       importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
     >
       <View pointerEvents="box-none" style={styles.bar}>
-        <Text pointerEvents="none" style={styles.time}>
-          {clock(atMs - take.fromMs)}
+        <Text testID="gameClockLabel" pointerEvents="none" style={styles.time}>
+          {reading.at}
         </Text>
         <View
           accessibilityRole="adjustable"
           accessibilityLabel="Position in the game"
+          // In signed seconds from the game's start, read out as the label
+          // reads (`barReading`).
           accessibilityValue={{
-            min: 0,
-            max: Math.round(span / 1000),
-            now: Math.round((atMs - take.fromMs) / 1000)
+            min: reading.min,
+            max: reading.max,
+            now: reading.now,
+            text: reading.at
           }}
           pointerEvents="none"
           style={{ flex: 1, height: 24 }}
@@ -84,7 +87,7 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
           <TrackStrips take={take} atMs={atMs} angles={angles} />
         </View>
         <Text pointerEvents="none" style={styles.time}>
-          {clock(take.toMs - take.fromMs)}
+          {reading.end}
         </Text>
         {props.onJumpToPresent != null ? (
           <JumpToPresent

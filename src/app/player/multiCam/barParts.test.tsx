@@ -7,11 +7,13 @@ import { defaultScoreboardSettings } from '../../../common/nodeSettings'
 import { getTheme, ThemeProvider, useTheme } from '../../theme/ThemeContext'
 import { MultiCamBar } from '../MultiCamBar'
 import {
+  barReading,
   clock,
   ExitButton,
   exitClearance,
   exitTopClear,
   fractionOf,
+  gameLabel,
   gridControls,
   TrackStrips
 } from './barParts'
@@ -87,6 +89,35 @@ describe('the multi-camera bar’s parts', function () {
     expect(fractionOf(take, 20_000)).equals(1)
   })
 
+  it('reads the game clock signed from its start, beside the take’s clock, unchanged', function () {
+    expect(gameLabel(0)).equals('0:00:00')
+    expect(gameLabel(60_000)).equals('0:01:00')
+    expect(gameLabel(-60_000)).equals('-1:00')
+    expect(gameLabel(-3_600_000)).equals('-1:00:00')
+    // `clock` stays as it was, for a recording no clock places.
+    expect(clock(60_000)).equals('1:00')
+    expect(clock(-60_000)).equals('0:00')
+  })
+
+  it('says the bar’s times and value from the game’s start, or on the take’s own clock with none', function () {
+    const take = { fromMs: 10_000, toMs: 190_000 }
+    // The game starts a minute after the first picture.
+    expect(barReading(take, 40_000, 70_000)).deep.equals({
+      at: '-0:30',
+      end: '0:02:00',
+      min: -60,
+      max: 120,
+      now: -30
+    })
+    expect(barReading(take, 40_000, null)).deep.equals({
+      at: '0:30',
+      end: '3:00',
+      min: 0,
+      max: 180,
+      now: 30
+    })
+  })
+
   it('draws a strip per angle, the part played and the playhead', async function () {
     host = document.createElement('div')
     document.body.appendChild(host)
@@ -99,8 +130,15 @@ describe('the multi-camera bar’s parts', function () {
             take={take}
             atMs={25_000}
             angles={[
-              { id: 'A', name: 'A', fromMs: 0, toMs: 100_000 },
-              { id: 'B', name: 'B', fromMs: 50_000, toMs: 100_000 }
+              { id: 'A', name: 'A', spans: [[0, 100_000]] },
+              {
+                id: 'B',
+                name: 'B',
+                spans: [
+                  [50_000, 60_000],
+                  [70_000, 100_000]
+                ]
+              }
             ]}
           />
         </ThemeProvider>
@@ -110,8 +148,22 @@ describe('the multi-camera bar’s parts', function () {
       node => node.style.width
     )
     expect(widths).includes('100%')
-    expect(widths).includes('50%')
     expect(widths).includes('25%')
+    // B's two spans are two `coverage` segments on its row, with its hole
+    // between them as a gap.
+    const strips = (id: string): HTMLElement[] =>
+      Array.from(
+        host!.querySelectorAll<HTMLElement>(`[data-testid="trackStrip-${id}"]`)
+      )
+    expect(strips('A')).lengthOf(1)
+    const [first, second] = strips('B')
+    const percent = (value: string): number => Number.parseFloat(value)
+    expect(percent(first.style.left)).closeTo(50, 1e-9)
+    expect(percent(first.style.width)).closeTo(10, 1e-9)
+    expect(percent(second.style.left)).closeTo(70, 1e-9)
+    expect(percent(second.style.width)).closeTo(30, 1e-9)
+    expect(first.style.top).equals(second.style.top)
+    expect(first.style.top).not.equals(strips('A')[0].style.top)
   })
 
   it('shows the way out at the top right only while asked, and it closes', async function () {

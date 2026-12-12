@@ -85,6 +85,7 @@ import { attachHls } from '../player/attachHls'
 import { playerDebug } from '../player/debugFlag'
 import { playerEngine } from '../player/engine'
 import { seekTo } from '../player/explicitSeek'
+import { type GameClock, gameLabel, gameSeconds } from '../player/gameClock'
 import { heldSource } from '../player/heldSource'
 import { livePlaybackRetryDelay } from '../player/liveRejoin'
 import { multiAngleSupported } from '../player/multiCam/support'
@@ -93,7 +94,7 @@ import { MultiCamView } from '../player/MultiCamView'
 import { playableHere } from '../player/playable'
 import { playbackOutcome, startFetchLog } from '../player/playbackFetchLog'
 import { markSeek, playbackOf } from '../player/playbackSession'
-import { PlayerSurface } from '../player/PlayerSurface'
+import { type CardHandle, PlayerSurface } from '../player/PlayerSurface'
 import { pictureRect } from '../player/scoreboardOverlay/overlayLayout'
 import { SinglePlayerReadout } from '../player/SinglePlayerReadout'
 import { useGameSponsors } from '../player/sponsors/useGameSponsors'
@@ -197,10 +198,31 @@ export interface GameScreenProps {
   onTitle?: (title: string) => void
   /** Which of the game's videos to open, from the address. */
   initialVideoId?: string
-  /** Where in it to start, in seconds, from the address. */
+  /**
+   * Where in it to start, in seconds, from an older address (`t=`): seconds
+   * into `initialVideoId`, or into the take of `angles`. Read with that
+   * meaning, placed on the game clock and rewritten to `gameAt`.
+   */
   startAtSec?: number
-  /** Tells the shell where the reader now is, so the address can say so. */
-  onMoment?: (videoId: string, atSec: number) => void
+  /**
+   * The moment from the address (`gt=`): signed seconds from the game's
+   * start, the same moment on every angle.
+   */
+  gameAt?: number
+  /**
+   * A highlight's own wall times, chosen on another page beside
+   * `startAtSec` and `highlightUntil`: the moment the player opens at and
+   * where it stops, which the recording's start alone cannot place after an
+   * outage. Never written to the address.
+   */
+  startAtWallMs?: number
+  highlightUntilWallMs?: number
+  /**
+   * Tells the shell where the reader now is, so the address can say so: on
+   * the game clock (`gameAt`), or, for a recording no clock places, seconds
+   * into it (`at`).
+   */
+  onMoment?: (videoId: string, moment: { gameAt?: number; at?: number }) => void
   /**
    * Tells the shell which half is showing.
    *
@@ -228,12 +250,17 @@ export interface GameScreenProps {
     audio?: string | null
     zoom?: string | null
     /**
-     * Seconds into the take, for a link to a moment of the grid. `null`
-     * clears it: beside `video=` the same parameter means seconds into one
-     * file, so a take's moment left behind on a closed grid would seek the
-     * single player to a number that means nothing in it.
+     * An older link's seconds into the take. `null` clears it: beside
+     * `video=` the same parameter means seconds into one file, so a take's
+     * moment left behind on a closed grid would seek the single player to a
+     * number that means nothing in it.
      */
     at?: number | null
+    /**
+     * The grid's moment on the game clock, signed seconds from the game's
+     * start (`gt=`), for a link to it. `null` clears it.
+     */
+    gameAt?: number | null
     /**
      * The videos page's picture the player is opened from, and where it was:
      * the player opens on that moment. `null` clears it, on the way out.
@@ -425,6 +452,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     onTitle,
     initialVideoId,
     startAtSec,
+    gameAt,
     onMoment,
     onTab,
     angles,
@@ -467,6 +495,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     autoPlay === 'live' ||
     initialVideoId != null ||
     startAtSec != null ||
+    gameAt != null ||
     (angles?.length ?? 0) > 0
       ? 'watch'
       : undefined)
@@ -1435,6 +1464,54 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     )
   }
 
+  /** The card's hold on the game clock: the moment it shows, and parking. */
+  const cardRef = useRef<CardHandle | null>(null)
+  /** The selected angle's mapping, which the card reads as it places a moment. */
+  const selectedMapping = useRef<() => WallMapping | null>(() => null)
+  selectedMapping.current = () => (video == null ? null : inlineMapping(video))
+  const cardMapping = useCallback(
+    (): WallMapping | null => selectedMapping.current(),
+    []
+  )
+  /** The game's clock as the card has it, for where a recorded game opens. */
+  const [cardClock, setCardClock] = useState<GameClock | null>(null)
+  /**
+   * Zero on the game clock: the game's start, from the game the page holds,
+   * so the highlight rows read it without asking the clock's route.
+   */
+  const startParsed = game?.startAt == null ? NaN : Date.parse(game.startAt)
+  const zeroMs = Number.isFinite(startParsed) ? startParsed : null
+  /**
+   * What the address says for wall time `wallMs` on `of`, at `sec` into it:
+   * the signed seconds from the game's start, or, for a recording no clock
+   * places (no start) or a game with no start, the seconds into it.
+   */
+  const momentOf = (
+    of: VideoSummary,
+    wallMs: number | null | undefined,
+    sec: number
+  ): { gameAt: number } | { at: number } =>
+    of.startAt != null && wallMs != null && zeroMs != null
+      ? { gameAt: gameSeconds({ zeroMs }, wallMs) }
+      : { at: Math.max(0, Math.round(sec)) }
+
+  /**
+   * An older link's seconds into the selected video, once landed there: the
+   * address rewritten in place to say the same moment on the game clock.
+   * Through a ref, as the attach effect reads everything it does not attach.
+   */
+  const rewriteLink = useRef<(linkAt: number) => void>(() => undefined)
+  rewriteLink.current = linkAt => {
+    const linked = placeFor.current.video
+    if (linked == null) return
+    const moment = momentOf(
+      linked,
+      inlineMapping(linked).wallAt(linkAt),
+      linkAt
+    )
+    if ('gameAt' in moment) onMoment?.(linked.id, moment)
+  }
+
   useEffect(() => {
     const element = playerNode
     if (element == null) return
@@ -1698,6 +1775,18 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           if (!metadata) return
           const by = mapping()
           if (by == null) return
+          // The angle has no pictures at that moment: the card parks under
+          // its notice, its clock running on, and hands back at the next.
+          if (
+            cardRef.current?.parkAt(wallMs, resume.playing || playOnEntry) ===
+            true
+          ) {
+            for (const name of events) element.removeEventListener(name, land)
+            element.removeEventListener('loadedmetadata', loaded)
+            stop()
+            setResumeAt(undefined)
+            return
+          }
           let target =
             landingSec(placed, by, wallMs, placed.status === 'live') ??
             resumeSecondsAt(placed, wallMs, element.duration)
@@ -1768,6 +1857,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         if (aimedAt.current != null) return
         element.currentTime = linkAt
         if (playOnEntry || autoPlayRef.current !== false) play()
+        // An older link's seconds into the video, placed: the address says
+        // the same moment on the game clock from here on.
+        rewriteLink.current(linkAt)
       }
       if (element.readyState >= HAVE_METADATA) jump()
       else element.addEventListener('loadedmetadata', jump, { once: true })
@@ -1825,7 +1917,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       setVideo(next)
       // Public previews have no player, but their selected camera still belongs
       // in the address so sign-in can return to it.
-      if (next.id !== current?.id) onMoment?.(next.id, 0)
+      if (next.id !== current?.id) onMoment?.(next.id, { at: 0 })
       return
     }
     // Worked out before the swap, and handed to the effect that attaches the
@@ -1839,20 +1931,24 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     const sec = sameMoment(current, next, player.currentTime, {
       from: fromMapping
     })
+    // A parked card's moment is its cursor's, not the paused picture's.
+    const held = cardRef.current?.parked() ?? null
+    const playing = held?.playing ?? !player.paused
     const wallMs =
       current.startAt == null || next.startAt == null
         ? null
-        : switchTarget(current, fromMapping, player.currentTime)
+        : (held?.wallMs ??
+          switchTarget(current, fromMapping, player.currentTime))
     setResumeAt(
       wallMs == null
-        ? { videoId: next.id, sec, playing: !player.paused }
-        : { videoId: next.id, wallMs, playing: !player.paused }
+        ? { videoId: next.id, sec, playing }
+        : { videoId: next.id, wallMs, playing }
     )
     setVideo(next)
     // The address names the angle, so it has to follow the angle. Without
     // this it went on naming the one you switched away from, and copying the
     // link mid-game handed somebody a different camera.
-    onMoment?.(next.id, Math.round(sec))
+    onMoment?.(next.id, momentOf(next, wallMs, sec))
   }
 
   /**
@@ -1860,23 +1956,35 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
    * videos page's picture has no controls of its own, and a tap on it is
    * what watching it means.
    */
-  const openPlayer = (sec: number, untilSec?: number): void => {
+  const openPlayer = (
+    sec: number,
+    untilSec?: number,
+    wall: { wallMs?: number; untilWallMs?: number } = {}
+  ): void => {
     if (video == null) return
-    // Its wall times by its own mapping, which knows where a stream's gaps
-    // and discontinuities are, as its start time does not.
+    // Its wall times as given (a highlight's own), else the card's moment
+    // (its cursor's while parked), else by its own mapping, which knows
+    // where a stream's gaps and discontinuities are, as its start time does
+    // not. The full screen opens on that moment of the game clock.
     const mapping = inlineMapping(video)
+    const wallMs =
+      wall.wallMs ?? cardRef.current?.parked()?.wallMs ?? mapping.wallAt(sec)
     onAngles?.({
       angles: [video.id],
       audio: video.id,
       zoom: null,
       at: null,
+      gameAt: null,
       from: {
         videoId: video.id,
         sec,
-        wallMs: mapping.wallAt(sec),
+        wallMs,
         ...(untilSec == null
           ? {}
-          : { untilSec, untilWallMs: mapping.wallAt(untilSec) })
+          : {
+              untilSec,
+              untilWallMs: wall.untilWallMs ?? mapping.wallAt(untilSec)
+            })
       },
       highlightUntil: null
     })
@@ -1890,21 +1998,44 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     }
     setActiveEventId(highlight.eventId)
     setChosen(highlight)
+    // The play's own moment, the same on every angle, through the selected
+    // angle's mapping where it follows the recording's own wall clocks (its
+    // timeline or its stream's dates); where it has only its start, the
+    // server's placement of the play in it, which its anchors made.
+    const wallMs = highlight.startWallMs
+    const mapping = video == null ? null : inlineMapping(video)
+    const placedBy = (at: number | undefined, fallback: number): number =>
+      at == null ||
+      mapping == null ||
+      mapping.source === 'start' ||
+      mapping.source === 'media'
+        ? fallback
+        : (mapping.secAt(at) ?? fallback)
+    const startSec = placedBy(wallMs, highlight.startOffsetSec)
+    const endSec =
+      highlight.endOffsetSec == null
+        ? undefined
+        : placedBy(highlight.endWallMs, highlight.endOffsetSec)
     // The address follows, so the moment somebody is looking at is the moment
     // they can send to somebody else.
-    if (video != null)
-      onMoment?.(video.id, Math.round(highlight.startOffsetSec))
+    if (video != null) onMoment?.(video.id, momentOf(video, wallMs, startSec))
     // The picture goes there too: in the app so it is there on the way back,
-    // in a browser because that is where it is watched.
+    // in a browser because that is where it is watched. Where the angle has
+    // no pictures of the play, the card parks there under its notice.
     const player = playerRef.current
-    if (player != null) seekTo(player, highlight.startOffsetSec)
+    const parks =
+      wallMs != null && cardRef.current?.parkAt(wallMs, true) === true
+    if (player != null && !parks) seekTo(player, startSec)
     // Only when it can play here at all, as the picture's own tap: otherwise
     // the player opens on a picture that can only say it cannot.
     if (playback?.url == null || !playable) return
     // In the app, watched in the full-screen player from the play on, which
     // closes at the highlight's end. In a browser, in the picture, where it is.
     if (highlightOpensFullScreen()) {
-      openPlayer(highlight.startOffsetSec, highlight.endOffsetSec)
+      openPlayer(startSec, endSec, {
+        wallMs,
+        untilWallMs: highlight.endWallMs
+      })
       return
     }
     // The viewer has chosen where to be: a re-attach later (an address
@@ -1916,11 +2047,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     setCardSound(true)
     if (player == null) return
     player.muted = false
+    // Parked, the picture waits under the notice for the angle's next one.
+    if (parks) return
     player.play().catch(() => undefined)
     // A seek made before the stream has said how long it is can be dropped:
     // made again, and played, once it has.
     if (player.readyState < HAVE_METADATA) {
-      const at = highlight.startOffsetSec
+      const at = startSec
       aimedAt.current = at
       const land = (): void => {
         if (aimedAt.current !== at) return
@@ -1940,19 +2073,20 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     latestJump.current(highlight)
   }, [])
   const highlightExtraData = useMemo(
-    () => ({ activeEventId, signedIn: props.signedIn }),
-    [activeEventId, props.signedIn]
+    () => ({ activeEventId, signedIn: props.signedIn, zeroMs }),
+    [activeEventId, props.signedIn, zeroMs]
   )
   const renderHighlight = useCallback(
     (highlight: Highlight) => (
       <HighlightRow
         highlight={highlight}
+        zeroMs={zeroMs}
         active={highlight.eventId === activeEventId}
         disabled={props.signedIn === null}
         onJump={jump}
       />
     ),
-    [activeEventId, jump, props.signedIn]
+    [activeEventId, jump, props.signedIn, zeroMs]
   )
 
   // A highlight chosen on another page opens here straight into the player in
@@ -1965,8 +2099,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   // copy of the game that does not list it yet, only waits.
   const highlightUntil = props.highlightUntil
   const highlightVideo = useRef<string | undefined>(undefined)
-  if (highlightUntil == null) highlightVideo.current = undefined
-  else highlightVideo.current ??= initialVideoId
+  // And its moment, as the page opened: the address's older `t=` is
+  // rewritten to the game clock once the picture has landed there.
+  const highlightAt = useRef<number | undefined>(undefined)
+  if (highlightUntil == null) {
+    highlightVideo.current = undefined
+    highlightAt.current = undefined
+  } else {
+    highlightVideo.current ??= initialVideoId
+    highlightAt.current ??= startAtSec
+  }
   useEffect(() => {
     if (highlightUntil == null || video == null || standDown) return
     if (video.id !== highlightVideo.current) return
@@ -1980,7 +2122,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       onAngles?.({ highlightUntil: null })
       return
     }
-    openPlayer(startAtSec ?? 0, highlightUntil)
+    // At the highlight's own wall times where the page it was chosen on
+    // gave them: a recording's start alone places it late after an outage.
+    openPlayer(highlightAt.current ?? 0, highlightUntil, {
+      wallMs: props.startAtWallMs,
+      untilWallMs: props.highlightUntilWallMs
+    })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [highlightUntil, video?.id, playback?.url, playable, standDown])
 
@@ -2009,6 +2156,102 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     video?.status === 'live' ||
       game?.videos.some(each => each.status === 'live') === true
   )
+
+  /**
+   * The address's moment, read once as the page opens on a game: `gt=` on
+   * the game clock lands the picture there by its wall time, as an angle
+   * switch does, parking where the angle has no pictures. An older `t=`
+   * beside `video=` is the link branch's seconds into the video (rewritten
+   * there once landed); beside `angles=` the grid's, rewritten below.
+   */
+  const linkRead = useRef<string | null>(null)
+  useEffect(() => {
+    if (linkRead.current === gameId || game == null || video == null) return
+    linkRead.current = gameId
+    if (gameAt == null || zeroMs == null || video.startAt == null) return
+    if ((angles?.length ?? 0) > 0) return
+    startedFromLink.current = true
+    setResumeAt({
+      videoId: video.id,
+      wallMs: zeroMs + gameAt * 1000,
+      playing: autoPlay !== false
+    })
+    // Only as the page opens on the game.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, game != null, video?.id, zeroMs])
+  // An older grid link's seconds into the take its angles covered, placed on
+  // the game clock and the address rewritten to say it there, in place.
+  const takeRewritten = useRef<string | null>(null)
+  useEffect(() => {
+    if (
+      takeRewritten.current === gameId ||
+      game == null ||
+      zeroMs == null ||
+      !showAngles ||
+      gameAt != null ||
+      from != null ||
+      startAtSec == null ||
+      startAtSec <= 0
+    )
+      return
+    const take = windowOf(
+      placedAlone(
+        (angles ?? [])
+          .map(id => game.videos.find(one => one.id === id))
+          .filter((one): one is VideoSummary => one != null)
+      )
+    )
+    if (take == null) return
+    takeRewritten.current = gameId
+    onAngles?.({
+      gameAt: gameSeconds({ zeroMs }, take.fromMs + startAtSec * 1000),
+      at: null
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gameId, game, zeroMs, showAngles, gameAt, from, startAtSec])
+  /**
+   * A recorded game opened with no moment of its own opens at its earliest
+   * picture (`firstPictureMs`), even before the game's start, on the angle
+   * that has it: by its wall time, the angle switch's own path.
+   */
+  const openedFirst = useRef<string | null>(null)
+  useEffect(() => {
+    if (cardClock == null || game == null || video == null) return
+    if (openedFirst.current === gameId) return
+    openedFirst.current = gameId
+    const firstMs = cardClock.firstPictureMs
+    if (cardClock.live || firstMs == null) return
+    if (
+      initialVideoId != null ||
+      gameAt != null ||
+      (startAtSec ?? 0) > 0 ||
+      props.highlightUntil != null ||
+      resumeAtRef.current != null ||
+      startedFromLink.current
+    )
+      return
+    const first = cardClock.angles.find(
+      angle =>
+        !angle.unplaceable &&
+        angle.spans.length > 0 &&
+        angle.spans[0][0] === firstMs
+    )
+    if (first == null || first.videoId === video.id) return
+    const next = game.videos.find(one => one.id === first.videoId)
+    const player = playerRef.current
+    // Only the opening: a picture the viewer has watched on stays.
+    if (next == null || (player != null && player.currentTime > 1)) return
+    setResumeAt({
+      videoId: next.id,
+      wallMs: firstMs,
+      playing:
+        viewerWants.current ||
+        (player != null && !player.paused) ||
+        autoPlay === true
+    })
+    setVideo(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardClock, gameId, game != null, video?.id])
 
   if (error != null) {
     // A heading and a reason, not a full stop on its own. A deep link to a
@@ -2436,6 +2679,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           scoreboard={pictureBoard}
           sponsors={sponsors}
           gameId={gameId}
+          mapping={cardMapping}
+          onClock={setCardClock}
+          handle={cardRef}
           playable={playback?.url != null && playable}
           onOpen={
             playback?.url == null || !playable
@@ -2655,12 +2901,10 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   ) : null
 
   /**
-   * The take the chosen angles cover, so a moment can be written down.
-   *
-   * `t` means seconds into the game the angles are of — the same axis the
-   * grid's own scrubber is drawn on — rather than seconds into any one file,
-   * which is what it means beside `video=`. Only one of the two is ever on an
-   * address.
+   * The take the chosen angles covered, for an older link's moment: its `t`
+   * meant seconds into it, from the first of them to start, where beside
+   * `video=` it means seconds into one file. Read with that meaning, placed,
+   * and rewritten to the game clock (`gameAt`).
    */
   const takeWindow = showAngles
     ? windowOf(
@@ -2692,6 +2936,16 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       ? null
       : (from.untilWallMs ??
         (fromMs == null ? null : fromMs + (from.untilSec - from.sec) * 1000))
+  /**
+   * The grid's moment from the address: `gt=` on the game clock, or an older
+   * `t=` into the take the angles covered.
+   */
+  const linkWallMs =
+    gameAt != null && zeroMs != null
+      ? zeroMs + gameAt * 1000
+      : takeWindow != null && startAtSec != null && startAtSec > 0
+        ? takeWindow.fromMs + startAtSec * 1000
+        : null
 
   const multiCam = showAngles ? (
     <MultiCamView
@@ -2707,13 +2961,13 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       // fought them. An address that still names one is ignored.
       zoomedId={null}
       endAtMs={endAtMs}
-      atMs={
-        fromMs ??
-        (takeWindow != null && startAtSec != null && startAtSec > 0
-          ? takeWindow.fromMs + startAtSec * 1000
-          : undefined)
-      }
+      atMs={fromMs ?? linkWallMs ?? undefined}
       onMoment={wallMs => {
+        // On the game clock: the same moment on every angle and platform.
+        if (zeroMs != null) {
+          onAngles?.({ gameAt: gameSeconds({ zeroMs }, wallMs), at: null })
+          return
+        }
         if (takeWindow == null) return
         onAngles?.({
           at: Math.max(0, Math.round((wallMs - takeWindow.fromMs) / 1000))
@@ -2767,6 +3021,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
           audio: null,
           zoom: null,
           at: null,
+          gameAt: null,
           from: null
         })
       }}
@@ -2967,14 +3222,24 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
   )
 }
 
-/** One play: its picture and what happened, which seeks the video to it. */
+/**
+ * One play: its picture and what happened, which seeks the video to it.
+ *
+ * Its time is the play's on the game clock, `gameLabel` of its own wall time
+ * from the game's start (`zeroMs`, the game's `startAt`): the label the card
+ * shows there, the same on every angle. Read from the game the page holds,
+ * not from the clock's route, so a guest's and a non-member's rows read the
+ * same and ask for nothing. A play with no wall time (an older server) keeps
+ * its seconds into the recording.
+ */
 const HighlightRow = memo(function HighlightRow(props: {
   highlight: Highlight
+  zeroMs: number | null
   active: boolean
   disabled: boolean
   onJump: (highlight: Highlight) => void
 }): React.ReactElement {
-  const { highlight, active, onJump, disabled } = props
+  const { highlight, zeroMs, active, onJump, disabled } = props
   const styles = getStyles(useTheme())
   return (
     <Pressable
@@ -2994,7 +3259,11 @@ const HighlightRow = memo(function HighlightRow(props: {
     >
       <VideoPoster
         uri={highlight.stillUrl}
-        time={timecode(highlight.startOffsetSec)}
+        time={
+          highlight.startWallMs != null && zeroMs != null
+            ? gameLabel(highlight.startWallMs - zeroMs)
+            : timecode(highlight.startOffsetSec)
+        }
       />
       <EventTagText
         text={highlight.title}

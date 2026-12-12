@@ -30,6 +30,7 @@ import {
   gridRotation,
   type NativeOrientation
 } from './multiCam/orientationLock'
+import { ParkedNotice } from './multiCam/ParkedNotice'
 import {
   type PlayerLayout,
   playerLayout,
@@ -587,6 +588,7 @@ function MultiCamGrid(
               window={mc.take}
               atMs={mc.atWallMs}
               angles={mc.barAngles(mc.take)}
+              zeroMs={mc.zeroMs}
               onTrackRect={setTrackRect}
               visible={mc.scrubShown}
               frame={{
@@ -752,11 +754,9 @@ function Tile(props: {
       unplaceable ||
       waiting ||
       !hasPicture ? (
-        <View style={styles.tileParked}>
-          <Text style={styles.tileParkedText}>
-            {tileNotice({ unavailable, unplaceable, parked, waiting })}
-          </Text>
-        </View>
+        <ParkedNotice
+          text={tileNotice({ unavailable, unplaceable, parked, waiting })}
+        />
       ) : null}
     </View>
   )
@@ -812,23 +812,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     borderWidth: 3,
     borderColor: theme.activeColor
-  },
-  tileParked: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.55)'
-  },
-  tileParkedText: {
-    color: '#ffffff',
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.8125),
-    textAlign: 'center',
-    paddingHorizontal: theme.rem(theme.spaceSmRem)
   },
   notice: {
     position: 'absolute',

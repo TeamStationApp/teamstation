@@ -142,6 +142,12 @@ export interface PictureScoreboardProps {
    * until it ends, and then the one kept comes back.
    */
   reelPlaying?: boolean
+  /**
+   * A wall time the picture's own does not give: the card's wall cursor
+   * while its picture is parked with no footage at the moment. Null while
+   * the picture carries the moment.
+   */
+  heldWall?: () => number | null
 }
 
 /**
@@ -168,7 +174,10 @@ export function PictureScoreboard(
   useEffect(() => {
     onTimeline?.(timeline)
   }, [onTimeline, timeline])
+  const { heldWall } = props
   const wallNow = (): number | null => {
+    const held = heldWall?.() ?? null
+    if (held != null) return held
     const video = videoRef.current
     if (video == null || timeline == null) return null
     return wallAt(timeline.anchors, video.currentTime * 1000)

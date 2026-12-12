@@ -5,7 +5,7 @@ import { useTheme } from '../theme/ThemeContext'
 import {
   type BarAngle,
   barHeightRem,
-  clock,
+  barReading,
   getBarStyles,
   JumpToPresent,
   type MultiCamBarProps as SharedBarProps,
@@ -60,7 +60,7 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
     frame
   } = props
   const styles = getBarStyles(useTheme())
-  const span = Math.max(1, take.toMs - take.fromMs)
+  const reading = barReading(take, atMs, props.zeroMs)
 
   // Where the track is, for a press on the bottom row of the press grid to
   // land where the finger is on it: on mount, and again whenever the window
@@ -117,16 +117,19 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
       onFocusCapture={onInteract}
     >
       <View pointerEvents="box-none" style={styles.bar}>
-        <Text pointerEvents="none" style={styles.time}>
-          {clock(atMs - take.fromMs)}
+        <Text testID="gameClockLabel" pointerEvents="none" style={styles.time}>
+          {reading.at}
         </Text>
         <div
           ref={trackRef}
           role="slider"
           aria-label="Position in the game"
-          aria-valuemin={0}
-          aria-valuemax={Math.round(span / 1000)}
-          aria-valuenow={Math.round((atMs - take.fromMs) / 1000)}
+          // In signed seconds from the game's start, announced as the label
+          // reads (`barReading`).
+          aria-valuemin={reading.min}
+          aria-valuemax={reading.max}
+          aria-valuenow={reading.now}
+          aria-valuetext={reading.at}
           tabIndex={0}
           style={{
             pointerEvents: 'none',
@@ -138,7 +141,7 @@ export function MultiCamBar(props: MultiCamBarProps): React.ReactElement {
           <TrackStrips take={take} atMs={atMs} angles={angles} />
         </div>
         <Text pointerEvents="none" style={styles.time}>
-          {clock(take.toMs - take.fromMs)}
+          {reading.end}
         </Text>
         {props.onJumpToPresent != null ? (
           <JumpToPresent

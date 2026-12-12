@@ -21,7 +21,10 @@ export interface GameAngles {
   angles?: string[]
   audio?: string
   zoom?: string
+  /** An older link's seconds into the take (`t=`), until rewritten. */
   at?: number
+  /** The moment on the game clock (`gt=`): signed seconds from the game's start. */
+  gameAt?: number
   from?: PlayerFrom
   /**
    * A highlight chosen somewhere else — a player's page — ending here
@@ -43,6 +46,8 @@ export interface AnglesChange {
   audio?: string | null
   zoom?: string | null
   at?: number | null
+  /** A moment on the game clock; it takes the place of an older `at`. */
+  gameAt?: number | null
   from?: PlayerFrom | null
   /**
    * Only ever `null`: the highlight is done with — opened in the app, or left to
@@ -60,15 +65,19 @@ export function withAngles<T extends GameAngles>(
     change: V | null | undefined,
     last: V | undefined
   ): V | undefined => (change === undefined ? last : (change ?? undefined))
-  const { highlightUntil: _opened, ...rest } = frame
+  const { highlightUntil: _opened, gameAt: _moment, ...rest } = frame
   const highlightUntil = kept(next.highlightUntil, frame.highlightUntil)
+  const gameAt = kept(next.gameAt, frame.gameAt)
   return {
     ...(rest as T),
     ...(highlightUntil == null ? {} : { highlightUntil }),
+    ...(gameAt == null ? {} : { gameAt }),
     angles: next.angles ?? frame.angles,
     audio: kept(next.audio, frame.audio),
     zoom: kept(next.zoom, frame.zoom),
-    at: kept(next.at, frame.at),
+    // A moment on the game clock replaces an older link's, which said the
+    // same moment another way.
+    at: next.gameAt != null ? undefined : kept(next.at, frame.at),
     from: kept(next.from, frame.from)
   }
 }

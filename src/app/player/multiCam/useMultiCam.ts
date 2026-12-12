@@ -11,6 +11,14 @@ import type { TeamStationClient, VideoSummary } from '../../../common/api'
 import type { GameSponsors } from '../../../common/sponsors/types'
 import { lstrings } from '../../locales/strings'
 import { CARD_HIDE_MS } from '../cardScrub'
+import {
+  angleOf,
+  type GameClock,
+  gameWindow,
+  spanAt,
+  useGameClock,
+  wallCursor
+} from '../gameClock'
 import { type SeekFlash, useFlash } from '../GestureFeedback'
 import { livePlaybackRetryDelay } from '../liveRejoin'
 import { markSeek } from '../playbackSession'
@@ -63,6 +71,7 @@ import {
   WATCHDOG_MS,
   worthCorrecting
 } from './align'
+import type { BarAngle } from './barParts'
 import {
   acrossStartHole,
   AHEAD_SEC,
@@ -363,6 +372,12 @@ export interface MultiCam {
    * dragged — the place it has slid to, to show where that one would land.
    */
   shownRects: Rect[]
+  /**
+   * The stretch the bar scrubs: the game's window (`gameWindow`), from its
+   * first picture to its last, whichever angles are on the grid; the chosen
+   * angles' own (`windowOf`) until the clock has answered, and for a lone
+   * recording no clock places.
+   */
   take: Window | null
   /** The crawl's rate, or 0. */
   slow: number
@@ -440,13 +455,17 @@ export interface MultiCam {
   setTrackRect: (rect: Rect | null) => void
   moveTile: (index: number, x: number, y: number) => void
   dropTile: (index: number, x: number, y: number) => void
-  /** The angles as the bar draws them: a name and a stretch of the take. */
-  barAngles: (window: Window) => Array<{
-    id: string
-    name: string
-    fromMs: number
-    toMs: number
-  }>
+  /**
+   * The angles as the bar draws them: a name and the stretches of the take
+   * each has pictures for, from the game clock (`GameClockAngle.spans`).
+   */
+  barAngles: (window: Window) => BarAngle[]
+  /**
+   * The game's start on the wall, which the bar reads its times from
+   * (`gameLabel`); null until the game clock has answered, and for a lone
+   * recording no clock places, which reads on its own media time.
+   */
+  zeroMs: number | null
   /**
    * A tile has stopped drawing for long enough to say so, or is being left
    * out until it has caught up.
@@ -555,6 +574,54 @@ export function useMultiCam(
         : { ...video, clock: () => mappingOfRef.current(video.id) }
     )
   }, [order, videos])
+  /**
+   * The game's clock, shared with the card (one poll per game): the window
+   * the bar scrubs, the label's zero, each angle's spans for the strips, and
+   * where an angle has a hole. Null until it answers, and for a viewer the
+   * route refuses.
+   */
+  const gameClock = useGameClock(client, props.gameId)
+  const gameClockRef = useRef<GameClock | null>(gameClock)
+  gameClockRef.current = gameClock
+  /**
+   * One recording with no start, watched on its own media time
+   * (`placedAlone`): the clock places nothing of it, so it keeps its own
+   * window and reads as it always has.
+   */
+  const unplacedAlone =
+    chosen.length === 1 &&
+    videos.find(video => video.id === chosen[0].id)?.startAt == null
+  /**
+   * Where a tile waits when the moment falls in one of its holes — a stretch
+   * its recording has no pictures for — in its own seconds: the first
+   * picture of its next span. Null when it is not in a hole.
+   *
+   * By the game clock's spans (`spanAt`), as the card decides it, so the
+   * same moment reads the same in the grid opened from the card. Only an
+   * angle the clock has no answer for (not yet answered, refused, or not
+   * placed) falls back to its own mapping's test (`farSideOfHole`).
+   */
+  const holeOf = (
+    video: VideoSummary & AngleVideo,
+    wallMs: number
+  ): number | null => {
+    const angle = angleOf(gameClockRef.current, video.id)
+    if (angle == null || angle.unplaceable || angle.spans.length === 0)
+      return farSideOfHole(video, wallMs)
+    const where = spanAt(angle, wallMs)
+    if (where.kind !== 'hole') return null
+    // Within a second of its next picture it is no hole: speed closes that
+    // much (`HOLE_SEC`), and a tile started there a moment early on the
+    // player's start lead is not parked again under it.
+    if (where.next[0] - wallMs <= HOLE_SEC * 1000) return null
+    return secondsAt(video, where.next[0])
+  }
+  const holeOfRef = useRef(holeOf)
+  holeOfRef.current = holeOf
+
+  /** The game's window, while the clock has one to give this grid. */
+  const clockWindow = (liveEdgeMs?: number | null): Window | null =>
+    unplacedAlone ? null : gameWindow(gameClock, liveEdgeMs)
   const names = useMemo(() => {
     const labels = angleLabels(
       videos.map(video => ({
@@ -672,10 +739,11 @@ export function useMultiCam(
   /** Where each held tile was last moved to by the gate (`placeHeld`). */
   const heldPlace = useRef(new Map<string, number>())
   /**
-   * Where each tile waiting at the far side of a hole in its recording was
-   * sent (`farSideOfHole`), once for each place: a player that lands a
-   * little off it — Safari's, on a live stream, by up to a segment — waits
-   * where it landed rather than being sent there again on every look.
+   * Where each tile parked in a hole in its recording was sent to wait (the
+   * first picture of its next span, `holeOf`), once for each place: a player
+   * that lands a little off it — Safari's, on a live stream, by up to a
+   * segment — waits where it landed rather than being sent there again on
+   * every look.
    */
   const farSent = useRef(new Map<string, number>())
   /** When the first live tile had a picture, for a grid with no moment yet. */
@@ -792,16 +860,22 @@ export function useMultiCam(
    *
    * A live take is left alone: its beginning is hours ago and nobody opening
    * one wants the first pitch.
+   *
+   * The take's beginning is the game's first picture (`gameWindow`), on
+   * whichever angle has it, though that angle is not on the grid: every
+   * tile then waits under its notice and the clock runs on to the first
+   * that has a picture. Until the clock has answered, the chosen angles'
+   * own beginning.
    */
+  const openingMs = (clockWindow() ?? windowOf(chosen))?.fromMs ?? null
   useEffect(() => {
     if (atWallRef.current != null) return
     const anyLive = chosen.some(video => video.status === 'live')
     if (anyLive) return
-    const window = windowOf(chosen)
-    if (window == null) return
-    atWallRef.current = window.fromMs
-    setAtWallMs(window.fromMs)
-  }, [chosen])
+    if (openingMs == null) return
+    atWallRef.current = openingMs
+    setAtWallMs(openingMs)
+  }, [chosen, openingMs])
 
   /** Those waiting for an angle's wall timeline, by id. */
   const timelineWaiters = useRef(new Map<string, Set<() => void>>())
@@ -987,6 +1061,26 @@ export function useMultiCam(
         return
       }
 
+      // Nor is one whose camera has no picture of the moment, in one of its
+      // holes: parked under the hole's notice at the first picture of its
+      // next span, where it is started when the game gets there.
+      const waitsAt =
+        video == null || instant == null
+          ? null
+          : holeOfRef.current(video, instant)
+      if (waitsAt != null) {
+        element.currentTime = waitsAt
+        farSent.current.set(id, waitsAt)
+        seekedAt.current.set(id, Date.now())
+        intents.current.set(id, false)
+        element.pause()
+        setTiles(current => ({
+          ...current,
+          [id]: { ...(current[id] ?? freshTile()), parked: 'hole' }
+        }))
+        return
+      }
+
       if (toSec != null) {
         element.currentTime = toSec
         seekedAt.current.set(id, Date.now())
@@ -1068,6 +1162,76 @@ export function useMultiCam(
   /** `gameNow`, for callbacks made once and kept. */
   const gameNowRef = useRef(gameNow)
   gameNowRef.current = gameNow
+
+  /**
+   * The game's time while no tile carries it (`gameNow('')` null: every
+   * tile parked, as a lone angle in its hole or before its start): a wall
+   * cursor at 1× from that moment (`wallCursor`), which the bar's label and
+   * the board read. It is ticked into the clock as the crawl ticks its own
+   * (`advanceSlowClock`), pauses with the view and at the window's end, and
+   * stops the moment a tile plays again and carries the game.
+   */
+  const cursor = useRef(wallCursor())
+  const cursorTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  /** The end the cursor was started to stop at: the window's, then. */
+  const cursorUntil = useRef<number | null>(null)
+  const stopCursor = (): void => {
+    cursor.current.stop()
+    cursorUntil.current = null
+    if (cursorTimer.current != null) clearTimeout(cursorTimer.current)
+    cursorTimer.current = null
+  }
+  const tickCursor = (): void => {
+    if (cursorTimer.current != null || !cursor.current.running()) return
+    cursorTimer.current = setTimeout(() => {
+      cursorTimer.current = null
+      // A tile plays again: it carries the game, and the cursor stops.
+      // A crawl steps the clock itself, from where the cursor had got to.
+      if (gameNowRef.current('') != null || crawl.current != null) {
+        stopCursor()
+        return
+      }
+      const at = cursor.current.at()
+      if (at != null && at !== atWallRef.current) {
+        atWallRef.current = at
+        setAtWallMs(at)
+      }
+      tickCursor()
+    }, CRAWL_UPDATE_MS)
+  }
+  const tickCursorRef = useRef(tickCursor)
+  tickCursorRef.current = tickCursor
+  /**
+   * Lets the cursor carry the game from `fromMs`, unless it already does,
+   * and says where it is. A live window that has grown since moves its end.
+   */
+  const carryClock = (fromMs: number): number => {
+    const held = cursor.current
+    const until = takeRef.current?.toMs ?? null
+    const at = held.at()
+    if (at == null || until !== cursorUntil.current) {
+      const paused = at != null && !held.running() && !held.ended()
+      held.start(at ?? fromMs, until)
+      cursorUntil.current = until
+      if (paused || !playingRef.current) held.pause()
+    }
+    tickCursor()
+    return held.at() ?? fromMs
+  }
+  const carryClockRef = useRef(carryClock)
+  carryClockRef.current = carryClock
+  useEffect(
+    () => () => {
+      if (cursorTimer.current != null) clearTimeout(cursorTimer.current)
+    },
+    []
+  )
+  /**
+   * Where the game is now: a playing tile's picture, the cursor where none
+   * carries it, or the clock's last reading.
+   */
+  const hereNow = (): number | null =>
+    gameNowRef.current('') ?? cursor.current.at() ?? atWallRef.current
   const onGoneRef = useRef(props.onGone)
   onGoneRef.current = props.onGone
   // A layout effect's cleanup runs before the tiles' refs are detached, so
@@ -1152,7 +1316,8 @@ export function useMultiCam(
   /**
    * Starts a paused tile from where it stands the moment the game reaches
    * its picture, less the time a player takes to start (`START_LEAD_MS`):
-   * a tile waiting at the far side of a hole in its recording.
+   * a tile parked in a hole in its recording, waiting at the first picture
+   * of its next span, or one parked before its camera started, at its first.
    *
    * Not `joinAhead`. That tile has waited at its picture for as long as the
    * hole lasted, and holds it; sent on from there to join, every player
@@ -1169,7 +1334,7 @@ export function useMultiCam(
   const startWhereItStands = (
     video: VideoSummary & AngleVideo,
     element: TileHandle,
-    /** The first picture after the hole it waits at (`farSideOfHole`). */
+    /** The picture it waits at (`waitPlaceOf`). */
     waitsAt: number
   ): void => {
     stopJoining(video.id)
@@ -1190,24 +1355,19 @@ export function useMultiCam(
         }
         // Held for the game, though its player started itself (`joinAhead`).
         if (!element.paused) element.pause()
-        const now = gameNow(video.id)
+        // The game: another tile's picture, or with none playing the cursor
+        // that carries it (`carryClock`).
+        const now = gameNow(video.id) ?? cursor.current.at()
         const there = wallAt(video, element.currentTime)
-        if (there == null) return
-        if (now == null) {
-          // Nothing else plays to bring the game here: unless another tile
-          // is to carry it, this one does, and the clock follows it.
-          const at = atWallRef.current
-          if (at == null || crossingRef.current(at) == null) return
-        } else {
-          // Given up when the place to wait at moves; not for where its
-          // player landed, a little off it, which is where it waits.
-          const wanted = farSideOfHole(video, now)
-          if (wanted != null && Math.abs(wanted - waitsAt) > 0.5) {
-            stopJoining(video.id)
-            return
-          }
-          if (now < there - START_LEAD_MS) return
+        if (there == null || now == null) return
+        // Given up when the place to wait at moves; not for where its
+        // player landed, a little off it, which is where it waits.
+        const wanted = waitPlaceOf(video, now)
+        if (wanted != null && Math.abs(wanted - waitsAt) > 0.5) {
+          stopJoining(video.id)
+          return
         }
+        if (now < there - START_LEAD_MS) return
         stopJoining(video.id)
         seekedAt.current.set(video.id, Date.now())
         const go =
@@ -1215,7 +1375,14 @@ export function useMultiCam(
           flowing.current &&
           !leftOut.current.has(video.id)
         intents.current.set(video.id, go)
-        if (go) playTile(element)
+        if (!go) return
+        // The game has reached its picture: off the notice, and playing.
+        setTiles(current =>
+          current[video.id]?.parked == null
+            ? current
+            : { ...current, [video.id]: { ...current[video.id], parked: null } }
+        )
+        playTile(element)
       }, JOIN_POLL_MS)
     )
   }
@@ -1223,55 +1390,34 @@ export function useMultiCam(
   startWhereItStandsRef.current = startWhereItStands
 
   /**
-   * Where the game goes on from when no tile has a picture of this moment
-   * and one has a hole in its recording there: the first picture after the
-   * earliest such hole, on the wall. Null while any tile the grid waits for
-   * shows the moment, or none covers it.
-   *
-   * A tile waits at the far side of its hole for the game to get there
-   * (`farSideOfHole`), and the game is only ever where a playing tile's
-   * picture is. With nobody else to bring it, a tile waiting for the game
-   * waited on a clock it was itself meant to drive: one angle, scrubbed
-   * into a hole, stood still under `Waiting for the pictures` for good. So
-   * the tile with the earliest picture after its hole plays from there, as a
-   * lone player would, and the clock follows it.
+   * Whether any angle on the grid has a picture of `wallMs`, by its place on
+   * the wall alone: within its recording and not in one of its holes.
    */
-  const crossing = (wallMs: number): number | null => {
-    let earliest: number | null = null
-    for (const video of chosen) {
-      const element = elements.current.get(video.id)
-      if (element == null || urls[video.id] == null) continue
-      if (leftOut.current.has(video.id) || tiles[video.id]?.ended) continue
-      const correction = correctionFor({
-        wallMs,
-        follower: {
-          video,
-          atSec: element.currentTime,
-          mediaSec: endOfTile(video, element),
-          newestSec: newestSecOf(video)
-        }
-      })
-      if (correction.kind === 'park') {
-        // Its camera has this moment, its footage is only on its way: the
-        // game waits for it here. Taken for a tile without the moment, the
-        // game was carried over a cut camera's hole the moment the others
-        // reached their live edge, and they waited at it for footage that
-        // did not exist yet.
-        if (correction.reason === 'notYet') return null
-        continue
-      }
-      const farSide = farSideOfHole(video, wallMs)
-      // This one shows the moment: it carries the game.
-      if (farSide == null) return null
-      const shown = wallAt(video, farSide)
-      if (shown != null && (earliest == null || shown < earliest)) {
-        earliest = shown
-      }
-    }
-    return earliest
+  const coveredAt = (wallMs: number): boolean =>
+    chosenRef.current.some(video => {
+      if (holeOfRef.current(video, wallMs) != null) return false
+      const target = secondsAt(video, wallMs)
+      if (target == null) return true
+      return (
+        target >= 0 &&
+        (video.durationSec == null || target <= video.durationSec)
+      )
+    })
+
+  /**
+   * Where a parked tile waits for the game, in its own seconds: in a hole,
+   * the first picture of its next span (`holeOf`); before its camera
+   * started, its first. Null when it has the moment, or is past its end.
+   */
+  const waitPlaceOf = (
+    video: VideoSummary & AngleVideo,
+    wallMs: number
+  ): number | null => {
+    const inHole = holeOf(video, wallMs)
+    if (inHole != null) return inHole
+    const target = secondsAt(video, wallMs)
+    return target != null && target < 0 ? 0 : null
   }
-  const crossingRef = useRef(crossing)
-  crossingRef.current = crossing
 
   /** Puts every tile on one instant, and says what each of them did. */
   const alignTo = useCallback(
@@ -1294,14 +1440,7 @@ export function useMultiCam(
       mode: 'exact' | 'open' | 'settle' | 'crawl' = 'exact'
     ): void => {
       const settle = mode !== 'exact'
-      // Nothing shows this moment, and a tile's recording goes on past a
-      // hole in it: the game goes on from there (`crossing`).
-      const carried = crossingRef.current(asked)
-      const wallMs = carried ?? asked
-      if (carried != null) {
-        atWallRef.current = carried
-        setAtWallMs(carried)
-      }
+      const wallMs = asked
       for (const video of chosen) {
         const element = elements.current.get(video.id)
         if (element == null) continue
@@ -1324,6 +1463,18 @@ export function useMultiCam(
           },
           toleranceSec
         })
+        // Started a moment early on its first picture (`START_LEAD_MS`), as
+        // a tile waiting for its camera's start is: it plays on.
+        if (
+          correction.kind === 'park' &&
+          correction.reason === 'beforeStart' &&
+          !element.paused &&
+          intents.current.get(video.id) === true &&
+          (secondsAt(video, wallMs) ?? Number.NEGATIVE_INFINITY) * 1000 >
+            -2 * START_LEAD_MS
+        ) {
+          continue
+        }
         if (correction.kind === 'park') {
           farSent.current.delete(video.id)
           intents.current.set(video.id, false)
@@ -1362,6 +1513,15 @@ export function useMultiCam(
           ) {
             element.currentTime = edge
             seekedAt.current.set(video.id, Date.now())
+          } else if (
+            correction.reason === 'beforeStart' &&
+            element.seeking !== true &&
+            run &&
+            crawl.current == null
+          ) {
+            // At its first picture and still: started from there when the
+            // game reaches it, as a tile waiting out a hole is.
+            startWhereItStandsRef.current(video, element, edge)
           }
           setTiles(current =>
             current[video.id]?.parked === correction.reason
@@ -1376,13 +1536,13 @@ export function useMultiCam(
           )
           continue
         }
-        // The moment is inside a hole in its own recording: it waits at the
-        // first picture after the hole, paused, until the game gets there,
-        // and is then started on it as any paused tile is. Played from there,
-        // it ran ahead of the others by the rest of the hole, and nothing
-        // here could see it, since that picture is where its mapping puts
-        // every moment inside the hole.
-        const farSide = farSideOfHole(video, wallMs)
+        // The moment is inside a hole in its own recording (`holeOf`): it
+        // parks under the hole's notice, paused at the first picture of its
+        // next span, until the game gets there, and is then started on it
+        // from where it stands. Played from there, it ran ahead of the others
+        // by the rest of the hole, and nothing here could see it, since that
+        // picture is where its mapping puts every moment inside the hole.
+        const farSide = holeOfRef.current(video, wallMs)
         if (farSide != null) {
           intents.current.set(video.id, false)
           if (!element.paused) element.pause()
@@ -1400,11 +1560,14 @@ export function useMultiCam(
             startWhereItStandsRef.current(video, element, farSide)
           }
           setTiles(current =>
-            current[video.id]?.parked == null
+            current[video.id]?.parked === 'hole'
               ? current
               : {
                   ...current,
-                  [video.id]: { ...current[video.id], parked: null }
+                  [video.id]: {
+                    ...(current[video.id] ?? freshTile()),
+                    parked: 'hole'
+                  }
                 }
           )
           continue
@@ -1452,7 +1615,7 @@ export function useMultiCam(
         // same quarter rate as the clock. A native seek can land on an
         // earlier keyframe; chasing the moving target would replay it again
         // and again. A newly unparked tile or a jump across a hole still seeks.
-        const coasting = mode === 'crawl' && !element.paused && carried == null
+        const coasting = mode === 'crawl' && !element.paused
         if (correction.kind === 'seek' && !nudging && !coasting) {
           // Not a tile with nothing in hand: it cannot show where it is, let
           // alone where it is moved to, and every seek would be a fresh excuse
@@ -1509,14 +1672,7 @@ export function useMultiCam(
    * played, have not finished, and have not been left out.
    */
   const awaited = useCallback(
-    (
-      asked: number,
-      finished?: Map<string, boolean>,
-      /** `asked` is already where the game goes on from (`crossing`). */
-      crossed = false
-    ): VideoSummary[] => {
-      // Where the game goes on from, when nothing shows this moment.
-      const instant = crossed ? asked : (crossingRef.current(asked) ?? asked)
+    (instant: number, finished?: Map<string, boolean>): VideoSummary[] => {
       return chosen.filter(video => {
         // An angle with no address is never coming; `undefined` is one still
         // being asked for, which is.
@@ -1527,8 +1683,8 @@ export function useMultiCam(
           return false
         }
         // Nor one whose camera has no picture of it, inside a hole in its
-        // recording: it waits there for the game (`farSideOfHole`).
-        if (farSideOfHole(video, instant) != null) return false
+        // recording: it waits under its notice for the game (`holeOf`).
+        if (holeOfRef.current(video, instant) != null) return false
         const element = elements.current.get(video.id)
         const correction = correctionFor({
           wallMs: instant,
@@ -1670,9 +1826,8 @@ export function useMultiCam(
   const gate = useCallback(
     (asked: number, finished?: Map<string, boolean>): boolean => {
       const now = Date.now()
-      // Where the game goes on from, when nothing shows this moment.
-      const instant = crossingRef.current(asked) ?? asked
-      const awaiting = awaited(instant, finished, true)
+      const instant = asked
+      const awaiting = awaited(instant, finished)
       const alone = awaiting.length === 1
       const waits = awaiting.map(video => {
         const element = elements.current.get(video.id)
@@ -1719,7 +1874,7 @@ export function useMultiCam(
       // From where the heard tile actually is, which is never moved: starting
       // from the clock's last reading instead moved every tile on each
       // restart, and on a phone every move is a moment of buffering.
-      const waited = awaited(instant, finished, true)
+      const waited = awaited(instant, finished)
       // Not one a hole away, while another has the moment (`acrossHole`).
       const near = (video: VideoSummary & AngleVideo): boolean => {
         const element = elements.current.get(video.id)
@@ -1994,6 +2149,11 @@ export function useMultiCam(
           mediaSec: summary == null ? null : endOfTile(summary, element)
         }
       })
+      // Nor one in a hole in its recording: parked there under its notice
+      // (`holeOf`), it is not a picture the game waits for.
+      if (summary != null && holeOfRef.current(summary, instant) != null) {
+        return false
+      }
       return correction.kind !== 'park'
     })
 
@@ -2037,7 +2197,11 @@ export function useMultiCam(
       near.length > 0 ? near : othersCover ? [] : showing,
       heardId
     )
-    if (leader != null) setMasterId(leader)
+    if (leader != null) {
+      setMasterId(leader)
+      // A tile carries the game again: the cursor is done.
+      stopCursor()
+    }
     const leaderVideo = chosen.find(video => video.id === leader)
     const leaderElement = leader == null ? null : elements.current.get(leader)
 
@@ -2057,8 +2221,12 @@ export function useMultiCam(
       // without it: letting the clock advance there skipped two minutes of a
       // game during a two-minute stall, and made the view seek every starved
       // element once a second to keep up the fiction.
-      const end = takeRef.current?.toMs
-      wallMs = Math.min(instant + WATCHDOG_MS, end ?? Number.MAX_SAFE_INTEGER)
+      //
+      // The time is the wall cursor's, at 1× from this moment, ticked into
+      // the label and the board between looks (`carryClock`); a tile parked
+      // in its hole or before its start rejoins as it reaches the tile's
+      // next picture (`startWhereItStands`).
+      wallMs = carryClock(instant)
     } else if (
       playing &&
       instant != null &&
@@ -2244,7 +2412,13 @@ export function useMultiCam(
         )
         if (!canStart(held)) flowing.current = false
       }
+      // The cursor carries the game from here at once where no angle has a
+      // picture of it, rather than from where the watchdog next looks; where
+      // one has, it gives way to the tiles.
+      stopCursor()
       alignTo(wallMs)
+      if (playingRef.current && !coveredAt(wallMs))
+        carryClockRef.current(wallMs)
     },
     [alignTo, awaited]
   )
@@ -2290,11 +2464,16 @@ export function useMultiCam(
     // second behind a playing tile, and a skip from it after the pause landed
     // short by that much.
     if (playingRef.current) {
-      const there = gameNowRef.current('')
+      const there = gameNowRef.current('') ?? cursor.current.at()
       if (there != null) {
         atWallRef.current = there
         setAtWallMs(there)
       }
+      // The cursor carrying the game pauses with the view.
+      cursor.current.pause()
+    } else {
+      cursor.current.resume()
+      tickCursorRef.current()
     }
     setPlaying(current => {
       const next = !current
@@ -2422,7 +2601,8 @@ export function useMultiCam(
       if (atWallRef.current == null) return
       // From where the pictures are, as a crawl begins: the clock was last
       // set up to a second ago, and a skip from it landed short by that much.
-      const from = gameNowRef.current('') ?? atWallRef.current
+      const from =
+        gameNowRef.current('') ?? cursor.current.at() ?? atWallRef.current
       settledAtRef.current(from + deltaSec * 1000)
       goTo(from + deltaSec * 1000)
     },
@@ -2748,8 +2928,12 @@ export function useMultiCam(
     newest != null && played != null
       ? Math.max(newest, played)
       : (newest ?? played ?? undefined)
-  const take = windowOf(chosen, liveEnd)
+  // The game's window when the clock has one, so the full screen scrubs
+  // the stretch the card does; the chosen angles' own until it answers.
+  const gameTake = clockWindow(liveEnd)
+  const take = gameTake ?? windowOf(chosen, liveEnd)
   takeRef.current = take
+  const zeroMs = gameTake == null ? null : (gameClock?.zeroMs ?? null)
 
   // A highlight's end, looked for as often as a tile running dry is.
   const endAtMs = props.endAtMs ?? null
@@ -2906,16 +3090,30 @@ export function useMultiCam(
     setTrackRect,
     moveTile,
     dropTile,
-    barAngles: (window: Window) =>
-      chosen.map(video => ({
-        id: video.id,
-        name: names.get(video.id) ?? video.title,
-        fromMs: startOf(video, window.fromMs),
-        toMs:
-          startOf(video, window.fromMs) +
+    barAngles: (window: Window): BarAngle[] =>
+      chosen.map(video => {
+        // The spans the clock has for it, holes and all; one placed by its
+        // start, or one the clock does not place, is one stretch from its
+        // start for its length, as the bar always drew it.
+        const angle = unplacedAlone ? null : angleOf(gameClock, video.id)
+        if (angle != null && !angle.unplaceable && angle.spans.length > 0) {
+          return {
+            id: video.id,
+            name: names.get(video.id) ?? video.title,
+            spans: angle.spans
+          }
+        }
+        const fromMs = startOf(video, window.fromMs)
+        const lengthMs =
           (video.durationSec ?? (window.toMs - window.fromMs) / 1000) * 1000
-      })),
-    wallNow: (): number | null => gameNowRef.current('') ?? atWallRef.current,
+        return {
+          id: video.id,
+          name: names.get(video.id) ?? video.title,
+          spans: [[fromMs, fromMs + lengthMs]]
+        }
+      }),
+    zeroMs,
+    wallNow: hereNow,
     tileWaiting: (id: string): boolean =>
       outIds.has(id) ||
       (tiles[id]?.stalledSince != null &&

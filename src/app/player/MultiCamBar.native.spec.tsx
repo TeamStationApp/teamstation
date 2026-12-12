@@ -121,4 +121,74 @@ describe("the phone's bar (U33b)", function () {
       node = node.parentElement
     expect(node, 'the bar takes no touch').not.equals(null)
   })
+
+  it('reads the game clock from its start, says it as its value, and draws each angle’s spans', async function () {
+    const T0 = Date.parse('2026-09-27T22:30:00Z')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    const draw = async (zeroMs: number | null): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <MultiCamBar
+              window={{ fromMs: T0, toMs: T0 + 180_000 }}
+              atMs={T0 + 30_000}
+              angles={[
+                {
+                  id: 'A',
+                  name: 'A',
+                  spans: [
+                    [T0, T0 + 60_000],
+                    [T0 + 90_000, T0 + 180_000]
+                  ]
+                }
+              ]}
+              zeroMs={zeroMs}
+              visible
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    // The game starts a minute after the first picture.
+    await draw(T0 + 60_000)
+    const label = host.querySelector('[data-testid="gameClockLabel"]')
+    expect(label?.textContent).equals('-0:30')
+    expect(host.textContent).includes('0:02:00')
+    let track = host.querySelector('[aria-label="Position in the game"]')!
+    // The phone reads `accessibilityValue`, which the web's view does not
+    // write out: read from the props the bar gave the track.
+    const value = (): unknown => {
+      const key = Object.keys(track).find(one =>
+        one.startsWith('__reactFiber$')
+      )
+      let fiber = (
+        track as unknown as Record<
+          string,
+          { memoizedProps?: Record<string, unknown>; return?: unknown } | null
+        >
+      )[key ?? '']
+      while (fiber != null && fiber.memoizedProps?.accessibilityValue == null)
+        fiber = fiber.return as typeof fiber
+      return fiber?.memoizedProps?.accessibilityValue
+    }
+    expect(value()).deep.equals({ min: -60, max: 120, now: -30, text: '-0:30' })
+    // A's hole is a gap between its two strips.
+    expect(host.querySelectorAll('[data-testid="trackStrip-A"]')).lengthOf(2)
+
+    // With no game clock, its own clock from the window's start: drawn
+    // afresh, since a fiber read off the element is the one it was made with.
+    await act(async () => {
+      root?.unmount()
+    })
+    root = createRoot(host)
+    await draw(null)
+    track = host.querySelector('[aria-label="Position in the game"]')!
+    expect(
+      host.querySelector('[data-testid="gameClockLabel"]')?.textContent
+    ).equals('0:30')
+    expect(host.textContent).includes('3:00')
+    expect(value()).deep.equals({ min: 0, max: 180, now: 30, text: '0:30' })
+  })
 })
