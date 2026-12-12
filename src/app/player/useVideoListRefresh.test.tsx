@@ -153,6 +153,23 @@ describe('the video a game page opens on', function () {
     expect(openingVideo([])).equals(undefined)
   })
 
+  it('opens a recorded game on the angle that started first', function () {
+    const at = (id: string, startAt: string | null): VideoSummary => ({
+      ...video(id, 'ready'),
+      startAt
+    })
+    const late = at('late', '2026-09-27T22:40:00Z')
+    const early = at('early', '2026-09-27T22:28:00Z')
+    const unplaced = at('unplaced', null)
+    expect(openingVideo([late, unplaced, early])).equals(early)
+    // Started together: the first in the list.
+    expect(openingVideo([late, { ...late, id: 'twin' }])).equals(late)
+    // No start at all: the first ready one, as before.
+    expect(openingVideo([video('f', 'failed'), unplaced])).equals(unplaced)
+    // A live game still opens live.
+    expect(openingVideo([early, video('l', 'live')])?.id).equals('l')
+  })
+
   it('opens on a live camera that is sending, not one that has stopped', function () {
     const stopped = video('s', 'live')
     const sending = { ...video('x', 'live'), receiving: true }
