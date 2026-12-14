@@ -1,5 +1,5 @@
 // The Mason the runner works through: its target (where devices, builds and
-// testing secrets are), the pinned `mason` binary a local daemon runs, the
+// testing secrets are), the installed `mason` binary a local daemon runs, the
 // runner's own daemon home, and the client's connection to the target.
 //
 // The target comes from the caller's environment, never from a file of the
@@ -13,36 +13,36 @@
 // `pin`), but the runner's own REST calls (testing secrets, the leases a
 // run left behind) cannot.
 //
-// The binary is the v2.5.0 release's `mason-cli` bundle for this platform,
-// checked against the SHA-256 in mason.json and unpacked whole into the
-// runner's state directory, so its `drivers/` sit beside its `bin/`, where
-// the engine looks for them. Never `mason` from PATH: on a Mason node that
-// is the node's own binary. The daemon home is the runner's, never the
+// The binary is the `mason` installed on this machine, found on PATH (or the
+// one MASON_CLI_BIN names); the runner brings none and asks for no version:
+// the hosts decide which they accept. Its `drivers/` sit beside its `bin/`,
+// where the engine looks for them. The daemon home is the runner's, never the
 // node's `~/.mason/daemon`, which holds the node's own engine.
-import { createHash } from 'node:crypto'
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   mkdirSync,
-  mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
-  symlinkSync,
-  writeFileSync
+  statSync,
+  symlinkSync
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  resolve,
+  sep
+} from 'node:path'
 
-import { loadConfig } from './config.mjs'
 import { hubSleep, rideOutHubOutage } from './hubOutage.mjs'
 import { execFile } from './mason/remote.mjs'
 import { Blocked, HarnessFault, remember } from './secrets.mjs'
-
-export const MASON = JSON.parse(
-  readFileSync(new URL('./mason.json', import.meta.url), 'utf8')
-)
 
 /** Why a run has no target. */
 export const NO_TARGET =
@@ -225,139 +225,93 @@ export function requireBuildKey(env = process.env) {
 export const devicesUrl = origin =>
   `${String(origin).replace(/\/+$/, '')}/api/v2/test-devices`
 
-/** The release's bundle for a platform, `mason-cli-<version>-<os>-<arch>.tar.gz`. */
-export const bundleName = (platform, arch, version = MASON.version) =>
-  `mason-cli-${version}-${platform}-${arch}.tar.gz`
+/** Why a run has no binary. */
+export const NO_MASON =
+  "no mason on this machine's PATH: install Mason (install.sh of a release at https://github.com/EdgeApp/mason/releases; with --cli, its command line alone), or set MASON_CLI_BIN to its binary"
 
-/** The `drivers/` beside the `bin/` a binary sits in, where the engine finds them. */
-export const driversOf = bin => resolve(dirname(bin), '..', 'drivers')
+/** The `drivers/` beside the `bin/` a binary sits in (its symbolic links followed), where the engine finds them. */
+export const driversOf = bin =>
+  resolve(dirname(realPathOf(bin)), '..', 'drivers')
+
+const isExecutable = path => {
+  try {
+    accessSync(path, constants.X_OK)
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Whether a path is the launcher of the npm package `@edge.app/mason` (`bin/mason.js`): it runs what MASON_CLI_BIN names, so named there it would start itself for ever. */
+const isNpmLauncher = path => basename(realPathOf(path)) === 'mason.js'
 
 /**
- * The `mason` binary a local daemon runs. `MASON_CLI_BIN` when set (a
- * HarnessFault when no `drivers/` sit beside its `bin/`); else the pinned
- * release's, under `<stateDir>/mason/<version>/<os>-<arch>/`, fetched once,
- * checked against mason.json's SHA-256, unpacked whole into this run's own
- * directory beside it and renamed into place. Nothing is deleted: a
- * download whose SHA-256 differs is never unpacked, and is a HarnessFault
- * naming the directory it was left in; a run that lost the rename to
- * another leaves its copy, named, and `doctor` lists every one left
- * (unpackingLeftovers). Callers take it through pinnedMasonBin, once per
- * process. `PATH` is never read.
+ * The `mason` installed on this machine: `MASON_CLI_BIN` when set, as it is
+ * given, else the first `mason` on `PATH` that is no npm launcher, with its
+ * symbolic links followed (`/usr/local/bin/mason` is
+ * `/opt/mason/<version>/bin/mason`), so an update under a run changes
+ * nothing for it. Blocked when there is none, or no `drivers/` sit beside
+ * its `bin/`.
  */
-export async function masonCliBin({
-  env = process.env,
-  stateDir,
-  platform = process.platform,
-  arch = process.arch,
-  fetchFn = fetch,
-  exec = execFile,
-  sums = MASON.sha256,
-  release = MASON.release,
-  version = MASON.version,
-  say = () => {}
-} = {}) {
+export function masonCliBin({ env = process.env } = {}) {
   const given = env.MASON_CLI_BIN
+  let bin
   if (given != null && given !== '') {
-    if (!existsSync(given))
-      throw new HarnessFault(`MASON_CLI_BIN ${given} is no file`)
-    if (!existsSync(driversOf(given)))
-      throw new HarnessFault(
-        `MASON_CLI_BIN ${given} has no drivers/ beside its bin/ (${driversOf(given)}): a local daemon could drive no simulator or emulator; use a whole mason-cli bundle`
+    if (!isExecutable(given))
+      throw new Blocked(`MASON_CLI_BIN ${given} is no executable file`)
+    if (isNpmLauncher(given))
+      throw new Blocked(
+        `MASON_CLI_BIN ${given} is the npm package's launcher, which runs MASON_CLI_BIN itself: name the installed mason's binary`
       )
-    return given
+    bin = given
+  } else {
+    const found = (env.PATH ?? '')
+      .split(delimiter)
+      .filter(dir => dir !== '')
+      .map(dir => join(dir, 'mason'))
+      .find(path => isExecutable(path) && !isNpmLauncher(path))
+    if (found == null) throw new Blocked(NO_MASON)
+    bin = realpathSync(found)
   }
-  if (stateDir == null)
-    throw new HarnessFault('masonCliBin needs the runner state directory')
-  const target = `${platform}-${arch}`
-  const dir = join(stateDir, 'mason', version, target)
-  const bundle = `mason-cli-${version}`
-  const bin = join(dir, bundle, 'bin', 'mason')
-  if (existsSync(bin) && existsSync(driversOf(bin))) return bin
-  if (existsSync(dir))
-    throw new HarnessFault(
-      `${dir} holds no whole mason-cli ${version} bundle (no ${bin} with drivers/ beside it): remove that directory and run again`
-    )
-  const name = bundleName(platform, arch, version)
-  const sha = sums[name]
-  if (sha == null)
+  if (!existsSync(driversOf(bin)))
     throw new Blocked(
-      `no mason-cli ${version} release for ${target} (mason.json lists ${Object.keys(sums).join(', ')})`
+      `mason at ${bin} has no drivers/ beside its bin/ (${driversOf(bin)}): a local daemon could drive no simulator or emulator; install a whole Mason release`
     )
-  const url = `${release}/${name}`
-  say(`fetching ${url}`)
-  const reply = await fetchFn(url, { redirect: 'follow' })
-  if (!reply.ok) throw new HarnessFault(`${url} answered ${reply.status}`)
-  const bytes = Buffer.from(await reply.arrayBuffer())
-  mkdirSync(dirname(dir), { recursive: true })
-  // This run's own directory beside the bundle's: two runs fetching at once never share an archive or an unpacking.
-  const unpacking = mkdtempSync(join(dirname(dir), `${target}.unpacking-`))
-  const archive = join(unpacking, name)
-  writeFileSync(archive, bytes)
-  const got = createHash('sha256').update(bytes).digest('hex')
-  if (got !== sha)
-    throw new HarnessFault(
-      `${name} has SHA-256 ${got}, not the ${sha} mason.json pins; it is not unpacked, and is left in ${unpacking}: remove that directory`
-    )
-  const untar = await exec('tar', ['-xzf', archive, '-C', unpacking])
-  if (untar.code !== 0)
-    throw new HarnessFault(
-      `tar -xzf ${name} failed: ${String(untar.stderr).trim()}; remove ${unpacking}`
-    )
-  const unpacked = join(unpacking, bundle, 'bin', 'mason')
-  if (!existsSync(unpacked) || !existsSync(driversOf(unpacked)))
-    throw new HarnessFault(
-      `${name} holds no ${bundle}/bin/mason with drivers/ beside it (unpacked in ${unpacking})`
-    )
-  try {
-    renameSync(unpacking, dir)
-  } catch (error) {
-    // Another run renamed its whole bundle into place first: that one is used, and this run's copy goes.
-    if (!existsSync(bin) || !existsSync(driversOf(bin))) throw error
-    say(
-      `mason ${version} for ${target}: ${bin}, put in place by another run; this run's copy is left in ${unpacking}`
-    )
-    return bin
-  }
-  say(`mason ${version} for ${target}: ${bin} (SHA-256 checked)`)
   return bin
 }
 
-/**
- * The unpacking directories masonCliBin left beside the pinned bundle, by
- * path: a fetch under way, or the copy of a run that lost the rename to
- * another or whose download failed its check (masonCliBin deletes
- * nothing). `doctor` lists them so they can be removed by name.
- */
-export function unpackingLeftovers(stateDir, version = MASON.version) {
-  const dir = join(stateDir, 'mason', version)
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
-    .filter(name => name.includes('.unpacking-'))
-    .sort()
-    .map(name => join(dir, name))
+/** The version a `mason` binary says it is (`mason 2.8.0 (engine …)`): Blocked when it does not start or says none. */
+export async function masonVersion(bin, { exec = execFile } = {}) {
+  const { code, stdout, stderr } = await exec(bin, ['--version'], {
+    timeoutMs: 30_000
+  })
+  const version = /^mason (\d\S*)/m.exec(stdout)?.[1]
+  if (code !== 0 || version == null)
+    throw new Blocked(
+      `mason at ${bin} did not say its version (mason --version, exit ${code}): ${`${stderr}${stdout}`.trim().slice(0, 500)}`
+    )
+  return version
 }
 
-/** The pinned binary each state directory resolved to, once per process. */
-const pinnedBins = new Map()
+/** The installed mason each `MASON_CLI_BIN` and `PATH` gave, once per process. */
+const installed = new Map()
 
 /**
- * The `mason` binary every runner call runs (`mason ssh`, `mason scp`, a
- * local daemon): masonCliBin for the runner's state directory (config.mjs
- * stateDir), resolved once per process. Never PATH's `mason`.
+ * The `mason` every runner call runs (`mason ssh`, `mason scp`, a local
+ * daemon), `{ bin, version }`: masonCliBin and masonVersion, asked once per
+ * process. One that failed is asked again next time.
  */
-export async function pinnedMasonBin({
-  env = process.env,
-  stateDir = loadConfig({ env }).stateDir,
-  ...rest
-} = {}) {
-  const key = `${env.MASON_CLI_BIN ?? ''}\u0000${stateDir}`
-  if (!pinnedBins.has(key)) {
-    const resolving = masonCliBin({ env, stateDir, ...rest })
-    pinnedBins.set(key, resolving)
-    // A failed resolve is asked again next time: the next call may have the network.
-    resolving.catch(() => pinnedBins.delete(key))
+export async function installedMason({ env = process.env, ...rest } = {}) {
+  const key = `${env.MASON_CLI_BIN ?? ''}\u0000${env.PATH ?? ''}`
+  if (!installed.has(key)) {
+    const asking = (async () => {
+      const bin = masonCliBin({ env })
+      return { bin, version: await masonVersion(bin, rest) }
+    })()
+    installed.set(key, asking)
+    asking.catch(() => installed.delete(key))
   }
-  return await pinnedBins.get(key)
+  return await installed.get(key)
 }
 
 /**
@@ -502,7 +456,7 @@ export const masonCliEnv = homes => ({
 /** The run's daemon home (runMasonHomes), for `doctor` to show. */
 export const daemonHome = options => runMasonHomes(options).daemon
 
-/** The variables readyLocalDaemon sets in the process for the run: its daemon home, pinned binary and CLI config. */
+/** The variables readyLocalDaemon sets in the process for the run: its daemon home, the installed binary and its CLI config. */
 const RUN_VARS = ['MASON_DAEMON_HOME', 'MASON_CLI_BIN', 'MASON_CONFIG']
 
 /** The caller's target variables readyLocalDaemon takes out of the process while a run holds it: a daemon the client starts gets none. */
@@ -536,7 +490,8 @@ export function callerEnvOf(env) {
  * in-process client reads them at each call, for its run files and leases,
  * and which every daemon it starts inherits whole), `MASON_DAEMON_HOME` the
  * run's daemon home under `scratch` (runMasonHomes), `MASON_CLI_BIN` the
- * pinned binary, `MASON_CONFIG` the run's CLI config, and the caller's
+ * installed binary (installedMason), so the client starts that one and never
+ * the one its npm package carries, `MASON_CONFIG` the run's CLI config, and the caller's
  * `MASON_TARGET` and `MASON_PIN` unset, so a daemon it starts never reads
  * `~/.mason/config.json` or a target of the caller's. HOME is left as it
  * is: a daemon needs the real one (Xcode, Android), and both of the Mason
@@ -547,26 +502,27 @@ export function callerEnvOf(env) {
  * set another MASON_DAEMON_HOME or MASON_CLI_BIN than the one set, a
  * caller's own included, is a HarnessFault, never an overwrite under a run
  * that is still going; one already set to the same place, relative or with
- * a trailing slash, is set to its resolved path. Answers `{ home, homes,
- * bin, release }`; `release` acts once.
+ * a trailing slash, is set to its resolved path. Says the binary and its
+ * version. Answers `{ home, homes, bin, version, release }`; `release` acts
+ * once.
  */
 export async function readyLocalDaemon({
   env = process.env,
   setEnv = process.env,
   scratch,
+  stateDir,
   homedir: home = homedir,
+  say = () => {},
   ...rest
 } = {}) {
   const homes = runMasonHomes({
     scratch,
-    ...(rest.stateDir == null
-      ? {}
-      : { cache: join(rest.stateDir, 'mason', 'cache') }),
+    ...(stateDir == null ? {} : { cache: join(stateDir, 'mason', 'cache') }),
     env,
     homedir: home
   })
-  // The process's one pinned binary: concurrent cold runs share its one fetch, never each unpacking their own.
-  const bin = await pinnedMasonBin({ env, ...rest })
+  const { bin, version } = await installedMason({ env, ...rest })
+  say(`mason ${version}: ${bin}`)
   const held = readied.get(setEnv)
   const want = {
     MASON_DAEMON_HOME: homes.daemon,
@@ -606,7 +562,7 @@ export async function readyLocalDaemon({
       else setEnv[name] = value
     }
   }
-  return { home: homes.daemon, homes, bin, release }
+  return { home: homes.daemon, homes, bin, version, release }
 }
 
 /**

@@ -3,7 +3,7 @@
  * `-sentryTest crash`, then plainly so the SDK sends the crash it saved. Whether the events
  * arrived is checked against Sentry.
  *
- *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason-cli package>
+ *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason package>
  *   DIRECTOR_DEVICE_UDID or DIRECTOR_SIMULATOR_UDID=<iPad> [DIRECTOR_APP=<.app to install>]
  *   node -r sucrase/register mobile/apps/tsDirector/e2e/sentry.e2e.ts
  *

@@ -110,24 +110,30 @@ import {
 } from './held.mjs'
 import { hubSleep } from './hubOutage.mjs'
 import { judgeEval } from './judgeEval.mjs'
-import { loadMasonClient, otherCheckout, TEAMSTATION_ROOT } from './load.mjs'
+import {
+  loadMasonClient,
+  MASON_CLIENT,
+  otherCheckout,
+  TEAMSTATION_ROOT
+} from './load.mjs'
 import {
   BUILD_KEY_ENV,
   buildKeyOf,
-  bundleName,
   connectTarget,
   daemonHome,
   devicesUrl,
   driversOf,
-  MASON,
+  installedMason,
   masonTarget,
   NO_TARGET,
-  pinnedMasonBin,
-  readyLocalDaemon,
-  unpackingLeftovers
+  readyLocalDaemon
 } from './mason.mjs'
 import { masonFor, sizeOf } from './mason/machines.mjs'
-import { execFile } from './mason/remote.mjs'
+import {
+  CLI_VERSION_HEADER,
+  execFile,
+  versionRefusal
+} from './mason/remote.mjs'
 import { isFree, isPhysical, nodeOf, releaseLeasesByHolder } from './mesh.mjs'
 import { requirePushed } from './pushed.mjs'
 import { newRunId, runOne } from './run.mjs'
@@ -650,7 +656,23 @@ export async function doctor(flags, deps, say) {
   mkdirSync(runDir, { recursive: true })
   say(`doctor: ${runDir}`)
 
-  // The target: where it is from, never its key, and whether its test devices answer.
+  // The client, the installed binary and its drivers/.
+  const client = await attempt('client', async () =>
+    (deps.loadMasonClient ?? loadMasonClient)()
+  )
+  if (client != null)
+    say(`client: ${MASON_CLIENT} ${client.version} at ${client.root}`)
+  const mason = await attempt(
+    'binary',
+    async () => await (deps.installedMason ?? installedMason)({ env })
+  )
+  if (mason != null) {
+    say(
+      `binary: mason ${mason.version} at ${mason.bin} (${env.MASON_CLI_BIN ? 'MASON_CLI_BIN' : 'the installed mason, from PATH'})`
+    )
+    say(`drivers: ${driversOf(mason.bin)}`)
+  }
+  // The target: where it is from, never its key, and whether its test devices answer, and its host accepts the installed mason.
   const target = await attempt('target', async () =>
     (deps.masonTarget ?? masonTarget)({ env })
   )
@@ -668,13 +690,19 @@ export async function doctor(flags, deps, say) {
         reply = await fetchFn(url, {
           headers: {
             authorization: `Bearer ${target.key}`,
-            accept: 'application/json'
+            accept: 'application/json',
+            // The version the installed mason names on its every request, so the host says here whether it accepts it.
+            ...(mason == null ? {} : { [CLI_VERSION_HEADER]: mason.version })
           },
           signal: AbortSignal.timeout(30_000)
         })
       } catch (error) {
         throw new Blocked(`GET ${url} did not answer: ${error.message}`)
       }
+      if (mason != null && reply.status === 426)
+        throw new Blocked(
+          `the Mason host refuses ${mason.bin}: ${versionRefusal(await reply.text()) ?? 'run `mason update`'}`
+        )
       if (!reply.ok) throw new Blocked(`GET ${url} answered ${reply.status}`)
       say(`status: GET ${url} answered ${reply.status}`)
     })
@@ -691,45 +719,9 @@ export async function doctor(flags, deps, say) {
       : 'no settings file is read'
   )
 
-  // The client, the binary and its drivers/, the runner's daemon home.
-  const client = await attempt('client', async () =>
-    (deps.loadMasonClient ?? loadMasonClient)()
-  )
-  if (client != null) {
-    const version = JSON.parse(
-      readFileSync(join(client.root, 'package.json'), 'utf8')
-    ).version
-    say(`client: @edge.app/mason-cli ${version} at ${client.root}`)
-  }
-  const bin = await attempt(
-    'binary',
-    async () =>
-      await (deps.masonCliBin ?? pinnedMasonBin)({
-        env,
-        stateDir: config.stateDir,
-        fetchFn,
-        say
-      })
-  )
-  if (bin != null) {
-    const bundle = bundleName(
-      deps.platform ?? process.platform,
-      deps.arch ?? process.arch
-    )
-    say(
-      env.MASON_CLI_BIN
-        ? `binary: ${bin} (MASON_CLI_BIN)`
-        : `binary: ${bin} (${bundle}, SHA-256 ${MASON.sha256[bundle] ?? 'unpinned'} verified when fetched)`
-    )
-    if (existsSync(driversOf(bin))) say(`drivers: ${driversOf(bin)}`)
-    else fail(`binary ${bin} has no drivers/ beside its bin/`)
-  }
-  // What the runner left in its state directory and never deletes: unpackings beside the pinned bundle, partial fixture downloads.
+  // What the runner left in its state directory and never deletes: partial fixture downloads.
   await attempt('leftovers', async () => {
-    const left = [
-      ...unpackingLeftovers(config.stateDir),
-      ...partialDownloads(config.stateDir)
-    ]
+    const left = partialDownloads(config.stateDir)
     say(
       left.length === 0
         ? 'leftovers: none'
@@ -751,7 +743,7 @@ export async function doctor(flags, deps, say) {
   // A local mason daemon browser: attached on about:blank, navigated to DOCTOR_PAGE (so the screenshot shows
   // a page the browser drew, not a blank frame), screenshotted, shut down. The browser is the daemon's own
   // Chromium, as a harness web attach asks, or TS_E2E_H264_CHROME's, as an H.264 one does.
-  if (client != null && bin != null && home != null) {
+  if (client != null && mason != null && home != null) {
     const chrome =
       env.TS_E2E_H264_CHROME != null && env.TS_E2E_H264_CHROME !== ''
         ? env.TS_E2E_H264_CHROME
@@ -916,7 +908,8 @@ export async function execCommand(flags, command, deps, say) {
     say
   })
   const tools = (deps.toolPaths ?? toolPaths)()
-  const { root } = (deps.loadMasonClient ?? loadMasonClient)()
+  const client = (deps.loadMasonClient ?? loadMasonClient)()
+  say(`exec: Mason client ${MASON_CLIENT} ${client.version} at ${client.root}`)
   // The names the command asked for or was handed, as a spec declares them: never the runner's own keys (testingSpace among them), nor those the handover carries in its settings (gogKeyring, webcam).
   const declared = [...new Set([...names, ...Object.keys(given)])].filter(
     name => !RUNNER_KEYS.includes(name) && !SETTINGS_SECRETS.includes(name)
@@ -933,7 +926,7 @@ export async function execCommand(flags, command, deps, say) {
     const vars = handoverEnv({
       file: handover.file,
       tools,
-      clientRoot: root,
+      clientRoot: client.root,
       bin: local.bin,
       homes: local.homes,
       daemon: `e2e-exec-${runId}`,

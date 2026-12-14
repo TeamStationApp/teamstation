@@ -12,14 +12,14 @@ import { inRun } from '../../e2e/core/runScope'
 import { UNDER_RUNNER } from '../../e2e/core/settings'
 import { maestro, navigationDaemonName } from './refinementsMaestro'
 
-/** A stand-in `@edge.app/mason-cli` package whose client is `globalThis.__tabRigClient`. */
+/** A stand-in `@edge.app/mason` package whose client is `globalThis.__tabRigClient`. */
 function standInClient(dir: string): string {
-  const root = join(dir, 'mason-cli')
+  const root = join(dir, 'mason-client')
   mkdirSync(join(root, 'dist', 'cjs'), { recursive: true })
   writeFileSync(
     join(root, 'package.json'),
     JSON.stringify({
-      name: '@edge.app/mason-cli',
+      name: '@edge.app/mason',
       main: 'dist/cjs/index.js',
       exports: './dist/cjs/index.js'
     })

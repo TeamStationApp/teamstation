@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   const load = createRequire(
     join(resolve(required('MASON_CLI_ROOT')), 'package.json')
   )
-  const { Mason } = load('@edge.app/mason-cli')
+  const { Mason } = load('@edge.app/mason')
   execFileSync(required('MASON_CLI_BIN'), ['daemon', 'ps'], {
     stdio: 'inherit'
   })

@@ -11,11 +11,11 @@
 // fetches TeamStation at the sweep's HEAD from GitHub (`git fetch --depth 1`
 // of that commit, which the sweep has checked is pushed: its committed files,
 // the runner among them, with nothing sent from this Mac), and runs `npm ci`
-// and `npm run e2e.install` in it, three tries each with a backoff. `e2e.install` brings the runner's packed Mason client
-// (e2e/runner/vendor/mason), and the runner fetches the pinned linux `mason` binary
-// into its own state directory at its first local daemon (mason.mjs): no
-// maestro-d is built, and no settings file is written (config.mjs reads
-// none). The browser is the mason daemon's cdp default, the stock headless
+// and `npm run e2e.install` in it, three tries each with a backoff. `e2e.install` brings the runner's Mason client;
+// Mason's own installer (`install.sh --cli --user`) brings the command line of
+// the client's version, in `~/.mason/cli`, linked as `~/.local/bin/mason`,
+// where the runner finds it on PATH (mason.mjs). No settings file is written
+// (config.mjs reads none). The browser is the mason daemon's cdp default, the stock headless
 // `chromium` that driver downloads at its first attach; the image's Google
 // Chrome is not used.
 //
@@ -64,7 +64,8 @@ import {
   taintedReason
 } from './harness.mjs'
 import { imageSnapshot } from './images/image.mjs'
-import { MASON, masonHomesOf } from './mason.mjs'
+import { MASON_CLIENT, RUNNER_PACKAGE } from './load.mjs'
+import { masonHomesOf } from './mason.mjs'
 import { destroyLabelled, requestOf } from './mason/machines.mjs'
 import { execFile } from './mason/remote.mjs'
 import { unreached } from './mason/sshRetry.mjs'
@@ -140,7 +141,14 @@ export function secretsForDroplet(secrets, item = {}) {
   }
 }
 
-/** What `runner` runs once on a fresh droplet: fetch TeamStation at the sweep's HEAD, `commit`, install it and the runner's packages, build its addons. */
+/** The Mason release a droplet installs the command line of: the runner's client's version. */
+export const MASON_RELEASE = JSON.parse(readFileSync(RUNNER_PACKAGE, 'utf8'))
+  .dependencies[MASON_CLIENT]
+
+/** Where Mason's installer puts `mason` on a droplet (`--cli --user`), for a shell `runner` runs. */
+export const DROPLET_MASON_BIN = '$HOME/.local/bin'
+
+/** What `runner` runs once on a fresh droplet: fetch TeamStation at the sweep's HEAD, `commit`, install it, the runner's packages and Mason's command line, build its addons. */
 export function setupScript(commit) {
   return [
     'set -xeo pipefail',
@@ -158,6 +166,9 @@ export function setupScript(commit) {
     `(cd ${DROPLET_PATHS.teamstation} && retry "\${install[@]}" && retry "\${runner[@]}" && if [ -f ${CHAT_CRYPTO} ]; then node ${CHAT_CRYPTO} node; fi)`,
     // The scheduler's Node addon, which the auto-scheduler specs' API runs load, as the daily image builds it.
     `(cd ${DROPLET_PATHS.teamstation} && if [ -f ${SCHEDULER} ]; then node ${SCHEDULER} node; fi)`,
+    // Mason's command line, by its release's own installer, which checks the archive's SHA-256.
+    `installMason() { curl -fsSL -o ~/mason-install.sh https://github.com/EdgeApp/mason/releases/download/v${MASON_RELEASE}/install.sh && bash ~/mason-install.sh --cli --user --version ${MASON_RELEASE} && ${DROPLET_MASON_BIN}/mason --version; }`,
+    'retry installMason </dev/null',
     `mkdir -p ${DROPLET_PATHS.runs}`,
     'echo "setup done: node $(node --version)"'
   ].join('\n')
@@ -269,7 +280,7 @@ export function dropletRunCommand(
   })
   const seconds = runCeilingMs(item.minutes, 0) / 1000
   return asRunner(
-    `export PATH=/opt/node/bin:$PATH && cd ${DROPLET_PATHS.teamstation} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} node e2e/runner/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
+    `export PATH=/opt/node/bin:${DROPLET_MASON_BIN}:$PATH && cd ${DROPLET_PATHS.teamstation} && timeout --kill-after=${KILL_AFTER_SECONDS} ${seconds} node e2e/runner/cli.mjs ${args.map(shellQuote).join(' ')}; code=$?; tar -czf ${runDir}.tgz -C ${DROPLET_PATHS.runs} ${n}; exit $code`
   )
 }
 
@@ -278,13 +289,13 @@ export const dropletMasonHomes = n => masonHomesOf(`${DROPLET_PATHS.runs}/${n}`)
 
 /**
  * Stops the browser daemon a droplet's run `n` opened (run.mjs names it
- * `e2e-run-<runId>`), with its Chromium: the runner's pinned `mason`
- * (mason.mjs masonCliBin) under that run's own Mason homes, never `~/.mason`.
+ * `e2e-run-<runId>`), with its Chromium: the droplet's `mason` under that
+ * run's own Mason homes, never `~/.mason`.
  */
 export const stopRunDaemon = (runId, n) => {
   const homes = dropletMasonHomes(n)
   return asRunner(
-    `MASON_DAEMON_HOME=${homes.daemon} MASON_CONFIG=${homes.config} ~/.config/teamstation-e2e/mason/${MASON.version}/linux-*/mason-cli-${MASON.version}/bin/mason daemon stop --daemon e2e-run-${runId}`
+    `MASON_DAEMON_HOME=${homes.daemon} MASON_CONFIG=${homes.config} ${DROPLET_MASON_BIN}/mason daemon stop --daemon e2e-run-${runId}`
   )
 }
 

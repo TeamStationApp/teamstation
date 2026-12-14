@@ -3,7 +3,7 @@
  * `sentryTest=crash` (a null-pointer write in the app's own native library), then plainly so the
  * NDK handler sends the crash it saved. Whether the events arrived is checked against Sentry.
  *
- *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason-cli package>
+ *   MASON_DAEMON=<daemon> MASON_CLI_ROOT=<@edge.app/mason package>
  *   CAMERAMAN_ANDROID_SERIAL=<adb serial> [CAMERAMAN_APK=<apk to install>]
  *   node -r sucrase/register mobile/apps/tsCameramanAndroid/e2e/sentry.e2e.ts
  *

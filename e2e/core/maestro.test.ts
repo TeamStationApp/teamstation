@@ -183,17 +183,17 @@ describe('maestro-d through a hub', function () {
   })
 })
 
-/** A stand-in `@edge.app/mason-cli` package whose `Mason.connect` is `connect`. */
+/** A stand-in `@edge.app/mason` package whose `Mason.connect` is `connect`. */
 function standInClient(
   dir: string,
   connect: (options: Record<string, unknown>) => Promise<unknown>
 ): string {
-  const root = join(dir, 'mason-cli')
+  const root = join(dir, 'mason-client')
   mkdirSync(join(root, 'dist', 'cjs'), { recursive: true })
   writeFileSync(
     join(root, 'package.json'),
     JSON.stringify({
-      name: '@edge.app/mason-cli',
+      name: '@edge.app/mason',
       main: 'dist/cjs/index.js',
       exports: './dist/cjs/index.js'
     })
@@ -239,7 +239,7 @@ describe('the client the runner hands over', function () {
     )
     env.MASON_CLI_ROOT = join(dir, 'empty')
     expect(await blocked(() => handedClient(env))).includes(
-      `no built @edge.app/mason-cli client at ${join(dir, 'empty')}`
+      `no built @edge.app/mason client at ${join(dir, 'empty')}`
     )
     env.MASON_CLI_ROOT = standInClient(dir, async () => 'from-root')
     expect(await handedClient(env).Mason.connect({})).equals('from-root')

@@ -4,6 +4,8 @@
 // `args` and answers `{ code, stdout, stderr }`.
 import { spawn as spawnChild } from 'node:child_process'
 
+import { Blocked } from '../secrets.mjs'
+
 /** The exit status `execFile` answers for a program it ended at its deadline, as timeout(1) does. */
 export const TIMED_OUT = 124
 
@@ -74,6 +76,18 @@ export const UNREACHED = 255
 /** The exit status of a program that could not be run at all: `mason` is not there. */
 export const NOT_FOUND = 127
 
+/**
+ * A Mason host's refusal of the version of the `mason` that asked it (its
+ * HTTP 426, which `mason` prints and exits 1 on), in what `mason` printed or
+ * in a reason holding it: `This mason CLI (2.5.0) is older than the oldest
+ * host 2.8.0 accepts (2.7.0). Run `mason update`.`; undefined without one.
+ */
+export const versionRefusal = text =>
+  /This mason CLI [^\n]*Run `mason update`\.?/.exec(String(text ?? ''))?.[0]
+
+/** The header a `mason` names its version in on every request; a host that no longer accepts it answers 426. */
+export const CLI_VERSION_HEADER = 'x-mason-cli-version'
+
 /** A Mason test machine's id, as `mason machine create` prints it. */
 export const MACHINE_ID = /^tm-[a-z2-7]{10}$/
 
@@ -143,16 +157,16 @@ function release(forward) {
  * `copyBack` and `waitForSsh`, through the relay as root. The target and key
  * are `mason`'s own (`MASON_TARGET`, `MASON_URL` with `MASON_API_KEY`, or
  * `mason login`'s), from the environment `env` adds to this process's. The
- * `mason` binary is `mason` when given, else the one the runner pins
- * (../mason.mjs pinnedMasonBin: `MASON_CLI_BIN`, else the pinned release,
- * fetched and checked once), never PATH's. `ssh`, `copyTo` and `copyBack`
+ * `mason` binary is `mason` when given, else the one installed on this
+ * machine (../mason.mjs installedMason). `ssh`, `copyTo` and `copyBack`
  * end `mason` past `timeoutMs` (theirs, else this default; none when
  * neither is given), and answer `TIMED_OUT`; a binary that cannot be had
  * answers `NOT_FOUND`. `homes` are the run's Mason homes (../mason.mjs
  * runMasonHomes): every `mason` runs with them (masonCliEnv: its
  * MASON_DAEMON_HOME, MASON_CONFIG, and HOME, where its ssh key store is),
  * never in `~/.mason`; without them, or with one inside `~/.mason`, nothing
- * runs and each call answers `REFUSED`.
+ * runs and each call answers `REFUSED`. A host that refuses the binary's
+ * version (versionRefusal) is thrown as Blocked: every call would be refused.
  */
 export function remote(
   machine,
@@ -162,7 +176,7 @@ export function remote(
     env,
     homes,
     timeoutMs,
-    pinned = pinnedMason,
+    installed = installedBin,
     checkHomes = checkedCliEnv
   } = {}
 ) {
@@ -172,7 +186,7 @@ export function remote(
   /** The deadline `exec` is given, when there is one (`run` adds the environment). */
   const execOptions = (limit = timeoutMs) =>
     limit == null ? {} : { timeoutMs: limit }
-  /** Runs `mason` with `args`; a pinned binary that cannot be had answers NOT_FOUND, as a missing program does. */
+  /** Runs `mason` with `args`; with none installed it answers NOT_FOUND, as a missing program does. */
   const run = async (args, options) => {
     if (withEnv == null) {
       try {
@@ -184,16 +198,21 @@ export function remote(
     let bin = mason
     if (bin == null) {
       try {
-        bin = await pinned()
+        bin = await installed()
       } catch (error) {
         return {
           code: NOT_FOUND,
           stdout: '',
-          stderr: `the pinned mason binary: ${error.message}`
+          stderr: error.message
         }
       }
     }
-    return await exec(bin, args, { ...options, ...withEnv })
+    const result = await exec(bin, args, { ...options, ...withEnv })
+    const refusal =
+      result.code === 0 ? undefined : versionRefusal(result.stderr)
+    if (refusal != null)
+      throw new Blocked(`the Mason host refuses ${bin}: ${refusal}`)
+    return result
   }
   const ssh = async (command, input, options = {}) =>
     await run(['ssh', machine, '--', command], {
@@ -228,10 +247,9 @@ export function remote(
       for (let attempt = 1; ; attempt++) {
         const result = await ssh('true', undefined, { timeoutMs: tryTimeoutMs })
         if (result.code === 0) return
-        if (result.code === NOT_FOUND || result.code === REFUSED)
-          throw new Error(
-            `could not run mason to reach ${machine}: ${result.stderr.trim()}`
-          )
+        const notRun = `could not run mason to reach ${machine}: ${result.stderr.trim()}`
+        if (result.code === NOT_FOUND) throw new Blocked(notRun)
+        if (result.code === REFUSED) throw new Error(notRun)
         if (attempt >= tries)
           throw new Error(
             `${machine} did not answer through mason ssh: ${result.stderr.trim()}`
@@ -256,8 +274,8 @@ export async function checkedCliEnv(homes) {
   return masonCliEnv(homes)
 }
 
-/** The runner's pinned `mason` (../mason.mjs pinnedMasonBin), loaded when first asked: never PATH's. */
-async function pinnedMason() {
-  const { pinnedMasonBin } = await import('../mason.mjs')
-  return await pinnedMasonBin()
+/** The installed `mason` (../mason.mjs installedMason), loaded when first asked. */
+async function installedBin() {
+  const { installedMason } = await import('../mason.mjs')
+  return (await installedMason()).bin
 }

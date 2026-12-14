@@ -116,7 +116,7 @@ describe("Mason's names in TeamStation", function () {
       'MASON_DAEMON=web',
       'MASON_CLI_ROOT',
       'const { Mason } = client',
-      "require('@edge.app/mason-cli')",
+      "require('@edge.app/mason')",
       'type MaestroDevice and MaestroDaemon stay',
       'maestro-d 3.2.0 changed web taps',
       "`maestro-d's recording carries no sound`",

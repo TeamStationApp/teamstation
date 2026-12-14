@@ -29,6 +29,7 @@ import { masonMachines } from './mason/machines.mjs'
 import { NO_SECRETS_FILE } from './secrets.mjs'
 import { writePrivate } from './stacks/pool.mjs'
 import {
+  fakeInstalledMason,
   fakeMaestro,
   fakeReadyLocalDaemon,
   fakeSecrets,
@@ -1027,6 +1028,7 @@ exports.runScenario = async (spec, scenario, handoff) => {
         TS_E2E_STACKS: join(dir, 'stacks'),
         TS_E2E_LEDGERS: join(dir, 'ledgers'),
         TS_E2E_CERTIFICATES: join(dir, 'certs'),
+        MASON_CLI_BIN: fakeInstalledMason(join(dir, 'installed')),
         ...extra
       }
       for (const name of [

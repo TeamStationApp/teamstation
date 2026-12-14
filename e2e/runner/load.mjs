@@ -3,9 +3,9 @@
 // sucrase (`node_modules/sucrase/register`), so they compile as the
 // checkout's own tools would. The runner runs the checkout it is in, so
 // the harness is always this tree's and the handover has no version. The
-// Mason client is the runner's own `@edge.app/mason-cli`, packed from
-// Mason's source into vendor/mason/ and installed by npm run e2e.install.
-import { existsSync, realpathSync } from 'node:fs'
+// Mason client is the npm package `@edge.app/mason`, a dependency of the
+// runner's own, installed by npm run e2e.install.
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -88,18 +88,21 @@ export function loadCheckout(
   return { checkout, spec, harness: entry }
 }
 
-/** Where the runner's own packages are: the packed Mason client is required from here, never from PATH. */
+/** The Mason client's npm package. It carries `mason` binaries too, which the runner never runs (mason.mjs masonCliBin). */
+export const MASON_CLIENT = '@edge.app/mason'
+
+/** Where the runner's own packages are: the Mason client is required from here. */
 export const RUNNER_PACKAGE = new URL('./package.json', import.meta.url)
 
 /**
- * The packed Mason client, `@edge.app/mason-cli` (vendor/mason/), from
- * the runner's own node_modules: `{ Mason, root }`, `root` its package
- * directory (handed to TeamStation as MASON_CLI_ROOT). Blocks when it is not
+ * The Mason client, `@edge.app/mason`, from the runner's own
+ * node_modules: `{ Mason, root, version }`, `root` its package directory
+ * (handed to TeamStation as MASON_CLI_ROOT). Blocks when it is not
  * installed, or is no client that reaches a hub.
  */
 export function loadMasonClient({
   from = RUNNER_PACKAGE,
-  name = '@edge.app/mason-cli'
+  name = MASON_CLIENT
 } = {}) {
   const required = createRequire(from)
   let manifest
@@ -118,5 +121,6 @@ export function loadMasonClient({
     throw new Blocked(
       `${name} at ${root} has no Mason.prototype.hubStatus: it is no client that leases through a hub`
     )
-  return { Mason: client.Mason, root }
+  const { version } = JSON.parse(readFileSync(manifest, 'utf8'))
+  return { Mason: client.Mason, root, version }
 }

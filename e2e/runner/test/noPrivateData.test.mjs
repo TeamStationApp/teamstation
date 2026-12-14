@@ -90,7 +90,7 @@ export function hits(text) {
   return out
 }
 
-/** The tracked files under e2e/runner the scan reads: not this one, not a vendored archive. */
+/** The tracked files under e2e/runner the scan reads: not this one. */
 export function scanned() {
   return execFileSync('git', ['-C', ROOT, 'ls-files', '-z', 'e2e/runner'], {
     encoding: 'utf8'
@@ -98,9 +98,6 @@ export function scanned() {
     .split('\0')
     .filter(file => file !== '')
     .filter(file => file !== SELF)
-    .filter(
-      file => !(file.startsWith('e2e/runner/vendor/') && file.endsWith('.tgz'))
-    )
 }
 
 describe('noPrivateData', () => {
@@ -158,13 +155,12 @@ describe('noPrivateData', () => {
       assert.match(digest, /^[0-9a-f]{64}$/)
   })
 
-  it('reads only tracked files under e2e/runner: never node_modules, itself or a vendored archive', () => {
+  it('reads only tracked files under e2e/runner: never node_modules or itself', () => {
     const files = scanned()
     assert.ok(files.length > 50, `only ${files.length} files`)
     assert.ok(files.every(file => file.startsWith('e2e/runner/')))
     assert.ok(!files.some(file => file.includes('/node_modules/')))
     assert.ok(!files.includes(SELF))
-    assert.ok(!files.some(file => file.endsWith('.tgz')))
     assert.ok(files.includes('e2e/runner/config.mjs'))
   })
 

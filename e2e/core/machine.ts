@@ -16,7 +16,7 @@ import { requireMasonBin } from './settings'
  * target and key are `mason`'s own (`MASON_TARGET`, or `MASON_URL` with
  * `MASON_API_KEY`), from the environment the runner hands this run
  * (`runScope.ts` runEnv), and `mason` is the binary it hands
- * (`MASON_CLI_BIN`): Blocked without it, never `mason` on the PATH. Each
+ * (`MASON_CLI_BIN`): Blocked without it, never looked for here. Each
  * `mason` here is a client command, so it runs with HOME at the run's
  * `TS_E2E_MASON_HOME` (`masonHome.ts` masonClientEnv): its ssh store and data
  * are the run's, never `~/.mason`, and without the run's homes it is Blocked.
@@ -245,7 +245,7 @@ export function machineRemote(
   }
   const spawn: Spawn = deps.spawn ?? spawnChild
   // The run's environment (runScope.ts): the target and key the runner handed this run, never another run's or the
-  // shell's, and the pinned binary it handed (MASON_CLI_BIN), never `mason` on the PATH. A client command's: HOME is
+  // shell's, and the installed binary it handed (MASON_CLI_BIN), never looked for here. A client command's: HOME is
   // the run's TS_E2E_MASON_HOME, checked with the run's other Mason homes.
   const handed = deps.env == null ? runEnv() : { ...runEnv(), ...deps.env }
   const mason = deps.mason ?? requireMasonBin(handed)

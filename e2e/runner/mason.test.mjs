@@ -1,12 +1,9 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -15,35 +12,41 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { delimiter, isAbsolute, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import { loadMasonClient } from './load.mjs'
 import {
-  bundleName,
   connectTarget,
   daemonHome,
   devicesUrl,
+  driversOf,
   inProcessHome,
+  installedMason,
   jsClientGapOf,
-  MASON,
   masonCliBin,
   masonCliEnv,
   masonHomesOf,
   masonLaunchEnv,
   masonTarget,
+  masonVersion,
+  NO_MASON,
   NO_MASON_URL,
   NO_TARGET,
   nodeMasonDirs,
   originOf,
-  pinnedMasonBin,
   readyLocalDaemon,
   realPathOf,
   refuseNodeMason,
   runMasonHomes
 } from './mason.mjs'
 import { redact } from './secrets.mjs'
-import { hubAway, keepMasonProcessEnv, masonError } from './test/fakes.mjs'
+import {
+  fakeInstalledMason,
+  hubAway,
+  keepMasonProcessEnv,
+  masonError
+} from './test/fakes.mjs'
 
 let dir
 beforeEach(() => {
@@ -441,340 +444,157 @@ describe('the connection to the target', () => {
   })
 })
 
-describe('the pinned mason binary', () => {
-  /** A release bundle of the archive's layout: mason-cli-<v>/bin/mason beside mason-cli-<v>/drivers/. */
-  const bundle = (version = MASON.version) => {
-    const root = join(dir, 'bundle-src')
-    write(
-      join(root, `mason-cli-${version}`, 'bin', 'mason'),
-      '#!/bin/sh\necho mason\n'
+describe('the installed mason binary', () => {
+  /** An install as Mason's installer lays it out: `<version>/bin/mason`, `current` linked to it, and `bin/mason` on PATH linked to that. */
+  const install = (version = '2.8.0') => {
+    const bin = fakeInstalledMason(join(dir, 'opt', version), { version })
+    symlinkSync(version, join(dir, 'opt', 'current'))
+    const onPath = join(dir, 'usr', 'bin')
+    mkdirSync(onPath, { recursive: true })
+    symlinkSync(
+      join(dir, 'opt', 'current', 'bin', 'mason'),
+      join(onPath, 'mason')
     )
-    chmodSync(join(root, `mason-cli-${version}`, 'bin', 'mason'), 0o755)
-    write(
-      join(root, `mason-cli-${version}`, 'drivers', 'ios', 'driver.txt'),
-      'ios'
-    )
-    write(
-      join(root, `mason-cli-${version}`, 'drivers', 'android', 'driver.txt'),
-      'android'
-    )
-    const archive = join(dir, 'bundle.tar.gz')
-    execFileSync('tar', ['-czf', archive, '-C', root, `mason-cli-${version}`])
-    const bytes = readFileSync(archive)
-    return { bytes, sha: createHash('sha256').update(bytes).digest('hex') }
+    return { bin: realpathSync(bin), onPath }
   }
-  const serving = bytes => {
-    const fetched = []
-    return {
-      fetched,
-      fetchFn: async url => {
-        fetched.push(url)
-        return new Response(bytes, { status: 200 })
-      }
-    }
+  /** The npm package's `mason` as npm links it on PATH: `.bin/mason`, its launcher script. */
+  const npmLauncher = () => {
+    const bins = join(dir, 'node_modules', '.bin')
+    const launcher = write(
+      join(dir, 'node_modules', '@edge.app', 'mason', 'bin', 'mason.js'),
+      '#!/usr/bin/env node\n'
+    )
+    chmodSync(launcher, 0o755)
+    mkdirSync(join(dir, 'node_modules', '@edge.app', 'mason', 'drivers'))
+    mkdirSync(bins)
+    symlinkSync(launcher, join(bins, 'mason'))
+    return { bins, launcher }
   }
+  const blocked = pattern => error =>
+    error.name === 'Blocked' && pattern.test(error.message)
 
-  it('pins the release: four platforms, each with its SHA-256', () => {
-    assert.equal(MASON.version, '2.5.0')
-    assert.deepEqual(
-      Object.keys(MASON.sha256).sort(),
-      ['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64'].map(target =>
-        bundleName(...target.split('-'))
-      )
+  it("is PATH's first mason, its links followed to the release's own directory, its drivers/ beside it", () => {
+    const { bin, onPath } = install()
+    const empty = join(dir, 'empty')
+    mkdirSync(empty)
+    // A mason that is no executable file is passed over, as a shell does.
+    const plain = join(dir, 'plain')
+    write(join(plain, 'mason'), 'x')
+    mkdirSync(join(dir, 'directory', 'mason'), { recursive: true })
+    const PATH = ['', empty, plain, join(dir, 'directory'), onPath].join(
+      delimiter
     )
-    for (const sha of Object.values(MASON.sha256))
-      assert.match(sha, /^[0-9a-f]{64}$/)
+    assert.equal(masonCliBin({ env: { PATH } }), bin)
+    assert.equal(masonCliBin({ env: { PATH, MASON_CLI_BIN: '' } }), bin)
+    assert.equal(
+      driversOf(join(onPath, 'mason')),
+      join(realpathSync(dir), 'opt', '2.8.0', 'drivers')
+    )
   })
 
-  it('fetches once, checks the SHA-256, unpacks the whole bundle and renames it into place, then reuses it; PATH is never read', async () => {
-    const { bytes, sha } = bundle()
-    const name = bundleName('darwin', 'arm64')
-    const server = serving(bytes)
-    const stateDir = join(dir, 'state')
-    const said = []
-    const bin = await masonCliBin({
-      env: noPath({ HOME: dir }),
-      stateDir,
-      platform: 'darwin',
-      arch: 'arm64',
-      fetchFn: server.fetchFn,
-      sums: { [name]: sha },
-      say: line => said.push(line)
-    })
+  it("passes over the npm package's launcher on PATH, which runs MASON_CLI_BIN itself, and refuses it as MASON_CLI_BIN", () => {
+    const { bin, onPath } = install()
+    const { bins, launcher } = npmLauncher()
     assert.equal(
-      bin,
-      join(
-        stateDir,
-        'mason',
-        '2.5.0',
-        'darwin-arm64',
-        'mason-cli-2.5.0',
-        'bin',
-        'mason'
-      )
-    )
-    assert.ok(
-      existsSync(
-        join(
-          stateDir,
-          'mason',
-          '2.5.0',
-          'darwin-arm64',
-          'mason-cli-2.5.0',
-          'drivers',
-          'ios',
-          'driver.txt'
-        )
-      )
-    )
-    assert.deepEqual(server.fetched, [
-      `https://github.com/EdgeApp/mason/releases/download/v2.5.0/${name}`
-    ])
-    // Only the bundle's own directory is left beside it: no archive, no unpacking directory.
-    assert.deepEqual(readdirSync(join(stateDir, 'mason', '2.5.0')), [
-      'darwin-arm64'
-    ])
-    assert.match(said.at(-1), /SHA-256 checked/)
-    // Cached: not fetched again.
-    assert.equal(
-      await masonCliBin({
-        env: noPath({}),
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: server.fetchFn,
-        sums: { [name]: sha }
-      }),
+      masonCliBin({ env: { PATH: [bins, onPath].join(delimiter) } }),
       bin
     )
-    assert.equal(server.fetched.length, 1)
+    assert.throws(
+      () => masonCliBin({ env: { PATH: bins } }),
+      error => error.name === 'Blocked' && error.message === NO_MASON
+    )
+    for (const given of [launcher, join(bins, 'mason')])
+      assert.throws(
+        () => masonCliBin({ env: { PATH: onPath, MASON_CLI_BIN: given } }),
+        blocked(/is the npm package's launcher, which runs MASON_CLI_BIN/)
+      )
   })
 
-  it('lets two runs fetch at once on a fresh machine: each unpacks in its own directory, the second finds the first bundle in place and leaves its copy, named', async () => {
-    const { bytes, sha } = bundle()
-    const name = bundleName('darwin', 'arm64')
-    const server = serving(bytes)
-    const stateDir = join(dir, 'state')
-    const said = []
-    const fetch = () =>
-      masonCliBin({
-        env: noPath({}),
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: server.fetchFn,
-        sums: { [name]: sha },
-        say: line => said.push(line)
-      })
-    const [one, two] = await Promise.all([fetch(), fetch()])
-    assert.equal(one, two)
-    assert.equal(server.fetched.length, 2)
-    const lost = said.find(line =>
-      / put in place by another run; this run's copy is left in /.test(line)
-    )
-    assert.ok(lost != null, said.join('\n'))
-    // Nothing deleted: the bundle, and the copy of the run that lost the rename, which it named.
-    const left = readdirSync(join(stateDir, 'mason', '2.5.0')).sort()
-    assert.equal(left.length, 2)
-    assert.equal(left[0], 'darwin-arm64')
-    assert.ok(lost.endsWith(join(stateDir, 'mason', '2.5.0', left[1])), lost)
-    // A rename that fails with no whole bundle in place is not swallowed.
-    const other = join(dir, 'other')
-    const dirOf = join(other, 'mason', '2.5.0', 'darwin-arm64')
-    const halfMade = {
-      fetchFn: async url => {
-        write(join(dirOf, 'stray.txt'), 'x')
-        return await server.fetchFn(url)
-      }
-    }
-    await assert.rejects(
-      masonCliBin({
-        env: noPath({}),
-        stateDir: other,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: halfMade.fetchFn,
-        sums: { [name]: sha }
-      }),
-      error => ['ENOTEMPTY', 'EEXIST'].includes(error.code)
-    )
-  })
-
-  it('is a HarnessFault on a SHA-256 mismatch, unpacking nothing and naming where the download was left', async () => {
-    const { bytes } = bundle()
-    const name = bundleName('linux', 'x64')
-    const stateDir = join(dir, 'state')
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'linux',
-        arch: 'x64',
-        fetchFn: serving(bytes).fetchFn,
-        sums: { [name]: '0'.repeat(64) }
-      }),
-      error =>
-        error.name === 'HarnessFault' &&
-        new RegExp(
-          `^${name} has SHA-256 [0-9a-f]{64}, not the 0{64} mason.json pins; it is not unpacked, and is left in .*linux-x64\\.unpacking-[^/]+: remove that directory$`
-        ).test(error.message)
-    )
-    const [left] = readdirSync(join(stateDir, 'mason', '2.5.0'))
-    assert.match(left, /^linux-x64\.unpacking-/)
-    // The download alone: nothing unpacked, and no bundle in place.
-    assert.deepEqual(readdirSync(join(stateDir, 'mason', '2.5.0', left)), [
-      name
+  it('blocks with how to install it when there is no mason, and names one with no drivers/ beside its bin/', () => {
+    for (const env of [{}, { PATH: '' }, { PATH: join(dir, 'nowhere') }])
+      assert.throws(
+        () => masonCliBin({ env }),
+        error => error.name === 'Blocked' && error.message === NO_MASON
+      )
+    assert.match(NO_MASON, /install Mason .*or set MASON_CLI_BIN/)
+    const bare = join(dir, 'bare', 'bin')
+    write(join(bare, 'mason'), '#!/bin/sh\n')
+    chmodSync(join(bare, 'mason'), 0o755)
+    for (const env of [
+      { PATH: bare },
+      { PATH: '', MASON_CLI_BIN: join(bare, 'mason') }
     ])
-  })
-
-  it('refuses a bundle without drivers, a platform the release lacks, a failed fetch, and a half-made directory', async () => {
-    const stateDir = join(dir, 'state')
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'win32',
-        arch: 'x64',
-        fetchFn: serving(Buffer.alloc(0)).fetchFn
-      }),
-      error =>
-        error.name === 'Blocked' &&
-        /no mason-cli 2.5.0 release for win32-x64/.test(error.message)
-    )
-    const name = bundleName('darwin', 'arm64')
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: async () => new Response('', { status: 404 }),
-        sums: { [name]: 'x' }
-      }),
-      /answered 404/
-    )
-    // A bundle of another layout: no drivers beside its bin.
-    const root = join(dir, 'odd')
-    write(join(root, 'mason-cli-2.5.0', 'bin', 'mason'), 'x')
-    const archive = join(dir, 'odd.tar.gz')
-    execFileSync('tar', ['-czf', archive, '-C', root, 'mason-cli-2.5.0'])
-    const bytes = readFileSync(archive)
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: serving(bytes).fetchFn,
-        sums: { [name]: createHash('sha256').update(bytes).digest('hex') }
-      }),
-      error =>
-        error.name === 'HarnessFault' &&
-        /holds no mason-cli-2.5.0\/bin\/mason with drivers\/ beside it/.test(
-          error.message
+      assert.throws(
+        () => masonCliBin({ env }),
+        blocked(
+          /^mason at .*bare\/bin\/mason has no drivers\/ beside its bin\/ \(.*bare\/drivers\)/
         )
+      )
+  })
+
+  it('takes MASON_CLI_BIN when set, as it is given and with PATH never read, and blocks when it is no executable file', () => {
+    const { onPath } = install()
+    // A link to a whole install will do: its drivers/ are found beside what it links to.
+    for (const given of [
+      fakeInstalledMason(join(dir, 'given')),
+      join(onPath, 'mason')
+    ])
+      assert.equal(
+        masonCliBin({ env: noPath({ MASON_CLI_BIN: given }) }),
+        given
+      )
+    for (const given of [join(dir, 'none'), write(join(dir, 'text'), 'x'), dir])
+      assert.throws(
+        () => masonCliBin({ env: noPath({ MASON_CLI_BIN: given }) }),
+        blocked(/^MASON_CLI_BIN .* is no executable file$/)
+      )
+  })
+
+  it('asks the binary its version, and blocks when it does not start or says none', async () => {
+    assert.equal(
+      await masonVersion(
+        fakeInstalledMason(join(dir, 'v'), { version: '3.1.0-rc.1' })
+      ),
+      '3.1.0-rc.1'
     )
-    // A tar that fails.
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: serving(bytes).fetchFn,
-        sums: { [name]: createHash('sha256').update(bytes).digest('hex') },
-        exec: async () => ({ code: 2, stdout: '', stderr: 'tar: broken\n' })
-      }),
-      /tar -xzf mason-cli-2.5.0-darwin-arm64.tar.gz failed: tar: broken/
-    )
-    // A directory in place without a whole bundle is named, not overwritten.
-    mkdirSync(join(stateDir, 'mason', '2.5.0', 'darwin-arm64'), {
-      recursive: true
-    })
-    await assert.rejects(
-      masonCliBin({
-        env: {},
-        stateDir,
-        platform: 'darwin',
-        arch: 'arm64',
-        fetchFn: serving(bytes).fetchFn,
-        sums: { [name]: 'x' }
-      }),
-      error =>
-        error.name === 'HarnessFault' &&
-        /holds no whole mason-cli 2.5.0 bundle .*remove that directory and run again$/.test(
-          error.message
+    for (const answer of [
+      { code: 1, stdout: 'mason 2.8.0\n', stderr: 'killed' },
+      { code: 0, stdout: 'another program 1.0\n', stderr: '' }
+    ])
+      await assert.rejects(
+        masonVersion('/x/mason', { exec: async () => answer }),
+        blocked(
+          /^mason at \/x\/mason did not say its version \(mason --version, exit [01]\): (killed|another)/
         )
-    )
-    await assert.rejects(
-      masonCliBin({ env: {} }),
-      /needs the runner state directory/
-    )
+      )
   })
 
-  it('takes MASON_CLI_BIN when set, and refuses one with no drivers/ beside its bin/, naming the path', async () => {
-    const given = write(
-      join(dir, 'given', 'mason-cli-2.5.0', 'bin', 'mason'),
-      'x'
-    )
-    const fetchFn = async () => assert.fail('nothing is fetched')
-    await assert.rejects(
-      masonCliBin({
-        env: noPath({ MASON_CLI_BIN: given }),
-        stateDir: dir,
-        fetchFn
-      }),
-      error =>
-        error.name === 'HarnessFault' &&
-        error.message ===
-          `MASON_CLI_BIN ${given} has no drivers/ beside its bin/ (${join(dir, 'given', 'mason-cli-2.5.0', 'drivers')}): a local daemon could drive no simulator or emulator; use a whole mason-cli bundle`
-    )
-    mkdirSync(join(dir, 'given', 'mason-cli-2.5.0', 'drivers'))
-    assert.equal(
-      await masonCliBin({
-        env: noPath({ MASON_CLI_BIN: given }),
-        stateDir: dir,
-        fetchFn
-      }),
-      given
-    )
-    await assert.rejects(
-      masonCliBin({ env: { MASON_CLI_BIN: join(dir, 'none') }, fetchFn }),
-      /MASON_CLI_BIN .*none is no file/
-    )
-  })
-
-  it('pinnedMasonBin resolves the pinned binary once per state directory, and asks again after a failure', async () => {
-    const given = write(
-      join(dir, 'pinned', 'mason-cli-2.5.0', 'bin', 'mason'),
-      'x'
-    )
-    const env = noPath({ MASON_CLI_BIN: given })
-    // No drivers yet: refused, and not remembered.
-    await assert.rejects(
-      pinnedMasonBin({ env, stateDir: join(dir, 'state-p') }),
-      /has no drivers/
-    )
-    mkdirSync(join(dir, 'pinned', 'mason-cli-2.5.0', 'drivers'))
-    const first = pinnedMasonBin({ env, stateDir: join(dir, 'state-p') })
-    assert.equal(await first, given)
-    assert.equal(
-      await pinnedMasonBin({ env, stateDir: join(dir, 'state-p') }),
-      given
-    )
-    // The runner's own state directory when none is named.
-    assert.equal(await pinnedMasonBin({ env: { ...env, HOME: dir } }), given)
+  it('installedMason answers the binary and its version once per process, and asks again after a failure', async () => {
+    const given = join(dir, 'late', 'bin', 'mason')
+    const env = { MASON_CLI_BIN: given, PATH: '' }
+    await assert.rejects(installedMason({ env }), /is no executable file/)
+    fakeInstalledMason(join(dir, 'late'))
+    const asked = []
+    const exec = async (file, args) => {
+      asked.push([file, ...args])
+      return { code: 0, stdout: 'mason 2.8.0 (engine 4.0.0)\n', stderr: '' }
+    }
+    const found = await Promise.all([
+      installedMason({ env, exec }),
+      installedMason({ env, exec })
+    ])
+    assert.deepEqual(found, [
+      { bin: given, version: '2.8.0' },
+      { bin: given, version: '2.8.0' }
+    ])
+    assert.deepEqual(asked, [[given, '--version']])
   })
 })
 
 describe("a run's Mason homes", () => {
   // The account's home in these tests is the temporary one: nothing touches the real ~/.mason.
   const homedir = () => dir
-  const runner = () => {
-    const given = write(join(dir, 'b', 'mason-cli-2.5.0', 'bin', 'mason'), 'x')
-    mkdirSync(join(dir, 'b', 'mason-cli-2.5.0', 'drivers'))
-    return given
-  }
+  const runner = () => fakeInstalledMason(join(dir, 'b'))
 
   it("are under the run's scratch directory: daemon (0700), config.json and the CLI's HOME (0700)", () => {
     const scratch = join(dir, 'runs', 'run-1')
@@ -930,18 +750,23 @@ describe("a run's Mason homes", () => {
     const given = runner()
     const setEnv = {}
     const scratch = join(dir, 'run-1')
+    const said = []
     const readied = await readyLocalDaemon({
       env: { HOME: dir, MASON_CLI_BIN: given },
       setEnv,
       scratch,
       stateDir: join(dir, 'state'),
-      homedir
+      homedir,
+      say: line => said.push(line)
     })
+    // Every log of a run names the binary and its version.
+    assert.deepEqual(said, [`mason 2.8.0: ${given}`])
     const { release, ...answered } = readied
     assert.deepEqual(answered, {
       home: join(scratch, 'mason', 'daemon'),
       homes: masonHomesOf(scratch),
-      bin: given
+      bin: given,
+      version: '2.8.0'
     })
     assert.equal(typeof release, 'function')
     const set = {
@@ -1039,17 +864,14 @@ describe("a run's Mason homes", () => {
   })
 
   it("gives every daemon the in-process client starts the run's homes and no caller target, and puts the caller's values back once the last run lets go", async () => {
-    // The client spawns `mason daemon serve` with this process's environment whole (mason-cli dist/esm/spawn.js), so this test
+    // The client spawns `mason daemon serve` with this process's environment whole (@edge.app/mason dist/esm/spawn.js), so this test
     // readies the process's own, with a temporary HOME standing in for the caller's: its ~/.mason/config.json holds the caller's target.
     const putBack = keepMasonProcessEnv()
     const homeBefore = process.env.HOME
     const seen = join(dir, 'daemon-env.json')
-    const given = write(
-      join(dir, 'b', 'mason-cli-2.5.0', 'bin', 'mason'),
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify(process.env))' ${JSON.stringify(seen)}\n`
-    )
-    chmodSync(given, 0o755)
-    mkdirSync(join(dir, 'b', 'mason-cli-2.5.0', 'drivers'))
+    const given = fakeInstalledMason(join(dir, 'b'), {
+      script: `exec ${JSON.stringify(process.execPath)} -e 'require("fs").writeFileSync(process.argv[1], JSON.stringify(process.env))' ${JSON.stringify(seen)}`
+    })
     const callerConfig = write(join(dir, '.mason', 'config.json'), {
       version: 1,
       targets: { callers: { url: 'https://callers.test', key: 'callers-key' } },
@@ -1078,7 +900,8 @@ describe("a run's Mason homes", () => {
         key: 'callers-key',
         source: `${callerConfig}#callers (MASON_TARGET)`
       })
-      // A daemon the in-process client starts: the run's daemon home and client config, no caller target, the real HOME.
+      // A daemon the in-process client starts: MASON_CLI_BIN's binary, never the one the npm package carries (only `given` writes
+      // `seen`), with the run's daemon home and client config, no caller target, the real HOME.
       const { Mason } = loadMasonClient()
       await assert.rejects(
         Mason.connect({ daemon: 'e2e-spawn-env', hub: false })

@@ -236,7 +236,8 @@ describe('the runner', () => {
             return maestro
           }
         },
-        root: '/mason-cli'
+        root: '/mason-cli',
+        version: '2.8.0'
       }),
       readied: [],
       readyLocalDaemon: async options => {
@@ -449,7 +450,7 @@ describe('the runner', () => {
     const log = readFileSync(join(dir, 'run', 'run.log'), 'utf8')
     for (const line of [
       'import ',
-      'Mason client from /mason-cli, connected to https://mason.test/api/v2/test-devices (MASON_API_KEY)',
+      'Mason client @edge.app/mason 2.8.0 from /mason-cli, connected to https://mason.test/api/v2/test-devices (MASON_API_KEY)',
       'app: physical ios-phone IPHONE1@node-k leased',
       'installApp app.teamstation.develop: installed build 41',
       'clearState app.teamstation.develop',
@@ -2206,11 +2207,50 @@ describe('the runner', () => {
     )
   })
 
+  it("blocks, not fails, when a rig's mason is refused by the Mason host for its version, in the answer and in result.json", async () => {
+    const refusal =
+      'This mason CLI (2.5.0) is older than the oldest host 2.8.0 accepts (2.7.0). Run `mason update`.'
+    for (const [at, status] of [
+      'failed',
+      'harness-error',
+      'quarantined'
+    ].entries()) {
+      const runDir = join(dir, `refused-${at}`)
+      const harness = {
+        ...harnessOf(),
+        runScenario: async (spec, scenario, handoff) => {
+          const answered = {
+            scenario: `${spec.id}#${scenario}`,
+            surface: handoff.surface,
+            status,
+            reason: `mason ssh tm-abcdefgh23: ${refusal}`
+          }
+          writeFileSync(
+            join(handoff.runDir, 'result.json'),
+            JSON.stringify(answered)
+          )
+          return answered
+        }
+      }
+      const { code, result } = await runOne(
+        options({ runDir }),
+        depsOf({ harness })
+      )
+      assert.deepEqual([code, result.status], [2, 'blocked'])
+      const written = JSON.parse(
+        readFileSync(join(runDir, 'result.json'), 'utf8')
+      )
+      assert.equal(written.status, 'blocked')
+      assert.equal(written.reason, `mason ssh tm-abcdefgh23: ${refusal}`)
+      assert.equal(written.runner.mason.binary.path, '/state/mason/bin/mason')
+    }
+  })
+
   it('blocks before any lease when the Mason client is not installed', async () => {
     const deps = depsOf({
       loadMasonClient: () => {
         throw new Blocked(
-          "no @edge.app/mason-cli in the runner's node_modules: run npm run e2e.install"
+          "no @edge.app/mason in the runner's node_modules: run npm run e2e.install"
         )
       }
     })
@@ -2219,7 +2259,7 @@ describe('the runner', () => {
       [code, result.reason],
       [
         2,
-        "no @edge.app/mason-cli in the runner's node_modules: run npm run e2e.install"
+        "no @edge.app/mason in the runner's node_modules: run npm run e2e.install"
       ]
     )
     assert.deepEqual(deps.maestro.calls, [])
@@ -3702,7 +3742,20 @@ describe('the runner', () => {
           ({ scenario, step, tool }) => ({ scenario, step, tool })
         )
       },
-      { runDir: join(dir, 'run'), placement: 'droplet', shortfalls }
+      {
+        runDir: join(dir, 'run'),
+        placement: 'droplet',
+        // The client and the binary the run used, by version and path.
+        mason: {
+          client: {
+            name: '@edge.app/mason',
+            version: '2.8.0',
+            path: '/mason-cli'
+          },
+          binary: { version: '2.8.0', path: '/state/mason/bin/mason' }
+        },
+        shortfalls
+      }
     )
     assert.deepEqual(
       JSON.parse(readFileSync(join(dir, 'run', 'result.json'), 'utf8')).runner,
@@ -3723,11 +3776,11 @@ describe('the runner', () => {
     assert.ok(
       said.some(line =>
         line.includes(
-          'Mason client from /mason-cli; the surface has no device role, so no Mason target is connected'
+          'Mason client @edge.app/mason 2.8.0 from /mason-cli; the surface has no device role, so no Mason target is connected'
         )
       )
     )
-    // The run's own Mason homes (under its run directory) and the pinned binary, readied before the local browser opens.
+    // The run's own Mason homes (under its run directory) and the installed binary, readied before the local browser opens.
     assert.deepEqual(deps.readied, [join(dir, 'run')])
     // With a Mason key, a run on a pool stack with no device role is handed the target: its rigs reach the stack's machine by mason ssh.
     env.MASON_API_KEY = 'mason-key-stack-31'

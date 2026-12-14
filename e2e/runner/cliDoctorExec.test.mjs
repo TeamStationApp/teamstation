@@ -24,10 +24,10 @@ import {
 } from './cli.mjs'
 import { loadConfig } from './config.mjs'
 import { TEAMSTATION_ROOT } from './load.mjs'
-import { MASON, NO_TARGET } from './mason.mjs'
+import { NO_MASON, NO_TARGET } from './mason.mjs'
 import { Blocked, HarnessFault } from './secrets.mjs'
 import { handedSite, setSite } from './site.mjs'
-import { fakeSecrets } from './test/fakes.mjs'
+import { fakeInstalledMason, fakeSecrets } from './test/fakes.mjs'
 import { TEST_SITE } from './test/useTestSite.mjs'
 
 const TOOLS = {
@@ -43,11 +43,8 @@ describe('npm run e2e -- exec (U21)', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'e2e-exec-'))
     said = []
-    // A stand-in mason binary with its drivers/: the runner's own (mason.mjs), never fetched here.
-    const bin = join(dir, 'mason-cli', 'bin', 'mason')
-    mkdirSync(join(dir, 'mason-cli', 'drivers'), { recursive: true })
-    mkdirSync(dirname(bin), { recursive: true })
-    writeFileSync(bin, '')
+    // A stand-in for the installed mason, its drivers/ beside its bin/ (mason.mjs masonCliBin).
+    const bin = fakeInstalledMason(join(dir, 'mason'))
     env = {
       HOME: dir,
       PATH: process.env.PATH,
@@ -69,7 +66,8 @@ describe('npm run e2e -- exec (U21)', () => {
     newRunId: () => 'x1',
     toolPaths: () => TOOLS,
     loadMasonClient: () => ({
-      root: '/runner/node_modules/@edge.app/mason-cli'
+      root: '/runner/node_modules/@edge.app/mason',
+      version: '2.8.0'
     }),
     ...extra
   })
@@ -91,7 +89,7 @@ describe('npm run e2e -- exec (U21)', () => {
     const runDir = join(dir, '.config', 'teamstation-e2e', 'runs', 'exec-x1')
     assert.deepEqual(seen, {
       TS_E2E_HANDOVER: join(runDir, 'handover.json'),
-      MASON_CLI_ROOT: '/runner/node_modules/@edge.app/mason-cli',
+      MASON_CLI_ROOT: '/runner/node_modules/@edge.app/mason',
       MASON_CLI_BIN: env.MASON_CLI_BIN,
       // The run's own Mason homes, under its run directory: never ~/.mason.
       MASON_DAEMON_HOME: join(runDir, 'mason', 'daemon'),
@@ -111,6 +109,12 @@ describe('npm run e2e -- exec (U21)', () => {
     assert.deepEqual(handover.tools, TOOLS)
     assert.equal(existsSync(join(runDir, 'handover.json')), false)
     assert.ok(said.includes(`exec: run directory ${runDir}`))
+    // The client and the binary, by version and path.
+    for (const line of [
+      'exec: Mason client @edge.app/mason 2.8.0 at /runner/node_modules/@edge.app/mason',
+      `mason 2.8.0: ${env.MASON_CLI_BIN}`
+    ])
+      assert.ok(said.includes(line), `${line}\n---\n${said.join('\n')}`)
     assert.ok(
       said.some(line =>
         line.startsWith(`exec: removed ${join(runDir, 'handover.json')}`)
@@ -547,14 +551,7 @@ describe('npm run e2e -- doctor (U25)', () => {
   /** Every check answering well, faked; `extra` replaces any of it. */
   const deps = extra => {
     const state = join(dir, 'state')
-    const root = join(dir, 'mason-cli')
-    mkdirSync(root, { recursive: true })
-    writeFileSync(
-      join(root, 'package.json'),
-      JSON.stringify({ name: '@edge.app/mason-cli', version: '2.1.0' })
-    )
-    const bin = join(dir, 'bundle', 'bin', 'mason')
-    mkdirSync(join(dir, 'bundle', 'drivers'), { recursive: true })
+    const bin = '/opt/mason/2.8.0/bin/mason'
     const secrets = fakeSecrets([
       { id: 1, name: 'TESTING_SPACE', value: 'a:b' },
       { id: 2, name: 'DEV_SPACE', value: 'dev-bucket-value/sfo3' }
@@ -570,7 +567,6 @@ describe('npm run e2e -- doctor (U25)', () => {
       print: line => said.push(line),
       newRunId: () => 'd1',
       platform: 'darwin',
-      arch: 'arm64',
       opened,
       masonTarget: () => ({
         origin: 'https://mason.test',
@@ -581,8 +577,12 @@ describe('npm run e2e -- doctor (U25)', () => {
         String(url).endsWith('/api/v2/test-devices/status')
           ? { ok: true, status: 200 }
           : await secrets.fetchFn(url, init),
-      loadMasonClient: () => ({ Mason: {}, root }),
-      masonCliBin: async () => bin,
+      loadMasonClient: () => ({
+        Mason: {},
+        root: '/runner/mason',
+        version: '2.8.1'
+      }),
+      installedMason: async () => ({ bin, version: '2.8.0' }),
       checkTools: () => [
         'ok      ffmpeg drawtext',
         'ok      ffmpeg h264_videotoolbox',
@@ -637,8 +637,9 @@ describe('npm run e2e -- doctor (U25)', () => {
       'setting browserSlots = 2 (committed)',
       `setting stateDir = ${d.config.stateDir} (from HOME)`,
       `no settings file is read: ${join(d.config.stateDir, 'local.json')} is ignored`,
-      `client: @edge.app/mason-cli 2.1.0 at ${join(dir, 'mason-cli')}`,
-      `drivers: ${join(dir, 'bundle', 'drivers')}`,
+      'client: @edge.app/mason 2.8.1 at /runner/mason',
+      'binary: mason 2.8.0 at /opt/mason/2.8.0/bin/mason (the installed mason, from PATH)',
+      'drivers: /opt/mason/2.8.0/drivers',
       `daemon home: ${join(runDir, 'mason', 'daemon')} (this run's; never ~/.mason)`,
       'leftovers: none',
       'tool ok      ffmpeg drawtext',
@@ -652,10 +653,6 @@ describe('npm run e2e -- doctor (U25)', () => {
       'doctor: ready'
     ])
       assert.ok(said.includes(line), `${line}\n---\n${said.join('\n')}`)
-    assert.match(
-      said.find(line => line.startsWith('binary: ')),
-      /^binary: .*bundle\/bin\/mason \(mason-cli-2\.5\.0-darwin-arm64\.tar\.gz, SHA-256 [0-9a-f]{64} verified when fetched\)$/
-    )
     assert.equal(
       readFileSync(join(runDir, 'doctor-browser.png'), 'utf8'),
       'PNG-bytes'
@@ -809,7 +806,7 @@ describe('npm run e2e -- doctor (U25)', () => {
     )
   })
 
-  it("names MASON_TARGET's target, and lists by path the unpackings and partial downloads the runner left, deleting none", async () => {
+  it("names MASON_TARGET's target, and lists by path the partial downloads the runner left, deleting none", async () => {
     const config = join(dir, 'client.json')
     writeFileSync(
       config,
@@ -830,12 +827,6 @@ describe('npm run e2e -- doctor (U25)', () => {
       masonTarget: undefined,
       fetchFn: async () => ({ ok: true, status: 200, json: async () => [] })
     })
-    const unpacking = join(
-      d.config.stateDir,
-      'mason',
-      MASON.version,
-      'darwin-arm64.unpacking-Ab12Cd'
-    )
     const partial = join(
       d.config.stateDir,
       'fixtures',
@@ -843,7 +834,6 @@ describe('npm run e2e -- doctor (U25)', () => {
       '.partial',
       'take.mov-4242-0011aabbccdd'
     )
-    mkdirSync(unpacking, { recursive: true })
     mkdirSync(dirname(partial), { recursive: true })
     writeFileSync(partial, 'half')
     await main(['doctor'], d)
@@ -854,13 +844,10 @@ describe('npm run e2e -- doctor (U25)', () => {
       said.join('\n')
     )
     const at = said.indexOf(
-      'leftovers: 2, which the runner never deletes; once no run is using one, remove it by name:'
+      'leftovers: 1, which the runner never deletes; once no run is using one, remove it by name:'
     )
-    assert.deepEqual(said.slice(at + 1, at + 3), [
-      `leftover ${unpacking}`,
-      `leftover ${partial}`
-    ])
-    assert.ok(existsSync(unpacking) && existsSync(partial))
+    assert.equal(said[at + 1], `leftover ${partial}`)
+    assert.ok(existsSync(partial))
   })
 
   it("says MASON_CLI_BIN's binary as given, and selects --only scenarios, streaming's or not", async () => {
@@ -871,19 +858,24 @@ describe('npm run e2e -- doctor (U25)', () => {
         TS_E2E_H264_CHROME: '/cft/Chrome',
         MASON_BUILD_API_KEY: 'build-key-doctor-71'
       },
-      masonCliBin: async () => '/given/bin/mason'
+      installedMason: async () => ({
+        bin: '/given/bin/mason',
+        version: '2.8.0'
+      })
     })
     assert.equal(
       await main(['doctor', '--only', 'account/mail/reset#sent@web-chromium'], {
         ...d,
         checkout: checkoutWith()
       }),
-      2
+      0
     )
     // The build key is reported by its variable, never printed.
     assert.ok(said.includes('build key: MASON_BUILD_API_KEY'), said.join('\n'))
     assert.ok(!said.join('\n').includes('build-key-doctor-71'))
-    assert.ok(said.includes('binary: /given/bin/mason (MASON_CLI_BIN)'))
+    assert.ok(
+      said.includes('binary: mason 2.8.0 at /given/bin/mason (MASON_CLI_BIN)')
+    )
     // TS_E2E_H264_CHROME's browser, as an H.264 attach asks for it.
     assert.equal(d.opened[1].extra.browser, '/cft/Chrome')
     assert.ok(
@@ -893,13 +885,6 @@ describe('npm run e2e -- doctor (U25)', () => {
             "local browser: opened the doctor's page on e2e-doctor-"
           ) && line.includes('(/cft/Chrome)')
       )
-    )
-    // A binary with no drivers/ beside it: blocked, naming it.
-    assert.ok(
-      said.includes(
-        'blocked: binary /given/bin/mason has no drivers/ beside its bin/'
-      ),
-      said.join('\n')
     )
     const section = said.indexOf('Mason shortfalls:')
     assert.deepEqual(
@@ -1004,12 +989,46 @@ describe('npm run e2e -- doctor (U25)', () => {
     const noClient = deps({
       loadMasonClient: () => {
         throw new Blocked(
-          "no @edge.app/mason-cli in the runner's node_modules: run npm run e2e.install"
+          "no @edge.app/mason in the runner's node_modules: run npm run e2e.install"
         )
       }
     })
     assert.equal(await main(['doctor'], noClient), 2)
     assert.ok(!said.some(line => line.startsWith('local browser')))
+    said.length = 0
+    // No mason on the machine: the runner's own lookup, on a PATH without one.
+    const noMason = deps({ installedMason: undefined, env: { HOME: dir } })
+    assert.equal(await main(['doctor'], noMason), 2)
+    assert.ok(said.includes(`blocked: binary: ${NO_MASON}`), said.join('\n'))
+    assert.ok(!said.some(line => line.startsWith('local browser')))
+    said.length = 0
+    // A host that no longer accepts the installed mason's version, which the status request names.
+    const asked = []
+    const refusal =
+      'This mason CLI (2.5.0) is older than the oldest host 2.8.0 accepts (2.7.0). Run `mason update`.'
+    const old = deps({
+      installedMason: async () => ({ bin: '/old/bin/mason', version: '2.5.0' })
+    })
+    const answer = old.fetchFn
+    for (const [body, says] of [
+      [{ error: refusal, oldest: '2.7.0', version: '2.8.0' }, refusal],
+      [{}, 'run `mason update`']
+    ]) {
+      said.length = 0
+      old.fetchFn = async (url, init) => {
+        if (!String(url).endsWith('/status')) return await answer(url, init)
+        asked.push(init.headers['x-mason-cli-version'])
+        return Response.json(body, { status: 426 })
+      }
+      assert.equal(await main(['doctor'], old), 2)
+      assert.ok(
+        said.includes(
+          `blocked: target status: the Mason host refuses /old/bin/mason: ${says}`
+        ),
+        said.join('\n')
+      )
+    }
+    assert.deepEqual(asked, ['2.5.0', '2.5.0'])
     said.length = 0
     // An unknown flag, and both selections.
     assert.equal(await main(['doctor', '--label', 'x'], deps()), 2)
