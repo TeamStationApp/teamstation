@@ -29,6 +29,7 @@ import { masonMachines, PUBLIC_ADDRESS_COMMAND } from '../mason/machines.mjs'
 import { execFile, relayOnlySsh } from '../mason/remote.mjs'
 import { Blocked, redact } from '../secrets.mjs'
 import { stackPool } from '../site.mjs'
+import { fakeInstalledMason } from '../test/fakes.mjs'
 import { certificateFile } from './certStore.mjs'
 import { BROWSER_TAG, DAILY_TAG } from './names.mjs'
 import {
@@ -416,7 +417,14 @@ describe('an e2e stack', () => {
     }
   })
 
-  it("asks the relay with the key and URL the pool's machines are made with", async () => {
+  it("asks the relay with the key and URL the pool's machines are made with", async t => {
+    // The installed mason the default remote looks for: a stand-in, whatever this machine has.
+    const given = process.env.MASON_CLI_BIN
+    process.env.MASON_CLI_BIN = fakeInstalledMason(join(env.HOME, 'installed'))
+    t.after(() => {
+      if (given == null) delete process.env.MASON_CLI_BIN
+      else process.env.MASON_CLI_BIN = given
+    })
     const seen = []
     const exec = async (file, args, options = {}) => {
       seen.push(options.env)

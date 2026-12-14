@@ -254,7 +254,7 @@ export class Chat2UI {
     })
     const clientRoot = requireMasonRoot()
     const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
-      '@edge.app/mason-cli'
+      '@edge.app/mason'
     ) as {
       Mason: { connect: (args: Args) => Promise<Daemon> }
     }

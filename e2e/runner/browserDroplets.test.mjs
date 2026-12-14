@@ -23,6 +23,7 @@ import {
   dropletHandle,
   dropletMasonHomes,
   dropletRunCommand,
+  MASON_RELEASE,
   publicDnsLines,
   rootHandlesScript,
   rootSetupScript,
@@ -36,7 +37,8 @@ import {
 } from './browserDroplets.mjs'
 import { pinFile, readSuite } from './goldens.mjs'
 import { BUILDER_LABEL, imageConfig, imageName } from './images/image.mjs'
-import { MASON, masonHomesOf } from './mason.mjs'
+import { loadMasonClient } from './load.mjs'
+import { masonHomesOf } from './mason.mjs'
 import { fakeRemoteFor, startFakeMason } from './mason/fakeMason.mjs'
 import { masonMachines } from './mason/machines.mjs'
 import { Blocked } from './secrets.mjs'
@@ -177,7 +179,7 @@ describe('browser droplets', () => {
     )
   })
 
-  it("sets a droplet up as runner: TeamStation fetched from GitHub at the sweep's HEAD, its npm ci and the runner's npm run e2e.install (which brings the packed Mason client) each tried three times, no maestro-d and no local.json", () => {
+  it("sets a droplet up as runner: TeamStation fetched from GitHub at the sweep's HEAD, its npm ci and the runner's npm run e2e.install (which brings the Mason client) each tried three times, the client's release of Mason's command line by its own installer, no maestro-d and no local.json", () => {
     const commit = 'feedface0123456789feedface0123456789feed'
     const script = setupScript(commit)
     assert.match(
@@ -188,6 +190,18 @@ describe('browser droplets', () => {
     assert.match(script, /^runner=\(npm run -s e2e\.install\)$/m)
     assert.ok(
       script.search(/retry "\$\{install/) < script.search(/retry "\$\{runner/)
+    )
+    // Mason's own installer, of the release the runner's client is: the command line alone, for this user, never the script on bash's stdin.
+    const { version } = loadMasonClient()
+    assert.equal(MASON_RELEASE, version)
+    assert.ok(
+      script.includes(
+        [
+          `installMason() { curl -fsSL -o ~/mason-install.sh https://github.com/EdgeApp/mason/releases/download/v${version}/install.sh && bash ~/mason-install.sh --cli --user --version ${version} && $HOME/.local/bin/mason --version; }`,
+          'retry installMason </dev/null'
+        ].join('\n')
+      ),
+      script
     )
     // No maestro-d is fetched or built, and no settings file is written: the runner reads none.
     assert.ok(!/maestro|local\.json|teamstation-e2e/.test(script), script)
@@ -263,7 +277,11 @@ describe('browser droplets', () => {
       command,
       /--secrets'\\'' '\\''-'\\''; code=\$\?; tar -czf \/home\/runner\/runs\/4.tgz -C \/home\/runner\/runs 4; exit \$code/
     )
-    // The runner fetches its own pinned mason binary: no maestro-d binary is named.
+    // The runner finds the droplet's installed mason on PATH: no maestro-d binary is named.
+    assert.match(
+      command,
+      /export PATH=\/opt\/node\/bin:\$HOME\/\.local\/bin:\$PATH && /
+    )
     // The old device tool's names, spelled in pieces so the names scan does not find them here.
     assert.ok(!new RegExp(`${'MAESTRO'}_D_BIN|${'maestro'}-d`).test(command))
   })
@@ -1099,11 +1117,11 @@ describe('browser droplets', () => {
         command,
         /; code=\$\?; tar -czf \/home\/runner\/runs\/2.tgz -C \/home\/runner\/runs 2; exit \$code'$/
       )
-      // The run's browser daemon is the runner's pinned mason's, under that run's own Mason homes (its run directory's), never ~/.mason; no maestro-d.
+      // The run's browser daemon is the droplet's installed mason's, under that run's own Mason homes (its run directory's), never ~/.mason; no maestro-d.
       assert.equal(
         stopRunDaemon('20261126-200000-b2', 2),
         asRunner(
-          `MASON_DAEMON_HOME=/home/runner/runs/2/mason/daemon MASON_CONFIG=/home/runner/runs/2/mason/config.json ~/.config/teamstation-e2e/mason/${MASON.version}/linux-*/mason-cli-${MASON.version}/bin/mason daemon stop --daemon e2e-run-20261126-200000-b2`
+          `MASON_DAEMON_HOME=/home/runner/runs/2/mason/daemon MASON_CONFIG=/home/runner/runs/2/mason/config.json $HOME/.local/bin/mason daemon stop --daemon e2e-run-20261126-200000-b2`
         )
       )
       assert.deepEqual(

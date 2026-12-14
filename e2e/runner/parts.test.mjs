@@ -13,6 +13,7 @@ import {
   rmSync,
   writeFileSync
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
@@ -60,7 +61,9 @@ import {
   HARNESS_FILE,
   loadCheckout,
   loadMasonClient,
+  MASON_CLIENT,
   otherCheckout,
+  RUNNER_PACKAGE,
   TEAMSTATION_ROOT
 } from './load.mjs'
 import { masonHomesOf } from './mason.mjs'
@@ -85,7 +88,7 @@ import {
   restoreWorlds,
   roleOf
 } from './stacks/restore.mjs'
-import { fakeHandle, fakeMason } from './test/fakes.mjs'
+import { fakeHandle, fakeInstalledMason, fakeMason } from './test/fakes.mjs'
 
 let dir
 beforeEach(() => {
@@ -2509,8 +2512,8 @@ describe('a TeamStation checkout', () => {
     )
   })
 
-  it("loads the packed Mason client from the runner's own node_modules, and blocks when it is missing or no hub client", () => {
-    const { Mason, root } = loadMasonClient()
+  it("loads the Mason client from the runner's own node_modules, at the version package.json pins, and blocks when it is missing or no hub client", () => {
+    const { Mason, root, version } = loadMasonClient()
     assert.equal(typeof Mason.connect, 'function')
     assert.equal(typeof Mason.prototype.hubStatus, 'function')
     assert.equal(
@@ -2519,12 +2522,17 @@ describe('a TeamStation checkout', () => {
         fileURLToPath(new URL('.', import.meta.url)),
         'node_modules',
         '@edge.app',
-        'mason-cli'
+        'mason'
       )
     )
+    const { dependencies } = JSON.parse(readFileSync(RUNNER_PACKAGE, 'utf8'))
+    assert.equal(version, dependencies[MASON_CLIENT])
+    assert.equal(version, dependencies['@edge.app/mason-types'])
+    assert.match(version, /^\d+\.\d+\.\d+$/)
+    // As TeamStation's own code loads it, from the directory MASON_CLI_ROOT names.
     assert.equal(
-      JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version,
-      '2.5.0'
+      createRequire(join(root, 'package.json'))(MASON_CLIENT).Mason,
+      Mason
     )
     // A project without it, and packages that are no hub client.
     const project = join(dir, 'project')
@@ -2536,7 +2544,7 @@ describe('a TeamStation checkout', () => {
       error =>
         error instanceof Blocked &&
         error.message ===
-          "no @edge.app/mason-cli in the runner's node_modules: run npm run e2e.install"
+          "no @edge.app/mason in the runner's node_modules: run npm run e2e.install"
     )
     const fake = (name, body) => {
       mkdirSync(join(project, 'node_modules', name), { recursive: true })
@@ -2613,7 +2621,14 @@ describe('a dump world', () => {
     )
   })
 
-  it('copies the dump, runs the restore on the machine over mason ssh, and blocks naming the world when it fails', async () => {
+  it('copies the dump, runs the restore on the machine over mason ssh, and blocks naming the world when it fails', async t => {
+    // The installed mason the default remote looks for: a stand-in, whatever this machine has.
+    const given = process.env.MASON_CLI_BIN
+    process.env.MASON_CLI_BIN = fakeInstalledMason(join(dir, 'installed'))
+    t.after(() => {
+      if (given == null) delete process.env.MASON_CLI_BIN
+      else process.env.MASON_CLI_BIN = given
+    })
     const said = []
     const restored = {
       code: 0,

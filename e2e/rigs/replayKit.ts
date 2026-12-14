@@ -13,7 +13,7 @@ import { requireInProcessMasonHome } from '../core/masonHome'
  * session for a seeded account, and where the artifacts go.
  *
  *   MASON_DAEMON               the daemon's name
- *   MASON_CLI_ROOT   the @edge.app/mason-cli package directory
+ *   MASON_CLI_ROOT   the @edge.app/mason package directory
  *   REPLAY_API              the API, e.g. http://127.0.0.1:9150/api/v1
  *   REPLAY_WEB_URL          the web app, e.g. http://127.0.0.1:8150
  *   REPLAY_SERVER_LOG       the API's log, where sign-in codes are written
@@ -70,7 +70,7 @@ export async function connect(): Promise<Daemon> {
   requireInProcessMasonHome()
   const clientRoot = required('MASON_CLI_ROOT')
   const { Mason } = createRequire(join(resolve(clientRoot), 'package.json'))(
-    '@edge.app/mason-cli'
+    '@edge.app/mason'
   ) as { Mason: Client }
   return await Mason.connect({ name: required('MASON_DAEMON') })
 }

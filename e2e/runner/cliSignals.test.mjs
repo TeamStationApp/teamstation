@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { exitOnDrain, main, stopOnSignals } from './cli.mjs'
 import { HeldReleases, SIGNAL_REPEAT_WINDOW_MS } from './held.mjs'
 import {
+  fakeInstalledMason,
   fakeLeases,
   meshDevice,
   PRINCIPAL,
@@ -618,10 +619,7 @@ exports.runScenario = async () => {
 }
 `
       )
-      const bin = join(dir, 'mason-cli', 'bin', 'mason')
-      mkdirSync(join(dir, 'mason-cli', 'drivers'), { recursive: true })
-      mkdirSync(dirname(bin), { recursive: true })
-      writeFileSync(bin, '')
+      const bin = fakeInstalledMason(join(dir, 'mason'))
       const runDir = join(dir, 'run')
       const child = spawn(
         process.execPath,
@@ -745,11 +743,8 @@ exports.runScenario = async (spec, scenario, handoff, live) => {
         '-',
         ...(runId == null ? [] : ['--run-id', runId])
       ]
-      // A stand-in mason binary with its drivers/, so the run fetches no release (mason.mjs masonCliBin).
-      const bin = join(dir, 'mason-cli', 'bin', 'mason')
-      mkdirSync(join(dir, 'mason-cli', 'drivers'), { recursive: true })
-      mkdirSync(dirname(bin), { recursive: true })
-      writeFileSync(bin, '')
+      // A stand-in for the installed mason, its drivers/ beside its bin/ (mason.mjs masonCliBin).
+      const bin = fakeInstalledMason(join(dir, 'mason'))
       const env = {
         ...process.env,
         HOME: dir,

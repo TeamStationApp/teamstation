@@ -14,7 +14,8 @@ import {
   relayOnlySsh,
   remote,
   TIMED_OUT,
-  UNREACHED
+  UNREACHED,
+  versionRefusal
 } from './remote.mjs'
 
 const ID = 'tm-abcdefgh23'
@@ -184,42 +185,79 @@ describe('remote', () => {
     })
   })
 
-  it("runs the runner's pinned mason when none is given, never PATH's, and answers NOT_FOUND when it cannot be had", async () => {
+  it('runs the installed mason when none is given, and answers NOT_FOUND when there is none, which blocks waitForSsh', async () => {
     const { exec, calls } = recorder()
     let asked = 0
     const host = remote(ID, {
       homes: HOMES,
       exec,
-      pinned: async () => {
+      installed: async () => {
         asked++
-        return '/state/mason/2.5.0/darwin-arm64/mason-cli-2.5.0/bin/mason'
+        return '/opt/mason/2.8.0/bin/mason'
       }
     })
     await host.ssh('true')
     await host.copyBack('/a', '/b')
     assert.deepEqual(
       calls.map(call => call.file),
-      [
-        '/state/mason/2.5.0/darwin-arm64/mason-cli-2.5.0/bin/mason',
-        '/state/mason/2.5.0/darwin-arm64/mason-cli-2.5.0/bin/mason'
-      ]
+      ['/opt/mason/2.8.0/bin/mason', '/opt/mason/2.8.0/bin/mason']
     )
     assert.equal(asked, 2)
     const none = remote(ID, {
       homes: HOMES,
       exec: () => assert.fail('nothing runs'),
-      pinned: async () =>
-        Promise.reject(new Error('no mason-cli 2.5.0 release for plan9-x'))
+      installed: async () => Promise.reject(new Error('no mason here'))
     })
     assert.deepEqual(await none.ssh('true'), {
       code: NOT_FOUND,
       stdout: '',
-      stderr: 'the pinned mason binary: no mason-cli 2.5.0 release for plan9-x'
+      stderr: 'no mason here'
     })
     await assert.rejects(
       none.waitForSsh({ pollMs: 1 }),
-      /could not run mason to reach tm-abcdefgh23: the pinned mason binary: no mason-cli 2\.5\.0 release/
+      error =>
+        error.name === 'Blocked' &&
+        error.message ===
+          'could not run mason to reach tm-abcdefgh23: no mason here'
     )
+  })
+
+  it("blocks on a host's refusal of mason's version, at the first try and from every call, naming mason update", async () => {
+    const refusal =
+      'This mason CLI (2.5.0) is older than the oldest host 2.8.0 accepts (2.7.0). Run `mason update`.'
+    const { exec, calls } = recorder(() => ({
+      code: 1,
+      stdout: '',
+      stderr: `${refusal}\n`
+    }))
+    const host = remote(ID, { homes: HOMES, exec, mason: '/old/bin/mason' })
+    const refused = error =>
+      error.name === 'Blocked' &&
+      error.message === `the Mason host refuses /old/bin/mason: ${refusal}`
+    await assert.rejects(host.waitForSsh({ pollMs: 1 }), refused)
+    assert.equal(calls.length, 1)
+    await assert.rejects(host.ssh('true'), refused)
+    await assert.rejects(host.copyTo('/a', '/b'), refused)
+    await assert.rejects(host.copyBack('/a', '/b'), refused)
+    // A command that only prints such a line, and succeeds, is no refusal.
+    const said = recorder(() => ({ code: 0, stdout: '', stderr: refusal }))
+    assert.equal(
+      (
+        await remote(ID, { homes: HOMES, exec: said.exec, mason: 'mason' }).ssh(
+          'true'
+        )
+      ).code,
+      0
+    )
+    assert.equal(versionRefusal(`a rig: Error: ${refusal} (exit 1)`), refusal)
+    assert.equal(
+      versionRefusal(
+        'This mason CLI (3.0.0) speaks Mason 3; this host runs 2.8.0. Run `mason update`.'
+      ),
+      'This mason CLI (3.0.0) speaks Mason 3; this host runs 2.8.0. Run `mason update`.'
+    )
+    assert.equal(versionRefusal('HTTP 404: No test machine'), undefined)
+    assert.equal(versionRefusal(undefined), undefined)
   })
 
   it('answers TIMED_OUT for a mason that never exits, and ends its process group', async () => {
@@ -291,7 +329,7 @@ describe('remote', () => {
         mason: 'mason'
       }).waitForSsh({ pollMs: 1 }),
       new RegExp(
-        `^Error: could not run mason to reach ${ID}: Error: spawn mason ENOENT$`
+        `^Blocked: could not run mason to reach ${ID}: Error: spawn mason ENOENT$`
       )
     )
     assert.equal(missing.calls.length, 1)

@@ -181,10 +181,10 @@ delete an unrecovered take, so check the setting before that build.
 ## UI and device tests: Mason in TypeScript
 
 Every UI, simulator, emulator and device test is driven by **Mason** and written in
-**TypeScript** against its JavaScript client, `import { Mason } from '@edge.app/mason-cli'`,
+**TypeScript** against its JavaScript client, `import { Mason } from '@edge.app/mason'`,
 loaded from the package directory `MASON_CLI_ROOT` names (`mobile/test/maestroD.ts` shows how).
-The binary is `MASON_CLI_BIN`, never `mason` from `PATH`. Both are set by the end-to-end runner: run
-under it (`npm run e2e -- run | exec`). This
+The binary is `MASON_CLI_BIN`, the `mason` installed on the machine. Both are set by the end-to-end
+runner: run under it (`npm run e2e -- run | exec`). This
 applies to every app in the repository: TS Director, TS Cameraman, TS Watcher, TS Distributor and
 the web app in a mobile browser.
 

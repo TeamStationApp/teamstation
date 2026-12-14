@@ -148,7 +148,7 @@ import {
 } from './handover.mjs'
 import { ABANDONED } from './held.mjs'
 import { HubWatch } from './hubOutage.mjs'
-import { loadCheckout, loadMasonClient } from './load.mjs'
+import { loadCheckout, loadMasonClient, MASON_CLIENT } from './load.mjs'
 import {
   connectTarget,
   devicesUrl,
@@ -157,7 +157,7 @@ import {
   requireBuildKey
 } from './mason.mjs'
 import { masonFor } from './mason/machines.mjs'
-import { execFile } from './mason/remote.mjs'
+import { execFile, versionRefusal } from './mason/remote.mjs'
 import {
   allMatchesExcluded,
   candidates,
@@ -844,6 +844,8 @@ async function runScoped(options, deps, containment) {
   // The run's watch on its hub client, and the outage that stopped a step of it mid-way.
   let watch
   let hubOutage
+  // Whether the scenario ended on a host's refusal of the installed mason's version.
+  let refusedVersion = false
   let phase = 'setup'
   // The setup step under way, and the device (with its role) it is on: what a setup harness-error names (runner.setupFailed).
   let step = { phase: 'prepare' }
@@ -864,6 +866,7 @@ async function runScoped(options, deps, containment) {
       ...gapShortfalls(res?.reason, scenarioId)
     ])
     return {
+      ...(masonUsed == null ? {} : { mason: masonUsed }),
       ...(cloudUsed.length === 0 ? {} : { cloud: cloudUsed }),
       ...(accepted.length === 0 ? {} : { accepted }),
       shortfalls
@@ -892,6 +895,8 @@ async function runScoped(options, deps, containment) {
   const stopped = () => deps.held?.stopped === true
   // A run the sweep abandoned at its ceiling: its row is the sweep's, so it accepts no goldens, writes no ledger row and ends a harness-error that says so.
   const abandoned = () => deps.held?.abandoned?.signal.aborted === true
+  // The Mason client and binary the run uses, once it has them: named in result.json (`runner.mason`).
+  let masonUsed
   // The Mason target, once a device role needs one.
   let target
   // The target the scenario is handed (MASON_URL, MASON_API_KEY): the device roles', else a pool stack's.
@@ -1139,8 +1144,8 @@ async function runScoped(options, deps, containment) {
     })
 
     // 5 the Mason client, before any lease, connected to the target only when the surface has a device role.
-    const { Mason, root } = (deps.loadMasonClient ?? loadMasonClient)()
-    // The run's own Mason homes and the pinned binary, before the client connects or any daemon starts (the target's leases,
+    const { Mason, root, version } = (deps.loadMasonClient ?? loadMasonClient)()
+    // The run's own Mason homes and the installed binary, before the client connects or any daemon starts (the target's leases,
     // the browser's daemon, the harness's and its children's): under the run's scratch (a sweep's, for a sweep's runs), never ~/.mason.
     const local = await (deps.readyLocalDaemon ?? readyLocalDaemon)({
       env,
@@ -1150,11 +1155,15 @@ async function runScoped(options, deps, containment) {
     })
     // The caller's own values go back once the run is done (LIFO: after its client and daemons are let go of).
     releases.push(async () => local.release?.())
+    masonUsed = {
+      client: { name: MASON_CLIENT, version, path: root },
+      binary: { version: local.version, path: local.bin }
+    }
     say(`Mason homes: ${local.homes.root} (MASON_DAEMON_HOME ${local.home})`)
     let maestro
     if (target == null)
       say(
-        `Mason client from ${root}; the surface has no device role, so no Mason target is connected`
+        `Mason client ${MASON_CLIENT} ${version} from ${root}; the surface has no device role, so no Mason target is connected`
       )
     else {
       // A ride-out, and how long it took, is noted on the sweep's registry for the run: its row names it should the run reach its ceiling for it (HeldReleases outageAt).
@@ -1173,7 +1182,7 @@ async function runScoped(options, deps, containment) {
       watch = new HubWatch(connected, { say, sleep, clock, onRide })
       maestro = watch.client
       say(
-        `Mason client from ${root}, connected to ${devicesUrl(target.origin)} (${target.source})`
+        `Mason client ${MASON_CLIENT} ${version} from ${root}, connected to ${devicesUrl(target.origin)} (${target.source})`
       )
     }
 
@@ -1850,6 +1859,14 @@ async function runScoped(options, deps, containment) {
         }
       }
     }
+    // A rig's `mason ssh` that the host refused for its version did not fail the scenario: the setup did.
+    if (
+      ['failed', 'quarantined', 'harness-error'].includes(result.status) &&
+      versionRefusal(result.reason) != null
+    ) {
+      refusedVersion = true
+      result = { ...result, status: 'blocked' }
+    }
     say(
       `${scenarioId}: ${result.status}${result.reason == null ? '' : `: ${result.reason}`}`
     )
@@ -1944,9 +1961,10 @@ async function runScoped(options, deps, containment) {
   if (existsSync(resultFile)) {
     const written = readFileSync(resultFile, 'utf8')
     let text = written
-    // A hub outage's status and reason replace the harness's, which blamed the scenario.
+    // A hub outage's status and reason, or a refused mason's, replace the harness's, which blamed the scenario.
     const outage =
-      watch?.escaped != null && result.status === 'harness-error'
+      refusedVersion ||
+      (watch?.escaped != null && result.status === 'harness-error')
         ? { status: result.status, reason: result.reason }
         : {}
     try {

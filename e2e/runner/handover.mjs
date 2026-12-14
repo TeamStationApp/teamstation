@@ -11,7 +11,7 @@
 // `settings.gogEnvFile` names it.
 //
 // The environment: TS_E2E_HANDOVER (the file), MASON_CLI_ROOT and
-// MASON_CLI_BIN (the packed client and the pinned binary), the run's Mason
+// MASON_CLI_BIN (the runner's client package and the installed binary), the run's Mason
 // homes (mason.mjs runMasonHomes, never `~/.mason`): MASON_DAEMON_HOME,
 // MASON_CONFIG and TS_E2E_MASON_HOME (the HOME a `mason` client command such
 // as `mason ssh` runs with), MASON_DAEMON (the run's local daemon),

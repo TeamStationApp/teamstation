@@ -859,7 +859,7 @@ describe('the harness entry', function () {
         expect(line).equals("import type { MaestroDevice } from './maestro'")
     }
     expect(source).not.match(
-      /require\(['"]@edge\.app\/mason-cli['"]\)|from '@edge\.app\/mason-cli'/
+      /require\(['"]@edge\.app\/mason['"]\)|from '@edge\.app\/mason'/
     )
     expect(source).not.match(/connectDaemon|maestroClient\(|hubDaemon/)
     expect(source).not.match(/handedClient|devicesUrl/)

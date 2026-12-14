@@ -53,10 +53,10 @@ export function requireHanded(name: string, env = runVars()): string {
 }
 
 /**
- * The `mason` binary the runner handed (MASON_CLI_BIN): never `mason` from
- * PATH, and never without the run's Mason homes (`masonHome.ts`), which
- * whatever spawns it hands on (masonChildEnv, or masonClientEnv for a client
- * command).
+ * The `mason` binary the runner handed (MASON_CLI_BIN), the one installed
+ * on the machine, which the runner alone looks for: never without the run's
+ * Mason homes (`masonHome.ts`), which whatever spawns it hands on
+ * (masonChildEnv, or masonClientEnv for a client command).
  */
 export function requireMasonBin(env = runVars()): string {
   const bin = requireHanded('MASON_CLI_BIN', env)
@@ -65,7 +65,7 @@ export function requireMasonBin(env = runVars()): string {
 }
 
 /**
- * The `@edge.app/mason-cli` package directory the runner handed
+ * The `@edge.app/mason` package directory the runner handed
  * (MASON_CLI_ROOT), for a client loaded into this process: only when the
  * run's Mason homes are set and this process's MASON_DAEMON_HOME, which that
  * client reads, is the run's (`masonHome.ts` requireInProcessMasonHome).

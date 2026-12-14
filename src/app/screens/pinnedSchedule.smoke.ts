@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   const bin = required('MASON_CLI_BIN')
   execFileSync(bin, ['daemon', 'ps'], { stdio: 'inherit' })
   const load = createRequire(join(required('MASON_CLI_ROOT'), 'package.json'))
-  const { Mason } = load('@edge.app/mason-cli')
+  const { Mason } = load('@edge.app/mason')
   const daemon = await Mason.connect({ name: required('MASON_DAEMON'), bin })
   let stopApp: (() => Promise<unknown>) | undefined
   try {

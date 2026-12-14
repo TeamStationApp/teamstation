@@ -2,10 +2,10 @@
  * Mason for the phone and iPad tests: one daemon per agent, one pinned
  * device, and screenshots saved where the run can find them.
  *
- * The JavaScript client is `@edge.app/mason-cli`, loaded from MASON_CLI_ROOT
+ * The JavaScript client is `@edge.app/mason`, loaded from MASON_CLI_ROOT
  * (that package's directory); the binary it spawns the daemon from is
  * MASON_CLI_BIN. Both are required: the end-to-end runner sets them
- * (`npm run e2e -- run | exec`), and nothing falls back to `mason` on PATH.
+ * (`npm run e2e -- run | exec`), and nothing here looks for `mason` itself.
  * The client's docs are in Mason's engine/docs/daemon/. MASON_TEAM_ID is the
  * team that signs WebDriverAgent on a physical iOS device attached to this
  * machine's own daemon.
@@ -57,7 +57,7 @@ export interface AttachedDevice extends MaestroDevice {
   artifactDir: string
 }
 
-/** The Mason client package, `@edge.app/mason-cli`, from MASON_CLI_ROOT. */
+/** The Mason client package, `@edge.app/mason`, from MASON_CLI_ROOT. */
 export function maestroClient(): {
   Mason: {
     connect: (options: {
@@ -70,7 +70,7 @@ export function maestroClient(): {
   }
 } {
   return createRequire(join(resolve(requireMasonRoot()), 'package.json'))(
-    '@edge.app/mason-cli'
+    '@edge.app/mason'
   )
 }
 

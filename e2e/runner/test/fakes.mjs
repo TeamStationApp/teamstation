@@ -1,11 +1,13 @@
 // Stand-ins the runner's tests share: the testing Space over S3, the Mason
-// client (`@edge.app/mason-cli`, connected to a Mason target's test devices)
+// client (`@edge.app/mason`, connected to a Mason target's test devices)
 // and its device handles, Mason's builds route and its leases REST routes.
 // Each records what it was asked. Leases carry Mason's shape: the lease's
 // `holder` is the key's principal (`key:<id>`), and the runner's holder text
 // is its `label`.
 
 import { createHash } from 'node:crypto'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { masonHomesOf } from '../mason.mjs'
 import { SITE_SECRETS } from '../site.mjs'
@@ -786,6 +788,26 @@ export async function startFakeTarget({
   }
 }
 
+/**
+ * A stand-in for an installed mason under `root`: `bin/mason`, which says
+ * `version` and otherwise runs `script`, its `drivers/` beside its `bin/`.
+ * Answers the binary's path.
+ */
+export function fakeInstalledMason(
+  root,
+  { version = '2.8.0', script = 'exit 1' } = {}
+) {
+  const bin = join(root, 'bin', 'mason')
+  mkdirSync(join(root, 'drivers'), { recursive: true })
+  mkdirSync(join(root, 'bin'), { recursive: true })
+  writeFileSync(
+    bin,
+    `#!/bin/sh\nif [ "$1" = --version ]; then echo "mason ${version} (engine 4.0.0)"; exit 0; fi\n${script}\n`,
+    { mode: 0o755 }
+  )
+  return bin
+}
+
 /** This process's Mason variables a readying (fakeReadyLocalDaemon's, or the real one's) sets or unsets, as they are now; the answer puts them back. */
 export function keepMasonProcessEnv(env = process.env) {
   const kept = Object.fromEntries(
@@ -809,11 +831,12 @@ export function keepMasonProcessEnv(env = process.env) {
  * A stand-in for mason.mjs readyLocalDaemon: the run's homes under its
  * scratch (masonHomesOf, nothing made), MASON_DAEMON_HOME and MASON_CONFIG
  * set in `setEnv` (the process's, where the in-process client reads them)
- * and MASON_TARGET and MASON_PIN unset, as the real one does, and `bin`;
- * its release puts nothing back. `calls` records each call's options.
+ * and MASON_TARGET and MASON_PIN unset, as the real one does, `bin` and
+ * `version`; its release puts nothing back. `calls` records each call's options.
  */
 export function fakeReadyLocalDaemon({
   bin = '/mason/bin/mason',
+  version = '2.8.0',
   calls = []
 } = {}) {
   const ready = async (options = {}) => {
@@ -824,7 +847,7 @@ export function fakeReadyLocalDaemon({
     setEnv.MASON_CONFIG = homes.config
     delete setEnv.MASON_TARGET
     delete setEnv.MASON_PIN
-    return { home: homes.daemon, homes, bin, release: () => {} }
+    return { home: homes.daemon, homes, bin, version, release: () => {} }
   }
   ready.calls = calls
   return ready

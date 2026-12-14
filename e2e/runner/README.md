@@ -189,13 +189,15 @@ or capability with their scenario counts.
 npm run e2e -- doctor [--category c | --only <spec#scenario[@surface]>…]
 ```
 
-is the preflight. It prints the Mason target's origin and source (never
-the key) and whether `GET …/api/v2/test-devices/status` answers; every
+is the preflight. It prints the Mason client's version and package
+directory; the installed `mason`'s version, path and `drivers/`; the Mason
+target's origin and source (never
+the key) and whether `GET …/api/v2/test-devices/status` answers, and
+accepts that `mason`'s version; every
 committed setting with its source and the state directory (a `local.json`
-there is named as ignored); the client's version and root; the pinned
-binary's path, its bundle's SHA-256 and its `drivers/`; by path, what
-the runner left in its state directory and never deletes (unpackings
-beside the pinned bundle, partial director-take downloads in
+there is named as ignored); by path, what
+the runner left in its state directory and never deletes (partial
+director-take downloads in
 `fixtures/director-take/.partial/`), each to be removed by name once no
 run uses it; the runner's daemon home; `checkTools()`; a local `mason daemon` browser opened on
 the doctor's own page (`DOCTOR_PAGE`, a `data:` URL with its title in
@@ -332,13 +334,13 @@ spec's kind with none blocks, naming it.
 ## Devices through Mason
 
 Every device is leased, listed and released through a Mason target with
-`@edge.app/mason-cli` 2.5.0, its JavaScript client, packed from Mason's
-source at tag v2.5.0 (commit e7b430ad) into `vendor/mason/` (stamped
-tarballs; a re-pack is a new file and a `package.json` edit; SHA-256
-`00e41b1c…854762` for the client, `f9307ddf…35b166` for its types) and installed by `npm ci`. It is
-not on npm. Its platform binary package is not vendored either: a
-stand-in, `vendor/mason/no-platform-binary`, keeps `npm ci` whole, and the
-runner hands the client the pinned binary below.
+Mason's JavaScript client, the npm package `@edge.app/mason` (its types
+are `@edge.app/mason-types`), at the exact version the runner's
+`package.json` names and `npm run e2e.install` installs. The package
+carries `mason` binaries of its own, which the runner never runs: it hands
+the client the installed `mason` below as `MASON_CLI_BIN`, which the client
+takes before its own. To move to another version, change both packages in
+`e2e/runner/package.json` with its lock, and commit them.
 
 - **The target** (`mason.mjs` `masonTarget`), chosen as the mason CLI
   chooses one: `MASON_TARGET`, that target of the client config (blocked
@@ -502,12 +504,22 @@ daemon` (`Mason.connect({ daemon, hub: false, idleTimeout })`) under the
   starts inherits the process's environment whole (`readyLocalDaemon` sets
   them, after the target is resolved from the caller's own, and puts the
   caller's values back once the last run holding them is done; HOME stays
-  the real one, which a daemon needs for Xcode and Android). The pinned binary: `MASON_CLI_BIN` when set (a
-  whole `mason-cli` bundle, its `drivers/` beside its `bin/`), else the
-  v2.5.0 release's `mason-cli-2.5.0-<os>-<arch>.tar.gz`, fetched once into
-  `~/.config/teamstation-e2e/mason/2.5.0/<os>-<arch>/`, checked against the
-  SHA-256 in `mason.json` and unpacked whole. `mason` on `PATH` is never
-  used: on a Mason node it is the node's own binary.
+  the real one, which a daemon needs for Xcode and Android).
+- **The binary** (`mason.mjs` `installedMason`): the `mason` installed on
+  this machine, the first on `PATH` with its links followed
+  (`/usr/local/bin/mason` is `/opt/mason/<version>/bin/mason`), or the one
+  `MASON_CLI_BIN` names. The npm package's own launcher on `PATH` is passed
+  over: it runs whatever `MASON_CLI_BIN` names, so it cannot be named there.
+  Its `drivers/` sit beside its `bin/`, as every Mason release lays them
+  out. The runner brings no `mason`, fetches none and asks for no version.
+  No `mason` is Blocked (exit 2), saying how to install one. The Mason
+  hosts decide which versions they accept: one that refuses this `mason`
+  makes the run Blocked (exit 2), never a failed test, with the host's own
+  words, which name the oldest version it accepts and say to run
+  `mason update`; `doctor` says so before any run. `doctor`, `exec` and
+  each run's `run.log` name the client's version and the binary's path and
+  version; a run's `result.json` has both in `runner.mason`: `client`
+  (`{ name, version, path }`) and `binary` (`{ version, path }`).
 
 ```
 npm run e2e -- devices
@@ -904,9 +916,11 @@ here.
   `anthropic` when there; never `mason`, any other Mason key or a fixture
   secret's path. A droplet fetches that commit (`git fetch --depth 1`, tried
   three times) and runs `npm ci` and
-  `npm run e2e.install` in it (which brings the packed Mason client; the
-  runner fetches the pinned linux `mason` binary itself), then runs
-  `node e2e/runner/cli.mjs` there; it builds no maestro-d and writes no settings file. Every browser droplet is destroyed when the pass ends;
+  `npm run e2e.install` in it (which brings the Mason client), and installs
+  Mason's command line with Mason's own installer
+  (`install.sh --cli --user`, the release of the client's version, into
+  `~/.mason/cli`, linked as `~/.local/bin/mason`), also tried three times, then runs
+  `node e2e/runner/cli.mjs` there with that on its `PATH`; it builds no maestro-d and writes no settings file. Every browser droplet is destroyed when the pass ends;
 - **the Mac pass** (`sweep/scheduler.mjs`): everything else, longest
   first, each as soon as all its roles can be met by free physical
   devices on Mason's nodes (or simulators where the spec allows them, `simulatorSlots` at
@@ -1030,7 +1044,7 @@ npm run e2e -- judge-eval [--import-from-store <dir>] [--budget-usd n] [--secret
 Scores the daemon's AI-check waterfall (Jev, Haiku, Sonnet, Opus) over the image
 items of the labelled corpus on the testing Space (`corpus/manifest.json`
 and its files), in this machine's browser through a local `mason daemon` of
-its own (under the runner's daemon home, with the pinned binary) whose attaches carry the caller's `jev` and `anthropic`. Each image is
+its own (under the runner's daemon home, with the installed `mason`) whose attaches carry the caller's `jev` and `anthropic`. Each image is
 opened alone on a margin-free page at its own width and height and asked
 its question with `assertWithAI`. Log items are skipped; an `unsure` on a
 defect is a miss. It merges `judges.waterfall` into

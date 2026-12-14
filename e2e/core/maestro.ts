@@ -23,7 +23,7 @@ export interface MaestroDaemon {
   shutdown: () => Promise<unknown>
 }
 
-/** The Mason client's module, as `@edge.app/mason-cli` exports it. */
+/** The Mason client's module, as `@edge.app/mason` exports it. */
 export interface MasonModule {
   Mason: {
     connect: (options: Record<string, unknown>) => Promise<MaestroDaemon>
@@ -53,7 +53,7 @@ export function handedLive(): HandedLive | undefined {
 }
 
 /**
- * The Mason client: the run's handed one, else `@edge.app/mason-cli`
+ * The Mason client: the run's handed one, else `@edge.app/mason`
  * from the package directory the runner names (`MASON_CLI_ROOT`), so
  * TeamStation takes no dependency on it. Blocked without either, and
  * before either is handed out, without the run's Mason homes or when this
@@ -74,11 +74,11 @@ export function handedClient(env = runVars()): MasonModule {
   const dir = resolve(root)
   if (!existsSync(join(dir, 'dist', 'cjs', 'index.js'))) {
     throw new BlockedError(
-      `no Mason client was handed over: no built @edge.app/mason-cli client at ${dir}; ${UNDER_RUNNER}`
+      `no Mason client was handed over: no built @edge.app/mason client at ${dir}; ${UNDER_RUNNER}`
     )
   }
   return createRequire(join(dir, 'package.json'))(
-    '@edge.app/mason-cli'
+    '@edge.app/mason'
   ) as MasonModule
 }
 
@@ -241,7 +241,7 @@ async function openTarget(options: ConnectOptions): Promise<MaestroDaemon> {
 /**
  * A daemon on this machine, `name`, for a browser or a simulator:
  * `Mason.connect({ daemon: name, hub: false })` with the handed binary
- * (MASON_CLI_BIN, never `mason` from PATH).
+ * (MASON_CLI_BIN, the `mason` installed on the machine).
  */
 async function openLocal(
   name: string,
