@@ -607,8 +607,8 @@ directory's `ledgers/`, unless `TS_E2E_LEDGERS` names another directory.
 A stack started without
 a name (`stack up` or `npm run e2e-stack -- up` without `--name`, a run's
 own stack, a sweep without `--names`) takes the lowest free testing name
-among Mason's address pairs (`GET /api/v2/addresses`); no name is
-committed here. With `--address-label <label>` (or the setting
+among Mason's address pairs (`GET /api/v2/addresses`) in the region it
+chooses (below); no name is committed here. With `--address-label <label>` (or the setting
 `addressPairLabel`) Mason is asked for that lane's pairs alone
 (`?label=`): lane slices are labels on the names, kept on Mason. A Mason
 that does not filter by label answers every pair, and any free one is
@@ -640,18 +640,24 @@ the app previews a link to it as an external page. `up` asks Mason for the stack
 machine with that pair (`addressPairName`), and Mason assigns the reserved
 IP before the machine's init script runs: the assignment is the lock, a pair
 another run took first is refused and the next name tried, and the runner
-never writes DNS or waits on name servers. Only pairs in the streamtest
-image's region and cloud account are candidates: Mason makes a machine from
-a snapshot only where the snapshot is, and the stack's request names its
-pair's region. The image's builder is asked for in the region the candidate names'
-pairs share (Mason's `region` on the create), so the image is taken there. With
-none, `up` blocks as `mason-gap:machine-region` before making anything; a
-name missing from Mason's pool blocks as `mason-gap:address-pairs`. The
-image is reused by its name until it expires unused or is deleted on Mason,
-so `up` refuses a builder Mason placed in a region none of the candidate
-names' pairs is in, and destroys it before any image is taken; an image
-already in such a region is named in the block, and once it is deleted on
-Mason the next `up` builds it anew. The
+never writes DNS or waits on name servers. Mason makes a
+machine from a snapshot only where the snapshot is, so each region and cloud
+account of the pairs has a streamtest image of its own, with the place in its
+name, and a stack is made in one place (`choosePlace` in `stacks/pool.mjs`).
+With `--name`, or a sweep's `--names`, it is the named pair's. Without one,
+`up` chooses among the places with a free pair: one whose image is there
+already, else one whose image another run is building, else one to build it
+in; of several alike, the one with the most free pairs. It says the place,
+asks for the image's builder in that region (Mason's `region` on the create),
+and takes its name only from there. It goes on to the next place when the
+chosen one cannot hold the stack: its image is in another region or account
+(the image is left alone, and used by its name until it expires unused or is
+deleted on Mason), Mason put the builder in another region (the builder is
+destroyed and no image is taken), the region offers no such machine, or other
+runs took its free pairs meanwhile. With no place left, `up` blocks as
+`mason-gap:machine-region`, saying why for each, and a named pair's place is
+the only one tried; with no pair free it blocks as `mason-gap:address-pairs`
+before any image is built, as it does for a name missing from Mason's pool. The
 stack's machine, its publisher (with `stream-publisher`) and its Space (Mason test storage, named for
 the stack id) carry the stack id as a label and a TTL (a day by default), so
 Mason ends a stack nobody took down. The Space is made with one CORS rule

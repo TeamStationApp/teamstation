@@ -5,7 +5,9 @@
 // a snapshot is `creating` when taken and `available` at the next read; a
 // Space is `ready` when made and `deleting`, then `deleted`, once deleted.
 // `refuse` scripts a refusal for the next call that matches; `endWith`
-// scripts how the next machines end instead of becoming ready. Every call is
+// scripts how the next machines end instead of becoming ready. A machine is
+// made in its pair's region, else the one asked for, else sfo3; `placedIn`
+// puts one without a pair there instead, whatever was asked. Every call is
 // recorded in `calls`. `idOf(prefix, serial)` names what it makes; by default
 // the serial padded with `a`, which remote() does not take as a machine id.
 // `testingSecrets`, when given, is the teamstation-e2e project's list of
@@ -28,6 +30,7 @@ export function startFakeMason({
     machines: new Map(machines.map(row => [row.id, { labels: [], ...row }])),
     filtersByLabel,
     ignoresCors: false,
+    placedIn: undefined,
     pairs: pairs.map(row => ({ state: 'free', region: 'sfo3', ...row })),
     snapshots: new Map(
       snapshots.map(row => [row.id ?? row.name, { state: 'available', ...row }])
@@ -121,7 +124,7 @@ export function startFakeMason({
         const machine = {
           id,
           state: 'creating',
-          region: pair?.region ?? 'sfo3',
+          region: pair?.region ?? state.placedIn ?? body.region ?? 'sfo3',
           labels: body.labels ?? [],
           purpose: body.purpose,
           request: body,
@@ -198,7 +201,8 @@ export function startFakeMason({
           machine: id,
           state: 'creating',
           mode: body.mode,
-          ttlHours: body.ttlHours
+          ttlHours: body.ttlHours,
+          regions: [machine.region]
         }
         state.snapshots.set(snap.id, snap)
         return answer(202, snap)

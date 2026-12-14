@@ -61,6 +61,7 @@ import {
   filesOf,
   GOOGLE_MAPS,
   guardLedger,
+  imageOutside,
   initScriptOf,
   isLive,
   isPublicAddress,
@@ -75,7 +76,7 @@ import {
   pagesOriginOf,
   pagesSiteOf,
   parseUpArgs,
-  placeOf,
+  placesOf,
   postgresSection,
   PUBLISHER_PATHS,
   PUBLISHER_PORT,
@@ -84,7 +85,6 @@ import {
   REAL_MODEL,
   REAL_PUSH,
   reap,
-  regionOf,
   RELAY_SSH,
   resolveRef,
   RESTART_PORT,
@@ -987,6 +987,7 @@ describe('an e2e stack', () => {
       state: 'free'
     })
     // A pair in another region: the image of that place is built (its name says where), and a builder Mason put elsewhere is refused.
+    mason.state.placedIn = 'sfo3'
     const elsewhere = await up(contextOf(deps({ exec, say: () => {} })), {
       devSpace: DEV_SPACE,
       ref: 'develop',
@@ -1046,63 +1047,54 @@ describe('an e2e stack', () => {
     assert.match(regionless.message, /the streamtest image is in no region/)
   })
 
-  it('names where the stack image must live from the candidate pairs: one region and account, else nowhere', () => {
+  it('groups the candidate pairs into places, one per region and account, each with its free names', () => {
+    const at = (name, row) => ({
+      name: `${name}.stacks.example.test`,
+      state: 'free',
+      ...row
+    })
     const pairs = [
-      {
-        name: 'pool-01.stacks.example.test',
-        region: 'sfo3',
-        account: 'acct-b'
-      },
-      { name: 'pool-02.stacks.example.test', region: 'sfo3', account: 'acct-b' }
+      at('pool-03', { region: 'nyc3' }),
+      at('pool-01', { region: 'sfo3', account: 'acct-b' }),
+      at('pool-02', { region: 'sfo3', account: 'acct-b', state: 'assigned' }),
+      at('pool-04', { region: 'sfo3', account: 'acct-b' })
     ]
-    assert.equal(placeOf(pairs), 'sfo3-acct-b')
-    assert.equal(
-      placeOf([{ name: 'pool-01.stacks.example.test', region: 'sfo3' }]),
-      'sfo3'
-    )
-    assert.equal(
-      placeOf([
-        ...pairs,
-        { name: 'pool-03.stacks.example.test', region: 'nyc3' }
-      ]),
-      undefined
-    )
-    assert.equal(
-      placeOf(
-        [...pairs, { name: 'pool-03.stacks.example.test', region: 'nyc3' }],
-        'pool-03'
-      ),
-      'nyc3'
-    )
-    assert.equal(placeOf([]), undefined)
+    const said = rows => rows.map(({ place, names }) => [place, names])
+    assert.deepEqual(said(placesOf(pairs)), [
+      ['sfo3-acct-b', ['pool-01', 'pool-04']],
+      ['nyc3', ['pool-03']]
+    ])
+    assert.deepEqual(said(placesOf(pairs, undefined, new Set(['pool-01']))), [
+      ['sfo3-acct-b', ['pool-04']],
+      ['nyc3', ['pool-03']]
+    ])
+    assert.deepEqual(said(placesOf(pairs, 'pool-03')), [['nyc3', ['pool-03']]])
+    assert.deepEqual(said(placesOf(pairs, 'pool-02')), [['sfo3-acct-b', []]])
+    assert.deepEqual(placesOf([]), [])
   })
 
-  it("names the region the stack image builder is asked for: the candidate pairs' one region, else none", () => {
-    const pairs = [
-      {
-        name: 'pool-01.stacks.example.test',
-        region: 'sfo3',
-        account: 'acct-b'
-      },
-      { name: 'pool-02.stacks.example.test', region: 'sfo3' }
-    ]
-    assert.equal(regionOf(pairs), 'sfo3')
+  it("says why an image cannot make a machine at a place: another region or account, but never a host pair's account", () => {
+    const place = { region: 'sfo3', account: 'acct-a', names: ['pool-01'] }
+    const image = { regions: ['sfo3'], provider: 'digitalocean acct-a' }
+    assert.equal(imageOutside(image, 'i', place), undefined)
+    assert.equal(imageOutside({ regions: ['sfo3'] }, 'i', place), undefined)
+    assert.match(
+      imageOutside({ ...image, provider: 'digitalocean acct-b' }, 'i', place),
+      /^the streamtest image is in sfo3 of digitalocean acct-b, pool-01's address pair in sfo3 of acct-a; i is used/
+    )
+    assert.match(
+      imageOutside(undefined, 'i', { ...place, names: ['a', 'b'] }),
+      /^the streamtest image is in no region, 2 free address pairs in sfo3; /
+    )
+    // A VM host's pair: its account holds the DNS record alone.
     assert.equal(
-      regionOf([
-        ...pairs,
-        { name: 'pool-03.stacks.example.test', region: 'nyc3' }
-      ]),
+      imageOutside({ regions: ['local-vm'], provider: 'host f00d' }, 'i', {
+        ...place,
+        region: 'local-vm',
+        host: { name: 'vm' }
+      }),
       undefined
     )
-    assert.equal(
-      regionOf(
-        [...pairs, { name: 'pool-03.stacks.example.test', region: 'nyc3' }],
-        'pool-03'
-      ),
-      'nyc3'
-    )
-    assert.equal(regionOf([{ name: 'pool-01.stacks.example.test' }]), undefined)
-    assert.equal(regionOf([]), undefined)
   })
 
   it("refuses a streamtest builder Mason placed where no candidate name's pair is, and takes no image there", async () => {
@@ -1112,6 +1104,7 @@ describe('an e2e stack', () => {
       mason.state.pairs.find(row => row.name === 'pool-07.stacks.example.test'),
       { region: 'nyc3' }
     )
+    mason.state.placedIn = 'sfo3'
     const misplaced = await up(contextOf(deps({ exec, say: () => {} })), {
       devSpace: DEV_SPACE,
       ref: 'develop',
@@ -1131,14 +1124,204 @@ describe('an e2e stack', () => {
       false
     )
     assert.deepEqual(mason.live(), [])
-    const ctx = {}
-    const pairs = [{ name: 'pool-07.stacks.example.test', region: 'sfo3' }]
-    assert.equal(builderOutside(ctx, pairs)({ region: 'sfo3' }), undefined)
-    assert.equal(builderOutside(ctx, pairs)({}), undefined)
-    assert.equal(
-      builderOutside(ctx, pairs, 'pool-07')({ region: 'sfo3' }),
-      undefined
-    )
+    assert.equal(builderOutside('sfo3', { region: 'sfo3' }), undefined)
+    assert.equal(builderOutside('sfo3', {}), undefined)
+  })
+
+  describe('a pool spanning three regions', () => {
+    const IMAGE = variantName(STREAMTEST_IMAGE)
+    /** The pool's pairs, the lowest names in `east`, the most in `west`: by name `east`, `west`, `far`. */
+    const span = () => {
+      mason.state.pairs.splice(
+        0,
+        mason.state.pairs.length,
+        ...[
+          ['pool-01', 'east'],
+          ['pool-02', 'east'],
+          ['pool-03', 'west'],
+          ['pool-04', 'west'],
+          ['pool-05', 'west'],
+          ['pool-06', 'far']
+        ].map(([name, region], i) => ({
+          name: `${name}.stacks.example.test`,
+          ip: `203.0.113.${i + 1}`,
+          account: 'acct-a',
+          region,
+          state: 'free'
+        }))
+      )
+      mason.state.snapshots.clear()
+    }
+    const imageIn = (place, row = {}) =>
+      mason.state.snapshots.set(`ts-${place}`, {
+        id: `ts-${place}`,
+        name: `${IMAGE}-${place}-acct-a`,
+        state: 'available',
+        regions: [place],
+        provider: 'digitalocean acct-a',
+        ...row
+      })
+    const hold = (...names) => {
+      for (const name of names)
+        Object.assign(pair(name), { state: 'assigned', machine: 'tm-other' })
+    }
+    const bring = async (options = {}, extra = {}) => {
+      const result = await up(
+        contextOf(deps({ exec: fakeExec().exec, say: () => {}, ...extra })),
+        { devSpace: DEV_SPACE, ref: 'develop', ...options }
+      ).catch(caught => caught)
+      return result instanceof Error
+        ? result
+        : JSON.parse(readFileSync(result, 'utf8'))
+    }
+    const builders = () => posted().filter(body => body.addressPairName == null)
+
+    beforeEach(span)
+
+    it('asks for the image builder in one region with a free pair, and takes its name there', async () => {
+      const handle = await bring()
+      assert.equal(handle.name, 'pool-03', handle.message)
+      // The region with the most free pairs, which the image serves longest.
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['west']
+      )
+      assert.equal(
+        posted().find(body => body.addressPairName != null).region,
+        'west'
+      )
+      assert.deepEqual(
+        [...mason.state.snapshots.values()].map(row => row.name),
+        [`${IMAGE}-west-acct-a`]
+      )
+    })
+
+    it('prefers a region whose image is there, then one whose image is being built, over building another', async () => {
+      imageIn('far')
+      imageIn('east', { state: 'creating' })
+      assert.equal((await bring()).name, 'pool-06')
+      assert.deepEqual(builders(), [])
+      fresh()
+      // `far` has no free pair now: the image another run is building is waited for.
+      assert.equal((await bring()).name, 'pool-01')
+      assert.deepEqual(builders(), [])
+    })
+
+    it('passes over an image of the name that its region cannot use, and says why when no region is left', async () => {
+      imageIn('west', { regions: ['east'] })
+      const said = []
+      const handle = await bring({}, { say: line => said.push(line) })
+      assert.equal(handle.name, 'pool-01', handle.message)
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['east']
+      )
+      fresh()
+      imageIn('east', { provider: 'digitalocean acct-b' })
+      mason.state.snapshots.forEach((row, id) => {
+        if (id !== 'ts-east' && row.name.includes('-east-'))
+          mason.state.snapshots.delete(id)
+      })
+      hold('pool-06')
+      const blocked = await bring()
+      assert.equal(blocked.name, 'Blocked')
+      assert.equal(
+        blocked.message,
+        `mason-gap:machine-region: ${[
+          `the streamtest image is in east of digitalocean acct-b, pool-02's address pair in east of acct-a; ${IMAGE}-east-acct-a is used by its name until it expires unused or is deleted on Mason, and the next up then builds it anew`,
+          `the streamtest image is in east of digitalocean acct-a, 3 free address pairs in west; ${IMAGE}-west-acct-a is used by its name until it expires unused or is deleted on Mason, and the next up then builds it anew`,
+          'far-acct-a has no free address pair'
+        ].join('; ')}`
+      )
+    })
+
+    it('goes on to another region when Mason puts the builder elsewhere, or offers none there', async () => {
+      mason.state.placedIn = 'east'
+      const handle = await bring()
+      assert.equal(handle.name, 'pool-01', handle.message)
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['west', 'east']
+      )
+      // The misplaced builder is gone and left no image.
+      assert.deepEqual(
+        [...mason.state.snapshots.values()].map(row => row.name),
+        [`${IMAGE}-east-acct-a`]
+      )
+      fresh()
+      span()
+      mason.state.placedIn = undefined
+      hold('pool-01', 'pool-02')
+      mason.refuse(
+        'POST',
+        /test-machines$/,
+        422,
+        'No region west offers ubuntu@24.04'
+      )
+      assert.equal((await bring()).name, 'pool-06')
+      fresh()
+      // Any other refusal of the builder is the failure it was.
+      span()
+      mason.refuse('POST', /test-machines$/, 422, 'Size x is not available')
+      assert.match((await bring()).message, /Size x is not available/)
+      assert.deepEqual(
+        builders().filter(body => body.region === 'east').length,
+        1
+      )
+    })
+
+    it("goes on to another region when other runs take the first one's pairs, its publisher made once", async () => {
+      imageIn('far')
+      imageIn('east')
+      hold('pool-02')
+      const took = name =>
+        mason.refuse(
+          'POST',
+          /test-machines$/,
+          422,
+          `Address pair ${name}.stacks.example.test is pending`,
+          undefined,
+          body => body.addressPairName === `${name}.stacks.example.test`
+        )
+      took('pool-01')
+      const handle = await bring(PUB)
+      assert.equal(handle.name, 'pool-06', handle.message)
+      assert.equal(builders().length, 1)
+      fresh()
+      // With every region's pairs gone, the block is that no pair is free.
+      hold('pool-03', 'pool-04', 'pool-05', 'pool-06')
+      took('pool-01')
+      assert.match(
+        (await bring()).message,
+        /^mason-gap:address-pairs: no free address pair on Mason/
+      )
+    })
+
+    it("keeps a named stack in its own pair's region, whatever images the others have", async () => {
+      imageIn('west')
+      const handle = await bring({ name: 'pool-06' })
+      assert.equal(handle.name, 'pool-06', handle.message)
+      assert.deepEqual(
+        builders().map(body => body.region),
+        ['far']
+      )
+      fresh()
+      // A held name fails before any image is built for it.
+      hold('pool-02')
+      const before = builders().length
+      assert.match(
+        (await bring({ name: 'pool-02' })).message,
+        /^pool-02 is held by tm-other$/
+      )
+      assert.equal(builders().length, before)
+      fresh()
+      // A pair Mason gives no region can hold no stack.
+      pair('pool-01').region = undefined
+      assert.equal(
+        (await bring({ name: 'pool-01' })).message,
+        "mason-gap:machine-region: Mason gives pool-01's address pair no region"
+      )
+    })
   })
 
   it("takes a free pair Mason lists without --name, the lowest, from no committed list; with a lane label, asks Mason for that lane's pairs", async () => {
