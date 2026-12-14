@@ -11,8 +11,9 @@
 // writes no DNS record and moves no address. A testing name, <pool name>, is one of
 // Mason's address pairs: `<pool name>.<stack domain>` (the testing team's), an A record that stays on
 // a reserved IP, and that reserved IP. `up` first reaps, then claims --name,
-// or else the lowest testing name whose pair Mason lists free (with the
-// runner setting `addressPairLabel`, those carrying that lane label; no name
+// or else the lowest testing name whose pair Mason lists free in the one
+// region and cloud account it chooses (choosePlace; with the runner setting
+// `addressPairLabel`, of those carrying that lane label; no name
 // is committed here), by asking Mason for the
 // stack's machine with that pair (`addressPairName`): Mason assigns the
 // reserved IP to the machine before its init script runs, and the assignment
@@ -27,12 +28,13 @@
 // branch; this script's own `up` gives none, `e2e-stack-<stamp>`.
 //
 //   - the streamtest image (image.mjs STREAMTEST_IMAGE), a Mason snapshot,
-//     when it is missing. Its builder is asked for in the region the
-//     candidate names' pairs share. A stack's machine is asked for in its
-//     pair's region, and a machine made from a snapshot lives in one of the
-//     snapshot's regions, so only names whose pair is in one of them are
-//     candidates; with none, `up` blocks as `mason-gap:machine-region` before
-//     making anything;
+//     when it is missing. A machine made from a snapshot lives in one of the
+//     snapshot's regions, so each region and cloud account has its own image,
+//     and the stack is made in one place with a free pair: one whose image is
+//     there, else one whose image is being built, else the one with the most
+//     free pairs, whose builder is asked for there. A place that turns out
+//     unable to hold the stack is left for the next; with none, `up` blocks
+//     as `mason-gap:machine-region`;
 //   - the stack's machine, made from that image with the name's pair,
 //     labelled `teamstation-e2e-stack`, the stack id and `name:<pool name>`, with a
 //     TTL (STACK_TTL_MINUTES unless the caller names one), so Mason ends a
@@ -165,6 +167,7 @@ import { spaceClient } from '../goldens.mjs'
 import {
   imageConfig,
   imageSnapshot,
+  placedName,
   STREAMTEST_IMAGE
 } from '../images/image.mjs'
 import { masonTarget, runMasonHomes } from '../mason.mjs'
@@ -2006,109 +2009,201 @@ export const pairsOf = async ctx =>
   )
 
 /**
- * Where the stack's image must live, from the candidate names' address pairs
- * (`wanted`, else every testing name Mason lists): `<region>[-<account>]`
- * when they all agree on one, else undefined. In the image's name, so pairs
- * that move (to another cloud account or region) get an image built there,
- * never one of the old place that no pair can use.
+ * The places a stack can be made in, from the candidate names' address pairs
+ * (`wanted`, else every testing name Mason lists): one for each region and
+ * cloud account, `{ place, region, account, host, names }`, lowest name first.
+ * `place` is `<region>[-<account>]`, in the streamtest image's name, so each
+ * place has its own image and one elsewhere is never taken for it. `names`
+ * are its names whose pair is free and not in `tried`.
  */
-export function placeOf(pairs, wanted) {
-  const places = new Set(
-    (wanted == null ? namesOf(pairs) : [wanted])
-      .map(name => pairOf(pairs, name))
-      .filter(pair => pair?.region != null)
-      .map(
-        pair =>
-          `${pair.region}${pair.account == null ? '' : `-${pair.account}`}`
-      )
-  )
-  return places.size === 1 ? [...places][0] : undefined
+export function placesOf(pairs, wanted, tried = new Set()) {
+  const places = new Map()
+  for (const name of wanted == null ? namesOf(pairs) : [wanted]) {
+    const { region, account, host, state } = pairOf(pairs, name)
+    const place = `${region ?? 'no region'}${account == null ? '' : `-${account}`}`
+    if (!places.has(place))
+      places.set(place, { place, region, account, host, names: [] })
+    if (state === 'free' && !tried.has(name)) places.get(place).names.push(name)
+  }
+  return [...places.values()]
+}
+
+/** A place's free names, as said in a reason. */
+const pairsAt = ({ names }) =>
+  names.length === 1
+    ? `${names[0]}'s address pair`
+    : `${names.length} free address pairs`
+
+/**
+ * Why an available streamtest image cannot make a machine at `place`, or
+ * undefined: Mason makes one only in the image's regions and cloud account. A
+ * VM host's pair (`host`) is the host's, whose region is its alone; its
+ * account is only the one whose domain holds its record.
+ */
+export function imageOutside(snapshot, image, place) {
+  const regions = snapshot?.regions ?? []
+  const provider = snapshot?.provider
+  const sameAccount =
+    provider == null ||
+    place.account == null ||
+    place.host != null ||
+    provider === `digitalocean ${place.account}`
+  if (regions.includes(place.region) && sameAccount) return undefined
+  return `the streamtest image is in ${regions.length === 0 ? 'no region' : regions.join(', ')}${provider == null ? '' : ` of ${provider}`}, ${pairsAt(place)} in ${place.region}${sameAccount ? '' : ` of ${place.account}`}; ${image} is used by its name until it expires unused or is deleted on Mason, and the next up then builds it anew`
 }
 
 /**
- * The one region the candidate names' address pairs are in (`wanted`, else
- * every testing name Mason lists), else undefined: the streamtest image's
- * builder is asked for there, since Mason's own placement may be elsewhere.
+ * Why a streamtest image's builder is refused, or undefined: Mason made it
+ * outside the region it was asked for, where a snapshot would be reused by
+ * its name though no pair of that region can use it.
  */
-export function regionOf(pairs, wanted) {
-  const regions = new Set(
-    (wanted == null ? namesOf(pairs) : [wanted])
-      .map(name => pairOf(pairs, name)?.region)
-      .filter(region => region != null)
-  )
-  return regions.size === 1 ? [...regions][0] : undefined
-}
+export const builderOutside = (region, builder) =>
+  builder.region == null || builder.region === region
+    ? undefined
+    : `Mason made the streamtest image's builder in ${builder.region}, and the candidate names' address pairs are in ${region}; the builder is destroyed and no image was taken`
 
 /**
- * The streamtest image's builder check: a builder Mason placed in a region
- * none of the candidate names' address pairs is in (`wanted`, else every
- * testing name Mason lists) is refused, so no snapshot every later `up` would block on is
- * taken there.
+ * The one place a stack is made in, with its image's name: of those with a
+ * free pair, one whose image is there already, else one whose image another
+ * run is building, else one to build it in; of several alike, the one with
+ * the most free pairs, then the lowest name. `refused` keeps why each place
+ * already found unable to hold the stack is; with no other left, it blocks
+ * naming them.
  */
-export const builderOutside = (ctx, pairs, wanted) => builder => {
-  const regions = [
-    ...new Set(
-      (wanted == null ? namesOf(pairs) : [wanted])
-        .map(name => pairOf(pairs, name)?.region)
-        .filter(region => region != null)
+async function choosePlace(ctx, { pairs, wanted, tried, refused }) {
+  const places = placesOf(pairs, wanted, tried)
+  const open = places.filter(({ names }) => names.length > 0)
+  if (open.length === 0) throw noFreeName(ctx, pairs)
+  const choices = []
+  for (const place of open) {
+    if (refused.has(place.place)) continue
+    if (place.region == null) {
+      refused.set(place.place, `Mason gives ${pairsAt(place)} no region`)
+      continue
+    }
+    const image = placedName(STREAMTEST_IMAGE, place.place)
+    const found = await ctx.machines.snapshot(image)
+    const ready = found?.state === 'available'
+    const why = ready ? imageOutside(found, image, place) : undefined
+    if (why != null) refused.set(place.place, why)
+    else
+      choices.push({
+        ...place,
+        image,
+        rank: ready ? 0 : found?.state === 'creating' ? 1 : 2
+      })
+  }
+  if (choices.length === 0)
+    throw new Blocked(
+      `mason-gap:machine-region: ${[
+        ...refused.values(),
+        ...places
+          .filter(
+            ({ place, names }) => names.length === 0 && !refused.has(place)
+          )
+          .map(({ place }) => `${place} has no free address pair`)
+      ].join('; ')}`
     )
-  ]
-  if (builder.region == null || regions.includes(builder.region))
-    return undefined
-  return new Blocked(
-    `mason-gap:machine-region: Mason made the streamtest image's builder in ${builder.region}, and the candidate names' address pairs are in ${regions.join(', ')}; the builder is destroyed and no image was taken`
-  )
+  return choices.sort(
+    (a, b) => a.rank - b.rank || b.names.length - a.names.length
+  )[0]
+}
+
+/** Whether Mason refused a create because the region offers no such machine at all. */
+const regionOffersNone = error =>
+  error instanceof MasonError &&
+  error.status === 422 &&
+  / answered 422: No region /.test(error.message)
+
+/**
+ * Finds the place a stack is made in and its image there, built when it is
+ * missing, then claims a name of that place (`claimAt`). A place that turns
+ * out unable to hold the stack (its image or its builder is elsewhere, or its
+ * region offers no such machine) or whose free pairs other runs took is left
+ * for the next one. `onImage` is called once the first image is ready.
+ */
+async function claim(ctx, { onImage, stop, wanted, ...options }) {
+  const { machines, say } = ctx
+  const { id } = options.ledger
+  const tried = new Set()
+  const refused = new Map()
+  for (;;) {
+    // The names first: an image is not built for a stack no name in Mason's pool can hold.
+    stop()
+    const pairs = await pairsOf(ctx)
+    namesInPool(ctx, pairs, wanted)
+    if (wanted != null) wantedFree(pairs, wanted)
+    const place = await choosePlace(ctx, { pairs, wanted, tried, refused })
+    const { region, image } = place
+    say(
+      `the stack is made in ${place.place}, where ${pairsAt(place)} can be used`
+    )
+    const refuse = why => {
+      refused.set(place.place, why)
+      say(`no stack in ${place.place}: ${why}`)
+    }
+    let misplaced
+    try {
+      await imageSnapshot(machines, {
+        name: id,
+        remoteFor: ctx.remoteFor,
+        say,
+        variant: STREAMTEST_IMAGE,
+        labels: [TAG, id],
+        refuse: builder => {
+          const why = builderOutside(region, builder)
+          if (why != null) misplaced = new Error(why)
+          return misplaced
+        },
+        place: place.place,
+        region
+      })
+    } catch (error) {
+      if (error !== misplaced && !regionOffersNone(error)) throw error
+      refuse(error.message)
+      continue
+    }
+    const why = imageOutside(await machines.snapshot(image), image, place)
+    if (why != null) {
+      refuse(why)
+      continue
+    }
+    stop()
+    onImage()
+    const claimed = await claimAt(ctx, { ...options, place, wanted, tried })
+    if (claimed != null) return claimed
+    say(`other runs took the free address pairs of ${place.place}`)
+  }
+}
+
+/** Fails when the wanted name's pair is not free, naming its holder. */
+function wantedFree(pairs, wanted) {
+  const pair = pairOf(pairs, wanted)
+  if (pair.state !== 'free') throw new Error(`${wanted} is ${heldBy(pair)}`)
 }
 
 /**
- * Claims a pool name by asking Mason for the stack's machine with that name's
- * address pair: Mason holds the pair for the machine in its own create, so
- * the assignment is the lock, and a pair another run took first is refused
- * (422) and the next free name tried. Only names whose pair is in one of the
- * image's `regions` are candidates: a machine made from a snapshot lives in
- * one of its regions; the request names the pair's region.
+ * Claims a pool name of `place` by asking Mason for the stack's machine with
+ * that name's address pair: Mason holds the pair for the machine in its own
+ * create, so the assignment is the lock, and a pair another run took first is
+ * refused (422) and the next free name tried. Answers nothing when the place
+ * has no free name left. A machine made from a snapshot lives in one of its
+ * regions, so the request names the place's.
  */
-async function claim(
+async function claimAt(
   ctx,
-  { ledger, image, regions, provider, size, wanted, ttlMinutes, initScript }
+  { ledger, place, size, wanted, tried, ttlMinutes, initScript }
 ) {
   const { machines, say } = ctx
   const { id, resources } = ledger
-  const tried = new Set()
   for (;;) {
     const pairs = await pairsOf(ctx)
-    if (wanted != null) {
-      const pair = pairOf(pairs, wanted)
-      if (pair == null)
-        throw new Blocked(
-          `mason-gap:address-pairs: ${siteOf(wanted)} is not in Mason's address pool`
-        )
-      if (pair.state !== 'free') throw new Error(`${wanted} is ${heldBy(pair)}`)
-    }
-    const free = (wanted == null ? namesOf(pairs) : [wanted]).filter(
-      name => !tried.has(name) && pairOf(pairs, name)?.state === 'free'
-    )
-    if (free.length === 0) {
-      namesInPool(ctx, pairs, wanted)
-      throw noFreeName(ctx, pairs)
-    }
-    // Mason ties a pair and a snapshot each to one cloud account: the image's must be the pair's.
-    const sameAccount = candidate =>
-      provider == null ||
-      pairOf(pairs, candidate).account == null ||
-      provider === `digitalocean ${pairOf(pairs, candidate).account}`
-    const name = free.find(
-      candidate =>
-        regions.includes(pairOf(pairs, candidate).region) &&
-        sameAccount(candidate)
-    )
-    if (name == null) {
-      const where = candidate =>
-        `${candidate}'s address pair in ${pairOf(pairs, candidate).region}${sameAccount(candidate) ? '' : ` of ${pairOf(pairs, candidate).account}`}`
-      throw new Blocked(
-        `mason-gap:machine-region: the streamtest image is in ${regions.length === 0 ? 'no region' : regions.join(', ')}${provider == null ? '' : ` of ${provider}`}, ${free.map(where).join(', ')}; ${image} is used by its name until it expires unused or is deleted on Mason, and the next up then builds it anew`
-      )
-    }
+    namesInPool(ctx, pairs, wanted)
+    if (wanted != null) wantedFree(pairs, wanted)
+    const name = placesOf(pairs, wanted, tried).find(
+      row => row.place === place.place
+    )?.names[0]
+    if (name == null) return undefined
     tried.add(name)
     // Named before it is asked for: a create that never answered still carries the stack's label.
     resources.machine = { name: id, pool: name }
@@ -2120,9 +2215,9 @@ async function claim(
           labels: [TAG, id, `${NAME_LABEL}${name}`],
           ttlMinutes,
           size,
-          fromSnapshot: image,
+          fromSnapshot: place.image,
           addressPairName: siteOf(name),
-          region: pairOf(pairs, name).region,
+          region: place.region,
           initScript
         }),
         {
@@ -2183,50 +2278,33 @@ async function build(
   const { id, stamp, resources } = ledger
   const ttlMinutes = options.ttlMinutes ?? STACK_TTL_MINUTES
 
-  // The names first: an image is not built for a stack no name in Mason's pool can hold.
-  stop()
-  const pairs = await pairsOf(ctx)
-  namesInPool(ctx, pairs, options.name)
-  const image = await imageSnapshot(machines, {
-    name: id,
-    remoteFor: ctx.remoteFor,
-    say,
-    variant: STREAMTEST_IMAGE,
-    labels: [TAG, id],
-    refuse: builderOutside(ctx, pairs, options.name),
-    place: placeOf(pairs, options.name),
-    region: regionOf(pairs, options.name)
-  })
-  const snapshot = await machines.snapshot(image)
-  const regions = snapshot?.regions ?? []
-
   // Made while the stack's machine is, and only for a stack brought up with stream-publisher: it is ready long before the deploy is.
-  stop()
   const publishes = asked.includes(STREAM_PUBLISHER)
-  const publishing = publishes
-    ? makePublisher(ctx, {
-        ledger,
-        ttlMinutes,
-        initScript: initScriptOf(ufwRules('publisher'))
-      })
-    : Promise.resolve(undefined)
-  // Settled now and read below, so a failure here is never unheard.
-  publishing.catch(() => undefined)
+  let publishing
+  const publish = () => {
+    if (publishing != null || !publishes) return
+    publishing = makePublisher(ctx, {
+      ledger,
+      ttlMinutes,
+      initScript: initScriptOf(ufwRules('publisher'))
+    })
+    // Settled now and read below, so a failure here is never unheard.
+    publishing.catch(() => undefined)
+  }
   let claimed
   try {
     claimed = await claim(ctx, {
       ledger,
-      image,
-      regions,
-      provider: snapshot?.provider,
       size,
       wanted: options.name,
       ttlMinutes,
-      initScript: initScriptOf(ufwRules('stack', benchIp))
+      initScript: initScriptOf(ufwRules('stack', benchIp)),
+      onImage: publish,
+      stop
     })
   } catch (error) {
     // The publisher is finished first, so the `down` that follows finds it in the ledger and removes it.
-    await publishing.catch(() => undefined)
+    await publishing?.catch(() => undefined)
     throw error
   }
   const { machine, name } = claimed

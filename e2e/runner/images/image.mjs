@@ -80,6 +80,10 @@ export const variantName = variant =>
     variant.files.map(file => readFileSync(file))
   )
 
+/** The name of a variant's image made to live in `place` (a region, and a cloud account), or of one made anywhere. */
+export const placedName = (variant, place) =>
+  `${variant === DAILY_IMAGE ? imageName() : variantName(variant)}${place == null ? '' : `-${place}`}`
+
 /** How long an image builder may live: stack.sh takes some twenty minutes. */
 export const BUILDER_TTL_MINUTES = 120
 
@@ -114,7 +118,7 @@ export async function imageSnapshot(
 ) {
   // `place`: where the image must live (a region, and a cloud account), in its name, so an image of another place is never taken for it.
   // `region`: the region the builder is asked for, so its snapshot is taken where the image must live.
-  const wanted = `${variant === DAILY_IMAGE ? imageName() : variantName(variant)}${place == null ? '' : `-${place}`}`
+  const wanted = placedName(variant, place)
   const found = await machines.snapshot(wanted)
   if (found?.state === 'available') return wanted
   // Waited on by id: Mason answers a name only while its snapshot is being taken or available.
