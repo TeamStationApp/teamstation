@@ -11,10 +11,11 @@ import {
 import {
   calendarTo,
   DESKTOP,
-  pickTime,
+  setDay,
   tapTarget,
   tapUncovered,
-  toPageEnd
+  toPageEnd,
+  weekKey
 } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
@@ -53,20 +54,16 @@ async function setHours(
   start: string,
   end: string
 ): Promise<void> {
-  const sel = blockCss(n) + ` [aria-label*=": ${weekday},"]`
-  await tapUncovered(web.m, sel)
-  await pageHolds(web, 'Done')
-  if (
-    await web.page.evaluate(
-      () => document.querySelector('[aria-label^="Opens "]') === null
-    )
+  // Each window's week carries one label, so its day button names it.
+  const button = `${blockCss(n)} [data-testid="week-day-${weekKey(weekday)}"]`
+  await web.page.waitForSelector(button, { timeout: 15000 })
+  const named = await web.page.evaluate(
+    (css: string) =>
+      String(document.querySelector(css)!.getAttribute('aria-label')),
+    button
   )
-    await tapText(web, 'Open')
-  await tapUncovered(web.m, '[aria-label^="Opens "]')
-  await pickTime(web.m, start)
-  await tapUncovered(web.m, '[aria-label^="Closes "]')
-  await pickTime(web.m, end)
-  await tapText(web, 'Done')
+  const list = named.slice(0, named.length - `: ${weekday}`.length)
+  await setDay(web.m, web.page, list, weekday, start, end, blockCss(n))
 }
 async function getBlock(
   web: WebSession,

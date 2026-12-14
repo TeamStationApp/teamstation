@@ -12,6 +12,7 @@ import {
 
 import type { TeamStationClient } from '../../common/api'
 import type { FairnessRow, PlannedGame } from '../../common/autoScheduler/types'
+import { clockLabel } from '../../common/clockText'
 import {
   eventLocalRange,
   foreignZoneName,
@@ -25,6 +26,7 @@ import {
   type SchedulePreview
 } from '../../common/schedulePreviews'
 import { type FieldSize, fieldSizeLabel } from '../../common/venues'
+import { WEEKDAYS } from '../../common/weeklyHours'
 import {
   Button,
   CardBand,
@@ -48,7 +50,6 @@ import { CalendarPicker, TimePicker } from '../components/EventScheduleFields'
 import { PickerDialog } from '../components/PickerDialog'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useConfirmedAction } from '../components/useConfirmedAction'
-import { clockLabel, WEEKDAYS } from '../components/WeeklyHoursEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import {

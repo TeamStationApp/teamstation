@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { JSDOM } from 'jsdom'
 import { describe, it } from 'mocha'
 
+import { clockLabel, parseClock } from '../../../src/common/clockText'
 import * as world from '../../../src/server/dev/fixtures/autoSchedulerSeason'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
@@ -11,6 +12,7 @@ import { scriptLiteral } from '../pageScript'
 import {
   apiScript,
   at,
+  blockTimes,
   boxTexts,
   BUTTON_ROLES,
   byLabel,
@@ -28,6 +30,8 @@ import {
   gone,
   holds,
   lastSegment,
+  LEAVE_FIELD_SCRIPT,
+  leaveWeek,
   literal,
   loadEngine,
   markScript,
@@ -58,8 +62,12 @@ import {
   tapTarget,
   tapText,
   tapUncovered,
+  typeTime,
   until,
   visit,
+  WEEK_BUSY,
+  weekKey,
+  weekSaved,
   wheel,
   wheelScript,
   WORLD,
@@ -125,6 +133,160 @@ function domPage(html: string, url = 'https://app.test/'): any {
     evaluate: async (script: string) => dom.window.eval(script),
     /** Runs a maestro-d script, a function body, in the page. */
     run: (script: string) => dom.window.eval(`(() => {${script}})()`)
+  }
+}
+
+const WEEK_DAYS = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday'
+]
+
+/**
+ * A week of schedule blocks labelled `label` inside a `host`, and a
+ * maestro-d device that presses and types on it as the week does: a day
+ * button turns a day on all day; a field's text is selected when it takes
+ * the focus and read when it loses it, a time kept only before the day's
+ * end (or after its start); Tab moves on from a field the week kept; and
+ * focus leaving the week sends its burst, which its host answers shortly.
+ * Days missing from `days` are off; a null one is off too.
+ */
+function weekPage(
+  days: Record<string, [string, string] | null>,
+  label = 'Hours'
+): {
+  m: any
+  page: any
+  dom: any
+  calls: Call[]
+  readonly saves: number
+  busy: () => boolean
+  focused: () => string
+  blockName: (key: string) => string | null
+} {
+  const times = new Map<string, [string, string]>()
+  const columns = WEEK_DAYS.map(day => {
+    const set = days[day] ?? null
+    times.set(day, set ?? ['00:00', '24:00'])
+    const [start, end] = times.get(day)!
+    const key = day.slice(0, 3).toLowerCase()
+    return `<div role="switch" aria-label="${label}: ${day}" aria-checked="${String(set !== null)}"></div>
+      <input aria-label="${label}: ${day} starts" value="${clockLabel(start)}">
+      <input aria-label="${label}: ${day} ends" value="${clockLabel(end)}">
+      <div data-testid="week-block-${key}" role="img" aria-label="${label}: ${day}, ${clockLabel(start)} to ${clockLabel(end)}"></div>`
+  })
+  const week = domPage(
+    `<div data-testid="host"><div data-testid="week-schedule-blocks" aria-busy="false">${columns.join('')}</div></div>`
+  )
+  const document: Document = week.dom.window.document
+  const root = document.querySelector('[data-testid="week-schedule-blocks"]')!
+  const calls: Call[] = []
+  const state = { saves: 0, pending: false }
+  const fieldOf = (node: Element): { day: string; role: 'start' | 'end' } => {
+    const name = String(node.getAttribute('aria-label')).slice(label.length + 2)
+    const [day, which] = name.split(' ')
+    return { day, role: which === 'starts' ? 'start' : 'end' }
+  }
+  const show = (day: string): void => {
+    const [start, end] = times.get(day)!
+    document
+      .querySelector(
+        `[data-testid="week-block-${day.slice(0, 3).toLowerCase()}"]`
+      )!
+      .setAttribute(
+        'aria-label',
+        `${label}: ${day}, ${clockLabel(start)} to ${clockLabel(end)}`
+      )
+  }
+  const minutes = (time: string): number =>
+    Number(time.slice(0, 2)) * 60 + Number(time.slice(3))
+  /** Reads a field as leaving it does; false when the week keeps nothing. */
+  const read = (node: HTMLInputElement): boolean => {
+    const { day, role } = fieldOf(node)
+    const time = parseClock(node.value, { role, minuteStep: 5 })
+    if (time === null) return false
+    const [start, end] = times.get(day)!
+    const next: [string, string] =
+      role === 'start' ? [time, end] : [start, time]
+    if (minutes(next[0]) >= minutes(next[1])) return false
+    times.set(day, next)
+    node.value = clockLabel(time)
+    show(day)
+    state.pending = true
+    root.setAttribute('aria-busy', 'true')
+    return true
+  }
+  for (const input of document.querySelectorAll('input'))
+    input.addEventListener('focusout', () => {
+      read(input)
+    })
+  const focusOn = (node: HTMLInputElement): void => {
+    node.focus()
+    node.select()
+  }
+  const record =
+    (name: string, act: (args: any) => void) =>
+    async (args: any): Promise<unknown> => {
+      calls.push([name, args])
+      act(args)
+      return undefined
+    }
+  const m = {
+    tapOn: record('tapOn', ({ css }: { css: string }) => {
+      const node = document.querySelector(css)
+      if (node === null) throw new Error(`no ${css}`)
+      if (node.getAttribute('role') === 'switch') {
+        const day = String(node.getAttribute('aria-label')).slice(
+          label.length + 2
+        )
+        node.setAttribute('aria-checked', 'true')
+        times.set(day, ['00:00', '24:00'])
+        show(day)
+      } else focusOn(node as HTMLInputElement)
+    }),
+    inputText: record('inputText', ({ text }: { text: string }) => {
+      ;(document.activeElement as HTMLInputElement).value = text
+    }),
+    pressKey: record('pressKey', () => {
+      const from = document.activeElement as HTMLInputElement
+      if (!read(from)) return
+      const inputs = [...document.querySelectorAll('input')]
+      focusOn(inputs[inputs.indexOf(from) + 1])
+    }),
+    evalBrowserScript: async (args: { script: string }) => {
+      calls.push(['evalBrowserScript', args.script])
+      const data = week.run(args.script)
+      if (state.pending && document.activeElement === document.body) {
+        state.pending = false
+        state.saves++
+        setTimeout(() => {
+          root.setAttribute('aria-busy', 'false')
+        }, 50)
+      }
+      return { data }
+    }
+  }
+  return {
+    m,
+    page: week,
+    dom: week,
+    calls,
+    get saves() {
+      return state.saves
+    },
+    busy: () => root.getAttribute('aria-busy') === 'true',
+    focused: () =>
+      document.activeElement === document.body
+        ? ''
+        : String(document.activeElement?.getAttribute('aria-label')),
+    blockName: (key: string) =>
+      document
+        .querySelector(`[data-testid="week-block-${key}"]`)!
+        .getAttribute('aria-label')
   }
 }
 
@@ -551,30 +713,150 @@ describe('scheduler steps: forms and pickers', function () {
     ])
   })
 
-  it('opens a closed day before setting its hours, and not an open one', async function () {
-    const closed = device(['1'])
-    await setDay(closed.m, page([true]), 'Windows', 'Monday', '17:30', '21:00')
-    const open = device(['1'])
-    await setDay(
-      open.m,
-      page([true, false, true]),
-      'W',
-      'Saturday',
-      '08:00',
-      '18:00'
-    )
-    const opened = (calls: Call[]): boolean =>
-      calls.some(
-        ([name, script]) =>
-          name === 'evalBrowserScript' &&
-          String(script).includes('"text":"Open"')
-      )
-    expect(opened(closed.calls)).equals(true)
-    expect(opened(open.calls)).equals(false)
-    expect(closed.calls[0][1]).deep.equals({
-      css: '[aria-label^="Windows: Monday, "]',
+  it('turns an off day on with its day button, types its times and waits for the save', async function () {
+    const week = weekPage({ Monday: null }, 'Windows')
+    await setDay(week.m, week.page, 'Windows', 'Monday', '17:30', '21:00')
+    expect(week.calls.map(([name]) => name)).deep.equals([
+      'tapOn',
+      'tapOn',
+      'inputText',
+      'pressKey',
+      'inputText',
+      'evalBrowserScript'
+    ])
+    expect(week.calls[0][1]).deep.equals({
+      css: '[aria-label="Windows: Monday"]:not([aria-hidden="true"] *)',
       timeout: 15000
     })
+    expect(week.calls[1][1]).deep.equals({
+      css: 'input[aria-label="Windows: Monday starts"]:not([aria-hidden="true"] *)',
+      timeout: 15000
+    })
+    expect(week.calls[2][1]).deep.equals({ text: '17:30' })
+    expect(week.calls[3][1]).deep.equals({ key: 'Tab' })
+    expect(week.calls[4][1]).deep.equals({ text: '21:00' })
+    expect(week.blockName('mon')).equals('Windows: Monday, 5:30 PM to 9:00 PM')
+    expect(week.saves).equals(1)
+    expect(week.busy()).equals(false)
+  })
+
+  it('leaves an on day on, and types the end first past the day’s end', async function () {
+    const later = weekPage({ Saturday: ['08:00', '12:00'] })
+    await setDay(later.m, later.page, 'Hours', 'Saturday', '13:00', '18:00')
+    expect(later.calls.map(([name, args]) => [name, args])).deep.equals([
+      [
+        'tapOn',
+        {
+          css: 'input[aria-label="Hours: Saturday ends"]:not([aria-hidden="true"] *)',
+          timeout: 15000
+        }
+      ],
+      ['inputText', { text: '18:00' }],
+      [
+        'tapOn',
+        {
+          css: 'input[aria-label="Hours: Saturday starts"]:not([aria-hidden="true"] *)',
+          timeout: 15000
+        }
+      ],
+      ['inputText', { text: '13:00' }],
+      ['evalBrowserScript', LEAVE_FIELD_SCRIPT]
+    ])
+    expect(later.blockName('sat')).equals('Hours: Saturday, 1:00 PM to 6:00 PM')
+    const earlier = weekPage({ Saturday: ['08:00', '18:00'] })
+    await setDay(earlier.m, earlier.page, 'Hours', 'Saturday', '09:00', '24:00')
+    expect(earlier.calls[0][0]).equals('tapOn')
+    expect((earlier.calls[0][1] as { css: string }).css).includes(
+      'Saturday starts'
+    )
+    expect(earlier.calls[2]).deep.equals(['pressKey', { key: 'Tab' }])
+    expect(earlier.blockName('sat')).equals(
+      'Hours: Saturday, 9:00 AM to 12:00 AM'
+    )
+  })
+
+  it('holds a day to one week where weeks share a label', async function () {
+    const week = weekPage({ Friday: ['00:00', '24:00'] })
+    await setDay(
+      week.m,
+      week.page,
+      'Hours',
+      'Friday',
+      '16:00',
+      '19:00',
+      '[data-testid="host"]'
+    )
+    expect((week.calls[0][1] as { css: string }).css).equals(
+      '[data-testid="host"] input[aria-label="Hours: Friday starts"]:not([aria-hidden="true"] *)'
+    )
+    expect(week.blockName('fri')).equals('Hours: Friday, 4:00 PM to 7:00 PM')
+  })
+
+  it('fails when the typed time is not what the week keeps', async function () {
+    const week = weekPage({ Monday: ['00:00', '24:00'] })
+    let caught: unknown
+    await setDay(
+      week.m,
+      week.page,
+      'Hours',
+      'Monday',
+      'soon',
+      '21:00',
+      '',
+      300
+    ).catch((error: unknown) => {
+      caught = error
+    })
+    expect(String(caught)).includes('Never true')
+  })
+
+  it('reads a day’s times from its block’s name', function () {
+    expect(blockTimes('Hours: Monday, 9:00 AM to 5:30 PM')).deep.equals({
+      start: '09:00',
+      end: '17:30'
+    })
+    expect(blockTimes('Hours: Sunday, 12:00 AM to 12:00 AM')).deep.equals({
+      start: '00:00',
+      end: '24:00'
+    })
+    expect(blockTimes('Hours: Sunday, 12:00 PM to 11:30 PM')).deep.equals({
+      start: '12:00',
+      end: '23:30'
+    })
+    expect(blockTimes('Hours: Monday')).equals(null)
+    expect(weekKey('Wednesday')).equals('wed')
+  })
+
+  it('waits until no week reads busy', async function () {
+    const busy = page([false, false, true])
+    await weekSaved(busy, 5000)
+    expect(busy.seen).length(3)
+    expect(busy.seen[0]).equals(
+      `document.querySelector(${scriptLiteral(WEEK_BUSY)}) === null`
+    )
+    let caught: unknown
+    await weekSaved(page([false]), 300).catch((error: unknown) => {
+      caught = error
+    })
+    expect(String(caught)).includes('every week of schedule blocks saved')
+    const dom = domPage(
+      '<div data-testid="week-schedule-blocks" aria-busy="false"></div>'
+    )
+    await weekSaved(dom, 300)
+  })
+
+  it('types a time by Tab, and takes the focus off only a focused field', async function () {
+    const week = weekPage({ Tuesday: ['09:00', '17:00'] })
+    await week.m.tapOn({
+      css: 'input[aria-label="Hours: Tuesday starts"]',
+      timeout: 15000
+    })
+    await typeTime(week.m, week.page, 'Hours: Tuesday ends', '6pm', 'tab')
+    expect(week.focused()).equals('Hours: Tuesday ends')
+    await leaveWeek(week.m)
+    expect(week.focused()).equals('')
+    expect(week.blockName('tue')).equals('Hours: Tuesday, 9:00 AM to 6:00 PM')
+    expect(week.dom.run(LEAVE_FIELD_SCRIPT)).equals('none')
   })
 
   it('fills a field on the top scene, clearing what it held first', async function () {

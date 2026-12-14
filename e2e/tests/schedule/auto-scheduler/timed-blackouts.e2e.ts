@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { monthDay } from '../../../../src/common/calendarDates'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
+import { eventually } from '../../../core/readback'
 import {
   defineHarness,
   type HarnessContext,
@@ -89,6 +90,16 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   await addTime(web, on('2027-04-04'), '6:00 PM', '7:00 PM')
   const venueLabel = monthDay(on('2027-04-04')) + ', 6:00 PM – 7:00 PM'
   await pageHolds(web, venueLabel)
+  // A closure shows the moment it is added, and a reload never sends a
+  // change still waiting: each is saved before the page goes.
+  await eventually(async () => {
+    const venue = await api<VenueDetail>(web, 'GET', venuePath)
+    expect(venue.defaultTimedBlackouts).deep.include({
+      date: on('2027-04-04'),
+      start: '18:00',
+      end: '19:00'
+    })
+  })
   await visit(paths.field)
   await pageHolds(web, venueLabel)
   await addDay(web, on('2027-04-03'))
@@ -96,6 +107,16 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   await addTime(web, on('2027-04-04'), '9:00 AM', '1:00 PM')
   const fieldLabel = monthDay(on('2027-04-04')) + ', 9:00 AM – 1:00 PM'
   await pageHolds(web, fieldLabel)
+  await eventually(async () => {
+    const venue = await api<VenueDetail>(web, 'GET', venuePath)
+    const field = venue.fields.find(item => item.id === fieldId)
+    expect(field?.blackouts).to.include(on('2027-04-03'))
+    expect(field?.timedBlackouts).deep.include({
+      date: on('2027-04-04'),
+      start: '09:00',
+      end: '13:00'
+    })
+  })
   await visit(paths.season(ids.season))
   await pageHolds(web, 'BLACKOUT DAYS')
   await addDay(web, on('2027-04-11'))

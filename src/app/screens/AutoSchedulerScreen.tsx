@@ -38,7 +38,10 @@ import {
   usePaneWidth
 } from '../components'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import type { NumberColumn } from '../components/GridNumberCell'
+import {
+  type NumberColumn,
+  scrollPageToKeyboard
+} from '../components/GridNumberCell'
 import { useSceneReveals } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
@@ -586,18 +589,7 @@ export function AutoSchedulerScreen({
               }
               onOpenSeason={openSeason}
               onOpenSeasonPage={openSeasonPage}
-              scrollToKeyboard={(input, gap) => {
-                // React Native's sum takes the scroll view to start at the
-                // window's top; the measured top keeps it right if not.
-                const view = page.current
-                view?.measureInWindow((_x, top) => {
-                  view.scrollResponderScrollNativeHandleToKeyboard(
-                    input,
-                    gap + top,
-                    true
-                  )
-                })
-              }}
+              scrollToKeyboard={scrollPageToKeyboard(page)}
             />
           )}
         </View>

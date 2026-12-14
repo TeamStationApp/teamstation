@@ -95,7 +95,7 @@ import { ModalPresenceProvider } from './components/modalPresence'
 import { NavCompactProvider, useNavScroll } from './components/navCompact'
 import { OfflineBanner } from './components/OfflineBanner'
 import { useSidebarWidth } from './components/sidebarLayout'
-import { type SuccessNotice, SuccessToast } from './components/SuccessToast'
+import { ChannelToast, noticeChannel } from './components/SuccessToast'
 import { UpdateRequiredNotice } from './components/UpdateRequiredNotice'
 import { ChatBench } from './dev/chatBench'
 import { StandaloneField } from './field/StandaloneField'
@@ -725,14 +725,21 @@ function Shell(props: AppProps): React.ReactElement {
   // The address bar is the state, not a copy of it: the app starts on
   // whatever was linked to, and every move writes the new address.
   const [tab, setTab] = useState<NavTabId>(() => tabOf(currentRoute()))
-  const [successNotice, setSuccessNotice] = useState<SuccessNotice>()
+  // The toast's notices, kept out of the shell's state: a notice, such as
+  // each answered save on the venue, field and season screens, draws only
+  // the toast, not the shell and both stack scenes.
+  const [notices] = useState(noticeChannel)
+  const setSuccessNotice = notices.show
   /**
    * A screen's passing notice, in the shell's toast over the page; a failure
    * comes with the error tone.
    */
-  const notify = useCallback((message: string, tone?: 'error'): void => {
-    setSuccessNotice({ id: Date.now(), message, tone })
-  }, [])
+  const notify = useCallback(
+    (message: string, tone?: 'error'): void => {
+      notices.show({ id: Date.now(), message, tone })
+    },
+    [notices]
+  )
   /**
    * The address the app is on, as state rather than as a reading.
    *
@@ -3055,6 +3062,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         leagueId={top.leagueId}
         seasonId={top.seasonId}
+        onNotice={notify}
       />
     ) : top.name === 'fieldManager' ? (
       <FieldManagerScreen
@@ -3088,6 +3096,7 @@ function Shell(props: AppProps): React.ReactElement {
             ...venueLeagueContext(top.leagueId)
           })
         }}
+        onNotice={notify}
       />
     ) : top.name === 'venueField' ? (
       <FieldScreen
@@ -3097,6 +3106,7 @@ function Shell(props: AppProps): React.ReactElement {
         fieldId={top.fieldId}
         leagueId={top.leagueId}
         onGone={pop}
+        onNotice={notify}
       />
     ) : top.name === 'seasonTimeFrame' ? (
       <SeasonTimeFrameScreen
@@ -4583,8 +4593,8 @@ function Shell(props: AppProps): React.ReactElement {
                   {tessPanel}
                   {/* Over an immersive scene (the scorer) the chrome, and the
                   banner in it, is not drawn: nothing to clear. */}
-                  <SuccessToast
-                    notice={successNotice}
+                  <ChannelToast
+                    channel={notices}
                     navigationHeight={navigationHeight}
                     bannerHeight={immersiveTop ? 0 : bottomBanner}
                   />
