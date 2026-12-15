@@ -5,6 +5,7 @@ import type { DraftTeam } from '../../common/leagueDrafts'
 import { ListCard } from '../components'
 import { RemoveBadge } from '../components/RemoveBadge'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
+import type { RosterPageScroll } from '../scoring/RosterDragContext'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { moveSeason } from '../umpires/UmpireRequirementsScreen'
 
@@ -21,9 +22,11 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
 
 /**
  * Draft setup's Team order. For the league administrator it is the umpire
- * season-priority list's drag: a grip at each row's left lifts it (a mouse
- * anywhere on it), and a drop, or a screen reader's or keyboard's move,
- * hands `onChange` the new order to save. A team with no Manager/Head Coach
+ * season-priority list's drag: a long press on a row, or a touch on the grip
+ * at its left, lifts it (a mouse anywhere on it), while a swipe on a row
+ * scrolls the page; and a drop, or a screen reader's or keyboard's move,
+ * hands `onChange` the new order to save. While a row is held the page stands
+ * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
  * has an "Allow proxy" switch beside its name, and each row a red remove
  * badge at its top right. Anyone else sees the order alone.
  */
@@ -32,7 +35,8 @@ export function DraftTeamOrder({
   editable,
   busy,
   onChange,
-  onRemove
+  onRemove,
+  pageScroll
 }: {
   teams: DraftTeam[]
   /** The league administrator, during setup. */
@@ -42,6 +46,8 @@ export function DraftTeamOrder({
   onChange: (teams: DraftTeam[]) => void
   /** Asks to take this team out of the draft. */
   onRemove: (team: DraftTeam) => void
+  /** The setup page the order scrolls with. */
+  pageScroll?: RosterPageScroll
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -112,7 +118,6 @@ export function DraftTeamOrder({
         roleDescription="draggable team row"
         insertionLabel="Team insertion point"
         insertion="row"
-        immediate
         immediateMouseDrag
         onDropPlayer={(id, edge) => {
           change(moveSeason(teams, id - 1, index + (edge === 'after' ? 1 : 0)))
@@ -134,7 +139,11 @@ export function DraftTeamOrder({
   const list = (
     <ListCard testID="draft-team-order">{teams.map(teamRow)}</ListCard>
   )
-  return editable ? <RosterDragGroup>{list}</RosterDragGroup> : list
+  return editable ? (
+    <RosterDragGroup pageScroll={pageScroll}>{list}</RosterDragGroup>
+  ) : (
+    list
+  )
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
