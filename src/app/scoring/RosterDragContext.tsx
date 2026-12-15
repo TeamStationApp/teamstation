@@ -1,27 +1,42 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
   useState
 } from 'react'
-import { ScrollView, View } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Platform,
+  ScrollView,
+  View
+} from 'react-native'
 import Animated, {
+  type AnimatedRef,
   cancelAnimation,
+  type FrameInfo,
   ReduceMotion,
+  scrollTo,
+  type SharedValue,
+  useAnimatedRef,
   useAnimatedStyle,
+  useFrameCallback,
+  useScrollOffset,
   useSharedValue,
   withSequence,
   withTiming
 } from 'react-native-reanimated'
 
 import { useMotionPreference } from '../components/useMotionPreference'
+import { advanceEdgeScroll } from './edgeScroll'
 import { lightHaptic } from './lightHaptic'
 import { RosterFeedback } from './rosterFeedback'
 import {
   RosterGesture,
   type RosterPreview,
-  type RosterRect
+  type RosterRect,
+  type RosterScroll
 } from './rosterGesture'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 export const RosterContext = createContext<RosterGesture | null>(null)
@@ -48,10 +63,168 @@ export const measureRosterView = async (
         resolve({ x, y, width, height })
       })
   })
+/**
+ * A page that scrolls a drag list along with the rest of its content, such
+ * as draft setup's team order. Its `scrollProps` go on the page's Reanimated
+ * `Animated.ScrollView`, and the page itself to the list's
+ * `RosterDragGroup` as `pageScroll`.
+ */
+export interface RosterPageScroll {
+  name: string
+  scrollProps: {
+    ref: AnimatedRef<Animated.ScrollView>
+    onLayout: (event: LayoutChangeEvent) => void
+    onContentSizeChange: (width: number, height: number) => void
+    /** False while a row is held: the page stays still under the drag. */
+    scrollEnabled: boolean
+    scrollEventThrottle: number
+  }
+  /** What the gesture engine drives: an edge scroll `past` the page's edges. */
+  scroll: RosterScroll
+  /** Told when a row is lifted and put down. */
+  setHeld: (held: boolean) => void
+  /** How far the page has scrolled, kept on the UI thread. */
+  offset: SharedValue<number>
+}
+
+/**
+ * A page scroll for a drag list. While a row is held the page cannot be
+ * swiped, and when the row reaches the page's top or bottom edge the engine
+ * gives it a speed, which a frame callback applies on the UI thread, so the
+ * page glides at frame rate under the finger.
+ */
+export function useRosterPageScroll(name: string): RosterPageScroll {
+  const ref = useAnimatedRef<Animated.ScrollView>()
+  // Read from the scroller itself, not from an onScroll a screen may
+  // compose with its own: the glide starts from where the page really is.
+  const offset = useScrollOffset(ref)
+  const velocity = useSharedValue(0)
+  // Unknown until the page and its content have both been laid out; the
+  // scroller then clamps on its own.
+  const max = useSharedValue(Number.POSITIVE_INFINITY)
+  const sizes = useRef({ content: 0, visible: 0 })
+  const [held, setHeld] = useState(false)
+  /**
+   * On the web, the page's own scroll element, from the instance `scrollTo`
+   * moves: its position, room and box are read from it, as a screen's
+   * onScroll and layout events can speak for another element.
+   */
+  const webNode = useCallback((): HTMLElement | null => {
+    if (Platform.OS !== 'web') return null
+    const view = ref.current as unknown as {
+      getScrollableNode?: () => HTMLElement | null
+    } | null
+    return view?.getScrollableNode?.() ?? null
+  }, [ref])
+  // Where the glide has the page, to the fraction of a pixel the element
+  // would round away.
+  const glide = useSharedValue(0)
+  // On the UI thread a worklet that reads shared values only; on the web,
+  // where frame callbacks run in JavaScript, one that reads the element.
+  const nativeStep = (info: FrameInfo): void => {
+    'worklet'
+    const v = velocity.value
+    if (v === 0) return
+    const next = advanceEdgeScroll(
+      offset.value,
+      v,
+      info.timeSincePreviousFrame ?? 0,
+      max.value
+    )
+    if (next === offset.value) return
+    offset.value = next
+    scrollTo(ref, 0, next, false)
+  }
+  const webStep = (info: FrameInfo): void => {
+    const v = velocity.value
+    const node = webNode()
+    if (v === 0 || node == null) return
+    // Taken up again where something else has moved the page.
+    const from =
+      Math.abs(node.scrollTop - glide.value) > 2 ? node.scrollTop : glide.value
+    const next = advanceEdgeScroll(
+      from,
+      v,
+      info.timeSincePreviousFrame ?? 0,
+      node.scrollHeight - node.clientHeight
+    )
+    glide.value = next
+    offset.value = next
+    node.scrollTop = next
+  }
+  const frame = useFrameCallback(
+    Platform.OS === 'web' ? webStep : nativeStep,
+    false
+  )
+  useEffect(() => {
+    frame.setActive(held)
+    if (!held) velocity.value = 0
+  }, [frame, held, velocity])
+  const resize = (): void => {
+    const { content, visible } = sizes.current
+    if (content > 0 && visible > 0) max.value = Math.max(0, content - visible)
+  }
+  const hold = useCallback(
+    (next: boolean): void => {
+      // A lift starts the glide where the page really stands.
+      const node = webNode()
+      if (next && node != null) {
+        offset.value = node.scrollTop
+        glide.value = node.scrollTop
+      }
+      setHeld(next)
+    },
+    [glide, offset, webNode]
+  )
+  const [scroll] = useState<RosterScroll>(() => ({
+    edge: 'past',
+    measure: async () => {
+      const node = webNode()
+      if (node == null) return await measureRosterView(ref.current)
+      const box = node.getBoundingClientRect()
+      return { x: box.x, y: box.y, width: box.width, height: box.height }
+    },
+    offset: () => webNode()?.scrollTop ?? offset.value,
+    scroll: delta => {
+      const next = Math.max(0, Math.min(max.value, offset.value + delta))
+      offset.value = next
+      ref.current?.scrollTo({ y: next, animated: false })
+    },
+    setVelocity: pxPerSecond => {
+      velocity.value = pxPerSecond
+    }
+  }))
+  return {
+    name,
+    scrollProps: {
+      ref,
+      onLayout: event => {
+        sizes.current.visible = event.nativeEvent.layout.height
+        resize()
+      },
+      onContentSizeChange: (_, height) => {
+        sizes.current.content = height
+        resize()
+      },
+      scrollEnabled: !held,
+      scrollEventThrottle: 16
+    },
+    scroll,
+    setHeld: hold,
+    offset
+  }
+}
+
 export function RosterDragGroup({
-  children
+  children,
+  pageScroll
 }: {
   children: React.ReactNode
+  /**
+   * The page the list scrolls with, from `useRosterPageScroll`: it stops
+   * scrolling while a row is held and scrolls under a row taken to its edge.
+   */
+  pageScroll?: RosterPageScroll
 }): React.ReactElement {
   const [preview, setPreview] = useState<RosterPreview | null>(null)
   const [engine] = useState(() => new RosterGesture(setPreview))
@@ -60,8 +233,20 @@ export function RosterDragGroup({
   const preference = useRef(reduced)
   preference.current = reduced
   const scale = useSharedValue(1)
+  // The lifted card is drawn inside the page, which carries it as it scrolls
+  // between two of the engine's ticks: it is moved back by what the page has
+  // scrolled since the group was last measured, so it stays under the finger.
+  const still = useSharedValue(0)
+  const pageOffset = pageScroll?.offset ?? still
+  const measuredOffset = useSharedValue(0)
+  const paged = pageScroll != null
   const feedbackStyle = useAnimatedStyle(() => ({
-    transform: [{ scale: scale.value }]
+    transform: paged
+      ? [
+          { translateY: pageOffset.value - measuredOffset.value },
+          { scale: scale.value }
+        ]
+      : [{ scale: scale.value }]
   }))
   useEffect(() => {
     const reset = (): void => {
@@ -99,6 +284,19 @@ export function RosterDragGroup({
       feedback.reset()
     }
   }, [engine, scale])
+  const pageName = pageScroll?.name
+  const pageRoll = pageScroll?.scroll
+  const pageHeld = pageScroll?.setHeld
+  useEffect(() => {
+    if (pageName == null || pageRoll == null || pageHeld == null) return
+    engine.scrolls.set(pageName, pageRoll)
+    engine.heldListeners.add(pageHeld)
+    return () => {
+      engine.scrolls.delete(pageName)
+      engine.heldListeners.delete(pageHeld)
+      pageHeld(false)
+    }
+  }, [engine, pageName, pageRoll, pageHeld])
   useEffect(() => {
     if (reduced) {
       cancelAnimation(scale)
@@ -122,18 +320,19 @@ export function RosterDragGroup({
     let current = true
     measureRosterView(root.current)
       .then(position => {
-        if (current)
-          setOrigin(previous =>
-            previous.x === position.x && previous.y === position.y
-              ? previous
-              : position
-          )
+        if (!current) return
+        measuredOffset.value = pageOffset.value
+        setOrigin(previous =>
+          previous.x === position.x && previous.y === position.y
+            ? previous
+            : position
+        )
       })
       .catch(() => undefined)
     return () => {
       current = false
     }
-  }, [preview])
+  }, [preview, measuredOffset, pageOffset])
   return (
     <RosterContext.Provider value={engine}>
       <View
@@ -142,7 +341,10 @@ export function RosterDragGroup({
         style={{ flex: 1, minHeight: 0 }}
         onLayout={() => {
           measureRosterView(root.current)
-            .then(setOrigin)
+            .then(position => {
+              measuredOffset.value = pageOffset.value
+              setOrigin(position)
+            })
             .catch(() => undefined)
         }}
       >
