@@ -15,6 +15,7 @@ import {
   DESTINATIONS,
   dictatedAction,
   ERROR_KINDS,
+  FOLD_VERSION,
   GAME_FLOW_KINDS,
   HOME_RUN_KINDS,
   keyterms,
@@ -23,6 +24,7 @@ import {
   modelNameOf,
   namesFieldersById,
   OUT_KINDS,
+  OVERRIDE_SLOTS_SINCE,
   PITCH_CALLS,
   PRODUCED_EVENT_TYPES,
   promptContext,
@@ -31,6 +33,7 @@ import {
   type ScoringAction,
   shortName,
   taggedAction,
+  THIRD_OUT_CHOICE_SINCE,
   toolSchema,
   TRAJECTORIES,
   untaggedAction,
@@ -206,6 +209,11 @@ const examples: ScoringAction[] = [
 ]
 
 describe('scoring actions', function () {
+  it('folds at 7, the first fold that files the batter on a third-out fielder’s choice', () => {
+    expect(FOLD_VERSION).equals(7)
+    expect(THIRD_OUT_CHOICE_SINCE).equals(FOLD_VERSION)
+    expect(OVERRIDE_SLOTS_SINCE).lessThan(THIRD_OUT_CHOICE_SINCE)
+  })
   it('identifies stored override-slot semantics without assuming a cleaned action', () => {
     for (const action of [
       null,

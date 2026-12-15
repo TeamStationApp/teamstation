@@ -44,28 +44,55 @@ import type { WalkUpSong } from './walkUpSong'
  * an index. 5 reads explicit pitcher resets and selected batting slots.
  * 6 holds user topics (the bell, the phone's offline games, Tess's answer),
  * the team and group screen scopes, and a game's `roster` and
- * `defaultLineup` changes.
+ * `defaultLineup` changes. 7 files the batter's row on a third-out
+ * fielder's choice: every replay below it is refused.
  * It is the socket's and the API's version only: how the engine
  * folds a log, which a phone's queued saves are judged by, is
  * `FOLD_VERSION`, and moves only when that does.
  */
-export const GAME_SOCKET_PROTOCOL = 6
+export const GAME_SOCKET_PROTOCOL = 7
 
 /**
  * The oldest protocol a game or scope subscribe may name on any server: an
  * app below it misreads a scope's frames. Rendered score views need no more;
- * replay source with newer actions is gated separately at its HTTP resource.
+ * every replay of a game's stored actions is gated at its HTTP resource
+ * (`replaysCurrent`).
  */
 export const MINIMUM_GAME_SOCKET_PROTOCOL = 3
 
 /**
  * The oldest protocol a save of a game's plays may name on any server: an app
- * below it cannot replay explicit pitcher resets or selected batting slots.
+ * below it folds a third-out fielder's choice without the batter's row.
  */
-export const MINIMUM_SAVE_PROTOCOL = 5
+export const MINIMUM_SAVE_PROTOCOL = 7
 
-/** Replay clients fold stored actions; rendered score-only views do not. */
-export const MINIMUM_OVERRIDE_REPLAY_PROTOCOL = 5
+/**
+ * The oldest protocol any replay of a game's stored actions may name: every
+ * client that folds stored actions needs it, whatever the game holds.
+ * Rendered score-only views do not fold, and stay open below it.
+ */
+export const MINIMUM_OVERRIDE_REPLAY_PROTOCOL = 7
+
+/**
+ * The protocol a request's header names: a whole number, else undefined. A
+ * duplicated header (`7, 7`), a fraction, `Infinity` or nothing names none.
+ */
+export function protocolOf(header: unknown): number | undefined {
+  const protocol =
+    typeof header === 'number'
+      ? header
+      : typeof header === 'string' && /^\s*\d+\s*$/.test(header)
+        ? Number(header)
+        : undefined
+  return protocol != null && Number.isSafeInteger(protocol) && protocol >= 0
+    ? protocol
+    : undefined
+}
+
+/** Whether a reader naming `protocol` may read a game's replay source. */
+export function replaysCurrent(protocol: unknown): boolean {
+  return (protocolOf(protocol) ?? 0) >= MINIMUM_OVERRIDE_REPLAY_PROTOCOL
+}
 
 /**
  * The minimum a server holds subscribes to: its config's, never below
@@ -77,7 +104,7 @@ export function minimumProtocolOf(configured: number | undefined): number {
   return Math.max(MINIMUM_GAME_SOCKET_PROTOCOL, configured ?? 0)
 }
 
-/** The minimum a save of plays is held to: the subscribes', and 5 at least. */
+/** The minimum a save of plays is held to: the subscribes', and 7 at least. */
 export function saveProtocolOf(configured: number | undefined): number {
   return Math.max(MINIMUM_SAVE_PROTOCOL, minimumProtocolOf(configured))
 }

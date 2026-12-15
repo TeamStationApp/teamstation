@@ -13,6 +13,7 @@ import {
   OVERRIDE_SLOTS_SINCE,
   RUNNER_CHAIN_SINCE,
   type ScoringAction,
+  THIRD_OUT_CHOICE_SINCE,
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
@@ -179,9 +180,55 @@ export interface OlderSaveReads {
   server: () => Promise<StoredGame>
 }
 
+/**
+ * Whether a stored play may file rows a fold before 7 leaves out: its log
+ * holds a fielder's choice result, a runner other than the batter is out for
+ * the third out, and the batter is not out on the play. Every play whose
+ * batter's row the current fold adds is among these; a choice that puts the
+ * batter out files the same rows in both and is skipped. It is a superset:
+ * a choice whose answered relay filed the batter before the third out files
+ * alike in both and is still held, which costs a rebuild and loses nothing.
+ */
+function endsHalfOnChoice(play: unknown): boolean {
+  const stored = play as {
+    teamStation?: { actions?: unknown }
+    runners?: unknown
+    matchup?: { batter?: { id?: unknown } }
+  } | null
+  const actions = stored?.teamStation?.actions
+  if (
+    !Array.isArray(actions) ||
+    !actions.some(
+      action =>
+        (action as { type?: unknown } | null)?.type === 'result' &&
+        (action as { eventType?: unknown }).eventType === 'fielders_choice'
+    )
+  )
+    return false
+  if (!Array.isArray(stored?.runners)) return false
+  const batter = stored.matchup?.batter?.id
+  const outs = stored.runners.map(runner => {
+    const row = runner as {
+      movement?: { isOut?: unknown; outNumber?: unknown }
+      details?: { runner?: { id?: unknown } }
+    } | null
+    return row?.movement?.isOut === true
+      ? {
+          outNumber: row.movement.outNumber,
+          batter: row.details?.runner?.id === batter
+        }
+      : undefined
+  })
+  return (
+    !outs.some(out => out?.batter === true) &&
+    outs.some(out => out?.outNumber === 3 && !out.batter)
+  )
+}
+
 /** Whether a stored game uses semantics that the queued save could not read. */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
+    if (version < THIRD_OUT_CHOICE_SINCE && endsHalfOnChoice(play)) return true
     const record = (
       play as {
         teamStation?: { actions?: unknown; requiredFeatures?: unknown }
@@ -211,6 +258,9 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
  * a build below 5 also cannot read explicit pitcher resets, batting slots
  * or their pinch-hit replacements, nor corrections with an empty mound.
  * Missing-pitcher actions are held conservatively without replaying the log.
+ * A build below 7 files no batter's row on a fielder's choice whose putout
+ * made the third out, so a save it queued in a game that ends a half on one
+ * is held too.
  * In other games the folds agree. A failed
  * read of the server throws.
  */

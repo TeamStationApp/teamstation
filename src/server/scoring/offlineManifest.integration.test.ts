@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import type { KyselyPlugin } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { PROTOCOL_HEADER } from '../../common/gameSocket'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
@@ -305,6 +306,25 @@ describe('the games a phone keeps to score with no signal', function () {
       106
     )
     expect(await spectator.json()).deep.include({ games: [] })
+    // A build below protocol 7 may not replay a game's plays, so it keeps
+    // none: its refused reads would otherwise repeat on every return.
+    for (const protocol of [undefined, '6']) {
+      const older = await fetch(
+        `${f.h.origin}/api/v1/me/offline-scoring?held=${soon}`,
+        {
+          headers: {
+            authorization: `Bearer ${f.h.tokens.get(104)!}`,
+            ...(protocol == null ? {} : { [PROTOCOL_HEADER]: protocol })
+          }
+        }
+      )
+      expect(older.status).equals(200)
+      expect(older.headers.get('cache-control')).equals('no-store')
+      expect(await older.json()).deep.include({
+        games: [],
+        nextBoundary: null
+      })
+    }
   })
 
   it('reads a busy schedule in a bounded number of statements', async () => {

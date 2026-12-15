@@ -678,7 +678,7 @@ describe('posting and reading plays', function () {
       expect(refused.body).deep.equals(refusal)
     }
     // A config file that pins an older minimum, as every server's does once
-    // it has started, cannot let a protocol 4 app save.
+    // it has started, cannot let a protocol 6 app save.
     const pinned = express()
     pinned.use(jsonBody)
     pinned.use(withActor(db!))
@@ -696,7 +696,7 @@ describe('posting and reading plays', function () {
             'content-type': 'application/json',
             authorization: `Bearer ${MANAGER}`,
             'x-teamstation-app': 'TS',
-            [PROTOCOL_HEADER]: '4'
+            [PROTOCOL_HEADER]: '6'
           },
           body: JSON.stringify({
             plays: [play({ atBatIndex: 0, awayScore: 1, homeScore: 0 })],
@@ -4347,7 +4347,10 @@ describe('the team default lineup a live post keeps (U10)', function () {
   ): Promise<{ status: number; body: StoredGame & { plays: unknown[] } }> {
     if (body.mode === 'live' && body.scoringBase === undefined) {
       const read = await fetch(`${base}/games/${gameId}/events`, {
-        headers: { authorization: `Bearer ${OWNER}` }
+        headers: {
+          authorization: `Bearer ${OWNER}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
       })
       const current = (await read.json()) as {
         scoringMutation?: ScoringMutation
@@ -4373,7 +4376,10 @@ describe('the team default lineup a live post keeps (U10)', function () {
   const store = (gameId: string): EventStore => ({
     load: async () => {
       const response = await fetch(`${base}/games/${gameId}/events`, {
-        headers: { authorization: `Bearer ${OWNER}` }
+        headers: {
+          authorization: `Bearer ${OWNER}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
       })
       const read = (await response.json()) as {
         plays: Array<{ gumbo: GumboPlay }>
@@ -4443,7 +4449,10 @@ describe('the team default lineup a live post keeps (U10)', function () {
   /** The lineups digest a read of the game's plays answers. */
   async function answeredDigest(gameId: string): Promise<string> {
     const response = await fetch(`${base}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${OWNER}` }
+      headers: {
+        authorization: `Bearer ${OWNER}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     return ((await response.json()) as { lineupsDigest: string }).lineupsDigest
   }
@@ -5243,7 +5252,10 @@ describe('U21 the half-inning ends a live post leaves', function () {
 
   async function post(body: Record<string, unknown>): Promise<number> {
     const read = await fetch(`${base}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${OWNER}` }
+      headers: {
+        authorization: `Bearer ${OWNER}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     const current = (await read.json()) as {
       scoringMutation?: ScoringMutation
@@ -5266,7 +5278,10 @@ describe('U21 the half-inning ends a live post leaves', function () {
   const store: EventStore = {
     load: async () => {
       const response = await fetch(`${base}/games/${gameId}/events`, {
-        headers: { authorization: `Bearer ${OWNER}` }
+        headers: {
+          authorization: `Bearer ${OWNER}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
       })
       const read = (await response.json()) as {
         plays: Array<{ gumbo: GumboPlay }>

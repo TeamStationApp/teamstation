@@ -405,10 +405,15 @@ async function call(
   path: string,
   body?: unknown
 ): Promise<{ status: number; body: any; text: string }> {
+  // The protocol this checkout's app names: a read of a game's plays
+  // without it is refused as an older app's.
+  const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } =
+    await import('../../../../src/common/gameSocket')
   const answer = await fetch(`${api(ctx)}${path}`, {
     method,
     headers: {
       authorization: `Bearer ${await tokenOf(ctx, fixture, who)}`,
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
       ...(body == null ? {} : { 'content-type': 'application/json' })
     },
     ...(body == null ? {} : { body: JSON.stringify(body) })

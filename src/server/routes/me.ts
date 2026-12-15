@@ -2,6 +2,7 @@ import { Router } from 'express'
 import type { Kysely } from 'kysely'
 
 import { unauthorized } from '../../common/errors'
+import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
 import { type Role, ROLES } from '../../common/roles'
 import { guardedPlayers, roleScopes, rolesOnTeam } from '../access'
 import type { Database } from '../db/database'
@@ -11,7 +12,10 @@ import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { distributionSettings } from '../nodeSettings'
 import { activeHuman } from '../oauth/provider'
-import { offlineScoringManifest } from '../scoring/offlineManifest'
+import {
+  emptyOfflineManifest,
+  offlineScoringManifest
+} from '../scoring/offlineManifest'
 import { publishUserNotice } from '../socket/userNotices'
 import { accountAffiliationsOf } from '../users/accountAffiliations'
 import { readerOf } from '../users/readerNames'
@@ -124,6 +128,18 @@ export function meRoutes(
     withAsync(async (req, res) => {
       const actor = req.actor
       if (actor == null) throw unauthorized()
+      // A build that may not replay a game's plays cannot keep one: its reads
+      // of the plays are refused, so it would read again on every return.
+      // Keeping nothing lets it forget its games and read nothing for them;
+      // its saves are refused too, so it scores on the web until it updates.
+      // An API key may replay, as at every other gate.
+      if (
+        actor.apiKey == null &&
+        !replaysCurrent(req.header(PROTOCOL_HEADER))
+      ) {
+        res.set('Cache-Control', 'no-store').json(emptyOfflineManifest())
+        return
+      }
       const held =
         typeof req.query.held === 'string' && req.query.held !== ''
           ? req.query.held.split(',').slice(0, 3)

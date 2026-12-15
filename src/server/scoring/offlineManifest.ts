@@ -228,6 +228,11 @@ export async function offlineScoringManifest(
   }
 }
 
+/** The manifest that keeps nothing, with no boundary to wait for. */
+export function emptyOfflineManifest(): OfflineManifest {
+  return answer([], null)
+}
+
 function answer(games: OfflineGame[], next: Date | null): OfflineManifest {
   const digest = createHash('sha256')
     .update(

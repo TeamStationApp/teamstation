@@ -608,7 +608,11 @@ describe('refresh notices on the game socket', function () {
     const viewer = await listen(MEMBER, 0)
     const older = await listen(SCORER, 1)
     await ask(viewer, { type: 'subscribe', gameId: game })
-    await ask(older, { type: 'subscribe', gameId: game, protocol: 5 })
+    // Below protocol 7 a game subscribe still holds: only replays and saves
+    // need 7.
+    expect(
+      await ask(older, { type: 'subscribe', gameId: game, protocol: 5 })
+    ).deep.include({ type: 'subscribed', gameId: game })
     const from = viewer.frames.length
     const olderFrom = older.frames.length
     await db

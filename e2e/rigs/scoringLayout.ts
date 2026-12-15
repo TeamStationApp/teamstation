@@ -2,6 +2,10 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
+import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../src/common/gameSocket'
 import { makeId } from '../../src/common/ids'
 import { asStoredDefaultLineup } from '../../src/common/scoring/lineupHistory'
 import { signInTestAccount } from '../../src/test/passwordFixtures'
@@ -25,8 +29,13 @@ async function gameReader(
   const api = ctx.stack.origin + '/api/v1'
   const token = await signInTestAccount(api, world.accounts.coach)
   return async suffix => {
+    // The protocol this checkout's app names: a read of the game's plays
+    // without it is refused as an older app's.
     const res = await fetch(`${api}/games/${world.ids.game}${suffix}`, {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: {
+        Authorization: `Bearer ${token}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     expect(res.ok).equals(true)
     return JSON.stringify(await res.json())

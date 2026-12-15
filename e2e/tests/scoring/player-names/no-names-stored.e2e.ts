@@ -337,9 +337,16 @@ export default defineHarness({
           LOG,
           `$ # reloaded and reopened: the roster row reads "${row}", and Edit Player on it shows First Name "${halves.firstName}", Last Name "${halves.lastName}" (browser-after-correction.png)`
         )
+        // The protocol this checkout's app names: without it the read is
+        // refused as an older app's.
+        const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } =
+          await import('../../../../src/common/gameSocket')
         const events = (await (
           await fetch(`${stack.api}/games/${gameId}/events`, {
-            headers: { authorization: `Bearer ${token}` }
+            headers: {
+              authorization: `Bearer ${token}`,
+              [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+            }
           })
         ).json()) as unknown
         const read = JSON.stringify(events)

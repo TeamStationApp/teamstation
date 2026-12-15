@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { HttpError } from '../../src/common/errors'
+import { GAME_SOCKET_PROTOCOL } from '../../src/common/gameSocket'
 import { SCORING_FEATURES } from '../../src/common/scoring/teamRecord'
 import {
   api,
@@ -226,7 +227,7 @@ describe('eventWeb', function () {
       method: 'PUT',
       headers: {
         authorization: 'Bearer tok',
-        'x-teamstation-protocol': '6',
+        'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
         'x-teamstation-scoring': SCORING_FEATURES,
         'content-type': 'application/json'
       },
@@ -239,7 +240,7 @@ describe('eventWeb', function () {
       method: 'GET',
       headers: {
         authorization: 'Bearer tok',
-        'x-teamstation-protocol': '6',
+        'x-teamstation-protocol': String(GAME_SOCKET_PROTOCOL),
         'x-teamstation-scoring': SCORING_FEATURES
       }
     })

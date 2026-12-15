@@ -4557,7 +4557,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'start and not final or cancelled; a started game is never newly ' +
             'chosen. Each game carries its schedule row. `nextBoundary` is ' +
             'when the choice next changes with no write; `digest` is its ' +
-            'validator.',
+            'validator. A caller whose x-teamstation-protocol is below 7, or ' +
+            'missing, may not replay a game and is answered no games; API ' +
+            'keys are exempt.',
           security: [{ bearer: [] }],
           parameters: [
             {
@@ -6317,7 +6319,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           description:
             'The stored plays in `atBatIndex` order. ' +
             scoringCompatibility +
-            ' Override-slot or pitcher-less override actions require x-teamstation-protocol 5 or newer; older or missing app versions receive 503 with reason updateRequired. API keys and machine actors are exempt from that protocol-version check.',
+            ' Every replay read (this one, and a box-score read with view=playback) requires x-teamstation-protocol 7 or newer; an older or missing version receives 503 with reason replayOutdated, before the game is read. API keys and machine actors are exempt from that protocol-version check.',
           security: [{ bearer: [] }],
           parameters: [
             gameIdParam,
@@ -6328,7 +6330,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               required: false,
               schema: { type: 'integer' },
               description:
-                'Version 5 or newer for games with override-slot or pitcher-less override actions.'
+                'Version 7 or newer for every replay read (events, and box-score with view=playback); older or missing versions receive 503 replayOutdated before the game is read. API keys and machine actors are exempt.'
             }
           ],
           responses: {
@@ -7355,9 +7357,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             'actionIndex so replay can distinguish actions at the same time. ' +
             'Historical bounds select only steps already in effect; a window ' +
             'includes its predecessor. Source documents remain whole for replay. ' +
-            'Replay source with override-slot or pitcher-less corrections requires ' +
-            'x-teamstation-protocol 5 or newer; older or missing versions receive ' +
-            '503 with reason updateRequired. Playback also requires the scoring capabilities used by its source records. ' +
+            'Every replay read (playback here, and the events read) requires ' +
+            'x-teamstation-protocol 7 or newer; older or missing versions receive ' +
+            '503 with reason replayOutdated, before the game is read. Playback also requires the scoring capabilities used by its source records. ' +
             runnerChainCompatibility +
             ' A reader missing a required scoring capability receives 503 with reason updateRequired. ' +
             'API keys and machine actors are exempt. Rendered board and line views remain compatible. ' +
@@ -7371,7 +7373,7 @@ export function openApiDocument(version: string): OpenApiDocument {
               in: 'header',
               required: false,
               description:
-                'Replay source containing override-slot actions requires version 5 or newer.',
+                'Playback (replay source) requires version 7 or newer, as every replay read (events, and box-score with view=playback) does; older or missing versions receive 503 replayOutdated before the game is read. API keys and machine actors are exempt.',
               schema: { type: 'integer' }
             },
             {
