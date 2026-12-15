@@ -515,20 +515,209 @@ describe('league field entry and review', () => {
     await click('Text')
     expect(page()).contains('already uses Text')
     await changeField('C formula', '=Z')
-    await click('Review ratings')
-    expect(
-      button('Save ratings').getAttribute('aria-disabled') ??
-        button('Save ratings').hasAttribute('disabled')
-    ).satisfies((v: unknown) => v === 'true' || v === true)
-    await click('Back to definitions')
+    await click('Save ratings')
+    expect(saved).eq(undefined)
     await changeField('C formula', '=(A+B)/2')
-    await click('Review ratings')
-    await changeField('Sample Throwing', '2')
-    await changeField('Sample Fielding', '4')
-    expect(page()).contains('3')
     await click('Save ratings')
     expect(saved).to.have.length(4)
     expect(returns).eq(1)
+  })
+})
+
+/** The cell a rating grid key test reads: its own test id. */
+const cellOf = (id: string): HTMLElement =>
+  document.querySelector<HTMLElement>('[data-testid="rubric-' + id + '"]')!
+const focusedCell = (): string | null =>
+  document.activeElement?.getAttribute('data-testid') ?? null
+/** Presses a key in a cell; answers whether the grid took it from the browser. */
+async function key(id: string, name: string, shift = false): Promise<boolean> {
+  const event = new window.KeyboardEvent('keydown', {
+    key: name,
+    shiftKey: shift,
+    bubbles: true,
+    cancelable: true
+  })
+  await act(async () => {
+    cellOf(id).dispatchEvent(event)
+  })
+  await wait(40)
+  return event.defaultPrevented
+}
+/** The style function of the Pressable that drew a host node. */
+function pressStyle(node: Element): (state: { pressed: boolean }) => unknown[] {
+  const key = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+  let fiber = (node as unknown as Record<string, any>)[key]
+  while (fiber != null && typeof fiber.memoizedProps?.style !== 'function')
+    fiber = fiber.return
+  if (fiber == null) throw Error('Missing a style function')
+  return fiber.memoizedProps.style
+}
+
+describe('defining ratings from the keyboard and saving them directly', () => {
+  const editor = async (
+    assessment = fieldExample().assessment,
+    onSave: (r: unknown) => Promise<void> = async () => {},
+    onBack: () => void = () => {}
+  ): Promise<void> => {
+    close = await mountAssessment(
+      <RubricEditor assessment={assessment} onSave={onSave} onBack={onBack} />
+    )
+  }
+
+  it('tabs right across a row, then to the next row’s first cell, and back (R1)', async () => {
+    await editor()
+    cellOf('A-name').focus()
+    const order = ['A-name']
+    for (let i = 0; i < 5; i++) {
+      expect(await key(order.at(-1)!, 'Tab'), order.at(-1)).eq(true)
+      order.push(focusedCell()!.replace('rubric-', ''))
+    }
+    expect(order).deep.eq([
+      'A-name',
+      'A-description',
+      'A-type',
+      'A-minimum',
+      'A-maximum',
+      'B-name'
+    ])
+    for (const at of [...order].reverse().slice(0, -1)) {
+      cellOf(at).focus()
+      expect(await key(at, 'Tab', true)).eq(true)
+      expect(focusedCell()).eq('rubric-' + order[order.indexOf(at) - 1])
+    }
+    // The grid's last cell, D's Type, and A Name leave the key to the browser.
+    cellOf('D-type').focus()
+    expect(await key('D-type', 'Tab')).eq(false)
+    expect(focusedCell()).eq('rubric-D-type')
+    cellOf('A-name').focus()
+    expect(await key('A-name', 'Tab', true)).eq(false)
+    expect(focusedCell()).eq('rubric-A-name')
+  })
+
+  it('moves Enter down to the same field in the next row (R2)', async () => {
+    await editor()
+    cellOf('A-minimum').focus()
+    expect(await key('A-minimum', 'Enter')).eq(true)
+    expect(focusedCell()).eq('rubric-B-minimum')
+  })
+
+  it('makes the whole Type cell a link-blue press target at the value size (R3)', async () => {
+    await editor()
+    const type = cellOf('A-type')
+    expect(type.getAttribute('role')).eq('button')
+    expect(type.getAttribute('aria-label')).eq('A type Integer')
+    expect(getComputedStyle(type).width).eq('85px')
+    // Drawn with UmpireCell's own cell, compact and divided styles, as the
+    // Description cell's UmpireCell beside it is, and no UmpireCell around it.
+    const cell = cellOf('A-description').parentElement!
+    for (const side of [
+      'paddingLeft',
+      'paddingTop',
+      'borderRightWidth',
+      'borderRightColor',
+      'borderBottomWidth',
+      'justifyContent'
+    ] as const)
+      expect(getComputedStyle(type)[side], side).eq(
+        getComputedStyle(cell)[side]
+      )
+    expect(type.parentElement!.children.length).gt(1)
+    const style = pressStyle(type)
+    const flat = (pressed: boolean): Record<string, unknown> =>
+      Object.assign({}, ...style({ pressed }).flat().filter(Boolean))
+    expect(flat(false).width).eq(85)
+    expect(flat(true).opacity).eq(0.6)
+    expect(flat(false).opacity).eq(undefined)
+    const value = [...type.querySelectorAll<HTMLElement>('*')].find(
+      n => n.childElementCount === 0 && n.textContent === 'Integer'
+    )!
+    const probe = document.createElement('div')
+    probe.style.color = getTheme().linkTextColor
+    expect(getComputedStyle(value).color).eq(probe.style.color)
+    // The Name cell's own value size (s.text), not the grid's smaller one:
+    // react-native-web gives both the one atomic font-size class.
+    const size = (node: Element): string | undefined =>
+      /r-fontSize-\S+/.exec(node.className)?.[0]
+    expect(size(value)).not.eq(undefined)
+    expect(size(value)).eq(size(cellOf('A-name')))
+    await click('A type Integer')
+    expect(page()).contains('Rating type')
+    await click('Decimal')
+    expect(cellOf('A-type').getAttribute('aria-label')).eq('A type Decimal')
+    cellOf('A-type').focus()
+    expect(await key('A-type', 'Tab')).eq(true)
+    expect(focusedCell()).eq('rubric-A-minimum')
+    cellOf('B-type').focus()
+    expect(await key('B-type', 'Enter')).eq(true)
+    expect(page()).contains('Rating type')
+  })
+
+  it('saves directly with Save ratings, with no review step (R4)', async () => {
+    const saved: unknown[] = []
+    let backs = 0
+    await editor(
+      fieldExample().assessment,
+      async r => {
+        saved.push(r)
+      },
+      () => {
+        backs++
+      }
+    )
+    for (const gone of ['Review ratings', 'Validate ratings', 'Sample player'])
+      expect(page()).not.contains(gone)
+    await click('Save ratings')
+    expect(saved).length(1)
+    expect((saved[0] as Array<{ letter: string }>).map(r => r.letter)).deep.eq([
+      'A',
+      'B',
+      'C',
+      'D'
+    ])
+    expect(backs).eq(1)
+  })
+
+  it('saves nothing with problems, lists them once inline and focuses the first (R5)', async () => {
+    const saved: unknown[] = []
+    await editor(fieldExample().assessment, async r => {
+      saved.push(r)
+    })
+    await changeField('B minimum', '9')
+    await click('Save ratings')
+    expect(saved).length(0)
+    await wait(40)
+    expect(focusedCell()).eq('rubric-B-maximum')
+    const problems = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].filter(n => n.textContent?.startsWith('B · ') === true)
+    expect(problems.length).gte(1)
+    expect(new Set(problems.map(n => n.textContent)).size).eq(problems.length)
+    cellOf('A-name').focus()
+    await act(async () => {
+      problems[0].click()
+    })
+    await wait(40)
+    expect(focusedCell()).eq('rubric-B-maximum')
+    await close!()
+    close = undefined
+    // A rubric with no numeric rating saves: starting is where that is checked.
+    const notes = fieldExample().assessment
+    notes.rubric = notes.rubric.filter(r => r.type === 'text')
+    await editor(notes, async r => {
+      saved.push(r)
+    })
+    await click('Save ratings')
+    expect(saved).length(1)
+  })
+
+  it('has no Save ratings and no focusable Type cell when read-only (R6)', async () => {
+    await editor({ ...fieldExample().assessment, rubricLocked: true })
+    expect(page()).not.contains('Save ratings')
+    const type = cellOf('A-type')
+    expect(type.getAttribute('tabindex')).not.eq('0')
+    expect(type.getAttribute('aria-disabled')).eq('true')
+    cellOf('A-name').focus()
+    expect(await key('A-name', 'Tab')).eq(false)
   })
 })
 
@@ -709,7 +898,6 @@ describe('assessment rubric corrections and result filters', () => {
     await click('Add rating')
     await changeField('E name', 'Speed')
     await changeField('E minimum', '6')
-    await click('Review ratings')
     const issue = [
       ...document.querySelectorAll<HTMLElement>('[role="button"]')
     ].find(n => n.textContent?.startsWith('E · ') === true)!
@@ -726,7 +914,6 @@ describe('assessment rubric corrections and result filters', () => {
     expect(page()).contains('Correct the reference to A')
     await click('Remove rating E')
     expect(document.querySelector('[aria-label="E name"]')).eq(null)
-    await click('Review ratings')
     await click('Save ratings')
     expect(saved).length(1)
     await close()
@@ -743,7 +930,6 @@ describe('assessment rubric corrections and result filters', () => {
     expect(
       document.querySelector('[aria-label="A name"]')?.hasAttribute('readonly')
     ).eq(true)
-    await click('Review ratings')
     expect(page()).not.contains('Save ratings')
   })
   it('edits each rating cell in the umpire schedule’s boxed cell, red when invalid, with a red Remove', async () => {
