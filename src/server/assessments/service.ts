@@ -315,12 +315,25 @@ export async function changeParticipant(
   remove: boolean,
   data: Record<string, unknown>
 ): Promise<{ version: number }> {
+  // Only a player's removal may discard what was recorded for him, and only
+  // when the caller says so.
+  const discard = data.discardEntries
+  if (discard !== undefined && typeof discard !== 'boolean')
+    throw badRequest('discardEntries must be true or false')
+  if (discard === true && (kind !== 'players' || !remove))
+    throw badRequest('Only a removed player’s entries can be discarded')
   return await adminChange(db, actor, leagueId, id, data.version, async trx => {
     const table =
       kind === 'players' ? 'assessment_players' : 'assessment_assessors'
     if (remove) {
       const key = kind === 'players' ? 'player_id' : 'assessor_id'
-      if (
+      if (discard === true)
+        await trx
+          .deleteFrom('assessment_entries')
+          .where('assessment_id', '=', id)
+          .where(key, '=', userId)
+          .execute()
+      else if (
         (await trx
           .selectFrom('assessment_entries')
           .select('rating_id')
@@ -348,7 +361,7 @@ export async function changeParticipant(
       .where('id', '=', player?.userId ?? userId)
       .where(
         kind === 'players'
-          ? await eligiblePoolPlayer(trx, actor, leagueId)
+          ? eligiblePoolPlayer(leagueId)
           : eligibleAssessor(leagueId)
       )
       .executeTakeFirst()
@@ -383,33 +396,51 @@ export async function changeParticipant(
   })
 }
 
+/**
+ * Gives each unnumbered player the lowest free tryout number, in last-name,
+ * first-name, id order, and says how many it numbered.
+ */
 export async function autoNumber(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
   id: string,
   version: unknown
-): Promise<{ version: number }> {
-  return await adminChange(db, actor, leagueId, id, version, async trx => {
-    const players = await trx
-      .selectFrom('assessment_players')
-      .select(['user_id', 'number'])
-      .where('assessment_id', '=', id)
-      .orderBy('user_id')
-      .execute()
-    const taken = new Set(players.map(p => p.number))
-    let next = 1
-    for (const p of players) {
-      if (p.number != null) continue
-      while (taken.has(next)) next++
-      await trx
-        .updateTable('assessment_players')
-        .set({ number: next++ })
-        .where('assessment_id', '=', id)
-        .where('user_id', '=', p.user_id)
+): Promise<{ version: number; numbered: number }> {
+  let numbered = 0
+  const changed = await adminChange(
+    db,
+    actor,
+    leagueId,
+    id,
+    version,
+    async trx => {
+      numbered = 0
+      const players = await trx
+        .selectFrom('assessment_players as p')
+        .innerJoin('users', 'users.id', 'p.user_id')
+        .select(['p.user_id', 'p.number'])
+        .where('p.assessment_id', '=', id)
+        .orderBy('users.last_name')
+        .orderBy('users.first_name')
+        .orderBy('p.user_id')
         .execute()
+      const taken = new Set(players.map(p => p.number))
+      let next = 1
+      for (const p of players) {
+        if (p.number != null) continue
+        while (taken.has(next)) next++
+        await trx
+          .updateTable('assessment_players')
+          .set({ number: next++ })
+          .where('assessment_id', '=', id)
+          .where('user_id', '=', p.user_id)
+          .execute()
+        numbered++
+      }
     }
-  })
+  )
+  return { ...changed, numbered }
 }
 
 async function requirePlayer(

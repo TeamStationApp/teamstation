@@ -66,6 +66,25 @@ export function teamOnTurn<T>(
   return teams[reversed ? n - 1 - slot : slot]
 }
 
+/**
+ * A team draft setup's Add teams lists: one of the season's eligible teams,
+ * with what the Search screen draws a team with.
+ */
+export interface DraftTeamCandidate {
+  id: string
+  name: string
+  sources: string[]
+  imageUrl: string | null
+  /** Its city as the Search screen reads it, `City, AB`; null with none. */
+  cityLine: string | null
+  /** Its seasons and leagues, as the Search screen's row lists them. */
+  associations: string
+}
+export interface DraftTeamPage {
+  items: DraftTeamCandidate[]
+  nextCursor: string | null
+}
+
 export interface ImportPreview {
   sources: Array<{ id: string; name: string; version: number; state: string }>
   players: Array<{
