@@ -1565,6 +1565,8 @@ describe("Tess's routes", function () {
         .selectFrom('audit_log')
         .select(['entity_type', 'entity_id'])
         .where('entity_type', '=', 'tess_change')
+        // This change's own row: other tests in the file leave theirs.
+        .where('entity_id', '=', id)
         .execute()
     for (let tries = 0; (await audited()).length === 0 && tries < 100; tries++)
       await new Promise(resolve => setTimeout(resolve, 20))

@@ -3,8 +3,13 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PoolCandidatePage } from '../../common/assessmentEnrollment'
 import { userIdOfGumbo } from '../../common/userId'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { searchOnce } from '../search/engine'
 
 describe('league pool selection in existing collections', function () {
   this.timeout(60000)
@@ -64,7 +69,7 @@ describe('league pool selection in existing collections', function () {
     expect(r.status, text).eq(200)
     return JSON.parse(text) as PoolCandidatePage
   }
-  it('returns matching players with visible history, pages by identity, and filters historical divisions, seasons and teams', async () => {
+  it('returns matching players with visible history, pages by identity, filters historical seasons and teams, and refuses a division', async () => {
     expect(
       (await f.h.request('GET', '/users?sourceTeam=' + f.teamA, undefined, 101))
         .status
@@ -76,7 +81,7 @@ describe('league pool selection in existing collections', function () {
       f.teamA +
       '&sourceSeason=' +
       f.seasonA +
-      '&sourceDivision=12U&limit=1'
+      '&limit=1'
     const first = await get(filter)
     expect(first.items).length(1)
     expect(first.nextCursor).eq(first.items[0].id)
@@ -87,7 +92,14 @@ describe('league pool selection in existing collections', function () {
     expect(next.nextCursor).eq(null)
     expect(next.items[0].sources[0]).includes('12U')
     expect((await get(path + '&sourceSeason=' + f.seasonB)).items).deep.eq([])
-    expect((await get(path + '&sourceDivision=16U')).items).deep.eq([])
+    const division = await f.h.request(
+      'GET',
+      path + '&sourceDivision=12U',
+      undefined,
+      101
+    )
+    expect(division.status).eq(400)
+    expect(await division.text()).includes('other collection filters')
     expect((await get(path + '&sourceTeam=' + f.teamB)).items).deep.eq([])
     const search = await get(path + '&q=tim')
     expect(search.items.map(row => row.id)).deep.eq([player])
@@ -187,9 +199,7 @@ describe('league pool selection in existing collections', function () {
       .where('user_id', '=', second)
       .execute()
     const path = '/users?poolRole=player&poolLeague=' + f.leagueA
-    const old = await get(
-      path + '&sourceSeason=' + f.playoffs + '&sourceDivision=10U'
-    )
+    const old = await get(path + '&sourceSeason=' + f.playoffs)
     expect(old.items.map(p => p.id)).deep.eq([second])
     const all = await get(path + '&sourceTeam=' + f.teamA)
     expect(all.items.find(p => p.id === player)?.sources).deep.eq([
@@ -216,6 +226,12 @@ describe('league pool selection in existing collections', function () {
       .updateTable('users')
       .set({ merged_into: signer })
       .where('id', '=', player)
+      .execute()
+    // A merge moves team places to the survivor; leave none on the merged
+    // rows, so no team in the league associates the survivor either.
+    await f.h.db
+      .deleteFrom('memberships')
+      .where('user_id', 'in', [player, second])
       .execute()
     const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
     // No independent role or team in the target league grants this account access.
@@ -268,6 +284,61 @@ describe('league pool selection in existing collections', function () {
         )
       ).status
     ).eq(200)
+  })
+  it('answers players and assessors from the same population as the league search', async () => {
+    const { db } = f.h
+    // A player of a team that only visits a league season is not the
+    // league's, and an adult league member on no team is.
+    await db
+      .insertInto('season_teams')
+      .values({ season_id: f.seasonA, team_id: f.standaloneTeam })
+      .execute()
+    await db
+      .insertInto('memberships')
+      .values({
+        id: 'visitor',
+        user_id: userIdOfGumbo(105),
+        team_id: f.standaloneTeam,
+        is_player: true,
+        joined_at: new Date('2027-03-01T12:00:00Z')
+      })
+      .execute()
+    const deps = { space: f.h.space, jevBaseUrl: '' }
+    // Everybody outside the league is searched for by name too.
+    const outside = await db
+      .selectFrom('users')
+      .select('display_name')
+      .where('id', 'in', [out, userIdOfGumbo(105)])
+      .execute()
+    for (const role of ['player', 'assessor'] as const) {
+      const pool = (
+        await get(`/users?poolRole=${role}&poolLeague=${f.leagueA}&limit=100`)
+      ).items
+      const searched = new Set<string>()
+      const names = [
+        ...pool.map(p => p.name),
+        ...outside.map(user => user.display_name)
+      ]
+      for (const text of names)
+        for (const row of (
+          await searchOnce(
+            db,
+            actor(101),
+            {
+              text,
+              location: null,
+              mode: 'people',
+              forLeague: f.leagueA,
+              leagueRole: role
+            },
+            deps
+          )
+        ).results)
+          if (row.kind === 'person') searched.add(row.userId)
+      expect(new Set(pool.map(p => p.id)), role).deep.eq(searched)
+      expect(searched).not.includes(userIdOfGumbo(105))
+      expect(searched).not.includes(out)
+    }
   })
   it('finds eligible sign-in users without a coach role and limits draft teams to one league season', async () => {
     const path = '/users?poolRole=assessor&poolLeague=' + f.leagueA
