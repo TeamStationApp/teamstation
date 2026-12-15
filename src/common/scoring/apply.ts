@@ -541,6 +541,7 @@ function filePartialResult(ctx: Ctx): void {
     if (batter?.decision === 'pending') setBase(ctx, batter.playerId, 0)
   }
   fileChoiceMovements(ctx)
+  fileThirdOutChoiceBatter(ctx)
   filePlay(ctx)
 }
 
@@ -661,10 +662,56 @@ function fileChoiceMovements(ctx: Ctx): void {
     }
 }
 
+/**
+ * A fielder's choice whose putout made the third out never reaches
+ * `commitChoiceIfResolved`, so the batter, safe on the play, has no row. File
+ * his, safe at the base he was sent to, or at first when he was never called,
+ * whether the play closes or the game ends on it. On a plain close other
+ * runners' safe advances stay unfiled, the half being over; where
+ * `fileChoiceMovements` ran first (an answered relay, or End game) it has
+ * filed them, and the batter's row with them.
+ */
+function fileThirdOutChoiceBatter(ctx: Ctx): void {
+  const pending = ctx.state.pending
+  if (pending?.outcome !== "Fielder's Choice" || line(ctx).outs < 3) return
+  const batter = pending.movements.find(move => move.from === 0)
+  if (batter == null || batter.decision === 'out') return
+  // An applied choice filed every mover short of home; a batter it left
+  // waiting on his home call has none, and the third out means it never
+  // comes.
+  if (
+    pending.choiceApplied === true &&
+    !(batter.to === 4 && batter.decision === 'pending')
+  )
+    return
+  const filed = current(ctx)
+    .runners.slice(pending.originalRunnerRecordCount)
+    .some(
+      runner =>
+        runner.details.runner.id === batter.playerId &&
+        runner.movement.start === 0
+    )
+  if (filed) return
+  // A batter never called, or one sent home and still pending, is filed safe
+  // at first, the base a fielder's choice gives him: the third out ends the
+  // half before any run he could score is decided.
+  const safe =
+    batter.decision === 'safe' && batter.to >= 1 && batter.to <= 3
+      ? batter
+      : { ...batter, to: 1, decision: 'safe' as const }
+  // Only the row, no `runnerMoved`: the half is over and the bases are
+  // cleared, so a move would show him standing on a base nobody holds.
+  recordRunner(ctx, safe, {
+    reason: pending.outcome,
+    credits: fielded(ctx, safe)
+  })
+}
+
 /** Ends the decided play, moves the order on, and brings up the next batter. */
 function closePlay(ctx: Ctx): void {
   const state = ctx.state
   if (state.pending?.answeredChoice != null) fileChoiceMovements(ctx)
+  fileThirdOutChoiceBatter(ctx)
   refineEventType(current(ctx), state.pending)
   filePlay(ctx)
   const battingLineup = state.liveData.boxscore.teams[battingSide(state)]

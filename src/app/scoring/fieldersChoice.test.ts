@@ -130,7 +130,7 @@ describe('fielder choice runner calls', function () {
         final.liveData.plays.allPlays
           .at(-1)!
           .runners.map(row => row.details.runner.id)
-      ).deep.equals([8, 7])
+      ).deep.equals(initialOuts === 2 ? [8, 7, 1] : [8, 7])
     })
   for (const initialOuts of [1, 2])
     for (const first of [8, 7]) {
@@ -140,10 +140,15 @@ describe('fielder choice runner calls', function () {
         state = choose(state, second, 'out', 2)
         const partial = step(state, { type: 'END_GAME' })
         const complete = choose(state, 6, 'safe')
+        // The third out ends the half; the batter, safe at first on the
+        // choice, keeps his row with the fielded credit.
         const expected = [
-          [first, initialOuts + 1, true, [15, 13]],
-          [second, initialOuts + 2, first === 8, [13, 12]]
-        ].slice(0, 3 - initialOuts)
+          ...[
+            [first, initialOuts + 1, true, [15, 13]],
+            [second, initialOuts + 2, first === 8, [13, 12]]
+          ].slice(0, 3 - initialOuts),
+          [1, undefined, false, [15]]
+        ]
         for (const result of [partial, complete]) {
           expect(
             current(result).runners.map(row => [
@@ -1510,4 +1515,71 @@ describe('fielder choice runner calls', function () {
       )!.decision
     ).equals(undefined)
   })
+})
+
+describe("a fielder's choice that makes the third out on the scoring screen", function () {
+  /**
+   * Two out: the shortstop fields it and throws to the lead runner's next
+   * base, where he is put out for the third out. The trailing runner, when
+   * there is one, is called safe.
+   */
+  for (const [label, mask, lead, receiver] of [
+    ['A1 a runner on first', 1, 6, 13],
+    ['A2 runners on first and second', 3, 7, 15]
+  ] as const)
+    it(`${label}: files the batter safe at first on the closed play`, function () {
+      let state = step(initial(mask, 2), {
+        type: 'OUTCOME',
+        outcome: "Fielder's Choice"
+      })
+      state = step(state, {
+        type: 'FIELDER',
+        id: 14,
+        point: { x: 0, z: -30 },
+        generation: state.generation
+      })
+      state = step(state, {
+        type: 'TRAJECTORY',
+        angle: 10,
+        generation: state.generation
+      })
+      state = step(state, {
+        type: 'DEFENDER',
+        id: receiver,
+        point: { x: 5, z: -25 },
+        generation: state.generation
+      })
+      state = step(state, { type: 'DEFENDER', generation: state.generation })
+      expect(state.phase).equals('fieldersChoice')
+      state = choose(state, lead, 'out', 1)
+      if (mask === 3) state = choose(state, 6, 'safe')
+      expect(state.session.pending).equals(null)
+      const line = state.session.liveData.linescore
+      expect([line.isTopInning, line.outs]).deep.equals([false, 0])
+      const play = state.session.liveData.plays.allPlays.at(-1)!
+      expect(play.result.eventType).equals('force_out')
+      expect(
+        play.runners.map(row => [
+          row.details.runner.id,
+          row.movement.start,
+          row.movement.end,
+          row.movement.isOut,
+          row.details.movementReason,
+          row.credits.map(credit => [credit.credit, credit.player?.id])
+        ])
+      ).deep.equals([
+        [
+          lead,
+          lead - 5,
+          lead - 4,
+          true,
+          'Out',
+          [
+            ['f_assist', 14],
+            ['f_putout', receiver]
+          ]
+        ],
+        [1, 0, 1, false, "Fielder's Choice", [['f_fielded_ball', 14]]]
+      ])
+    })
 })
