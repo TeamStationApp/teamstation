@@ -52,6 +52,18 @@ export interface GameSettingsResult {
   notice?: string
 }
 
+/**
+ * A draft's game as Save would send it, to compare two drafts by; none when
+ * the draft builds no game.
+ */
+function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
+  try {
+    return JSON.stringify(editedGame(value, value.home!, value.away!, loaded))
+  } catch {
+    return undefined
+  }
+}
+
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
@@ -119,6 +131,8 @@ export function GameFormScreen({
   const [confirmation, setConfirmation] = useState<string>()
   /** The draft as it loaded: a Save that only swaps its sides is a swap. */
   const loadedDraft = useRef<GameDraft | undefined>(undefined)
+  /** `loadedDraft`'s game as Save would send it, built once per load. */
+  const loadedFields = useRef<string | undefined>(undefined)
   /** Reset and Swap is asked for: the game has plays a swap deletes. */
   const [resetAsked, setResetAsked] = useState(false)
   /** Where the game counts, and where it could; none when it did not load. */
@@ -141,6 +155,12 @@ export function GameFormScreen({
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [retry, setRetry] = useState(0)
+  /**
+   * A move from Counts in reloads the game, and only what the move changes:
+   * `movedTo` holds the move's own answer for that reload.
+   */
+  const [moved, setMoved] = useState(0)
+  const movedTo = useRef<GameDivision | undefined>(undefined)
   const begin = useLatestRequest()
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
   const createdPlaceholders = useRef(new Map<string, TeamChoice>())
@@ -188,16 +208,35 @@ export function GameFormScreen({
         )
         return
       }
+      // After a move: where the game counts is the move's answer, and its
+      // teams are the ones that loaded, which a move does not change.
+      const after = movedTo.current
+      movedTo.current = undefined
+      const kept = after == null ? undefined : loadedDraft.current
+      // Started first, as it needs only the game's id. Without it the form
+      // shows no Counts in, and nothing else changes.
+      const division =
+        after ?? client.gameDivision(gameId!).catch(() => undefined)
       const state = await client.gameScheduling(gameId!)
-      const [home, away, division] = await Promise.all([
-        client.group({ kind: 'team', id: state.game.homeTeamId }),
-        client.group({ kind: 'team', id: state.game.awayTeamId }),
-        // Without it the form shows no Counts in, and nothing else changes.
-        client.gameDivision(gameId!).catch(() => undefined)
+      const team = async (
+        id: string,
+        held?: TeamChoice
+      ): Promise<TeamChoice> => {
+        if (held?.group.id === id) return held
+        const read = await client.group({ kind: 'team', id })
+        return {
+          group: read.group,
+          canManage: read.canManage || read.canManagePeople === true
+        }
+      }
+      const [home, away, read] = await Promise.all([
+        team(state.game.homeTeamId, kept?.home),
+        team(state.game.awayTeamId, kept?.away),
+        division
       ])
       if (!current()) return
       setLoaded(state)
-      setCounts(division)
+      setCounts(read)
       setMovePrompt(undefined)
       setMoveError('')
       if (state.game.divisionId != null) {
@@ -217,18 +256,9 @@ export function GameFormScreen({
         [home.group.id]: home.group.name,
         [away.group.id]: away.group.name
       })
-      const opened = loadedGameDraft(
-        state,
-        {
-          group: home.group,
-          canManage: home.canManage || home.canManagePeople === true
-        },
-        {
-          group: away.group,
-          canManage: away.canManage || away.canManagePeople === true
-        }
-      )
+      const opened = loadedGameDraft(state, home, away)
       loadedDraft.current = opened
+      loadedFields.current = draftFields(opened, state)
       setDraft(opened)
       setResetAsked(false)
       setConfirmation(undefined)
@@ -255,7 +285,7 @@ export function GameFormScreen({
       .finally(() => {
         if (current()) setLoading(false)
       })
-  }, [client, sourceKind, sourceId, gameId, creating, retry, begin])
+  }, [client, sourceKind, sourceId, gameId, creating, retry, moved, begin])
 
   // Who may keep a placeholder made here, best first.
   const homeId = draft?.home?.group.id
@@ -333,15 +363,9 @@ export function GameFormScreen({
   }
   /** Whether the draft still holds the game as it loaded. */
   const untouched = (value: GameDraft): boolean => {
-    const opened = loadedDraft.current
+    const opened = loadedFields.current
     if (opened == null || loaded == null) return false
-    try {
-      const fields = (side: GameDraft): string =>
-        JSON.stringify(editedGame(side, side.home!, side.away!, loaded))
-      return fields(value) === fields(opened)
-    } catch {
-      return false
-    }
+    return draftFields(value, loaded) === opened
   }
   /** Swaps the game's sides, resetting its plays once the scorer confirmed. */
   const swapGame = async (): Promise<void> => {
@@ -363,8 +387,19 @@ export function GameFormScreen({
     })
     const notice = `Home and away swapped: ${draft.home!.group.name} vs ${draft.away!.group.name}`
     // The new home team is the one that loaded away: when it plays in
-    // another division, ask whether the game moves there too.
-    const fresh = await client.gameDivision(gameId).catch(() => undefined)
+    // another division, ask whether the game moves there too. A swap changes
+    // neither the options nor who may move the game to each, so the answer
+    // as it loaded rules the prompt out without another read.
+    const loadedHome = counts?.options.find(
+      option => option.teamId === loaded.game.awayTeamId
+    )
+    const mayAsk =
+      counts == null ||
+      (loadedHome?.canMove === true &&
+        loadedHome.divisionId !== counts.divisionId)
+    const fresh = mayAsk
+      ? await client.gameDivision(gameId).catch(() => undefined)
+      : undefined
     const newHome = fresh?.options.find(
       option => option.teamId === loaded.game.awayTeamId
     )
@@ -399,10 +434,12 @@ export function GameFormScreen({
     setMoveError('')
     if (closing == null) setMoving(division.divisionId)
     try {
-      await client.moveGameDivision(gameId, division.divisionId)
+      const answer = await client.moveGameDivision(gameId, division.divisionId)
       if (!mounted.current) return
-      if (closing == null) setRetry(value => value + 1)
-      else
+      if (closing == null) {
+        movedTo.current = answer
+        setMoved(value => value + 1)
+      } else
         onSaved({
           id: gameId,
           status: 'accepted',
@@ -572,15 +609,16 @@ export function GameFormScreen({
     counts?.options.length === 2 &&
     counts.options[0].divisionId !== counts.options[1].divisionId
   const countsMovable = counts?.canMove === true && counts.movable
-  const countsEditable =
-    countsMovable && !busy && !prompting && untouched(draft)
+  // Built once a render, and only where Counts in could act on it.
+  const countsUntouched = countsShown && countsMovable && untouched(draft)
+  const countsEditable = countsUntouched && !busy && !prompting
   // The swap prompt asks for itself while it is open.
   const countsHint =
     counts?.canMove !== true || prompting
       ? undefined
       : !counts.movable
         ? 'Counts in can change only before the first pitch.'
-        : !untouched(draft)
+        : !countsUntouched
           ? 'Save or cancel your changes before changing where this game counts.'
           : undefined
   const anchor =

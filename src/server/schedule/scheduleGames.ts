@@ -27,11 +27,7 @@ import { gameHasPlays } from '../games/fenceDistance'
 import { scoredInTeamStation } from '../games/opponentFixed'
 import { retargetGameTeams } from '../games/retargetTeams'
 import { maySwapSides, swapGameSides } from '../games/swapSides'
-import {
-  canAdminister,
-  currentActor,
-  requireGroupAdmin
-} from '../groups/rights'
+import { currentActor, requireGroupAdmin } from '../groups/rights'
 import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
@@ -485,19 +481,30 @@ async function applyRow(
     row.opponent == null
       ? undefined
       : await resolveRowOpponent(trx, context, resolved.id, row, known)
-  const divisionId = await filedDivision(
-    trx,
-    context,
-    row,
-    resolved.id,
-    opponentId
-  )
+  // The opponent's division in the same season, when the caller administers
+  // it: an away row may file its game there, and Counts in may have moved the
+  // game there. Read once per row, from the rights the row already holds.
+  const found =
+    opponentId == null ||
+    (externalId == null && (row.divisionId != null || row.side !== 'away'))
+      ? null
+      : await teamDivisionForGame(trx, resolved.id, opponentId)
+  const opponentDivision =
+    found != null &&
+    found !== resolved.id &&
+    (context.rights.siteAdmin || context.rights.divisionIds.has(found))
+      ? found
+      : null
+  const divisionId =
+    row.divisionId == null && row.side === 'away' && opponentDivision != null
+      ? opponentDivision
+      : resolved.id
 
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
-    // own id: the same two teams, the same moment, in the division the row
-    // files it in or the one it resolved to, where Counts in may have moved
-    // it.
+    // own id: the same two teams, the same moment, in either team's division,
+    // the only two Counts in may put it in. A twin in a division the caller
+    // does not administer could not be updated by them anyway.
     const twin = await trx
       .selectFrom('games')
       .select([
@@ -512,7 +519,10 @@ async function applyRow(
         'exhibition',
         'timezone'
       ])
-      .where('division_id', 'in', [...new Set([resolved.id, divisionId])])
+      .where('division_id', 'in', [
+        resolved.id,
+        ...(opponentDivision == null ? [] : [opponentDivision])
+      ])
       .where('start_at', '=', startAt)
       .where(eb =>
         eb.or([
@@ -581,30 +591,6 @@ async function applyRow(
   // A new game on its division's row and its teams' lists.
   await noteGameFigures(trx, gameId)
   return { result: 'created', gameId, status }
-}
-
-/**
- * Where a new row's game is filed. An away row that names no division goes
- * in the home team's division of the same season, when the home team has one
- * there and the caller administers it; any other row, in the division it
- * resolved to.
- */
-async function filedDivision(
-  trx: Transaction<Database>,
-  context: Context,
-  row: ScheduleGameRow,
-  resolvedId: string,
-  opponentId: string | undefined
-): Promise<string> {
-  if (row.divisionId != null || row.side !== 'away' || opponentId == null)
-    return resolvedId
-  const home = await teamDivisionForGame(trx, resolvedId, opponentId)
-  if (home == null || home === resolvedId) return resolvedId
-  const administers = await canAdminister(trx, context.actor, {
-    kind: 'division',
-    id: home
-  })
-  return administers ? home : resolvedId
 }
 
 function mustMaySchedule(

@@ -110,6 +110,11 @@ interface Fixture {
   saved: GameSettingsResult[]
   moves: Array<[string, string]>
   reads: string[]
+  /** Each group read, `kind:id`, and each read of the caller's own groups. */
+  groupReads: string[]
+  ownReads: number
+  /** How many times the game's scheduling state was read. */
+  scheduled: number
   swaps: unknown[]
   cancels: number
   /** What each read of the division answers, in turn; the last one stays. */
@@ -123,16 +128,18 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
     saved: [],
     moves: [],
     reads: [],
+    groupReads: [],
+    ownReads: 0,
+    scheduled: 0,
     swaps: [],
     cancels: 0,
     divisions
   }
-  let scheduled = 0
   client.gameScheduling = async () => {
-    scheduled += 1
+    f.scheduled += 1
     return asGameScheduling({
       game,
-      version: String(scheduled).repeat(64),
+      version: String(f.scheduled).repeat(64),
       canPropose: true,
       withdrawTeamIds: [home.id],
       administeredTeamIds: [home.id],
@@ -140,8 +147,9 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
       plays: { atBats: 0, innings: 0, playsDigest: 'digest', generation: 3 }
     })
   }
-  client.group = async ref =>
-    asGroupDetail({
+  client.group = async ref => {
+    f.groupReads.push(`${ref.kind}:${ref.id}`)
+    return asGroupDetail({
       nonMemberView: false,
       group: [home, away].find(group => group.id === ref.id) ?? home,
       parents: [],
@@ -152,7 +160,11 @@ function fixture(divisions: Array<GameDivision | Error> = [answer()]): Fixture {
       games: [],
       canManage: true
     })
-  client.ownGroups = async () => [home]
+  }
+  client.ownGroups = async () => {
+    f.ownReads += 1
+    return [home]
+  }
   client.gameDivision = async gameId => {
     f.reads.push(gameId)
     const next = f.divisions.length > 1 ? f.divisions.shift()! : f.divisions[0]
@@ -284,16 +296,43 @@ describe('Counts in on Game Settings', () => {
   it('moves the game when the other division is chosen, and reloads it', async () => {
     const f = fixture([answer(), answer({ divisionId: south.divisionId })])
     await mount(f)
+    const groupReads = f.groupReads.length
     // The division it counts in already asks for nothing.
     await press('Counts in Demo North')
     expect(f.moves).length(0)
     await press('Counts in Demo South')
     await settle()
     expect(f.moves).deep.equals([['game_demo', south.divisionId]])
-    expect(f.reads).deep.equals(['game_demo', 'game_demo'])
+    // The move's own answer says where it counts: no read of it, nor of the
+    // teams or the caller's groups, which a move does not change. Only the
+    // game's version and its new division are read again.
+    expect(f.reads).deep.equals(['game_demo'])
+    expect(f.scheduled).equals(2)
+    expect(f.groupReads.slice(groupReads)).deep.equals([
+      `division:${north.divisionId}`
+    ])
+    expect(f.ownReads).equals(1)
     expect(checked('Demo South')).equals(true)
     expect(checked('Demo North')).equals(false)
     expect(f.saved).length(0)
+  })
+
+  it('reads where the game counts beside its scheduling state, not after it', async () => {
+    const f = fixture()
+    let scheduled: (() => void) | undefined
+    const read = f.client.gameScheduling.bind(f.client)
+    f.client.gameScheduling = async gameId => {
+      await new Promise<void>(resolve => {
+        scheduled = resolve
+      })
+      return await read(gameId)
+    }
+    await mountElement(form(f))
+    expect(f.reads).deep.equals(['game_demo'])
+    scheduled!()
+    await settle()
+    expect(checked('Demo North')).equals(true)
+    expect(f.reads).deep.equals(['game_demo'])
   })
 
   it('shows a move on its way beside Counts in, not on Save', async () => {
@@ -487,6 +526,38 @@ describe('Counts in on Game Settings', () => {
       expect(f.reads).length(2)
       expect(text()).not.includes(PROMPT)
       expect(f.moves).length(0)
+      expect(f.saved).deep.equals([
+        {
+          id: 'game_demo',
+          status: 'accepted',
+          gameId: 'game_demo',
+          notice: SWAPPED
+        }
+      ])
+    })
+
+  for (const [what, loaded] of [
+    ['the caller may not move it', answer({ canMove: false })],
+    [
+      'both teams play in the game’s division',
+      answer({
+        options: [
+          { ...north, teamId: home.id },
+          { ...north, teamId: away.id }
+        ]
+      })
+    ],
+    ['the game has no division', answer({ divisionId: null, options: [] })]
+  ] as const)
+    it(`closes after the swap without reading again when ${what}`, async () => {
+      const f = fixture([loaded])
+      await mount(f)
+      await press('Swap home and away')
+      await press('Save')
+      await settle()
+      expect(f.swaps).length(1)
+      expect(f.reads).length(1)
+      expect(text()).not.includes(PROMPT)
       expect(f.saved).deep.equals([
         {
           id: 'game_demo',

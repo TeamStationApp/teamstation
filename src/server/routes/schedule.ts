@@ -23,7 +23,7 @@ import { gameHasPlays, resolvedFenceDistance } from '../games/fenceDistance'
 import { maySwapSides } from '../games/swapSides'
 import { canAdminister, canScheduleFor, currentActor } from '../groups/rights'
 import { cleanBody } from '../jsonBody'
-import { setAudit } from '../middleware/withAudit'
+import { auditInTransaction, setAudit } from '../middleware/withAudit'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import {
@@ -36,6 +36,7 @@ import { teamDivisionForGame } from '../seasons/teamDivision'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteGameFigures, noteScopeChange } from '../socket/syncRevision'
 import { requestGameStats } from '../statsBuilder/request'
+import { dropUnheldUmpireSlots } from '../umpires/assignments'
 import { tellGameWritten } from './gameWritten'
 
 export const DIVISION_MOVE_REFUSED =
@@ -276,8 +277,10 @@ export function scheduleRoutes(
       // Under the keys a swap and a withdrawal of this game take, so each
       // waits for the others; the first-pitch guard is read after the row
       // lock, as a post of the game's first play takes it.
-      // `atomic`: its last statements tell both divisions' screens.
-      const moved = await atomic(db, async trx => {
+      // `atomic`: its last statements tell both divisions' screens. The audit
+      // row and the answer are made in it too, so a move is never committed
+      // unrecorded or answered as a failure.
+      const answer = await atomic(db, async trx => {
         await lockKeys(trx, ['creation:parent-graph', `game:${gameId}`])
         const current = await trx
           .selectFrom('users')
@@ -319,29 +322,28 @@ export function scheduleRoutes(
         await targetDivision(trx, live, locked, divisionId)
         // A concurrent move got there first: nothing to write or audit.
         if (locked.division_id === divisionId)
-          return { game: locked, from: undefined }
+          return await divisionAnswer(trx, live, locked)
         await trx
           .updateTable('games')
           .set({ division_id: divisionId, updated_at: new Date() })
           .where('id', '=', gameId)
           .execute()
+        await dropUnheldUmpireSlots(trx, gameId)
         await noteGameFigures(trx, gameId, locked)
         await notifyGameChange(trx, { game: gameId, kind: 'game' })
         await requestGameStats(trx, gameId)
-        return {
-          game: { ...locked, division_id: divisionId },
-          from: { divisionId: locked.division_id }
-        }
-      })
-
-      if (moved.from != null)
-        setAudit(res.locals, {
+        await auditInTransaction(trx, req, res.locals, {
           entityType: 'game',
           entityId: gameId,
-          before: moved.from,
+          before: { divisionId: locked.division_id },
           after: { divisionId }
         })
-      res.json(await divisionAnswer(db, actor, moved.game))
+        return await divisionAnswer(trx, live, {
+          ...locked,
+          division_id: divisionId
+        })
+      })
+      res.json(answer)
     })
   )
 
