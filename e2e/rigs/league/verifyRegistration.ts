@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext, WebSession } from '../../core/spec'
+import { insert, stackSql } from '../umpires/seed'
 import { NARROW, openPath, signedIn } from '../umpires/session'
 import { api, fill, until } from '../umpires/web'
 import { assessmentDay } from './assessmentDay'
@@ -29,7 +30,11 @@ async function screenshot(
   await admin.m.takeScreenshot({ path: ctx.artifact(name) })
 }
 
-/** Create a player in a separate draft so registration never changes the sort fixture. */
+/**
+ * Create a player in a separate draft so registration never changes the sort
+ * fixture, then edit his league registration where an administrator edits
+ * one: the player dialog of an assessment's Players screen.
+ */
 export async function registerPlayer(
   ctx: HarnessContext,
   world: FixtureManifest,
@@ -81,8 +86,19 @@ export async function registerPlayer(
   }
   const initial = await read()
   expect(initial.birthDate).eq(`${year - 12}-08-16`)
-  // The created draft player becomes editable without reopening the pool.
-  await tap('edit-player-registration')
+  // The registration is the league's: an assessment holding the created
+  // player edits it from its Players screen.
+  const review = await assessmentDay(ctx, world, 'Registration check')
+  await insert(stackSql(ctx), 'assessment_players', {
+    assessment_id: review,
+    user_id: userId,
+    number: null
+  })
+  await openPath(
+    ctx,
+    admin,
+    '/groups/league/' + world.ids.league + '/assessments/' + review + '/players'
+  )
   const edit = async (): Promise<void> => {
     await admin.m.tapOn({ css: '[aria-label^="Ozzie "]', timeout: 15000 })
     await admin.m.assertVisible({ id: 'registration-save', timeout: 15000 })
@@ -136,6 +152,7 @@ export async function registerWithoutDate(
     clock: false,
     path: '/groups/league/' + world.ids.league + '/assessments/' + source
   })
+  await admin.m.tapOn({ text: '^Players · 1$' })
   await admin.m.tapOn({ text: '^Add players$' })
   await admin.m.tapOn({ text: '^Create player$' })
   await admin.m.assertVisible({ id: 'registration-birth-date' })

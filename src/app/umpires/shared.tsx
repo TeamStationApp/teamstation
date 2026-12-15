@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { Text, TextInput, type TextInputProps, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
@@ -105,6 +105,35 @@ export function UmpireCell({
     </View>
   )
 }
+/**
+ * A spreadsheet cell as it is edited: the boxed field the umpire schedule's
+ * notes are typed in, at least 48 points tall, in the table's text. An
+ * invalid value draws the box in the danger colour.
+ */
+export function SheetCellInput({
+  invalid = false,
+  style,
+  ref,
+  ...props
+}: TextInputProps & {
+  invalid?: boolean
+  ref?: React.Ref<React.ComponentRef<typeof TextInput>>
+}): React.ReactElement {
+  const s = useUmpireStyles()
+  const theme = useTheme()
+  return (
+    <TextInput
+      ref={ref}
+      {...props}
+      style={[
+        s.tableText,
+        s.sheetCell,
+        invalid && { borderColor: theme.dangerColor },
+        style
+      ]}
+    />
+  )
+}
 export const useUmpireStyles = (): ReturnType<typeof getStyles> =>
   getStyles(useTheme())
 const getStyles = cacheStyles((t: Theme) => ({
@@ -160,6 +189,13 @@ const getStyles = cacheStyles((t: Theme) => ({
     fontSize: t.rem(0.875)
   },
   check: { minHeight: 48, padding: t.rem(0.5), justifyContent: 'center' },
+  sheetCell: {
+    minHeight: 48,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#1565C0',
+    width: '100%'
+  },
   cell: { padding: t.rem(0.5), minHeight: 56, justifyContent: 'center' },
   tableRow: {
     flexDirection: 'row',

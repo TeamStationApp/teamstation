@@ -151,4 +151,67 @@ describe('typed draft requests', () => {
     })
     expect(sources[1].observations).deep.eq([])
   })
+  it('asks the draft team search for one season and keeps the lines Search draws a team with', async () => {
+    const paths: string[] = []
+    const api = leagueDraftClient(
+      async <T>(
+        _method: string,
+        path: string,
+        read: Cleaner<T>
+      ): Promise<T> => {
+        paths.push(path)
+        return read({
+          items: [
+            {
+              id: 'comets',
+              name: 'Comets',
+              sources: [],
+              imageUrl: 'https://example.test/comets.png',
+              cityLine: 'Demo City',
+              associations: 'Spring · Demo League',
+              extra: true
+            },
+            {
+              id: 'foxes',
+              name: 'Foxes',
+              sources: [],
+              imageUrl: null,
+              cityLine: null,
+              associations: ''
+            }
+          ],
+          nextCursor: 'foxes'
+        })
+      }
+    )
+    const page = await api.teams(
+      'A/B',
+      'spring',
+      new URLSearchParams({ q: 'o', after: 'astros' })
+    )
+    expect(paths).deep.eq([
+      '/teams?q=o&after=astros&draftLeague=A%2FB&season=spring'
+    ])
+    expect(page).deep.eq({
+      items: [
+        {
+          id: 'comets',
+          name: 'Comets',
+          sources: [],
+          imageUrl: 'https://example.test/comets.png',
+          cityLine: 'Demo City',
+          associations: 'Spring · Demo League'
+        },
+        {
+          id: 'foxes',
+          name: 'Foxes',
+          sources: [],
+          imageUrl: null,
+          cityLine: null,
+          associations: ''
+        }
+      ],
+      nextCursor: 'foxes'
+    })
+  })
 })

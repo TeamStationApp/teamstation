@@ -7,7 +7,7 @@ import { CancelAction } from './CancelAction'
 import { CalendarPicker } from './EventScheduleFields'
 import { ListCard } from './ListCard'
 import { ListRow } from './ListRow'
-import { PickerDialog } from './PickerDialog'
+import { DialogStack, PickerDialog } from './PickerDialog'
 
 /** Both admin entry points edit the same league-wide reference date. */
 export function LeagueAgeCutoffRow({
@@ -78,7 +78,7 @@ export function LeagueAgeCutoffRow({
               }}
             />
           ) : (
-            <>
+            <DialogStack>
               <Text
                 accessibilityRole="header"
                 style={{
@@ -137,7 +137,7 @@ export function LeagueAgeCutoffRow({
                 onPress={save}
               />
               <CancelAction disabled={busy} onPress={close} />
-            </>
+            </DialogStack>
           )}
         </PickerDialog>
       )}

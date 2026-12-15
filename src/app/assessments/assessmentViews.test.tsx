@@ -13,6 +13,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { getTheme } from '../theme/ThemeContext'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentResultsView } from './AssessmentResultsView'
 import { AssessorSheet } from './AssessorSheet'
@@ -546,7 +547,7 @@ describe('league field entry and review', () => {
 })
 
 describe('field station selection and save recovery', () => {
-  it('selects stations by drag, tap and keyboard, then retries the original decimal cell', async () => {
+  it('selects stations from the sheet and the keyboard, then retries the original decimal cell', async () => {
     const data = fieldExample()
     const writes: EntryCell[] = []
     data.assessment.lastRatingId = 'field'
@@ -564,14 +565,6 @@ describe('field station selection and save recovery', () => {
     )
     const selector = (): Element =>
       document.querySelector('[aria-label^="Rating station, "]')!
-    const touch = async (prop: string, y: number, x = 40): Promise<void> => {
-      await act(async () => {
-        nativeProp<(e: unknown) => void>(
-          selector(),
-          prop
-        )({ nativeEvent: { pageY: y, pageX: x } })
-      })
-    }
     const key = async (node: Element, key: string): Promise<void> => {
       await act(async () => {
         node.dispatchEvent(
@@ -579,71 +572,29 @@ describe('field station selection and save recovery', () => {
         )
       })
     }
+    const sheet = (): Element | null =>
+      document.querySelector('[data-testid="assessment-station-sheet"]')
     expect(selector().getAttribute('aria-label')).eq('Rating station, Fielding')
     await key(selector(), 'ArrowUp')
     expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
+    await key(selector(), 'ArrowUp')
+    expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
     await key(selector(), 'ArrowDown')
-    await touch('onResponderGrant', 100)
-    await touch('onResponderMove', 160)
-    expect(button('Fielding').textContent).contains('Fielding')
-    const layoutMenu = async (): Promise<void> => {
-      const frame = document.querySelector<HTMLElement>(
-        '[data-testid="assessment-station-viewport"]'
-      )!
-      // A wrapped header places the viewport well below the start of this drag.
-      Object.assign(frame, {
-        measure: (reportBounds: (...geometry: number[]) => void): void => {
-          reportBounds(0, 0, 200, 100, 20, 140)
-        }
-      })
-      await act(async () => {
-        nativeProp<() => void>(frame, 'onLayout')()
-        for (const [label, y, height] of [
-          ['Throwing', 0, 64],
-          ['Fielding', 64, 56]
-        ] as const) {
-          const option = button(label) as HTMLElement & {
-            __reactLayoutHandler: (event: unknown) => void
-          }
-          option.__reactLayoutHandler({
-            nativeEvent: { layout: { x: 0, y, width: 200, height } }
-          })
-        }
-      })
-    }
-    const originalScroll = { scrollX: window.scrollX, scrollY: window.scrollY }
-    try {
-      Object.assign(window, { scrollX: 300, scrollY: 400 })
-      await layoutMenu()
-      await touch('onResponderRelease', 560, 340)
-      expect(selector().getAttribute('aria-label')).eq(
-        'Rating station, Throwing'
-      )
-    } finally {
-      Object.assign(window, originalScroll)
-    }
-    await touch('onResponderGrant', 100)
-    await touch('onResponderMove', 160)
-    await layoutMenu()
-    const scrollList = document.querySelector<HTMLElement>(
-      '[data-testid="assessment-station-options"]'
-    )!
-    await act(async () => {
-      scrollList.scrollTop = 50
-      scrollList.dispatchEvent(new window.Event('scroll'))
-    })
-    await touch('onResponderRelease', 160)
+    await key(selector(), 'ArrowDown')
     expect(selector().getAttribute('aria-label')).eq('Rating station, Fielding')
-    await touch('onResponderGrant', 100)
-    await touch('onResponderMove', 170)
-    await layoutMenu()
-    await touch('onResponderRelease', 170, 450)
-    expect(selector().getAttribute('aria-label')).eq('Rating station, Fielding')
-    await touch('onResponderGrant', 20)
-    await touch('onResponderRelease', 20)
+    await click('Rating station, Fielding')
+    expect(selector().getAttribute('aria-expanded')).eq('true')
     await click('Throwing')
-    await key(selector(), ' ')
-    await key(selector(), 'Escape')
+    expect(sheet()).eq(null)
+    expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
+    await click('Rating station, Throwing')
+    await act(async () => {
+      document.dispatchEvent(
+        new window.KeyboardEvent('keyup', { bubbles: true, key: 'Escape' })
+      )
+    })
+    expect(sheet()).eq(null)
+    expect(selector().getAttribute('aria-label')).eq('Rating station, Throwing')
     await key(selector(), 'ArrowDown')
     await key(
       document.querySelector('[aria-label="Fielding for Ted Williams"]')!,
@@ -666,7 +617,7 @@ describe('field station selection and save recovery', () => {
     expect(page()).contains('Ted Williams')
     expect(page()).not.contains('Frank Thomas')
   })
-  it('keeps all 26 stations inside a bounded scroll area and selects the last one', async () => {
+  it('keeps all 26 stations inside the bounded scroll area of the sheet and selects the last one', async () => {
     const data = fieldExample()
     data.assessment.rubric = Array.from({ length: 26 }, (_, index) => {
       const letter = String.fromCharCode(65 + index)
@@ -680,31 +631,45 @@ describe('field station selection and save recovery', () => {
         maximum: 5
       }
     })
-    close = await mountAssessment(
-      <AssessmentEntry
-        data={data}
-        userId="cal"
-        onWrite={async () => ({ version: 1 })}
-        onBack={() => {}}
-      />
+    const height = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      'clientHeight'
     )
-    const selector = button('Rating station, Station A')
-    await act(async () => {
-      nativeProp<() => void>(selector, 'onAccessibilityTap')()
+    Object.defineProperty(document.documentElement, 'clientHeight', {
+      configurable: true,
+      get: () => 800
     })
-    const menu = document.querySelector<HTMLElement>(
-      '[data-testid="assessment-station-options"]'
-    )!
-    expect(menu.parentElement!.style.maxHeight).equals('40%')
-    expect(getComputedStyle(menu).overflowY).equals('auto')
-    expect(menu.contains(button('Station Z'))).equals(true)
-    await click('Station Z')
-    expect(
-      button('Rating station, Station Z').getAttribute('aria-label')
-    ).equals('Rating station, Station Z')
-    expect(
-      document.querySelector('[data-testid="assessment-station-options"]')
-    ).equals(null)
+    window.dispatchEvent(new window.Event('resize'))
+    try {
+      close = await mountAssessment(
+        <AssessmentEntry
+          data={data}
+          userId="cal"
+          onWrite={async () => ({ version: 1 })}
+          onBack={() => {}}
+        />
+      )
+      await click('Rating station, Station A')
+      const list = document.querySelector<HTMLElement>(
+        '[data-testid="assessment-station-sheet-body"]'
+      )!
+      expect(list.style.maxHeight).equals('560px')
+      expect(list.contains(button('Station Z'))).equals(true)
+      await click('Station Z')
+      expect(
+        button('Rating station, Station Z').getAttribute('aria-label')
+      ).equals('Rating station, Station Z')
+      expect(
+        document.querySelector('[data-testid="assessment-station-sheet"]')
+      ).equals(null)
+    } finally {
+      if (height != null)
+        Object.defineProperty(document.documentElement, 'clientHeight', height)
+      else
+        delete (document.documentElement as unknown as Record<string, unknown>)
+          .clientHeight
+      window.dispatchEvent(new window.Event('resize'))
+    }
   })
   it('omits numeric entry for a rubric without numeric stations and removes the pencil when notes are absent', async () => {
     const data = fieldExample()
@@ -794,6 +759,51 @@ describe('assessment rubric corrections and result filters', () => {
     ).eq(true)
     await click('Review ratings')
     expect(page()).not.contains('Save ratings')
+  })
+  it('edits each rating cell in the umpire schedule’s boxed cell, red when invalid, with a red Remove', async () => {
+    const data = fieldExample()
+    close = await mountAssessment(
+      <RubricEditor
+        assessment={data.assessment}
+        onSave={async () => {}}
+        onBack={() => {}}
+      />
+    )
+    const cell = (label: string): HTMLElement =>
+      document.querySelector<HTMLElement>('[aria-label="' + label + '"]')!
+    const colour = (value: string): string => {
+      const probe = document.createElement('div')
+      probe.style.color = value
+      return probe.style.color
+    }
+    const border = (label: string): CSSStyleDeclaration =>
+      getComputedStyle(cell(label))
+    for (const label of ['A name', 'A description', 'A minimum', 'C formula'])
+      expect(border(label).borderTopWidth, label).eq('1px')
+    // At rest the box keeps its room, unseen; the cell being edited shows it,
+    // all round, with no underline.
+    expect(border('A name').borderTopColor).not.eq(colour('#1565C0'))
+    await act(async () => {
+      cell('A name').focus()
+    })
+    const focused = border('A name')
+    expect(focused.borderTopColor).eq(colour('#1565C0'))
+    expect(focused.borderBottomColor).eq(colour('#1565C0'))
+    expect(focused.borderBottomWidth).eq('1px')
+    expect(focused.paddingTop).eq('8px')
+    expect(focused.minHeight).eq('48px')
+    await act(async () => {
+      cell('A name').blur()
+    })
+    expect(border('A name').borderTopColor).not.eq(colour('#1565C0'))
+    await changeField('A minimum', 'x')
+    const danger = colour(getTheme().dangerColor)
+    expect(border('A minimum').borderTopColor).eq(danger)
+    expect(border('A minimum').borderBottomWidth).eq('1px')
+    expect(border('A maximum').borderTopColor).not.eq(danger)
+    expect(nativeProp<string>(button('Remove rating B'), 'textColor')).eq(
+      getTheme().dangerColor
+    )
   })
   it('retains search and coverage on closing player details and reports a failed export', async () => {
     const data = fieldExample()

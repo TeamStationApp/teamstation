@@ -57,7 +57,20 @@ export function PickerDialog(props: {
   )
 }
 
+/**
+ * A dialog's contents in one column, a rem apart, as the venue dialogs space
+ * them: a field never sits against the button under it.
+ */
+export function DialogStack({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  return <View style={getStyles(useTheme()).stack}>{children}</View>
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
+  stack: { gap: theme.rem(1) },
   backdrop: {
     flex: 1,
     backgroundColor: '#00000066',
