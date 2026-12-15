@@ -1,5 +1,6 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
 import { ThemeProvider } from '../app/theme/ThemeContext'
 
@@ -10,7 +11,11 @@ export async function mountAssessment(
   document.body.appendChild(host)
   const root = createRoot(host)
   await act(async () => {
-    root.render(<ThemeProvider>{node}</ThemeProvider>)
+    root.render(
+      <ThemeProvider>
+        <GestureHandlerRootView>{node}</GestureHandlerRootView>
+      </ThemeProvider>
+    )
   })
   return async () => {
     await act(async () => {
