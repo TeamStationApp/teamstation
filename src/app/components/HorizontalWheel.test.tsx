@@ -1,0 +1,591 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act, useState } from 'react'
+import { Pressable, Text } from 'react-native'
+import { PointerType } from 'react-native-gesture-handler'
+
+import {
+  click,
+  mountAssessment,
+  nativeProp
+} from '../../test/assessmentUiHarness'
+import { Wheel } from './Wheel'
+
+let close: (() => Promise<void>) | undefined
+let restoreWidth: (() => void) | undefined
+const vibrate = Object.getOwnPropertyDescriptor(navigator, 'vibrate')
+afterEach(async () => {
+  await close?.()
+  close = undefined
+  restoreWidth?.()
+  restoreWidth = undefined
+  if (vibrate == null) delete (navigator as Partial<Navigator>).vibrate
+  else Object.defineProperty(navigator, 'vibrate', vibrate)
+})
+
+const wait = async (ms: number): Promise<void> => {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
+/** Sizes the window, as `useWindowDimensions` reads it. */
+function windowWidth(width: number): void {
+  restoreWidth?.()
+  const old = Object.getOwnPropertyDescriptor(
+    document.documentElement,
+    'clientWidth'
+  )
+  Object.defineProperty(document.documentElement, 'clientWidth', {
+    configurable: true,
+    get: () => width
+  })
+  window.dispatchEvent(new window.Event('resize'))
+  restoreWidth = () => {
+    if (old != null)
+      Object.defineProperty(document.documentElement, 'clientWidth', old)
+    else
+      delete (document.documentElement as unknown as Record<string, unknown>)
+        .clientWidth
+    window.dispatchEvent(new window.Event('resize'))
+  }
+}
+
+interface Mounted {
+  writes: number[]
+  opened: () => number
+}
+/** A wheel over 0–20 holding its value, at a window `width` wide. */
+async function mount(start = 5, width = 1440): Promise<Mounted> {
+  windowWidth(width)
+  const writes: number[] = []
+  let opened = 0
+  function Held(): React.ReactElement {
+    const [index, setIndex] = useState(start)
+    return (
+      <Wheel
+        orientation="horizontal"
+        label="Arm for Ted"
+        index={index}
+        maximumIndex={20}
+        format={i => (i === 0 ? 'N/A' : String(i))}
+        onChange={next => {
+          writes.push(next)
+          setIndex(next)
+        }}
+        onActivate={() => {
+          opened++
+        }}
+      />
+    )
+  }
+  close = await mountAssessment(<Held />)
+  return { writes, opened: () => opened }
+}
+const wheel = (): HTMLElement =>
+  document.querySelector<HTMLElement>('[aria-label="Arm for Ted"]')!
+const number = (i: number): HTMLElement =>
+  document.querySelector<HTMLElement>(`[data-testid="wheel-number-${i}"]`)!
+type Handler = (event: Record<string, unknown>) => void
+/** The pan's callbacks, as gesture handler calls them for a touch. */
+async function pan(
+  name: 'onBegin' | 'onActivate' | 'onUpdate' | 'onDeactivate' | 'onFinalize',
+  event: Record<string, unknown>
+): Promise<void> {
+  const config = nativeProp<{ config: Record<string, Handler> }>(
+    wheel(),
+    'gesture'
+  ).config
+  await act(async () => {
+    config[name]({
+      x: 140,
+      y: 24,
+      velocityX: 0,
+      canceled: false,
+      pointerType: PointerType.TOUCH,
+      ...event
+    })
+  })
+}
+/** A finger down at `from`, dragged sideways to `to`, let go at `velocityX`. */
+async function flick(
+  from: number,
+  to: number,
+  velocityX: number
+): Promise<void> {
+  await pan('onBegin', { x: from })
+  await pan('onActivate', { x: to })
+  await pan('onUpdate', { x: to })
+  await pan('onDeactivate', { x: to, velocityX })
+  await pan('onFinalize', { x: to, canceled: false })
+}
+/** How each number on show is drawn: `resting` or `animated`. */
+const drawn = (): string[] =>
+  [
+    ...document.querySelectorAll<HTMLElement>('[data-testid^="wheel-number-"]')
+  ].map(node => node.dataset.wheelNumber ?? '')
+/** The strip the resting numbers slide in, if they are drawn. */
+const strip = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-testid="wheel-strip"]')
+/** Each number's place from the centre, in points. */
+function placeOf(i: number): number {
+  return Number(
+    /translateX\((-?[\d.]+)px\)/.exec(number(i).style.transform)![1]
+  )
+}
+async function until(done: () => boolean, ms = 3000): Promise<void> {
+  const end = Date.now() + ms
+  while (!done() && Date.now() < end) await wait(20)
+}
+
+describe('horizontal wheel', () => {
+  it('keeps a 40 pt pitch and a seven-number width from 320 pt up, and five below', async () => {
+    for (const width of [320, 768, 1440]) {
+      await mount(5, width)
+      expect(wheel().style.width, String(width)).eq('280px')
+      for (const i of [2, 4, 5, 6, 8]) expect(placeOf(i)).eq((i - 5) * 40)
+      await close!()
+      close = undefined
+    }
+    await mount(5, 300)
+    expect(wheel().style.width).eq('200px')
+    expect(placeOf(7)).eq(80)
+  })
+  it('shrinks and dims numbers with their distance from the centre', async () => {
+    await mount(5)
+    const look = (i: number): [number, number] => [
+      Number(/scale\(([\d.]+)\)/.exec(number(i).style.transform)![1]),
+      Number(number(i).style.opacity)
+    ]
+    expect(look(5)).deep.eq([1, 1])
+    const [scale, opacity] = look(6)
+    expect(scale).closeTo(0.9, 1e-6)
+    expect(opacity).closeTo(1 - 0.65 / 3, 1e-6)
+    expect(look(4)).deep.eq(look(6))
+    expect(look(8)[0]).closeTo(0.7, 1e-6)
+    expect(look(8)[1]).closeTo(0.35, 1e-6)
+    // The one in the centre is drawn as the current value.
+    expect(number(5).textContent).eq('5')
+  })
+  it('follows a drag, coasts a flick on to the projected number and commits once at rest', async () => {
+    const ticks: number[] = []
+    Object.defineProperty(navigator, 'vibrate', {
+      configurable: true,
+      value: (ms: number) => ticks.push(ms)
+    })
+    const { writes } = await mount(5)
+    await pan('onBegin', { x: 140 })
+    await pan('onActivate', { x: 120 })
+    await pan('onUpdate', { x: 100 })
+    await wait(30)
+    expect(placeOf(6)).eq(0)
+    // 260 points a second carries 130 points: three more numbers.
+    await pan('onDeactivate', { x: 100, velocityX: -260 })
+    await pan('onFinalize', { x: 100 })
+    await wait(100)
+    expect(writes).deep.eq([])
+    expect(placeOf(7)).within(-40, 40)
+    await until(() => writes.length > 0)
+    expect(writes).deep.eq([9])
+    expect(placeOf(9)).eq(0)
+    // A tick for each number passed: 6 under the finger, then 7, 8 and 9
+    // (a dropped frame can fold two into one).
+    expect(ticks.length).within(3, 4)
+    expect(ticks.every(ms => ms === 8)).eq(true)
+    await wait(200)
+    expect(writes).deep.eq([9])
+  })
+  it('snaps a slow release to the nearest number and clamps a flick at either end', async () => {
+    const { writes } = await mount(5)
+    await flick(140, 115, -50)
+    await until(() => writes.length > 0)
+    expect(writes).deep.eq([6])
+    await flick(140, 100, -5000)
+    await until(() => writes.length > 1)
+    expect(writes).deep.eq([6, 20])
+    expect(placeOf(20)).eq(0)
+    await flick(140, 400, 5000)
+    await until(() => writes.length > 2)
+    expect(writes).deep.eq([6, 20, 0])
+  })
+  it('stretches past an end and settles back without committing', async () => {
+    const { writes } = await mount(0)
+    await pan('onBegin', { x: 100 })
+    await pan('onUpdate', { x: 300 })
+    await wait(30)
+    // Dragged 200 points past N/A, it moves less than that.
+    expect(placeOf(0)).within(1, 199)
+    await pan('onDeactivate', { x: 300 })
+    await pan('onFinalize', { x: 300 })
+    await wait(400)
+    expect(placeOf(0)).eq(0)
+    expect(writes).deep.eq([])
+  })
+  it('returns a drag the system cancels to the committed value', async () => {
+    const { writes } = await mount(5)
+    await pan('onBegin', { x: 140 })
+    await pan('onUpdate', { x: 60 })
+    await pan('onDeactivate', { x: 60, canceled: true })
+    await pan('onFinalize', { x: 60, canceled: true })
+    await wait(400)
+    expect(placeOf(5)).eq(0)
+    expect(writes).deep.eq([])
+  })
+  it('opens entry on a 100 ms stationary hold on the centre only', async () => {
+    const { writes, opened } = await mount(5)
+    await pan('onBegin', {})
+    await pan('onFinalize', { canceled: true })
+    expect(opened()).eq(0)
+    await pan('onBegin', {})
+    await wait(110)
+    await pan('onFinalize', { y: 40, canceled: true })
+    expect(opened()).eq(0)
+    await pan('onBegin', { x: 175 })
+    await wait(110)
+    await pan('onFinalize', { x: 175, canceled: true })
+    expect(opened()).eq(0)
+    await wait(400)
+    await pan('onBegin', {})
+    await wait(110)
+    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    expect(opened()).eq(1)
+    expect(writes).deep.eq([6])
+  })
+  it('glides a tapped side number to the centre and commits it', async () => {
+    const { writes } = await mount(5)
+    await pan('onBegin', { x: 225 })
+    await pan('onFinalize', { x: 225, canceled: true })
+    expect(writes).deep.eq([])
+    await until(() => writes.length > 0)
+    expect(writes).deep.eq([7])
+    await pan('onBegin', { x: 30 })
+    await pan('onFinalize', { x: 30, canceled: true })
+    await until(() => writes.length > 1)
+    expect(writes).deep.eq([7, 4])
+  })
+  it('stops a coasting wheel on a touch and rests it on the nearest number', async () => {
+    const { writes, opened } = await mount(5)
+    await flick(140, 100, -3000)
+    await wait(60)
+    await pan('onBegin', { x: 225 })
+    await wait(110)
+    await pan('onFinalize', { x: 225, canceled: true })
+    await until(() => writes.length > 0)
+    expect(writes).length(1)
+    expect(writes[0]).within(7, 19)
+    expect(placeOf(writes[0])).eq(0)
+    expect(opened()).eq(0)
+    // One stopped by a scroll of the list rests the same way.
+    await flick(140, 180, 3000)
+    await wait(60)
+    await pan('onBegin', {})
+    await pan('onFinalize', { y: 70, canceled: true })
+    await until(() => writes.length > 1)
+    expect(writes[1]).below(writes[0])
+  })
+  it('steps by one from the keyboard and assistive technology', async () => {
+    const { writes, opened } = await mount(5)
+    const key = async (name: string): Promise<void> => {
+      await act(async () => {
+        wheel().dispatchEvent(
+          new window.KeyboardEvent('keydown', { bubbles: true, key: name })
+        )
+      })
+    }
+    const action = async (actionName: string): Promise<void> => {
+      await act(async () => {
+        nativeProp<(e: unknown) => void>(
+          wheel(),
+          'onAccessibilityAction'
+        )({
+          nativeEvent: { actionName }
+        })
+      })
+    }
+    await key('ArrowRight')
+    await key('ArrowLeft')
+    await key('ArrowLeft')
+    await action('increment')
+    await action('decrement')
+    expect(writes).deep.eq([6, 5, 4, 5, 4])
+    await key('End')
+    await key('ArrowRight')
+    await key('Home')
+    await key('ArrowLeft')
+    expect(writes).deep.eq([6, 5, 4, 5, 4, 20, 0])
+    await key('Enter')
+    await action('activate')
+    expect(opened()).eq(2)
+    // Gesture handler's own press for Enter leaves the wheel to its keys.
+    await pan('onBegin', { pointerType: PointerType.KEY })
+    await wait(110)
+    await pan('onFinalize', { pointerType: PointerType.KEY, canceled: true })
+    expect(opened()).eq(2)
+    // The wheel glides to a value stepped from outside, without committing it.
+    await wait(400)
+    expect(placeOf(0)).eq(0)
+    expect(writes).length(7)
+  })
+  it('leaves a vertical drag to the list', async () => {
+    const { writes, opened } = await mount(5)
+    const config = nativeProp<{ config: Record<string, unknown> }>(
+      wheel(),
+      'gesture'
+    ).config
+    expect([config.failOffsetYStart, config.failOffsetYEnd]).deep.eq([-8, 8])
+    expect([config.activeOffsetXStart, config.activeOffsetXEnd]).deep.eq([
+      -8, 8
+    ])
+    expect(nativeProp(wheel(), 'touchAction')).eq('pan-y')
+    // The pan fails on the vertical move; nothing turns or opens.
+    await pan('onBegin', {})
+    await wait(110)
+    await pan('onFinalize', { x: 141, y: 70, canceled: true })
+    await wait(300)
+    expect(placeOf(5)).eq(0)
+    expect(writes).deep.eq([])
+    expect(opened()).eq(0)
+    const vertical = new window.WheelEvent('wheel', {
+      deltaY: 30,
+      deltaX: 2,
+      bubbles: true,
+      cancelable: true
+    })
+    wheel().dispatchEvent(vertical)
+    expect(vertical.defaultPrevented).eq(false)
+  })
+  it('commits a released choice when the wheel goes away while still gliding', async () => {
+    windowWidth(1440)
+    const writes: number[] = []
+    function Filtered(): React.ReactElement {
+      const [index, setIndex] = useState(5)
+      const [shown, setShown] = useState(true)
+      return (
+        <>
+          {shown && (
+            <Wheel
+              orientation="horizontal"
+              label="Arm for Ted"
+              index={index}
+              maximumIndex={20}
+              format={String}
+              onChange={next => {
+                writes.push(next)
+                setIndex(next)
+              }}
+              onActivate={() => {}}
+            />
+          )}
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              setShown(false)
+            }}
+          >
+            <Text>Hide</Text>
+          </Pressable>
+          <Text testID="held">{'held ' + index}</Text>
+        </>
+      )
+    }
+    close = await mountAssessment(<Filtered />)
+    // Released toward 9, as in the coast above, and taken away mid-coast.
+    await pan('onBegin', { x: 140 })
+    await pan('onUpdate', { x: 100 })
+    await pan('onDeactivate', { x: 100, velocityX: -260 })
+    await pan('onFinalize', { x: 100 })
+    await wait(30)
+    expect(writes).deep.eq([])
+    await click('Hide')
+    expect(wheel()).eq(null)
+    expect(writes).deep.eq([9])
+    expect(document.querySelector('[data-testid="held"]')?.textContent).eq(
+      'held 9'
+    )
+    await close()
+    close = undefined
+    // One the touch never released saves nothing when it goes.
+    const held = await mount(5)
+    await pan('onBegin', { x: 140 })
+    await pan('onUpdate', { x: 100 })
+    await close!()
+    close = undefined
+    expect(held.writes).deep.eq([])
+  })
+  it('keeps one gesture across renders and leaves the drag to the UI thread', async () => {
+    const { writes } = await mount(5)
+    const gesture = (): { config: Record<string, unknown> } =>
+      nativeProp(wheel(), 'gesture')
+    const first = gesture()
+    // Neither the JS thread nor a reconfigured gesture between the finger
+    // and the numbers.
+    expect(first.config.runOnJS).not.eq(true)
+    // A render of the wheel, and one per number the drag crosses.
+    await act(async () => {
+      wheel().dispatchEvent(
+        new window.KeyboardEvent('keydown', { bubbles: true, key: 'End' })
+      )
+    })
+    expect(writes).deep.eq([20])
+    await wait(400)
+    await pan('onBegin', { x: 140 })
+    await pan('onUpdate', { x: 260 })
+    await wait(30)
+    expect(placeOf(17)).eq(0)
+    expect(gesture().config).eq(first.config)
+  })
+  it('draws plain numbers at rest and animated ones only from a drag until the wheel settles', async () => {
+    const { writes } = await mount(5)
+    const look = (i: number): number[] => [
+      placeOf(i),
+      Number(/scale\(([\d.]+)\)/.exec(number(i).style.transform)![1]),
+      Number(number(i).style.opacity)
+    ]
+    const shown = [2, 3, 4, 5, 6, 7, 8]
+    expect(drawn().length).greaterThan(0)
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    const resting = shown.map(look)
+    // A finger down alone leaves them plain, where they were.
+    await pan('onBegin', { x: 140 })
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    expect(shown.map(look)).deep.eq(resting)
+    // The pan's activation swaps in the animated numbers; they stay through
+    // the drag and the coast, and go once it rests.
+    await pan('onActivate', { x: 100 })
+    expect(drawn().every(kind => kind === 'animated')).eq(true)
+    await pan('onUpdate', { x: 100 })
+    await pan('onDeactivate', { x: 100, velocityX: -260 })
+    await pan('onFinalize', { x: 100 })
+    await wait(30)
+    expect(drawn().every(kind => kind === 'animated')).eq(true)
+    await until(() => writes.length > 0)
+    await until(() => drawn().every(kind => kind === 'resting'))
+    expect(writes).deep.eq([9])
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    expect(placeOf(9)).eq(0)
+    expect(placeOf(10)).eq(40)
+    // A touch that only opens entry rests again at once, where it was.
+    await pan('onBegin', {})
+    await wait(110)
+    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    expect(placeOf(9)).eq(0)
+    // A step from outside glides animated, from the plain look, and rests.
+    await act(async () => {
+      wheel().dispatchEvent(
+        new window.KeyboardEvent('keydown', {
+          bubbles: true,
+          key: 'ArrowRight'
+        })
+      )
+    })
+    expect(drawn().every(kind => kind === 'animated')).eq(true)
+    expect(placeOf(9)).within(-40, 0)
+    await wait(400)
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    expect(placeOf(10)).eq(0)
+    expect(writes).deep.eq([9, 10])
+  })
+  it('never swaps the numbers for a tap or a scroll of the list that starts on the wheel', async () => {
+    const { writes, opened } = await mount(5)
+    const plain = (): boolean =>
+      drawn().length > 0 && drawn().every(kind => kind === 'resting')
+    // A scroll of the list: the pan begins, then fails on the vertical move.
+    await pan('onBegin', {})
+    expect(plain()).eq(true)
+    await wait(30)
+    await pan('onFinalize', { x: 141, y: 70, canceled: true })
+    await wait(30)
+    expect(plain()).eq(true)
+    // A touch that only finds the wheel never slides its strip either.
+    expect(strip()!.style.transform).eq('')
+    // A quick tap on the centre number leaves it where it is, drawn plain.
+    await pan('onBegin', {})
+    await pan('onFinalize', { canceled: true })
+    expect(plain()).eq(true)
+    expect(writes).deep.eq([])
+    // A hold on the centre opens entry without a swap.
+    await pan('onBegin', {})
+    await wait(110)
+    expect(plain()).eq(true)
+    await pan('onFinalize', { x: 142, y: 25, canceled: true })
+    expect(opened()).eq(1)
+    expect(plain()).eq(true)
+    // A tap on a side number stays plain until the lift glides the wheel.
+    await pan('onBegin', { x: 225 })
+    expect(plain()).eq(true)
+    await pan('onFinalize', { x: 225, canceled: true })
+    expect(drawn().every(kind => kind === 'animated')).eq(true)
+    await until(() => writes.length > 0 && plain())
+    expect(writes).deep.eq([7])
+    expect(placeOf(7)).eq(0)
+  })
+  it('slides the resting numbers with the finger until the animated ones take over where they are', async () => {
+    await mount(5)
+    const config = nativeProp<{ config: Record<string, Handler> }>(
+      wheel(),
+      'gesture'
+    ).config
+    await pan('onBegin', { x: 140 })
+    // Hold the JS thread: keep the microtasks the activation queues, so the
+    // UI thread's frame can run before the wake reaches React.
+    const held: Array<() => void> = []
+    const queue = globalThis.queueMicrotask
+    globalThis.queueMicrotask = task => {
+      held.push(task)
+    }
+    let wake = (): void => {}
+    try {
+      config.onActivate({
+        x: 100,
+        y: 24,
+        velocityX: 0,
+        canceled: false,
+        pointerType: PointerType.TOUCH
+      })
+      // The drag asks the JS thread to wake the wheel before it moves the
+      // offset, whose mappers run next, as the UI thread's frame.
+      expect(held.length).eq(2)
+      const [first, frame] = held.splice(0)
+      wake = first
+      frame()
+    } finally {
+      globalThis.queueMicrotask = queue
+    }
+    // The finger moved 40 points: the plain numbers went with it.
+    expect(drawn().every(kind => kind === 'resting')).eq(true)
+    expect(strip()!.style.transform).eq('translateX(-40px)')
+    expect(placeOf(6)).eq(40)
+    // The JS thread catches up: the animated numbers draw each number just
+    // where the strip had it, with 6 now in the centre.
+    await act(async () => {
+      wake()
+      for (const task of held.splice(0)) task()
+    })
+    expect(strip()).eq(null)
+    expect(drawn().every(kind => kind === 'animated')).eq(true)
+    for (const i of [3, 4, 5, 6, 7, 8, 9]) expect(placeOf(i)).eq((i - 6) * 40)
+    await pan('onDeactivate', { x: 100, velocityX: 0 })
+    await pan('onFinalize', { x: 100 })
+  })
+  it('turns with a trackpad swipe and comes to rest once the swipe stops', async () => {
+    const { writes } = await mount(5)
+    for (const deltaX of [30, 30, 25]) {
+      const swipe = new window.WheelEvent('wheel', {
+        deltaX,
+        bubbles: true,
+        cancelable: true
+      })
+      await act(async () => {
+        wheel().dispatchEvent(swipe)
+      })
+      expect(swipe.defaultPrevented).eq(true)
+    }
+    await wait(30)
+    expect(placeOf(7)).eq(-5)
+    expect(writes).deep.eq([])
+    await until(() => writes.length > 0)
+    expect(writes).deep.eq([7])
+    expect(placeOf(7)).eq(0)
+  })
+})

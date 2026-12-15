@@ -8,9 +8,44 @@ import {
   pointAtStack
 } from '../../../rigs/app/pointAtStack'
 import { assessmentDay } from '../../../rigs/league/assessmentDay'
+import {
+  flatten,
+  type HierarchyNode
+} from '../../../rigs/people/pinnedHeadLogic'
 import { stackSql } from '../../../rigs/umpires/seed'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
 import { until as waitForWeb } from '../../../rigs/umpires/web'
+
+/**
+ * Taps a dialog's Done after typing in it. On an iPhone the driver's typing
+ * puts the keyboard away for a moment, and the dialog, which sits above the
+ * keyboard, drops and rises again: a tap aimed at Done meanwhile lands beside
+ * the dialog. So there it waits until two reads, further apart than that,
+ * find Done in one place.
+ */
+async function tapDone(
+  ctx: HarnessContext,
+  m: ReturnType<HarnessContext['attached']>
+): Promise<void> {
+  if (ctx.surface === 'ios-app') {
+    const places = async (): Promise<string> =>
+      JSON.stringify(
+        flatten((await m.hierarchy()) as HierarchyNode)
+          .filter(node => node.text === 'Done')
+          .map(node => node.bounds)
+      )
+    let last = await places()
+    let still = false
+    for (let i = 0; i < 8 && !still; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1500))
+      const now = await places()
+      still = now === last && now !== '[]'
+      last = now
+    }
+    expect(still, 'Done holds still after typing').eq(true)
+  }
+  await m.tapOn({ text: '^Done$' })
+}
 
 async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -73,17 +108,22 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     await m.tapOn({ css: 'input[aria-label="Enter rating"]' })
   } else {
     await m.longPressOn({ text: '^N/A$' })
-    await m.tapOn({ text: '^N/A$' })
+    // The typed-entry field itself. iOS names an empty field by its label,
+    // so there '^N/A$' finds the wheel behind the dialog, whose centre lies
+    // under the dialog's Cancel once the keyboard is up; Android shows the
+    // field's "N/A" placeholder as its text.
+    await m.tapOn({
+      text: ctx.surface === 'ios-app' ? '^Enter rating$' : '^N/A$'
+    })
   }
   await m.inputText({ text: '4' })
-  await m.tapOn({ text: '^Done$' })
+  await tapDone(ctx, m)
   await m.tapOn({ text: 'Edit Field note for .*' })
   await m.tapOn({ id: 'assessment-note' })
   await m.inputText({ text: 'Clean pickup' })
   await m.pressKey({ key: 'Enter' })
   await m.inputText({ text: 'Quick throw' })
-  await m.tapOn({ text: '^Done$' })
-  await m.assertVisible({ text: 'Saved', timeout: 15000 })
+  await tapDone(ctx, m)
   if (reviewing != null) {
     await waitForWeb(reviewing, () => {
       const sheet = document.querySelector(
@@ -95,10 +135,17 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     })
   }
   const sql = stackSql(ctx)
+  // "Saved" fades two seconds after a save, so the checkpoint reads what
+  // stays: the station, and no failed save's actions. The read-back proves
+  // the save.
   await ctx.checkpoint(
     'recorded-rating-and-note',
     {
-      expect: [{ text: 'Saved' }],
+      expect: [
+        { text: 'Rating station, Throwing' },
+        { text: '^Retry save$', absent: true },
+        { text: '^Apply my edit$', absent: true }
+      ],
       readBack: async () => {
         const until = Date.now() + 8000
         let values: Array<Record<string, unknown>> = []
