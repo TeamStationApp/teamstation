@@ -14275,8 +14275,7 @@
             {
               "role": "phone",
               "needs": [
-                "android-phone",
-                "bench-webcam"
+                "android-phone"
               ],
               "simulator": "never"
             }
