@@ -6,6 +6,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { REQUEST_DEADLINE_MS } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
@@ -226,7 +227,7 @@ describe("a phone's saves when another device's swap is accepted first (#260)", 
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context },
+          { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
           { setTimer: () => null, clearTimer: () => undefined }
         )
       if (reset) {
@@ -368,7 +369,7 @@ describe("a phone's saves when another device's swap is accepted first (#260)", 
         save: async (id, change) => await a.client.saveGameEvents(id, change)
       },
       gameId,
-      { gamePk: gameId, ...context },
+      { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     const digest = async (): Promise<string | null> =>

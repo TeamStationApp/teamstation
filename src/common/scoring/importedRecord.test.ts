@@ -5,6 +5,7 @@ import { describe, it } from 'mocha'
 
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { replayPlays, type TeamStationRecord } from './gumbo'
 import {
   type ImportedContext,
@@ -168,7 +169,8 @@ function context(plays: GumboPlay[], final = false): ImportedContext {
     gamePk: 'gam_invented',
     teams: TEAMS,
     setup: importedSetup(plays, ROSTERS, TEAMS),
-    final
+    final,
+    rules: BASEBALL_GAME_RULES
   }
 }
 
@@ -398,6 +400,23 @@ describe('records for imported plays', function () {
       ?.actions.flatMap(a => (a.type === 'pitch' ? [a.call] : []))
     expect(calls).deep.equals(['C', 'S', 'F', 'F', 'F', 'T'])
     expect(pitchesOf(converted.state)).deep.equals(storedPitches(plays))
+  })
+
+  it('reads a batter hit by his own ball, U, back as that call', function () {
+    const plays = [
+      play({
+        index: 0,
+        batter: 1,
+        eventType: 'strikeout',
+        outs: 1,
+        events: [pitch('C'), pitch('U'), pitch('C')],
+        runners: [runner({ id: 1, out: true, event: 'strikeout' })]
+      })
+    ]
+    const calls = convert(plays)
+      .records.get(0)
+      ?.actions.flatMap(a => (a.type === 'pitch' ? [a.call] : []))
+    expect(calls).deep.equals(['C', 'U', 'C'])
   })
 
   it('awards first for a hit batter, an intentional walk and interference', function () {
@@ -1243,7 +1262,8 @@ describe('a game that names nobody', function () {
     const ctx = {
       gamePk: 'gam_feed',
       teams: TEAMS,
-      setup: importedSetup(plays, { away: [], home: [] }, TEAMS)
+      setup: importedSetup(plays, { away: [], home: [] }, TEAMS),
+      rules: BASEBALL_GAME_RULES
     }
     const records = [
       ...importedRecords({ plays, currentPlay: null }, ctx).records.values(),
@@ -1426,6 +1446,103 @@ describe('the setup an imported game starts from', function () {
     expect(defense['3B']).equals(null)
   })
 
+  describe('a credit naming SF in a baseball game', function () {
+    // 14, a home starter who bats, is first credited at SF on a ground out
+    // the shortstop (16) fields, and at 2B in the second inning.
+    function plays(sf: unknown): GumboPlay[] {
+      const groundOut = (
+        index: number,
+        batter: number,
+        inning: number
+      ): GumboPlay =>
+        play({
+          index,
+          batter,
+          inning,
+          eventType: 'field_out',
+          outs: 1,
+          events: [pitch('X', { hitData: { trajectory: 'ground_ball' } })],
+          runners: [runner({ id: batter, out: true, event: 'field_out' })]
+        })
+      const first = groundOut(0, 1, 1)
+      const later = groundOut(2, 2, 2)
+      const credit = (player: number, position?: unknown): Event => ({
+        player: { id: player },
+        ...(position === undefined ? {} : { position })
+      })
+      ;(first.runners![0] as Event).credits = [
+        credit(14, sf),
+        credit(16, { abbreviation: 'SS' })
+      ]
+      ;(later.runners![0] as Event).credits = [
+        credit(14, { abbreviation: '2B' })
+      ]
+      return [
+        first,
+        play({
+          index: 1,
+          batter: 14,
+          half: 'bottom',
+          eventType: 'single',
+          outs: 0,
+          events: [pitch('X', { hitData: { trajectory: 'line_drive' } })],
+          runners: [runner({ id: 14, end: '1B' })]
+        }),
+        later
+      ]
+    }
+    const pinned = plays(undefined)
+    /** The same plays, timed alike, with the first credit at `sf`. */
+    const naming = (sf: unknown): GumboPlay[] => {
+      const copy = structuredClone(pinned)
+      const credits = (copy[0].runners![0] as Event).credits as Event[]
+      credits[0] = { ...credits[0], position: sf }
+      return copy
+    }
+    const ballInPlay = (out: {
+      records: Map<number, TeamStationRecord>
+    }): unknown =>
+      out.records.get(0)?.actions.find(action => action.type === 'ballInPlay')
+
+    for (const [label, sf] of [
+      ['as an abbreviation', { abbreviation: 'SF' }],
+      ['raw', 'SF']
+    ] as const)
+      it(`reads it ${label} as no position, as the base did`, function () {
+        const sent = naming(sf)
+        const setup = importedSetup(sent, ROSTERS, TEAMS)
+        expect(setup).deep.equals(importedSetup(pinned, ROSTERS, TEAMS))
+        expect(setup.sides.home.defense).not.have.property('SF')
+        expect(setup.sides.home.defense['2B']).equals(14)
+        const converted = importedRecords(
+          { plays: sent, currentPlay: null },
+          context(sent)
+        )
+        const base = importedRecords(
+          { plays: pinned, currentPlay: null },
+          context(pinned)
+        )
+        expect(converted.records).deep.equals(base.records)
+        expect(converted.corrections).deep.equals(base.corrections)
+        expect(JSON.stringify(converted.corrections)).not.include('malformed')
+        expect(ballInPlay(converted)).deep.include({ fielder: 16 })
+      })
+
+    it('stands the starter at SF in a game that fields ten', function () {
+      const setup = importedSetup(
+        naming({ abbreviation: 'SF' }),
+        ROSTERS,
+        TEAMS,
+        {
+          ...BASEBALL_GAME_RULES.rules,
+          fielders: 10
+        }
+      )
+      expect(setup.sides.home.defense.SF).equals(14)
+      expect(setup.sides.home.defense.SS).equals(16)
+    })
+  })
+
   it('makes a player of everyone a play names, rosters or none', function () {
     const plays = [
       play({
@@ -1457,7 +1574,8 @@ describe('an outside feed', function () {
       gamePk: 'gam_feed',
       teams: TEAMS,
       setup: importedSetup(plays, { away: [], home: [] }, TEAMS),
-      final: true
+      final: true,
+      rules: BASEBALL_GAME_RULES
     }
     const out = importedRecords({ plays, currentPlay: null }, ctx)
     expect(out.records.size).equals(77)

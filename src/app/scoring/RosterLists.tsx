@@ -180,6 +180,7 @@ export function RosterLists({
   roomToCome,
   atOnce,
   moves,
+  positions,
   onHelp
 }: {
   /** The Defense tab, rather than the Lineup tab. */
@@ -197,6 +198,8 @@ export function RosterLists({
   /** The team as it stands came of a drop. */
   atOnce: boolean
   moves: RosterMoves
+  /** The game's positions, which the field draws. */
+  positions: readonly Position[]
   onHelp: () => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -290,6 +293,7 @@ export function RosterLists({
         {defense && (
           <DefensiveField
             defense={team.defense}
+            positions={positions}
             compact={compact}
             roomToCome={fieldRoomToCome}
             display={fieldName}

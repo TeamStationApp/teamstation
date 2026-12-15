@@ -4,12 +4,12 @@ import type { ErrorKind } from './actions'
 import { storedEventType } from './document'
 import { playerRef } from './lineup'
 import {
+  ALL_POSITIONS,
   type FielderRef,
   type GamePlay,
   type GameState,
   isPosition,
   type PlayerRef,
-  POSITIONS,
   type RunnerCredit
 } from './state'
 
@@ -29,7 +29,7 @@ import {
 export function positionOf(state: GameState, id: FielderRef): string {
   if (isPosition(id)) return id
   return (
-    POSITIONS.find(
+    ALL_POSITIONS.find(
       position => state.liveData.linescore.defense[position]?.id === id
     ) ?? ''
   )
@@ -122,7 +122,9 @@ const PLATE_APPEARANCE = new Set([
   'sac_fly',
   'sac_fly_double_play',
   'sac_bunt',
-  'sac_bunt_double_play'
+  'sac_bunt_double_play',
+  'ts_hr_over_limit',
+  'sac_slap'
 ])
 /** A plate appearance that does not count as an at-bat. */
 const NOT_AT_BAT = new Set([
@@ -134,7 +136,8 @@ const NOT_AT_BAT = new Set([
   'sac_fly',
   'sac_fly_double_play',
   'sac_bunt',
-  'sac_bunt_double_play'
+  'sac_bunt_double_play',
+  'sac_slap'
 ])
 const HITS = new Set(['single', 'double', 'triple', 'home_run'])
 const STRIKEOUTS = new Set([

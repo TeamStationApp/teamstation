@@ -1,4 +1,4 @@
-import { type Position, POSITIONS } from './state'
+import { ALL_POSITIONS, type Position } from './state'
 
 /**
  * How a dictation model names a player: by a tag of two letters and a digit,
@@ -112,7 +112,7 @@ export function taggedIds(text: string): Set<number> {
 export function fieldingIds(text: string): Map<Position, number> {
   const fielding = new Map<Position, number>()
   const line = /^Fielders: (.*)$/m.exec(text)?.[1] ?? ''
-  const positions = POSITIONS.join('|')
+  const positions = ALL_POSITIONS.join('|')
   // A comma inside a name ("Lee, Jr.") belongs to the name. An entry ends
   // at the comma before the next position.
   const split = new RegExp(`, (?=(?:${positions}) )`)
@@ -170,7 +170,10 @@ const SPOKEN_POSITIONS: Readonly<Record<string, Position>> = {
   third: '3B',
   '3rd baseman': '3B',
   '3rd base': '3B',
-  '3rd': '3B'
+  '3rd': '3B',
+  'short fielder': 'SF',
+  shortfielder: 'SF',
+  'extra fielder': 'EF'
 }
 
 /**
@@ -192,13 +195,13 @@ export function positionSaid(text: string): Position | undefined {
     .replace(/[\s-]+/g, ' ')
     .trim()
   const code = said.toUpperCase()
-  return (POSITIONS as readonly string[]).includes(code)
+  return (ALL_POSITIONS as readonly string[]).includes(code)
     ? (code as Position)
     : SPOKEN_POSITIONS[said]
 }
 
 /** A position written before a fielder's name: "SS Mike T. #27 (tag QV2)". */
-const POSITION_BEFORE = new RegExp(`^(?:${POSITIONS.join('|')})\\s+(?=\\S)`)
+const POSITION_BEFORE = new RegExp(`^(?:${ALL_POSITIONS.join('|')})\\s+(?=\\S)`)
 
 /**
  * The name a written game gives each tag, by tag: "Mike T." for "Batter: Mike

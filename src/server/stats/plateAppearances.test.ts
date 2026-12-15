@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { CALL_OF_PITCH_CODE } from '../../common/gumbo/reference'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
@@ -43,7 +44,9 @@ function start(): GameState {
   return freshGame(
     'g1',
     TEAMS,
-    newSetup(TEAMS, { away: side(AWAY, 'Away'), home: side(HOME, 'Home') })
+    newSetup(TEAMS, { away: side(AWAY, 'Away'), home: side(HOME, 'Home') }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 

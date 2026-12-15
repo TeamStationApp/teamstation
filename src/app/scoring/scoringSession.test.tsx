@@ -11,6 +11,7 @@ import {
   type TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
 import { playsLost } from '../../common/scoring/playsLost'
 import {
@@ -445,7 +446,8 @@ describe('saving from the scoring screen', function () {
         await GameSession.open(store, game.id, {
           gamePk: game.id,
           teams: teamsOf(game),
-          setup: startingSetup(game, away, home)
+          setup: startingSetup(game, away, home),
+          rules: BASEBALL_GAME_RULES
         })
     }
     await mount(client, source)
@@ -480,7 +482,8 @@ describe('saving from the scoring screen', function () {
         const session = await GameSession.open(store, game.id, {
           gamePk: game.id,
           teams: teamsOf(game),
-          setup: startingSetup(game, away, home)
+          setup: startingSetup(game, away, home),
+          rules: BASEBALL_GAME_RULES
         })
         // The server's copy of a new game reads back with its players in
         // another order, so the first read after a save finds the game
@@ -805,7 +808,8 @@ describe('saving from the scoring screen', function () {
           {
             gamePk: game.id,
             teams: teamsOf(game),
-            setup: startingSetup(game, away, home)
+            setup: startingSetup(game, away, home),
+            rules: BASEBALL_GAME_RULES
           },
           { now: () => clock.now() }
         )
@@ -940,7 +944,8 @@ describe('swapping from the scoring menu', function () {
         detail,
         scoringRoster(detail.awayTeamId === 'away' ? 1 : 10),
         scoringRoster(detail.homeTeamId === 'home' ? 10 : 1)
-      )
+      ),
+      rules: BASEBALL_GAME_RULES
     })
     const seed = await GameSession.open(store, 'g1', context(game))
     seed.apply({

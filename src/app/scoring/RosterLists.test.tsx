@@ -17,6 +17,7 @@ import { RosterEditor } from './RosterEditor'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 import { defenseRosterMinimum, RosterLists } from './RosterLists'
 import { initialScoringState } from './scoringMachine'
+import { POSITIONS } from './scoringTypes'
 
 const node = (label: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[aria-label="${label}"]`)
@@ -214,6 +215,7 @@ describe('the roster lists', function () {
         compact
         roomToCome={() => toCome}
         atOnce={false}
+        positions={POSITIONS}
         moves={{
           place: still,
           replace: still,

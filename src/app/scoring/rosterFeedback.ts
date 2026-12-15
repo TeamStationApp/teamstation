@@ -1,5 +1,5 @@
 import type { RosterPreview } from './rosterGesture'
-import { type Position, POSITIONS } from './scoringTypes'
+import { isPosition } from './scoringTypes'
 
 export interface RosterFeedbackCallbacks {
   ready: () => void
@@ -58,7 +58,7 @@ export class RosterFeedback {
     }
     const target =
       preview.target?.startsWith('defense-') === true &&
-      POSITIONS.includes(preview.target.slice(8) as Position)
+      isPosition(preview.target.slice(8))
         ? preview.target
         : undefined
     if (target !== this.target) {

@@ -39,6 +39,7 @@ import {
 } from '../../../common/planPdf'
 import { type PlanSameDay, planWarnings } from '../../../common/planWarnings'
 import type { PlayingTimeRules } from '../../../common/playingTimeRules'
+import { BASEBALL_GAME_RULES } from '../../../common/scoring/gameRules'
 import { ButtonIcon } from '../../components/ButtonIcon'
 import { Reveal, useLeaving } from '../../components/Reveal'
 import { TickerText } from '../../components/TickerText'
@@ -54,6 +55,7 @@ import {
   useRosterGesture
 } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
+import { positionsFor } from '../scoringTypes'
 import { HeldSheet } from '../useHeldSheet'
 import { SettledListContext } from '../useSettledCards'
 import {
@@ -1661,6 +1663,9 @@ function PlanSheet({
                 top: pickerTop,
                 left: pickerLeft,
                 props: {
+                  // The team's positions: baseball's until its rules reach
+                  // the plan.
+                  positions: positionsFor(BASEBALL_GAME_RULES.rules),
                   title: sprintf(
                     lstrings.plan_assign_title,
                     planBatterLabel(batters[picking.row]),

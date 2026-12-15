@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -87,7 +88,7 @@ describe('persisted radar speeds', function () {
     const session = await ScoringSession.open(
       { load, save },
       id,
-      { gamePk: id, ...context },
+      { gamePk: id, ...context, rules: BASEBALL_GAME_RULES },
       {
         now: () => new Date(time),
         setTimer: () => null,

@@ -3,13 +3,13 @@ import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
 import {
+  ALL_POSITIONS,
   copyState,
   type GamePlay,
   type GameSetup,
   type GameState,
   type GameTeam,
   type PlayEvent,
-  POSITIONS,
   setupOf,
   type Side
 } from './state'
@@ -151,7 +151,7 @@ export function appearedBySide(state: GameState): Record<Side, Set<number>> {
       if (event.replacedPlayer != null) waiting.delete(event.replacedPlayer.id)
       if (toBase(event)) waiting.set(id, batting)
       else if (
-        POSITIONS.some(position => position === event.position) &&
+        ALL_POSITIONS.some(position => position === event.position) &&
         state.gameData.players[id]?.teamId ===
           state.gameData.teams[top ? 'home' : 'away'].id
       )
@@ -308,9 +308,9 @@ export function reconcileRoster(
       team.battingOrder.length === 0
         ? 0
         : beforeDue.length % team.battingOrder.length
-    for (const position of POSITIONS) {
+    for (const position of ALL_POSITIONS) {
       const id = team.defense[position]
-      if (id == null || !available.has(id)) team.defense[position] = null
+      if (id != null && !available.has(id)) team.defense[position] = null
     }
   }
   return next

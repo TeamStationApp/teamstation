@@ -17,6 +17,7 @@ import {
 } from '../../test/scoringGames'
 import { dictatedAction, type ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { ScoringSession } from './session'
 import { type GameState, setupOf } from './state'
 
@@ -177,7 +178,12 @@ describe('an override that lists the bases', function () {
 })
 
 describe('an override saved before it could keep the runners', function () {
-  const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+  const context = {
+    gamePk: 'g1',
+    teams: TEAMS,
+    setup: setupOf(game()),
+    rules: BASEBALL_GAME_RULES
+  }
   const open = async (
     store: ReturnType<typeof memoryStore>
   ): Promise<ScoringSession> =>

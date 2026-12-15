@@ -3,6 +3,7 @@ import { type Kysely, type Selectable, sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { storedGuests } from '../../common/guests'
 import {
   asPostEventsBody,
@@ -201,7 +202,8 @@ describe('swapping a game’s home and away teams', function () {
   const contextFor = (id: string, swapped = false): SessionContext => ({
     gamePk: id,
     teams: swapped ? { home: TEAMS.away, away: TEAMS.home } : TEAMS,
-    setup: swapped ? exchanged(setupOf(fixture())) : setupOf(fixture())
+    setup: swapped ? exchanged(setupOf(fixture())) : setupOf(fixture()),
+    rules: BASEBALL_GAME_RULES
   })
   const open = async (id: string, swapped = false): Promise<ScoringSession> =>
     await ScoringSession.open(store(id), id, contextFor(id, swapped), {

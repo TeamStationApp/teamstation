@@ -51,9 +51,7 @@ function setup(): LegacySetup {
     players: ids,
     battingOrder: [...ids],
     battingIndex: 0,
-    defense: Object.fromEntries(
-      POSITIONS.map(position => [position, null])
-    ) as LegacySetup['sides']['away']['defense'],
+    defense: Object.fromEntries(POSITIONS.map(position => [position, null])),
     pitchCounts: {}
   })
   return {

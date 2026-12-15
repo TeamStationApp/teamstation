@@ -7,6 +7,7 @@ import type { GameScoreboard } from '../scoreboard'
 import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { freshGame, newSetup } from './lineup'
 import { nextDecision } from './rules'
 import { scoreboardOfGame } from './scoreboardOf'
@@ -44,7 +45,13 @@ const setup = newSetup(TEAMS, {
 
 /** The board at each named point of the fixture. */
 function snapshots(): Record<string, GameScoreboard> {
-  let state: GameState = freshGame('g1', TEAMS, setup)
+  let state: GameState = freshGame(
+    'g1',
+    TEAMS,
+    setup,
+    undefined,
+    BASEBALL_GAME_RULES
+  )
   const out: Record<string, GameScoreboard> = {}
   for (const entry of situationEntries()) {
     if ('point' in entry) {
@@ -105,7 +112,7 @@ describe('what a scored game puts on its scoreboard', function () {
   })
 
   it('shows no pitcher and no count for a game with nobody in the field', function () {
-    const empty = freshGame('g2', TEAMS, setup)
+    const empty = freshGame('g2', TEAMS, setup, undefined, BASEBALL_GAME_RULES)
     empty.liveData.linescore.defense.P = null
     empty.liveData.linescore.offense.batter = null
     expect(scoreboardOfGame(empty)).includes({
@@ -118,7 +125,7 @@ describe('what a scored game puts on its scoreboard', function () {
   })
 
   it("shows the batter's hits and at-bats in this game, and keeps them while the next at-bat is open", function () {
-    const fresh = freshGame('g3', TEAMS, setup)
+    const fresh = freshGame('g3', TEAMS, setup, undefined, BASEBALL_GAME_RULES)
     const leadoff = fresh.liveData.linescore.offense.batter?.id
     if (leadoff == null) throw new Error('Missing leadoff batter')
     const back = (state: GameState): GameState => {

@@ -25,7 +25,7 @@ import { DEFENSE_LOCATIONS } from '../DefensiveField'
 import { DefensiveFieldArt } from '../DefensiveFieldArt'
 import { measureRosterView } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
-import { type Position, POSITIONS } from '../scoringTypes'
+import type { Position } from '../scoringTypes'
 import {
   enlargedRect,
   type PickerTarget,
@@ -171,8 +171,8 @@ const pointOf = (event: GestureResponderEvent): PlanPoint => ({
 })
 
 /**
- * The small field the plan assigns from: the nine positions over the Defense
- * tab's field, P on the mound and the infielders slid along their base
+ * The small field the plan assigns from: the team's positions (`positions`)
+ * over the Defense tab's field, P on the mound and the infielders slid along their base
  * paths, with DH, EH and Bench in a row beneath. The cell's own value is
  * lit, and so is the target under a finger dragging onto it, which an
  * enlarged box, drawn above it, shows clear of the finger. A tap writes a
@@ -189,6 +189,7 @@ const pointOf = (event: GestureResponderEvent): PlanPoint => ({
  */
 export function PlanFieldPicker({
   title,
+  positions,
   value,
   over: overNow,
   width = PLAN_PICKER_WIDTH,
@@ -203,6 +204,8 @@ export function PlanFieldPicker({
   measureRef
 }: {
   title: string
+  /** The positions the team fields, one target each. */
+  positions: readonly Position[]
   value: PlanCell
   over?: PlanCell | null
   width?: number
@@ -236,7 +239,7 @@ export function PlanFieldPicker({
   ended.current = onGone
   const targets = useCallback(async (): Promise<PickerTarget[]> => {
     const at = await measureRosterView(card.current)
-    return [...POSITIONS, ...OTHERS.map(({ value }) => value)].map(target => {
+    return [...positions, ...OTHERS.map(({ value }) => value)].map(target => {
       const rect = targetRect(target, fieldWidth, locations)
       return {
         value: target,
@@ -247,7 +250,7 @@ export function PlanFieldPicker({
         }
       }
     })
-  }, [fieldWidth, locations])
+  }, [fieldWidth, locations, positions])
   useEffect(() => {
     if (measureRef == null || !shown) return
     measureRef.current = targets
@@ -398,7 +401,7 @@ export function PlanFieldPicker({
         }}
       >
         <DefensiveFieldArt />
-        {POSITIONS.map(position => {
+        {positions.map(position => {
           const [x, y] = locations[position]
           return (
             <View

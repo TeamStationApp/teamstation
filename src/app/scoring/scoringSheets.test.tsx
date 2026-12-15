@@ -40,7 +40,7 @@ import { ScoringScreen } from './ScoringScreen'
 import { playerRef } from './scoringSelectors'
 import { ScoringSheet } from './ScoringSheet'
 import { memoryStore, type ScoringSource } from './scoringSource'
-import type { ScoringSessionState } from './scoringTypes'
+import { isPosition, type ScoringSessionState } from './scoringTypes'
 let root: Root | undefined
 /** What Add to Roster and Add as Pool Player sent, in order. */
 const existingSent: unknown[] = []

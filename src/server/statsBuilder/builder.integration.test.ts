@@ -3,6 +3,7 @@ import { Kysely, PostgresDialect, type Selectable, sql } from 'kysely'
 import { after, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import type { PitchCall, ScoringAction } from '../../common/scoring/actions'
@@ -591,7 +592,7 @@ describe('statsBuilder drain', function () {
     const build = async (
       sheetPinchHitter: boolean
     ): Promise<Map<number, Selectable<GamePlayerStatsTable>>> => {
-      let state = freshGame('g1', TEAMS, setup)
+      let state = freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES)
       const actions: ScoringAction[] = []
       for (const step of steps(sheetPinchHitter))
         for (const action of step(state)) {
