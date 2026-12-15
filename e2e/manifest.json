@@ -50943,6 +50943,141 @@
       "file": "e2e/tests/schedule/auto-scheduler/constraint-saves.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/date-windows#add-and-remove",
+      "title": "Date windows, blackout dates and date ranges, the same on every screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/BluePillButton.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/date-windows",
+      "file": "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/date-windows#date-rows",
+      "title": "Date windows, blackout dates and date ranges, the same on every screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/BluePillButton.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/date-windows",
+      "file": "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/date-windows#same-everywhere",
+      "title": "Date windows, blackout dates and date ranges, the same on every screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/BluePillButton.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/date-windows",
+      "file": "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/exact-counts#no-webassembly",
       "title": "The Auto-Scheduler builds a packed league at its exact counts on the web, fetching its engine only on Build and telling a browser that cannot run it so",
       "kind": "e2e",
@@ -51905,7 +52040,7 @@
         "src/app/screens/SeasonScheduleGrid.tsx",
         "src/app/screens/ScheduleSeasonScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/common/seasonScheduling.ts",
         "src/server/routes/schedulingSetup.ts"
       ],
@@ -52345,7 +52480,7 @@
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/common/clockText.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
@@ -52400,7 +52535,7 @@
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/common/clockText.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
@@ -52455,7 +52590,7 @@
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/common/clockText.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
@@ -52510,7 +52645,7 @@
         "src/app/components/weekSchedule*.ts",
         "src/app/components/weekSchedule*.tsx",
         "src/app/hooks/useLatestSave.ts",
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/common/clockText.ts",
         "src/app/screens/FieldScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
@@ -52560,7 +52695,7 @@
       "title": "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
       "kind": "e2e",
       "covers": [
-        "src/app/components/TimeWindowsEditor.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/app/screens/ScheduleSeasonScreen.tsx",
         "src/app/screens/AutoSchedulerScreen.tsx",
         "src/common/windowPeriods.ts",
@@ -52985,6 +53120,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
         "src/common/practiceSettings.ts",
@@ -53021,6 +53157,7 @@
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/components/DateWindowsEditor.tsx",
         "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
         "src/common/practiceSettings.ts",

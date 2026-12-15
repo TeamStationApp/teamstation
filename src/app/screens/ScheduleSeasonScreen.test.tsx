@@ -9,18 +9,14 @@ import type {
   SetupField,
   SetupSeason
 } from '../../common/seasonScheduling'
+import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
-  mount,
-  press,
-  rowTextColor,
-  settle,
-  text,
-  unmount
-} from '../../test/gameFormDom'
-import {
-  chooseCalendarDate,
+  addDateWindow,
   chooseDateRange,
+  datesRow,
   hasLabel,
+  openDates,
+  redate,
   tapLabel,
   tapText,
   venueDetail,
@@ -66,6 +62,12 @@ const SEASON: SetupSeason = {
   }
 }
 
+/** The week a window is added with. */
+const ALL_DAY = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+  weekday,
+  start: '00:00',
+  end: '24:00'
+}))
 const EVENINGS = [{ weekday: 2, start: '17:30', end: '21:00' }]
 const LATER = [{ weekday: 2, start: '18:00', end: '21:00' }]
 
@@ -85,6 +87,14 @@ const PLAYOFFS: SetupSeason = {
   participants: 0,
   exhibitionTeams: 0,
   settings: { ...SEASON.settings, endsOn: '2027-05-31' }
+}
+
+const PLAYOFFS_WITH_WINDOWS: SetupSeason = {
+  ...PLAYOFFS,
+  settings: {
+    ...PLAYOFFS.settings,
+    windows: [{ from: '2027-03-01', until: '2027-05-31', hours: LATER }]
+  }
 }
 
 function fakeClient(
@@ -466,7 +476,9 @@ describe('a season of the next schedule', () => {
       </ScopedThemeProvider>
     )
     await settle(50)
-    expect(rowTextColor('Starts')).equals('rgb(31, 36, 24)')
+    const [title] = datesRow(WEEK).querySelectorAll<HTMLElement>('[dir="auto"]')
+    expect(title.textContent).equals('Dates')
+    expect(getComputedStyle(title).color).equals('rgb(31, 36, 24)')
   })
 
   it('loads after a failure, and says when the season has left the league', async () => {
@@ -484,32 +496,35 @@ describe('a season of the next schedule', () => {
     const fake = fakeClient(SEASON)
     await show(fake.client)
     expect(text()).includes('No time windows. No games can be scheduled.')
-    await tapText('Add another time window')
+    await addDateWindow('2027-03-01', '2027-07-31')
     await settle(20)
-    // A season's first window runs to its last day; every window ends.
+    // Every day is on, all day, until its hours are set.
     expect(fake.saves.at(-1)?.windows).deep.equals([
-      { from: '2027-03-01', until: '2027-07-31', hours: [] }
+      { from: '2027-03-01', until: '2027-07-31', hours: ALL_DAY }
     ])
-    // A day turned on is open all day, saved after the idle.
-    await toggleDay(WEEK, 'Saturday')
+    expect(text()).not.includes('No time windows.')
     expect(day('Saturday')).equals('12:00 AM to 12:00 AM')
+    // A day turned off is saved after the idle.
+    await toggleDay(WEEK, 'Saturday')
     await settle(1600)
-    const open = [{ weekday: 6, start: '00:00', end: '24:00' }]
+    const open = ALL_DAY.filter(hours => hours.weekday !== 6)
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-07-31', hours: open }
     ])
     expect(notices.at(-1)).equals('Time windows saved.')
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-01')
+    // A window over another is refused, and splits nothing.
+    await addDateWindow('2027-06-01', '2027-07-31')
     await settle(20)
-    // The new period starts as a copy of the one it splits.
+    expect(text()).includes('Periods of game windows can’t overlap.')
+    expect(fake.saves).length(2)
+    await redate(WEEK, '2027-03-01', '2027-05-31')
+    await addDateWindow('2027-06-01', '2027-07-31')
+    await settle(20)
+    expect(text()).not.includes('can’t overlap')
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-05-31', hours: open },
-      { from: '2027-06-01', until: '2027-07-31', hours: open }
+      { from: '2027-06-01', until: '2027-07-31', hours: ALL_DAY }
     ])
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-01')
-    expect(text()).includes('A period already starts on that date.')
     await tapLabel('Remove Windows from Monday, March 1, 2027')
     await settle(20)
     expect(fake.saves.at(-1)?.windows.map(period => period.from)).deep.equals([
@@ -517,7 +532,7 @@ describe('a season of the next schedule', () => {
     ])
   })
 
-  it('splits a dated period when a period is added from a date inside it', async () => {
+  it('refuses a window added inside a dated one', async () => {
     const dated = [
       { from: '2027-03-01', until: '2027-05-31', hours: EVENINGS },
       PERIODS[1]
@@ -527,19 +542,14 @@ describe('a season of the next schedule', () => {
       settings: { ...SEASON.settings, windows: dated }
     })
     await show(fake.client)
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-04-15')
+    await addDateWindow('2027-04-15', '2027-05-31')
     await settle(20)
-    expect(text()).not.includes('can’t overlap')
-    expect(fake.saves.at(-1)?.windows).deep.equals([
-      { from: '2027-03-01', until: '2027-04-14', hours: EVENINGS },
-      { from: '2027-04-15', until: '2027-05-31', hours: EVENINGS },
-      // An older open window gets the season's last day as its end.
-      { ...PERIODS[1], until: '2027-07-31' }
-    ])
-    expect(text()).includes('Mar 1 – Apr 14')
-    expect(text()).includes('Apr 15 – May 31')
-    expect(notices).deep.equals(['Time windows saved.'])
+    expect(text()).includes('Periods of game windows can’t overlap.')
+    expect(fake.saves).deep.equals([])
+    expect(notices).deep.equals([])
+    expect(text()).includes('Mar 1 – May 31')
+    expect(text()).includes('From Jun 1')
+    expect(text()).not.includes('Apr 15')
   })
 
   it('moves a period’s end, and has no way to leave one without an end', async () => {
@@ -554,35 +564,29 @@ describe('a season of the next schedule', () => {
     await show(fake.client)
     expect(text()).includes('Mar 1 – May 31')
     expect(text()).includes('Jun 1 – Jul 31')
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    expect(hasLabel('Choose 2027-05-31')).equals(true)
+    await openDates(WEEK)
+    // Its calendar opens on the window's own dates.
+    expect(hasLabel('2027-03-01')).equals(true)
+    expect(text().split('Mar 1, 2027 – May 31, 2027')).length(3)
     // A season's window always ends.
     expect(text()).not.includes('No end date')
-    await chooseCalendarDate('2027-05-20')
+    await chooseDateRange('2027-03-01', '2027-05-20')
     await settle(20)
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-05-20', hours: EVENINGS },
       bounded[1]
     ])
     expect(text()).includes('Mar 1 – May 20')
-    expect(text()).includes('Thursday, May 20, 2027')
+    expect(text()).includes('Mar 1, 2027 – May 20, 2027')
     expect(notices).deep.equals(['Time windows saved.'])
     // An end date on or after the next period's start is refused here.
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-06-01')
+    await redate(WEEK, '2027-03-01', '2027-06-01')
     await settle(20)
     expect(fake.saves).length(1)
     expect(text()).includes('Periods of game windows can’t overlap.')
-    // So is one before the period's start.
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-02-27')
-    expect(text()).includes(
-      'End each period of game windows on or after the day it starts.'
-    )
-    expect(fake.saves).length(1)
-    // The last period's calendar opens on its own last day.
-    await tapLabel('Change the end of Windows from Tuesday, June 1, 2027')
-    expect(hasLabel('Choose 2027-07-31')).equals(true)
+    // The last period's calendar opens on its own first month.
+    await openDates('Windows from Tuesday, June 1, 2027')
+    expect(hasLabel('2027-06-01')).equals(true)
     await tapText('Cancel')
     expect(fake.saves).length(1)
   })
@@ -601,27 +605,22 @@ describe('a season of the next schedule', () => {
     })
     await show(fake.client)
     expect(text()).includes('Dec 20 – Jan 10, 2028')
-    await tapLabel('Change the start of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-03-08')
+    expect(text()).includes('From Mar 1')
+    await redate(WEEK, '2027-03-08', '2027-12-19')
     await settle(20)
-    expect(fake.saves.at(-1)?.windows.map(period => period.from)).deep.equals([
-      '2027-03-08',
-      '2027-12-20'
+    expect(
+      fake.saves
+        .at(-1)
+        ?.windows.map(({ from, until, hours }) => [from, until, hours])
+    ).deep.equals([
+      ['2027-03-08', '2027-12-19', EVENINGS],
+      ['2027-12-20', '2028-01-10', LATER]
     ])
     expect(notices).deep.equals(['Time windows saved.'])
-    // The window that had no end now ends before the next one starts.
-    expect(fake.saves.at(-1)?.windows[0].until).equals('2027-12-19')
-    // A start past its own end is refused.
-    await tapLabel('Change the start of Windows from Monday, March 8, 2027')
-    await chooseCalendarDate('2028-01-20')
-    await settle(20)
-    expect(text()).includes(
-      'End each period of game windows on or after the day it starts.'
-    )
-    expect(fake.saves).length(1)
+    expect(text()).includes('Mar 8 – Dec 19')
   })
 
-  it('runs a window added after the last one to the season’s own last day', async () => {
+  it('adds a window to the season’s own last day', async () => {
     const fake = fakeClient({
       ...SEASON,
       seasonDates: { startsOn: '2027-03-01', endsOn: '2027-08-31' },
@@ -633,13 +632,28 @@ describe('a season of the next schedule', () => {
       }
     })
     await show(fake.client)
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-15')
+    await addDateWindow('2027-06-15', '2027-08-31')
     await settle(20)
     expect(fake.saves.at(-1)?.windows.at(-1)).deep.includes({
       from: '2027-06-15',
       until: '2027-08-31'
     })
+  })
+
+  it('offers a copy from another season centred under the pill that adds a window', async () => {
+    await show(fakeClient(TUESDAYS, { others: [PLAYOFFS_WITH_WINDOWS] }).client)
+    const [pill, copy] = ['Add date window', 'Copy from another season'].map(
+      label =>
+        [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+          node => node.textContent === label
+        )!
+    )
+    const row = copy.parentElement!
+    expect(getComputedStyle(row).alignItems).equals('center')
+    // Its row follows the editor's, whose last part is the pill's row.
+    const editor = pill.parentElement!.parentElement!
+    expect(editor.lastElementChild).equals(pill.parentElement)
+    expect(editor.nextElementSibling).equals(row)
   })
 
   it('replaces a short window with a longer copy, bounded by the season’s own dates', async () => {
@@ -823,7 +837,7 @@ describe('a season of the next schedule', () => {
         'time zone'
       ])
         expect(text(), timezone).not.includes(named)
-      await tapText('Add another time window')
+      await addDateWindow('2027-03-01', '2027-07-31')
       await settle(20)
       await press('Add blackout dates')
       await chooseDateRange('2027-04-17', '2027-04-17')
@@ -982,14 +996,12 @@ describe('a season of the next schedule', () => {
     }
     await openDay('Saturday')
     await openDay('Sunday')
-    const starts = document.querySelector(
-      '[aria-label="Change the start of Windows from Monday, March 1, 2027"]'
-    )!
+    const dates = datesRow(WEEK)
     await copy()
     // The copy takes the place of the change still waiting, shown at once
     // in an editor drawn anew.
     expect(saves).length(1)
-    expect(starts.isConnected).equals(false)
+    expect(dates.isConnected).equals(false)
     expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
     expect(day('Sunday')).equals('Closed')
     await saves[0].answer()

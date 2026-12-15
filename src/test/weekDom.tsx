@@ -100,7 +100,18 @@ export function committedProps(
     props: Record<string, unknown>
   ) => boolean
 ): Array<Record<string, unknown>> {
-  let host: Element | null = weekRoot(label)
+  return committedPropsAround(weekRoot(label), matches)
+}
+
+/** `committedProps`, read from the root around any element it holds. */
+export function committedPropsAround(
+  element: Element,
+  matches: (
+    fiber: Pick<Fiber, 'elementType'>,
+    props: Record<string, unknown>
+  ) => boolean
+): Array<Record<string, unknown>> {
+  let host: Element | null = element
   let key: string | undefined
   while (host != null) {
     key = Object.keys(host).find(name => name.startsWith('__reactContainer'))

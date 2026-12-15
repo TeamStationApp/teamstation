@@ -257,6 +257,29 @@ describe('shared calendar, five-minute wheels and timezone autocomplete', () => 
       'GMT+0 · 11:30 PM now'
     )
   })
+  it('lays a month out from Monday', async () => {
+    await render()
+    await pressSchedule('[data-testid="event-schedule-date"]')
+    const cells = (first: string): Element[] => [
+      ...document.querySelector(`[aria-label="Choose ${first}"]`)!
+        .parentElement!.children
+    ]
+    const column = (first: string): number =>
+      cells(first).findIndex(
+        cell => cell.getAttribute('aria-label') === `Choose ${first}`
+      ) - 7
+    // April 2027 starts on a Thursday.
+    expect(
+      cells('2027-04-01')
+        .slice(0, 7)
+        .map(cell => cell.textContent)
+    ).deep.equals(['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'])
+    expect(column('2027-04-01')).equals(3)
+    // August 2027 starts on a Sunday, after six blanks.
+    for (let month = 4; month < 8; month++) await pressSchedule('Next month')
+    expect(column('2027-08-01')).equals(6)
+    await pressSchedule('Cancel date picker')
+  })
   it('chooses a month from a grid of plain cells', async () => {
     await render()
     await pressSchedule('[data-testid="event-schedule-date"]')

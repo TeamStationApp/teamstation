@@ -64,6 +64,10 @@ export interface Theme {
   clearIconBackgroundColor: string
   clearIconColor: string
   buttonTextColor: string
+  /** `Button`'s `dark` kind: black with white text, reversed in a dark theme. */
+  darkButtonColor: string
+  darkButtonPressedColor: string
+  darkButtonTextColor: string
   /** The Score action on a game's hero. */
   scoreActionColor: string
   /** The blue pill of the Videos tab's camera setup. */

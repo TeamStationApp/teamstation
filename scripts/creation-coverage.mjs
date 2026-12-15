@@ -218,7 +218,9 @@ const uiSuites = [
   'src/app/screens/gameDraft.test.ts',
   'src/app/screens/AccountScreen.test.tsx',
   'src/app/screens/expandedStats.test.tsx',
-  'src/app/components/RolesModal.test.tsx'
+  'src/app/components/RolesModal.test.tsx',
+  'src/app/components/DateRangePicker.test.tsx',
+  'src/app/components/DateRangeRow.test.tsx'
 ]
 const temp = resolve(report, 'tmp')
 mkdirSync(temp, { recursive: true })

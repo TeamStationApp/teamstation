@@ -31,7 +31,7 @@ import {
  * range; the season's page sets its field size, disabling a field that size
  * cannot use, and its fields, with none chosen stopping a run; its title
  * hands off to the header. On an iPad the weekly maximum takes a number from
- * the keyboard and the season's page adds a dated window period.
+ * the keyboard and the season's page moves a date window's start.
  */
 
 /** Waits for a grid cell to be open with all of its number selected. */
@@ -263,16 +263,23 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
   await m.takeScreenshot(ctx.artifact('constraints-ios-after.png'))
   const settings = await storedSettings(ctx, ids.season)
   expect(settings?.maxGamesOnWeekdays).equals(2)
+  // The season's second window is moved to start a day later.
+  const dates = {
+    text: literal('Dates of Windows from Tuesday, June 1, 2027: ') + '.*'
+  }
   await m.scrollUntilVisible({
-    element: { text: 'Add another time window' },
+    element: dates,
     centerElement: true,
     timeout: 20000
   })
-  await tap('Add another time window')
-  await m.assertVisible({ text: 'Use date', timeout: 30000 })
-  await tap('Choose 2027-06-02')
+  await m.tapOn({ ...dates, timeout: 20000 })
+  await m.waitForAnimationToEnd()
+  await m.assertVisible({ text: 'Use this range', timeout: 30000 })
+  await tap('2027-06-02')
+  await tap('Next month')
+  await tap('2027-07-31')
   await m.takeScreenshot(ctx.artifact('constraints-ios-date.png'))
-  await tap('Use date')
+  await tap('Use this range')
   await ctx.checkpoint(
     'dated-period-added',
     {
@@ -285,12 +292,13 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
       ],
       readBack: async () => {
         // The screen shows the window from the tap, before its save
-        // answers: read until its row is stored.
+        // answers: read until it is stored.
         await eventually(async () => {
           const after = await storedSettings(ctx, ids.season)
-          expect(after?.windows.length, 'stored windows').greaterThan(
+          expect(after?.windows.length, 'stored windows').equals(
             settings!.windows.length
           )
+          expect(after?.windows[1].from).equals('2027-06-02')
         })
       }
     },
@@ -308,7 +316,7 @@ export default defineHarness({
     'src/app/screens/SeasonScheduleGrid.tsx',
     'src/app/screens/ScheduleSeasonScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
-    'src/app/components/TimeWindowsEditor.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
     'src/common/seasonScheduling.ts',
     'src/server/routes/schedulingSetup.ts'
   ],

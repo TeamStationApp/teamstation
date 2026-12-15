@@ -1,9 +1,9 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, Text } from 'react-native'
 
 import { elevationFor } from '../theme/elevation'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { Button } from './Button'
+import { BluePillButton } from './BluePillButton'
 
 export function AddEventCard({
   onPress,
@@ -12,21 +12,15 @@ export function AddEventCard({
   onPress: () => void
   variant?: 'event' | 'game'
 }): React.ReactElement {
-  const theme = useTheme()
-  const styles = getStyles(theme)
-  // Centred by a row of its own: a list footer on the web is a plain block,
-  // where the button's own alignment does nothing.
+  const styles = getStyles(useTheme())
   if (variant === 'game')
     return (
-      <View style={styles.gameRow}>
-        <Button
-          label="Add Game"
-          accessibilityLabel="Add Game"
-          testID="add-game-button"
-          color={theme.scoreActionColor}
-          onPress={onPress}
-        />
-      </View>
+      <BluePillButton
+        label="Add Game"
+        accessibilityLabel="Add Game"
+        testID="add-game-button"
+        onPress={onPress}
+      />
     )
   return (
     <Pressable
@@ -41,9 +35,6 @@ export function AddEventCard({
   )
 }
 const getStyles = cacheStyles((theme: Theme) => ({
-  gameRow: {
-    alignItems: 'center' as const
-  },
   card: {
     alignSelf: 'stretch' as const,
     alignItems: 'center' as const,

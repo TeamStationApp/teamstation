@@ -35,12 +35,12 @@ import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
+import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { useSceneReveals } from '../components/sceneShown'
-import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
@@ -558,9 +558,10 @@ export function VenueScreen({
             <Text style={styles.sentence}>
               Fields use these hours unless they set their own.
             </Text>
-            <TimeWindowsEditor
+            <DateWindowsEditor
               label="Default hours"
               value={defaultWindows}
+              empty="No time windows. No games can be scheduled."
               disabled={busy}
               saving={
                 venue.pending != null && 'defaultWindows' in venue.pending

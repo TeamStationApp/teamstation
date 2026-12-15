@@ -260,20 +260,15 @@ describe('addresses', function () {
         parseRoute(`/groups/${kind}/g1/settings/create-player`, '')
       ).deep.include({ name: 'groupSettings', kind, id: 'g1' })
   })
-  it('round-trips a season’s date-range screen, which no team or league has', () => {
-    const route: Route = {
-      name: 'seasonTimeFrame',
-      kind: 'season',
-      id: 'sea 1'
-    }
-    expect(routePath(route)).equals(
-      '/groups/season/sea%201/settings/time-frame'
-    )
-    expect(roundTrip(route)).deep.equals(route)
+  it('opens a season’s settings at the address its date range once had', () => {
+    // Older apps and answers still link it; the dates are a row there now.
+    expect(
+      parseRoute('/groups/season/sea%201/settings/time-frame', '')
+    ).deep.equals({ name: 'groupSettings', kind: 'season', id: 'sea 1' })
     // A team return is a team's; a season carries none.
     expect(
       parseRoute('/groups/season/sea1/settings/time-frame', 'team=alias')
-    ).deep.equals({ name: 'seasonTimeFrame', kind: 'season', id: 'sea1' })
+    ).deep.equals({ name: 'groupSettings', kind: 'season', id: 'sea1' })
     for (const kind of ['team', 'league'] as const)
       expect(
         parseRoute(`/groups/${kind}/g1/settings/time-frame`, '')

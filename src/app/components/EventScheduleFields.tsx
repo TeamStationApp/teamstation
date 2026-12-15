@@ -14,6 +14,7 @@ import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
+import { blanksBefore, WEEKDAY_LETTERS } from './calendarWeek'
 import { CancelAction } from './CancelAction'
 import { browserNavigator, isIosWebKit } from './iosWebKit'
 import { Modal } from './Modal'
@@ -230,7 +231,7 @@ export function CalendarPicker({
     Number(yearText) <= 9999
   const year = validYear ? Number(yearText) : Number(value.slice(0, 4))
   const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate()
-  const blanks = new Date(Date.UTC(year, month, 1)).getUTCDay()
+  const blanks = blanksBefore(new Date(Date.UTC(year, month, 1)).getUTCDay())
   const step = (delta: number): void => {
     const next = new Date(Date.UTC(year, month + delta, 1))
     if (next.getUTCFullYear() < 1900 || next.getUTCFullYear() > 9999) return
@@ -309,7 +310,7 @@ export function CalendarPicker({
         </View>
       ) : (
         <View style={styles.grid}>
-          {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map(name => (
+          {WEEKDAY_LETTERS.map(name => (
             <Text key={name} style={styles.weekday}>
               {name}
             </Text>

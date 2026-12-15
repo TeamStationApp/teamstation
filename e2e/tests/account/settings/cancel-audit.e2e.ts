@@ -112,15 +112,14 @@ export default defineHarness({
       await go(
         opened,
         opened.web,
-        `/groups/season/${opened.ids.seasonA}/settings/time-frame`,
-        'Custom'
+        `/groups/season/${opened.ids.seasonA}/settings`,
+        'Time frame'
       )
-      // The date range picker opens under Custom (SeasonTimeFrameScreen),
-      // whose row (ListRow: `title, subtitle`) names the range only when it
-      // is no season's. A role with text matches the whole accessible name
-      // exactly, never as a pattern, so the row is found by its label.
+      // The date range picker opens from the Time frame row, whose name ends
+      // in the season's dates. A role with text matches the whole accessible
+      // name exactly, never as a pattern, so the row is found by its label.
       await opened.web.m.tapOn({
-        css: '[role="button"]:is([aria-label="Custom"], [aria-label^="Custom, "])',
+        css: '[role="button"][aria-label^="Time frame: "]',
         timeout: 15000
       })
       await audit(ctx, opened, 'date-range', 'Use this range')

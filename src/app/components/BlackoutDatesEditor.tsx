@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import {
@@ -26,15 +26,17 @@ import { RadioMark } from './RadioMark'
 import { settingRowStyles } from './settings/settingRowStyles'
 import { SettingToggleRow } from './settings/SettingToggleRow'
 
+const LONG_DATE = new Intl.DateTimeFormat('en', {
+  timeZone: 'UTC',
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+  year: 'numeric'
+})
+
 /** "2027-07-04" as "Sunday, July 4, 2027". */
 export function dateLabel(date: string): string {
-  return new Intl.DateTimeFormat('en', {
-    timeZone: 'UTC',
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-    year: 'numeric'
-  }).format(new Date(`${date}T12:00:00Z`))
+  return LONG_DATE.format(new Date(`${date}T12:00:00Z`))
 }
 
 /**
@@ -63,26 +65,75 @@ export function blackoutRangeLabel({ from, to }: DateRange): {
   }
 }
 
+const NO_SPANS: TimedBlackout[] = []
+const sameDay = (a: string, b: string): boolean => a === b
+const sameSpan = (a: TimedBlackout, b: TimedBlackout): boolean =>
+  a.date === b.date && a.start === b.start && a.end === b.end
+
 /**
- * Whole-day ranges and partial closures in calendar order. Memoized: a host
- * drawing for something else, with the same lists and removes, draws no row.
+ * The list as last drawn while the one given says the same: a save's answer,
+ * all new objects, then draws no card.
  */
-export const BlackoutRangeList = React.memo(function BlackoutRangeList({
-  dates,
-  timedValue = [],
-  onRemove,
-  onRemoveTimed
-}: {
+function useKeptList<T>(
+  value: readonly T[],
+  same: (a: T, b: T) => boolean
+): readonly T[] {
+  const drawn = useRef(value)
+  const kept = useMemo(() => {
+    const before = drawn.current
+    return before.length === value.length &&
+      value.every((item, index) => same(item, before[index]))
+      ? before
+      : value
+  }, [value, same])
+  useLayoutEffect(() => {
+    drawn.current = kept
+  }, [kept])
+  return kept
+}
+
+interface BlackoutRangeListProps {
   dates: readonly string[]
-  timedValue?: TimedBlackout[]
+  timedValue?: readonly TimedBlackout[]
+  disabled?: boolean
   onRemove?: (range: DateRange) => void
   onRemoveTimed?: (span: TimedBlackout) => void
-}): React.ReactElement {
+}
+
+/**
+ * Whole-day ranges and partial closures, a card each, in calendar order. With
+ * no `onRemove` they are only read; `disabled` keeps each Remove, dimmed.
+ * A host drawing again with lists that say the same draws no card, and a
+ * Remove or an add draws only the cards whose words change.
+ */
+export function BlackoutRangeList({
+  dates,
+  timedValue = NO_SPANS,
+  ...props
+}: BlackoutRangeListProps): React.ReactElement {
+  return (
+    <BlackoutCards
+      {...props}
+      dates={useKeptList(dates, sameDay)}
+      timedValue={useKeptList(timedValue, sameSpan)}
+    />
+  )
+}
+
+/** The cards, drawn only when a list, the lock or a remove changes. */
+const BlackoutCards = React.memo(function BlackoutCards({
+  dates,
+  timedValue = NO_SPANS,
+  disabled = false,
+  onRemove,
+  onRemoveTimed
+}: BlackoutRangeListProps): React.ReactElement {
+  const styles = getStyles(useTheme())
   const rows = [
     ...blackoutRanges(dates).map(range => ({
       key: range.from,
       ...blackoutRangeLabel(range),
-      handleRemove: onRemove?.bind(null, range)
+      remove: onRemove?.bind(null, range)
     })),
     ...timedValue.map(span => {
       const times = `${clockLabel(span.start)} – ${clockLabel(span.end)}`
@@ -91,28 +142,72 @@ export const BlackoutRangeList = React.memo(function BlackoutRangeList({
         title: `${monthDay(span.date)}, ${times}`,
         detail: span.date.slice(0, 4),
         spoken: `${dateLabel(span.date)}, ${times}`,
-        handleRemove: onRemoveTimed?.bind(null, span)
+        remove: onRemoveTimed?.bind(null, span)
       }
     })
   ].sort((a, b) => a.key.localeCompare(b.key))
+  // Each card's Remove is the one callback below, given the card's key, so a
+  // card draws again only when its own words or the lock change.
+  const removes = useRef<ReadonlyMap<string, () => void>>(undefined)
+  removes.current = new Map(
+    rows.flatMap(row =>
+      row.remove == null ? [] : [[row.key, row.remove] as const]
+    )
+  )
+  const [remove] = useState(() => (key: string): void => {
+    removes.current?.get(key)?.()
+  })
   return (
-    <ActionList bounded>
+    <View style={styles.list}>
       {rows.map(row => (
-        <ActionRow
+        <BlackoutCard
           key={row.key}
+          id={row.key}
           title={row.title}
           detail={row.detail}
-          end={
-            row.handleRemove != null && (
-              <DangerText
-                label="Remove"
-                accessibilityLabel={`Remove blackout ${row.spoken}`}
-                onPress={row.handleRemove}
-              />
-            )
-          }
+          spoken={row.spoken}
+          disabled={disabled}
+          onRemove={row.remove == null ? undefined : remove}
         />
       ))}
+    </View>
+  )
+})
+
+/** One blackout's card: its dates and year, and its Remove when it has one. */
+const BlackoutCard = React.memo(function BlackoutCard({
+  id,
+  title,
+  detail,
+  spoken,
+  disabled,
+  onRemove
+}: {
+  id: string
+  title: string
+  detail: string
+  spoken: string
+  disabled: boolean
+  onRemove?: (id: string) => void
+}): React.ReactElement {
+  return (
+    <ActionList bounded>
+      <ActionRow
+        title={title}
+        detail={detail}
+        end={
+          onRemove != null && (
+            <DangerText
+              label="Remove"
+              accessibilityLabel={`Remove blackout ${spoken}`}
+              disabled={disabled}
+              onPress={() => {
+                onRemove(id)
+              }}
+            />
+          )
+        }
+      />
     </ActionList>
   )
 })
@@ -210,9 +305,6 @@ function BlackoutTimeRow({
   )
 }
 
-/** An editor's timed blackouts when its host has none: one list, kept. */
-const NO_SPANS: TimedBlackout[] = []
-
 /**
  * Blackout days, kept as a list of dates and shown as ranges: each range
  * removable as a whole, and a calendar that adds a range, or one day, at a
@@ -231,6 +323,7 @@ export function BlackoutDatesEditor({
   onChange: (dates: string[]) => void
   timedValue?: TimedBlackout[]
   onTimedChange?: (spans: TimedBlackout[]) => void
+  /** Dims each Remove and the add pill, which then do nothing. */
   disabled?: boolean
   empty?: string
   /** Where the calendar opens; today when left out. */
@@ -243,24 +336,25 @@ export function BlackoutDatesEditor({
   const [end, setEnd] = useState('17:00')
   const [error, setError] = useState('')
   // The list's removes are kept for the editor's life, so the list draws only
-  // for its lists; each acts on the lists as they were last drawn.
+  // for its lists; each acts on the editor's lists as they are now.
   const steps = {
     removeRange: ({ from, to }: DateRange): void => {
       setError('')
       onChange(value.filter(date => date < from || date > to))
     },
+    // By its value: the span drawn may be an equal one of an earlier answer.
     removeSpan: (span: TimedBlackout): void => {
       setError('')
-      onTimedChange?.(timedValue.filter(item => item !== span))
+      onTimedChange?.(timedValue.filter(item => !sameSpan(item, span)))
     }
   }
   const latest = useRef(steps)
   latest.current = steps
   const [removes] = useState(() => ({
-    range: (range: DateRange): void => {
+    handleRange: (range: DateRange): void => {
       latest.current.removeRange(range)
     },
-    span: (span: TimedBlackout): void => {
+    handleSpan: (span: TimedBlackout): void => {
       latest.current.removeSpan(span)
     }
   }))
@@ -272,10 +366,9 @@ export function BlackoutDatesEditor({
         <BlackoutRangeList
           dates={value}
           timedValue={timedValue}
-          onRemoveTimed={
-            disabled || onTimedChange == null ? undefined : removes.span
-          }
-          onRemove={disabled ? undefined : removes.range}
+          disabled={disabled}
+          onRemoveTimed={onTimedChange == null ? undefined : removes.handleSpan}
+          onRemove={removes.handleRange}
         />
       )}
       {error !== '' && (
@@ -283,10 +376,11 @@ export function BlackoutDatesEditor({
           {error}
         </Text>
       )}
-      {!disabled && (
+      <View style={styles.add}>
         <Button
           label="Add blackout dates"
-          kind="secondary"
+          kind="dark"
+          disabled={disabled}
           onPress={() => {
             setAllDay(true)
             setStart('09:00')
@@ -294,7 +388,7 @@ export function BlackoutDatesEditor({
             setAdding(true)
           }}
         />
-      )}
+      </View>
       {adding && (
         <PickerDialog
           onClose={() => {
@@ -373,7 +467,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontSize: theme.rem(1),
     color: theme.linkTextColor
   },
-  list: { gap: theme.rem(0.75) },
+  list: { gap: theme.rem(1) },
+  // Centred at its own width, as the pill that adds a date window is.
+  add: { alignItems: 'center' as const },
   empty: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),

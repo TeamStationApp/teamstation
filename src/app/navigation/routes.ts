@@ -92,8 +92,6 @@ export type CreationRoute =
       kind: 'team' | 'league'
       id: string
     } & SettingsContext)
-  /** A season's date range, set from its settings. */
-  | { name: 'seasonTimeFrame'; kind: 'season'; id: string }
   /** A season's or a team's Playing Time Rules, set from its settings. */
   | { name: 'playingTimeRules'; kind: 'season' | 'team'; id: string }
   | { name: 'nodeAdministration' }
@@ -166,7 +164,6 @@ export function isCreationRoute(route: {
     'group',
     'groupSettings',
     'groupLocation',
-    'seasonTimeFrame',
     'playingTimeRules',
     'groupAddPeople',
     'groupInvites',
@@ -540,10 +537,10 @@ export function parseRoute(path: string, search = ''): Route {
           return { name: 'teamAddPlayer', kind: id, id: groupId, ...context }
         if (parts[4] === 'location' && id !== 'season')
           return { name: 'groupLocation', kind: id, id: groupId, ...context }
-        if (parts[4] === 'time-frame' && id === 'season')
-          return { name: 'seasonTimeFrame', kind: 'season', id: groupId }
         if (parts[4] === 'playing-time' && id !== 'league')
           return { name: 'playingTimeRules', kind: id, id: groupId }
+        // An address with no page of its own opens the settings: a season's
+        // `time-frame`, still linked by older apps, is a row there.
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
       }
       if (parts[3] === 'scheduler' && id === 'league')
@@ -959,8 +956,6 @@ export function routePath(route: Route): string {
       return settingsChildPath(route, 'add-player')
     case 'groupLocation':
       return settingsChildPath(route, 'location')
-    case 'seasonTimeFrame':
-      return settingsChildPath(route, 'time-frame')
     case 'playingTimeRules':
       return settingsChildPath(route, 'playing-time')
     case 'autoScheduler':

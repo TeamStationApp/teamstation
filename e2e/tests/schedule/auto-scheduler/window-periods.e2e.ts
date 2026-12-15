@@ -4,11 +4,15 @@ import { eventLocalFields } from '../../../../src/common/eventTime'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { gone } from '../../../rigs/schedule/schedulerSteps'
+import {
+  chooseRange,
+  datesRow,
+  gone,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   centerOnPhone,
-  labelCss,
   labelled,
   literal,
   nodesOf,
@@ -59,10 +63,8 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await visit(paths.season(ids.season))
   await pageHolds(web, 'Mar 1 – May 31')
   await pageHolds(web, 'Jun 1 – Jul 31')
-  await tapLabel(web, 'Change the end of Windows from Monday, March 1, 2027')
-  await labelled(web, 'Choose 2027-05-31')
-  await web.m.tapOn({ css: labelCss('Choose 2027-05-20'), timeout: 15000 })
-  await tapText(web, 'Use date')
+  await tapUncovered(web.m, datesRow('Windows from Monday, March 1, 2027'))
+  await chooseRange(web.m, web.page, '2027-03-01', '2027-05-20')
   await pageHolds(web, 'Time windows saved.')
   await visit(paths.season(ids.season))
   await pageHolds(web, 'Mar 1 – May 20')
@@ -70,11 +72,11 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('period-ends-may-20', {
     readBack: async () => {
       expect(await pageText(web)).not.includes('Mar 1 – May 31')
-      // Each period has its Starts and Ends rows and its week, so the
-      // section is tall: with its title just under the header, the first
+      // Each period is a card of its heading, its Dates row and its week, so
+      // the section is tall: with its title just under the header, the first
       // period's heading sits below the header and clear of the floating
       // nav bar, framed with its dates and the top of its week; the second
-      // period's heading, a week further down, is read by its text above.
+      // period's heading, a card further down, is read by its text above.
       const frame = await web.page.evaluate(() => {
         const box = (text: string): DOMRect =>
           [...document.querySelectorAll('div, span')]
@@ -255,7 +257,7 @@ export default defineHarness({
     "A season's game-window periods end on a chosen date, leave no game in the gap, and copy to another season, which asks before replacing its own",
   kind: 'e2e',
   covers: [
-    'src/app/components/TimeWindowsEditor.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
     'src/app/screens/ScheduleSeasonScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
     'src/common/windowPeriods.ts',

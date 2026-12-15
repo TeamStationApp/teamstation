@@ -5,6 +5,7 @@ import React, { act, useState } from 'react'
 import type { TimedBlackout } from '../../common/blackouts'
 import { rangeDates } from '../../common/venues'
 import {
+  find,
   mount,
   press,
   rowTextColor,
@@ -18,8 +19,10 @@ import {
   tapLabel,
   tapText
 } from '../../test/venueDom'
+import { committedPropsAround } from '../../test/weekDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
+import { ActionRow } from './ActionRow'
 import {
   BlackoutDatesEditor,
   blackoutRangeLabel,
@@ -55,6 +58,13 @@ function rows(): string[] {
     ...document.querySelectorAll('[data-testid="relationship-action-row"]')
   ].map(row => (row.textContent ?? '').replace(/Remove$/, ''))
 }
+
+/** The props each blackout's row was last drawn with: one object a draw. */
+const cardProps = (): Array<Record<string, unknown>> =>
+  committedPropsAround(
+    document.querySelector('[data-testid="relationship-action-row"]')!,
+    fiber => fiber.elementType === ActionRow
+  )
 
 describe('the blackout dates editor', () => {
   it('keeps its ranges readable on a dark shared card', async () => {
@@ -336,19 +346,152 @@ describe('the blackout dates editor', () => {
     }
   })
 
-  it('lists ranges to read only, with no remove and no add', async () => {
-    await mount(
-      <>
-        <BlackoutRangeList dates={['2027-07-04', '2027-07-05']} />
+  it('draws no card for a host’s new lists that say the same, and none but the removed one for a Remove', async () => {
+    const span = { date: '2027-04-05', start: '13:00', end: '14:00' }
+    const changes: string[][] = []
+    let answer: () => void = () => undefined
+    function Host(): React.ReactElement {
+      const [value, setValue] = useState([
+        '2027-04-02',
+        '2027-04-03',
+        '2027-04-10'
+      ])
+      const [spans, setSpans] = useState<TimedBlackout[]>([span])
+      // A save's answer: the same lists, every one of them a new object.
+      answer = () => {
+        setValue(current => current.slice())
+        setSpans(current => current.map(item => ({ ...item })))
+      }
+      return (
         <BlackoutDatesEditor
-          value={['2027-07-04']}
-          onChange={() => undefined}
-          disabled
+          value={value}
+          today="2027-04-01"
+          onChange={next => {
+            changes.push(next)
+            setValue(next)
+          }}
+          timedValue={spans}
+          onTimedChange={setSpans}
         />
-      </>
+      )
+    }
+    await mount(<Host />)
+    const drawn = cardProps()
+    expect(drawn).length(3)
+    await act(async () => {
+      answer()
+    })
+    expect(cardProps()).length(3)
+    expect(cardProps().every(props => drawn.includes(props))).equals(true)
+    await press('Remove blackout Saturday, April 10, 2027')
+    expect(changes).deep.equals([['2027-04-02', '2027-04-03']])
+    expect(cardProps()).length(2)
+    expect(cardProps().every(props => drawn.includes(props))).equals(true)
+    // The span drawn is removed from the host's equal one of a later answer.
+    await act(async () => {
+      answer()
+    })
+    await press('Remove blackout Monday, April 5, 2027, 1:00 PM – 2:00 PM')
+    expect(rows()).deep.equals(['Apr 2 – Apr 3 · 2 days2027'])
+    await unmount()
+  })
+
+  it('draws a card for each blackout, in date order, over the dark pill', async () => {
+    await mount(
+      <BlackoutDatesEditor
+        value={['2027-04-02', '2027-04-03', '2027-04-10']}
+        onChange={() => undefined}
+        timedValue={[{ date: '2027-04-05', start: '13:00', end: '14:00' }]}
+        onTimedChange={() => undefined}
+      />
     )
-    expect(rows()).deep.equals(['Jul 4 – Jul 5 · 2 days2027', 'Jul 42027'])
-    expect(hasLabel('Remove blackout Sunday, July 4, 2027')).equals(false)
-    expect(hasLabel('Add blackout dates')).equals(false)
+    expect(rows()).deep.equals([
+      'Apr 2 – Apr 3 · 2 days2027',
+      'Apr 5, 1:00 PM – 2:00 PM2027',
+      'Apr 102027'
+    ])
+    const headers = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="relationship-action-row"]'
+      )
+    ]
+    const cards = headers.map(row => row.parentElement!)
+    const list = cards[0].parentElement!
+    expect([...list.children]).deep.equals(cards)
+    for (const [index, card] of cards.entries()) {
+      // The header is all there is, with Remove at its right.
+      expect([...card.children]).deep.equals([headers[index]])
+      expect(headers[index].lastElementChild!.textContent).equals('Remove')
+      expect(getComputedStyle(card).backgroundColor).equals(
+        'rgb(255, 255, 255)'
+      )
+    }
+    const pill = find('Add blackout dates')!
+    expect(getComputedStyle(pill).backgroundColor).equals('rgb(0, 0, 0)')
+    const row = pill.parentElement!
+    expect(getComputedStyle(row).alignItems).equals('center')
+    // The cards, then the pill's row, all as far apart.
+    const editor = row.parentElement!
+    expect([...editor.children]).deep.equals([list, row])
+    expect(getComputedStyle(list).gap).equals('16px')
+    expect(getComputedStyle(editor).gap).equals('16px')
+  })
+
+  it('lists ranges to read only as the same cards, with no remove', async () => {
+    await mount(
+      <BlackoutRangeList
+        dates={['2027-07-04', '2027-07-05', '2027-07-09']}
+        timedValue={[{ date: '2027-07-07', start: '13:00', end: '14:00' }]}
+      />
+    )
+    expect(rows()).deep.equals([
+      'Jul 4 – Jul 5 · 2 days2027',
+      'Jul 7, 1:00 PM – 2:00 PM2027',
+      'Jul 92027'
+    ])
+    const cards = new Set(
+      [
+        ...document.querySelectorAll('[data-testid="relationship-action-row"]')
+      ].map(row => row.parentElement)
+    )
+    expect(cards.size).equals(3)
+    expect(text()).not.includes('Remove')
+  })
+
+  it('dims its removes and its pill while locked, and drops none', async () => {
+    const changes: unknown[] = []
+    const change = (next: unknown): void => {
+      changes.push(next)
+    }
+    const editor = (disabled: boolean): React.ReactElement => (
+      <BlackoutDatesEditor
+        value={['2027-07-04']}
+        onChange={change}
+        timedValue={[{ date: '2027-07-07', start: '13:00', end: '14:00' }]}
+        onTimedChange={change}
+        today="2027-07-01"
+        disabled={disabled}
+      />
+    )
+    const controls = [
+      'Remove blackout Sunday, July 4, 2027',
+      'Remove blackout Wednesday, July 7, 2027, 1:00 PM – 2:00 PM',
+      'Add blackout dates'
+    ]
+    await mount(editor(true))
+    for (const label of controls) {
+      const control = find(label)!
+      expect(control.getAttribute('aria-disabled'), label).equals('true')
+      expect(Number(getComputedStyle(control).opacity), label).lessThan(1)
+      await press(label)
+    }
+    expect(changes).deep.equals([])
+    expect(hasLabel('Next month')).equals(false)
+    await unmount()
+    await mount(editor(false))
+    for (const label of controls)
+      expect(find(label)!.getAttribute('aria-disabled')).not.equals('true')
+    await press(controls[0])
+    expect(changes).deep.equals([[]])
   })
 })

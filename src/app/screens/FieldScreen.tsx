@@ -1,11 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ActivityIndicator,
-  Pressable,
-  type ScrollView,
-  Text,
-  View
-} from 'react-native'
+import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
@@ -21,7 +15,6 @@ import {
 import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
   Button,
-  ButtonIcon,
   Card,
   ListCard,
   Screen,
@@ -33,13 +26,12 @@ import {
   BlackoutRangeList
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
-import { DateRangePicker } from '../components/DateRangePicker'
+import { DateRangeRow } from '../components/DateRangeRow'
+import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
-import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { SegmentedPill } from '../components/SegmentedPill'
-import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
@@ -111,7 +103,6 @@ export function FieldScreen({
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
   const [savingName, setSavingName] = useState(false)
-  const [choosingDates, setChoosingDates] = useState(false)
   // Every write of the field, one at a time, over the venue it answers.
   const queue = useLatestSave<VenueDetail, FieldChange>({
     apply: (record, change) => withField(record, fieldId, change),
@@ -320,31 +311,32 @@ export function FieldScreen({
         </View>
         <View style={styles.section}>
           <SectionHeader title="Availability" />
-          <ListCard>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Dates: ${datesLabel(field)}`}
-              disabled={!editable}
-              onPress={() => {
-                setChoosingDates(true)
-              }}
-              style={styles.row}
-            >
-              <Text style={styles.rowLabel}>Dates</Text>
-              <Text style={styles.rowValue}>{datesLabel(field)}</Text>
-              {editable && <ButtonIcon name="chevron_right" size={1.25} />}
-            </Pressable>
-          </ListCard>
-          {editable && (field.startsOn != null || field.endsOn != null) && (
-            <Button
-              label="Open all year"
-              kind="text"
-              small
-              onPress={() => {
-                save({ startsOn: null, endsOn: null }, 'Dates cleared.')
-              }}
-            />
+          {!editable && (
+            // Why its date controls below are dimmed.
+            <Text style={styles.sentence}>
+              Only the venue’s owners change this field’s dates, hours and
+              blackout days.
+            </Text>
           )}
+          <ListCard>
+            <DateRangeRow
+              title="Dates"
+              startsOn={field.startsOn}
+              endsOn={field.endsOn}
+              emptyText="Open all year"
+              disabled={!editable}
+              onChoose={({ startsOn, endsOn }) => {
+                save({ startsOn, endsOn }, 'Dates saved.')
+              }}
+              onClear={
+                field.startsOn == null && field.endsOn == null
+                  ? undefined
+                  : () => {
+                      save({ startsOn: null, endsOn: null }, 'Dates cleared.')
+                    }
+              }
+            />
+          </ListCard>
           <Text style={styles.sentence}>
             Dates do not repeat: set them again each year.
           </Text>
@@ -376,9 +368,10 @@ export function FieldScreen({
               accessibilityLabel="Venue hours or its own"
             />
           )}
-          <TimeWindowsEditor
+          <DateWindowsEditor
             label="Field hours"
             value={fieldWindows}
+            empty="No time windows. No games can be scheduled."
             disabled={!editable || !ownHours}
             readOnly={!editable || !ownHours}
             saving={queue.pending != null && 'windows' in queue.pending}
@@ -431,31 +424,6 @@ export function FieldScreen({
           />
         )}
       </View>
-      {choosingDates && (
-        <PickerDialog
-          onClose={() => {
-            setChoosingDates(false)
-          }}
-        >
-          <DateRangePicker
-            initial={
-              field.startsOn == null || field.endsOn == null
-                ? undefined
-                : { startsOn: field.startsOn, endsOn: field.endsOn }
-            }
-            onChoose={range => {
-              setChoosingDates(false)
-              save(
-                { startsOn: range.startsOn, endsOn: range.endsOn },
-                'Dates saved.'
-              )
-            }}
-            onCancel={() => {
-              setChoosingDates(false)
-            }}
-          />
-        </PickerDialog>
-      )}
     </Screen>
   )
 }
@@ -552,9 +520,10 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
             }}
           />
           {hours.windows != null && (
-            <TimeWindowsEditor
+            <DateWindowsEditor
               label="League hours"
               value={hours.windows}
+              empty="No time windows. No games can be scheduled."
               saving={league.pending != null && 'windows' in league.pending}
               scrollToKeyboard={scrollToKeyboard}
               onChange={windows => {
@@ -583,22 +552,6 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
   )
 })
 
-/** A field's dates as its row reads them. */
-export function datesLabel(field: {
-  startsOn: string | null
-  endsOn: string | null
-}): string {
-  if (field.startsOn == null || field.endsOn == null) return 'Open all year'
-  const day = (date: string): string =>
-    new Intl.DateTimeFormat('en', {
-      timeZone: 'UTC',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    }).format(new Date(`${date}T12:00:00Z`))
-  return `${day(field.startsOn)} – ${day(field.endsOn)}`
-}
-
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
   hero: { gap: theme.rem(0.5) },
@@ -622,23 +575,5 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.dangerColor
-  },
-  row: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    minHeight: theme.rem(3),
-    paddingHorizontal: theme.rem(1),
-    gap: theme.rem(0.5)
-  },
-  rowLabel: {
-    flex: 1,
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(1),
-    color: theme.primaryTextColor
-  },
-  rowValue: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.primaryTextColor
   }
 }))

@@ -5,6 +5,7 @@ import { join } from 'path'
 
 import { tsBallpark } from './tsBallpark'
 import { tsDark } from './tsDark'
+import type { Theme } from './types'
 
 /**
  * Every theme token is a `string`, so nothing stops a background colour being
@@ -96,5 +97,19 @@ describe('theme tokens', function () {
 
   it('keeps the ballpark’s Live button the red of its live marks', function () {
     expect(tsBallpark.liveActionColor).equals(tsBallpark.liveColor)
+  })
+
+  it('reverses the dark button between the themes', function () {
+    const button = ({
+      darkButtonColor,
+      darkButtonPressedColor,
+      darkButtonTextColor
+    }: Theme): string[] => [
+      darkButtonColor,
+      darkButtonPressedColor,
+      darkButtonTextColor
+    ]
+    expect(button(tsBallpark)).deep.equals(['#000000', '#333333', '#FFFFFF'])
+    expect(button(tsDark)).deep.equals(['#FFFFFF', '#E0E0E0', '#000000'])
   })
 })

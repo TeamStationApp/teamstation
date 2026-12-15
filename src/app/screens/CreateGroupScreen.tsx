@@ -10,12 +10,10 @@ import type {
 import type { ParentAction } from '../../common/groupLinks'
 import type { Locality } from '../../common/locality'
 import type { PublicGroup } from '../../common/publicGroups'
-import {
-  seasonPeriodLabel,
-  seasonTimeFrames
-} from '../../common/seasonTimeFrames'
+import { seasonTimeFrames } from '../../common/seasonTimeFrames'
 import { Button, Card, ListCard, Screen, TextField } from '../components'
-import { DateRangePicker } from '../components/DateRangePicker'
+import { CardThemeScope } from '../components/ActionRow'
+import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { LocationRow } from '../components/LocationRow'
 import { Modal } from '../components/Modal'
@@ -135,12 +133,12 @@ export function CreateGroupScreen({
   const [range, setRange] = useState<
     { startsOn: string; endsOn: string } | undefined
   >()
-  const [custom, setCustom] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const locked = useRef(false)
   const submitted = useRef<{ body: string; key: string } | undefined>(undefined)
   const [presets] = useState(() => seasonTimeFrames())
+  const [dating, setDating] = useState(false)
   const valid =
     step === 'name'
       ? name.trim().length > 0 && name.trim().length <= 120
@@ -313,101 +311,98 @@ export function CreateGroupScreen({
             onChange={setParents}
           />
         )}
-        {step === 'range' &&
-          (custom ? (
-            <DateRangePicker
-              initial={range}
-              onChoose={selected => {
-                setRange(selected)
-                setCustom(false)
-              }}
-              onCancel={() => {
-                setCustom(false)
-              }}
-            />
-          ) : (
-            <View style={styles.options}>
-              <Text style={styles.hint}>
-                Choose a reference time frame. Games can still be scheduled
-                outside it.
-              </Text>
-              {presets.map(preset => (
-                <Button
-                  key={preset.label}
-                  label={preset.label}
-                  kind={
-                    range?.startsOn === preset.startsOn &&
-                    range?.endsOn === preset.endsOn
-                      ? 'primary'
-                      : 'secondary'
-                  }
-                  onPress={() => {
-                    setRange({
-                      startsOn: preset.startsOn,
-                      endsOn: preset.endsOn
-                    })
-                  }}
-                />
-              ))}
+        {step === 'range' && (
+          <View style={styles.options}>
+            <Text style={styles.hint}>
+              Choose a reference time frame. Games can still be scheduled
+              outside it.
+            </Text>
+            {presets.map(preset => (
               <Button
-                label="Custom time frame"
-                kind="secondary"
+                key={preset.label}
+                label={preset.label}
+                kind={
+                  range?.startsOn === preset.startsOn &&
+                  range?.endsOn === preset.endsOn
+                    ? 'primary'
+                    : 'secondary'
+                }
                 onPress={() => {
-                  setCustom(true)
+                  setRange({
+                    startsOn: preset.startsOn,
+                    endsOn: preset.endsOn
+                  })
                 }}
               />
-              {range != null && (
-                <Text style={styles.hint}>
-                  {seasonPeriodLabel(range.startsOn, range.endsOn)}
-                </Text>
-              )}
-            </View>
-          ))}
+            ))}
+            <CardThemeScope>
+              <ListCard>
+                <DateRangeRow
+                  title="Dates"
+                  startsOn={range?.startsOn ?? null}
+                  endsOn={range?.endsOn ?? null}
+                  emptyText="Not set"
+                  onChoose={setRange}
+                  onOpen={() => {
+                    setDating(true)
+                  }}
+                />
+              </ListCard>
+            </CardThemeScope>
+            {/* Beside the card's theme, not in it: the dialog has the screen's background. */}
+            {dating && (
+              <DateRangeDialog
+                startsOn={range?.startsOn ?? null}
+                endsOn={range?.endsOn ?? null}
+                onChoose={setRange}
+                onClose={() => {
+                  setDating(false)
+                }}
+              />
+            )}
+          </View>
+        )}
         {error !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
         )}
-        {!custom && (
+        {contextPending && (
+          <Text style={styles.hint}>Loading parent details…</Text>
+        )}
+        {contextError !== '' && (
           <>
-            {contextPending && (
-              <Text style={styles.hint}>Loading parent details…</Text>
-            )}
-            {contextError !== '' && (
-              <>
-                <Text accessibilityRole="alert" style={styles.error}>
-                  {contextError}
-                </Text>
-                <Button
-                  label="Retry parent details"
-                  kind="secondary"
-                  onPress={() => {
-                    setContextRetry(value => value + 1)
-                  }}
-                />
-              </>
-            )}
+            <Text accessibilityRole="alert" style={styles.error}>
+              {contextError}
+            </Text>
             <Button
-              label={
-                position === steps.length - 1
-                  ? `Create ${kind[0].toUpperCase()}${kind.slice(1)}`
-                  : 'Continue'
-              }
-              disabled={!valid || contextPending || contextError !== ''}
-              busy={busy}
-              onPress={advance}
-            />
-            <Button
-              label={position === 0 ? 'Cancel' : 'Previous step'}
+              label="Retry parent details"
               kind="secondary"
-              disabled={busy}
               onPress={() => {
-                setError('')
-                position === 0 ? onCancel() : setPosition(position - 1)
+                setContextRetry(value => value + 1)
               }}
             />
           </>
         )}
+        <Button
+          label={
+            position === steps.length - 1
+              ? `Create ${kind[0].toUpperCase()}${kind.slice(1)}`
+              : 'Continue'
+          }
+          disabled={!valid || contextPending || contextError !== ''}
+          busy={busy}
+          onPress={advance}
+        />
+        <Button
+          label={position === 0 ? 'Cancel' : 'Previous step'}
+          kind="secondary"
+          disabled={busy}
+          onPress={() => {
+            setError('')
+            position === 0 ? onCancel() : setPosition(position - 1)
+          }}
+        />
       </Card>
     </Screen>
   )

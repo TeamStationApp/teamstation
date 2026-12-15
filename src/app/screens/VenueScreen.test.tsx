@@ -221,12 +221,15 @@ describe('the venue screen', () => {
     expect(rowTextColor('Delete')).equals('rgb(186, 26, 26)')
     // Approve reads its colour inside the card, as Decline does.
     expect(rowTextColor('Approve')).equals('rgb(36, 113, 61)')
-    // The settings card and the week's hours are shared cards too.
+    // The settings card and each window's are shared cards too.
     expect(rowTextColor('Size switch time')).equals('rgb(31, 36, 24)')
     const midnight = [
       ...document.querySelectorAll<HTMLElement>('[data-testid="week-axis"] *')
     ].find(node => node.children.length === 0 && node.textContent === '12a')!
-    expect(getComputedStyle(midnight).color).equals('rgb(31, 36, 24)')
+    // The week is inside its window's card: its hours read in the card's own
+    // colour for details.
+    expect(getComputedStyle(midnight).color).equals('rgb(87, 93, 84)')
+    expect(rowTextColor('Existing hours')).equals('rgb(31, 36, 24)')
   })
   afterEach(unmount)
 
@@ -1026,6 +1029,55 @@ describe('the venue screen', () => {
     expect(hasLabel('Approve Demo League B')).equals(false)
     expect(text()).includes('OWNERS2')
     expect(text()).not.includes('Jul 3 – Jul 5')
+  })
+
+  it('dims its hours’ and blackouts’ controls while a claim is decided, and keeps them shown', async () => {
+    const venue = venueDetail({
+      claims: [
+        {
+          id: 'vcl_b',
+          leagueId: 'lea_b',
+          leagueName: 'Demo League B',
+          kind: 'coOwner',
+          status: 'pending',
+          requestedAt: '2027-04-01T00:00:00.000Z',
+          approvesAt: '2027-04-08T12:00:00.000Z'
+        }
+      ],
+      rights: { ...owner(), decidableClaimIds: ['vcl_b'] },
+      defaultBlackouts: ['2027-07-04']
+    })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    const controls = [
+      'Remove Default hours from Existing hours',
+      'Add date window',
+      'Remove blackout Sunday, July 4, 2027',
+      'Add blackout dates'
+    ]
+    const locked = (): boolean[] =>
+      controls.map(label => {
+        const control = find(label)!
+        const dimmed = getComputedStyle(control).opacity === '0.5'
+        expect(dimmed, label).equals(
+          control.getAttribute('aria-disabled') === 'true'
+        )
+        return dimmed
+      })
+    expect(locked()).deep.equals([false, false, false, false])
+    await press('Approve Demo League B')
+    expect(locked()).deep.equals([true, true, true, true])
+    await press('Remove blackout Sunday, July 4, 2027')
+    expect(held.map(each => each.method)).deep.equals(['decideVenueClaim'])
+    await held[0].answer({ ...venue, claims: [] })
+    expect(locked()).deep.equals([false, false, false, false])
   })
 
   it('keeps the size switch dialog busy on its own change, and open with the error when it is refused', async () => {

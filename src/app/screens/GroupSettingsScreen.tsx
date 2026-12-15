@@ -7,6 +7,7 @@ import type { GroupDetail } from '../../common/publicGroups'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
 import {
   Button,
+  CardContent,
   HeroCard,
   ListCard,
   ListRow,
@@ -15,6 +16,7 @@ import {
   SectionHeader,
   TextField
 } from '../components'
+import { DateRangeRow } from '../components/DateRangeRow'
 import { LocationRow } from '../components/LocationRow'
 import { useSceneReveals } from '../components/sceneShown'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -41,7 +43,6 @@ export function GroupSettingsScreen({
   onChanged,
   onRequest,
   onLocation,
-  onOpenTimeFrame,
   onOpenPlayingTime,
   onAddPeople,
   onInvites,
@@ -56,8 +57,6 @@ export function GroupSettingsScreen({
   onChanged?: () => void
   onRequest?: (id: string) => void
   onLocation?: (ref: GroupRef) => void
-  /** A season's Time frame row: opens the screen that sets its date range. */
-  onOpenTimeFrame?: (ref: GroupRef) => void
   /** A season's or team's Playing Time Rules row: opens the rules. */
   onOpenPlayingTime?: (ref: { kind: 'season' | 'team'; id: string }) => void
   onAddPeople?: (ref: GroupRef) => void
@@ -76,6 +75,8 @@ export function GroupSettingsScreen({
   const [photo, setPhoto] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // A refused time frame, said under its row rather than at the foot.
+  const [frameError, setFrameError] = useState('')
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const lastName = useRef<string | undefined>(undefined)
@@ -126,13 +127,15 @@ export function GroupSettingsScreen({
     )
   }, [client, kind, id, revision, reveals, begin, beginSave])
   const update = async (
-    fields: Parameters<TeamStationClient['updateGroup']>[1]
+    fields: Parameters<TeamStationClient['updateGroup']>[1],
+    refused: (message: string) => void = setError
   ): Promise<void> => {
     if (working.current || detail == null) return
     working.current = true
     const current = beginSave()
     setBusy(true)
     setError('')
+    setFrameError('')
     setNotice('')
     try {
       await client.updateGroup(
@@ -146,7 +149,7 @@ export function GroupSettingsScreen({
       }
     } catch (error) {
       if (current())
-        setError(
+        refused(
           error instanceof Error
             ? error.message
             : 'Settings could not be saved. Retry.'
@@ -278,16 +281,25 @@ export function GroupSettingsScreen({
                 )}
                 {kind === 'season' && (
                   <>
-                    <ListRow
-                      title={dates}
-                      subtitle="Time frame"
-                      onPress={() => {
-                        onOpenTimeFrame?.({
-                          kind: 'season',
-                          id: detail.group.id
-                        })
+                    <DateRangeRow
+                      title="Time frame"
+                      seasons
+                      startsOn={detail.group.startsOn}
+                      endsOn={detail.group.endsOn}
+                      emptyText="Not set"
+                      busy={busy}
+                      onChoose={range => {
+                        update(range, setFrameError).catch(() => undefined)
                       }}
                     />
+                    {frameError !== '' && (
+                      // The card pads nothing: its content brings its inset.
+                      <CardContent>
+                        <Text accessibilityRole="alert" style={styles.error}>
+                          {frameError}
+                        </Text>
+                      </CardContent>
+                    )}
                     <Text style={styles.hint}>
                       Editing this reference time frame does not move scheduled
                       games.

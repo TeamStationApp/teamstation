@@ -13,6 +13,7 @@ import { clockLabel, compactClockLabel } from '../../common/clockText'
 import type { WeekdayHours } from '../../common/weeklyHours'
 import { pillPadding, pillShadow } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CardContent } from './Card'
 import { revealAboveKeyboard, selectAllAfterFocus } from './GridNumberCell'
 import {
   WEEK_COLUMNS,
@@ -64,7 +65,7 @@ export interface WeekScheduleBlocksProps {
   readOnly?: boolean
   /** The host's save of this week is unanswered: marks the week busy. */
   saving?: boolean
-  /** The host holds the week in a card of its own. */
+  /** The host holds the week in a card of its own, which pads nothing. */
   inCard?: boolean
   /** Scrolls the screen so a focused field sits `gap` above the keyboard. */
   scrollToKeyboard?: (input: Input, gap: number) => void
@@ -529,6 +530,11 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
   }
 
   const busy = draft.burst || saving
+  const alertLine = error !== '' && (
+    <Text testID="week-error" accessibilityRole="alert" style={styles.error}>
+      {error}
+    </Text>
+  )
   return (
     <View
       testID="week-schedule-blocks"
@@ -570,14 +576,10 @@ export const WeekScheduleBlocks = React.memo(function WeekScheduleBlocks({
           }
         }}
       />
-      {error !== '' && (
-        <Text
-          testID="week-error"
-          accessibilityRole="alert"
-          style={styles.error}
-        >
-          {error}
-        </Text>
+      {inCard && alertLine !== false ? (
+        <CardContent>{alertLine}</CardContent>
+      ) : (
+        alertLine
       )}
     </View>
   )

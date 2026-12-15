@@ -170,3 +170,39 @@ export async function chooseDateRange(from: string, to: string): Promise<void> {
   await tapText('Use this range')
   await settle(0)
 }
+
+/** A date window's Dates row, by the window's name: `Windows from …`. */
+export function datesRow(window: string): HTMLElement {
+  const row = labelled().find(([, name]) =>
+    name.startsWith(`Dates of ${window}: `)
+  )
+  expect(row, `Dates of ${window}`).not.equals(undefined)
+  return row![0]
+}
+
+/**
+ * Opens a date window's calendar from its Dates row, which leaves a field
+ * being typed in focused, as a tap on a phone does.
+ */
+export async function openDates(window: string): Promise<void> {
+  await act(async () => {
+    datesRow(window).click()
+  })
+  await settle(0)
+}
+
+/** Moves a date window to the range picked in its calendar. */
+export async function redate(
+  window: string,
+  from: string,
+  to: string
+): Promise<void> {
+  await openDates(window)
+  await chooseDateRange(from, to)
+}
+
+/** Adds a date window of the range picked in the pill's calendar. */
+export async function addDateWindow(from: string, to: string): Promise<void> {
+  await tapText('Add date window')
+  await chooseDateRange(from, to)
+}

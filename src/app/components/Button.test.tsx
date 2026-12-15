@@ -1,0 +1,81 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { act } from 'react'
+
+import { mount, unmount } from '../../test/gameFormDom'
+import { ScopedThemeProvider } from '../theme/ThemeContext'
+import { tsBallpark } from '../theme/tsBallpark'
+import { tsDark } from '../theme/tsDark'
+import { Button } from './Button'
+
+const button = (): HTMLElement =>
+  document.querySelector<HTMLElement>('[role="button"]')!
+/** `#rrggbb` as the browser reports it. */
+const rgb = (hex: string): string =>
+  `rgb(${[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+const fill = (): string => getComputedStyle(button()).backgroundColor
+
+async function mouse(type: 'mousedown' | 'mouseup'): Promise<void> {
+  await act(async () => {
+    button().dispatchEvent(
+      new window.MouseEvent(type, { bubbles: true, buttons: 1 })
+    )
+    await new Promise(resolve => setTimeout(resolve, 60))
+  })
+}
+
+describe('a dark button', function () {
+  afterEach(unmount)
+
+  for (const [name, theme, colors] of [
+    [
+      'black with white text in the light theme',
+      tsBallpark,
+      { fill: '#000000', pressed: '#333333', text: '#ffffff' }
+    ],
+    [
+      'white with black text in the dark theme',
+      tsDark,
+      { fill: '#ffffff', pressed: '#e0e0e0', text: '#000000' }
+    ]
+  ] as const)
+    it(`is ${name}, its icon and spinner in the label’s colour`, async function () {
+      const draw = async (
+        props: Partial<React.ComponentProps<typeof Button>> = {}
+      ): Promise<void> => {
+        await unmount()
+        await mount(
+          <ScopedThemeProvider theme={theme}>
+            <Button
+              label="Add blackout dates"
+              kind="dark"
+              icon="add"
+              onPress={() => undefined}
+              {...props}
+            />
+          </ScopedThemeProvider>
+        )
+      }
+      await draw()
+      expect(fill()).equals(rgb(colors.fill))
+      const colored = [
+        ...button().querySelectorAll<HTMLElement>('[dir="auto"]')
+      ].map(node => getComputedStyle(node).color)
+      // The icon, then the label.
+      expect(colored).deep.equals([rgb(colors.text), rgb(colors.text)])
+
+      await mouse('mousedown')
+      expect(fill()).equals(rgb(colors.pressed))
+      await mouse('mouseup')
+      expect(fill()).equals(rgb(colors.fill))
+
+      await draw({ busy: true })
+      const spinner = button().querySelector('[role="progressbar"] circle')!
+      const strokes = [...button().querySelectorAll<SVGElement>('circle')].map(
+        circle => circle.style.stroke.toLowerCase()
+      )
+      expect(spinner).not.equals(null)
+      expect(new Set(strokes).size, strokes.join()).equals(1)
+      expect([colors.text, rgb(colors.text)]).includes(strokes[0])
+    })
+})

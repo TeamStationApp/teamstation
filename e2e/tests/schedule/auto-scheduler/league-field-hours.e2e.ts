@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
+import { formatDateRange } from '../../../../src/common/seasonTimeFrames'
 import type { VenueDetail } from '../../../../src/common/venues'
 import {
   defineHarness,
@@ -10,6 +11,8 @@ import {
 } from '../../../core/spec'
 import { openPracticeWorld } from '../../../rigs/schedule/practiceRuns'
 import {
+  chooseRange,
+  datesRow,
   DESKTOP,
   element,
   tapUncovered,
@@ -128,10 +131,13 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   const wednesday = 'League hours from ' + longDay(from) + ': Wednesday'
   await tapLabel(web, wednesday)
   await element(web.page, labelCss(wednesday) + '[aria-checked="false"]')
-  await tapLabel(web, 'Change the end of League hours from ' + longDay(from))
-  await tapLabel(web, 'Choose ' + closes)
-  await tapText(web, 'Use date')
-  await pageHolds(web, longDay(closes))
+  const leagueWindow = 'League hours from ' + longDay(from)
+  await tapUncovered(web.m, datesRow(leagueWindow))
+  await chooseRange(web.m, web.page, from, closes)
+  await element(
+    web.page,
+    labelCss(`Dates of ${leagueWindow}: ${formatDateRange(from, closes)}`)
+  )
   // Wednesday's burst waits for its idle, and the new end shows before
   // either save answers.
   await weekSaved(web.page)

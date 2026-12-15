@@ -235,7 +235,6 @@ import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
 import { SeasonPracticesScreen } from './screens/SeasonPracticesScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
-import { SeasonTimeFrameScreen } from './screens/SeasonTimeFrameScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
 import { TeamPage } from './screens/TeamPage'
 import {
@@ -3108,16 +3107,6 @@ function Shell(props: AppProps): React.ReactElement {
         onGone={pop}
         onNotice={notify}
       />
-    ) : top.name === 'seasonTimeFrame' ? (
-      <SeasonTimeFrameScreen
-        key={top.id}
-        client={client}
-        id={top.id}
-        onSaved={() => {
-          freshSettings(sceneKeyOf(stack.length - 2))
-          pop()
-        }}
-      />
     ) : top.name === 'playingTimeRules' ? (
       <PlayingTimeRulesScreen
         key={`${top.kind}:${top.id}`}
@@ -3395,9 +3384,6 @@ function Shell(props: AppProps): React.ReactElement {
             id: teamId,
             teamReturn: top.teamReturn
           })
-        }}
-        onOpenTimeFrame={group => {
-          push({ name: 'seasonTimeFrame', kind: 'season', id: group.id })
         }}
         onOpenPlayingTime={group => {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
@@ -4811,18 +4797,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     }
     return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
-  if (route.name === 'seasonTimeFrame') {
-    // Opened by its address too, the season's settings are underneath, so
-    // Save and the back button land there.
-    const settings = {
-      name: 'groupSettings' as const,
-      kind: 'season' as const,
-      id: route.id
-    }
-    return { [tab]: [...stackFor(settings)[tab]!, route] }
-  }
   if (route.name === 'playingTimeRules') {
-    // As the date range is: the settings it was opened from are underneath.
     const settings = {
       name: 'groupSettings' as const,
       kind: route.kind,

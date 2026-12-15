@@ -1,0 +1,269 @@
+import React, { useState } from 'react'
+import {
+  Platform,
+  type StyleProp,
+  Text,
+  type TextStyle,
+  View
+} from 'react-native'
+
+import {
+  formatDateRange,
+  seasonPeriodLabel
+} from '../../common/seasonTimeFrames'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { DateRangePicker, type DateRangePickerProps } from './DateRangePicker'
+import { webStyle } from './glass'
+import { ListRow } from './ListRow'
+import { PickerDialog } from './PickerDialog'
+
+/** A range as it is stored, which may have only one of its dates, or neither. */
+export interface StoredDateRange {
+  startsOn: string | null
+  endsOn: string | null
+}
+
+/**
+ * How a Dates row writes a range: both dates, `From` a start with no end,
+ * `Until` an end with no start, or `emptyText`. With `seasons`, dates that are
+ * exactly a season's read as that season, `Fall 2026`.
+ */
+export function dateRangeText(
+  { startsOn, endsOn }: StoredDateRange,
+  emptyText: string,
+  seasons = false
+): string {
+  if (startsOn != null && endsOn != null)
+    return seasons
+      ? seasonPeriodLabel(startsOn, endsOn)
+      : formatDateRange(startsOn, endsOn)
+  // One date is written as a range of that day alone is.
+  if (startsOn != null) return `From ${formatDateRange(startsOn, startsOn)}`
+  if (endsOn != null) return `Until ${formatDateRange(endsOn, endsOn)}`
+  return emptyText
+}
+
+/**
+ * A range's two dates, split after its dash, `Mar 1, 2027 –` and
+ * `May 31, 2027`, so a row too narrow for both breaks between them first. Text
+ * with no dash, a single date or `Not set`, is one piece.
+ */
+export function rangeHalves(text: string): [string] | [string, string] {
+  const at = text.indexOf(' – ')
+  return at < 0 ? [text] : [text.slice(0, at + 2), text.slice(at + 3)]
+}
+
+/**
+ * A range at the right of its row. A row too narrow for the whole range breaks
+ * it after the dash; a date too wide for its line still breaks at its spaces,
+ * as it does at the largest text sizes.
+ */
+function RangeValue({
+  value,
+  style
+}: {
+  value: string
+  style: StyleProp<TextStyle>
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const halves = rangeHalves(value)
+  if (halves.length === 1)
+    return <Text style={[styles.end, style]}>{value}</Text>
+  if (Platform.OS === 'web')
+    // One run of text, so the page reads the range as written, with each half
+    // a box of its own that the line breaks around.
+    return (
+      <Text style={[styles.end, style]}>
+        <Text style={styles.webHalf}>{halves[0]}</Text>{' '}
+        <Text style={styles.webHalf}>{halves[1]}</Text>
+      </Text>
+    )
+  return (
+    <View style={[styles.end, styles.halves]}>
+      <Text style={style}>{halves[0]}</Text>
+      <Text style={style}>{halves[1]}</Text>
+    </View>
+  )
+}
+
+/** What a Dates row and the dialog it opens both take. */
+interface DateRangeChoice extends StoredDateRange {
+  /** Offers a year's four seasons above the calendar. */
+  seasons?: boolean
+  /** The month the calendar opens on while the range has neither date. */
+  now?: Date
+  onChoose: DateRangePickerProps['onChoose']
+  /** Offers `No end date`, which starts the range on the first day tapped. */
+  onNoEnd?: (startsOn: string) => void
+  /** Offers `Clear dates`. */
+  onClear?: () => void
+}
+
+/**
+ * A range's calendar, to draw in a dialog the host already has open. A choice
+ * closes it, then is reported, so a host's `onChoose` only saves.
+ */
+export function DateRangeCalendar({
+  startsOn,
+  endsOn,
+  seasons,
+  now,
+  onChoose,
+  onNoEnd,
+  onClear,
+  onClose
+}: DateRangeChoice & { onClose: () => void }): React.ReactElement {
+  // A lone date opens its month with nothing chosen: seeded as the start, the
+  // first tap would end the range rather than start it.
+  const lone = startsOn == null ? endsOn : endsOn == null ? startsOn : null
+  const other: DateRangePickerProps['other'] = []
+  if (onNoEnd != null)
+    other.push({
+      label: 'No end date',
+      needsStart: true,
+      onPress: start => {
+        if (start == null) return
+        onClose()
+        onNoEnd(start)
+      }
+    })
+  if (onClear != null)
+    other.push({
+      label: 'Clear dates',
+      onPress: () => {
+        onClose()
+        onClear()
+      }
+    })
+  return (
+    <DateRangePicker
+      initial={
+        startsOn != null && endsOn != null ? { startsOn, endsOn } : undefined
+      }
+      now={lone == null ? now : new Date(lone + 'T12:00:00')}
+      seasons={seasons}
+      other={other}
+      onChoose={range => {
+        onClose()
+        onChoose(range)
+      }}
+      onCancel={onClose}
+    />
+  )
+}
+
+/** A range's calendar in a dialog of its own. */
+export function DateRangeDialog(
+  props: DateRangeChoice & { onClose: () => void }
+): React.ReactElement {
+  return (
+    <PickerDialog onClose={props.onClose}>
+      <DateRangeCalendar {...props} />
+    </PickerDialog>
+  )
+}
+
+export interface DateRangeRowProps extends DateRangeChoice {
+  title: string
+  /** The value while the range has neither date. */
+  emptyText: string
+  /** The row's whole accessible name, in place of `<title>: <value>`. */
+  accessibilityLabel?: string
+  /** Locked: the dates are read and there is nothing to press. */
+  disabled?: boolean
+  /** A request is out: the row looks as it did and does not press. */
+  busy?: boolean
+  /** Opens the host's own dialog in place of the row's. */
+  onOpen?: () => void
+}
+
+/** One date range as a row of its caller's card, which opens its calendar. */
+export function DateRangeRow({
+  title,
+  emptyText,
+  accessibilityLabel,
+  disabled = false,
+  busy = false,
+  onOpen,
+  ...range
+}: DateRangeRowProps): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const [open, setOpen] = useState(false)
+  const value = dateRangeText(range, emptyText, range.seasons)
+  const name = accessibilityLabel ?? `${title}: ${value}`
+  const end = (
+    <RangeValue
+      value={value}
+      style={[styles.value, disabled && styles.locked]}
+    />
+  )
+  if (disabled)
+    // A row with nothing to press has no name or role of its own.
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={name}
+        accessibilityState={{ disabled: true }}
+        aria-disabled
+      >
+        <ListRow title={title} end={end} keepTitle />
+      </View>
+    )
+  return (
+    <>
+      <ListRow
+        title={title}
+        keepTitle
+        accessibilityLabel={name}
+        end={end}
+        disabled={busy}
+        onPress={
+          onOpen ??
+          (() => {
+            setOpen(true)
+          })
+        }
+      />
+      {open && (
+        <DateRangeDialog
+          {...range}
+          onClose={() => {
+            setOpen(false)
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  // The range's own width, so it reads on one line wherever the row has room
+  // for it and the title; on a narrower row it wraps and the title stays whole
+  // (up to half the row, past which the title gives way).
+  value: {
+    flexShrink: 1,
+    minWidth: 0,
+    textAlign: 'right' as const,
+    color: theme.linkTextColor,
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(1)
+  },
+  // A link's colour marks a row that can be pressed.
+  locked: { color: theme.primaryTextColor },
+  // At the row's right edge, beside the chevron, where the title column stops
+  // at half the row.
+  end: { marginLeft: 'auto' as const },
+  // In the apps: the halves side by side where they fit, else one above the
+  // other, each at the right.
+  halves: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: 'row' as const,
+    flexWrap: 'wrap' as const,
+    justifyContent: 'flex-end' as const,
+    columnGap: theme.rem(0.25)
+  },
+  // On the web: a half breaks onto its own line before it breaks inside.
+  webHalf: webStyle({ display: 'inline-block' })
+}))

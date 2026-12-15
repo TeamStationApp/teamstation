@@ -1,17 +1,7 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState
-} from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import { addDays } from '../../common/calendarDates'
 import {
   asPracticeSettings,
   PRACTICE_MINUTES,
@@ -19,22 +9,20 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import type { SetupField } from '../../common/seasonScheduling'
-import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import { DangerText } from '../components/DangerText'
-import { DateRangePicker } from '../components/DateRangePicker'
+import {
+  allDay,
+  type DateWindowRange,
+  DateWindowsEditor,
+  sameJson
+} from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
-import { PickerDialog } from '../components/PickerDialog'
 import { SettingStepperRow } from '../components/settings/SettingStepperRow'
 import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useTitleHandoff } from '../components/useTitleHandoff'
-import {
-  WeekScheduleBlocks,
-  type WeekScheduleBlocksProps
-} from '../components/WeekScheduleBlocks'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
 import {
@@ -49,61 +37,15 @@ const lengths = Array.from(
   (_, i) => PRACTICE_MINUTES.min + i * 30
 )
 
-/** Whether a save the screen sent is unanswered: every window's week reads busy. */
-const PracticeSaving = createContext(false)
-
-/**
- * A window's week, which reads the screen's busy flag itself: a save going
- * out or answering draws the weeks, not their cards.
- */
-function PracticeWeek(
-  props: Pick<
-    WeekScheduleBlocksProps,
-    'value' | 'scrollToKeyboard' | 'onChange'
-  >
-): React.ReactElement {
-  return (
-    <WeekScheduleBlocks
-      label="Practice hours"
-      minuteStep={30}
-      saving={useContext(PracticeSaving)}
-      {...props}
-    />
-  )
-}
-
-/** Whether two plain values (JSON's kinds: records, arrays and scalars) are equal. */
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true
-  if (Array.isArray(a) || Array.isArray(b))
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, index) => sameJson(item, b[index]))
-    )
-  if (typeof a !== 'object' || typeof b !== 'object' || a == null || b == null)
-    return false
-  const left = a as Record<string, unknown>
-  const right = b as Record<string, unknown>
-  const keys = Object.keys(left)
-  return (
-    keys.length === Object.keys(right).length &&
-    keys.every(key => sameJson(left[key], right[key]))
-  )
-}
-
 /** `shown` when `next` says the same, so what draws it does not draw again. */
 function kept<T>(shown: T, next: T): T {
   return sameJson(shown, next) ? shown : next
 }
 
 /**
- * `next` with each window equal to the one `shown` has at its start kept as
- * `shown`'s, and each list equal to the shown one kept, a changed window's
- * hours and the blackouts alike: an edit, or a save's answer (the server's
- * parse, all new objects), gives an unchanged window's card and week, and
- * unchanged blackouts, the props they had.
+ * `next` with the blackouts `shown` has when they say the same: an edit
+ * elsewhere, or a save's answer (the server's parse, all new objects), draws
+ * no blackout. The windows' editor keeps its windows itself.
  */
 function keepUnchanged(
   shown: PracticeSettings,
@@ -111,108 +53,55 @@ function keepUnchanged(
 ): PracticeSettings {
   return {
     ...next,
-    blocks: next.blocks.map(block => {
-      const before = shown.blocks.find(item => item.from === block.from)
-      if (before == null) return block
-      if (sameJson(before, block)) return before
-      return { ...block, hours: kept(before.hours, block.hours) }
-    }),
     blackouts: kept(shown.blackouts, next.blackouts),
     timedBlackouts: kept(shown.timedBlackouts, next.timedBlackouts)
   }
 }
 
-/**
- * One practice date window. Memoized, with callbacks the screen keeps per
- * window and each unchanged window kept as it was (`keepUnchanged`): an
- * edit draws only the card whose window changed, and a save going or
- * answering draws no card (its week reads busy through `PracticeSaving`).
- */
-const PracticeBlockCard = React.memo(function PracticeBlockCard({
-  block,
-  index,
-  scrollToKeyboard,
-  update,
-  remove
-}: {
-  block: PracticeBlock
-  index: number
-  scrollToKeyboard: WeekScheduleBlocksProps['scrollToKeyboard']
+/** A window the calendar adds: every day on, all day, one weekday practice. */
+function makeBlock(range: DateWindowRange): PracticeBlock {
+  return {
+    ...allDay(range),
+    // The calendar always gives a practice window its last day.
+    until: range.until!,
+    weekdayPractices: 1,
+    weekendPractices: 0
+  }
+}
+
+/** Throws why a season's practices can't keep these windows. */
+function checkBlocks(blocks: PracticeBlock[]): void {
+  asPracticeSettings({ blocks })
+}
+
+/** A window's own rows: how many practices a week it holds. */
+function practiceRows(
+  block: PracticeBlock,
   update: (patch: Partial<PracticeBlock>) => void
-  remove: () => void
-}): React.ReactElement {
-  const [dates, setDates] = useState(false)
-  const styles = getStyles(useTheme())
-  const changeHours = useCallback(
-    (hours: PracticeBlock['hours']) => {
-      update({ hours })
-    },
-    [update]
-  )
-  return (
-    <View testID={`practice-block-${index + 1}`} style={styles.block}>
-      <SectionHeader title={`Date window ${index + 1}`} />
-      <ListCard>
-        <ListRow
-          title="Date range"
-          accessibilityLabel="Date range"
-          end={
-            <Text style={[styles.value, styles.range]}>
-              {formatDateRange(block.from, block.until)}
-            </Text>
-          }
-          onPress={() => {
-            setDates(true)
-          }}
-        />
-        <SettingStepperRow
-          label="Weekday practices per week"
-          steps={[0, 1, 2, 3, 4, 5, 6, 7]}
-          value={block.weekdayPractices}
-          onChange={weekdayPractices => {
-            update({ weekdayPractices })
-          }}
-        />
-        <SettingStepperRow
-          label="Weekend practices per week"
-          steps={[0, 1, 2]}
-          value={block.weekendPractices}
-          onChange={weekendPractices => {
-            update({ weekendPractices })
-          }}
-        />
-      </ListCard>
-      <PracticeWeek
-        value={block.hours}
-        scrollToKeyboard={scrollToKeyboard}
-        onChange={changeHours}
-      />
-      <DangerText
-        label="Remove date window"
-        accessibilityLabel={`Remove date window ${index + 1}`}
-        onPress={remove}
-      />
-      {dates && (
-        <PickerDialog
-          onClose={() => {
-            setDates(false)
-          }}
-        >
-          <DateRangePicker
-            initial={{ startsOn: block.from, endsOn: block.until }}
-            onChoose={({ startsOn, endsOn }) => {
-              setDates(false)
-              update({ from: startsOn, until: endsOn })
-            }}
-            onCancel={() => {
-              setDates(false)
-            }}
-          />
-        </PickerDialog>
-      )}
-    </View>
-  )
-})
+): React.ReactElement[] {
+  return [
+    <SettingStepperRow
+      key="weekday"
+      label="Weekday practices per week"
+      steps={[0, 1, 2, 3, 4, 5, 6, 7]}
+      value={block.weekdayPractices}
+      onChange={weekdayPractices => {
+        update({ weekdayPractices })
+      }}
+    />,
+    <SettingStepperRow
+      key="weekend"
+      label="Weekend practices per week"
+      steps={[0, 1, 2]}
+      value={block.weekendPractices}
+      onChange={weekendPractices => {
+        update({ weekendPractices })
+      }}
+    />
+  ]
+}
+
+const blockTestID = (index: number): string => `practice-block-${index + 1}`
 
 /** Show edits immediately and save validated snapshots in order for each season. */
 export function SeasonPracticesScreen({
@@ -245,16 +134,6 @@ export function SeasonPracticesScreen({
   // The session the effect's cleanup closed, so a save asked in a cleanup
   // (a week's, as the screen goes) still goes out.
   const closed = useRef<typeof session.current>(undefined)
-  // Each start a window's Date range moved, to the window's start now: a
-  // week keyed by the old start still lands on its window.
-  const [moved] = useState(() => new Map<string, string>())
-  // A start the windows hold is a live window's, however it came there
-  // (added, or another window's Date range): a week keyed by it is that
-  // window's, so a move from there before no longer applies, and the week
-  // of a window removed from it later is dropped, not landed on the moved one.
-  useLayoutEffect(() => {
-    for (const block of settings?.blocks ?? []) moved.delete(block.from)
-  }, [settings, moved])
   // How many saves sent from this screen are unanswered: the weeks read busy
   // until none is.
   const [unanswered, setUnanswered] = useState(0)
@@ -296,7 +175,6 @@ export function SeasonPracticesScreen({
           ).values()
         ])
         session.current = { seasonId, saved, draft: saved }
-        moved.clear()
         setSettings(saved)
       })
       .catch((cause: unknown) => {
@@ -312,17 +190,13 @@ export function SeasonPracticesScreen({
       closed.current = session.current
       session.current = undefined
     }
-  }, [client, leagueId, seasonId, retry, moved])
-  /**
-   * Saves the draft with `change` made, whether the screen is still open
-   * or not; a change that leaves the draft as it is saves nothing. Whether
-   * the change was kept.
-   */
+  }, [client, leagueId, seasonId, retry])
+  /** Saves the draft with `change` made, whether the screen is still open or not. */
   const persist = (
     change: (before: PracticeSettings) => PracticeSettings
-  ): boolean => {
+  ): void => {
     const target = session.current ?? closed.current
-    if (target == null) return false
+    if (target == null) return
     const showError = (cause: unknown): void => {
       setError(
         cause instanceof Error
@@ -332,12 +206,13 @@ export function SeasonPracticesScreen({
     }
     let next: PracticeSettings
     try {
-      const changed = change(target.draft)
-      if (changed === target.draft) return false
-      next = keepUnchanged(target.draft, asPracticeSettings(changed))
+      next = keepUnchanged(
+        target.draft,
+        asPracticeSettings(change(target.draft))
+      )
     } catch (cause) {
       showError(cause)
-      return false
+      return
     }
     target.draft = next
     setSettings(next)
@@ -361,64 +236,6 @@ export function SeasonPracticesScreen({
         }
       }
     )
-    return true
-  }
-  // By the window's start in the settings as they are now, or the start
-  // its Date range moved it to; a removed window's change is dropped.
-  const updateBlock = (from: string, patch: Partial<PracticeBlock>): void => {
-    const kept = persist(before => {
-      const start = before.blocks.some(item => item.from === from)
-        ? from
-        : moved.get(from)
-      if (!before.blocks.some(item => item.from === start)) return before
-      return {
-        ...before,
-        blocks: before.blocks.map(item =>
-          item.from === start ? { ...item, ...patch } : item
-        )
-      }
-    })
-    if (kept && patch.from != null && patch.from !== from) {
-      for (const [old, now] of moved)
-        if (now === from) moved.set(old, patch.from)
-      moved.set(from, patch.from)
-    }
-  }
-  const removeBlock = (from: string): void => {
-    persist(before => ({
-      ...before,
-      blocks: before.blocks.filter(item => item.from !== from)
-    }))
-  }
-  const blockSteps = useRef({ updateBlock, removeBlock })
-  blockSteps.current = { updateBlock, removeBlock }
-  const [blockActions] = useState(
-    () =>
-      new Map<
-        string,
-        { update: (patch: Partial<PracticeBlock>) => void; remove: () => void }
-      >()
-  )
-  /** A window's card's callbacks, kept per start for the screen's life. */
-  const actionsOf = (
-    from: string
-  ): {
-    update: (patch: Partial<PracticeBlock>) => void
-    remove: () => void
-  } => {
-    let found = blockActions.get(from)
-    if (found == null) {
-      found = {
-        update: patch => {
-          blockSteps.current.updateBlock(from, patch)
-        },
-        remove: () => {
-          blockSteps.current.removeBlock(from)
-        }
-      }
-      blockActions.set(from, found)
-    }
-    return found
   }
   const toggle = (field: Field): void => {
     const id = field.id
@@ -520,40 +337,20 @@ export function SeasonPracticesScreen({
               title="Practice date windows"
               note={String(settings.blocks.length)}
             />
-            <PracticeSaving.Provider value={unanswered > 0}>
-              {settings.blocks.map((block, index) => (
-                <PracticeBlockCard
-                  key={block.from}
-                  block={block}
-                  index={index}
-                  scrollToKeyboard={scrollToKeyboard}
-                  {...actionsOf(block.from)}
-                />
-              ))}
-            </PracticeSaving.Provider>
-            <Button
-              label="Add date window"
-              kind="secondary"
-              disabled={settings.blocks.length >= 20}
-              onPress={() => {
-                persist(before => {
-                  const last = before.blocks.at(-1)
-                  const from =
-                    last == null ? season.start : addDays(last.until, 1)
-                  return {
-                    ...before,
-                    blocks: [
-                      ...before.blocks,
-                      {
-                        from,
-                        until: from,
-                        hours: [],
-                        weekdayPractices: 1,
-                        weekendPractices: 0
-                      }
-                    ]
-                  }
-                })
+            <DateWindowsEditor
+              label="Date window"
+              today={season.start}
+              value={settings.blocks}
+              requireEnd
+              minuteStep={30}
+              make={makeBlock}
+              validate={checkBlocks}
+              rows={practiceRows}
+              testID={blockTestID}
+              saving={unanswered > 0}
+              scrollToKeyboard={scrollToKeyboard}
+              onChange={blocks => {
+                persist(before => ({ ...before, blocks }))
               }}
             />
             <SectionHeader
@@ -632,18 +429,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(1)
   },
-  // A window's card is inset in its own box, narrower than the page's: the
-  // range shares what the row leaves with the title's column, half each, so
-  // the title stays whole on a phone and the range wraps in its own half.
-  range: { flex: 1 },
   page: { gap: theme.rem(1) },
-  block: {
-    gap: theme.rem(0.75),
-    borderWidth: 1,
-    borderColor: theme.defaultBorderColor,
-    borderRadius: theme.rem(0.75),
-    padding: theme.rem(0.75)
-  },
   title: {
     fontFamily: theme.primaryTextFont,
     fontSize: theme.rem(1.75),

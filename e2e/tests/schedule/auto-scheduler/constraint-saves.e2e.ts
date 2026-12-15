@@ -12,9 +12,9 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { chooseRange } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
-  fillLabel,
   labelCss,
   labelled,
   must,
@@ -22,7 +22,6 @@ import {
   pageHolds,
   stagePaths,
   storedSettings,
-  tapLabel,
   tapText
 } from '../../../rigs/schedule/seasonStages'
 
@@ -106,12 +105,9 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
   const venuePath = `/venues/${encodeURIComponent(venueId)}`
   await visit(paths.venue)
   await pageHolds(web, 'Time Windows')
-  await tapText(web, 'Add another time window')
-  await fillLabel(web, 'Year', '2027')
-  await web.m.tapOn({ css: '[aria-label^="Choose month:"]', timeout: 15000 })
-  await tapLabel(web, 'June')
-  await tapLabel(web, 'Choose 2027-06-01')
-  await tapText(web, 'Use date')
+  await tapText(web, 'Add date window')
+  await chooseRange(web.m, web.page, '2027-06-01')
+  await tapText(web, 'No end date')
   await pageHolds(web, 'Hours saved.')
   let venueWindows: VenueDetail['defaultWindows']
   await ctx.checkpoint('venue-period-added', {

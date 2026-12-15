@@ -14,6 +14,7 @@ const palette = {
   selectorGray: '#575D54',
   blue: '#90CAF9',
   white: '#FFFFFF',
+  whitePressed: '#E0E0E0',
   /**
    * A warm gray that a white mark reads on, as a close button: a step
    * lighter than the light theme's, to stand off the dark olive pill.
@@ -99,6 +100,9 @@ export const tsDark: Theme = {
   clearIconBackgroundColor: palette.tsMediumOlive,
   clearIconColor: palette.white,
   buttonTextColor: palette.tsBeige,
+  darkButtonColor: palette.white,
+  darkButtonPressedColor: palette.whitePressed,
+  darkButtonTextColor: palette.black,
   scoreActionColor: palette.scoreBlue,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,

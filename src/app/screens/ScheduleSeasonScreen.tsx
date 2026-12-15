@@ -36,8 +36,8 @@ import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
+import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
-import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -324,10 +324,11 @@ export function ScheduleSeasonScreen({
           start through its end date or, with none, until the next period
           begins. Days no period covers have no games.
         </Text>
-        <TimeWindowsEditor
+        <DateWindowsEditor
           key={copied}
           label="Windows"
           value={windows}
+          empty="No time windows. No games can be scheduled."
           today={settings.startsOn}
           // The season's own last day: its settings' dates are its windows'.
           endDate={season.seasonDates?.endsOn ?? settings.endsOn}
@@ -341,14 +342,16 @@ export function ScheduleSeasonScreen({
           }}
         />
         {sources.length > 0 && (
-          <Button
-            label="Copy from another season"
-            kind="secondary"
-            disabled={busy}
-            onPress={() => {
-              setCopying(true)
-            }}
-          />
+          <View style={styles.copy}>
+            <Button
+              label="Copy from another season"
+              kind="secondary"
+              disabled={busy}
+              onPress={() => {
+                setCopying(true)
+              }}
+            />
+          </View>
         )}
         <SectionHeader
           title="Blackout days"
@@ -641,6 +644,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.semiBoldTextFont
   },
   unavailable: { opacity: 0.4 },
+  // At its own width under the pill that adds a window, as that pill is.
+  copy: { alignItems: 'center' as const },
   page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },
   title: {
     fontFamily: theme.primaryTextFont,

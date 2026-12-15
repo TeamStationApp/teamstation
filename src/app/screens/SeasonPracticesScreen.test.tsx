@@ -9,11 +9,13 @@ import {
   type PracticeBlock,
   type PracticeSettings
 } from '../../common/practiceSettings'
-import { formatDateRange } from '../../common/seasonTimeFrames'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
+  addDateWindow,
   chooseDateRange,
   hasLabel,
+  openDates,
+  redate,
   tapLabel,
   tapText,
   venueDetail,
@@ -28,13 +30,19 @@ import {
   toggleDay,
   typeTime,
   weekBusy,
-  weekProps,
-  weeksProps
+  weekProps
 } from '../../test/weekDom'
-import { BlackoutRangeList } from '../components/BlackoutDatesEditor'
+import { dateLabel } from '../components/BlackoutDatesEditor'
+import {
+  WeekScheduleBlocks,
+  type WeekScheduleBlocksProps
+} from '../components/WeekScheduleBlocks'
 import { SeasonPracticesScreen } from './SeasonPracticesScreen'
 
-const HOURS = 'Practice hours'
+/** The name of the window from this day, and of its week. */
+const windowFrom = (date: string): string =>
+  `Date window from ${dateLabel(date)}`
+const FEB_2 = windowFrom('2027-02-02')
 
 function fixture(initial = asPracticeSettings({})): {
   client: TeamStationClient
@@ -126,22 +134,36 @@ function holdSaves(client: TeamStationClient): () => Promise<void> {
   }
 }
 
-/** Each window's card: the one component given its block and actions. */
+/** The name of the page's first window, by its week. */
+function firstWindow(): string {
+  return document
+    .querySelector('[data-testid="week-day-mon"]')!
+    .getAttribute('aria-label')!
+    .replace(/: Monday$/, '')
+}
+
+/** Each window's card: the one component given its window and actions. */
 function cards(): Array<Record<string, unknown>> {
   return committedProps(
-    HOURS,
-    (_, props) => 'block' in props && 'update' in props && 'remove' in props
+    firstWindow(),
+    (_, props) => 'window' in props && 'update' in props && 'remove' in props
   )
 }
 
-/** The practice blackouts' list: its props as it last drew. */
-function blackoutList(): Record<string, unknown> {
-  const found = committedProps(
-    HOURS,
-    fiber => fiber.elementType === BlackoutRangeList
+/** The props of every window's week, in page order. */
+function weeks(): WeekScheduleBlocksProps[] {
+  return committedProps(
+    firstWindow(),
+    fiber => fiber.elementType === WeekScheduleBlocks
+  ) as unknown as WeekScheduleBlocksProps[]
+}
+
+/** The practice blackouts' cards: the props each last drew with. */
+function blackoutCards(): Array<Record<string, unknown>> {
+  return committedProps(
+    firstWindow(),
+    (_, props) => 'spoken' in props && 'id' in props
   )
-  expect(found).length(1)
-  return found[0]
 }
 
 /** The practice blackouts' header, by its title as the page shows it. */
@@ -190,16 +212,19 @@ describe('season practice settings', () => {
       fieldIds: ['field'],
       sameSlot: false
     })
-    await tapText('Add date window')
-    expect(text()).includes('DATE WINDOW 1')
-    expect(read().blocks[0].from).equals('2027-02-02')
-    await press('Date range')
-    await chooseDateRange('2027-02-03', '2027-02-09')
+    await addDateWindow('2027-02-03', '2027-02-09')
+    // The season's year goes unsaid, as on its game windows.
+    expect(
+      document.querySelector('[data-testid="relationship-action-row"]')!
+        .textContent
+    ).equals('Feb 3 – Feb 9Remove')
+    const first = windowFrom('2027-02-03')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekend practices per week')
-    // A day turned on is open all day, saved after the idle.
-    await toggleDay(HOURS, 'Monday')
-    expect(dayHours(HOURS, 'Monday')).equals('12:00 AM to 12:00 AM')
+    // A new window has every day on, all day; one turned off is saved after
+    // the idle.
+    expect(dayHours(first, 'Monday')).equals('12:00 AM to 12:00 AM')
+    await toggleDay(first, 'Sunday')
     await settle(1600)
     await press('Add blackout dates')
     await chooseDateRange('2027-02-04', '2027-02-05')
@@ -210,7 +235,11 @@ describe('season practice settings', () => {
     expect(read().blocks[0]).deep.equals({
       from: '2027-02-03',
       until: '2027-02-09',
-      hours: [{ weekday: 1, start: '00:00', end: '24:00' }],
+      hours: [1, 2, 3, 4, 5, 6].map(weekday => ({
+        weekday,
+        start: '00:00',
+        end: '24:00'
+      })),
       weekdayPractices: 2,
       weekendPractices: 1
     })
@@ -218,20 +247,29 @@ describe('season practice settings', () => {
     expect(read().timedBlackouts).deep.equals([
       { date: '2027-02-06', start: '09:00', end: '17:00' }
     ])
-    await tapText('Add date window')
-    expect(read().blocks[1].from).equals('2027-02-10')
-    await press('Date range')
-    await chooseDateRange('2027-02-03', '2027-02-10')
-    expect(text()).includes('Practice date windows can’t overlap')
-    expect(read().blocks[0].until).equals('2027-02-09')
+    await addDateWindow('2027-02-10', '2027-02-16')
+    expect(read().blocks[1]).deep.includes({
+      from: '2027-02-10',
+      until: '2027-02-16',
+      weekdayPractices: 1,
+      weekendPractices: 0
+    })
+    const second = windowFrom('2027-02-10')
+    await redate(second, '2027-02-03', '2027-02-10')
+    // Said once, under the windows.
+    expect(text().split('Practice date windows can’t overlap.')).length(2)
+    expect(read().blocks.map(block => [block.from, block.until])).deep.equals([
+      ['2027-02-03', '2027-02-09'],
+      ['2027-02-10', '2027-02-16']
+    ])
     await unmount()
     await show(client)
-    expect(dayOn(HOURS, 'Monday')).equals(true)
-    expect(dayHours(HOURS, 'Monday')).equals('12:00 AM to 12:00 AM')
+    expect(dayOn(first, 'Sunday')).equals(false)
+    expect(dayHours(first, 'Monday')).equals('12:00 AM to 12:00 AM')
     expect(text()).includes('Feb 4 – Feb 5 · 2 days')
     expect(text()).includes('Feb 6, 9:00 AM – 5:00 PM')
-    await tapLabel('Remove date window 2')
-    expect(read().blocks).length(1)
+    await tapLabel(`Remove ${second}`)
+    expect(read().blocks.map(block => block.from)).deep.equals(['2027-02-03'])
     // The blackouts are the season's: a window going leaves them.
     expect(read().blackouts).length(2)
   })
@@ -306,40 +344,6 @@ describe('season practice settings', () => {
     expect(read().timedBlackouts).deep.equals([])
     expect(text()).includes('No blackout days.')
   })
-  it('keeps a date window’s range row title whole beside its range', async () => {
-    const { client } = fixture(
-      asPracticeSettings({
-        blocks: [
-          {
-            from: '2027-02-02',
-            until: '2027-03-06',
-            hours: [],
-            weekdayPractices: 1,
-            weekendPractices: 0
-          }
-        ]
-      })
-    )
-    await show(client)
-    const range = [
-      ...document.querySelectorAll<HTMLElement>(
-        '[data-testid="practice-block-1"] [role="button"] *'
-      )
-    ].find(
-      node =>
-        node.children.length === 0 &&
-        node.textContent === formatDateRange('2027-02-02', '2027-03-06')
-    )
-    expect(range).not.equals(undefined)
-    // The row's title column (ListRow's `flex: 1`) and the range split what
-    // the row leaves them in half. A range taking up to 60% of the window's
-    // inset card left the title too little and cut it on a phone.
-    const column = getComputedStyle(range!.parentElement!.firstElementChild!)
-    const value = getComputedStyle(range!)
-    expect(value.flexGrow).equals(column.flexGrow)
-    expect(value.flexBasis).equals(column.flexBasis)
-    expect(Number(value.flexGrow)).greaterThan(0)
-  })
   it('lists previously selected fields and adds a practice-only registry field outside the league', async () => {
     const { client, read } = fixture(
       asPracticeSettings({ fieldIds: ['gone', 'gone2', 'missing', 'field'] })
@@ -371,7 +375,7 @@ describe('season practice settings', () => {
     expect(text()).includes('Connection lost')
     client.practiceSettings = load
     await press('Retry')
-    await tapText('Add date window')
+    await addDateWindow('2027-02-02', '2027-02-08')
     const save = client.savePracticeSettings.bind(client)
     let release: () => void = () => {}
     const pending = new Promise<void>(resolve => {
@@ -400,7 +404,7 @@ describe('season practice settings', () => {
     await tapLabel('Practice area')
     expect(read().fieldIds).deep.equals([])
   })
-  it('keeps a window’s hours when its Date range moves it, and lands later hours on it', async () => {
+  it('keeps a window’s hours when its Dates row moves it, and lands later hours on it', async () => {
     const monday = { weekday: 1, start: '17:00', end: '21:00' }
     const { client, read } = fixture(
       asPracticeSettings({
@@ -416,24 +420,27 @@ describe('season practice settings', () => {
       })
     )
     await show(client)
-    await press('Date range')
+    // Its calendar opens on its own dates, and offers no window without an end.
+    await openDates(FEB_2)
+    expect(hasLabel('2027-02-02')).equals(true)
+    expect(text()).not.includes('No end date')
     await chooseDateRange('2027-02-03', '2027-02-09')
     expect(read().blocks[0]).deep.include({
       from: '2027-02-03',
       until: '2027-02-09',
       hours: [monday]
     })
-    await toggleDay(HOURS, 'Tuesday')
-    await typeTime(HOURS, 'Tuesday', 'starts', '5pm')
-    await typeTime(HOURS, 'Tuesday', 'ends', '9pm')
+    const moved = windowFrom('2027-02-03')
+    await toggleDay(moved, 'Tuesday')
+    await typeTime(moved, 'Tuesday', 'starts', '5pm')
+    await typeTime(moved, 'Tuesday', 'ends', '9pm')
     await leaveWeek()
     expect(read().blocks[0].hours).deep.equals([
       monday,
       { ...monday, weekday: 2 }
     ])
     // Moved again, it keeps them all.
-    await press('Date range')
-    await chooseDateRange('2027-02-04', '2027-02-10')
+    await redate(moved, '2027-02-04', '2027-02-10')
     expect(read().blocks).length(1)
     expect(read().blocks[0]).deep.include({
       from: '2027-02-04',
@@ -444,16 +451,14 @@ describe('season practice settings', () => {
   it('passes each window’s week the screen’s scroll, and its saves in flight', async () => {
     const { client } = fixture(ONE_WINDOW)
     await show(client)
-    expect(await keyboardScrolls(HOURS)).deep.equals([
+    expect(await keyboardScrolls(FEB_2)).deep.equals([
       [
-        document.querySelector(
-          'input[aria-label="Practice hours: Monday starts"]'
-        ),
+        document.querySelector(`input[aria-label="${FEB_2}: Monday starts"]`),
         16,
         true
       ]
     ])
-    expect(weekProps(HOURS).saving).equals(false)
+    expect(weekProps(FEB_2).saving).equals(false)
     const save = client.savePracticeSettings.bind(client)
     let release: () => void = () => {}
     const pending = new Promise<void>(resolve => {
@@ -463,27 +468,27 @@ describe('season practice settings', () => {
       await pending
       return await save(id, next)
     }
-    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
     await leaveWeek()
-    expect(weekProps(HOURS).saving).equals(true)
-    expect(weekBusy(HOURS)).equals(true)
+    expect(weekProps(FEB_2).saving).equals(true)
+    expect(weekBusy(FEB_2)).equals(true)
     await act(async () => {
       release()
       await pending
     })
     await settle(0)
-    expect(weekProps(HOURS).saving).equals(false)
-    expect(weekBusy(HOURS)).equals(false)
-    expect(dayHours(HOURS, 'Monday')).equals('5:00 PM to 8:00 PM')
+    expect(weekProps(FEB_2).saving).equals(false)
+    expect(weekBusy(FEB_2)).equals(false)
+    expect(dayHours(FEB_2, 'Monday')).equals('5:00 PM to 8:00 PM')
   })
   it('draws no window’s week again when the screen draws for something else', async () => {
     const { client } = fixture(ONE_WINDOW)
     await show(client)
-    const week = weekProps(HOURS)
+    const week = weekProps(FEB_2)
     // The practice length's picker opens and closes over the screen.
     await tapLabel('Practice length')
     await tapText('Cancel')
-    expect(weekProps(HOURS)).equals(week)
+    expect(weekProps(FEB_2)).equals(week)
   })
   it('draws only the window an edit changed, and no card as its save goes and answers', async () => {
     const monday = { weekday: 1, start: '17:00', end: '21:00' }
@@ -519,14 +524,14 @@ describe('season practice settings', () => {
       return structuredClone(await save(id, next))
     }
     const [first, second] = cards()
-    const [firstWeek, secondWeek] = weeksProps(HOURS)
+    const [firstWeek, secondWeek] = weeks()
     // The first window's stepper: its card draws; the second's does not, and
     // its week draws only to read busy.
     await tapLabel('Increase Weekday practices per week')
     const sent = cards()
     expect(sent[0]).not.equals(first)
     expect(sent[1]).equals(second)
-    const busy = weeksProps(HOURS)
+    const busy = weeks()
     expect(busy.map(week => week.saving)).deep.equals([true, true])
     expect(busy[0].value).equals(firstWeek.value)
     expect(busy[1]).not.equals(secondWeek)
@@ -541,7 +546,7 @@ describe('season practice settings', () => {
     const answered = cards()
     expect(answered[0]).equals(sent[0])
     expect(answered[1]).equals(second)
-    const idle = weeksProps(HOURS)
+    const idle = weeks()
     expect(idle.map(week => week.saving)).deep.equals([false, false])
     expect(idle.map(week => week.value)).deep.equals([
       firstWeek.value,
@@ -564,10 +569,10 @@ describe('season practice settings', () => {
     const edited = cards()
     expect(edited[0]).equals(sent[0])
     expect(edited[1]).not.equals(second)
-    const [before, after] = [second.block, edited[1].block] as PracticeBlock[]
+    const [before, after] = [second.window, edited[1].window] as PracticeBlock[]
     expect(after.weekendPractices).equals(1)
     expect(after.hours).equals(before.hours)
-    expect(weeksProps(HOURS)[1].value).equals(secondWeek.value)
+    expect(weeks()[1].value).equals(secondWeek.value)
     expect(read().blocks.map(block => block.weekendPractices)).deep.equals([
       0, 1
     ])
@@ -585,7 +590,7 @@ describe('season practice settings', () => {
     const answer = holdSaves(client)
     const drawn = cards()
     expect(drawn).length(2)
-    const hours = weeksProps(HOURS).map(week => week.value)
+    const hours = weeks().map(week => week.value)
     const keepsWindows = async (change: () => Promise<void>): Promise<void> => {
       await change()
       for (const saving of [true, false]) {
@@ -594,9 +599,9 @@ describe('season practice settings', () => {
         now.forEach((card, index) => {
           expect(card).equals(drawn[index])
         })
-        const weeks = weeksProps(HOURS)
-        expect(weeks.map(week => week.saving)).deep.equals([saving, saving])
-        weeks.forEach((week, index) => {
+        const both = weeks()
+        expect(both.map(week => week.saving)).deep.equals([saving, saving])
+        both.forEach((week, index) => {
           expect(week.value).equals(hours[index])
         })
         if (saving) await answer()
@@ -645,10 +650,11 @@ describe('season practice settings', () => {
     )
     await show(client)
     const answer = holdSaves(client)
-    const list = blackoutList()
+    const list = blackoutCards()
     const rows = (): number =>
       document.querySelectorAll('[aria-label^="Remove blackout "]').length
     expect(rows()).equals(24)
+    expect(list).length(24)
     const edits: Array<() => Promise<void>> = [
       async () => {
         await tapLabel('Increase Weekday practices per week')
@@ -664,12 +670,12 @@ describe('season practice settings', () => {
         await tapLabel('Prefer same night each week')
       },
       async () => {
-        await toggleDay(HOURS, 'Tuesday')
+        await toggleDay(FEB_2, 'Tuesday')
         await leaveWeek()
         await settle(1600)
       },
       async () => {
-        await tapText('Add date window')
+        await addDateWindow('2027-06-01', '2027-06-30')
       }
     ]
     for (const edit of edits) {
@@ -677,25 +683,27 @@ describe('season practice settings', () => {
       await edit()
       // Gone out, and not answered.
       expect(read()).equals(before)
-      expect(weeksProps(HOURS)[0].saving).equals(true)
-      expect(blackoutList()).equals(list)
+      expect(weeks()[0].saving).equals(true)
+      expect(blackoutCards()).ordered.members(list)
       await answer()
       expect(read()).not.equals(before)
-      expect(weeksProps(HOURS)[0].saving).equals(false)
-      expect(blackoutList()).equals(list)
+      expect(weeks()[0].saving).equals(false)
+      expect(blackoutCards()).ordered.members(list)
     }
     expect(read()).deep.includes({
       fieldIds: ['field'],
       practiceMinutes: 120,
       sameSlot: false
     })
-    // Removing one draws the list, once: its save's answer says the same.
+    // Removing one draws no other card, and its save's answer, which says
+    // the same, draws none.
     await press('Remove blackout Monday, March 1, 2027')
-    const removed = blackoutList()
-    expect(removed).not.equals(list)
+    const removed = blackoutCards()
+    expect(removed).length(23)
+    expect(removed.every(card => list.includes(card))).equals(true)
     expect(rows()).equals(23)
     await answer()
-    expect(blackoutList()).equals(removed)
+    expect(blackoutCards()).ordered.members(removed)
     expect(read().blackouts).length(19)
     expect(read().timedBlackouts).length(4)
   })
@@ -704,7 +712,7 @@ describe('season practice settings', () => {
     const sent = recorded(client)
     await show(client)
     // A typed time, its field still focused.
-    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
     await unmount()
     await settle(0)
     expect(sent.map(([id, next]) => [id, next.blocks[0].hours])).deep.equals([
@@ -712,7 +720,7 @@ describe('season practice settings', () => {
     ])
     // A day turned off, within the idle.
     await show(client)
-    await toggleDay(HOURS, 'Monday')
+    await toggleDay(FEB_2, 'Monday')
     await unmount()
     await settle(0)
     expect(sent).length(2)
@@ -734,7 +742,7 @@ describe('season practice settings', () => {
       )
     }
     await mount(<Host />)
-    await typeTime(HOURS, 'Monday', 'ends', '8pm')
+    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
     // The screen moves to another season with the field still focused: its
     // session closes before the week goes, and the save still goes out.
     await act(async () => {
@@ -749,8 +757,8 @@ describe('season practice settings', () => {
     const { client, read } = fixture(ONE_WINDOW)
     const sent = recorded(client)
     await show(client)
-    await typeTime(HOURS, 'Monday', 'ends', '8pm')
-    await tapLabel('Remove date window 1')
+    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
+    await tapLabel(`Remove ${FEB_2}`)
     await settle(0)
     expect(sent.map(([, next]) => next.blocks)).deep.equals([[]])
     expect(read().blocks).deep.equals([])
@@ -758,27 +766,17 @@ describe('season practice settings', () => {
   it('drops the hours of a window removed from a start another window moved away from', async () => {
     const { client, read } = fixture(ONE_WINDOW)
     await show(client)
-    // Feb 2's window moves to Feb 9, and a new window's Date range puts it
-    // on Feb 2.
-    await press('Date range')
-    await chooseDateRange('2027-02-09', '2027-02-15')
-    await tapText('Add date window')
-    const [, added] = document.querySelectorAll<HTMLElement>(
-      '[aria-label="Date range"]'
-    )
-    await act(async () => {
-      added.click()
-    })
-    await chooseDateRange('2027-02-02', '2027-02-08')
+    // Feb 2's window moves to Feb 9, and a new window takes Feb 2.
+    await redate(FEB_2, '2027-02-09', '2027-02-15')
+    await addDateWindow('2027-02-02', '2027-02-08')
     expect(read().blocks.map(block => block.from)).deep.equals([
       '2027-02-02',
       '2027-02-09'
     ])
     // The new window's week is typed in, and the window removed with its
     // field still focused: its hours go with it, and Feb 9 keeps its own.
-    await toggleDay(HOURS, 'Tuesday')
-    await typeTime(HOURS, 'Tuesday', 'starts', '4pm')
-    await tapLabel('Remove date window 1')
+    await typeTime(FEB_2, 'Tuesday', 'starts', '4pm')
+    await tapLabel(`Remove ${FEB_2}`)
     await settle(0)
     expect(read().blocks).length(1)
     expect(read().blocks[0]).deep.include({
@@ -786,14 +784,13 @@ describe('season practice settings', () => {
       hours: [{ weekday: 1, start: '17:00', end: '21:00' }]
     })
   })
-  it('keeps hours typed before a window’s Date range moves it, with its new dates', async () => {
+  it('keeps hours typed before a window’s Dates row moves it, with its new dates', async () => {
     const { client, read } = fixture(ONE_WINDOW)
     const sent = recorded(client)
     await show(client)
-    await typeTime(HOURS, 'Monday', 'ends', '8pm')
-    // The tap on Date range leaves the typed field focused, as on a phone.
-    await press('Date range')
-    await chooseDateRange('2027-02-03', '2027-02-09')
+    await typeTime(FEB_2, 'Monday', 'ends', '8pm')
+    // The tap on its Dates row leaves the typed field focused, as on a phone.
+    await redate(FEB_2, '2027-02-03', '2027-02-09')
     // The re-date first, then the week's burst as it goes, mapped onto the
     // window's new start.
     expect(
@@ -807,5 +804,15 @@ describe('season practice settings', () => {
       until: '2027-02-09',
       hours: [{ weekday: 1, start: '17:00', end: '20:00' }]
     })
+  })
+  it('rounds a window’s practice hours to the half hour', async () => {
+    const { client, read } = fixture(ONE_WINDOW)
+    await show(client)
+    await typeTime(FEB_2, 'Monday', 'starts', '6:20 pm')
+    await leaveWeek()
+    expect(dayHours(FEB_2, 'Monday')).equals('6:30 PM to 9:00 PM')
+    expect(read().blocks[0].hours).deep.equals([
+      { weekday: 1, start: '18:30', end: '21:00' }
+    ])
   })
 })

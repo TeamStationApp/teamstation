@@ -196,7 +196,11 @@ const tsSuites = [
   'src/server/schedule/proposeGames.unit.test.ts',
   // The umpire recheck for many published games from one read.
   'src/server/umpires/assignments.unit.test.ts',
-  'src/server/umpires/revalidation.integration.test.ts'
+  'src/server/umpires/revalidation.integration.test.ts',
+  // Practice Scheduling 3: the dark button's colours, and the address a
+  // season's date range once had.
+  'src/app/theme/tokens.test.ts',
+  'src/app/navigation/routes.test.ts'
 ]
 
 if (unitOnly) {
@@ -213,7 +217,7 @@ const appSuites = [
   'src/app/screens/FieldScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
-  'src/app/components/TimeWindowsEditor.test.tsx',
+  'src/app/components/DateWindowsEditor.test.tsx',
   // Practice Scheduling 2: the week of schedule blocks.
   'src/app/components/WeekScheduleBlocks.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
@@ -257,7 +261,18 @@ const appSuites = [
   'src/app/components/PillTabs.test.tsx',
   'src/app/components/pillGeometry.test.tsx',
   // Exact only M8: the schedule build modal.
-  'src/app/components/ScheduleBuildModal.test.tsx'
+  'src/app/components/ScheduleBuildModal.test.tsx',
+  // Practice Scheduling 3: one Dates row and its calendar, the add pills, and
+  // the screens that choose a date range.
+  'src/app/components/DateRangeRow.test.tsx',
+  'src/app/components/DateRangePicker.test.tsx',
+  'src/app/components/BluePillButton.test.tsx',
+  'src/app/components/Button.test.tsx',
+  'src/app/components/AddEventCard.test.tsx',
+  'src/app/screens/ScheduleClearSheet.test.tsx',
+  'src/app/screens/GroupSettingsScreen.test.tsx',
+  'src/app/App.teamRoutes.test.tsx',
+  'src/app/screens/groupCreation.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

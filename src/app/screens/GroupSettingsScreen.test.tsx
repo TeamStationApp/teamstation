@@ -7,6 +7,7 @@ import { asManagePage, TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import { formatDateRange } from '../../common/seasonTimeFrames'
 import {
   fill,
   find,
@@ -104,6 +105,134 @@ function fixture(kind: GroupRef['kind'] = 'team'): {
   }
   return { client, calls, controls }
 }
+
+/** Season settings' Time frame row, whatever it reads. */
+const timeFrameRow = (): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    node => node.getAttribute('aria-label')?.startsWith('Time frame: ') === true
+  )
+const timeFrame = (): string | null | undefined =>
+  timeFrameRow()?.getAttribute('aria-label')
+
+describe('a season’s time frame', () => {
+  afterEach(unmount)
+  const season = { kind: 'season' as const, id: 'canonical' }
+  async function open(
+    f: ReturnType<typeof fixture>,
+    onChanged?: () => void
+  ): Promise<void> {
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'season', id: 'alias' }}
+        onChanged={onChanged}
+      />
+    )
+    await settle()
+  }
+  async function chooseSeason(label: string): Promise<void> {
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>(`[role="tab"][aria-label="${label}"]`)!
+        .click()
+    })
+  }
+
+  it('saves a season and a custom range as their dates alone, and reads the season again', async () => {
+    const f = fixture('season')
+    let changed = 0
+    await open(f, () => {
+      changed++
+    })
+    expect(timeFrame()).equals('Time frame: Spring 2027')
+    expect(text()).includes(
+      'Editing this reference time frame does not move scheduled games.'
+    )
+    await press('Time frame: Spring 2027')
+    await chooseSeason('Fall 2027')
+    // A season alone saves nothing.
+    expect(f.calls).deep.equals([])
+    await press('Use this range')
+    await settle()
+    expect(f.calls).deep.equals([
+      [season, { startsOn: '2027-09-01', endsOn: '2027-11-30' }]
+    ])
+    expect(changed).equals(1)
+    expect(timeFrame()).equals('Time frame: Fall 2027')
+
+    await press('Time frame: Fall 2027')
+    await press('2027-09-07')
+    await press('2027-09-20')
+    await press('Use this range')
+    await settle()
+    expect(f.calls[1]).deep.equals([
+      season,
+      { startsOn: '2027-09-07', endsOn: '2027-09-20' }
+    ])
+    expect(changed).equals(2)
+    expect(timeFrame()).equals(
+      `Time frame: ${formatDateRange('2027-09-07', '2027-09-20')}`
+    )
+  })
+
+  it('says Not set with no dates', async () => {
+    const f = fixture('season')
+    const group = f.client.group.bind(f.client)
+    f.client.group = async ref => {
+      const detail = await group(ref)
+      return {
+        ...detail,
+        group: { ...detail.group, startsOn: null, endsOn: null }
+      }
+    }
+    await open(f)
+    expect(timeFrame()).equals('Time frame: Not set')
+  })
+
+  it('is locked while its save is out, and keeps the stored dates when it is refused', async () => {
+    const f = fixture('season')
+    let refuse: () => void = () => undefined
+    f.client.updateGroup = async () =>
+      await new Promise((_resolve, reject) => {
+        refuse = () => {
+          reject(new Error('The season could not be saved'))
+        }
+      })
+    let changed = 0
+    await open(f, () => {
+      changed++
+    })
+    await press('Time frame: Spring 2027')
+    await chooseSeason('Fall 2027')
+    await press('Use this range')
+    expect(timeFrameRow()!.getAttribute('aria-disabled')).equals('true')
+    await press('Time frame: Spring 2027')
+    expect(find('Use this range')).equals(undefined)
+    await act(async () => {
+      refuse()
+    })
+    await settle()
+    // Said under the row it was chosen in, not at the foot of the screen.
+    const alerts = document.querySelectorAll('[role="alert"]')
+    expect(alerts).length(1)
+    expect(alerts[0].textContent).equals('The season could not be saved')
+    expect(
+      timeFrameRow()!.compareDocumentPosition(alerts[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    expect(text()).includes(
+      'The season could not be savedEditing this reference time frame'
+    )
+    // Inset as the card's content, not against its edge.
+    expect(getComputedStyle(alerts[0].parentElement!).paddingLeft).equals(
+      '16px'
+    )
+    expect(find('Retry settings')).equals(undefined)
+    expect(timeFrame()).equals('Time frame: Spring 2027')
+    expect(timeFrameRow()!.getAttribute('aria-disabled')).not.equals('true')
+    expect(changed).equals(0)
+  })
+})
 
 describe("team management's player rows", () => {
   afterEach(unmount)
@@ -446,7 +575,6 @@ describe('group settings identity and individual saves', () => {
     it(`shows ${kind} identity and saves the name without leaving settings`, async () => {
       const f = fixture(kind)
       const opened: GroupRef[] = []
-      const timeFrames: GroupRef[] = []
       let changed = 0
       await mount(
         <GroupSettingsScreen
@@ -454,9 +582,6 @@ describe('group settings identity and individual saves', () => {
           groupRef={{ kind, id: 'alias' }}
           onLocation={ref => {
             opened.push(ref)
-          }}
-          onOpenTimeFrame={ref => {
-            timeFrames.push(ref)
           }}
           onChanged={() => {
             changed++
@@ -482,20 +607,15 @@ describe('group settings identity and individual saves', () => {
       expect(text()).includes('Name saved').and.includes('Wrens')
       if (kind === 'season') {
         expect(text()).not.includes('Toronto')
-        expect(text()).includes('Time frame')
-        // The row opens the date-range screen; the page has no picker.
-        const row = [
-          ...document.querySelectorAll<HTMLElement>('[role="button"]')
-        ].find(node => node.textContent?.includes('Time frame') === true)!
-        await act(async () => {
-          row.click()
-        })
-        expect(timeFrames).deep.equals([{ kind: 'season', id: 'canonical' }])
+        // The row reads the season, and nothing is open until it is tapped.
         expect(text()).not.includes('Use this range')
-        expect(document.querySelector('[aria-label="Previous month"]')).equals(
-          null
-        )
+        await press('Time frame: Spring 2027')
+        expect(text()).includes('Use this range')
+        await press('Cancel')
+        expect(text()).not.includes('Use this range')
+        expect(f.calls.length).equals(1)
       } else {
+        expect(timeFrameRow()).equals(undefined)
         await press('Toronto, Ontario, Canada')
         expect(opened).deep.equals([{ kind, id: 'canonical' }])
       }

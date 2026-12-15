@@ -511,6 +511,22 @@ describe('the week of schedule blocks', () => {
     })
   })
 
+  it('insets the alert line on every side in a host’s card, which pads nothing', async () => {
+    await mount({ inCard: true })
+    await typeInto('start', 'mon', 'x')
+    await key(field('start', 'mon'), 'Enter')
+    const line = alert()!
+    const content = week().lastElementChild!
+    expect(line.parentElement).equals(content)
+    expect(styleOf(content).padding).equals(
+      getTheme().rem(getTheme().cardContentInsetRem)
+    )
+    expect(styleOf(line).color).equals(getTheme().dangerColor)
+    // With nothing to say, nothing follows the week's frame.
+    await key(field('start', 'mon'), 'Escape')
+    expect(week().lastElementChild).equals(el('week-frame'))
+  })
+
   it('puts back the last time on Escape', async () => {
     await mount()
     await typeInto('start', 'mon', 'abc')

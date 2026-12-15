@@ -19,9 +19,11 @@ import {
   calendarTo,
   centerScript,
   chooseDate,
+  chooseRange,
   containing,
   COVERED,
   cssString,
+  datesRow,
   disabled,
   element,
   FIELD_ONE_HOURS,
@@ -910,6 +912,69 @@ describe('scheduler steps: forms and pickers', function () {
     expect(message).equals('The calendar never showed 2027-09-30')
     expect(monthsToOctober2026(new Date(2026, 11, 1))).equals(-2)
     expect(monthsToOctober2026(new Date(2026, 0, 15))).equals(9)
+  })
+
+  it('chooses a range by its two days, from whichever month is open', async function () {
+    const taps = (calls: Call[]): unknown[] =>
+      calls
+        .filter(([name]) => name === 'tapOn')
+        .map(([, args]) => (args as { css: string }).css)
+        .map(css => (css.startsWith('[data-e2e-tap=') ? 'Use this range' : css))
+    const { m, calls } = device(['1'])
+    await chooseRange(
+      m,
+      // The calendar is open on June; March is three months back, and the
+      // last day a month on from the first.
+      page([
+        true,
+        '2027-06-01',
+        false,
+        false,
+        false,
+        true,
+        '2027-03-01',
+        false,
+        true
+      ]),
+      '2027-03-08',
+      '2027-04-03'
+    )
+    expect(taps(calls)).deep.equals([
+      ...Array(3).fill('[aria-label="Previous month"]'),
+      '[aria-label="2027-03-08"]',
+      '[aria-label="Next month"]',
+      '[aria-label="2027-04-03"]',
+      'Use this range'
+    ])
+    // With no last day, only the first is tapped.
+    const open = device(['1'])
+    await chooseRange(open.m, page([true, '2027-06-01', true]), '2027-06-01')
+    expect(taps(open.calls)).deep.equals(['[aria-label="2027-06-01"]'])
+  })
+
+  it('reads the first day a calendar shows, and finds a window’s Dates row', async function () {
+    const shows = domPage(
+      `<button aria-label="Next month"></button>
+       <button aria-label="2027-06-01"></button>
+       <button aria-label="2027-06-02"></button>
+       <div id="row" aria-label="Dates of Windows from Monday, March 1, 2027: Mar 1, 2027 – May 31, 2027"></div>`
+    )
+    const { m, calls } = device(['1'])
+    await chooseRange(m, shows, '2027-06-02')
+    expect(calls.at(-1)?.[1]).deep.includes({
+      css: '[aria-label="2027-06-02"]'
+    })
+    // A day before the month shown is looked for backwards.
+    const back = device(['1'])
+    await chooseRange(back.m, shows, '2027-05-31').catch(() => undefined)
+    expect(back.calls[0][1]).deep.includes({
+      css: '[aria-label="Previous month"]'
+    })
+    expect(
+      await shows.evaluate(
+        `document.querySelector(${scriptLiteral(datesRow('Windows from Monday, March 1, 2027'))}).id`
+      )
+    ).equals('row')
   })
 })
 

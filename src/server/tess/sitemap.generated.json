@@ -708,6 +708,16 @@
         "Add Photo",
         "Use initials",
         "Initials selected.",
+        "Year",
+        "Done",
+        "Winter",
+        "Spring",
+        "Summer",
+        "Fall",
+        "Previous",
+        "Next",
+        "Both the first and last day are included.",
+        "Use this range",
         "Manage Players",
         "No players on the roster yet.",
         "Remove"
@@ -1197,29 +1207,6 @@
       "title": "Season practices",
       "tabs": [],
       "settings": []
-    },
-    {
-      "name": "seasonTimeFrame",
-      "path": "/groups/season/:id/settings/time-frame",
-      "title": "Season time frame",
-      "tabs": [],
-      "settings": [
-        "Set date range",
-        "Winter",
-        "Spring",
-        "Summer",
-        "Fall",
-        "Custom",
-        "Editing this reference time frame does not move scheduled games.",
-        "Save",
-        "Year",
-        "Done",
-        "Previous",
-        "Next",
-        "Both the first and last day are included.",
-        "Use this range",
-        "Cancel"
-      ]
     },
     {
       "name": "signIn",

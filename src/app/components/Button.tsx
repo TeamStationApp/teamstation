@@ -15,7 +15,7 @@ import { ButtonIcon } from './ButtonIcon'
 import { useFittedText } from './fittedText'
 import type { IconName } from './Icon'
 
-export type ButtonKind = 'primary' | 'secondary' | 'text'
+export type ButtonKind = 'primary' | 'secondary' | 'dark' | 'text'
 
 export interface ButtonProps {
   label: string
@@ -55,9 +55,9 @@ export interface ButtonProps {
 }
 
 /**
- * Three kinds, which is all the designs used once the duplicates were folded
- * together: a solid forest primary, a pale secondary, and plain text for the
- * quiet alternative under a primary.
+ * Four kinds: a solid forest primary, a pale secondary, a black one (white in a
+ * dark theme) for an action that closes days rather than opening them, and plain
+ * text for the quiet alternative under a primary.
  *
  * Fully rounded, with no outline and a soft shadow. An outlined rectangle is
  * what a button looked like when it had to be told apart from the page it sat
@@ -93,6 +93,13 @@ export function Button(props: ButtonProps): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
   const inert = disabled || busy
+  /** The icon and the spinner read on the same fill the label does. */
+  const markColor =
+    kind === 'primary'
+      ? theme.buttonTextColor
+      : kind === 'dark'
+        ? theme.darkButtonTextColor
+        : theme.primaryTextColor
   const fitted = useFittedText(fit, (busy ? busyLabel : label) ?? '')
   const labelStyles: StyleProp<TextStyle> = [
     styles.label,
@@ -138,15 +145,7 @@ export function Button(props: ButtonProps): React.ReactElement {
       {(!busy || busyLabel != null) && (
         <>
           {icon != null && (
-            <ButtonIcon
-              name={icon}
-              size={1.125}
-              color={
-                kind === 'primary'
-                  ? theme.buttonTextColor
-                  : theme.primaryTextColor
-              }
-            />
+            <ButtonIcon name={icon} size={1.125} color={markColor} />
           )}
           <Text
             ref={fitted.text}
@@ -162,13 +161,7 @@ export function Button(props: ButtonProps): React.ReactElement {
           </Text>
         </>
       )}
-      {busy && (
-        <ActivityIndicator
-          color={
-            kind === 'primary' ? theme.buttonTextColor : theme.primaryTextColor
-          }
-        />
-      )}
+      {busy && <ActivityIndicator color={markColor} />}
     </Pressable>
   )
 }
@@ -219,6 +212,10 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   secondaryPressed: { backgroundColor: theme.secondaryButtonPressedColor },
   secondaryLabel: { color: theme.secondaryButtonTextColor },
+
+  dark: { backgroundColor: theme.darkButtonColor },
+  darkPressed: { backgroundColor: theme.darkButtonPressedColor },
+  darkLabel: { color: theme.darkButtonTextColor },
 
   text: { backgroundColor: 'transparent' },
   textPressed: { backgroundColor: theme.textButtonPressedColor },

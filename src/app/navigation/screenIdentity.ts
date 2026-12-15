@@ -28,7 +28,6 @@ const SCREEN_IDS: { [Name in Pushed['name']]: Ids<Name> } = {
   teamCreatePlayer: frame => [frame.id],
   teamAddPlayer: frame => [frame.id],
   groupLocation: frame => [frame.kind, frame.id],
-  seasonTimeFrame: frame => [frame.kind, frame.id],
   playingTimeRules: frame => [frame.kind, frame.id],
   nodeAdministration: () => [],
   userManagement: () => [],

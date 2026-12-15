@@ -1,0 +1,356 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React, { useState } from 'react'
+import { Platform } from 'react-native'
+
+import { formatDateRange } from '../../common/seasonTimeFrames'
+import { find, mount, press, text, unmount } from '../../test/gameFormDom'
+import { getTheme } from '../theme/ThemeContext'
+import {
+  DateRangeRow,
+  type DateRangeRowProps,
+  rangeHalves,
+  type StoredDateRange
+} from './DateRangeRow'
+import { ListCard } from './ListCard'
+import { getListRowStyles } from './ListRow'
+
+/** Each range the row was given, as the host stores it. */
+let saved: StoredDateRange[]
+
+/** A host that stores what it is given, as a screen does. */
+function Host({
+  openEnded = false,
+  clearable = false,
+  ...props
+}: Partial<DateRangeRowProps> & {
+  openEnded?: boolean
+  clearable?: boolean
+}): React.ReactElement {
+  const [range, setRange] = useState<StoredDateRange>({
+    startsOn: props.startsOn ?? null,
+    endsOn: props.endsOn ?? null
+  })
+  const save = (next: StoredDateRange): void => {
+    saved.push(next)
+    setRange(next)
+  }
+  return (
+    <ListCard>
+      <DateRangeRow
+        title="Dates"
+        emptyText="Not set"
+        now={new Date(2027, 2, 10)}
+        {...props}
+        {...range}
+        onChoose={save}
+        onNoEnd={
+          openEnded
+            ? startsOn => {
+                save({ startsOn, endsOn: null })
+              }
+            : undefined
+        }
+        onClear={
+          clearable
+            ? () => {
+                save({ startsOn: null, endsOn: null })
+              }
+            : undefined
+        }
+      />
+    </ListCard>
+  )
+}
+async function open(
+  props: React.ComponentProps<typeof Host> = {}
+): Promise<void> {
+  saved = []
+  await mount(<Host {...props} />)
+}
+
+const one = (day: string): string => formatDateRange(day, day)
+const MARCH = { startsOn: '2027-03-01', endsOn: '2027-03-20' }
+const marchText = formatDateRange(MARCH.startsOn, MARCH.endsOn)
+const disabled = (label: string): boolean =>
+  find(label)!.getAttribute('aria-disabled') === 'true'
+const row = (): HTMLElement =>
+  document.querySelector<HTMLElement>('[role="button"][aria-label^="Dates"]')!
+/** The text of the row reading exactly `words`. */
+const leaf = (words: string): HTMLElement =>
+  [...row().querySelectorAll<HTMLElement>('*')].find(
+    node => node.children.length === 0 && node.textContent === words
+  )!
+/** The innermost element of the row reading exactly `words`, its parts and all. */
+const drawn = (words: string): HTMLElement =>
+  [...row().querySelectorAll<HTMLElement>('*')]
+    .reverse()
+    .find(node => node.textContent === words)!
+const rgb = (hex: string): string =>
+  `rgb(${[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+const chevron = (): boolean => row().textContent!.includes('chevron_right')
+
+describe('a Dates row', function () {
+  afterEach(unmount)
+
+  it('reads both dates, a start alone, an end alone, or the caller’s words', async function () {
+    for (const [range, value] of [
+      [MARCH, marchText],
+      [{ startsOn: '2027-03-01', endsOn: null }, `From ${one('2027-03-01')}`],
+      [{ startsOn: null, endsOn: '2027-06-30' }, `Until ${one('2027-06-30')}`],
+      [{ startsOn: null, endsOn: null }, 'Open all year']
+    ] as const) {
+      await unmount()
+      await open({ ...range, emptyText: 'Open all year' })
+      expect(find(`Dates: ${value}`), value).not.equals(undefined)
+      expect(drawn(value), value).not.equals(undefined)
+      expect(text()).not.includes('Time frame not set')
+    }
+  })
+
+  it('takes the first tap as the start and the second as the end', async function () {
+    await open()
+    // With neither date it opens on the month it is given.
+    await press('Dates: Not set')
+    await press('2027-03-01')
+    await press('2027-03-20')
+    expect(saved).deep.equals([])
+    await press('Use this range')
+    expect(saved).deep.equals([MARCH])
+    expect(find('Use this range')).equals(undefined)
+    // The row reads the range, and its calendar opens on it.
+    await press(`Dates: ${marchText}`)
+    expect(disabled('Use this range')).equals(false)
+    expect(text().split(marchText).length - 1).equals(2)
+    await press('Cancel')
+    expect(find('Use this range')).equals(undefined)
+    expect(saved).deep.equals([MARCH])
+  })
+
+  it('offers No end date once a first day is tapped', async function () {
+    await open({ openEnded: true })
+    await press('Dates: Not set')
+    expect(find('Clear dates')).equals(undefined)
+    expect(disabled('No end date')).equals(true)
+    await press('No end date')
+    expect(saved).deep.equals([])
+    await press('2027-03-08')
+    await press('No end date')
+    expect(saved).deep.equals([{ startsOn: '2027-03-08', endsOn: null }])
+    expect(find('Use this range')).equals(undefined)
+    const from = `Dates: From ${one('2027-03-08')}`
+    expect(find(from)).not.equals(undefined)
+
+    // Re-dating it opens on its month with nothing chosen: the first tap
+    // starts the range.
+    await press(from)
+    expect(text()).includes('Choose the first day')
+    expect(disabled('No end date')).equals(true)
+    await press('2027-03-10')
+    expect(text()).includes('Choose the last day')
+    expect(disabled('No end date')).equals(false)
+    await press('2027-03-12')
+    await press('Use this range')
+    expect(saved[1]).deep.equals({
+      startsOn: '2027-03-10',
+      endsOn: '2027-03-12'
+    })
+  })
+
+  it('opens an end alone on that end’s month with nothing chosen', async function () {
+    await open({ endsOn: '2028-06-30' })
+    await press(`Dates: Until ${one('2028-06-30')}`)
+    expect(find('2028-06-30')).not.equals(undefined)
+    expect(text()).includes('Choose the first day')
+    expect(disabled('Use this range')).equals(true)
+    expect(find('No end date')).equals(undefined)
+  })
+
+  it('clears the dates where the caller lets it', async function () {
+    await open({ ...MARCH, clearable: true, emptyText: 'Open all year' })
+    await press(`Dates: ${marchText}`)
+    const places = ['Use this range', 'Clear dates', 'Cancel'].map(label =>
+      [...document.querySelectorAll('*')].indexOf(find(label)!)
+    )
+    expect(places).deep.equals([...places].sort((a, b) => a - b))
+    await press('Clear dates')
+    expect(saved).deep.equals([{ startsOn: null, endsOn: null }])
+    expect(find('Dates: Open all year')).not.equals(undefined)
+    expect(find('Use this range')).equals(undefined)
+  })
+
+  it('reads a season’s own dates as that season, and offers the four', async function () {
+    const fall = { startsOn: '2026-09-01', endsOn: '2026-11-30' }
+    await open({ ...fall, seasons: true })
+    expect(find('Dates: Fall 2026')).not.equals(undefined)
+    await press('Dates: Fall 2026')
+    expect(document.querySelector('[aria-label="Spring 2026"]')).not.equals(
+      null
+    )
+    await unmount()
+    await open({ ...MARCH, seasons: true })
+    expect(find(`Dates: ${marchText}`)).not.equals(undefined)
+    // Without `seasons` it is dates like any other range.
+    await unmount()
+    await open(fall)
+    const dates = `Dates: ${formatDateRange(fall.startsOn, fall.endsOn)}`
+    await press(dates)
+    expect(document.querySelector('[role="tab"]')).equals(null)
+  })
+
+  it('calls the host’s own opening, and shows no dialog', async function () {
+    let opened = 0
+    await open({
+      ...MARCH,
+      accessibilityLabel: 'Clear date range',
+      onOpen: () => {
+        opened++
+      }
+    })
+    await press('Clear date range')
+    expect(opened).equals(1)
+    expect(find('Use this range')).equals(undefined)
+  })
+
+  it('keeps its value and its name with nothing to press while locked', async function () {
+    const theme = getTheme()
+    await open(MARCH)
+    expect(getComputedStyle(drawn(marchText)).color).equals(
+      rgb(theme.linkTextColor)
+    )
+    expect(chevron()).equals(true)
+
+    await unmount()
+    await open({ ...MARCH, disabled: true })
+    expect(find(`Dates: ${marchText}`)).equals(row())
+    expect(row().getAttribute('aria-disabled')).equals('true')
+    expect(chevron()).equals(false)
+    expect(getComputedStyle(drawn(marchText)).color).equals(
+      rgb(theme.primaryTextColor)
+    )
+    await press(`Dates: ${marchText}`)
+    expect(find('Use this range')).equals(undefined)
+
+    await unmount()
+    const name = `Dates of Field hours from Monday, March 1, 2027: ${marchText}`
+    await open({ ...MARCH, disabled: true, accessibilityLabel: name })
+    expect(disabled(name)).equals(true)
+  })
+
+  it('looks as it did while a request is out, and does not press', async function () {
+    await open({ ...MARCH, busy: true })
+    expect(disabled(`Dates: ${marchText}`)).equals(true)
+    expect(chevron()).equals(true)
+    expect(getComputedStyle(drawn(marchText)).color).equals(
+      rgb(getTheme().linkTextColor)
+    )
+    await press(`Dates: ${marchText}`)
+    expect(find('Use this range')).equals(undefined)
+  })
+
+  it('splits a range after its dash, and keeps any other text whole', function () {
+    expect(rangeHalves(marchText)).deep.equals([
+      'Mar 1, 2027 –',
+      'Mar 20, 2027'
+    ])
+    expect(rangeHalves(`From ${one('2027-03-01')}`)).deep.equals([
+      'From Mar 1, 2027'
+    ])
+    expect(rangeHalves('Not set')).deep.equals(['Not set'])
+  })
+
+  it('breaks a range between its dates before inside one, and reads it whole', async function () {
+    await open(MARCH)
+    const value = drawn(marchText)
+    // Each half is a box the line breaks around before it breaks inside.
+    const halves = [...value.children] as HTMLElement[]
+    expect(halves.map(half => half.textContent)).deep.equals(
+      rangeHalves(marchText)
+    )
+    expect(halves.map(half => getComputedStyle(half).display)).deep.equals([
+      'inline-block',
+      'inline-block'
+    ])
+    // The page and the row's name read the range as written.
+    expect(value.textContent).equals(marchText)
+    expect(row().getAttribute('aria-label')).equals(`Dates: ${marchText}`)
+  })
+
+  it('draws the halves side by side where they fit, else one above the other, in the apps', async function () {
+    const os = Object.getOwnPropertyDescriptor(Platform, 'OS')!
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'ios' })
+    try {
+      await open(MARCH)
+      const halves = leaf(rangeHalves(marchText)[0]).parentElement!
+      expect([...halves.children].map(half => half.textContent)).deep.equals(
+        rangeHalves(marchText)
+      )
+      const wrap = getComputedStyle(halves)
+      expect([
+        wrap.flexDirection,
+        wrap.flexWrap,
+        wrap.justifyContent,
+        wrap.flexShrink
+      ]).deep.equals(['row', 'wrap', 'flex-end', '1'])
+      expect(row().getAttribute('aria-label')).equals(`Dates: ${marchText}`)
+      // The pair sits at the right edge; each half keeps beside the other.
+      expect(
+        [halves, ...halves.children].map(
+          box => getComputedStyle(box).marginLeft
+        )
+      ).deep.equals(['auto', '0px', '0px'])
+    } finally {
+      Object.defineProperty(Platform, 'OS', os)
+    }
+  })
+
+  it('keeps the title column at its own width in the apps, with no flex beside its basis', function () {
+    // Beside `flex`, Yoga in the apps reads an `auto` basis as 0 and cuts the
+    // title. The page cannot show it: the web expands `flex` into the same
+    // grow, shrink and basis.
+    const kept = getListRowStyles(getTheme()).keptText
+    expect(kept).not.to.have.property('flex')
+    expect([kept.flexGrow, kept.flexShrink, kept.flexBasis]).deep.equals([
+      1,
+      0,
+      'auto'
+    ])
+  })
+
+  it('lets the title give way past half the row, so the range and the chevron keep their room', async function () {
+    // At the largest text sizes in the apps a whole title would leave the
+    // range no room and push the chevron out of the row.
+    expect(getListRowStyles(getTheme()).keptText.maxWidth).equals('50%')
+    await open(MARCH)
+    expect(getComputedStyle(leaf('Dates').parentElement!).maxWidth).equals(
+      '50%'
+    )
+  })
+
+  it('keeps the value at the right edge, whatever it reads', async function () {
+    await open(MARCH)
+    const range = drawn(marchText)
+    expect(
+      [range, ...range.children].map(box => getComputedStyle(box).marginLeft)
+    ).deep.equals(['auto', '0px', '0px'])
+    await unmount()
+    await open()
+    expect(getComputedStyle(drawn('Not set')).marginLeft).equals('auto')
+  })
+
+  it('gives a long range its own width and keeps the title whole', async function () {
+    await open(MARCH)
+    const value = getComputedStyle(drawn(marchText))
+    const title = getComputedStyle(leaf('Dates').parentElement!)
+    // The range is as wide as its words and gives way when the row is narrow.
+    expect([value.flexGrow, value.flexShrink]).deep.equals(['0', '1'])
+    expect(value.maxWidth).not.equals('60%')
+    // The title's column keeps its own width and takes what is left.
+    expect([title.flexGrow, title.flexShrink, title.flexBasis]).deep.equals([
+      '1',
+      '0',
+      'auto'
+    ])
+    expect(value.textAlign).equals('right')
+  })
+})

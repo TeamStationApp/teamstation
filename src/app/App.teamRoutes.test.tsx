@@ -40,20 +40,6 @@ describe('team route frames', () => {
     expect(opened({ tab: 'info' })).deep.include({ autoPlay: false })
   })
 
-  it('puts season settings under a season’s date-range screen opened by its address', () => {
-    const route = {
-      name: 'seasonTimeFrame' as const,
-      kind: 'season' as const,
-      id: 'sea1'
-    }
-    const stack = stackFor(route).home!
-    expect(stack.at(-1)).deep.equals(route)
-    expect(stack.at(-2)).deep.include({
-      name: 'groupSettings',
-      kind: 'season',
-      id: 'sea1'
-    })
-  })
   it('puts team or season settings under Playing Time Rules opened by its address', () => {
     for (const kind of ['team', 'season'] as const) {
       const route = { name: 'playingTimeRules' as const, kind, id: 'g1' }
@@ -987,19 +973,26 @@ describe('a season’s and a league’s People tab, however the page is opened',
         logoUrl: null
       }
     ]
+    /** What has been saved over the group, which each later read answers. */
+    let stored: object = {}
     proto.group = async ref => {
       asked.push(['group', ref.kind, ref.id])
       const detail = detailOf(
         ref.kind === 'league' ? 'league' : 'season',
         canSeePeople
       )
-      return manage ? { ...detail, canManage: true } : detail
+      return {
+        ...detail,
+        group: { ...detail.group, ...stored },
+        ...(manage ? { canManage: true } : {})
+      }
     }
     proto.updateGroup = (async (
       ref: { kind: string; id: string },
-      fields: unknown
+      fields: object
     ) => {
       asked.push(['update', ref.kind, ref.id, fields])
+      stored = fields
       return {}
     }) as unknown as typeof proto.updateGroup
     proto.seasonGamesPage = async (_id, query) => pageOfGames([], query)
@@ -1042,64 +1035,52 @@ describe('a season’s and a league’s People tab, however the page is opened',
     }
   }
 
-  it('opens a season’s date range at its address, saves to season settings, and opens it again from the Time frame row', async () => {
+  it('opens a season’s old date-range address on season settings, and saves a season from its Time frame row', async () => {
     const opened = await open(
       '/groups/season/sea_spring/settings/time-frame',
       true,
       true
     )
     const press = async (label: string): Promise<void> => {
-      const node = document.querySelector<HTMLElement>(
-        `[aria-label="${label}"]`
-      )
-      expect(node, label).not.equals(null)
+      const node =
+        document.querySelector<HTMLElement>(`[aria-label="${label}"]`) ??
+        [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+          one => one.textContent === label
+        )
+      expect(node, label).not.equals(undefined)
       await act(async () => {
         node!.click()
-        await new Promise(resolve => setTimeout(resolve, 50))
-      })
-    }
-    try {
-      expect(document.body.textContent).includes('Set date range')
-      const year = new Date().getFullYear()
-      // Season settings, kept beneath the date range it opened.
-      const kept = [
-        ...document.querySelectorAll<HTMLElement>(
-          '[data-scene-role="covered"] [role="button"]'
-        )
-      ].find(node => node.textContent?.includes('Time frame') === true)
-      expect(kept).not.equals(undefined)
-      await press(`Spring ${year}`)
-      const save = [
-        ...document.querySelectorAll<HTMLElement>('[role="button"]')
-      ].find(node => node.textContent === 'Save')!
-      await act(async () => {
-        save.click()
         await new Promise(resolve => setTimeout(resolve, 80))
       })
+    }
+    const reads = (): number =>
+      opened.asked.filter(call => Array.isArray(call) && call[0] === 'group')
+        .length
+    try {
+      expect(document.body.textContent).includes('Season Settings')
+      expect(window.location.pathname).equals(
+        '/groups/season/sea_spring/settings'
+      )
+      const year = new Date().getFullYear()
+      await press('Time frame: Not set')
+      await press(`Spring ${year}`)
+      // Only the range's own button saves.
+      expect(JSON.stringify(opened.asked)).not.includes('"update"')
+      const before = reads()
+      await press('Use this range')
       expect(opened.asked).deep.include([
         'update',
         'season',
         'sea_spring',
-        {
-          label: `Spring ${year}`,
-          startsOn: `${year}-03-01`,
-          endsOn: `${year}-05-31`
-        }
+        { startsOn: `${year}-03-01`, endsOn: `${year}-05-31` }
       ])
+      // The row reads the season again.
+      expect(reads()).greaterThan(before)
+      expect(
+        document.querySelector(`[aria-label="Time frame: Spring ${year}"]`)
+      ).not.equals(null)
       expect(window.location.pathname).equals(
         '/groups/season/sea_spring/settings'
-      )
-      const row = [
-        ...document.querySelectorAll<HTMLElement>('[role="button"]')
-      ].find(node => node.textContent?.includes('Time frame') === true)!
-      // Saved: the settings it lands on are read afresh, not the kept form.
-      expect(row).not.equals(kept)
-      await act(async () => {
-        row.click()
-        await new Promise(resolve => setTimeout(resolve, 50))
-      })
-      expect(window.location.pathname).equals(
-        '/groups/season/sea_spring/settings/time-frame'
       )
     } finally {
       await opened.done()

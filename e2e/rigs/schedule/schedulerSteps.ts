@@ -844,6 +844,39 @@ export async function calendarTo(
   throw new Error(`The calendar never showed ${date}`)
 }
 
+/** The first day the open range calendar shows, or null with none open. */
+const FIRST_DAY = `(() => {
+  const days = [...document.querySelectorAll('[aria-label]')]
+    .map(node => String(node.getAttribute('aria-label')))
+    .filter(label => /^\\d{4}-\\d{2}-\\d{2}$/.test(label))
+  return days.length === 0 ? null : days[0]
+})()`
+
+/**
+ * Chooses the open range calendar's first and last day, whichever month it
+ * opened on, and `Use this range`. With no last day it leaves the first
+ * tapped, for a choice such as `No end date`.
+ */
+export async function chooseRange(
+  m: Driver,
+  page: Reader,
+  from: string,
+  until?: string
+): Promise<void> {
+  await element(page, byLabel('Next month'))
+  for (const day of until == null ? [from] : [from, until]) {
+    const first = await page.evaluate(FIRST_DAY)
+    await calendarTo(m, page, day, typeof first === 'string' && day < first)
+    await tapLabel(m, day)
+  }
+  if (until != null) await tapText(m, 'Use this range')
+}
+
+/** The CSS of a date window's Dates row, whose label ends with its dates. */
+export function datesRow(window: string): string {
+  return `[aria-label^="${cssString(`Dates of ${window}: `)}"]`
+}
+
 /** Whether `opening` (year × 12 + month) is after October 2026. */
 export function monthsToOctober2026(now: Date): number {
   return 2026 * 12 + 9 - (now.getFullYear() * 12 + now.getMonth())

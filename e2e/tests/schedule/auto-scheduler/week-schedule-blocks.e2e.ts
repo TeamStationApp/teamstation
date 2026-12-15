@@ -581,7 +581,7 @@ async function typeAndCorrect(ctx: HarnessContext): Promise<void> {
           expect(part.readOnly, `${part.id} not editable`).equals(true)
           expect(part.border, `${part.id} dashed`).equals('dashed')
         }
-      expect(await disabled(web.page, 'Add another time window')).equals(true)
+      expect(await disabled(web.page, 'Add date window')).equals(true)
       expect(
         await web.page.evaluate(
           (css: string) => {
@@ -1129,7 +1129,7 @@ export default defineHarness({
     'src/app/components/weekSchedule*.ts',
     'src/app/components/weekSchedule*.tsx',
     'src/app/hooks/useLatestSave.ts',
-    'src/app/components/TimeWindowsEditor.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
     'src/common/clockText.ts',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/VenueScreen.tsx',

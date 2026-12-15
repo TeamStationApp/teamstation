@@ -13,7 +13,7 @@ import { formatDateRange } from '../../common/seasonTimeFrames'
 import { Button, ListCard, ListRow, SectionHeader } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { CheckRow } from '../components/CheckRow'
-import { DateRangePicker } from '../components/DateRangePicker'
+import { DateRangeCalendar, DateRangeRow } from '../components/DateRangeRow'
 import { PickerDialog } from '../components/PickerDialog'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -101,153 +101,157 @@ export function ScheduleClearSheet({
       }
     }
   }
-  if (dates)
-    return (
-      <PickerDialog
-        onClose={() => {
-          setDates(false)
-        }}
-      >
-        <DateRangePicker
-          initial={{ startsOn: choice.from, endsOn: choice.until }}
-          onChoose={({ startsOn, endsOn }) => {
-            setChoice(value => ({ ...value, from: startsOn, until: endsOn }))
-            setDates(false)
-          }}
-          onCancel={() => {
-            setDates(false)
-          }}
-        />
-      </PickerDialog>
-    )
+  const range = {
+    startsOn: choice.from,
+    endsOn: choice.until,
+    onChoose: (next: { startsOn: string; endsOn: string }): void => {
+      setChoice(value => ({
+        ...value,
+        from: next.startsOn,
+        until: next.endsOn
+      }))
+    }
+  }
+  const closeDates = (): void => {
+    setDates(false)
+  }
+  // One dialog, whose content the calendar takes in the sheet's place: one
+  // scrim shows, and iOS is never asked to present a modal while another is
+  // still going away.
   return (
     <PickerDialog
       onClose={() => {
-        if (!busy) onClose()
+        if (dates) closeDates()
+        else if (!busy) onClose()
       }}
     >
-      <View style={styles.layout} testID="schedule-clear-sheet">
-        <SectionHeader title="Clear games and practices" />
-        {counts === undefined ? (
-          <>
-            <SectionHeader title="Seasons" />
-            <ListCard>
-              {setup.seasons.map(season => (
-                <CheckRow
-                  key={season.id}
-                  label={season.name}
-                  checked={choice.seasonIds.includes(season.id)}
-                  disabled={busy}
-                  onToggle={() => {
-                    toggle(season.id)
+      {dates ? (
+        <DateRangeCalendar {...range} onClose={closeDates} />
+      ) : (
+        <View style={styles.layout} testID="schedule-clear-sheet">
+          <SectionHeader title="Clear games and practices" />
+          {counts === undefined ? (
+            <>
+              <SectionHeader title="Seasons" />
+              <ListCard>
+                {setup.seasons.map(season => (
+                  <CheckRow
+                    key={season.id}
+                    label={season.name}
+                    checked={choice.seasonIds.includes(season.id)}
+                    disabled={busy}
+                    onToggle={() => {
+                      toggle(season.id)
+                    }}
+                  />
+                ))}
+              </ListCard>
+              <ListCard>
+                <DateRangeRow
+                  {...range}
+                  title="Dates"
+                  emptyText="Not set"
+                  accessibilityLabel="Clear date range"
+                  busy={busy}
+                  onOpen={() => {
+                    setDates(true)
                   }}
                 />
-              ))}
-            </ListCard>
-            <ListCard>
-              <ListRow
-                title="Date range"
-                subtitle={formatDateRange(choice.from, choice.until)}
-                accessibilityLabel="Clear date range"
-                disabled={busy}
+                {(['games', 'practices'] as const).map(kind => (
+                  <CheckRow
+                    key={kind}
+                    label={kind === 'games' ? 'Games' : 'Practices'}
+                    checked={choice[kind]}
+                    disabled={busy}
+                    onToggle={() => {
+                      setChoice(value => ({ ...value, [kind]: !value[kind] }))
+                    }}
+                  />
+                ))}
+              </ListCard>
+              <Button
+                label="Review clearing"
+                busy={busy}
+                disabled={
+                  busy ||
+                  choice.seasonIds.length === 0 ||
+                  (!choice.games && !choice.practices)
+                }
                 onPress={() => {
-                  setDates(true)
+                  submit().catch(() => undefined)
                 }}
               />
-              {(['games', 'practices'] as const).map(kind => (
-                <CheckRow
-                  key={kind}
-                  label={kind === 'games' ? 'Games' : 'Practices'}
-                  checked={choice[kind]}
-                  disabled={busy}
-                  onToggle={() => {
-                    setChoice(value => ({ ...value, [kind]: !value[kind] }))
-                  }}
-                />
-              ))}
-            </ListCard>
-            <Button
-              label="Review clearing"
-              busy={busy}
-              disabled={
-                busy ||
-                choice.seasonIds.length === 0 ||
-                (!choice.games && !choice.practices)
-              }
-              onPress={() => {
-                submit().catch(() => undefined)
-              }}
-            />
-          </>
-        ) : (
-          <>
-            <Text style={styles.body}>
-              {setup.seasons
-                .filter(s => choice.seasonIds.includes(s.id))
-                .map(s => s.name)
-                .join(', ')}
+            </>
+          ) : (
+            <>
+              <Text style={styles.body}>
+                {setup.seasons
+                  .filter(s => choice.seasonIds.includes(s.id))
+                  .map(s => s.name)
+                  .join(', ')}
+              </Text>
+              <Text style={styles.body}>
+                {formatDateRange(choice.from, choice.until)}
+              </Text>
+              <ListCard>
+                {choice.games && (
+                  <ListRow
+                    title="Games to clear"
+                    trailing={String(counts.games.cleared)}
+                  />
+                )}
+                {choice.games && (
+                  <ListRow
+                    title="Games kept"
+                    trailing={String(counts.games.kept)}
+                  />
+                )}
+                {choice.games && (
+                  <ListRow
+                    title="Pending game requests to withdraw"
+                    trailing={String(counts.pendingRequests)}
+                  />
+                )}
+                {choice.practices && (
+                  <ListRow
+                    title="Practices to delete"
+                    trailing={String(counts.practices.deleted)}
+                  />
+                )}
+              </ListCard>
+              <Button
+                label="Clear"
+                accessibilityLabel="Confirm clearing"
+                color={theme.dangerColor}
+                busy={busy}
+                disabled={busy}
+                onPress={() => {
+                  submit().catch(() => undefined)
+                }}
+              />
+              <Button
+                label="Edit selection"
+                kind="text"
+                disabled={busy}
+                onPress={() => {
+                  setError('')
+                  setCounts(undefined)
+                }}
+              />
+            </>
+          )}
+          {error !== '' && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {error}
             </Text>
-            <Text style={styles.body}>
-              {formatDateRange(choice.from, choice.until)}
-            </Text>
-            <ListCard>
-              {choice.games && (
-                <ListRow
-                  title="Games to clear"
-                  trailing={String(counts.games.cleared)}
-                />
-              )}
-              {choice.games && (
-                <ListRow
-                  title="Games kept"
-                  trailing={String(counts.games.kept)}
-                />
-              )}
-              {choice.games && (
-                <ListRow
-                  title="Pending game requests to withdraw"
-                  trailing={String(counts.pendingRequests)}
-                />
-              )}
-              {choice.practices && (
-                <ListRow
-                  title="Practices to delete"
-                  trailing={String(counts.practices.deleted)}
-                />
-              )}
-            </ListCard>
-            <Button
-              label="Clear"
-              accessibilityLabel="Confirm clearing"
-              color={theme.dangerColor}
-              busy={busy}
-              disabled={busy}
-              onPress={() => {
-                submit().catch(() => undefined)
-              }}
-            />
-            <Button
-              label="Edit selection"
-              kind="text"
-              disabled={busy}
-              onPress={() => {
-                setError('')
-                setCounts(undefined)
-              }}
-            />
-          </>
-        )}
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        <CancelAction
-          destructivePrimary={counts != null}
-          disabled={busy}
-          onPress={onClose}
-        />
-      </View>
+          )}
+          <CancelAction
+            destructivePrimary={counts != null}
+            disabled={busy}
+            onPress={onClose}
+          />
+        </View>
+      )}
     </PickerDialog>
   )
 }

@@ -20,6 +20,8 @@
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
 - changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
 - changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
+- changed: Venues, fields, seasons and practices ask for dates the same way: date windows first, each a card with its dates, Remove and its week, then blackout dates as cards; every single date range is one Dates row, and every calendar starts its weeks on Monday.
+- changed: A season's time frame is changed from its row in the season's settings, which reads the season, such as Fall 2026, or its dates; tapping it opens a calendar with the four seasons above it.
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 
 ## 1.6.0 (2026-12-11)

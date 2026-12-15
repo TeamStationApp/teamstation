@@ -62,18 +62,22 @@ export function seasonTimeFrames(now = new Date()): SeasonTimeFrame[] {
   return [current, current - 1, current + 1, current + 2].map(frame)
 }
 
+// In English, as every other date beside it is written, and made once: a
+// row writes its range each time it draws.
+const RANGE_DAY = new Intl.DateTimeFormat('en', {
+  year: 'numeric',
+  month: 'short',
+  day: 'numeric',
+  timeZone: 'UTC'
+})
+
 export function formatDateRange(
   startsOn: string | null,
   endsOn: string | null
 ): string {
   if (startsOn == null || endsOn == null) return 'Time frame not set'
   const format = (day: string): string =>
-    new Date(day + 'T12:00:00Z').toLocaleDateString(undefined, {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'UTC'
-    })
+    RANGE_DAY.format(new Date(day + 'T12:00:00Z'))
   return startsOn === endsOn
     ? format(startsOn)
     : `${format(startsOn)} – ${format(endsOn)}`

@@ -2,10 +2,14 @@ import { expect } from 'chai'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
+import { scriptLiteral } from '../../../rigs/pageScript'
 import {
   at,
-  chooseDate,
+  byLabel,
+  chooseRange,
+  datesRow,
   disabled,
+  element,
   gone,
   scrollTo,
   SEASON_A_WINDOWS,
@@ -17,6 +21,7 @@ import {
   sqlOf,
   tapLabel,
   tapText,
+  tapUncovered,
   visit,
   WORLD,
   worldNames
@@ -32,6 +37,24 @@ import {
  */
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']
+
+/** Turns a window's day off with its day button, if it is on. */
+async function dayOff(
+  m: Parameters<typeof tapUncovered>[0],
+  page: Parameters<typeof element>[0],
+  window: string,
+  day: string
+): Promise<void> {
+  const button = byLabel(`${window}: ${day}`)
+  await element(page, button)
+  if (
+    (await page.evaluate(
+      `document.querySelector(${scriptLiteral(`${button}[aria-checked="true"]`)}) !== null`
+    )) === true
+  )
+    await tapUncovered(m, button)
+  await element(page, `${button}[aria-checked="false"]`)
+}
 
 export default defineHarness({
   id: 'schedule/auto-scheduler/season-setup',
@@ -105,29 +128,36 @@ export default defineHarness({
         await tapLabel(m, named.team(name))
         await shown(page, `${named.team(name)} saved.`)
       }
-      await tapText(m, 'Add another time window')
+      await tapText(m, 'Add date window')
+      await chooseRange(m, page, '2027-03-01', '2027-07-31')
       const march = 'Windows from Monday, March 1, 2027'
-      // A season's window ends on a date: the first runs to the season's end.
       await shown(page, 'Mar 1 – Jul 31')
+      // A window starts with every day on, all day.
+      await dayOff(m, page, march, 'Sunday')
       for (const day of WEEKDAYS)
         await setDay(m, page, march, day, '17:30', '21:00')
       await setDay(m, page, march, 'Saturday', '08:00', '18:00')
-      await tapText(m, 'Add another time window')
-      await chooseDate(m, page, '2027-06-01')
+      // March's window ends first: a window may not overlap another.
+      await tapUncovered(m, datesRow(march))
+      await chooseRange(m, page, '2027-03-01', '2027-05-31')
+      await shown(page, 'Mar 1 – May 31')
+      await tapText(m, 'Add date window')
+      await chooseRange(m, page, '2027-06-01', '2027-07-31')
       const june = 'Windows from Tuesday, June 1, 2027'
       await ctx.checkpoint(
-        'june-splits-march',
+        'june-follows-march',
         {
           readBack: async () => {
-            // June 1 splits it: March's window now ends the day before.
             await shown(page, 'Mar 1 – May 31')
             await shown(page, 'Jun 1 – Jul 31')
           }
         },
         m
       )
+      await dayOff(m, page, june, 'Sunday')
       for (const day of WEEKDAYS)
         await setDay(m, page, june, day, '18:00', '21:00')
+      await setDay(m, page, june, 'Saturday', '08:00', '18:00')
       // SEASON_A_WINDOWS as the season page saves them, each with its end.
       const windows = [
         { ...SEASON_A_WINDOWS[0], until: '2027-05-31' },

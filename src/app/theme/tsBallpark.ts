@@ -20,6 +20,8 @@ import type { Theme } from './types'
 const palette = {
   selectorGray: '#D9DDD6',
   white: '#FFFFFF',
+  black: '#000000',
+  blackPressed: '#333333',
   /** A warm gray that a white mark reads on, as a close button. */
   closeGray: '#4E4A42',
   transparent: '#00000000',
@@ -131,6 +133,9 @@ export const tsBallpark: Theme = {
   clearIconBackgroundColor: palette.ash,
   clearIconColor: palette.white,
   buttonTextColor: palette.white,
+  darkButtonColor: palette.black,
+  darkButtonPressedColor: palette.blackPressed,
+  darkButtonTextColor: palette.white,
   scoreActionColor: palette.scoreBlue,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,

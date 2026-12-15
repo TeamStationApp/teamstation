@@ -17,6 +17,7 @@ import {
 } from '../../test/gameFormDom'
 import {
   chooseDateRange,
+  datesRow,
   hasLabel,
   pinMapDrawn,
   tapLabel,
@@ -39,7 +40,7 @@ import {
   weekField,
   weekProps
 } from '../../test/weekDom'
-import { datesLabel, FieldScreen } from './FieldScreen'
+import { FieldScreen } from './FieldScreen'
 
 function fakeClient(
   venue: VenueDetail | Error,
@@ -206,13 +207,6 @@ function toasts(): {
 describe('the field screen', () => {
   afterEach(unmount)
 
-  it('reads its dates plainly', () => {
-    expect(datesLabel({ startsOn: null, endsOn: null })).equals('Open all year')
-    expect(datesLabel({ startsOn: '2026-10-01', endsOn: '2027-09-30' })).equals(
-      'Oct 1, 2026 – Sep 30, 2027'
-    )
-  })
-
   it('shows a load failure and retries, and says when the field is gone', async () => {
     const record = fakeClient(new Error('down'))
     let gone = 0
@@ -259,7 +253,19 @@ describe('the field screen', () => {
     expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
     expect(hasLabel('Add photo')).equals(false)
-    expect(hasLabel('Add blackout dates')).equals(false)
+    const add = find('Add blackout dates')!
+    expect(add.getAttribute('aria-disabled')).equals('true')
+    expect(Number(getComputedStyle(add).opacity)).lessThan(1)
+    // A sentence under Availability says why its controls are dimmed.
+    expect(text()).includes(
+      'AVAILABILITYOnly the venue’s owners change this field’s dates, hours and blackout days.Dates'
+    )
+    // Its dates read on, with no chevron and nothing to press.
+    const dates = find('Dates: Open all year')!
+    expect(dates.getAttribute('aria-disabled')).equals('true')
+    expect(dates.textContent).equals('DatesOpen all year')
+    await press('Dates: Open all year')
+    expect(hasLabel('Next month')).equals(false)
     // A read-only Google map on the field's own pin.
     expect(pinMapDrawn()).deep.equals({
       config: {
@@ -347,6 +353,8 @@ describe('the field screen', () => {
     )
     expect(hasLabel('Field name')).equals(true)
     expect(hasLabel('Use league hours')).equals(false)
+    // Its owner is told nothing is dimmed.
+    expect(text()).not.includes('Only the venue’s owners')
   })
 
   it('saves its name, sizes, photo and pin for an owner', async () => {
@@ -493,13 +501,20 @@ describe('the field screen', () => {
         fieldId="fld_one"
       />
     )
-    // The venue's blackouts read as ranges, with no Remove.
+    // The venue's blackouts read as cards, with no Remove.
     expect(text()).includes('The venue is also closed on these days:')
-    expect(text()).includes('Jul 4 – Jul 5 · 2 days')
+    const closed = [
+      ...document.querySelectorAll('[data-testid="relationship-action-row"]')
+    ].find(row => row.textContent!.startsWith('Jul 4'))!
+    expect(closed.textContent).equals('Jul 4 – Jul 5 · 2 days2027')
+    expect([...closed.parentElement!.children]).deep.equals([closed])
     expect(
       hasLabel('Remove blackout Sunday, July 4, 2027 – Monday, July 5, 2027')
     ).equals(false)
+    expect(find('Open all year')).equals(undefined)
     await press('Dates: Open all year')
+    // With no dates there are none to clear.
+    expect(find('Clear dates')).equals(undefined)
     await press('Cancel')
     await press('Dates: Open all year')
     await tapLabel('Next month')
@@ -513,8 +528,17 @@ describe('the field screen', () => {
     await tapText('Use this range')
     await settle()
     expect(record.updates[0].startsOn).not.equals(undefined)
-    await press('Open all year')
+    // With dates, the same calendar clears them.
+    expect(find('Dates: Open all year')).equals(undefined)
+    expect(find('Open all year')).equals(undefined)
+    await act(async () => {
+      document
+        .querySelector<HTMLElement>('[role="button"][aria-label^="Dates: "]')!
+        .click()
+    })
+    await press('Clear dates')
     await settle()
+    expect(find('Dates: Open all year')).not.equals(undefined)
     // Its own hours, starting from the venue's.
     await tapText('Its own hours')
     await settle()
@@ -577,14 +601,19 @@ describe('the field screen', () => {
       expect(dayLocked(FIELD, 'Saturday')).equals(true)
       expect(weekField(FIELD, 'Saturday', 'starts').readOnly).equals(true)
       expect(dayHours(FIELD, 'Saturday')).equals('8:00 AM to 6:00 PM')
-      expect(locked('Remove Field hours from Existing hours')).equals(true)
-      expect(locked('Add another time window')).equals(true)
-      expect(
-        hasLabel('Change the start of Field hours from Existing hours')
-      ).equals(false)
-      expect(
-        hasLabel('Change the end of Field hours from Existing hours')
-      ).equals(false)
+      const remove = find('Remove Field hours from Existing hours')!
+      const pill = find('Add date window')!
+      for (const control of [remove, pill]) {
+        expect(control.getAttribute('aria-disabled')).equals('true')
+        expect(Number(getComputedStyle(control).opacity)).lessThan(1)
+      }
+      // The Dates row keeps its name and its value, with no chevron.
+      const row = datesRow('Field hours from Existing hours')
+      expect(row.getAttribute('aria-label')).equals(
+        'Dates of Field hours from Existing hours: Existing hours'
+      )
+      expect(row.getAttribute('aria-disabled')).equals('true')
+      expect(row.textContent).equals('DatesExisting hours')
     }
     // A viewer who cannot edit the venue, on a field with its own hours.
     await mount(
@@ -620,9 +649,10 @@ describe('the field screen', () => {
     expect(weekProps(FIELD).saving).equals(true)
     expect(dayLocked(FIELD, 'Saturday')).equals(false)
     expect(locked('Remove Field hours from Existing hours')).equals(false)
-    expect(
-      hasLabel('Change the start of Field hours from Existing hours')
-    ).equals(true)
+    expect(locked('Add date window')).equals(false)
+    expect(datesRow('Field hours from Existing hours').textContent).includes(
+      'chevron_right'
+    )
     expect(locked('Add photo')).equals(false)
     expect(locked('55/80')).equals(false)
     await held[0].answer(owned({ windows: existing([]) }))
@@ -808,7 +838,8 @@ describe('the field screen', () => {
     expect(weekProps(LEAGUE).saving).equals(true)
     // A blackout day added while the week's save is in flight waits for it.
     expect(locked('Use league hours')).equals(false)
-    await press('Add blackout dates')
+    // The league's pill, the page's last: the field's own is locked.
+    await tapText('Add blackout dates')
     await chooseDateRange('2027-03-10', '2027-03-10')
     expect(held.map(each => each.body)).deep.equals([
       { windows: typed, blackouts: [], timedBlackouts: [] }

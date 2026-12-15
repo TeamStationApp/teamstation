@@ -18,6 +18,7 @@ import {
 import {
   calendarTo,
   DESKTOP,
+  element,
   scrollTo,
   setDay,
   tapUncovered,
@@ -134,9 +135,13 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Practice length')
   await tapText(web, '90 minutes')
   await tapText(web, 'Add date window')
-  await getBlock(web, 1, 'Date range')
   await range(web, '2027-02-02', '2027-03-06')
   await pageHolds(web, 'Feb 2, 2027 – Mar 6, 2027')
+  // A window starts with every day on, all day.
+  const sunday = `${blockCss(1)} [data-testid="week-day-sun"]`
+  await element(web.page, `${sunday}[aria-checked="true"]`)
+  await tapUncovered(web.m, sunday)
+  await element(web.page, `${sunday}[aria-checked="false"]`)
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday'])
     await setHours(web, 1, day, '16:00', '19:00')
   await setHours(web, 1, 'Saturday', '08:00', '13:00')
@@ -144,7 +149,6 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await setCount(web, 1, 'Weekday practices per week', 2)
   await setCount(web, 1, 'Weekend practices per week', 1)
   await tapText(web, 'Add date window')
-  await getBlock(web, 2, 'Date range')
   await range(web, '2027-03-07', '2027-05-15')
   await pageHolds(web, 'Mar 7, 2027 – May 15, 2027')
   await setCount(web, 2, 'Weekday practices per week', 1)
@@ -163,7 +167,7 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await tapText(web, '5:30 PM')
   await tapText(web, 'Use this range')
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
-  await getBlock(web, 2, 'Date range')
+  await tapUncovered(web.m, `${blockCss(2)} [aria-label^="Dates of "]`)
   await range(web, '2027-03-06', '2027-05-15')
   await pageHolds(web, 'Practice date windows can’t overlap')
   await web.page.reload({ waitUntil: 'domcontentloaded' })
@@ -388,6 +392,7 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
     'src/app/components/BlackoutDatesEditor.tsx',
     'src/server/scheduler/practiceSettings.ts',
     'src/common/practiceSettings.ts',
