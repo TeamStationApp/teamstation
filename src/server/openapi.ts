@@ -10132,7 +10132,8 @@ export function openApiDocument(version: string): OpenApiDocument {
             'active division in the season of the game’s division, or, for ' +
             'a division with no season, that division when the team plays ' +
             'in it. An option’s `canMove` says the caller may move the game ' +
-            'there (`PUT`); the answer’s, that they may move it to any of ' +
+            'there by the rules `PUT` gives, the host division’s included; ' +
+            'the answer’s, that they may move it to any of ' +
             'them. `movable` says it is still before the first pitch and ' +
             'not withdrawn.',
           security: [{ bearer: [] }],
@@ -10156,12 +10157,15 @@ export function openApiDocument(version: string): OpenApiDocument {
             'game. **Who may call:** a site admin, or a caller who may ' +
             'schedule one of the game’s teams in its division (an admin of ' +
             'the team, of the game’s division or of its league) and ' +
-            'administers the division the game moves to; anybody else who ' +
-            'can see the game gets 403, and a game the caller cannot see ' +
+            'administers the division the game moves to. A game that counts ' +
+            'in a division that is neither team’s (a host division) moves ' +
+            'only for an administrator of that division too. Anybody else ' +
+            'who can see the game gets 403, and a game the caller cannot see ' +
             '404. Naming the division the game counts in already changes ' +
             'nothing. A move tells both divisions’ and both teams’ screens, ' +
-            'and the game’s, and rebuilds its stats. Answers as `GET` does, ' +
-            'after the move.',
+            'and the game’s, drops its umpire assignments in positions the ' +
+            'new division does not have, and rebuilds its stats. Answers as ' +
+            '`GET` does, after the move, in the same transaction.',
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
