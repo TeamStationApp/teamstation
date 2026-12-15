@@ -2865,6 +2865,41 @@ export function openApiDocument(version: string): OpenApiDocument {
             }
           }
         },
+        OfficialResult: {
+          type: 'object',
+          description:
+            "A final game's official result. `homeScore` and `awayScore` are the official scores; `forfeitingTeamId` is null for a double forfeit, and `doubleForfeit` (from the game's locked rules) is how a double forfeit counts, null for a single one.",
+          required: [
+            'kind',
+            'forfeitingTeamId',
+            'homeScore',
+            'awayScore',
+            'doubleForfeit'
+          ],
+          properties: {
+            kind: { type: 'string', enum: ['forfeit', 'doubleForfeit'] },
+            forfeitingTeamId: { type: ['string', 'null'] },
+            homeScore: { type: 'integer', minimum: 0 },
+            awayScore: { type: 'integer', minimum: 0 },
+            doubleForfeit: {
+              type: ['string', 'null'],
+              enum: ['lossForBoth', 'noResult', null]
+            }
+          }
+        },
+        ForfeitAnswer: {
+          type: 'object',
+          required: ['status', 'officialResult'],
+          properties: {
+            status: { type: 'string' },
+            officialResult: {
+              oneOf: [
+                { $ref: '#/components/schemas/OfficialResult' },
+                { type: 'null' }
+              ]
+            }
+          }
+        },
         GameRulesAnswer: {
           type: 'object',
           required: ['locked', 'rules', 'summary', 'divisions'],
@@ -5198,6 +5233,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: "A team's games, newest first",
           description:
             'Answers 404 rather than 403 for a team the caller may not see, ' +
+            'A final game holding an official result (a forfeit or a double forfeit, `POST /games/{gameId}/forfeit`) serves its official scores as `homeScore` and `awayScore`, and `officialResult` says how it counts; `officialResult` is null for every other game. ' +
             'so that probing cannot reveal which teams exist. Anybody signed ' +
             'in who is not a member of the team (the non-member view) reads ' +
             'its games too, with their video counts, posters and logos. ' +
@@ -5890,6 +5926,12 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'One game and its videos',
           description:
+            '`homeScore` and `awayScore` are the played runs. A final game ' +
+            'holding an official result (a forfeit or a double forfeit) ' +
+            'carries it beside them as `officialResult` `{kind, ' +
+            'forfeitingTeamId, homeScore, awayScore, doubleForfeit}`, whose ' +
+            'scores are the official ones the lists, standings and records ' +
+            'count; null for every other game. ' +
             '`fenceDistanceFt` is the fence the game is played to, in feet: ' +
             "the game's own, else its division's, else that division's " +
             "league's, else 200. A game with plays keeps the fence it had " +
@@ -6169,6 +6211,74 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        }
+      },
+      '/games/{gameId}/forfeit': {
+        post: {
+          summary: 'Make a game final as a forfeit or a double forfeit',
+          description:
+            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team gets the game's `forfeitScore.winner` and the forfeiter its `forfeitScore.loser`, on their sides. `{both: true}` is a double forfeit, 0–0, which counts by the game's `doubleForfeit`: a loss for both (`lossForBoth`) or nothing (`noResult`). The game becomes final with that official result; its plays and played scores stay, and its rules are locked (an unlocked game locks what it resolves to). Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  oneOf: [
+                    {
+                      type: 'object',
+                      required: ['forfeitingTeamId'],
+                      additionalProperties: false,
+                      properties: { forfeitingTeamId: { type: 'string' } }
+                    },
+                    {
+                      type: 'object',
+                      required: ['both'],
+                      additionalProperties: false,
+                      properties: { both: { type: 'boolean', enum: [true] } }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          responses: {
+            200: {
+              description: "The game's status and its official result",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ForfeitAnswer' }
+                }
+              }
+            },
+            400: errorResponse,
+            401: errorResponse,
+            403: errorResponse,
+            404: errorResponse,
+            409: errorResponse
+          }
+        },
+        delete: {
+          summary: "Take a game's forfeit back",
+          description:
+            "Clears the game's official result and gives it the status its plays make it: final when a stored play ends it or an outside scorer's or typed-in game holds both scores, in progress when something is scored, else scheduled. A game that stores nothing scored has its rules lock released. A game with no forfeit (never forfeited, undone, or withdrawn since) is 409; in a game with no division either team's schedule admin reaches that 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+          security: [{ bearer: [] }],
+          parameters: [gameIdParam],
+          responses: {
+            200: {
+              description: "The game's status, with no official result",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/ForfeitAnswer' }
+                }
+              }
+            },
             401: errorResponse,
             403: errorResponse,
             404: errorResponse,
@@ -8162,7 +8272,7 @@ export function openApiDocument(version: string): OpenApiDocument {
             'To anybody, signed in or not, and only with `public` and ' +
             '`paged`: a member reads a division through `GET /events?division=…`. ' +
             '`counts` take in the whole public list. Without `public` the ' +
-            'path answers 404.',
+            'path answers 404. A final game holding an official result (a forfeit or a double forfeit, `POST /games/{gameId}/forfeit`) serves its official scores as `homeScore` and `awayScore`, and `officialResult` says how it counts; `officialResult` is null for every other game.',
           security: [{}, { bearer: [] }],
           parameters: [
             {
@@ -12174,6 +12284,8 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'Games and team events, filtered by the query string',
           description:
+            'A final game holding an official result (a forfeit or a double forfeit, `POST /games/{gameId}/forfeit`) serves its official scores as `homeScore` and `awayScore`, and `officialResult` says how it counts; `officialResult` is null for every other game. ' +
+            'A forfeit counts as played once its game has started. ' +
             'The one list. `scope=visible` (the default) is every game you ' +
             'may see: your teams, and every game of a division opened to you. ' +
             'A site administrator sees every game. `scope=run` is every game ' +

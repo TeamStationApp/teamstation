@@ -4,8 +4,10 @@ import { describe, it } from 'mocha'
 import {
   calendarDate,
   gameStatusLine,
+  headerStatusLine,
   matchupLines,
   matchupTitle,
+  officialLine,
   resultFor,
   scheduleDate,
   winnerOf
@@ -86,7 +88,9 @@ describe('the word between the two scores', function () {
 
   it('calls a finished game final', function () {
     expect(gameStatusLine({ ...played, status: 'final' })).equals('FINAL')
-    expect(winnerOf({ ...played, status: 'final' })).equals('away')
+    expect(
+      winnerOf({ ...played, status: 'final', homeTeamId: 'tem_home' })
+    ).equals('away')
     expect(
       resultFor(
         {
@@ -110,13 +114,146 @@ describe('the word between the two scores', function () {
         isGameLive: true
       })
     ).equals('LIVE')
-    expect(winnerOf(live)).equals(undefined)
+    expect(winnerOf({ ...live, homeTeamId: 'tem_home' })).equals(undefined)
     expect(
       resultFor(
         { ...live, homeTeamId: 'tem_home', awayTeamId: 'tem_away' },
         'tem_home'
       )
     ).equals(undefined)
+  })
+})
+
+describe('an official result', function () {
+  const teams = { homeTeamId: 'tem_home', awayTeamId: 'tem_away' }
+  const awayForfeits = {
+    kind: 'forfeit' as const,
+    forfeitingTeamId: 'tem_away',
+    homeScore: 7,
+    awayScore: 0,
+    doubleForfeit: null
+  }
+  const homeForfeits = {
+    ...awayForfeits,
+    forfeitingTeamId: 'tem_home',
+    homeScore: 0,
+    awayScore: 7
+  }
+  const lossForBoth = {
+    kind: 'doubleForfeit' as const,
+    forfeitingTeamId: null,
+    homeScore: 0,
+    awayScore: 0,
+    doubleForfeit: 'lossForBoth' as const
+  }
+  const noResult = { ...lossForBoth, doubleForfeit: 'noResult' as const }
+  const forfeited = {
+    ...teams,
+    startAt: '2026-09-06T19:00:00Z',
+    status: 'final',
+    awayScore: 4,
+    homeScore: 9,
+    officialResult: awayForfeits
+  }
+  const unplayed = { ...forfeited, awayScore: null, homeScore: null }
+
+  it("writes the winner's official runs first, whichever side won", function () {
+    expect(officialLine(awayForfeits)).equals('Forfeit: 7\u20130')
+    expect(officialLine(homeForfeits)).equals('Forfeit: 7\u20130')
+    expect(officialLine(lossForBoth)).equals('Double forfeit')
+    expect(officialLine(noResult)).equals('Double forfeit')
+  })
+
+  it('is the status line of a final game that holds one', function () {
+    expect(gameStatusLine({ ...forfeited, awayScore: 0, homeScore: 7 })).equals(
+      'Forfeit: 7\u20130'
+    )
+    expect(
+      gameStatusLine({ ...forfeited, officialResult: lossForBoth })
+    ).equals('Double forfeit')
+    expect(gameStatusLine({ ...forfeited, officialResult: null })).equals(
+      'FINAL'
+    )
+    expect(gameStatusLine({ ...forfeited, officialResult: undefined })).equals(
+      'FINAL'
+    )
+  })
+
+  it('counts only while the game is final', function () {
+    const reopened = { ...forfeited, status: 'inProgress' }
+    expect(gameStatusLine(reopened)).equals('IN PROGRESS')
+    expect(headerStatusLine(reopened)).equals('IN PROGRESS')
+    expect(winnerOf(reopened)).equals(undefined)
+    expect(resultFor(reopened, 'tem_home')).equals(undefined)
+  })
+
+  it('heads the game page with the played score beside it', function () {
+    expect(headerStatusLine(forfeited)).equals(
+      'Final 4\u20139 \u00b7 Forfeit: 7\u20130'
+    )
+    expect(headerStatusLine(unplayed)).equals('Forfeit: 7\u20130')
+    expect(headerStatusLine({ ...unplayed, officialResult: noResult })).equals(
+      'Double forfeit'
+    )
+    expect(headerStatusLine({ ...forfeited, officialResult: null })).equals(
+      'FINAL'
+    )
+  })
+
+  it('gives the win to the side that did not forfeit, and none for a double forfeit', function () {
+    expect(winnerOf(forfeited)).equals('home')
+    expect(winnerOf({ ...forfeited, officialResult: homeForfeits })).equals(
+      'away'
+    )
+    expect(winnerOf({ ...forfeited, officialResult: lossForBoth })).equals(
+      undefined
+    )
+    expect(winnerOf({ ...forfeited, officialResult: noResult })).equals(
+      undefined
+    )
+    // The forfeit decides even when the forfeiter won the played game.
+    expect(
+      winnerOf({
+        ...forfeited,
+        awayScore: 9,
+        homeScore: 4,
+        officialResult: awayForfeits
+      })
+    ).equals('home')
+  })
+
+  it("labels the pill from each team's side", function () {
+    expect(resultFor(forfeited, 'tem_home')).deep.equals({
+      label: 'W 7\u20130 \u00b7 Forfeit',
+      tone: 'win'
+    })
+    expect(resultFor(forfeited, 'tem_away')).deep.equals({
+      label: 'L 0\u20137 \u00b7 Forfeit',
+      tone: 'loss'
+    })
+    expect(
+      resultFor({ ...unplayed, officialResult: homeForfeits }, 'tem_away')
+    ).deep.equals({ label: 'W 7\u20130 \u00b7 Forfeit', tone: 'win' })
+    for (const side of ['tem_home', 'tem_away']) {
+      expect(
+        resultFor({ ...forfeited, officialResult: lossForBoth }, side)
+      ).deep.equals({ label: 'L \u00b7 Double forfeit', tone: 'loss' })
+      expect(
+        resultFor({ ...forfeited, officialResult: noResult }, side)
+      ).deep.equals({ label: 'Double forfeit', tone: 'neutral' })
+    }
+  })
+
+  it('leaves ties and played games as they were', function () {
+    const plain = { ...forfeited, officialResult: null }
+    expect(resultFor(plain, 'tem_home')).deep.equals({
+      label: 'W 9\u20134',
+      tone: 'win'
+    })
+    expect(
+      resultFor({ ...plain, awayScore: 3, homeScore: 3 }, 'tem_away')
+    ).deep.equals({ label: 'T 3\u20133', tone: 'neutral' })
+    expect(winnerOf({ ...plain, awayScore: 3, homeScore: 3 })).equals(undefined)
   })
 })
 

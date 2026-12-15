@@ -394,6 +394,9 @@ function runnersOf(
           charged && pitcher != null
             ? { id: playerOf(state, setup, pitcher.id)?.id ?? null }
             : null,
+        // A runner who reached against the self-pitch stand-in is the
+        // fielding team's, with no pitcher (`SELF_PITCH`).
+        ...(details.chargedToTeam === true ? { chargedToTeam: true } : {}),
         isScoringEvent: scored,
         rbi: details.rbi === true,
         earned: details.earned === true,

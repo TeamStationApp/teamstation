@@ -103,6 +103,18 @@ describe('the rules lock', function () {
         expect(rulesChanged(BASEBALL_GAME_RULES, posted)).equals(false)
     })
 
+    it('is false for rules that differ only in what folds no play: the forfeit score, decisions', function () {
+      const posted = {
+        ...BASEBALL_GAME_RULES,
+        rules: {
+          ...BASEBALL_GAME_RULES.rules,
+          forfeitScore: { winner: 7, loser: 0 },
+          decisions: 'ncaa' as const
+        }
+      }
+      expect(rulesChanged(BASEBALL_GAME_RULES, posted)).equals(false)
+    })
+
     it('is true for rules that fold otherwise', function () {
       const locked = BASEBALL_GAME_RULES
       for (const posted of [

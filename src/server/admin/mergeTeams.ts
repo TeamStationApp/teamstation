@@ -1,6 +1,7 @@
 import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import { conflict } from '../../common/errors'
+import { asGameRulesForGame } from '../../common/gameRules/forGame'
 import {
   mostRestrictive,
   type PlayerNamePrivacy
@@ -13,6 +14,7 @@ import {
   holdingEventChildren,
   rebuildEventChildren
 } from '../events/eventChildren'
+import { writeLockedRules } from '../gameRules/lock'
 import { noteUnlockedGamesBelow } from '../gameRules/unlockedGames'
 import { recordNamesTeam, retargetGameTeams } from '../games/retargetTeams'
 import { requireAdministrator } from '../groups/adminGuard'
@@ -315,6 +317,68 @@ async function carryWithdrawals(
   }
 }
 
+/**
+ * A retired fixture's official result onto the game that stays, when that
+ * game holds none and is not cancelled: final, the same forfeit, each
+ * official score on the side of its team, and, for a kept game with no
+ * lock, the rules the result was entered under, so a double forfeit still
+ * counts as it did. The kept game's own result wins when both hold one.
+ */
+async function carryOfficialResult(
+  trx: Kysely<Database>,
+  retiredGameId: string,
+  keptGameId: string
+): Promise<void> {
+  interface Held {
+    home_team_id: string
+    status: string
+    official_result: 'forfeit' | 'doubleForfeit' | null
+    forfeiting_team_id: string | null
+    official_home_score: number | null
+    official_away_score: number | null
+    locked_rules: unknown
+    locked_at: Date | null
+  }
+  const read = async (id: string): Promise<Held> =>
+    await trx
+      .selectFrom('games')
+      .select([
+        'home_team_id',
+        'status',
+        'official_result',
+        'forfeiting_team_id',
+        'official_home_score',
+        'official_away_score',
+        'locked_rules',
+        'locked_at'
+      ])
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow()
+  const retired = await read(retiredGameId)
+  if (retired.official_result == null) return
+  const kept = await read(keptGameId)
+  if (kept.official_result != null || kept.status === 'cancelled') return
+  const flipped = retired.home_team_id !== kept.home_team_id
+  await trx
+    .updateTable('games')
+    .set({
+      status: 'final',
+      official_result: retired.official_result,
+      forfeiting_team_id: retired.forfeiting_team_id,
+      official_home_score: flipped
+        ? retired.official_away_score
+        : retired.official_home_score,
+      official_away_score: flipped
+        ? retired.official_home_score
+        : retired.official_away_score
+    })
+    .where('id', '=', keptGameId)
+    .execute()
+  const rules = asGameRulesForGame(retired.locked_rules)
+  if (kept.locked_rules == null && kept.locked_at == null && rules != null)
+    await writeLockedRules(trx, keptGameId, rules, { unlockedOnly: true })
+}
+
 export async function mergeTeams(
   db: Kysely<Database>,
   input: MergeTeamsInput
@@ -363,6 +427,7 @@ export async function mergeTeams(
     ['games', 'home_team_id'],
     ['games', 'away_team_id'],
     ['games', 'withdrawn_by_team_id'],
+    ['games', 'forfeiting_team_id'],
     ['schedule_preview_games', 'home_team_id'],
     ['schedule_preview_games', 'away_team_id'],
     ['events', 'battingTeamId'],
@@ -578,12 +643,13 @@ export async function mergeTeams(
           returning id
         `.execute(trx)
     )
-    // Update opponents and withdrawal identity in one statement so the
-    // withdrawal remains attributed to an opponent throughout the merge.
+    // Update opponents, withdrawal and forfeit identity in one statement so
+    // each remains attributed to an opponent throughout the merge.
     await sql`update games set
       home_team_id = case when home_team_id = ${fromTeamId} then ${intoTeamId} else home_team_id end,
       away_team_id = case when away_team_id = ${fromTeamId} then ${intoTeamId} else away_team_id end,
-      withdrawn_by_team_id = case when withdrawn_by_team_id = ${fromTeamId} then ${intoTeamId} else withdrawn_by_team_id end
+      withdrawn_by_team_id = case when withdrawn_by_team_id = ${fromTeamId} then ${intoTeamId} else withdrawn_by_team_id end,
+      forfeiting_team_id = case when forfeiting_team_id = ${fromTeamId} then ${intoTeamId} else forfeiting_team_id end
       where home_team_id = ${fromTeamId} or away_team_id = ${fromTeamId}`.execute(
       trx
     )
@@ -684,6 +750,7 @@ export async function mergeTeams(
         .where('game_id', '=', fixture.retiredGameId)
         .execute()
       await carryWithdrawals(trx, fixture.retiredGameId, fixture.keptGameId)
+      await carryOfficialResult(trx, fixture.retiredGameId, fixture.keptGameId)
       await trx
         .updateTable('group_requests')
         .set({ game_id: fixture.keptGameId })

@@ -135,7 +135,7 @@ import type { Theme } from '../theme/types'
 import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
 import { defaultEventTab, eventEndTime } from './eventTabPolicy'
-import { gameStatusLine, winnerOf } from './format'
+import { headerStatusLine, winnerOf } from './format'
 import { gameActions, gameTabs, heroCoachSides } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
@@ -2196,6 +2196,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
+  // A forfeit's official scores head the page; its played runs are in the status.
+  const official = game.status === 'final' ? game.officialResult : undefined
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
@@ -2238,9 +2240,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeTeamId={game.homeTeamId}
         awayName={game.awayTeamName}
         homeName={game.homeTeamName}
-        awayScore={game.awayScore}
-        homeScore={game.homeScore}
-        status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
+        awayScore={official?.awayScore ?? game.awayScore}
+        homeScore={official?.homeScore ?? game.homeScore}
+        status={game.status === 'scheduled' ? '' : headerStatusLine(game)}
         live={game.isGameLive === true}
         winner={winnerOf(game)}
         compact

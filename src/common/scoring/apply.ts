@@ -1,5 +1,6 @@
 import { isLaunchAngle } from '../launchAngle'
 import { isPitchSpeed, isPitchZone } from '../pitchData'
+import { foldsLikeBaseball } from '../servedGameRules'
 import {
   type BallInPlayAction,
   type BaseRunningAction,
@@ -105,6 +106,7 @@ import {
   type RouteHop,
   RUNNER_OUT_EVENT,
   type RunnerCredit,
+  SELF_PITCH_ID,
   setupOf,
   type Side,
   withoutUndefined
@@ -205,6 +207,26 @@ interface Recorded {
   defender?: Point
 }
 
+/** What a runner entry says of who he is charged to. */
+type RunnerChargeDetails = Pick<
+  GamePlay['runners'][number]['details'],
+  'responsiblePitcher' | 'chargedToTeam'
+>
+/**
+ * A runner entry's charge: his pitcher's, or, when he reached against the
+ * self-pitch stand-in, the fielding team's, with no pitcher at all. A runner
+ * charged to a pitcher gets no `chargedToTeam` key, so his entry is written
+ * as it was before the stand-in.
+ */
+function chargeDetails(pitcher: PlayerRef | null): RunnerChargeDetails {
+  if (pitcher?.id === SELF_PITCH_ID)
+    return { responsiblePitcher: null, chargedToTeam: true }
+  const charge: Omit<RunnerChargeDetails, 'chargedToTeam'> = {
+    responsiblePitcher: pitcher
+  }
+  return charge as RunnerChargeDetails
+}
+
 /** Writes one runner's movement onto the current play. */
 function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
   const state = ctx.state
@@ -243,7 +265,7 @@ function recordRunner(ctx: Ctx, movement: Movement, record: Recorded): void {
     details: {
       runner: playerRef(state, movement.playerId),
       movementReason: record.reason,
-      responsiblePitcher: charge.pitcher,
+      ...chargeDetails(charge.pitcher),
       ...run,
       rbi: scored && record.rbi === true,
       playIndex,
@@ -332,6 +354,8 @@ function actionEvent(
 }
 function countPitch(ctx: Ctx): void {
   const play = current(ctx)
+  // The self-pitch stand-in throws no pitches of its own to count.
+  if (play.matchup.pitcher.id === SELF_PITCH_ID) return
   const counts =
     ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
   counts[play.matchup.pitcher.id] = (counts[play.matchup.pitcher.id] ?? 0) + 1
@@ -2899,6 +2923,16 @@ function lineup(ctx: Ctx, action: LineupAction): void {
     } else if (action.kind === 'position') {
       if (action.position == null || action.player == null)
         refuse('malformed', 'Give a position and a player')
+      // The self-pitch stand-in pitches only, and only where the rules do
+      // not fold like Baseball; elsewhere it is no member of the team.
+      if (
+        action.player === SELF_PITCH_ID &&
+        (action.position !== 'P' || foldsLikeBaseball(rulesOf(state)))
+      )
+        refuse(
+          'illegal',
+          `${state.gameData.teams[sideName].name} has an invalid or duplicate defender.`
+        )
       for (const [position, id] of Object.entries(team.defense))
         if (id === action.player)
           team.defense[position as keyof typeof team.defense] = null
@@ -3316,6 +3350,14 @@ export function applyAction(
     }
     settle(ctx)
     keepCharges(ctx.state, ctx.charges, mound)
+    // `keepCharges` puts the batter's charge back on his entries: one against
+    // the self-pitch stand-in is the team's.
+    for (const runner of ctx.state.liveData.plays.currentPlay?.runners ?? [])
+      if (runner.details.responsiblePitcher?.id === SELF_PITCH_ID)
+        Object.assign(
+          runner.details,
+          chargeDetails(runner.details.responsiblePitcher)
+        )
     const open = ctx.state.liveData.plays.currentPlay
     if (
       action.type === 'runnerMovement' &&

@@ -1,0 +1,83 @@
+import { type RawBuilder, sql } from 'kysely'
+
+import { asGameRulesForGame } from '../../common/gameRules/forGame'
+import type { OfficialResult } from '../../common/officialResult'
+
+/**
+ * Reading a game's official result. One rule for every reader: an official
+ * result counts, and is served, only while its game is final. The migration
+ * holds a result only on a final game, so this is the same rule twice: a
+ * reader that met a row mid-change still never counts a stale one.
+ */
+
+/** A side's score as the lists and standings count it: the official one of a final game that holds one. */
+export const officialScoreSql = (
+  side: 'home' | 'away'
+): RawBuilder<number | null> =>
+  side === 'home'
+    ? sql<
+        number | null
+      >`(case when games.status = 'final' and games.official_result is not null then games.official_home_score else games.home_score end)`
+    : sql<
+        number | null
+      >`(case when games.status = 'final' and games.official_result is not null then games.official_away_score else games.away_score end)`
+
+/** The columns `officialResultOf` reads. */
+export const OFFICIAL_COLUMNS = [
+  'games.official_result',
+  'games.forfeiting_team_id',
+  'games.official_home_score',
+  'games.official_away_score',
+  'games.locked_rules',
+  'games.status'
+] as const
+
+/** The four official columns, cleared: what a reset and an undo write. */
+export const OFFICIAL_CLEARED = Object.freeze({
+  official_result: null,
+  forfeiting_team_id: null,
+  official_home_score: null,
+  official_away_score: null
+})
+
+export interface OfficialColumns {
+  official_result: 'forfeit' | 'doubleForfeit' | null
+  forfeiting_team_id: string | null
+  official_home_score: number | null
+  official_away_score: number | null
+  locked_rules: unknown
+  status: string
+}
+
+/** A game row's official result, or null unless it is final and holds one. */
+export function officialResultOf(row: OfficialColumns): OfficialResult | null {
+  if (row.status !== 'final' || row.official_result == null) return null
+  const homeScore = row.official_home_score ?? 0
+  const awayScore = row.official_away_score ?? 0
+  if (row.official_result === 'forfeit')
+    return {
+      kind: 'forfeit',
+      forfeitingTeamId: row.forfeiting_team_id,
+      homeScore,
+      awayScore,
+      doubleForfeit: null
+    }
+  return {
+    kind: 'doubleForfeit',
+    forfeitingTeamId: null,
+    homeScore,
+    awayScore,
+    // Baseball's way when the lock does not read.
+    doubleForfeit:
+      asGameRulesForGame(row.locked_rules)?.rules.doubleForfeit ?? 'lossForBoth'
+  }
+}
+
+/**
+ * Whether the game is an exhibition: flagged so, or locked under rules that
+ * say so (a division pair's exhibition lives only there). Never null.
+ */
+export const exhibitionSql = sql<boolean>`coalesce(games.exhibition or (games.locked_rules->>'exhibition') = 'true', false)`
+
+/** Whether the game is a double forfeit that counts for nobody. Never null. */
+export const countsNothingSql = sql<boolean>`coalesce(games.official_result = 'doubleForfeit' and coalesce(games.locked_rules->'rules'->>'doubleForfeit', 'lossForBoth') = 'noResult', false)`

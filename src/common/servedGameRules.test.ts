@@ -19,6 +19,7 @@ import {
   checkStoredGameRules,
   foldsAlike,
   foldsLikeBaseball,
+  NON_FOLDING_RULE_KEYS,
   sameJson,
   servedGameRules
 } from './servedGameRules'
@@ -163,6 +164,76 @@ describe('foldsAlike', () => {
       expect(foldsAlike(rules, other)).to.equal(false)
     }
     expect(foldsAlike(gameOf('ipride.C'), gameOf('ipride.A'))).to.equal(false)
+  })
+})
+
+/** Baseball with each switch that folds no play set otherwise, one at a time. */
+const nonFolding = (): GameRulesForGame[] => {
+  const base = BASEBALL_GAME_RULES
+  const changed: Partial<GameRulesForGame['rules']> = {
+    forfeitScore: { winner: 7, loser: 0 },
+    doubleForfeit: 'noResult',
+    tiesAllowed: false,
+    eraInnings: 7,
+    decisions: 'ncaa',
+    winStarterInnings: { full: 5, shortGame: 4 },
+    mba: !base.rules.mba,
+    foulOutIsStrikeout: !base.rules.foulOutIsStrikeout
+  }
+  return NON_FOLDING_RULE_KEYS.map(key => ({
+    ...base,
+    rules: { ...base.rules, [key]: changed[key] }
+  }))
+}
+
+describe('the rules that fold no play', () => {
+  it('are exactly the eight result and statistics switches', () => {
+    expect([...NON_FOLDING_RULE_KEYS]).deep.equals([
+      'forfeitScore',
+      'doubleForfeit',
+      'tiesAllowed',
+      'eraInnings',
+      'decisions',
+      'winStarterInnings',
+      'mba',
+      'foulOutIsStrikeout'
+    ])
+  })
+
+  it('leave Baseball folding alike when any one of them changes', () => {
+    for (const other of nonFolding()) {
+      expect(JSON.stringify(other.rules)).not.equals(
+        JSON.stringify(BASEBALL_GAME_RULES.rules)
+      )
+      expect(foldsAlike(BASEBALL_GAME_RULES, other)).to.equal(true)
+      expect(foldsLikeBaseball(other)).to.equal(true)
+    }
+  })
+
+  it('still tell apart the switches that fold: walks, the placed runner, home-run limits', () => {
+    const base = BASEBALL_GAME_RULES
+    for (const other of [
+      { ...base, rules: { ...base.rules, ballsForWalk: 3 } },
+      {
+        ...base,
+        rules: {
+          ...base.rules,
+          tiebreakerRunChargedToTeam: !base.rules.tiebreakerRunChargedToTeam
+        }
+      },
+      { ...base, rules: { ...base.rules, homeRunLimit: 2 } }
+    ])
+      expect(foldsAlike(base, other)).to.equal(false)
+  })
+
+  it('make Baseball with no ties still Baseball, and iPride C not', () => {
+    expect(
+      foldsLikeBaseball({
+        ...BASEBALL_GAME_RULES,
+        rules: { ...BASEBALL_GAME_RULES.rules, tiesAllowed: false }
+      })
+    ).to.equal(true)
+    expect(foldsLikeBaseball(gameOf('ipride.C'))).to.equal(false)
   })
 })
 

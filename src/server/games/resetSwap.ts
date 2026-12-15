@@ -13,12 +13,13 @@ import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
 import { RELEASED_LOCK } from '../gameRules/lock'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
+import { OFFICIAL_CLEARED } from './officialResult'
 import { gameSwapEffect } from './swapEffect'
 import { SWAP_REFUSED, swapGameSides } from './swapSides'
 
 export const PLAYS_CHANGED = "This game's plays changed. Open it again."
 export const SCORED_ELSEWHERE =
-  'This game was scored outside TeamStation and cannot be reset.'
+  "This game's result was not scored play by play in TeamStation, so it cannot be reset."
 export { WITHDRAWN_GAME }
 
 /** The players a scorer added to a play by hand, which a reset keeps too. */
@@ -153,6 +154,8 @@ export async function swapOrReset(
       fence_distance_ft: null,
       // Unlocked until the next first pitch locks the new sides' rules.
       ...RELEASED_LOCK,
+      // A reset game is scheduled with no official result.
+      ...OFFICIAL_CLEARED,
       ingest_status: 'ok',
       ingest_message: null,
       // Worked out again from the lineups the game is rewound to.
