@@ -65,7 +65,7 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     },
     m
   )
-  await m.tapOn({ text: 'Start player assessments', timeout: 15000 })
+  await m.tapOn({ text: '^Do player assessments(,.*)?$', timeout: 15000 })
   await m.assertVisible({ text: 'Rating station, Throwing' })
   if (web != null) {
     await m.tapOn({ css: '[aria-label^="Throwing for "]' })
@@ -135,7 +135,7 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
   // Reopen the overview through its own navigation and inspect the authored sheet.
   if (web != null) await m.openLink({ link: ctx.stack.origin + path })
   else await openInApp(m, appId!, appLink(path))
-  await m.assertVisible({ text: 'Continue player assessments' })
+  await m.assertVisible({ text: '^Do player assessments(,.*)?$' })
   await m.assertVisible({ text: 'Your progress · 1 of 1 player rated by you' })
   await m.tapOn({ text: 'View assessment results' })
   await m.assertVisible({
