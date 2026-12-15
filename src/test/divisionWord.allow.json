@@ -1108,6 +1108,8 @@
   "src/app/screens/LeaguePage.tsx:440",
   "src/app/screens/LeaguePage.tsx:441",
   "src/app/screens/LeaguePage.tsx:443",
+  "src/common/observability/serverCodeFiles.ts",
+  "src/common/gameRules/**",
   "src/app/screens/LeaguePage.tsx:446",
   "src/app/screens/LeaguePage.tsx:452",
   "src/app/screens/LeaguePage.tsx:453",
