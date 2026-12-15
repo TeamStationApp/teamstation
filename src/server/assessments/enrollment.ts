@@ -25,12 +25,16 @@ import { eligiblePoolPlayer, lockedAssessment } from './access'
 import { matchHistories } from './candidates'
 import {
   readPlayerRegistrations,
-  savePlayerRegistration
+  savePlayerRegistrations
 } from './playerRegistrations'
 import { savePoolPlayer } from './service'
 
 const digest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+const unionOf = (found: Array<{ ids: string[] }>): string[] => [
+  ...new Set(found.flatMap(f => f.ids))
+]
 
 /** The key covers matches and number ownership, so an unrelated enrollment can proceed between preview and commit. */
 async function reviewRows(
@@ -40,7 +44,7 @@ async function reviewRows(
   id: string,
   rows: RegistrationRow[]
 ): Promise<EnrollmentReview[]> {
-  const eligible = await eligiblePoolPlayer(trx, actor, leagueId)
+  const eligible = eligiblePoolPlayer(leagueId)
   const assigned = await trx
     .selectFrom('assessment_players')
     .select(['user_id', 'number'])
@@ -65,23 +69,54 @@ async function reviewRows(
   for (const row of rows)
     if (row.number != null)
       numbers.set(row.number, (numbers.get(row.number) ?? 0) + 1)
-  const result: EnrollmentReview[] = []
+  // Each row's matches first; their names, histories and registrations are
+  // then read once for the whole call, not once per row, while the assessment
+  // stays locked.
+  const eligiblePeople = trx
+    .selectFrom('users')
+    .select([
+      'id',
+      'first_name as firstName',
+      'last_name as lastName',
+      'display_name as displayName'
+    ])
+    .where(eligible)
+  type Person = Awaited<ReturnType<typeof eligiblePeople.execute>>[number]
+  // Every chosen candidate in one read, so the league's association set is
+  // built once per call rather than once per row.
+  const candidateIds = [...new Set(rows.flatMap(row => row.candidateId ?? []))]
+  const candidates = new Map<string, Person>()
+  if (candidateIds.length > 0)
+    for (const person of await eligiblePeople
+      .where('users.id', 'in', candidateIds)
+      .execute())
+      candidates.set(person.id, person)
+  const tooManyOn = (row: RegistrationRow): Error =>
+    badRequest(
+      'Too many matches on row ' +
+        row.rowKey +
+        '. Enter both names or select a specific identity in player search.'
+    )
+  // A row that fails before its names are read stops the review there, but
+  // only after every earlier row has passed its own checks, as row by row.
+  const searched: Array<{ row: RegistrationRow; people: Person[] }> = []
+  let failure: Error | undefined
   for (const row of rows) {
-    const partial =
-      row.candidateId == null && (row.firstName === '' || row.lastName === '')
+    if (row.candidateId != null) {
+      const person = candidates.get(row.candidateId)
+      if (person == null) {
+        failure = badRequest(
+          'Choose an eligible candidate on row ' + row.rowKey
+        )
+        break
+      }
+      searched.push({ row, people: [person] })
+      continue
+    }
+    const partial = row.firstName === '' || row.lastName === ''
     const budget = partial ? 500 : 50
-    let query = trx
-      .selectFrom('users')
-      .select([
-        'id',
-        'first_name as firstName',
-        'last_name as lastName',
-        'display_name as displayName'
-      ])
-      .where(eligible)
-    if (row.candidateId != null)
-      query = query.where('users.id', '=', row.candidateId)
-    else if (partial) {
+    let query = eligiblePeople
+    if (partial) {
       // The scan and its size limit may use only the public initial. A limit
       // applied to a stored surname would disclose a popular hidden surname.
       const column =
@@ -103,18 +138,21 @@ async function reviewRows(
       .orderBy('users.id')
       .limit(budget + 1)
       .execute()
-    const tooMany =
-      'Too many matches on row ' +
-      row.rowKey +
-      '. Enter both names or select a specific identity in player search.'
-    if (people.length > budget) throw badRequest(tooMany)
-    if (row.candidateId != null && people.length === 0)
-      throw badRequest('Choose an eligible candidate on row ' + row.rowKey)
-    const names = await shortNamesOf(
-      trx,
-      people.map(p => p.id),
-      { reader: readerOf(actor) }
-    )
+    if (people.length > budget) {
+      failure = tooManyOn(row)
+      break
+    }
+    searched.push({ row, people })
+  }
+  const names = await shortNamesOf(
+    trx,
+    searched.flatMap(s => s.people.map(p => p.id)),
+    { reader: readerOf(actor) }
+  )
+  const found: Array<{ row: RegistrationRow; ids: string[] }> = []
+  for (const { row, people } of searched) {
+    const partial =
+      row.candidateId == null && (row.firstName === '' || row.lastName === '')
     const ids = people
       .filter(person => {
         if (!partial) return true
@@ -124,9 +162,26 @@ async function reviewRows(
           : shown.first.toLowerCase() === row.firstName.toLowerCase()
       })
       .map(p => p.id)
-    if (ids.length > 50) throw badRequest(tooMany)
+    if (ids.length > 50) throw tooManyOn(row)
+    found.push({ row, ids })
+  }
+  if (failure != null) throw failure
+  // A row's history is shown only where it has more than one match.
+  const allHistories = await matchHistories(
+    trx,
+    leagueId,
+    unionOf(found.filter(f => f.ids.length > 1))
+  )
+  const registrations = await readPlayerRegistrations(
+    trx,
+    leagueId,
+    unionOf(found.filter(f => f.row.birthDate !== undefined))
+  )
+  const result: EnrollmentReview[] = []
+  for (const { row, ids } of found) {
     const owner = row.number == null ? null : (owners.get(row.number) ?? null)
-    const histories = await matchHistories(trx, leagueId, ids)
+    const histories =
+      ids.length < 2 ? new Map<string, string[]>() : allHistories
     const matches = ids.map(userId => ({
       ...(histories.has(userId) && { sources: histories.get(userId) }),
       userId,
@@ -138,7 +193,6 @@ async function reviewRows(
     // The legacy token remains valid for requests that leave the private registration alone.
     const dateContext: unknown[] = []
     if (row.birthDate !== undefined) {
-      const registrations = await readPlayerRegistrations(trx, leagueId, ids)
       dateContext.push(
         row.birthDate,
         ids.map(id => registrations.get(id)!.version)
@@ -228,6 +282,7 @@ export async function commitEnrollment(
         const reviewed = await reviewRows(trx, actor, leagueId, id, decisions)
         const used = new Set<string>()
         const createdNames = new Set<string>()
+        const dated: Array<{ userId: string; birthDate: string | null }> = []
         const output: Array<{
           rowKey: string
           userId: string | null
@@ -280,7 +335,7 @@ export async function commitEnrollment(
           if (match?.enrolled !== true)
             await savePoolPlayer(trx, id, userId, row.number)
           if (row.birthDate !== undefined)
-            await savePlayerRegistration(trx, leagueId, userId, row.birthDate)
+            dated.push({ userId, birthDate: row.birthDate })
           output.push({
             rowKey: row.rowKey,
             userId,
@@ -292,6 +347,8 @@ export async function commitEnrollment(
                   : 'added'
           })
         }
+        // Every row's registration in one read and one write, not per row.
+        await savePlayerRegistrations(trx, leagueId, dated)
         const changed = output.some(
           row => row.outcome === 'added' || row.outcome === 'created'
         )

@@ -170,6 +170,23 @@ describe('league player assessment HTTP lifecycle', function () {
     })
   })
 
+  it('assigns only league-associated assessors whose account can sign in, with or without a team', async () => {
+    // A league member on no team, whose account signs in, is accepted.
+    await write('PUT', `/assessors/${first}`, {})
+    // A league member and player who cannot sign in is refused.
+    await f.h.db
+      .updateTable('users')
+      .set({ login_enabled: false })
+      .where('id', '=', second)
+      .execute()
+    await write('PUT', `/assessors/${second}`, {}, 400)
+    // Somebody of another league, who signs in, is refused too.
+    await write('PUT', `/assessors/${userIdOfGumbo(102)}`, {}, 400)
+    expect((await read()).assessment.assessors.map(a => a.userId)).deep.eq([
+      first
+    ])
+  })
+
   it('keeps an empty sheet editable and preserves the first-entry lock after a real note is cleared', async () => {
     await write('PUT', '/rubric', { ratings })
     await write('PUT', `/players/${player}`, { number: 8 })
@@ -214,6 +231,64 @@ describe('league player assessment HTTP lifecycle', function () {
       cleared.players[0].observations.find(o => o.assessorId === first)
     ).deep.include({ note: null })
     await write('PUT', '/rubric', { ratings }, 409)
+  })
+
+  it('removes a rated player only when told to discard his entries, deleting them and his inclusions in the same change', async () => {
+    const left = async (
+      table: 'assessment_entries' | 'assessment_inclusions'
+    ): Promise<number> =>
+      (
+        await f.h.db
+          .selectFrom(table)
+          .select('player_id')
+          .where('assessment_id', '=', 'day-one')
+          .where('player_id', '=', player)
+          .execute()
+      ).length
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 8 })
+    await write('PUT', `/assessors/${first}`, {})
+    await write('PUT', `/assessors/${second}`, {})
+    await write('PATCH', '', { state: 'open' })
+    await entry(103, 'infield', 4)
+    await entry(104, 'note', 'Quick feet')
+    await include(first, false, 0)
+    expect([
+      await left('assessment_entries'),
+      await left('assessment_inclusions')
+    ]).deep.eq([2, 1])
+    // Without the flag, and for an assessor, saved entries still refuse it.
+    await write('DELETE', `/players/${player}`, {}, 409)
+    await write('DELETE', `/players/${player}`, { discardEntries: false }, 409)
+    await write('DELETE', `/assessors/${first}`, {}, 409)
+    await write('DELETE', `/assessors/${first}`, { discardEntries: true }, 400)
+    await write('DELETE', `/players/${player}`, { discardEntries: 'yes' }, 400)
+    await write('PUT', `/players/${player}`, { discardEntries: true }, 400)
+    await write(
+      'DELETE',
+      `/players/${player}`,
+      { discardEntries: true, version: version - 1 },
+      409
+    )
+    const before = version
+    await write('DELETE', `/players/${player}`, { discardEntries: true })
+    expect(version).eq(before + 1)
+    expect([
+      await left('assessment_entries'),
+      await left('assessment_inclusions')
+    ]).deep.eq([0, 0])
+    const after = await read()
+    expect(after.players).deep.eq([])
+    expect(after.assessment.assessors).length(2)
+    // A closed assessment refuses the removal either way.
+    await write('PUT', `/players/${player}`, { number: 9 })
+    await entry(103, 'infield', 3)
+    await write('PATCH', '', { state: 'completed' })
+    await write('PATCH', '', { state: 'closed' })
+    await write('DELETE', `/players/${player}`, { discardEntries: true }, 409)
+    await write('DELETE', `/players/${player}`, {}, 409)
+    expect(await left('assessment_entries')).eq(1)
+    expect((await read()).players.map(p => p.userId)).deep.eq([player])
   })
 
   it('rejects a queued value entered under the previous numeric scale even when it fits the new one', async () => {

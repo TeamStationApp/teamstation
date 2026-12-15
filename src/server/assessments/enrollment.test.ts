@@ -15,7 +15,9 @@ import * as identity from '../teams/addPlayers'
 import * as names from '../users/nameBook'
 import * as peopleIds from '../users/survivors'
 import * as access from './access'
+import * as candidates from './candidates'
 import { commitEnrollment, previewEnrollment } from './enrollment'
+import * as registrations from './playerRegistrations'
 import * as service from './service'
 
 const actor = { userId: 'league-admin', isAdmin: false, scopes: [] }
@@ -29,7 +31,7 @@ describe('assessment registration review and decision rules', () => {
     namesShown = new Map([['runner', 'Tim R']])
     mock.method(people, 'lockPlayerEdits', async () => {})
     mock.method(rights, 'requireGroupAdmin', async () => {})
-    mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(access, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(access, 'lockedAssessment', async () => ({ version: 10 }))
     mock.method(locks, 'lockKeys', async () => {})
     mock.method(locks, 'lockKeysShared', async () => {})
@@ -205,6 +207,190 @@ describe('assessment registration review and decision rules', () => {
           previewEnrollment(db, actor, 'league', 'day', [first]),
           /Too many matches/
         )
+      }
+    )
+  })
+  it('reads every candidate row in one eligible query and every name in one read, keeping row order, duplicates and errors', async () => {
+    const userQueries: Array<{ sql: string; parameters: readonly unknown[] }> =
+      []
+    const nameCalls: string[][] = []
+    mock.method(
+      names,
+      'shortNamesOf',
+      async (_db: unknown, wanted: Iterable<string>) => {
+        const ids = [...wanted]
+        nameCalls.push(ids)
+        return new Map(
+          ids.map(id => [
+            id,
+            id === 'b' ? 'Rod C' : id.startsWith('p') ? 'Tim Raines' : 'Tim R'
+          ])
+        )
+      }
+    )
+    const eligible = ['a', 'b']
+    await withQueryReplies(
+      q => {
+        // Only the review's own reads of people, not the match histories.
+        if (!q.sql.includes('from "users"') || q.sql.includes('as "sources"'))
+          return []
+        userQueries.push({ sql: q.sql, parameters: q.parameters })
+        if (q.sql.includes('"users"."id" in'))
+          return eligible
+            .filter(id => q.parameters.includes(id))
+            .map(id => ({
+              id,
+              firstName: 'Tim',
+              lastName: 'Raines',
+              displayName: 'Tim Raines'
+            }))
+        if (q.parameters.includes('Rod')) return [{ id: 'b' }, { id: 'c' }]
+        // A partial surname scan: 51 people, each shown with the surname.
+        return Array.from({ length: 51 }, (_, i) => ({
+          id: 'p' + String(i),
+          firstName: 'Tim',
+          lastName: 'Raines',
+          displayName: 'Tim Raines'
+        }))
+      },
+      async db => {
+        const rows = [
+          { ...first, candidateId: 'a' },
+          { ...next, rowKey: '2', number: null, candidateId: 'b' },
+          { ...next, rowKey: '3', number: null },
+          { ...first, rowKey: '4', number: 5, candidateId: 'a' }
+        ]
+        const { rows: reviewed } = await previewEnrollment(
+          db,
+          actor,
+          'league',
+          'day',
+          rows
+        )
+        // One read for both candidates, the repeat asked once, and one for
+        // the name search.
+        expect(userQueries).length(2)
+        expect(userQueries[0].sql).includes('"users"."id" in ($')
+        expect(
+          userQueries[0].parameters.filter(p => p === 'a' || p === 'b')
+        ).deep.eq(['a', 'b'])
+        expect(nameCalls).deep.eq([['a', 'b', 'b', 'c', 'a']])
+        const shown = reviewed.map(r => [
+          r.rowKey,
+          ...r.matches.map(m => m.userId + m.name)
+        ])
+        expect(shown).deep.eq([
+          ['1', 'aTim R'],
+          ['2', 'bRod C'],
+          ['3', 'bRod C', 'cTim R'],
+          ['4', 'aTim R']
+        ])
+        expect(
+          reviewed.flatMap(r => r.matches.map(m => [m.enrolled, m.number]))
+        ).deep.eq(Array.from({ length: 5 }, () => [false, null]))
+        // An ineligible candidate is refused on its own row, after one read.
+        userQueries.length = 0
+        nameCalls.length = 0
+        await assert.rejects(
+          previewEnrollment(db, actor, 'league', 'day', [
+            { ...first, candidateId: 'a' },
+            { ...next, candidateId: 'z' }
+          ]),
+          /eligible candidate on row 2/
+        )
+        expect(userQueries).length(1)
+        // An earlier row's own failure still wins over a later bad candidate.
+        await assert.rejects(
+          previewEnrollment(db, actor, 'league', 'day', [
+            { ...first, firstName: '' },
+            { ...next, candidateId: 'z' }
+          ]),
+          /Too many matches on row 1/
+        )
+      }
+    )
+  })
+  it('reads histories and registrations once per review and saves registrations once per commit, not per row', async () => {
+    const historyCalls: string[][] = []
+    const registrationCalls: string[][] = []
+    const saved: unknown[] = []
+    mock.method(
+      candidates,
+      'matchHistories',
+      async (_db: unknown, _league: string, ids: string[]) => {
+        historyCalls.push(ids)
+        return new Map([
+          ['a', ['Demo Hawks']],
+          ['c', ['Demo Eagles']]
+        ])
+      }
+    )
+    mock.method(
+      registrations,
+      'readPlayerRegistrations',
+      async (_db: unknown, _league: string, ids: readonly string[]) => {
+        registrationCalls.push([...ids])
+        return new Map(
+          ids.map((id): [string, { birthDate: null; version: number }] => [
+            id,
+            { birthDate: null, version: 1 }
+          ])
+        )
+      }
+    )
+    mock.method(
+      registrations,
+      'savePlayerRegistrations',
+      async (_trx: unknown, _league: string, entries: unknown[]) => {
+        saved.push(entries)
+      }
+    )
+    await withQueryReplies(
+      q => {
+        if (q.sql.includes('from "users"'))
+          return q.parameters.includes('Tim')
+            ? [{ id: 'a' }, { id: 'b' }]
+            : [{ id: 'b' }, { id: 'c' }]
+        return []
+      },
+      async db => {
+        const dated = [
+          { ...first, birthDate: '2015-08-14' },
+          { ...next, birthDate: null }
+        ]
+        const { rows } = await previewEnrollment(
+          db,
+          actor,
+          'league',
+          'day',
+          dated
+        )
+        expect(historyCalls).deep.eq([['a', 'b', 'c']])
+        expect(registrationCalls).deep.eq([['a', 'b', 'c']])
+        expect(rows[0].matches.map(m => [m.userId, m.sources])).deep.eq([
+          ['a', ['Demo Hawks']],
+          ['b', undefined]
+        ])
+        expect(rows[1].matches.map(m => [m.userId, m.sources])).deep.eq([
+          ['b', undefined],
+          ['c', ['Demo Eagles']]
+        ])
+        const reply = await commitEnrollment(db, actor, 'league', 'day', {
+          key: 'dated',
+          rows: [
+            { ...rows[0], action: 'match', userId: 'a' },
+            { ...rows[1], action: 'create' }
+          ]
+        })
+        expect(reply).deep.include({ version: 11 })
+        expect(historyCalls).length(2)
+        expect(registrationCalls).length(2)
+        expect(saved).deep.eq([
+          [
+            { userId: 'a', birthDate: '2015-08-14' },
+            { userId: 'new', birthDate: null }
+          ]
+        ])
       }
     )
   })

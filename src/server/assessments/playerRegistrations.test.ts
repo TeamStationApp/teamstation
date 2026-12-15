@@ -4,7 +4,8 @@ import { describe, it } from 'mocha'
 import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
 import {
   readPlayerRegistrations,
-  savePlayerRegistration
+  savePlayerRegistration,
+  savePlayerRegistrations
 } from './playerRegistrations'
 
 const person = { id: 'player', merged_into: null }
@@ -130,6 +131,105 @@ describe('resolving private registrations across account merges', () => {
           expect(
             await savePlayerRegistration(trx, 'league', 'player', null, 0)
           ).deep.eq({ birthDate: null, version: 1 })
+        })
+      }
+    )
+  })
+
+  it('reads survivors already resolved without walking their merges again', async () => {
+    await withQueryReplies(
+      [
+        [
+          'with recursive family',
+          [inherited],
+          query =>
+            expect(query.parameters).deep.eq([['player', 'other'], 'league'])
+        ]
+      ],
+      async db => {
+        const results = await readPlayerRegistrations(
+          db,
+          'league',
+          ['player', 'other'],
+          { survivors: true }
+        )
+        expect(results.get('player')).deep.eq({ birthDate: date, version: 2 })
+        expect(results.get('other')).deep.eq({ birthDate: null, version: 0 })
+      }
+    )
+  })
+
+  it('saves several people in one merge walk, one read, one delete and one insert, skipping the unchanged', async () => {
+    await withQueryReplies(
+      [
+        [
+          'from "users"',
+          [
+            { id: 'alias', merged_into: 'player' },
+            { id: 'same', merged_into: null },
+            { id: 'fresh', merged_into: null }
+          ]
+        ],
+        canonical,
+        [
+          'with recursive family',
+          [
+            inherited,
+            { ...inherited, userId: 'second', version: 1 },
+            { survivor: 'same', userId: 'same', birthDate: date, version: 3 }
+          ],
+          query =>
+            expect(query.parameters).deep.eq([
+              ['player', 'same', 'fresh'],
+              'league'
+            ])
+        ],
+        [
+          'delete from "league_player_registrations"',
+          [],
+          query =>
+            expect(query.parameters).deep.eq(['league', ['alias', 'second']])
+        ],
+        [
+          'insert into "league_player_registrations"',
+          [],
+          query =>
+            expect(query.parameters).deep.eq([
+              'league',
+              'player',
+              null,
+              4,
+              'league',
+              'fresh',
+              '2015-01-02',
+              1
+            ])
+        ]
+      ],
+      async db => {
+        await db.transaction().execute(async trx => {
+          await savePlayerRegistrations(trx, 'league', [])
+          await savePlayerRegistrations(trx, 'league', [
+            { userId: 'alias', birthDate: null },
+            { userId: 'same', birthDate: date },
+            { userId: 'fresh', birthDate: '2015-01-02' }
+          ])
+        })
+      }
+    )
+  })
+
+  it('writes nothing when every registration already reads as asked', async () => {
+    await withQueryReplies(
+      [
+        canonical,
+        ['with recursive family', [{ ...inherited, userId: 'player' }]]
+      ],
+      async db => {
+        await db.transaction().execute(async trx => {
+          await savePlayerRegistrations(trx, 'league', [
+            { userId: 'player', birthDate: date }
+          ])
         })
       }
     )

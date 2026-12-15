@@ -36,7 +36,8 @@ describe('league participant search contracts', () => {
       [{ ...player, limit: '101' }, false],
       [{ ...player, limit: 'x' }, false],
       [{ ...player, forTeam: 'team' }, false],
-      [{ ...player, poolRole: 'assessor', sourceDivision: '12U' }, false],
+      [{ ...player, poolRole: 'assessor', sourceSeason: 'year' }, false],
+      [{ ...player, sourceDivision: '12U' }, false],
       [{ draftLeague: 'league' }, true],
       [{ ...team, season: ['one', 'two'] }, true]
     ] as const)
@@ -52,7 +53,7 @@ describe('league participant search contracts', () => {
     mock.method(edits, 'lockPlayerEdits', async () => {})
     mock.method(locks, 'lockKeysShared', async () => {})
     mock.method(rights, 'requireGroupAdmin', async () => {})
-    mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(access, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
       names,
       'shortNamesOf',
@@ -117,7 +118,7 @@ describe('league participant search contracts', () => {
   })
   it('finds a fully known name without exposing hidden parts during pool search', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => {})
-    mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(access, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
       names,
       'shortNamesOf',
@@ -147,7 +148,7 @@ describe('league participant search contracts', () => {
   })
   it('paginates matching visible names across batches while keeping each displayed source', async () => {
     mock.method(rights, 'requireGroupAdmin', async () => {})
-    mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(access, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(
       names,
       'shortNamesOf',
@@ -188,8 +189,7 @@ describe('league participant search contracts', () => {
           q: 'TIM',
           limit: '1',
           sourceTeam: 'team',
-          sourceSeason: 'year',
-          sourceDivision: '12U'
+          sourceSeason: 'year'
         }
         const empty = await assessmentCandidates(db, actor, query)
         expect(empty).deep.eq({ items: [], nextCursor: 'hidden-099' })

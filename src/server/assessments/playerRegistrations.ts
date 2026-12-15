@@ -8,13 +8,14 @@ import {
 import { lockPlayerEdits } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import { lockKeys, lockKeysShared } from '../db/advisoryLocks'
+import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { requireGroupAdmin } from '../groups/rights'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
-import { eligiblePoolPlayer, expectedVersion } from './access'
+import { eligiblePoolPlayerOne, expectedVersion } from './access'
 
 interface StoredRegistration {
   survivor: string
@@ -58,27 +59,99 @@ function registration(
   }
 }
 
+/**
+ * Each person's registration in this league, merged rows included. Pass
+ * `survivors: true` when every id is already its own survivor (an open,
+ * unmerged row, as `survivorsOf` answers) to skip resolving them again.
+ */
 export async function readPlayerRegistrations(
   db: Kysely<Database>,
   leagueId: string,
-  userIds: readonly string[]
+  userIds: readonly string[],
+  options: { survivors?: boolean } = {}
 ): Promise<Map<string, LeaguePlayerRegistration>> {
   if (userIds.length === 0) return new Map()
-  const survivors = await survivorsOf(db, [...userIds])
-  const records = new Map<string, StoredRegistration[]>()
-  for (const row of await familyRecords(db, leagueId, [
+  const survivors =
+    options.survivors === true
+      ? new Map(userIds.map((id): [string, string] => [id, id]))
+      : await survivorsOf(db, [...userIds])
+  const records = await recordsBySurvivor(db, leagueId, [
     ...new Set(survivors.values())
-  ])) {
-    const group = records.get(row.survivor)
-    if (group == null) records.set(row.survivor, [row])
-    else group.push(row)
-  }
+  ])
   return new Map(
     [...survivors].map(([id, survivor]) => [
       id,
       registration(survivor, records.get(survivor) ?? [])
     ])
   )
+}
+
+async function recordsBySurvivor(
+  db: Kysely<Database>,
+  leagueId: string,
+  survivors: string[]
+): Promise<Map<string, StoredRegistration[]>> {
+  const records = new Map<string, StoredRegistration[]>()
+  for (const row of await familyRecords(db, leagueId, survivors)) {
+    const group = records.get(row.survivor)
+    if (group == null) records.set(row.survivor, [row])
+    else group.push(row)
+  }
+  return records
+}
+
+/**
+ * `savePlayerRegistration` for several distinct people at once, without a
+ * version check: one merge walk, one read, one delete and one insert however
+ * many there are. Caller holds the same locks.
+ */
+export async function savePlayerRegistrations(
+  trx: Transaction<Database>,
+  leagueId: string,
+  entries: ReadonlyArray<{ userId: string; birthDate: string | null }>
+): Promise<void> {
+  if (entries.length === 0) return
+  const survivors = await survivorsOf(
+    trx,
+    entries.map(entry => entry.userId)
+  )
+  const wanted = new Map<string, string | null>()
+  for (const entry of entries)
+    wanted.set(survivors.get(entry.userId)!, entry.birthDate)
+  const records = await recordsBySurvivor(trx, leagueId, [...wanted.keys()])
+  const replaced: string[] = []
+  const rows: Array<{
+    league_id: string
+    user_id: string
+    birth_date: string | null
+    version: number
+  }> = []
+  for (const [survivor, birthDate] of wanted) {
+    const own = records.get(survivor) ?? []
+    const current = registration(survivor, own)
+    if (
+      own.length === 1 &&
+      own[0].userId === survivor &&
+      current.birthDate === birthDate
+    )
+      continue
+    // Replace inherited answers together. A later merge cannot revive a superseded date.
+    replaced.push(...own.map(row => row.userId))
+    rows.push({
+      league_id: leagueId,
+      user_id: survivor,
+      birth_date: birthDate,
+      version: current.version + 1
+    })
+  }
+  if (replaced.length > 0)
+    await trx
+      .deleteFrom('league_player_registrations')
+      .where('league_id', '=', leagueId)
+      .where('user_id', '=', anyOf(replaced))
+      .execute()
+  if (rows.length > 0)
+    await trx.insertInto('league_player_registrations').values(rows).execute()
 }
 
 /** Caller holds the shared person-merge lock and exclusive league enrollment lock. */
@@ -149,12 +222,14 @@ export async function leaguePlayerRegistration(
       .selectFrom('users')
       .select('id')
       .where('id', '=', survivor)
-      .where(await eligiblePoolPlayer(trx, actor, leagueId))
+      .where(eligiblePoolPlayerOne(leagueId))
       .executeTakeFirst()
     if (eligible == null) throw notFound()
     if (update == null) {
       const current = (
-        await readPlayerRegistrations(trx, leagueId, [survivor])
+        await readPlayerRegistrations(trx, leagueId, [survivor], {
+          survivors: true
+        })
       ).get(survivor)!
       if (!includePlayer) return current
       const names = await shortNamesOf(trx, [survivor], {

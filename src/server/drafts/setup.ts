@@ -536,7 +536,7 @@ export async function editDraftSetup(
             .selectFrom('users')
             .select('id')
             .where('id', '=', userId)
-            .where(await eligiblePoolPlayer(trx, actor, leagueId))
+            .where(eligiblePoolPlayer(leagueId))
             .forShare()
             .executeTakeFirst()
           if (player == null) throw notFound()

@@ -7,11 +7,10 @@ import {
 } from 'kysely'
 
 import { badRequest, conflict, notFound } from '../../common/errors'
-import { guardedRows, roleScopes } from '../access'
+import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { canAdminister, currentActor } from '../groups/rights'
-import { reachTeamsSql, searchReach } from '../search/reach'
 import { fullAccount } from '../users/rosterCandidates'
 
 /** Actual league affiliations. Merely playing a visiting team in this league grants no rights. */
@@ -23,55 +22,145 @@ export function leagueTeams(leagueId: string): RawBuilder<unknown> {
     ))`
 }
 
-/** The same predicate is used by assessor search, assignment and later authorization. */
-export function eligibleAssessor(leagueId: string): RawBuilder<boolean> {
-  return sql<boolean>`users.disabled_at is null and users.deleted_at is null and users.merged_into is null and ${fullAccount('users')} and (
-    users.id in (
-      with recursive members(id) as (
+/**
+ * Whether `user` (the users table, or its alias) is associated with the
+ * league: a league member, or a member of one of its seasons, past ones
+ * included; a holder of a scope role on the league, one of its seasons or
+ * one of its owned teams (`leagueTeams`); a member of an owned team in any
+ * role; or one of this league's pool identities, registered through its
+ * enrollment, enrolled in one of its assessments or added to one of its
+ * drafts. A merged identity counts as its survivor. Only live, unmerged
+ * users are associated.
+ */
+export function leagueAssociated(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  const column = (name: string): RawBuilder<unknown> =>
+    sql.ref(`${user}.${name}`)
+  return sql<boolean>`(${column('disabled_at')} is null and ${column('deleted_at')} is null
+    and ${column('merged_into')} is null and ${column('id')} in (
+      with recursive owned(id) as (${leagueTeams(leagueId)}),
+      league_seasons(id) as (select id from seasons where league_id = ${leagueId}),
+      associated(id) as (
         select user_id from league_members where league_id = ${leagueId}
-        union select m.user_id from season_members m join seasons s on s.id = m.season_id
-          where s.league_id = ${leagueId}
+        union select user_id from season_members
+          where season_id in (select id from league_seasons)
+        union select user_id from scope_roles
+          where (scope_type = 'league' and scope_id = ${leagueId})
+            or (scope_type = 'season' and scope_id in (select id from league_seasons))
+            or (scope_type = 'team' and scope_id in (select id from owned))
+        union select user_id from memberships where team_id in (select id from owned)
+        union select user_id from league_pool_identities where league_id = ${leagueId}
+        union select p.user_id from assessment_players p
+          join league_assessments a on a.id = p.assessment_id where a.league_id = ${leagueId}
+        union select p.user_id from draft_players p
+          join league_drafts d on d.id = p.draft_id where d.league_id = ${leagueId}
       ), resolved(id) as (
-        select id from members union select u.merged_into from users u join resolved r on r.id = u.id
+        select id from associated
+        union select u.merged_into from users u join resolved r on r.id = u.id
           where u.merged_into is not null
-      ) select id from resolved
-    ) or
-    exists (select 1 from memberships m where m.user_id = users.id and m.team_id in (${leagueTeams(leagueId)})) or
-    exists (select 1 from scope_roles r where r.user_id = users.id and (
-      (r.scope_type = 'league' and r.scope_id = ${leagueId}) or
-      (r.scope_type = 'season' and r.scope_id in (select id from seasons where league_id = ${leagueId})) or
-      (r.scope_type = 'team' and r.scope_id in (${leagueTeams(leagueId)})))))
-  `
+      ) select id from resolved))`
 }
 
-/** Team Add Player's player-only reach, plus players already registered in this league. */
-export async function eligiblePoolPlayer(
-  db: Kysely<Database>,
-  actor: Actor,
-  leagueId: string
-): Promise<RawBuilder<boolean>> {
-  const [reach, wards] = await Promise.all([
-    searchReach(db, actor),
-    guardedRows(db, actor.userId)
-  ])
-  // The caller has checked that the organizer may add players in this league.
-  reach.leagueIds.add(leagueId)
-  return sql<boolean>`users.disabled_at is null and users.deleted_at is null and users.merged_into is null and
-    users.id in (
-      with recursive ${reachTeamsSql(reach)},
-      candidates(id) as (
-        select m.user_id from memberships m join teams t on t.id = m.team_id
-          where t.merged_into is null and m.is_player and t.id in (select id from inside_teams)
-        union select unnest(${wards}::text[])
-        union select i.user_id from league_pool_identities i where i.league_id = ${leagueId}
-        union select p.user_id from assessment_players p join league_assessments a
-          on a.id = p.assessment_id where a.league_id = ${leagueId}
-        union select p.user_id from draft_players p join league_drafts d
-          on d.id = p.draft_id where d.league_id = ${leagueId}
-      ), resolved(id) as (
-        select id from candidates union select u.merged_into from users u join resolved r on r.id = u.id
-          where u.merged_into is not null
-      ) select id from resolved)`
+/**
+ * `leagueAssociated` for a query that asks about one user, such as
+ * `users.id = <actor>`: the same answer, found from that person's own rows
+ * rather than by building the league's whole association set. It walks the
+ * rows merged into `user` (`users_merged_into`), then probes each of them by
+ * its user key: league and season memberships, scope roles and team
+ * memberships (each tested against its league), the league pool identity
+ * (its key), and the league's assessments and drafts (`league_assessments_list`,
+ * `league_draft_list`) to their players' `(assessment_id, user_id)` and
+ * `(draft_id, user_id)` keys. Its cost follows the person and the number of
+ * the league's assessments and drafts, not the league's people. A list
+ * filter over many users keeps `leagueAssociated`.
+ */
+export function leagueAssociatedOne(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  const column = (name: string): RawBuilder<unknown> =>
+    sql.ref(`${user}.${name}`)
+  // Whether a team, by its id, is one of the league's own (`leagueTeams`).
+  const owned = (team: string): RawBuilder<boolean> =>
+    sql<boolean>`exists (select 1 from teams lt where lt.id = ${sql.ref(team)}
+      and lt.merged_into is null and lt.kind = 'full' and (
+        lt.league_id = ${leagueId} or exists (
+          select 1 from season_team_parents lp join seasons ls on ls.id = lp.season_id
+          where lp.team_id = lt.id and ls.league_id = ${leagueId}
+        )))`
+  return sql<boolean>`(${column('disabled_at')} is null and ${column('deleted_at')} is null
+    and ${column('merged_into')} is null and exists (
+      with recursive person_rows(id) as (
+        select ${column('id')}
+        union select lu.id from users lu join person_rows lr on lu.merged_into = lr.id
+          where lu.merged_into is not null
+      ) select 1 from person_rows i where
+        exists (select 1 from league_members lm
+          where lm.user_id = i.id and lm.league_id = ${leagueId})
+        or exists (select 1 from season_members sm join seasons ss on ss.id = sm.season_id
+          where sm.user_id = i.id and ss.league_id = ${leagueId})
+        or exists (select 1 from scope_roles sr where sr.user_id = i.id and (
+          (sr.scope_type = 'league' and sr.scope_id = ${leagueId})
+          or (sr.scope_type = 'season' and exists (select 1 from seasons rs
+            where rs.id = sr.scope_id and rs.league_id = ${leagueId}))
+          or (sr.scope_type = 'team' and ${owned('sr.scope_id')})))
+        or exists (select 1 from memberships tm
+          where tm.user_id = i.id and ${owned('tm.team_id')})
+        or exists (select 1 from league_pool_identities lpi
+          where lpi.user_id = i.id and lpi.league_id = ${leagueId})
+        or exists (select 1 from league_assessments la
+          join assessment_players ap on ap.assessment_id = la.id and ap.user_id = i.id
+          where la.league_id = ${leagueId})
+        or exists (select 1 from league_drafts ld
+          join draft_players dp on dp.draft_id = ld.id and dp.user_id = i.id
+          where ld.league_id = ${leagueId})
+    ))`
+}
+
+/**
+ * Who may be in the league's player pool: anybody associated with it, with
+ * no age or account condition. Pool search, enrollment, registration
+ * matching and the draft's manual add all use it.
+ */
+export function eligiblePoolPlayer(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return leagueAssociated(leagueId, user)
+}
+
+/**
+ * Who may assess for the league: anybody associated with it whose account
+ * can sign in (`fullAccount`). Assessor search, assignment and later
+ * authorization all use it.
+ */
+export function eligibleAssessor(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return sql<boolean>`(${leagueAssociated(leagueId, user)} and ${fullAccount(user)})`
+}
+
+/** `eligiblePoolPlayer` for a query that asks about one user (`leagueAssociatedOne`). */
+export function eligiblePoolPlayerOne(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return leagueAssociatedOne(leagueId, user)
+}
+
+/**
+ * `eligibleAssessor` for a query that asks about one user
+ * (`leagueAssociatedOne`): saving a rating, reading an assessment as its
+ * assessor and assigning one assessor.
+ */
+export function eligibleAssessorOne(
+  leagueId: string,
+  user = 'users'
+): RawBuilder<boolean> {
+  return sql<boolean>`(${leagueAssociatedOne(leagueId, user)} and ${fullAccount(user)})`
 }
 
 export async function leagueAssessmentAccess(
@@ -114,7 +203,7 @@ export async function leagueAssessmentAccess(
     .select('x.user_id')
     .where('x.user_id', '=', fresh.userId)
     .where('a.league_id', '=', leagueId)
-    .where(eligibleAssessor(leagueId))
+    .where(eligibleAssessorOne(leagueId))
     .executeTakeFirst()
   return { admin, view: assessor != null }
 }

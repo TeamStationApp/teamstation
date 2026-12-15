@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
 import type { RatingDefinition } from '../../common/assessmentRubric'
+import type { SearchGroupResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import {
   actor,
@@ -10,7 +11,8 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { previewEnrollment } from '../assessments/enrollment'
-import { listDrafts, readDraftBoard } from './board'
+import { searchOnce } from '../search/engine'
+import { draftTeamSearch, listDrafts, readDraftBoard } from './board'
 import { createDraft, editDraftSetup, previewImport } from './setup'
 import { changeDraftState, confirmPick } from './turns'
 
@@ -873,6 +875,56 @@ describe('current assessment results in a separate draft pool', function () {
         .where('user_id', '=', manual.userId)
         .execute()
     ).deep.eq([])
+  })
+  it('lists only the season’s eligible teams to add, each with the picture, city and associations Search shows', async () => {
+    const { db } = f.h
+    const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
+    await db
+      .updateTable('teams')
+      .set({ logo_path: logo })
+      .where('id', '=', f.teamA)
+      .execute()
+    // Playing in the season makes a team neither the league's nor eligible.
+    await db
+      .insertInto('season_teams')
+      .values({ team_id: f.standaloneTeam, season_id: f.seasonA })
+      .execute()
+    const query = { draftLeague: f.leagueA, season: f.seasonA }
+    const page = await draftTeamSearch(db, admin, f.h.space, query)
+    expect(page.items.map(t => t.id)).deep.eq([f.teamA])
+    expect(page.nextCursor).eq(null)
+    const [hawks] = page.items
+    expect(hawks.imageUrl).includes(logo)
+    expect(hawks.cityLine).includes('Demo City')
+    expect(hawks.associations).includes('Demo Regular')
+    expect(hawks.associations).includes('Demo League A')
+    // The same picture, city line and associations the Search screen draws.
+    const searched = await searchOnce(
+      db,
+      admin,
+      { text: 'Demo Hawks', location: null, mode: 'all' },
+      { space: f.h.space, jevBaseUrl: '', log: () => undefined }
+    )
+    const shown = searched.results.find(
+      (r): r is SearchGroupResult => r.kind === 'team' && r.id === f.teamA
+    )
+    expect(hawks).deep.eq({
+      id: f.teamA,
+      name: 'Demo Hawks',
+      sources: [],
+      imageUrl: shown?.imageUrl,
+      cityLine: shown?.cityLine,
+      associations: shown?.associations
+    })
+    expect(
+      await draftTeamSearch(db, admin, f.h.space, { ...query, q: 'eagles' })
+    ).deep.eq({ items: [], nextCursor: null })
+    expect(
+      await draftTeamSearch(db, manager, f.h.space, query).then(
+        () => null,
+        (err: unknown) => err
+      )
+    ).to.have.property('code', 'forbidden')
   })
   it('keeps nonparticipants out and rechecks the source and season before saving', async () => {
     const denied = async (

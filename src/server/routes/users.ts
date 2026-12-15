@@ -91,7 +91,7 @@ export function userRoutes(
         req.query.poolLeague !== undefined ||
         req.query.poolRole !== undefined ||
         Object.keys(req.query).some(key =>
-          ['sourceTeam', 'sourceSeason', 'sourceDivision'].includes(key)
+          ['sourceTeam', 'sourceSeason'].includes(key)
         )
       ) {
         res.json(await assessmentCandidates(db, actor, req.query))
