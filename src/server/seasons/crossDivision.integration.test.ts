@@ -17,8 +17,11 @@ import {
 import { type Database, makeDatabase } from '../db/database'
 import {
   countedIn,
+  elsewhereDivisions,
+  type ElsewhereScope,
   gameTeamDivisions,
   listedIn,
+  listedInDivision,
   statDivision
 } from './crossDivision'
 import { teamDivisionForGame } from './teamDivision'
@@ -191,6 +194,77 @@ describe('where a game counts across the divisions of a season', function () {
           division_id: null
         })
       ).deep.equals([])
+    })
+  })
+
+  describe('elsewhereDivisions and listedInDivision', function () {
+    /** `elsewhereDivisions(scope)` of the world's teams, as sorted keys. */
+    const elsewhere = async (scope?: ElsewhereScope): Promise<string[]> =>
+      (await elsewhereDivisions(the(), scope))
+        .filter(row => Object.values(world.teams).includes(row.team_id))
+        .map(row => `${row.team_id} ${row.game_division_id} ${row.id}`)
+        .sort()
+
+    it('names each team and game division whose lines count in another division, as statDivision does', async function () {
+      const expected: string[] = []
+      for (const team of Object.values(world.teams))
+        for (const gameDivision of [world.c, world.b, world.d, world.l]) {
+          const { counted } = await the()
+            .selectNoFrom(
+              statDivision(sql.val(team), sql.val(gameDivision)).as('counted')
+            )
+            .executeTakeFirstOrThrow()
+          if (counted !== gameDivision)
+            expected.push(`${team} ${gameDivision} ${counted}`)
+        }
+      expect(expected).length.greaterThan(0)
+      expect(await elsewhere()).deep.equals(expected.sort())
+    })
+
+    it('names each division by its name and year', async function () {
+      const rows = await elsewhereDivisions(the(), { divisionId: world.c })
+      expect(rows).length.greaterThan(0)
+      for (const row of rows) {
+        const division = await the()
+          .selectFrom('divisions')
+          .select(['name', 'year'])
+          .where('id', '=', row.id)
+          .executeTakeFirstOrThrow()
+        expect({ name: row.name, year: row.year }).deep.equals(division)
+      }
+    })
+
+    it('narrows to a division’s season, a game’s season or a team', async function () {
+      const { games, teams } = world
+      const all = await elsewhere()
+      expect(await elsewhere({ divisionId: world.c })).deep.equals(all)
+      expect(await elsewhere({ divisionId: world.b })).deep.equals(all)
+      expect(await elsewhere({ divisionId: world.d })).deep.equals([])
+      expect(await elsewhere({ divisionId: world.l })).deep.equals([])
+      expect(await elsewhere({ gameId: games.cbInB })).deep.equals(all)
+      expect(await elsewhere({ gameId: games.cdInD })).deep.equals([])
+      expect(await elsewhere({ gameId: games.lInL })).deep.equals([])
+      expect(await elsewhere({ teamId: teams.c1 })).deep.equals(
+        all.filter(key => key.startsWith(`${teams.c1} `))
+      )
+      expect(await elsewhere({ teamId: teams.x })).deep.equals([])
+    })
+
+    it('lists the games listedIn lists, for each division', async function () {
+      for (const division of [world.c, world.b, world.d, world.l]) {
+        const filter = await listedInDivision(the(), division)
+        const rows = await the()
+          .selectFrom('games')
+          .select('id')
+          .where('id', 'in', Object.values(world.games))
+          .where(filter)
+          .orderBy('start_at')
+          .execute()
+        expect(
+          rows.map(row => row.id),
+          division
+        ).deep.equals(await listed([division]))
+      }
     })
   })
 })

@@ -1,4 +1,4 @@
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type SqlBool } from 'kysely'
 
 import { asStatExtras } from '../../common/statExtras'
 import { visibleGamesWhere, type VisibleScopes } from '../access'
@@ -6,7 +6,13 @@ import { survivorsOf } from '../admin/people'
 import { anyOf } from '../db/anyOf'
 import type { Database } from '../db/database'
 import { withdrawnKey, withdrawnPlayers } from '../games/withdrawn'
-import { listedIn, statDivision } from '../seasons/crossDivision'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { DEFAULT_ERA_INNINGS, type StatRow } from '../stats'
 
 /**
@@ -90,6 +96,8 @@ export async function statRows(
   db: Kysely<Database>,
   filter: StatRowFilter
 ): Promise<StatRowWithGame[]> {
+  const lineDivision = countedDivision('line_member')
+  const elsewhere = await elsewhereDivisions(db, filter)
   let query = db
     .selectFrom('game_player_stats')
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
@@ -99,16 +107,13 @@ export async function statRows(
     // by: the game was played under them.
     .leftJoin('divisions', 'divisions.id', 'games.division_id')
     .leftJoin('leagues', 'leagues.id', 'divisions.league_id')
-    // The division the line counts in, worked out once a line.
-    .leftJoinLateral(
-      db
-        .selectNoFrom(
-          statDivision(sql.ref('game_player_stats.team_id')).as('id')
-        )
-        .as('line_division'),
-      join => join.onTrue()
+    // The division the line counts in (`statDivisionJoin`), worked out once
+    // for the read.
+    .leftJoin(statDivisionJoin(elsewhere, 'line_member'), join =>
+      join.on(
+        statDivisionOn('line_member', sql.ref('game_player_stats.team_id'))
+      )
     )
-    .leftJoin('divisions as counted', 'counted.id', 'line_division.id')
     .leftJoin('teams', 'teams.id', 'game_player_stats.team_id')
     .select([
       'game_player_stats.extra as extra',
@@ -142,11 +147,15 @@ export async function statRows(
       'game_player_stats.pitch_k as pitchK',
       'game_player_stats.pitch_r as pitchR',
       'game_player_stats.pitch_er as pitchEr',
-      'line_division.id as divisionId',
+      lineDivision.as('divisionId'),
       'games.division_id as gameDivisionId',
       'games.start_at as startAt',
-      'counted.name as divisionName',
-      'counted.year as divisionYear',
+      // Not null wherever there is a row: the team's division's, else the
+      // game's.
+      eb =>
+        eb.fn.coalesce('line_member.name', 'divisions.name').as('divisionName'),
+      eb =>
+        eb.fn.coalesce('line_member.year', 'divisions.year').as('divisionYear'),
       'teams.name as teamName',
       'users.first_name as firstName',
       'users.last_name as lastName',
@@ -182,14 +191,11 @@ export async function statRows(
     // counted in each team's own division: a box score hands its game's
     // division to a player's page with the team.
     query = query
-      .where(listedIn([divisionId]))
-      .where(eb =>
+      .where(await listedInDivision(db, divisionId))
+      .where(
         filter.teamId == null
-          ? eb('line_division.id', '=', divisionId)
-          : eb.or([
-              eb('line_division.id', '=', divisionId),
-              eb('games.division_id', '=', divisionId)
-            ])
+          ? sql<SqlBool>`${lineDivision} = ${divisionId}`
+          : sql<SqlBool>`(${lineDivision} = ${divisionId} or games.division_id = ${divisionId})`
       )
   }
   if (filter.year != null) {

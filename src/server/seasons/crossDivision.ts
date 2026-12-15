@@ -1,4 +1,5 @@
 import {
+  type AliasedRawBuilder,
   type Expression,
   type Kysely,
   type RawBuilder,
@@ -29,6 +30,9 @@ import type { Database } from '../db/database'
  * The SQL form of `teamDivisionForGame` (`teamDivision.ts`), with the game's
  * division in place of its null: wherever that answers a division, this
  * answers the same one.
+ *
+ * A subquery, for a game or two. A read over many lines reads
+ * `elsewhereDivisions` once and joins `statDivisionJoin` instead.
  */
 export function statDivision(
   team: Expression<unknown>,
@@ -44,6 +48,137 @@ export function statDivision(
      and counted_game.season_id is not null
      and counted_division.season_id = counted_game.season_id
    order by counted_member.division_id limit 1), ${gameDivision})`
+}
+
+/**
+ * A team whose lines in games filed in `game_division_id` count in another
+ * division of its season, `id` (`statDivision`).
+ */
+export interface CountingDivision {
+  team_id: string
+  game_division_id: string
+  id: string
+  name: string
+  year: number
+}
+
+/** What a read over many lines is narrowed to (`elsewhereDivisions`). */
+export interface ElsewhereScope {
+  divisionId?: string | null
+  gameId?: string | null
+  teamId?: string | null
+}
+
+/**
+ * The seasons of two divisions or more, as an `array(...)` worked out before
+ * the statement that reads it, so those seasons are looked up by index: with
+ * `divisionId` or `gameId`, only that division's or game's season, read by
+ * key; otherwise every one.
+ */
+function seasonsOfTwo(
+  divisionId: string | null | undefined,
+  gameId: string | null | undefined
+): RawBuilder<string[]> {
+  const own =
+    divisionId != null
+      ? sql`select counted_own.season_id from divisions counted_own
+             where counted_own.id = ${divisionId}`
+      : gameId != null
+        ? sql`select counted_own.season_id from games counted_played
+               join divisions counted_own on counted_own.id = counted_played.division_id
+              where counted_played.id = ${gameId}`
+        : null
+  if (own == null)
+    return sql<
+      string[]
+    >`array(select counted_any.season_id from divisions counted_any
+      where counted_any.season_id is not null
+      group by counted_any.season_id having count(*) > 1)`
+  return sql<
+    string[]
+  >`array(select own_season.season_id from (${own}) own_season
+    where (select count(*) from divisions counted_any
+            where counted_any.season_id = own_season.season_id) > 1)`
+}
+
+/**
+ * Every team and game division whose lines count in another division of the
+ * season (`CountingDivision`): only a season of two divisions or more can
+ * send a line elsewhere, so it is a small set, read once for a read over many
+ * lines. A read narrowed to a division, a game or a team needs only part of
+ * it: with `divisionId`, that division's season (every line listed in a
+ * division, `listedIn`, is of a game filed in that season); with `gameId`,
+ * the season of that game's division; with `teamId`, that team's rows.
+ */
+export async function elsewhereDivisions(
+  db: Kysely<Database>,
+  scope: ElsewhereScope = {}
+): Promise<CountingDivision[]> {
+  const { divisionId, gameId, teamId } = scope
+  // A team's division in a season is its first active one by id, as
+  // `statDivision` takes it.
+  const found = await sql<CountingDivision>`
+    select elsewhere.team_id, elsewhere.game_division_id, elsewhere.id,
+           counted_division.name, counted_division.year
+      from (select counted_member.team_id,
+                   counted_game.id as game_division_id,
+                   min(counted_member.division_id) as id
+              from divisions counted_game
+              join divisions counted_sibling
+                on counted_sibling.season_id = counted_game.season_id
+              join division_teams counted_member
+                on counted_member.division_id = counted_sibling.id
+             where counted_member.active
+               ${teamId == null ? sql`` : sql`and counted_member.team_id = ${teamId}`}
+               -- A list worked out before the rest, so the seasons of two
+               -- divisions or more are looked up by index.
+               and counted_game.season_id = any(${seasonsOfTwo(divisionId, gameId)})
+             group by counted_member.team_id, counted_game.id
+            having min(counted_member.division_id) <> counted_game.id) elsewhere
+      join divisions counted_division on counted_division.id = elsewhere.id`.execute(
+    db
+  )
+  return found.rows
+}
+
+/**
+ * `elsewhereDivisions`' rows as a table to left join under `alias` with
+ * `statDivisionOn`; read the division with `countedDivision(alias)`: a line
+ * it does not name counts in its game's.
+ */
+export function statDivisionJoin<A extends string>(
+  elsewhere: readonly CountingDivision[],
+  alias: A
+): AliasedRawBuilder<CountingDivision, A> {
+  return sql<CountingDivision>`(select * from unnest(
+      ${elsewhere.map(row => row.team_id)}::text[],
+      ${elsewhere.map(row => row.game_division_id)}::text[],
+      ${elsewhere.map(row => row.id)}::text[],
+      ${elsewhere.map(row => row.name)}::text[],
+      ${elsewhere.map(row => row.year)}::int[])
+    as elsewhere(team_id, game_division_id, id, name, year))`.as(alias)
+}
+
+/**
+ * The condition `statDivisionJoin` under `alias` is joined on, for a line of
+ * `team` in a game filed in `gameDivision`.
+ */
+export function statDivisionOn(
+  alias: string,
+  team: Expression<unknown>,
+  gameDivision: Expression<unknown> = sql.ref('games.division_id')
+): RawBuilder<SqlBool> {
+  return sql<SqlBool>`${sql.ref(`${alias}.team_id`)} = ${team} and ${sql.ref(`${alias}.game_division_id`)} = ${gameDivision}`
+}
+
+/**
+ * The division a line counts in, read from `statDivisionJoin` under `alias`:
+ * its team's, else the game's (`statDivision`).
+ */
+export function countedDivision(alias: string): RawBuilder<string | null> {
+  return sql<
+    string | null
+  >`coalesce(${sql.ref(`${alias}.id`)}, games.division_id)`
 }
 
 /**
@@ -67,6 +202,33 @@ export function listedIn(divisionIds: readonly string[]): RawBuilder<SqlBool> {
        where listed_member.division_id = any(${ids}::text[]) and listed_member.active
          and listed_member.team_id in (games.home_team_id, games.away_team_id)
          and listed_game.season_id = listed_division.season_id)))`
+}
+
+/**
+ * `listedIn([divisionId])` for a read over many games: the division's season
+ * and teams are read first, so the filter compares indexed columns of
+ * `games` with fixed lists and keeps the read's parallel plan.
+ */
+export async function listedInDivision(
+  db: Kysely<Database>,
+  divisionId: string
+): Promise<RawBuilder<SqlBool>> {
+  const found = await sql<{ seasonDivisions: string[]; teams: string[] }>`
+    select
+      array(select listed_sibling.id from divisions listed_sibling
+             where listed_sibling.season_id = listed_division.season_id)
+        as "seasonDivisions",
+      array(select listed_member.team_id from division_teams listed_member
+             where listed_member.division_id = listed_division.id
+               and listed_member.active) as teams
+      from divisions listed_division
+     where listed_division.id = ${divisionId}`.execute(db)
+  const seasonDivisions = found.rows[0]?.seasonDivisions ?? []
+  const teams = found.rows[0]?.teams ?? []
+  return sql<SqlBool>`(games.division_id = ${divisionId}
+    or (games.division_id = any(${seasonDivisions}::text[])
+      and (games.home_team_id = any(${teams}::text[])
+        or games.away_team_id = any(${teams}::text[]))))`
 }
 
 /** A game's teams and the division it is filed in, as its row names them. */
