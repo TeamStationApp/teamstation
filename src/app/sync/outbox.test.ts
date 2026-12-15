@@ -16,6 +16,7 @@ import type { CreateGroup } from '../../common/groupCreation'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { NewRosterPlayer } from '../../common/playerSettings'
 import { FOLD_VERSION } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { FINAL_INDEX, recordOf } from '../../common/scoring/gumbo'
 import {
   sameScoringMutation,
@@ -4726,7 +4727,8 @@ describe('the phone outbox', function () {
     const context = {
       gamePk: 'g1',
       teams: game.gameData.teams,
-      setup: setupOf(game)
+      setup: setupOf(game),
+      rules: BASEBALL_GAME_RULES
     }
     const scoring = await ScoringSession.open(store, 'g1', context)
     expect(scoring.state.gameData.players[guest]).deep.include({
@@ -7893,7 +7895,8 @@ describe('the phone outbox', function () {
         {
           gamePk: 'g1',
           teams: SWAPPED_TEAMS,
-          setup: setupOf(scoringSession(game))
+          setup: setupOf(scoringSession(game)),
+          rules: BASEBALL_GAME_RULES
         }
       )
       return setupOf(session.state)
@@ -8829,7 +8832,12 @@ describe('the phone outbox', function () {
           save: async (id, change) => await p.client.saveGameEvents(id, change)
         },
         'g1',
-        { gamePk: 'g1', teams, setup: setupOf(scoringSession(gameFixture)) },
+        {
+          gamePk: 'g1',
+          teams,
+          setup: setupOf(scoringSession(gameFixture)),
+          rules: BASEBALL_GAME_RULES
+        },
         { setTimer: () => null, clearTimer: () => undefined }
       )
       const score = async (
@@ -8868,6 +8876,172 @@ describe('the phone outbox', function () {
       expect(keysSent(p, outage)).deep.equals([`m-${keys[0]}-${keys[3]}`])
       expect(p.rows()).deep.equals([])
       expect(held.scoringMutation).deep.equals(session.observedScoringMutation)
+    })
+
+    it('rebuilds a stale lineup save queued before games carried rules as baseball, and sends it as one queued with them', async function () {
+      const teams = {
+        away: { id: gameFixture.awayTeamId, name: gameFixture.awayTeamName },
+        home: { id: gameFixture.homeTeamId, name: gameFixture.homeTeamName }
+      }
+      /** The posts a refused lineup save makes, and its rebuilt recovery. */
+      const recovered = async (
+        withRules: boolean
+      ): Promise<{ posts: SaveChange[]; recovery: Record<string, any> }> => {
+        let online = true
+        let digest = 'D0'
+        let held: Record<string, unknown> = {
+          plays: [],
+          currentPlay: null,
+          playsDigest: 'plays-0',
+          lineupsDigest: digest,
+          generation: 1,
+          scoringMutation: null
+        }
+        const posts: SaveChange[] = []
+        const handler: Handler = sent => {
+          if (sent.method === 'GET') {
+            if (sent.path === '/games/g1')
+              return { body: { ...gameFixture, generation: 1 } }
+            if (sent.path === '/games/g1/lineups')
+              return {
+                body: {
+                  away: side('away'),
+                  home: side('home'),
+                  digest,
+                  generation: 1
+                }
+              }
+            if (sent.path === '/games/g1/events')
+              return { body: { ...held, lineupsDigest: digest } }
+            return refusal(404, 'notFound', 'Not found')
+          }
+          if (!online) return 'offline'
+          const body = sent.body as SaveChange
+          posts.push(body)
+          if (body.lineupsBase != null && body.lineupsBase !== digest) {
+            // Refused, and the network goes before the rebuilt save.
+            online = false
+            return refusal(409, 'conflict', 'Somebody changed the lineups', {
+              stale: true
+            })
+          }
+          const plays = new Map(
+            (held.plays as Array<{ gumbo: GumboPlay }>).map(row => [
+              row.gumbo.about.atBatIndex,
+              row.gumbo
+            ])
+          )
+          for (const index of body.remove) plays.delete(index)
+          for (const taken of body.plays)
+            plays.set(taken.about.atBatIndex, taken)
+          held = {
+            ...held,
+            plays: [...plays.values()].map((gumbo, index) => ({
+              id: `e${index}`,
+              gameId: 'g1',
+              gumbo
+            })),
+            currentPlay: body.currentPlay ?? held.currentPlay,
+            playsDigest: `plays-${String(body.scoringMutation?.id)}`,
+            scoringMutation: body.scoringMutation ?? held.scoringMutation
+          }
+          return { body: { ...held, lineupsDigest: digest } }
+        }
+        const p = phone(handler)
+        await p.client.game('g1')
+        await p.client.gameLineups('g1')
+        await p.client.gameEvents('g1')
+        let tick = 0
+        const session = await ScoringSession.open(
+          {
+            load: async id => await p.client.gameEvents(id),
+            save: async (id, change) =>
+              await p.client.saveGameEvents(id, change)
+          },
+          'g1',
+          {
+            gamePk: 'g1',
+            teams,
+            setup: setupOf(scoringSession(gameFixture)),
+            rules: BASEBALL_GAME_RULES
+          },
+          {
+            now: () => new Date(Date.UTC(2026, 9, 30, 18) + 1000 * tick++),
+            setTimer: () => null,
+            clearTimer: () => undefined
+          }
+        )
+        const score = async (
+          action: Parameters<typeof session.apply>[0]
+        ): Promise<void> => {
+          expect(session.apply(action).problems).deep.equals([])
+          await session.flush()
+        }
+        await score({
+          type: 'lineup',
+          kind: 'roster',
+          setup: setupOf(session.state),
+          confirmed: ['away', 'home']
+        })
+        await score({ type: 'pitch', call: 'B' })
+        // Offline, the fielding side's order changes; another device then
+        // saves the lineups.
+        online = false
+        const [first, second, ...rest] =
+          session.state.liveData.boxscore.teams.home.battingOrder
+        await score({
+          type: 'lineup',
+          kind: 'battingOrder',
+          side: 'home',
+          order: [second, first, ...rest]
+        })
+        const [queued] = p.rows()
+        const recovery = JSON.parse(String(queued.lineup_recovery))
+        expect(recovery.context.rules).deep.equals(BASEBALL_GAME_RULES)
+        if (!withRules) {
+          // As a build before rules queued it.
+          delete recovery.context.rules
+          const text = JSON.stringify(recovery).replaceAll("'", "''")
+          p.sql(
+            `UPDATE outbox SET lineup_recovery = '${text}' WHERE id = '${String(queued.id)}'`
+          )
+        }
+        digest = 'D1'
+        online = true
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        // Rebuilt on the new lineups, with the rules it was read with.
+        const [rebuilt] = p.rows()
+        expect(rebuilt.state).equals('pending')
+        online = true
+        p.clock.now += 60_000
+        p.client.wakeOutbox(true)
+        await p.client.drainOutbox()
+        expect(p.rows()).deep.equals([])
+        return {
+          posts: posts.slice(-2),
+          recovery: JSON.parse(String(rebuilt.lineup_recovery))
+        }
+      }
+      const queuedWith = await recovered(true)
+      const queuedWithout = await recovered(false)
+      expect(queuedWithout.recovery.context.rules).deep.equals(
+        BASEBALL_GAME_RULES
+      )
+      expect(queuedWith.posts.map(post => post.lineupsBase)).deep.equals([
+        'D0',
+        'D1'
+      ])
+      // Alike but for the ids each run makes afresh.
+      const alike = (value: unknown): unknown =>
+        JSON.parse(
+          JSON.stringify(value).replace(
+            /"(tag_[0-9a-z_]+|(plays-)?[0-9a-f]{16}-[0-9a-f]{32})"/g,
+            '"id"'
+          )
+        )
+      expect(alike(queuedWithout)).deep.equals(alike(queuedWith))
     })
 
     it('tells the scoring the head of a run carried was rejected', async function () {

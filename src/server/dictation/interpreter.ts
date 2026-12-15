@@ -1,4 +1,5 @@
 import { MAX_ASK_OPTIONS } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   type BallInPlayAction,
   cleanAction,
@@ -1638,7 +1639,7 @@ export class Interpretation {
     const options = args?.options
     const roster =
       args?.about === 'roster' ||
-      (this.config.tools ?? toolSchema()).length === 0 ||
+      (this.config.tools ?? toolSchema(BASEBALL_GAME_RULES)).length === 0 ||
       (Array.isArray(options) &&
         options.some(
           (option: { actions?: unknown } | null) =>
@@ -1951,7 +1952,10 @@ export class Interpretation {
    * asked: the fields its words call for and no others.
    */
   private offeredTools(): Tool[] {
-    const tools = placeTools(this.config.tools ?? toolSchema(), this.transcript)
+    const tools = placeTools(
+      this.config.tools ?? toolSchema(BASEBALL_GAME_RULES),
+      this.transcript
+    )
     return this.config.keepsBases === true && mayCorrectGame(this.transcript)
       ? tools
       : toolsWithoutKeptBases(tools)
@@ -1960,7 +1964,9 @@ export class Interpretation {
   /** Every tool this conversation offers, by name. */
   private toolNames(): ReadonlySet<string> {
     return new Set([
-      ...(this.config.tools ?? toolSchema()).map(tool => tool.name),
+      ...(this.config.tools ?? toolSchema(BASEBALL_GAME_RULES)).map(
+        tool => tool.name
+      ),
       ...this.rosterNames(),
       ASK_SCORER.function.name,
       UNDO.function.name

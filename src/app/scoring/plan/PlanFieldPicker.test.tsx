@@ -9,6 +9,7 @@ import { preferMotion, restoreMotion } from '../../../test/heldSheets'
 import { onSteadyClock } from '../../../test/steadyClock'
 import { ThemeProvider } from '../../theme/ThemeContext'
 import { DEFENSE_LOCATIONS } from '../DefensiveField'
+import { POSITIONS } from '../scoringTypes'
 import {
   CHIP_HEIGHT,
   CHIP_SLIDE,
@@ -59,6 +60,7 @@ async function mount(
       <ThemeProvider>
         <PlanFieldPicker
           title="Assign: Babe Ruth #3 (Inn 2)"
+          positions={POSITIONS}
           value="C"
           over={over}
           {...(width == null ? {} : { width })}
@@ -262,6 +264,7 @@ describe('the game plan picker, moving', function () {
       root!.render(
         <ThemeProvider>
           <PlanFieldPicker
+            positions={POSITIONS}
             title="Assign: Babe Ruth #3 (Inn 2)"
             value="C"
             over={over}

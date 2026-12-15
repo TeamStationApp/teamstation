@@ -1,5 +1,6 @@
 import { expect } from 'chai'
 
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import type { ScoringAction } from '../common/scoring/actions'
 import { type Applied, applyAction } from '../common/scoring/apply'
 import { baseIds, freshGame, newSetup } from '../common/scoring/lineup'
@@ -46,7 +47,9 @@ export function game(): GameState {
   return freshGame(
     'g1',
     TEAMS,
-    newSetup(TEAMS, { away: roster(1), home: roster(10) })
+    newSetup(TEAMS, { away: roster(1), home: roster(10) }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 

@@ -1,5 +1,6 @@
 import type { Kysely, Transaction } from 'kysely'
 
+import { BASEBALL_GAME_RULES } from '../../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -167,7 +168,8 @@ export function sessionContext(
     }))
   return {
     teams,
-    setup: newSetup(teams, { away: roster('away'), home: roster('home') })
+    setup: newSetup(teams, { away: roster('away'), home: roster('home') }),
+    rules: BASEBALL_GAME_RULES
   }
 }
 

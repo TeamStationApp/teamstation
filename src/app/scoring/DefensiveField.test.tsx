@@ -30,7 +30,7 @@ import { ROSTER_CARD_GAP, rosterGridColumns } from './rosterLayout'
 import { defenseRosterMinimum } from './RosterLists'
 import { initialScoringState } from './scoringMachine'
 import { ScoringSheetHeight } from './ScoringSheet'
-import { POSITIONS } from './scoringTypes'
+import { ALL_POSITIONS, POSITIONS } from './scoringTypes'
 
 describe('compact defensive field', function () {
   /** Every viewport height the field can take on a sheet, 60 up to 400. */
@@ -39,7 +39,11 @@ describe('compact defensive field', function () {
   it('lays the positions out on six rows at every viewport height, none of three', function () {
     for (const viewport of viewports) {
       const { cardHeight } = fieldCardMetrics(viewport, false)
-      const rows = fieldRows(DEFENSE_LOCATIONS, (cardHeight / viewport) * 100)
+      const rows = fieldRows(
+        DEFENSE_LOCATIONS,
+        (cardHeight / viewport) * 100,
+        POSITIONS
+      )
       expect(rows, `viewport ${viewport}`).deep.equals([
         ['CF'],
         ['LF', 'RF'],
@@ -51,7 +55,7 @@ describe('compact defensive field', function () {
       expect(Math.max(...rows.map(row => row.length))).lessThan(3)
     }
     // Cards tall enough to meet join one row, top to bottom.
-    expect(fieldRows(DEFENSE_LOCATIONS, 40)).deep.equals([
+    expect(fieldRows(DEFENSE_LOCATIONS, 40, POSITIONS)).deep.equals([
       ['CF', 'LF', 'RF', 'SS', '2B', '3B', '1B', 'P', 'C']
     ])
   })
@@ -104,6 +108,7 @@ describe('compact defensive field', function () {
       <ThemeProvider>
         <RosterDragGroup>
           <DefensiveField
+            positions={POSITIONS}
             compact={compact}
             defense={{ P: 1 }}
             display={() => '#7 Mookie Betts'}
@@ -195,6 +200,7 @@ describe('compact defensive field', function () {
       <ThemeProvider>
         <RosterDragGroup>
           <DefensiveField
+            positions={POSITIONS}
             compact={compact}
             defense={{ P: 1 }}
             display={() => name}
@@ -773,6 +779,7 @@ describe('compact defensive field', function () {
             <ThemeProvider>
               <RosterDragGroup>
                 <DefensiveField
+                  positions={POSITIONS}
                   compact
                   defense={{ P: 1 }}
                   display={() => 'Mookie B'}
@@ -919,6 +926,7 @@ describe('compact defensive field', function () {
             <ThemeProvider>
               <RosterDragGroup>
                 <DefensiveField
+                  positions={POSITIONS}
                   compact={theme === tsBallpark}
                   defense={{ P: 1 }}
                   display={() => '#7 Mookie Betts'}
@@ -977,7 +985,7 @@ describe('compact defensive field', function () {
           )
         }
         expect(Object.keys(DEFENSE_LOCATIONS).sort()).deep.equals(
-          [...POSITIONS].sort()
+          [...ALL_POSITIONS].sort()
         )
         expect(
           host.querySelectorAll('[data-roster-target^="defense-"]')
@@ -991,6 +999,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{}}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1027,6 +1036,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1, C: null }}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1065,6 +1075,7 @@ describe('compact defensive field', function () {
         <ThemeProvider>
           <RosterDragGroup>
             <DefensiveField
+              positions={POSITIONS}
               defense={defense}
               display={id => `#${id} Fielder`}
               onPlace={(player, position) => {
@@ -1251,6 +1262,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1 }}
                 display={() => '#7 Mookie Betts'}
                 onPlace={() => undefined}
@@ -1322,6 +1334,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{ P: 1 }}
                 display={() => '#7 Mookie Betts'}
                 roomToCome={() => toCome}
@@ -1359,6 +1372,7 @@ describe('compact defensive field', function () {
           <ThemeProvider>
             <RosterDragGroup>
               <DefensiveField
+                positions={POSITIONS}
                 defense={{}}
                 display={() => ''}
                 onPlace={() => undefined}
@@ -1420,6 +1434,7 @@ describe('compact defensive field', function () {
               <ThemeProvider>
                 <RosterDragGroup>
                   <DefensiveField
+                    positions={POSITIONS}
                     defense={{ P: 1 }}
                     display={() => 'Mookie B'}
                     roomToCome={() => toCome}

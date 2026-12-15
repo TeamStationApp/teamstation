@@ -8,7 +8,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 
-import type { Lineup, RosterEntry } from '../../common/api'
+import type { RosterEntry } from '../../common/api'
 import type { GamePlan } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
 import { EMPTY_PLAN_SAME_DAY } from '../../common/planWarnings'
@@ -1797,7 +1797,7 @@ describe('scoring an upcoming game on the phone with no signal (S6)', function (
           batters: rows.map(person),
           defense: Object.fromEntries(
             POSITIONS.map((position, at) => [position, person(rows[at])])
-          ) as Lineup['defense']
+          )
         },
         fromGameId: 'earlier',
         setAt: '2026-01-01T00:00:00.000Z'

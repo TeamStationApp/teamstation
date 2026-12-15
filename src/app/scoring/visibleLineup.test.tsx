@@ -9,6 +9,7 @@ import {
   type RosterEntry,
   TeamStationClient
 } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { POSITIONS, setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
@@ -80,7 +81,12 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
   const seeded = await ScoringSession.open(
     store,
     'g1',
-    { gamePk: 'g1', teams: teamsOf(gameFixture), setup },
+    {
+      gamePk: 'g1',
+      teams: teamsOf(gameFixture),
+      setup,
+      rules: BASEBALL_GAME_RULES
+    },
     { requireCurrentSetup: true }
   )
   const blind = seeded.apply({
@@ -108,7 +114,7 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
         const id = team.defense[position]
         return [position, id == null ? null : person(id)]
       })
-    ) as Lineup['defense']
+    )
   }
   let opened: ScoringSession | undefined
   const source: ScoringSource = {
@@ -116,7 +122,12 @@ async function openBlind(): Promise<{ session: () => ScoringSession }> {
       opened = await ScoringSession.open(
         store,
         'g1',
-        { gamePk: 'g1', teams: teamsOf(gameFixture), setup },
+        {
+          gamePk: 'g1',
+          teams: teamsOf(gameFixture),
+          setup,
+          rules: BASEBALL_GAME_RULES
+        },
         { requireCurrentSetup: true }
       )
       return opened

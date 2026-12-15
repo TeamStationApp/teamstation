@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   ACTION_TYPES,
   toolSchema,
@@ -557,7 +558,7 @@ describe('rules given only to the sentences that call for them', function () {
       said
     )
   const apis = ['chat', 'messages'] as const
-  const older = toolsWithoutKeptBases(toolSchema())
+  const older = toolsWithoutKeptBases(toolSchema(BASEBALL_GAME_RULES))
   const twoOuts: [string, unknown] = ['gameFlow', { kind: 'override', outs: 2 }]
   const setsTwo = {
     type: 'gameFlow',
@@ -1082,7 +1083,10 @@ describe('rules given only to the sentences that call for them', function () {
     const said = "That's two outs, fix it."
     const out: [string, unknown] = ['result', { eventType: 'field_out' }]
     const runs: [string, unknown] = ['addPlayer', { name: 'Babe Ruth' }]
-    const more = { keepsBases: true, rosterTools: rosterToolSchema() }
+    const more = {
+      keepsBases: true,
+      rosterTools: rosterToolSchema(BASEBALL_GAME_RULES)
+    }
     const anOut = { type: 'result', eventType: 'field_out' }
     const theHalf = told('the end of the half')
     const set = 'Set the outs to two'
@@ -2183,7 +2187,7 @@ describe('rules given only to the sentences that call for them', function () {
 
   it('makes a roster change an answer of its own, since the app takes one by itself', async function () {
     const said = 'Fix it, two outs, and Casey runs for Sol.'
-    const rosterTools = rosterToolSchema()
+    const rosterTools = rosterToolSchema(BASEBALL_GAME_RULES)
     const runs: [string, unknown] = ['addPlayer', { name: 'Babe Ruth' }]
     const more = { keepsBases: true, rosterTools }
     for (const api of apis) {
@@ -2336,9 +2340,9 @@ describe('dictation interpreter', function () {
       expect(turn.kind, JSON.stringify(turn)).equals('error')
     })
   it('offers the library tools as OpenAI functions, enums and all', function () {
-    const tools = asOpenAiTools(toolSchema())
+    const tools = asOpenAiTools(toolSchema(BASEBALL_GAME_RULES))
     expect(tools.map(tool => tool.function.name)).deep.equals([...ACTION_TYPES])
-    for (const [i, tool] of toolSchema().entries()) {
+    for (const [i, tool] of toolSchema(BASEBALL_GAME_RULES).entries()) {
       expect(tools[i].type).equals('function')
       expect(tools[i].function.description).equals(tool.description)
       expect(tools[i].function.parameters).deep.equals(tool.input_schema)
@@ -2910,7 +2914,9 @@ describe('dictation interpreter', function () {
 
   it('offers a scope’s own tools when it has them', async function () {
     const stub = provider([call('c1', 'pitch', { call: 'B' })])
-    const tools = toolSchema().filter(tool => tool.name === 'pitch')
+    const tools = toolSchema(BASEBALL_GAME_RULES).filter(
+      tool => tool.name === 'pitch'
+    )
     await new Interpretation(config(stub.fetch, { tools }), 'c', 'ball').start()
     expect(stub.sent[0].body.tools.map(t => t.function.name)).deep.equals([
       'pitch',
@@ -4405,7 +4411,7 @@ describe('dictation interpreter, undo', function () {
 })
 
 describe('dictation interpreter, roster commands', function () {
-  const rosterTools = rosterToolSchema()
+  const rosterTools = rosterToolSchema(BASEBALL_GAME_RULES)
   const ball = { type: 'pitch', call: 'B' }
   // As said: number 3, with no team named; and Betts by name.
   const atThird = {

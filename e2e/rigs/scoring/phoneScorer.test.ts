@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../../src/common/gameRules/forGame'
 import { newSetup } from '../../../src/common/scoring/lineup'
 import {
   apiAs,
@@ -428,7 +429,8 @@ describe('phoneScorer', () => {
       }))
     const context = JSON.stringify({
       teams,
-      setup: newSetup(teams, { away: roster(100), home: roster(200) })
+      setup: newSetup(teams, { away: roster(100), home: roster(200) }),
+      rules: BASEBALL_GAME_RULES
     })
     const session = await replayStored(
       { plays: [], currentPlay: null },

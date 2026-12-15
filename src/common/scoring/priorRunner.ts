@@ -6,7 +6,7 @@ import {
 } from './actions'
 import { type Applied, applyAction } from './apply'
 import { baseIds } from './lineup'
-import { copyState, type GamePlay, type GameState } from './state'
+import { copyGameState, type GamePlay, type GameState } from './state'
 
 export interface PriorRunner {
   runner: number
@@ -73,7 +73,7 @@ export function returnPriorRunner(
   )
   if (candidate == null) return null
   const count = state.liveData.plays.allPlays.length
-  let replay = copyState(opening)
+  let replay = copyGameState(opening)
   let close = -1
   let start = 0
   const starts: number[] = []
@@ -255,7 +255,7 @@ export function returnPriorRunner(
     const editedSources: Array<string | undefined> = [...openingSources]
     // Each attempt owns one disposable copy. Invalid attempts never touch the
     // caller, and completed plays are not deep-copied again for every pitch.
-    let next = copyState(opening)
+    let next = copyGameState(opening)
     const promotedErrors = new Map<string, number>()
     let failed = false
     for (const entry of [...edited, ...entries.slice(close)]) {

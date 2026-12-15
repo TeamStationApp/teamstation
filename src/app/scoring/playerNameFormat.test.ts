@@ -11,6 +11,7 @@ import {
   promptContext,
   shortName
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { newSetup } from '../../common/scoring/lineup'
 import { withReaderNames } from '../../common/scoring/readerNames'
 import {
@@ -561,7 +562,8 @@ describe('a session holding model names', function () {
           home: state.liveData.boxscore.teams.home
         },
         tagOrder: state.meta.tagOrder
-      }
+      },
+      rules: BASEBALL_GAME_RULES
     })
   }
 

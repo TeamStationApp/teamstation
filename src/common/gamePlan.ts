@@ -10,12 +10,14 @@ import {
 } from 'cleaners'
 
 import type { LineupPlayer } from './api'
+import { BASEBALL_GAME_RULES } from './gameRules/forGame'
+import type { GameRules } from './gameRules/types'
 import {
   type GamePlayer,
   type GameSide,
   isPosition,
   type Position,
-  POSITIONS
+  positionsFor
 } from './scoring/state'
 import { asGumboId } from './userId'
 
@@ -38,8 +40,37 @@ export const PLAN_CELLS = [
   'DH',
   'EH'
 ] as const
+/**
+ * Every cell a stored plan can hold: the baseball cells with softball's short
+ * fielder and extra fielder after RF. A team's grid offers `planCellsFor`.
+ */
+export const STORED_PLAN_CELLS = [
+  'P',
+  'C',
+  '1B',
+  '2B',
+  '3B',
+  'SS',
+  'LF',
+  'CF',
+  'RF',
+  'SF',
+  'EF',
+  'DH',
+  'EH'
+] as const
 /** `''` is an inning on the bench. */
-export type PlanCell = (typeof PLAN_CELLS)[number] | ''
+export type PlanCell = (typeof STORED_PLAN_CELLS)[number] | ''
+
+/** The cells a team's plan offers: its fielders' positions, then DH and EH. */
+export function planCellsFor(
+  rules: Pick<GameRules, 'fielders'>
+): readonly PlanCell[] {
+  const positions = positionsFor(rules)
+  return STORED_PLAN_CELLS.filter(
+    cell => !isPosition(cell) || positions.includes(cell)
+  )
+}
 export const DEFAULT_PLAN_INNINGS = 5
 export const MAX_PLAN_INNINGS = 12
 
@@ -62,29 +93,34 @@ export interface GamePlan {
 
 export const OUTFIELD_POSITIONS = ['LF', 'CF', 'RF'] as const
 
-const isPlanCell = (raw: string): raw is PlanCell =>
-  raw === '' || PLAN_CELLS.includes(raw as (typeof PLAN_CELLS)[number])
+const isPlanCell = (
+  raw: string,
+  cells: readonly PlanCell[] = STORED_PLAN_CELLS
+): raw is PlanCell => raw === '' || cells.includes(raw as PlanCell)
 
 /** The bench as plans saved before it was blank wrote it. */
 const LEGACY_BENCH = '-'
 
 /**
- * What a cell's text means: a value of `PLAN_CELLS` in any case, or `''`,
- * once trimmed. Anything else is null, which the plan never takes. A cell
- * holds two characters, so longer text (`SSS`, or `LF ` with its space) is
- * null before it is trimmed.
+ * What a cell's text means: a value of `cells` (the baseball cells unless a
+ * team's are given) in any case, or `''`, once trimmed. Anything else is
+ * null, which the plan never takes. A cell holds two characters, so longer
+ * text (`SSS`, or `LF ` with its space) is null before it is trimmed.
  */
-export function planCellOf(text: string): PlanCell | null {
+export function planCellOf(
+  text: string,
+  cells: readonly PlanCell[] = PLAN_CELLS
+): PlanCell | null {
   if (text.length > 2) return null
   const cell = text.trim().toUpperCase()
-  return isPlanCell(cell) ? cell : null
+  return isPlanCell(cell, cells) ? cell : null
 }
 
 const asPlanCell: Cleaner<PlanCell> = raw => {
   if (raw === LEGACY_BENCH) return ''
   if (typeof raw === 'string' && isPlanCell(raw)) return raw
   throw new TypeError(
-    `Expected a plan cell (${PLAN_CELLS.join(', ')} or blank), got ${JSON.stringify(raw)}`
+    `Expected a plan cell (${STORED_PLAN_CELLS.join(', ')} or blank), got ${JSON.stringify(raw)}`
   )
 }
 
@@ -161,7 +197,7 @@ export function planHasPositions(plan: Pick<GamePlan, 'rows'>): boolean {
 /**
  * Cleans a plan as it is saved and stored: whole innings from 1 to
  * `MAX_PLAN_INNINGS`, and in every row exactly one cell per inning, each a
- * value of `PLAN_CELLS` as it is stored (upper case, untrimmed) or blank. A
+ * value of `STORED_PLAN_CELLS` as it is stored (upper case, untrimmed) or blank. A
  * `-`, the bench of plans saved before it was blank, reads as blank. Anything
  * else is a `TypeError`, which the server answers with 400. `enabled` is
  * whatever the cells make it (`planHasPositions`), not what was sent.
@@ -205,10 +241,21 @@ const COMPLETIONS: Readonly<Record<string, PlanCell>> = {
 /**
  * What a key typed into a highlighted web cell writes, in either case:
  * `1` → 1B, `2` → 2B, `3` → 3B, `S` → SS, `L` → LF, `R` → RF, `D` → DH,
- * `E` → EH, `P` → P and `C` → C. Null for any other key.
+ * `E` → EH, `P` → P and `C` → C, of the baseball cells unless a team's
+ * `cells` are given. Null for any other key, and for a key that starts two
+ * of `cells` and is not one itself: with SF, `S` is no longer SS alone.
  */
-export function completeCell(first: string): PlanCell | null {
-  return COMPLETIONS[first.toUpperCase()] ?? null
+export function completeCell(
+  first: string,
+  cells: readonly PlanCell[] = PLAN_CELLS
+): PlanCell | null {
+  const key = first.toUpperCase()
+  const cell = COMPLETIONS[key]
+  if (cell == null || !cells.includes(cell)) return null
+  if (cell === key) return cell
+  return cells.some(other => other !== cell && other.startsWith(key))
+    ? null
+    : cell
 }
 
 export type PlanCellEntry =
@@ -216,17 +263,28 @@ export type PlanCellEntry =
 
 /**
  * A key typed into a highlighted web cell, where `editing` is what the cell
- * is being given so far ('' before the first key). A first key commits its
- * completion (`completeCell`) at once, except C: C then F is CF, so C is
- * held pending, and F after it commits CF. Anything else is refused.
+ * is being given so far ('' before the first key), of the baseball cells
+ * unless a team's `cells` are given. A first key commits its completion
+ * (`completeCell`) at once, except C: C then F is CF, so C is held pending,
+ * and F after it commits CF. A first key that starts two cells and is
+ * neither (`S` with SS and SF) is held pending too. Anything else is refused.
  */
-export function planCellEntry(editing: string, key: string): PlanCellEntry {
+export function planCellEntry(
+  editing: string,
+  key: string,
+  cells: readonly PlanCell[] = PLAN_CELLS
+): PlanCellEntry {
   if (editing === '') {
-    const cell = completeCell(key)
-    if (cell == null) return { refuse: true }
+    const cell = completeCell(key, cells)
+    if (cell == null) {
+      const typed = key.toUpperCase()
+      return typed !== '' && cells.some(value => value.startsWith(typed))
+        ? { pending: typed }
+        : { refuse: true }
+    }
     return cell === 'C' ? { pending: cell } : { commit: cell }
   }
-  const cell = planCellOf(`${editing}${key}`)
+  const cell = planCellOf(`${editing}${key}`, cells)
   return cell == null || cell === editing ? { refuse: true } : { commit: cell }
 }
 
@@ -345,37 +403,23 @@ export function planPlayerKey(player: LineupPlayer): string {
 
 /**
  * Which of the plan's innings are planned, one flag per inning: those whose
- * column holds a field position. A column of blanks, DH and EH gives no
- * instruction yet, so its blanks are not sits.
+ * column holds a position the team fields under `rules`. A column of blanks,
+ * DH and EH gives no instruction yet, so its blanks are not sits.
  */
 export function plannedInnings(
-  plan: Pick<GamePlan, 'innings' | 'rows'>
+  plan: Pick<GamePlan, 'innings' | 'rows'>,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): boolean[] {
+  const positions: readonly string[] = positionsFor(rules)
   return Array.from({ length: plan.innings }, (_, inning) =>
-    plan.rows.some(row => isPosition(row.cells[inning]))
+    plan.rows.some(row => positions.includes(row.cells[inning]))
   )
 }
 
 /**
- * The positions a complete field holds, in the order the plan's errors list
- * them. DH and EH bat without fielding, so neither is required.
- */
-export const REQUIRED_PLAN_POSITIONS: readonly PlanCell[] = [
-  'P',
-  'C',
-  '1B',
-  '2B',
-  '3B',
-  'SS',
-  'LF',
-  'CF',
-  'RF'
-]
-
-/**
  * What keeps one inning of a plan from being a complete, unique field: the
  * required positions nobody holds, and the positions two or more players
- * hold, each in `PLAN_CELLS` order.
+ * hold, each in the order of the team's cells (`planCellsFor`).
  */
 export interface PlanPositionError {
   /** From 1. */
@@ -385,8 +429,11 @@ export interface PlanPositionError {
 }
 
 /** The values held by two or more of one inning's cells: EH never is. */
-function duplicatedIn(column: readonly PlanCell[]): PlanCell[] {
-  return PLAN_CELLS.filter(
+function duplicatedIn(
+  column: readonly PlanCell[],
+  cells: readonly PlanCell[]
+): PlanCell[] {
+  return cells.filter(
     value => value !== 'EH' && column.filter(cell => cell === value).length > 1
   )
 }
@@ -396,20 +443,22 @@ function duplicatedIn(column: readonly PlanCell[]): PlanCell[] {
  * the bench, DH and EH included) and is not a complete, unique field, in
  * inning order. An inning with nothing assigned has none. `innings` stops it
  * short of the plan's last inning: a final game is judged on the innings it
- * reached, as its playing-time warnings are.
+ * reached, as its playing-time warnings are. The field is the one the team
+ * fields under `rules`.
  */
 export function planPositionErrors(
   plan: Pick<GamePlan, 'innings' | 'rows'>,
-  innings = plan.innings
+  innings = plan.innings,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): PlanPositionError[] {
+  const cells = planCellsFor(rules)
+  const required = cells.filter(cell => isPosition(cell))
   const errors: PlanPositionError[] = []
   for (let inning = 0; inning < Math.min(innings, plan.innings); inning++) {
     const column = plan.rows.map(row => row.cells[inning] ?? '')
     if (column.every(cell => cell === '')) continue
-    const missing = REQUIRED_PLAN_POSITIONS.filter(
-      position => !column.includes(position)
-    )
-    const duplicated = duplicatedIn(column)
+    const missing = required.filter(position => !column.includes(position))
+    const duplicated = duplicatedIn(column, cells)
     if (missing.length > 0 || duplicated.length > 0)
       errors.push({ inning: inning + 1, missing, duplicated })
   }
@@ -462,8 +511,9 @@ export function inningDefense(
   side: Pick<GameSide, 'battingOrder' | 'defense'>,
   players: Readonly<
     Record<number, Pick<GamePlayer, 'id' | 'fullName' | 'jersey' | 'local'>>
-  >
-): Record<Position, number | null> | null {
+  >,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
+): Partial<Record<Position, number | null>> | null {
   if (inning < 1 || inning > plan.innings) return null
   const order = side.battingOrder.filter(id => players[id] != null)
   // Keyed as the coach's screen stores them (`planLineup`): a player made up
@@ -476,29 +526,35 @@ export function inningDefense(
       jersey: players[id].jersey
     }))
   )
+  // A cell outside the positions the team fields is not placed.
+  const positions = positionsFor(rules)
+  const fielded = (cell: PlanCell | undefined): cell is Position =>
+    isPosition(cell) && positions.includes(cell)
   const next = Object.fromEntries(
-    POSITIONS.map(position => [position, null])
-  ) as Record<Position, number | null>
+    positions.map(position => [position, null])
+  ) as Partial<Record<Position, number | null>>
   const column = rows.map(row => row?.cells[inning - 1])
-  if (!column.some(isPosition)) return null
+  if (!column.some(fielded)) return null
   const placed = new Set<number>()
   const left = new Set<number>()
   order.forEach((id, at) => {
     const cell = column[at]
     if (cell == null) return
-    if (isPosition(cell)) {
+    if (fielded(cell)) {
       if (next[cell] != null) return
       next[cell] = id
       placed.add(id)
     } else left.add(id)
   })
-  for (const position of POSITIONS) {
+  for (const position of positions) {
     const holder = side.defense[position]
     if (next[position] != null || holder == null) continue
     if (placed.has(holder) || left.has(holder)) continue
     next[position] = holder
   }
-  return POSITIONS.every(position => next[position] === side.defense[position])
+  return positions.every(
+    position => next[position] === (side.defense[position] ?? null)
+  )
     ? null
     : next
 }

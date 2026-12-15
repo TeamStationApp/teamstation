@@ -49,7 +49,11 @@ const EXTENSION_NAMES: Record<string, string> = {
   ts_batter_out: 'Batter Out',
   ts_batting_order: 'Batting Order Change',
   ts_courtesy_runner: 'Pinch runner (order unchanged)',
-  ts_at_bat_ended: 'At Bat Ended'
+  ts_at_bat_ended: 'At Bat Ended',
+  ts_hr_over_limit: 'Home Run Over Limit',
+  illegal_pitch: 'Illegal Pitch',
+  ts_automatic_out: 'Automatic Out',
+  sac_slap: 'Sac Slap'
 }
 
 /**
@@ -76,9 +80,37 @@ export function mlbEventName(eventType: string): string {
   )
 }
 
-/** Pitch codes: `B`, `C`, `S`, `X`, … */
+/**
+ * TeamStation's pitch codes, which MLB's list has none for: softball's batter
+ * hit by his own batted ball, a strike.
+ */
+export const PITCH_CODE_EXTENSIONS = [
+  {
+    code: 'U',
+    description: 'Batter Hit by Own Ball',
+    swingStatus: false,
+    swingMissStatus: false,
+    swingContactStatus: false,
+    strikeStatus: true,
+    ballStatus: false,
+    pitchStatus: true,
+    pitchResultText: 'Batter Hit by Own Ball',
+    buntAttemptStatus: false,
+    contactStatus: false
+  }
+] as const
+
+/** MLB's pitch codes and TeamStation's extensions. */
+const allPitches: ReadonlyArray<{
+  code: string
+  swingContactStatus: boolean
+  ballStatus: boolean
+  strikeStatus: boolean
+}> = [...pitchCodes, ...PITCH_CODE_EXTENSIONS]
+
+/** Pitch codes: `B`, `C`, `S`, `X`, …, and the extension `U`. */
 export const PITCH_CODES: ReadonlySet<string> = new Set(
-  pitchCodes.map(entry => entry.code)
+  allPitches.map(entry => entry.code)
 )
 
 /**
@@ -90,7 +122,7 @@ export const CALL_OF_PITCH_CODE: ReadonlyMap<
   string,
   'ball' | 'strike' | 'inPlay'
 > = new Map(
-  pitchCodes.flatMap((entry): Array<[string, 'ball' | 'strike' | 'inPlay']> =>
+  allPitches.flatMap((entry): Array<[string, 'ball' | 'strike' | 'inPlay']> =>
     entry.swingContactStatus
       ? [[entry.code, 'inPlay']]
       : entry.ballStatus
@@ -106,9 +138,43 @@ export const HIT_TRAJECTORIES: ReadonlySet<string> = new Set(
   hitTrajectories.map(entry => entry.code)
 )
 
-/** Position codes, `1` to `9` for the fielders, then `D`, `O`, … */
+/**
+ * TeamStation's softball positions, which MLB's list has no codes for: the
+ * short fielder and the extra fielder, numbered after MLB's last numbered
+ * position.
+ */
+export const POSITION_EXTENSIONS = [
+  {
+    code: '14',
+    abbrev: 'SF',
+    type: 'Outfielder',
+    fullName: 'Short Fielder',
+    gamePosition: true
+  },
+  {
+    code: '15',
+    abbrev: 'EF',
+    type: 'Outfielder',
+    fullName: 'Extra Fielder',
+    gamePosition: true
+  }
+] as const
+
+/** MLB's positions and TeamStation's extensions. */
+const allPositions: ReadonlyArray<{
+  code: string
+  abbrev: string
+  type: string
+  fullName: string
+  gamePosition: boolean
+}> = [...positions, ...POSITION_EXTENSIONS]
+
+/**
+ * Position codes, `1` to `9` for the fielders, then `D`, `O`, …, and the
+ * softball extensions `14` and `15`.
+ */
 export const POSITION_CODES: ReadonlySet<string> = new Set(
-  positions.map(entry => entry.code)
+  allPositions.map(entry => entry.code)
 )
 
 /** A runner's `movementReason`: `r_force_out`, `r_adv_play`, … */
@@ -125,11 +191,12 @@ export interface GumboPosition {
 }
 
 /**
- * The positions a player can take in a game (`P` to `RF`, `DH`, `PH`, …), by
- * abbreviation, in the shape a credit's `position` has in the live feed.
+ * The positions a player can take in a game (`P` to `RF`, `DH`, `PH`, …, and
+ * softball's `SF` and `EF`), by abbreviation, in the shape a credit's
+ * `position` has in the live feed.
  */
 export const GAME_POSITIONS: ReadonlyMap<string, GumboPosition> = new Map(
-  positions
+  allPositions
     .filter(entry => entry.gamePosition)
     .map(entry => [
       entry.abbrev,

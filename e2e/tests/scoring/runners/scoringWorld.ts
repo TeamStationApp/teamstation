@@ -5,6 +5,7 @@ import type {
   RosterEntry,
   TeamStationClient
 } from '../../../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../../../src/common/gameRules/forGame'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import type { ScoringSession as StoredSession } from '../../../../src/common/scoring/session'
 import type { GameState } from '../../../../src/common/scoring/state'
@@ -49,7 +50,8 @@ export async function openStoredSession(
         { away: awayDefault, home: homeDefault },
         false
       ),
-      fenceDistanceFt: game.fenceDistanceFt
+      fenceDistanceFt: game.fenceDistanceFt,
+      rules: BASEBALL_GAME_RULES
     },
     { requireCurrentSetup: true }
   )

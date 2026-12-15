@@ -14,6 +14,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import {
   SCORING_FEATURES,
@@ -818,9 +819,13 @@ describe('dictation route', function () {
     expect(conversation.config.baseUrl).equals('https://llm.example/v1')
     // This start names no scoring features.
     expect(conversation.config.tools).deep.equals(
-      toolsWithoutKeptBases(toolSchema().filter(tool => tool.name !== 'lineup'))
+      toolsWithoutKeptBases(
+        toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
+      )
     )
-    expect(conversation.config.rosterTools).deep.equals(rosterToolSchema())
+    expect(conversation.config.rosterTools).deep.equals(
+      rosterToolSchema(BASEBALL_GAME_RULES)
+    )
     // Audio after the utterance is over is dropped.
     client.audio(2)
     await pause()
@@ -833,7 +838,9 @@ describe('dictation route', function () {
   it('offers the outs and the bases only to an app that keeps the runners on a correction', async function () {
     const client = await connect()
     const recogniser = recognisers[recognisers.length - 1]
-    const full = toolSchema().filter(tool => tool.name !== 'lineup')
+    const full = toolSchema(BASEBALL_GAME_RULES).filter(
+      tool => tool.name !== 'lineup'
+    )
     const cases: Array<[string, string | undefined, boolean]> = [
       ['no feature list', undefined, false],
       [
@@ -860,7 +867,9 @@ describe('dictation route', function () {
         keeps ? full : toolsWithoutKeptBases(full)
       )
       expect(keepsBases, name).equals(keeps ? true : undefined)
-      expect(rosterTools, name).deep.equals(rosterToolSchema())
+      expect(rosterTools, name).deep.equals(
+        rosterToolSchema(BASEBALL_GAME_RULES)
+      )
       const offered = Object.keys(
         tools?.find(tool => tool.name === 'gameFlow')?.input_schema
           .properties ?? {}
@@ -1317,9 +1326,11 @@ describe('dictation route', function () {
     // Substitutions are roster commands: the model is offered no lineup tool.
     expect(scoring?.tools.map(tool => tool.name)).not.includes('lineup')
     expect(scoring?.tools).deep.equals(
-      toolSchema().filter(tool => tool.name !== 'lineup')
+      toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
     )
-    expect(scoring?.rosterTools).deep.equals(rosterToolSchema())
+    expect(scoring?.rosterTools).deep.equals(
+      rosterToolSchema(BASEBALL_GAME_RULES)
+    )
     expect([...SCOPES.keys()]).deep.equals(['scoring', 'roster', 'tess'])
     let refused: unknown
     try {
@@ -1356,7 +1367,9 @@ describe('dictation route', function () {
 
     it('offers the roster tools only', function () {
       expect(roster.tools).deep.equals([])
-      expect(roster.rosterTools).deep.equals(rosterToolSchema())
+      expect(roster.rosterTools).deep.equals(
+        rosterToolSchema(BASEBALL_GAME_RULES)
+      )
     })
 
     it('admits a scorekeeper of either team, with or without a side', async function () {
@@ -1447,7 +1460,9 @@ describe('dictation route', function () {
       })
       const conversation = conversations[conversations.length - 1]
       expect(conversation.config.tools).deep.equals([])
-      expect(conversation.config.rosterTools).deep.equals(rosterToolSchema())
+      expect(conversation.config.rosterTools).deep.equals(
+        rosterToolSchema(BASEBALL_GAME_RULES)
+      )
       expect(logs.at(-1)).match(
         /dictation r2 model grok-4\.7 user .+ 0 actions, 1 roster commands, 0 dropped/
       )

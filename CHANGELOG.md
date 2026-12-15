@@ -263,6 +263,7 @@
 - fixed: On the phone app, a notice such as "Created Walker Buehler" stands above the keyboard instead of behind it; it eases up and down as the offline banner comes and goes
 - fixed: On the phone app, turning on Use league hours opens the week into place instead of showing it all at once
 - fixed: Division and season settings: the words under Time frame line up with its title, and a time frame or season that could not be saved is explained right under its own row, with no line drawn between them.
+- added: Every game carries the rules it is played under. The scoring API accepts softball's short fielder (SF) and extra fielder (EF) as positions, the pitch call `U` (batter hit by his own ball, a strike), four softball runner reasons, the event types `ts_hr_over_limit`, `illegal_pitch`, `ts_automatic_out` and `sac_slap`, and runs charged to the fielding team rather than a pitcher (`chargedToTeam`). Baseball games score as before.
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - changed: In a browser, closing a dialog puts the focus back on what opened it as the dialog starts to leave, without scrolling the page, and a dialog on its way out takes no press.
