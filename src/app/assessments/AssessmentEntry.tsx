@@ -20,11 +20,7 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import {
-  entryDefinition,
-  numericRating,
-  validReading
-} from '../../common/assessmentRubric'
+import { numericRating } from '../../common/assessmentRubric'
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
@@ -43,14 +39,12 @@ export function AssessmentEntry({
   data,
   userId,
   onWrite,
-  onDefinitionChange,
   queueOwner = onWrite,
   onBack
 }: {
   data: AssessmentResults
   userId: string
   queueOwner?: object
-  onDefinitionChange?: () => void
   onWrite: (cell: EntryCell) => Promise<{ version: number }>
   onBack: () => void
 }): React.ReactElement {
@@ -85,7 +79,6 @@ export function AssessmentEntry({
     initialValue: string
     value: string
     ratingId: string
-    definition: string
     version: number
   } | null>(null)
   const [, notify] = useReducer((i: number) => i + 1, 0)
@@ -98,13 +91,8 @@ export function AssessmentEntry({
       }),
     [onWrite, queueOwner, assessment.id, userId]
   )
-  const refreshDefinition = useRef(onDefinitionChange)
-  refreshDefinition.current = onDefinitionChange
   useEffect(() => {
-    const unsubscribe = queue.subscribe(changed => {
-      notify()
-      if (changed === true) refreshDefinition.current?.()
-    })
+    const unsubscribe = queue.subscribe(notify)
     return () => {
       unsubscribe()
       queue.flushAll().catch(() => undefined)
@@ -175,8 +163,7 @@ export function AssessmentEntry({
         noteDraft.playerId,
         noteDraft.ratingId,
         noteDraft.value === '' ? null : noteDraft.value,
-        noteDraft.version,
-        noteDraft.definition
+        noteDraft.version
       )
     Keyboard.dismiss()
     setNote(null)
@@ -186,17 +173,6 @@ export function AssessmentEntry({
     cell?.phase === 'error' && (
       <View>
         <Text style={s.error}>{cell.error}</Text>
-        {cell.changedRating != null && (
-          <Text style={s.hint}>
-            {cell.changedRating.name} · {cell.changedRating.type}
-            {numericRating(cell.changedRating) &&
-              ' · ' +
-                cell.changedRating.minimum +
-                '–' +
-                cell.changedRating.maximum}{' '}
-            {cell.changedRating.description}
-          </Text>
-        )}
         {cell.serverValue !== undefined && (
           <Text style={s.hint}>
             Current saved value · {cell.serverValue ?? 'N/A'}
@@ -205,14 +181,6 @@ export function AssessmentEntry({
         <Button
           compact
           kind="text"
-          disabled={
-            cell.changedRating != null &&
-            (cell.changedRating.type === 'text'
-              ? cell.value !== null && typeof cell.value !== 'string'
-              : !numericRating(cell.changedRating) ||
-                (cell.value !== null && typeof cell.value !== 'number') ||
-                !validReading(cell.changedRating, cell.value))
-          }
           label={
             cell.serverValue === undefined ? 'Retry save' : 'Apply my edit'
           }
@@ -422,7 +390,6 @@ export function AssessmentEntry({
                             setNote({
                               playerId: player.userId,
                               ratingId: note.id,
-                              definition: entryDefinition(note),
                               initialValue: value,
                               value,
                               version: mine?.versions[note.id] ?? 0
@@ -449,8 +416,7 @@ export function AssessmentEntry({
                             player.userId,
                             station.id,
                             v,
-                            mine?.versions[station.id] ?? 0,
-                            entryDefinition(station)
+                            mine?.versions[station.id] ?? 0
                           )
                         }}
                       />

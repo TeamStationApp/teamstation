@@ -13,8 +13,6 @@ export interface RatingDefinition {
   minimum?: number | null
   maximum?: number | null
   formula?: string | null
-  /** Set by the server when an open station changes before its first saved entry. */
-  requiresReviewedDefinition?: true
 }
 
 // A legacy rubric has no copy history. Scope its fields to this assessment

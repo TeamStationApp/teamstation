@@ -115,7 +115,7 @@ const board: Cleaner<DraftBoard> = asObject({
           assessmentName: asString,
           sourcePlayerId: asOptional(asString),
           number: nullableNumber,
-          state: asOptional(asLiteral('setup', 'open', 'completed', 'closed')),
+          state: asOptional(asLiteral('setup', 'open', 'closed')),
           observations: asOptional(
             asArray(
               asObject({

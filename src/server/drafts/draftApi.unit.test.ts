@@ -74,6 +74,7 @@ describe('league draft API decisions at the database boundary', () => {
     { body_hash: string; response: { userId: string } } | undefined
   let canAdminister: boolean
   let state: string
+  let sourceState: string
   let existing: boolean,
     eligibility: boolean,
     designated: boolean,
@@ -88,6 +89,7 @@ describe('league draft API decisions at the database boundary', () => {
   beforeEach(() => {
     canAdminister = true
     state = 'setup'
+    sourceState = 'open'
     storedCreation = undefined
     existing = true
     eligibility = true
@@ -113,7 +115,7 @@ describe('league draft API decisions at the database boundary', () => {
         id,
         name: id,
         version: 1,
-        state: 'open'
+        state: sourceState
       })
     )
     mock.method(
@@ -471,6 +473,23 @@ describe('league draft API decisions at the database boundary', () => {
       )
       state = 'live'
       await assert.rejects(edit('teams', { teamIds: [] }), error('conflict'))
+    })
+  })
+  it('refuses to preview an import from an assessment still in setup', async () => {
+    await fixture(async db => {
+      sourceState = 'setup'
+      await assert.rejects(
+        request(db, 'POST', one + '/import-preview', {
+          assessmentIds: ['Saturday']
+        }),
+        (e: unknown) => {
+          expect(e).to.have.property('code', 'conflict')
+          expect(e)
+            .to.have.property('message')
+            .eq('Choose an open or closed assessment')
+          return true
+        }
+      )
     })
   })
   it('returns the reserved identity through a keyed create retry and never reapplies a changed form', async () => {

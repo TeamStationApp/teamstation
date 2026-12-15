@@ -160,8 +160,7 @@ export function LeagueAssessmentsScreen({
               cell.ratingId,
               cell.value,
               cell.version,
-              userId,
-              cell.reviewedDefinition
+              userId
             ),
     [api, leagueId, recordId, userId]
   )
@@ -466,7 +465,7 @@ export function LeagueAssessmentsScreen({
     writeEntry != null &&
     data?.assessment.id === recordId &&
     info.assigned &&
-    (info.state === 'open' || info.state === 'completed')
+    info.state === 'open'
   ) {
     searchPane = !searchFieldOnTop()
     content = (
@@ -476,9 +475,6 @@ export function LeagueAssessmentsScreen({
         onBack={onBack}
         queueOwner={api}
         onWrite={writeEntry}
-        onDefinitionChange={() => {
-          load().catch(fail)
-        }}
       />
     )
   } else if (page === 'results' && data != null) {
@@ -727,15 +723,6 @@ export function LeagueAssessmentsScreen({
             {info.playerCount === 1 ? 'player' : 'players'} rated by you
           </Text>
         )}
-        {info.assigned && info.state === 'completed' && (
-          <Button
-            kind="secondary"
-            label="Correct my readings"
-            onPress={() => {
-              open('entry')
-            }}
-          />
-        )}
         {info.canAdmin && (
           <ListCard>
             {active &&
@@ -787,25 +774,13 @@ export function LeagueAssessmentsScreen({
         )}
         {info.canAdmin && info.state === 'open' && (
           <Button
-            label="Mark completed"
-            busy={busy}
+            label="Close assessment"
+            kind="secondary"
             onPress={() => {
-              act(async () => {
-                await state('completed')
-              })
+              setClosing(true)
             }}
           />
         )}
-        {info.canAdmin &&
-          (info.state === 'open' || info.state === 'completed') && (
-            <Button
-              label="Close assessment"
-              kind="secondary"
-              onPress={() => {
-                setClosing(true)
-              }}
-            />
-          )}
       </ScrollView>
     )
   }

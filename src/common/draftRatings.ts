@@ -212,7 +212,7 @@ export function draftRatings(
   const totals = new Map<DraftPlayerRatings, Map<string, CombinedReading>>()
   const editableSources = []
   for (const { assessment, players: rows, importedPlayerIds } of sources) {
-    if (assessment.state === 'open' || assessment.state === 'completed')
+    if (assessment.state === 'open')
       editableSources.push({ id: assessment.id, name: assessment.name })
     for (const rating of assessment.rubric) {
       const id = mapped.get(sourceKey(assessment.id, rating.id))

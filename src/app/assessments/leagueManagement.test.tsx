@@ -7,7 +7,6 @@ import { Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { EnrollmentMatch } from '../../common/assessmentEnrollment'
-import { entryDefinition } from '../../common/assessmentRubric'
 import { conflict, forbidden } from '../../common/errors'
 import type { AssessmentDetail } from '../../common/leagueAssessments'
 import type { SearchPersonResult } from '../../common/search/types'
@@ -566,8 +565,8 @@ describe('league assessment management', () => {
     const ordinaryCancel = nativeProp<string>(button('Cancel'), 'textColor')
     await changeField('Assessment name', 'Field day')
     await click('Save name')
-    await click('Mark completed')
-    expect(text()).contains('Correct my readings')
+    expect(text()).not.contains('Mark completed')
+    expect(text()).not.contains('Correct my readings')
     await click('Close assessment')
     expect(
       nativeProp<string>(button('Permanently close assessment'), 'color')
@@ -577,10 +576,10 @@ describe('league assessment management', () => {
     )
     expect(nativeProp<boolean>(button('Cancel'), 'destructivePrimary')).eq(true)
     await click('Cancel')
-    expect(f.example.assessment.state).eq('completed')
+    expect(f.example.assessment.state).eq('open')
     await click('Close assessment')
     await click('Permanently close assessment')
-    expect(text()).not.contains('Correct my readings')
+    expect(f.example.assessment.state).eq('closed')
     expect(text()).not.contains('Close assessment')
   })
   it('holds the closure confirmation during a pending request and re-enables cancellation and retry after rejection', async () => {
@@ -1327,8 +1326,7 @@ describe('league assessment actions and recovery', () => {
       'arm',
       3,
       1,
-      'cal',
-      entryDefinition(fieldExample().assessment.rubric[0])
+      'cal'
     ])
     await close!()
     await f.mount('results')

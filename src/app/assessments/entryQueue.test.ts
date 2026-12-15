@@ -1,56 +1,10 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import {
-  entryDefinition,
-  type RatingDefinition
-} from '../../common/assessmentRubric'
 import { badRequest, conflict } from '../../common/errors'
 import { type EntryCell, entryQueue } from './entryQueue'
 
-describe('assessor edits across station changes', () => {
-  it('keeps the original station definition through a failed save and adopts the reviewed scale only on reapply', async () => {
-    const updated: RatingDefinition = {
-      id: 'throw',
-      letter: 'A',
-      name: 'Throw',
-      description: 'New scale',
-      type: 'integer',
-      minimum: 1,
-      maximum: 7
-    }
-    const before = entryDefinition({ ...updated, maximum: 5 })
-    const writes: Array<string | undefined> = []
-    const q = entryQueue(
-      async cell => {
-        writes.push(cell.reviewedDefinition)
-        if (cell.reviewedDefinition !== entryDefinition(updated))
-          throw conflict('Review the new scale', {
-            reason: 'entryDefinition',
-            rating: updated,
-            version: 0,
-            value: null
-          })
-        return { version: 1 }
-      },
-      { owner: {}, assessmentId: 'day', userId: 'assessor' },
-      5000
-    )
-    q.change('player', 'throw', 3, 0, before)
-    await q.flushAll()
-    expect(writes).deep.eq([before])
-    expect(q.get('player', 'throw')?.changedRating).deep.eq(updated)
-    await q.flushAll()
-    expect(writes).length(1)
-    q.retry('player', 'throw')
-    await q.flushAll()
-    expect(writes).deep.eq([before, entryDefinition(updated)])
-    expect(q.get('player', 'throw')).includes({
-      value: 3,
-      phase: 'saved',
-      version: 1
-    })
-  })
+describe('assessor edits across saves and conflicts', () => {
   it('awaits an existing request on flush and can accept the newer saved value without writing again', async () => {
     const scope = { owner: {}, assessmentId: 'day', userId: 'coach' }
     let reply: (reason: Error) => void = () => {}

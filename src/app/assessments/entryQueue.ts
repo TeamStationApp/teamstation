@@ -1,7 +1,3 @@
-import {
-  entryDefinition,
-  type RatingDefinition
-} from '../../common/assessmentRubric'
 import { HttpError } from '../../common/errors'
 
 export type EntryValue = number | string | null
@@ -12,13 +8,11 @@ export interface EntryCell {
   value: EntryValue
   phase: 'saving' | 'saved' | 'error'
   error?: string
-  reviewedDefinition?: string
-  changedRating?: RatingDefinition
   serverValue?: EntryValue
 }
 interface Job {
   cell: EntryCell
-  pending?: Pick<EntryCell, 'value' | 'version' | 'reviewedDefinition'>
+  pending?: Pick<EntryCell, 'value' | 'version'>
   running?: Promise<void>
   timer?: ReturnType<typeof setTimeout>
 }
@@ -30,10 +24,9 @@ export interface EntryQueue {
     playerId: string,
     ratingId: string,
     value: EntryValue,
-    version: number,
-    reviewedDefinition?: string
+    version: number
   ) => void
-  subscribe: (listener: (definitionChanged?: boolean) => void) => () => void
+  subscribe: (listener: () => void) => () => void
   acceptSaved: (playerId: string, ratingId: string) => void
   retry: (playerId: string, ratingId: string) => void
   flushAll: () => Promise<void>
@@ -52,7 +45,7 @@ export function entryQueue(
   const held = queues.get(scopeKey)
   if (held != null) return held
   const jobs = new Map<string, Job>()
-  const listeners = new Set<(definitionChanged?: boolean) => void>()
+  const listeners = new Set<() => void>()
   const retain = (): void => {
     if (
       listeners.size > 0 ||
@@ -63,9 +56,9 @@ export function entryQueue(
       queues.delete(scopeKey)
     }
   }
-  const notify = (definitionChanged?: boolean): void => {
+  const notify = (): void => {
     retain()
-    for (const listener of listeners) listener(definitionChanged)
+    for (const listener of listeners) listener()
   }
   const key = (p: string, r: string): string => JSON.stringify([p, r])
   async function send(job: Job): Promise<void> {
@@ -74,8 +67,7 @@ export function entryQueue(
       do {
         const pending = job.pending ?? {
           version: job.cell.version,
-          value: job.cell.value,
-          reviewedDefinition: job.cell.reviewedDefinition
+          value: job.cell.value
         }
         job.pending = pending
         try {
@@ -91,11 +83,7 @@ export function entryQueue(
           throw e
         }
         job.pending = undefined
-        if (
-          job.cell.value === pending.value &&
-          job.cell.reviewedDefinition === pending.reviewedDefinition
-        )
-          break
+        if (job.cell.value === pending.value) break
       } while (true)
       job.cell.phase = 'saved'
       delete job.cell.error
@@ -105,21 +93,17 @@ export function entryQueue(
       if (e instanceof HttpError && e.code === 'conflict') {
         const detail = e.details as {
           reason?: string
-          rating?: RatingDefinition
           version?: number
           value?: EntryValue
         } | null
         if (
-          (detail?.reason === 'entryVersion' ||
-            detail?.reason === 'entryDefinition') &&
+          detail?.reason === 'entryVersion' &&
           typeof detail.version === 'number' &&
           detail.value !== undefined
         ) {
           job.pending = undefined
           job.cell.version = detail.version
           job.cell.serverValue = detail.value
-          job.cell.changedRating = detail.rating
-          if (detail.rating != null) notify(true)
         }
       }
     }
@@ -156,7 +140,6 @@ export function entryQueue(
       job.cell.phase = 'saved'
       delete job.cell.error
       delete job.cell.serverValue
-      delete job.cell.changedRating
       notify()
     },
     get: (p: string, r: string) => jobs.get(key(p, r))?.cell,
@@ -164,16 +147,13 @@ export function entryQueue(
       playerId: string,
       ratingId: string,
       value: EntryValue,
-      version: number,
-      reviewedDefinition?: string
+      version: number
     ) => {
       const id = key(playerId, ratingId)
       const job: Job = jobs.get(id) ?? {
         cell: { playerId, ratingId, value, version, phase: 'saving' }
       }
       jobs.set(id, job)
-      delete job.cell.changedRating
-      job.cell.reviewedDefinition = reviewedDefinition
       delete job.cell.serverValue
       job.cell.value = value
       job.cell.phase = 'saving'
@@ -187,10 +167,6 @@ export function entryQueue(
     retry: (p: string, r: string) => {
       const job = jobs.get(key(p, r))
       if (job == null || job.running != null) return
-      if (job.cell.changedRating != null) {
-        job.cell.reviewedDefinition = entryDefinition(job.cell.changedRating)
-        delete job.cell.changedRating
-      }
       delete job.cell.serverValue
       job.cell.phase = 'saving'
       notify()

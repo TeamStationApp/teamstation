@@ -130,14 +130,14 @@ describe('typed draft requests', () => {
           combined: {},
           notes: [],
           sources: [
-            { ...source, state: 'completed', observations: [observation] },
+            { ...source, state: 'open', observations: [observation] },
             { ...source, assessmentId: 'older' }
           ]
         }
       ]
     }
     const sources = (await api.board(league, id)).players[0].sources
-    expect(sources[0].state).eq('completed')
+    expect(sources[0].state).eq('open')
     const original = sources[0].observations[0]
     expect(original).deep.include({
       assessorId: 'coach',
@@ -150,6 +150,22 @@ describe('typed draft requests', () => {
       reason: 'missing'
     })
     expect(sources[1].observations).deep.eq([])
+    // An assessment is setup, open or closed; the retired completed state is refused.
+    const board = response as { players: Array<{ sources: object[] }> }
+    response = {
+      ...board,
+      players: [
+        {
+          ...board.players[0],
+          sources: [{ ...board.players[0].sources[0], state: 'completed' }]
+        }
+      ]
+    }
+    let refused = false
+    await api.board(league, id).catch(() => {
+      refused = true
+    })
+    expect(refused).eq(true)
   })
   it('asks the draft team search for one season and keeps the lines Search draws a team with', async () => {
     const paths: string[] = []

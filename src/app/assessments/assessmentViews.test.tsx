@@ -3,7 +3,6 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { Platform } from 'react-native'
 
-import { entryDefinition } from '../../common/assessmentRubric'
 import { conflict } from '../../common/errors'
 import { fieldExample } from '../../test/assessmentExamples'
 import {
@@ -278,30 +277,19 @@ describe('league field entry and review', () => {
     await click('Combined ratings')
     expect(page()).not.contains('No ratings yet')
   })
-  it('shows a revised station scale for explicit reapplication of a queued reading', async () => {
+  it('shows the saved value after a version conflict and reapplies the queued reading only when asked', async () => {
     const data = fieldExample()
-    const station = data.assessment.rubric[0]
-    const revised = {
-      ...station,
-      maximum: 8,
-      description: 'Rate the long throw'
-    }
     const writes: EntryCell[] = []
-    let reloads = 0
     close = await mountAssessment(
       <AssessmentEntry
         data={data}
         userId="cal"
         onBack={() => {}}
-        onDefinitionChange={() => {
-          reloads++
-        }}
         onWrite={async cell => {
           writes.push({ ...cell })
-          if (cell.reviewedDefinition !== entryDefinition(revised))
-            throw conflict('Review the current scale', {
-              reason: 'entryDefinition',
-              rating: revised,
+          if (writes.length === 1)
+            throw conflict('This has changed. Refresh and try again.', {
+              reason: 'entryVersion',
               version: 1,
               value: 2
             })
@@ -322,14 +310,12 @@ describe('league field entry and review', () => {
     })
     await wait(200)
     expect(writes).length(1)
-    expect(reloads).eq(1)
-    expect(page()).includes('Rate the long throw')
-    expect(page()).includes('0–8')
+    expect(page()).includes('Current saved value · 2')
+    expect(Object.keys(writes[0])).not.includes('reviewedDefinition')
     await click('Apply my edit')
-    expect(writes.map(w => w.reviewedDefinition)).deep.eq([
-      entryDefinition(station),
-      entryDefinition(revised)
-    ])
+    expect(writes).length(2)
+    expect(writes[1]).includes({ value: writes[0].value, version: 1 })
+    expect(Object.keys(writes[1])).not.includes('reviewedDefinition')
   })
   it('lets an assessor scroll both axes from the keyboard and dismiss the sheet without changing inclusion', async () => {
     const data = fieldExample()
