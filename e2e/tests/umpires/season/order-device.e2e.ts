@@ -1,0 +1,77 @@
+import { launchAppFresh } from '../../../core/cloudPhone'
+import { defineHarness } from '../../../core/spec'
+import {
+  appLink,
+  openInApp,
+  pointAtStack
+} from '../../../rigs/app/pointAtStack'
+import { phoneEdgeSteps } from '../../../rigs/league/edgeDrag'
+import { seasonList, seedSeasons } from '../../../rigs/umpires/seasonEdge'
+
+/**
+ * The league's season priorities on the phone app, sixteen seasons long
+ * (E10): in reorder mode a swipe that starts on a season scrolls the page; a
+ * long press lifts a season, the page holding still while it is held; the
+ * grip lifts one at once; and a held season taken to within 12 px of the
+ * page's bottom or top edge scrolls the page slowly under it and drops at a
+ * season the page brought into view. Each drop is saved with Save. Mason
+ * records the screen around the steps.
+ */
+export default defineHarness({
+  id: 'umpires/season/order-device',
+  title:
+    'The season priorities lift a season by long press or grip, hold the page still under it, and scroll slowly at the page’s edges, on the phone app',
+  kind: 'e2e',
+  covers: [
+    'src/app/umpires/UmpireRequirementsScreen.tsx',
+    'src/app/components/Screen.tsx',
+    'src/app/scoring/RosterDragContext.tsx',
+    'src/app/scoring/rosterGesture.ts',
+    'src/app/scoring/edgeScroll.ts'
+  ],
+  stack: 'isolated',
+  fixtures: ['umpire-league'],
+  exclusive: false,
+  surfaces: {
+    'android-app': {
+      devices: [
+        {
+          role: 'phone',
+          needs: ['android-phone', 'gpu'],
+          simulator: 'never'
+        }
+      ]
+    }
+  },
+  services: [],
+  apps: ['teamstation-android'],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: ['not-saved'],
+  manual: false,
+  scenarios: {
+    'hold-grip-and-edge-scroll': async ctx => {
+      const world = await ctx.fixture('umpire-league')
+      const order = await seedSeasons(ctx, world)
+      const appId = ctx.app('teamstation-android')
+      const m = await ctx.attach('phone', { platform: 'android', appId })
+      await launchAppFresh(m, { appId })
+      await pointAtStack(m, ctx.stack.origin, appId)
+      await ctx.signIn('ada', m)
+      await openInApp(m, appId, appLink(order.path))
+      await m.assertVisible({ id: 'season-priority-sort', timeout: 20000 })
+      await m.tapOn({ id: 'season-priority-sort' })
+      // Reorder mode: Cancel beside the heading (Save is below sixteen rows).
+      await m.assertVisible({ text: '^Cancel$', timeout: 10000 })
+      await phoneEdgeSteps(
+        ctx,
+        m,
+        seasonList(ctx, order),
+        order.seasons,
+        'umpire-seasons-edge-scroll'
+      )
+    }
+  }
+})

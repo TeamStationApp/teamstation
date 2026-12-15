@@ -28,6 +28,7 @@ import { useMotionPreference } from '../components/useMotionPreference'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
+import { useRosterPageScroll } from '../scoring/RosterDragContext'
 import { useTheme } from '../theme/ThemeContext'
 import {
   UmpireError,
@@ -107,6 +108,8 @@ export function UmpireRequirementsScreen({
   const s = useUmpireStyles()
   const theme = useTheme()
   const reduced = useMotionPreference()
+  // The page, which scrolls the season list with it.
+  const page = useRosterPageScroll('umpire-requirements-page')
   const { error, busy, run, live } = useUmpireWork(league)
   const [seasons, setSeasons] = useState<UmpireSeason[]>([])
   // Reorder mode's working copy of the season order, or none outside it.
@@ -224,7 +227,6 @@ export function UmpireRequirementsScreen({
         roleDescription={lstrings.umpire_season_priority_row}
         insertionLabel={lstrings.umpire_season_priority_insertion}
         insertion="row"
-        immediate
         immediateMouseDrag
         onDropPlayer={(id, edge) => {
           setOrder(held =>
@@ -265,13 +267,24 @@ export function UmpireRequirementsScreen({
       </RosterDrag>
     )
   }
+  const {
+    ref: pageRef,
+    onLayout: handlePageLayout,
+    onContentSizeChange: handlePageContentSize,
+    scrollEnabled: pageScrolls
+  } = page.scrollProps
   const list = (
     <ListCard testID="season-priority-list">
       {shownSeasons.map(seasonRow)}
     </ListCard>
   )
   return (
-    <Screen>
+    <Screen
+      scrollRef={pageRef}
+      onLayout={handlePageLayout}
+      onContentSizeChange={handlePageContentSize}
+      scrollEnabled={pageScrolls}
+    >
       <View style={s.listPage}>
         <UmpireHeading>
           {editing
@@ -370,7 +383,11 @@ export function UmpireRequirementsScreen({
             />
           </>
         )}
-        {reordering ? <RosterDragGroup>{list}</RosterDragGroup> : list}
+        {reordering ? (
+          <RosterDragGroup pageScroll={page}>{list}</RosterDragGroup>
+        ) : (
+          list
+        )}
         {reordering && (
           <Button
             label={lstrings.umpire_season_priority_save}
