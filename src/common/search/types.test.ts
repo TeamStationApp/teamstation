@@ -274,6 +274,30 @@ describe('asSearchFrame', function () {
       asSearchFrame({ ...frame, mode: 'people', forGame: 'gam_demo' })
     ).throws(/with forTeam/)
   })
+
+  it('reads a league search for players or assessors, in mode people alone', function () {
+    const league = {
+      ...frame,
+      mode: 'people',
+      forLeague: 'lea_demo',
+      leagueRole: 'assessor'
+    }
+    expect(asSearchFrame(league)).deep.equals(league)
+    const players = { ...frame, mode: 'people', forLeague: 'lea_demo' }
+    expect(asSearchFrame(players)).deep.equals(players)
+    expect(() => asSearchFrame({ ...league, leagueRole: 'coach' })).throws(
+      TypeError
+    )
+    expect(() => asSearchFrame({ ...league, mode: 'all' })).throws(
+      /forLeague only in mode people/
+    )
+    expect(() => asSearchFrame({ ...league, forTeam: 'tem_demo' })).throws(
+      /not both/
+    )
+    expect(() =>
+      asSearchFrame({ ...frame, mode: 'people', leagueRole: 'player' })
+    ).throws(/with forLeague/)
+  })
 })
 
 describe('askOfFrame', function () {
@@ -303,6 +327,23 @@ describe('askOfFrame', function () {
       mode: 'people',
       forTeam: 'tem_demo',
       forGame: 'gam_demo'
+    })
+    expect(
+      askOfFrame({
+        type: 'search',
+        seq: 3,
+        text: 'mookie',
+        location: null,
+        mode: 'people',
+        forLeague: 'lea_demo',
+        leagueRole: 'player'
+      })
+    ).deep.equals({
+      text: 'mookie',
+      location: null,
+      mode: 'people',
+      forLeague: 'lea_demo',
+      leagueRole: 'player'
     })
   })
 })

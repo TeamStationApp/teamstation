@@ -15,7 +15,9 @@ import * as identity from '../teams/addPlayers'
 import * as names from '../users/nameBook'
 import * as peopleIds from '../users/survivors'
 import * as access from './access'
+import * as candidates from './candidates'
 import { commitEnrollment, previewEnrollment } from './enrollment'
+import * as registrations from './playerRegistrations'
 import * as service from './service'
 
 const actor = { userId: 'league-admin', isAdmin: false, scopes: [] }
@@ -29,7 +31,7 @@ describe('assessment registration review and decision rules', () => {
     namesShown = new Map([['runner', 'Tim R']])
     mock.method(people, 'lockPlayerEdits', async () => {})
     mock.method(rights, 'requireGroupAdmin', async () => {})
-    mock.method(access, 'eligiblePoolPlayer', async () => sql`true`)
+    mock.method(access, 'eligiblePoolPlayer', () => sql`true`)
     mock.method(access, 'lockedAssessment', async () => ({ version: 10 }))
     mock.method(locks, 'lockKeys', async () => {})
     mock.method(locks, 'lockKeysShared', async () => {})
@@ -205,6 +207,90 @@ describe('assessment registration review and decision rules', () => {
           previewEnrollment(db, actor, 'league', 'day', [first]),
           /Too many matches/
         )
+      }
+    )
+  })
+  it('reads histories and registrations once per review and saves registrations once per commit, not per row', async () => {
+    const historyCalls: string[][] = []
+    const registrationCalls: string[][] = []
+    const saved: unknown[] = []
+    mock.method(
+      candidates,
+      'matchHistories',
+      async (_db: unknown, _league: string, ids: string[]) => {
+        historyCalls.push(ids)
+        return new Map([
+          ['a', ['Demo Hawks']],
+          ['c', ['Demo Eagles']]
+        ])
+      }
+    )
+    mock.method(
+      registrations,
+      'readPlayerRegistrations',
+      async (_db: unknown, _league: string, ids: readonly string[]) => {
+        registrationCalls.push([...ids])
+        return new Map(
+          ids.map((id): [string, { birthDate: null; version: number }] => [
+            id,
+            { birthDate: null, version: 1 }
+          ])
+        )
+      }
+    )
+    mock.method(
+      registrations,
+      'savePlayerRegistrations',
+      async (_trx: unknown, _league: string, entries: unknown[]) => {
+        saved.push(entries)
+      }
+    )
+    await withQueryReplies(
+      q => {
+        if (q.sql.includes('from "users"'))
+          return q.parameters.includes('Tim')
+            ? [{ id: 'a' }, { id: 'b' }]
+            : [{ id: 'b' }, { id: 'c' }]
+        return []
+      },
+      async db => {
+        const dated = [
+          { ...first, birthDate: '2015-08-14' },
+          { ...next, birthDate: null }
+        ]
+        const { rows } = await previewEnrollment(
+          db,
+          actor,
+          'league',
+          'day',
+          dated
+        )
+        expect(historyCalls).deep.eq([['a', 'b', 'c']])
+        expect(registrationCalls).deep.eq([['a', 'b', 'c']])
+        expect(rows[0].matches.map(m => [m.userId, m.sources])).deep.eq([
+          ['a', ['Demo Hawks']],
+          ['b', undefined]
+        ])
+        expect(rows[1].matches.map(m => [m.userId, m.sources])).deep.eq([
+          ['b', undefined],
+          ['c', ['Demo Eagles']]
+        ])
+        const reply = await commitEnrollment(db, actor, 'league', 'day', {
+          key: 'dated',
+          rows: [
+            { ...rows[0], action: 'match', userId: 'a' },
+            { ...rows[1], action: 'create' }
+          ]
+        })
+        expect(reply).deep.include({ version: 11 })
+        expect(historyCalls).length(2)
+        expect(registrationCalls).length(2)
+        expect(saved).deep.eq([
+          [
+            { userId: 'a', birthDate: '2015-08-14' },
+            { userId: 'new', birthDate: null }
+          ]
+        ])
       }
     )
   })
