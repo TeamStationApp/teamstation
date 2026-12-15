@@ -14,7 +14,13 @@ import type {
   AssessmentSummary,
   ResultQuery
 } from '../../common/leagueAssessments'
-import { Button, ListCard, ListRow, Screen } from '../components'
+import {
+  Button,
+  ListCard,
+  ListRow,
+  Screen,
+  TextWidthButton
+} from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
@@ -107,6 +113,7 @@ export function LeagueAssessmentsScreen({
   } | null>(null)
   const [rename, setRename] = useState<string | null>(null)
   const [closing, setClosing] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [player, setPlayer] = useState<PlayerEdit | null>(null)
   const [numbered, setNumbered] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -141,6 +148,7 @@ export function LeagueAssessmentsScreen({
         setRemove(null)
         setRename(null)
         setClosing(false)
+        setStarting(false)
         setPlayer(null)
         setMatchChoice(null)
         enrollment.current = null
@@ -320,10 +328,14 @@ export function LeagueAssessmentsScreen({
   const dismissClosure = (): void => {
     if (!saving.current) setClosing(false)
   }
+  const dismissStart = (): void => {
+    if (!saving.current) setStarting(false)
+  }
   const state = async (next: AssessmentSummary['state']): Promise<void> => {
     if (info == null) return
     await api.update(leagueId, info.id, { version: info.version, state: next })
     setClosing(false)
+    setStarting(false)
     await load()
   }
   // Those of `removed` with saved ratings or notes leave only once the
@@ -423,36 +435,41 @@ export function LeagueAssessmentsScreen({
   let content: React.ReactNode
   if (recordId == null) {
     content = (
-      <ScrollView keyboardShouldPersistTaps="handled">
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: theme.rem(0.7) }}
+      >
         <UmpireHeading>Player Assessments</UmpireHeading>
+        {list != null && list.assessments.length > 0 && (
+          <ListCard>
+            {list.assessments.map(item => (
+              <ListRow
+                key={item.id}
+                title={item.name}
+                subtitle={
+                  item.playerCount +
+                  ' players · ' +
+                  item.assessorCount +
+                  ' assessors'
+                }
+                badgeLabel={item.state}
+                onPress={() => {
+                  onOpen(item.id, 'overview')
+                }}
+              />
+            ))}
+          </ListCard>
+        )}
+        {list?.assessments.length === 0 && (
+          <Text style={s.hint}>No assessments yet.</Text>
+        )}
         {list?.canAdmin === true && (
-          <Button
+          <TextWidthButton
             label="Create assessment"
             onPress={() => {
               setCreate({ id: randomUuid(), name: '' })
             }}
           />
-        )}
-        <ListCard>
-          {list?.assessments.map(item => (
-            <ListRow
-              key={item.id}
-              title={item.name}
-              subtitle={
-                item.playerCount +
-                ' players · ' +
-                item.assessorCount +
-                ' assessors'
-              }
-              badgeLabel={item.state}
-              onPress={() => {
-                onOpen(item.id, 'overview')
-              }}
-            />
-          ))}
-        </ListCard>
-        {list?.assessments.length === 0 && (
-          <Text style={s.hint}>No assessments yet.</Text>
         )}
       </ScrollView>
     )
@@ -698,31 +715,6 @@ export function LeagueAssessmentsScreen({
               ' · ' +
               new Date(info.closedAt).toLocaleString()}
         </Text>
-        {info.assigned && info.state === 'open' && (
-          <Button
-            label={
-              (info.started ? 'Continue' : 'Start') + ' player assessments'
-            }
-            onPress={() => {
-              open('entry')
-            }}
-          />
-        )}
-        <Button
-          label="View assessment results"
-          kind={
-            info.assigned && info.state === 'open' ? 'secondary' : 'primary'
-          }
-          onPress={() => {
-            open('results')
-          }}
-        />
-        {info.assigned && info.myRatedPlayerCount != null && (
-          <Text style={s.hint}>
-            Your progress · {info.myRatedPlayerCount} of {info.playerCount}{' '}
-            {info.playerCount === 1 ? 'player' : 'players'} rated by you
-          </Text>
-        )}
         {info.canAdmin && (
           <ListCard>
             {active &&
@@ -753,30 +745,54 @@ export function LeagueAssessmentsScreen({
             open('assessors')
           })}
         </ListCard>
+        <ListCard>
+          {info.assigned && info.state === 'open' && (
+            <ListRow
+              title="Do player assessments"
+              subtitle="Start or continue assessing chosen players."
+              subtitleNumberOfLines={2}
+              disabled={busy}
+              onPress={() => {
+                open('entry')
+              }}
+            />
+          )}
+          {row('View assessment results', () => {
+            open('results')
+          })}
+        </ListCard>
+        {info.assigned &&
+          info.state === 'open' &&
+          info.myRatedPlayerCount != null && (
+            <Text style={s.hint}>
+              Your progress · {info.myRatedPlayerCount} of {info.playerCount}{' '}
+              {info.playerCount === 1 ? 'player' : 'players'} rated by you
+            </Text>
+          )}
         {info.canAdmin && info.state === 'setup' && (
           <>
             {needsNumeric && (
               <Text style={s.hint}>
-                Define at least one numeric rating before opening.
+                Define at least one numeric rating before starting.
               </Text>
             )}
-            <Button
-              label="Open assessment"
+            <TextWidthButton
+              label="Start assessments"
+              color={theme.addActionColor}
               disabled={needsNumeric}
-              busy={busy}
               onPress={() => {
-                act(async () => {
-                  await state('open')
-                })
+                setError('')
+                setStarting(true)
               }}
             />
           </>
         )}
         {info.canAdmin && info.state === 'open' && (
-          <Button
-            label="Close assessment"
-            kind="secondary"
+          <TextWidthButton
+            label="Complete and finalize assessment"
+            color={theme.addActionColor}
             onPress={() => {
+              setError('')
               setClosing(true)
             }}
           />
@@ -997,19 +1013,47 @@ export function LeagueAssessmentsScreen({
           </DialogStack>
         </PickerDialog>
       )}
+      {starting && (
+        <PickerDialog onClose={dismissStart}>
+          <DialogStack>
+            <UmpireHeading>Start this assessment?</UmpireHeading>
+            <Text style={s.text}>
+              Once it starts, its ratings are locked and can't be changed.
+              Assessors can then rate the chosen players.
+            </Text>
+            {error !== '' && <Text style={s.error}>{error}</Text>}
+            <Button
+              testID="assessment-start-confirm"
+              label="Start assessments"
+              color={theme.addActionColor}
+              busy={busy}
+              onPress={() => {
+                act(async () => {
+                  await state('open')
+                })
+              }}
+            />
+            <CancelAction disabled={busy} onPress={dismissStart} />
+          </DialogStack>
+        </PickerDialog>
+      )}
       {closing && (
         <PickerDialog onClose={dismissClosure}>
           <DialogStack>
-            <UmpireHeading>Closing this assessment is permanent</UmpireHeading>
+            <UmpireHeading>
+              Completing this assessment is permanent
+            </UmpireHeading>
             <Text style={s.text}>
-              The player pool, assessor assignments, rubric, readings, notes and
-              inclusion will become read-only. This assessment cannot be
+              The player pool, assessor assignments, ratings, readings, notes
+              and inclusion will become read-only. This assessment cannot be
               reopened.
             </Text>
             {error !== '' && <Text style={s.error}>{error}</Text>}
             <Button
-              label="Permanently close assessment"
-              color={theme.dangerColor}
+              small
+              testID="assessment-finalize-confirm"
+              label="Complete and finalize assessment"
+              color={theme.addActionColor}
               busy={busy}
               onPress={() => {
                 act(async () => {
@@ -1017,11 +1061,7 @@ export function LeagueAssessmentsScreen({
                 })
               }}
             />
-            <CancelAction
-              destructivePrimary
-              disabled={busy}
-              onPress={dismissClosure}
-            />
+            <CancelAction disabled={busy} onPress={dismissClosure} />
           </DialogStack>
         </PickerDialog>
       )}
