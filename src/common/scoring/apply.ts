@@ -541,6 +541,7 @@ function filePartialResult(ctx: Ctx): void {
     if (batter?.decision === 'pending') setBase(ctx, batter.playerId, 0)
   }
   fileChoiceMovements(ctx)
+  fileThirdOutChoiceBatter(ctx)
   filePlay(ctx)
 }
 
@@ -661,10 +662,46 @@ function fileChoiceMovements(ctx: Ctx): void {
     }
 }
 
+/**
+ * A fielder's choice whose putout made the third out never reaches
+ * `commitChoiceIfResolved`, so the batter, safe on the play, has no row. File
+ * his, safe at the base he was sent to, or at first when he was never called,
+ * whether the play closes or the game ends on it. Other runners' safe advances
+ * stay unfiled: the half is over.
+ */
+function fileThirdOutChoiceBatter(ctx: Ctx): void {
+  const pending = ctx.state.pending
+  if (
+    pending?.outcome !== "Fielder's Choice" ||
+    pending.choiceApplied === true ||
+    line(ctx).outs < 3
+  )
+    return
+  const batter = pending.movements.find(move => move.from === 0)
+  if (batter == null || batter.decision === 'out') return
+  const filed = current(ctx)
+    .runners.slice(pending.originalRunnerRecordCount)
+    .some(
+      runner =>
+        runner.details.runner.id === batter.playerId &&
+        runner.movement.start === 0
+    )
+  if (filed) return
+  const safe =
+    batter.decision === 'safe' && batter.to >= 1 && batter.to <= 3
+      ? batter
+      : { ...batter, to: 1, decision: 'safe' as const }
+  recordRunner(ctx, safe, {
+    reason: pending.outcome,
+    credits: fielded(ctx, safe)
+  })
+}
+
 /** Ends the decided play, moves the order on, and brings up the next batter. */
 function closePlay(ctx: Ctx): void {
   const state = ctx.state
   if (state.pending?.answeredChoice != null) fileChoiceMovements(ctx)
+  fileThirdOutChoiceBatter(ctx)
   refineEventType(current(ctx), state.pending)
   filePlay(ctx)
   const battingLineup = state.liveData.boxscore.teams[battingSide(state)]

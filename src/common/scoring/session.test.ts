@@ -2838,7 +2838,8 @@ describe('a scoring session', function () {
         ])
       ).deep.equals([
         [3, true, undefined],
-        [4, false, 3]
+        [4, false, 3],
+        [6, false, undefined]
       ])
       expect(store.plays.get(9999)!.play.result.awayScore).equals(1)
     })
