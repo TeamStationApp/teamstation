@@ -1920,7 +1920,7 @@
   "src/server/stats/fixtures/divisionAnswers.json:594",
   "src/server/stats/fixtures/divisionAnswers.json:698",
   "src/server/stats/rows.ts:15",
-  "src/server/stats/splits.ts:14",
+  "src/server/stats/splits.ts:22",
   "src/server/teams/createTeam.ts:31",
   "src/server/tess/agent.integration.test.ts:1642",
   "src/server/tess/agent.integration.test.ts:1648",
