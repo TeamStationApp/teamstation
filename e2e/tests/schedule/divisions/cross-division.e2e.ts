@@ -52,7 +52,7 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
     )
     expect(stats.status).equals(200)
     return (stats.body.batting as Array<Record<string, any>>).find(
-      line => line.shortName === 'Demo C'
+      line => line.userId === child
     )
   }
   /** Demo Comets' row of C's standings. */
@@ -83,8 +83,13 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
   }
 
   // Before: the child's division line is the world's one game.
-  expect(await childLine()).includes({ pa: 4, ab: 3, h: 2 })
+  const first = await childLine()
+  expect(first, "the world's child's batting line").not.equals(undefined)
+  expect(first).includes({ pa: 4, ab: 3, h: 2 })
+  // The name the Stats tab shows the admin for the child.
+  const shortName = first!.shortName as string
   const before = await cometsRow()
+  expect(before, "Demo Comets' standings row").not.equals(undefined)
   expect(before).includes({ w: 2, l: 0 })
 
   // C and B share Demo Regular's season; Demo Wolves plays in B.
@@ -142,9 +147,9 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
 
   // The child's line in it counts in C's stats.
   await tap(web, 'Stats', 'tab')
-  await contains(web, 'Demo C')
+  await contains(web, shortName)
   await ctx.checkpoint('c-stats-include-b-game', {
-    expect: [{ text: holding('Demo C') }],
+    expect: [{ text: holding(shortName) }],
     readBack: async () => {
       expect(await childLine()).includes({ pa: 7, ab: 6, h: 3 })
       const player = await apiAs(
