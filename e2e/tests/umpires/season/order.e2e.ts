@@ -6,18 +6,26 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { webEdgeSteps } from '../../../rigs/league/edgeDrag'
 import {
   requirements,
   schedule,
   seasonPriority
 } from '../../../rigs/umpires/api'
+import { seasonList, seedSeasons } from '../../../rigs/umpires/seasonEdge'
 import {
   addFallMinors,
   insert,
   newId,
   stackSql
 } from '../../../rigs/umpires/seed'
-import { moved, openPath, signedIn, WIDE } from '../../../rigs/umpires/session'
+import {
+  moved,
+  NARROW,
+  openPath,
+  signedIn,
+  WIDE
+} from '../../../rigs/umpires/session'
 import { focus, tapCss, until } from '../../../rigs/umpires/web'
 
 /**
@@ -25,7 +33,9 @@ import { focus, tapCss, until } from '../../../rigs/umpires/web'
  * season list's upper right, a reorder mode with grips, a red Cancel and a
  * Save, a drag that Cancel undoes and Save keeps (stored as 1, 2, 3), the
  * schedule's Season 1→9 and 9→1 sorts following it, and the same order made
- * from the keyboard.
+ * from the keyboard. At phone width with touch, on sixteen seasons (E10): a
+ * swipe on a season scrolls the page, a long press or the grip lifts it, the
+ * page holds still under it, and scrolls slowly at its top and bottom edges.
  */
 
 const READ_ORDER = ['Demo Regular', 'Fall Minors', 'Spring Majors']
@@ -101,11 +111,13 @@ const sortTap = async (web: WebSession): Promise<void> => {
   await tapCss(web, '[data-testid="season-priority-sort"]')
 }
 
-async function reorderMode(web: WebSession): Promise<void> {
+async function reorderMode(web: WebSession, seasons = 3): Promise<void> {
   await sortTap(web)
   await until(
     web,
-    () => document.querySelectorAll('[data-roster-grip]').length === 3
+    (count: number) =>
+      document.querySelectorAll('[data-roster-grip]').length === count,
+    seasons
   )
 }
 
@@ -162,6 +174,10 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/umpires/UmpireRequirementsScreen.tsx',
+    'src/app/components/Screen.tsx',
+    'src/app/scoring/RosterDragContext.tsx',
+    'src/app/scoring/rosterGesture.ts',
+    'src/app/scoring/edgeScroll.ts',
     'src/server/umpires/scheduleOrder.ts',
     'src/server/umpires/admin.ts'
   ],
@@ -169,7 +185,11 @@ export default defineHarness({
   fixtures: ['umpire-league'],
   exclusive: false,
   surfaces: {
-    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+    // The covered drag engine is the scoring screens' too: a GPU.
+    'web-chromium': {
+      devices: [],
+      browser: { role: 'browser', needs: ['gpu'] }
+    }
   },
   services: [],
   apps: [],
@@ -180,6 +200,19 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
+    // E10 on the web: sixteen seasons at phone width, by touch.
+    'hold-grip-and-edge-scroll': async ctx => {
+      const world = await ctx.fixture('umpire-league')
+      const order = await seedSeasons(ctx, world)
+      const web = await signedIn(ctx, world, 'ada', NARROW, {
+        touch: NARROW,
+        path: order.path
+      })
+      await until(web, () => document.body.innerText.includes('Winter Majors'))
+      await reorderMode(web, order.seasons.length)
+      await webEdgeSteps(ctx, web, seasonList(ctx, order), order.seasons)
+    },
+
     // 1 and 2: Sort at the list's upper right; its reorder mode.
     'sort-and-mode': async ctx => {
       const opened = await openOrder(ctx)
