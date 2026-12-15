@@ -147,7 +147,7 @@ async function preview(
   for (const id of [...assessmentIds].sort()) {
     const record = await lockedAssessment(trx, draft.league_id, id, false)
     if (record.state === 'setup')
-      throw conflict('Choose an open, completed or closed assessment')
+      throw conflict('Choose an open or closed assessment')
     sources.push({
       id,
       name: record.name,

@@ -1,6 +1,10 @@
 import type { Kysely, Selectable, Transaction } from 'kysely'
 
-import { makePlayerRater, numericRating } from '../../common/assessmentRubric'
+import {
+  makePlayerRater,
+  numericRating,
+  type RatingDefinition
+} from '../../common/assessmentRubric'
 import { notFound } from '../../common/errors'
 import type {
   AssessmentDetail,
@@ -18,7 +22,7 @@ import type { Database } from '../db/database'
 import { shortNamesOf } from '../users/nameBook'
 import { isSpoken, readerOf } from '../users/readerNames'
 import {
-  eligibleAssessor,
+  eligibleAssessorOne,
   leagueAssessmentAccess,
   lockedAssessment
 } from './access'
@@ -26,6 +30,15 @@ import {
 type AssessmentRow = Selectable<Database['league_assessments']>
 type EntryRow = Selectable<Database['assessment_entries']>
 type InclusionRow = Selectable<Database['assessment_inclusions']>
+
+/** A rubric saved before ratings locked at the start may carry a retired review flag. */
+function storedRating(
+  row: RatingDefinition & { requiresReviewedDefinition?: unknown }
+): RatingDefinition {
+  const rating = { ...row }
+  delete rating.requiresReviewedDefinition
+  return rating
+}
 
 function summary(
   a: AssessmentRow,
@@ -161,7 +174,7 @@ async function detail(
       .selectFrom('users')
       .select('id')
       .where('id', '=', actor.userId)
-      .where(eligibleAssessor(a.league_id))
+      .where(eligibleAssessorOne(a.league_id))
       .executeTakeFirst()) != null
   // Only the assessor's overview needs this count. A draft source is restricted
   // to imported players and never exposes assessment-wide progress.
@@ -192,8 +205,8 @@ async function detail(
         ? ((await shortNamesOf(trx, [a.closed_by])).get(a.closed_by) ?? null)
         : (closer?.display_name ?? null)
     ),
-    rubric: a.rubric,
-    rubricLocked: a.first_entry_at != null || a.state === 'closed',
+    rubric: a.rubric.map(storedRating),
+    rubricLocked: a.state !== 'setup',
     canAdmin: admin,
     assigned,
     ...(progress == null ? {} : { myRatedPlayerCount: Number(progress.rated) }),
@@ -274,37 +287,54 @@ export function assessmentResultRows(
   })
 }
 
+/**
+ * The assessment, for one who may view it. With `playerIds`, its players are
+ * only those of them it holds, as a draft source's are.
+ */
 export async function readAssessment(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  id: string
+  id: string,
+  playerIds?: readonly string[]
 ): Promise<AssessmentDetail> {
   return await atomic(db, async trx => {
     const a = await lockedAssessment(trx, leagueId, id, false)
     const access = await leagueAssessmentAccess(trx, actor, leagueId)
     if (!access.view) throw notFound()
-    return await detail(trx, actor, a, access.admin)
+    return await detail(trx, actor, a, access.admin, playerIds)
   })
 }
 
+/**
+ * The assessment's results. With `playerIds` (never empty), only those
+ * players' rows are read and answered: Add players asks about the few it is
+ * removing, not the whole pool's ratings.
+ */
 export async function readAssessmentResults(
   db: Kysely<Database>,
   actor: Actor,
   leagueId: string,
-  id: string
+  id: string,
+  playerIds?: readonly string[]
 ): Promise<AssessmentResults> {
   return await atomic(db, async trx => {
-    const assessment = await readAssessment(trx, actor, leagueId, id)
+    const assessment = await readAssessment(trx, actor, leagueId, id, playerIds)
     const entries = await trx
       .selectFrom('assessment_entries')
       .selectAll()
       .where('assessment_id', '=', id)
+      .$if(playerIds != null, query =>
+        query.where('player_id', 'in', playerIds ?? [])
+      )
       .execute()
     const switches = await trx
       .selectFrom('assessment_inclusions')
       .selectAll()
       .where('assessment_id', '=', id)
+      .$if(playerIds != null, query =>
+        query.where('player_id', 'in', playerIds ?? [])
+      )
       .execute()
     return {
       assessment,
