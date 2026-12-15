@@ -36,6 +36,7 @@
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
+- fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
 
 ## 1.6.0 (2026-12-11)
 

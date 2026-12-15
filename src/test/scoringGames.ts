@@ -90,6 +90,37 @@ export const endHalf: ScoringAction = {
   keepAtBat: true
 }
 
+/** A steal of `runner` to `to`, between pitches. */
+export function steal(runner: number, to: '2B' | '3B' | 'home'): ScoringAction {
+  return { type: 'baseRunning', kind: 'steal', runner, to, fielders: [] }
+}
+
+/**
+ * Runners on first (2) and third (1) with nobody out and batter 3 up: a walk,
+ * two steals, and another walk.
+ */
+export function cornersBeforeSteals(): GameState {
+  return walk(after(walk(game()), steal(1, '2B'), steal(1, '3B')))
+}
+
+/**
+ * The scorer records a strike (or, with `pitch` false, nothing) to batter 3,
+ * a steal of home by 1 and a steal of second by 2, then ends the half with
+ * `end`: the app's End half, which keeps the at-bat, unless told otherwise.
+ */
+export function stealsThenEndHalf(
+  end: ScoringAction = endHalf,
+  pitch = true
+): GameState {
+  return after(
+    cornersBeforeSteals(),
+    ...(pitch ? [strike] : []),
+    steal(1, 'home'),
+    steal(2, '2B'),
+    end
+  )
+}
+
 /** Closes a decided play, as the scorer's next action would. */
 export function closed(state: GameState): GameState {
   return nextDecision(state) === 'close' ? after(state, close) : state

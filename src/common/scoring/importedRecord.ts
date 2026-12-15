@@ -1,7 +1,7 @@
 import { type CurrentPlay, type GumboPlay, isRealPlay } from '../gumboPlay'
 import { pitchCode } from '../pitchStrike'
 import type { Destination, ResultType, ScoringAction } from './actions'
-import { applyAction } from './apply'
+import { applyAction, atBatUnderWay } from './apply'
 import { actionForReplay, recordOf, type TeamStationRecord } from './gumbo'
 import { baseIds, freshGame, newSetup, type RosterPlayer } from './lineup'
 import { PITCH_TYPES, type PitchType } from './pitchType'
@@ -773,6 +773,20 @@ class Converting {
   }
 }
 
+/**
+ * Ends the half as the app's End half button does, keeping the at-bat: a
+ * running play the scorer left open, such as a steal of home, is filed with
+ * its runner rows, so its run stays on a play. The engine refuses that while
+ * a ball in play waits for its result; the half is then ended without
+ * keeping the at-bat, as an older record's end of the half was.
+ */
+function endHalf(game: Converting): boolean {
+  return (
+    game.try({ type: 'gameFlow', kind: 'endHalf', keepAtBat: true }) ||
+    game.try({ type: 'gameFlow', kind: 'endHalf' })
+  )
+}
+
 function battingSide(state: GameState): Side {
   return state.liveData.linescore.isTopInning ? 'away' : 'home'
 }
@@ -938,41 +952,53 @@ function situate(
     ...(wantPitcher == null ? {} : { pitcher: wantPitcher }),
     bases
   }
+  // The play begins the next half, as after a third out the scorer never
+  // recorded.
+  const next =
+    want.top === !have.top &&
+    want.inning === (have.top ? have.inning : have.inning + 1)
+  const endedHalf = (): boolean => {
+    if (!(halfChanged && next && game.state.pending == null && endHalf(game)))
+      return false
+    game.notes.push('half ended')
+    lineupFor(game, batter, pitcher)
+    // The feed's batter bats, though another is due: one already in the
+    // order is not put there by `lineupFor`.
+    const due = dueOf(game.state).batter
+    const named =
+      batter != null &&
+      batter !== due &&
+      game.state.liveData.boxscore.teams[side].battingOrder.includes(batter)
+        ? batter
+        : due
+    if (named !== due || !sameSituation(situationOf(game.state), want)) {
+      if (
+        !game.try({
+          ...override,
+          ...(named == null ? {} : { batter: named }),
+          bases: want.bases.map(id =>
+            id != null && batting.has(id) && id !== named ? id : null
+          )
+        })
+      )
+        game.notes.push('override refused')
+    }
+    return true
+  }
+  // An at-bat under way, such as a steal of home, is kept on a play of its
+  // own by ending the half as the End half button does; an override that
+  // changed the half would start a new appearance and drop it. What still
+  // differs is put right within the new half.
+  const open = game.state.liveData.plays.currentPlay
+  if (open != null && atBatUnderWay(open) && endedHalf()) return
   if (game.try(override)) {
     if (halfChanged) lineupFor(game, batter, pitcher)
     game.notes.push(...differences(have, want))
     return
   }
   // A side no play names a pitcher for cannot be put in the field by an
-  // override. When the play begins the next half, as after a third out the
-  // scorer never recorded, the half is ended instead, and what still differs
-  // is put right within the new one.
-  const next =
-    want.top === !have.top &&
-    want.inning === (have.top ? have.inning : have.inning + 1)
-  if (
-    halfChanged &&
-    next &&
-    game.state.pending == null &&
-    game.try({ type: 'gameFlow', kind: 'endHalf' })
-  ) {
-    game.notes.push('half ended')
-    lineupFor(game, batter, pitcher)
-    if (!sameSituation(situationOf(game.state), want)) {
-      const now = dueOf(game.state)
-      if (
-        !game.try({
-          ...override,
-          ...(now.batter == null ? {} : { batter: now.batter }),
-          bases: want.bases.map(id =>
-            id != null && batting.has(id) && id !== now.batter ? id : null
-          )
-        })
-      )
-        game.notes.push('override refused')
-    }
-    return
-  }
+  // override: the half is ended instead.
+  if (endedHalf()) return
   game.notes.push('override refused')
 }
 
@@ -1664,8 +1690,7 @@ function convertPlay(
           ...differences(have, scoreOnly).map(note => `after: ${note}`)
         )
     }
-    if (halfLeftOpen && game.try({ type: 'gameFlow', kind: 'endHalf' }))
-      game.notes.push('after: half ended')
+    if (halfLeftOpen && endHalf(game)) game.notes.push('after: half ended')
   }
   const times = game.taken.map(taken => taken.time)
   const record: TeamStationRecord = {

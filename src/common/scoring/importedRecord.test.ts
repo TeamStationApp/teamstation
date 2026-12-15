@@ -1489,3 +1489,338 @@ describe('an outside feed', function () {
     expect(pitchesOf(converted.state)).deep.equals(storedPitches(plays))
   })
 })
+
+describe('a half the converter ends after a steal of home', function () {
+  const triple = (index: number, batter: number): GumboPlay =>
+    play({
+      index,
+      batter,
+      eventType: 'triple',
+      outs: 0,
+      events: [pitch('X', { hitData: { trajectory: 'line_drive' } })],
+      runners: [runner({ id: batter, end: '3B', event: 'triple' })]
+    })
+  const stealOfHome: Event = action(
+    { code: 'stolen_base', eventType: 'stolen_base_home' },
+    { index: 1, isBaseRunningPlay: true }
+  )
+  const stoleHome = (id: number): Event => ({
+    ...runner({ id, start: '3B', end: 'score', event: 'stolen_base_home' }),
+    details: { runner: { id }, eventType: 'stolen_base_home', playIndex: 1 }
+  })
+  /** The bottom of the first, whose fielders no play names a pitcher for. */
+  const bottomWalk = (index: number, away: number): GumboPlay => {
+    const walk = play({
+      index,
+      half: 'bottom',
+      batter: 11,
+      eventType: 'walk',
+      outs: 0,
+      away,
+      balls: 4,
+      events: [pitch('B'), pitch('B'), pitch('B'), pitch('B')],
+      runners: [runner({ id: 11, end: '1B', event: 'walk' })]
+    })
+    return asGumboPlay({
+      ...walk,
+      matchup: { ...walk.matchup, pitcher: { id: null } }
+    })
+  }
+  const strikeouts = (): GumboPlay[] =>
+    [1, 2].map(n =>
+      play({
+        index: n,
+        batter: n + 1,
+        eventType: 'strikeout',
+        outs: n,
+        strikes: 3,
+        events: [pitch('C'), pitch('C'), pitch('C')],
+        runners: [runner({ id: n + 1, out: true, event: 'strikeout' })]
+      })
+    )
+  const rows = (
+    item: GameState['liveData']['plays']['allPlays'][number]
+  ): unknown[][] =>
+    item.runners.map(row => [
+      row.details.runner.id,
+      row.movement.start,
+      row.movement.end,
+      row.details.movementReason
+    ])
+  const endsOfHalf = (converted: Converted): unknown[] =>
+    [...converted.records.values()].flatMap(record =>
+      record.actions.filter(a => a.type === 'gameFlow' && a.kind === 'endHalf')
+    )
+
+  it('I1 keeps the steal on a play when the next half begins with no third out recorded', function () {
+    const plays = [
+      triple(0, 1),
+      play({
+        index: 1,
+        batter: 2,
+        eventType: 'stolen_base_home',
+        outs: 0,
+        away: 1,
+        strikes: 1,
+        events: [pitch('C'), stealOfHome],
+        runners: [stoleHome(1)]
+      }),
+      bottomWalk(2, 1)
+    ]
+    const converted = convert(plays)
+    const filed = converted.state.liveData.plays.allPlays
+    expect(filed.map(item => item.result.eventType)).deep.equals([
+      'triple',
+      'stolen_base_home'
+    ])
+    expect(rows(filed[1])).deep.equals([[1, 3, 4, 'Steal']])
+    expect(filed[1].result.awayScore).equals(1)
+    expect(converted.state.liveData.linescore.teams.away.runs).equals(1)
+    expect(endsOfHalf(converted)).deep.equals([
+      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+    ])
+    expect(converted.corrections.at(-1)?.notes).include('half ended')
+  })
+
+  it('I1 keeps the steal on a play when the next half names its pitcher', function () {
+    // As a feed has it: the next half's first play names the pitcher, so an
+    // override could change the half, and would drop the open at-bat.
+    const plays = [
+      triple(0, 1),
+      play({
+        index: 1,
+        batter: 2,
+        eventType: 'stolen_base_home',
+        outs: 0,
+        away: 1,
+        strikes: 1,
+        events: [pitch('C'), stealOfHome],
+        runners: [stoleHome(1)]
+      }),
+      play({
+        index: 2,
+        half: 'bottom',
+        batter: 11,
+        eventType: 'walk',
+        outs: 0,
+        away: 1,
+        balls: 4,
+        events: [pitch('B'), pitch('B'), pitch('B'), pitch('B')],
+        runners: [runner({ id: 11, end: '1B', event: 'walk' })]
+      })
+    ]
+    const converted = convert(plays)
+    const filed = converted.state.liveData.plays.allPlays
+    expect(filed.map(item => item.result.eventType)).deep.equals([
+      'triple',
+      'stolen_base_home',
+      'walk'
+    ])
+    expect(rows(filed[1])).deep.equals([[1, 3, 4, 'Steal']])
+    expect(filed[1].result.awayScore).equals(1)
+    expect(filed[2].matchup.pitcher.id).equals(AWAY_PITCHER)
+    expect(converted.state.liveData.linescore.teams.away.runs).equals(1)
+    expect(endsOfHalf(converted)).deep.equals([
+      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+    ])
+    expect(converted.corrections.at(-1)?.notes).include('half ended')
+  })
+
+  it("I1 bats the feed's batter when the next half begins with someone other than the one due", function () {
+    // The home side bats 11, 12 and 13 in the first, so 11 is due in the
+    // second; the feed has 13 lead off, after a top half left open on a
+    // steal of home.
+    const out = (
+      index: number,
+      batter: number,
+      outs: number,
+      half: 'top' | 'bottom',
+      inning: number,
+      away: number
+    ): GumboPlay =>
+      play({
+        index,
+        inning,
+        half,
+        batter,
+        eventType: 'strikeout',
+        outs,
+        away,
+        strikes: 3,
+        events: [pitch('C'), pitch('C'), pitch('C')],
+        runners: [runner({ id: batter, out: true, event: 'strikeout' })]
+      })
+    const plays = [
+      out(0, 1, 1, 'top', 1, 0),
+      out(1, 2, 2, 'top', 1, 0),
+      out(2, 3, 3, 'top', 1, 0),
+      out(3, 11, 1, 'bottom', 1, 0),
+      out(4, 12, 2, 'bottom', 1, 0),
+      out(5, 13, 3, 'bottom', 1, 0),
+      play({
+        index: 6,
+        inning: 2,
+        batter: 4,
+        eventType: 'triple',
+        outs: 0,
+        events: [pitch('X', { hitData: { trajectory: 'line_drive' } })],
+        runners: [runner({ id: 4, end: '3B', event: 'triple' })]
+      }),
+      play({
+        index: 7,
+        inning: 2,
+        batter: 5,
+        eventType: 'stolen_base_home',
+        outs: 0,
+        away: 1,
+        strikes: 1,
+        events: [pitch('C'), stealOfHome],
+        runners: [stoleHome(4)]
+      }),
+      play({
+        index: 8,
+        inning: 2,
+        half: 'bottom',
+        batter: 13,
+        eventType: 'walk',
+        outs: 0,
+        away: 1,
+        balls: 4,
+        events: [pitch('B'), pitch('B'), pitch('B'), pitch('B')],
+        runners: [runner({ id: 13, end: '1B', event: 'walk' })]
+      })
+    ]
+    const converted = convert(plays)
+    const filed = converted.state.liveData.plays.allPlays
+    expect(
+      filed
+        .slice(6)
+        .map(item => [item.result.eventType, item.matchup.batter.id])
+    ).deep.equals([
+      ['triple', 4],
+      ['stolen_base_home', 5],
+      ['walk', 13]
+    ])
+    expect(rows(filed[7])).deep.equals([[4, 3, 4, 'Steal']])
+    expect(endsOfHalf(converted)).deep.equals([
+      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+    ])
+    expect(converted.corrections.at(-1)?.notes).include('half ended')
+  })
+
+  it('I2 keeps the steal on a play when the stored third out leaves the half open', function () {
+    const plays = [
+      triple(0, 1),
+      ...strikeouts(),
+      play({
+        index: 3,
+        batter: 4,
+        eventType: 'stolen_base_home',
+        outs: 3,
+        away: 1,
+        strikes: 1,
+        events: [pitch('C'), stealOfHome],
+        runners: [stoleHome(1)]
+      })
+    ]
+    const converted = convert(plays)
+    const filed = converted.state.liveData.plays.allPlays
+    expect(filed).length(4)
+    expect(filed[3].result.eventType).equals('stolen_base_home')
+    expect(rows(filed[3])).deep.equals([[1, 3, 4, 'Steal']])
+    expect(filed[3].result.awayScore).equals(1)
+    expect(converted.state.liveData.linescore.isTopInning).equals(false)
+    expect(endsOfHalf(converted)).deep.equals([
+      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+    ])
+    expect(converted.corrections.at(-1)?.notes).deep.equals([
+      'after: half ended'
+    ])
+  })
+
+  it('I4 files a pitch-only at-bat left at the change of half as its own play', function () {
+    // Two pitches, a wild pitch that moved nobody, then the next half with no
+    // third out. The half ends keeping the at-bat, as the End half button
+    // does: the stored play keeps a play of its own, at its own index, where
+    // an end of the half that dropped the at-bat left it none.
+    const plays = [
+      triple(0, 1),
+      play({
+        index: 1,
+        batter: 2,
+        eventType: 'wild_pitch',
+        outs: 0,
+        balls: 2,
+        events: [pitch('B'), pitch('B')]
+      }),
+      bottomWalk(2, 0)
+    ]
+    const converted = convert(plays)
+    const filed = converted.state.liveData.plays.allPlays
+    expect(
+      filed.map(item => [
+        item.about.atBatIndex,
+        item.about.halfInning,
+        item.matchup.batter.id,
+        item.result.eventType,
+        item.playEvents.length
+      ])
+    ).deep.equals([
+      [0, 'top', 1, 'triple', 1],
+      [1, 'top', 2, 'ts_at_bat_ended', 2]
+    ])
+    expect(rows(filed[1])).deep.equals([])
+    expect(converted.state.liveData.linescore.isTopInning).equals(false)
+    expect(endsOfHalf(converted)).deep.equals([
+      { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+    ])
+    expect(converted.corrections.map(item => item.atBatIndex)).deep.equals([2])
+    expect(converted.corrections[0].notes).include('half ended')
+  })
+
+  it('I3 still converts a half ended after a ball in play it could not finish', function () {
+    // The single's called strike after the ball in play is refused; the
+    // play is put right, and the stored third out ends the half.
+    const plays = [
+      ...[1, 2].map(n =>
+        play({
+          index: n - 1,
+          batter: n,
+          eventType: 'strikeout',
+          outs: n,
+          strikes: 3,
+          events: [pitch('C'), pitch('C'), pitch('C')],
+          runners: [runner({ id: n, out: true, event: 'strikeout' })]
+        })
+      ),
+      play({
+        index: 2,
+        batter: 3,
+        eventType: 'single',
+        outs: 3,
+        events: [
+          pitch('X', { hitData: { trajectory: 'line_drive' } }),
+          pitch('S')
+        ],
+        runners: []
+      }),
+      bottomWalk(3, 0)
+    ]
+    const converted = convert(plays)
+    expect(converted.corrections).deep.equals([
+      {
+        atBatIndex: 2,
+        notes: [
+          'refused pitch: A ball in play needs its result',
+          'after: half ended'
+        ]
+      },
+      {
+        atBatIndex: 3,
+        notes: ['refused pitch: Choose the next batter first', 'after: bases']
+      }
+    ])
+    const line = converted.state.liveData.linescore
+    expect([line.currentInning, line.isTopInning]).deep.equals([1, false])
+  })
+})

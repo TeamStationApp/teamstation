@@ -2,10 +2,18 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import type { GumboPlay } from '../../common/gumboPlay'
+import type { ScoringAction } from '../../common/scoring/actions'
 import { FINAL_INDEX } from '../../common/scoring/document'
+import endHalfSteals from '../../common/scoring/fixtures/endHalfSteals.game.json'
 import thirdOutChoice from '../../common/scoring/fixtures/thirdOutChoice.games.json'
 import { foldPlay, recordOf, replayPlays } from '../../common/scoring/gumbo'
-import type { GameState, GameTeam, Side } from '../../common/scoring/state'
+import {
+  type GameState,
+  type GameTeam,
+  setupOf,
+  type Side
+} from '../../common/scoring/state'
+import { stealsThenEndHalf, TEAMS } from '../../test/scoringGames'
 import { gameStatLines } from './gumboStats'
 
 /**
@@ -16,6 +24,11 @@ import { gameStatLines } from './gumboStats'
  * putout made the third out, one where the putout was the only call and one
  * where another runner was called safe first. Their stored plays carry the
  * batter's row the engine now files, added by hand.
+ *
+ * `endHalfSteals.game.json` holds a game whose scorer recorded a strike, a
+ * steal of home and a steal of second in the bottom of the first, then ended
+ * the half with an older End half that does not keep the at-bat: replayed,
+ * the steals' rows are dropped and the run stays on the home total.
  */
 
 interface Fixture {
@@ -185,5 +198,126 @@ describe("scored games with a third-out fielder's choice", function () {
         expectHalvesScoreTheirRuns(plays)
       })
     })
+  })
+})
+
+const endHalfGame: Fixture = endHalfSteals as unknown as Fixture
+
+/** A stored play's end of the half that does not keep the at-bat. */
+const isOlderEndHalf = (action: ScoringAction): boolean =>
+  action.type === 'gameFlow' &&
+  action.kind === 'endHalf' &&
+  !('keepAtBat' in action && action.keepAtBat === true)
+
+/**
+ * The fixture with the end of the bottom of the first marked to keep the
+ * at-bat, as the scoring screen's End half now sends it. It is stored on
+ * the top of the second's first play, the one end of the half there.
+ */
+function keepingTheAtBat(fixture: Fixture): Fixture {
+  const first = fixture.stored.plays.find(
+    play => play.about.inning === 2 && play.about.halfInning === 'top'
+  )
+  const plays = fixture.stored.plays.map(play => {
+    if (play !== first) return play
+    const ts = play.teamStation as { actions: ScoringAction[] }
+    const ends = ts.actions.flatMap((action, i) =>
+      isOlderEndHalf(action) ? [i] : []
+    )
+    expect(ends, 'the end of the half').length(1)
+    return {
+      ...play,
+      teamStation: {
+        ...ts,
+        actions: ts.actions.map((action, i) =>
+          i === ends[0]
+            ? { type: 'gameFlow', kind: 'endHalf', keepAtBat: true }
+            : action
+        )
+      }
+    }
+  })
+  return { ...fixture, stored: { ...fixture.stored, plays } }
+}
+
+/**
+ * The replayed game's plays as the server stores them. A kept at-bat adds a
+ * play the stored game lacks, so each takes the setup of the stored play at
+ * or before its index.
+ */
+function foldedAll(fixture: Fixture, state: GameState): GumboPlay[] {
+  const records = fixture.stored.plays
+    .filter(play => play.about.atBatIndex !== FINAL_INDEX)
+    .map(play => ({
+      index: play.about.atBatIndex,
+      record: recordOf(play, fixture.teams)!
+    }))
+  return state.liveData.plays.allPlays.map(play => {
+    const record = records.findLast(
+      ({ index }) => index <= play.about.atBatIndex
+    )!.record
+    return foldPlay(state, play, {
+      setupBefore: record.setupBefore,
+      actions: []
+    })
+  })
+}
+
+describe('a scored game whose half was ended after a steal of home', function () {
+  it('F4 with its end of the half keeping the at-bat, files the steals and scores every run on a play', function () {
+    const fixture = keepingTheAtBat(endHalfGame)
+    const state = replayed(fixture)
+    const plays = foldedAll(fixture, state)
+    // The bottom of the first gains the running play with both steals.
+    const firstBottom = plays.filter(
+      play => play.about.inning === 1 && play.about.halfInning === 'bottom'
+    )
+    const running = firstBottom.at(-1)!
+    expect(
+      rowsOf(running).map(row => [row.movement.start, row.movement.end])
+    ).deep.equals([
+      ['3B', 'score'],
+      ['1B', '2B']
+    ])
+    expectHalvesScoreTheirRuns(plays)
+    const result = gameStatLines(
+      plays,
+      { awayTeamId: fixture.teams.away.id, homeTeamId: fixture.teams.home.id },
+      knownIn(fixture)
+    )
+    expect(result.kind, JSON.stringify(result)).equals('lines')
+  })
+
+  it('F5 as stored, replays to its stored plays unchanged', function () {
+    const state = replayed(endHalfGame)
+    const plays = folded(endHalfGame, state)
+    const stored = endHalfGame.stored.plays.filter(
+      play => play.about.atBatIndex !== FINAL_INDEX
+    )
+    const view = (play: GumboPlay): unknown => ({
+      index: play.about.atBatIndex,
+      half: [play.about.inning, play.about.halfInning],
+      event: play.result.eventType,
+      score: [play.result.awayScore, play.result.homeScore],
+      rows: rowsOf(play).map(shape)
+    })
+    expect(plays.map(view)).deep.equals(stored.map(view))
+  })
+})
+
+describe('a game scored after a steal of home and End half', function () {
+  it('H2 builds stat lines', function () {
+    const state = stealsThenEndHalf()
+    const setupBefore = setupOf(state)
+    const plays = state.liveData.plays.allPlays.map(play =>
+      foldPlay(state, play, { setupBefore, actions: [] })
+    )
+    expectHalvesScoreTheirRuns(plays)
+    const result = gameStatLines(
+      plays,
+      { awayTeamId: TEAMS.away.id, homeTeamId: TEAMS.home.id },
+      new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+    )
+    expect(result.kind, JSON.stringify(result)).equals('lines')
   })
 })
