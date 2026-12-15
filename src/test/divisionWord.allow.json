@@ -1907,5 +1907,6 @@
   "src/server/socket/syncRevision.ts:4",
   "src/server/stats/rows.ts:15",
   "src/server/stats/splits.ts:22",
-  "src/test/crossDivisionWorld.ts"
+  "src/test/crossDivisionWorld.ts",
+  "src/common/gameRules/**"
 ]
