@@ -1,3 +1,4 @@
+import { edgeScrollVelocity } from './edgeScroll'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 
 export interface RosterPoint {
@@ -20,6 +21,15 @@ export interface RosterScroll {
   measure: () => Promise<RosterRect>
   scroll: (delta: number) => void
   offset?: () => number
+  /**
+   * `band`, the default: a list stepped a little each tick while the dragged
+   * point is in a band at its top or bottom. `past`: a page, given a speed
+   * (`setVelocity`) from the point's place against its edges, at or past
+   * them, which it applies itself, every frame.
+   */
+  edge?: 'band' | 'past'
+  /** A `past` scroll's speed, in px a second; upward is negative. */
+  setVelocity?: (pxPerSecond: number) => void
 }
 export interface RosterPreview extends RosterPoint {
   label: string
@@ -129,16 +139,26 @@ export class RosterGesture {
     this.revision++
     this.active = null
     this.geometry = null
+    this.stopPages()
     this.setHeld(false)
     this.publish(null)
   }
 
+  private stopPages(): void {
+    for (const scroll of this.scrolls.values())
+      if (scroll.edge === 'past') scroll.setVelocity?.(0)
+  }
+
+  /**
+   * How far the list a target is in has scrolled: its scroll area's, or,
+   * for a target in none, the page's, which carries it as it scrolls.
+   */
   private scrollOffset(clip?: () => Promise<RosterRect>): number {
-    return (
-      [...this.scrolls.values()]
-        .find(scroll => scroll.measure === clip)
-        ?.offset?.() ?? 0
-    )
+    const scrolls = [...this.scrolls.values()]
+    const scroll =
+      scrolls.find(s => s.measure === clip) ??
+      (clip == null ? scrolls.find(s => s.edge === 'past') : undefined)
+    return scroll?.offset?.() ?? 0
   }
 
   private dragPreview(point: RosterPoint): RosterPreview {
@@ -155,6 +175,17 @@ export class RosterGesture {
   private async targetAt(
     point: RosterPoint
   ): Promise<{ key: string; edge?: 'before' | 'after' } | undefined> {
+    // Each list's offset is read once per move, not once per target: a
+    // page's is a read from its UI thread.
+    const offsets = new Map<(() => Promise<RosterRect>) | undefined, number>()
+    const offsetOf = (clip?: () => Promise<RosterRect>): number => {
+      let offset = offsets.get(clip)
+      if (offset == null) {
+        offset = this.scrollOffset(clip)
+        offsets.set(clip, offset)
+      }
+      return offset
+    }
     const candidates = await Promise.all(
       [...this.targets].map(async ([key, target]) => {
         const frozen = this.geometry?.get(key)
@@ -163,9 +194,7 @@ export class RosterGesture {
             ? await target.measure()
             : {
                 ...frozen.rect,
-                y:
-                  frozen.rect.y -
-                  (this.scrollOffset(frozen.clip) - frozen.offset)
+                y: frozen.rect.y - (offsetOf(frozen.clip) - frozen.offset)
               }
         const drag = this.active
         const source =
@@ -273,6 +302,16 @@ export class RosterGesture {
     for (const scroll of this.scrolls.values()) {
       const rect = await scroll.measure()
       if (revision !== this.revision) return
+      if (scroll.edge === 'past') {
+        const over =
+          drag.point.x >= rect.x && drag.point.x <= rect.x + rect.width
+        scroll.setVelocity?.(
+          over
+            ? edgeScrollVelocity(drag.point.y, rect.y, rect.y + rect.height)
+            : 0
+        )
+        continue
+      }
       if (!containsRosterPoint(rect, drag.point)) continue
       const band = Math.min(36, rect.height / 4)
       const delta =
