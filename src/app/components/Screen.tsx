@@ -80,6 +80,13 @@ export interface ScreenProps {
   scrollRef?: React.Ref<React.ComponentRef<typeof Animated.ScrollView>>
   /** The scroll view's own size: how much of the page is in view. */
   onLayout?: (event: LayoutChangeEvent) => void
+  /**
+   * Off while something on the page holds the touch, such as a lifted row
+   * of a drag list: the page stays still under it. On by default.
+   */
+  scrollEnabled?: boolean
+  /** The height of everything the page scrolls, whenever it changes. */
+  onContentSizeChange?: (width: number, height: number) => void
   /** A `PagedList` is somewhere on this screen, and follows this scroller. */
   pagedList?: boolean
 }
@@ -212,6 +219,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
     onScrollBeginDrag,
     scrollRef,
     onLayout,
+    scrollEnabled,
+    onContentSizeChange,
     pagedList
   } = props
   const theme = useTheme()
@@ -251,6 +260,7 @@ export function Screen(props: ScreenProps): React.ReactElement {
             }
   )
   const handleLayout = useActiveRef(onLayout)
+  const handleContentSizeChange = useActiveRef(onContentSizeChange)
   const handleScrollBeginDrag = useActiveRef(onScrollBeginDrag)
   // Clear while it slides against another layout of its screen, whose
   // content shows beside its own.
@@ -321,6 +331,8 @@ export function Screen(props: ScreenProps): React.ReactElement {
             }
       }
       onLayout={handleLayout}
+      onContentSizeChange={handleContentSizeChange}
+      scrollEnabled={scrollEnabled}
       scrollEventThrottle={16}
       // Without this the first tap on a button while a field has focus only
       // dismisses the keyboard and the button is never pressed — so `Sign in`,

@@ -161,7 +161,10 @@ describe('rendered roster feedback', function () {
           const ghost = host.querySelector<HTMLElement>(
             '[data-testid="Roster dragged card"]'
           )!
-          expect(window.getComputedStyle(ghost).transform).equals('scale(1)')
+          // Placed by its translate; the lift's scale has settled at 1.
+          expect(window.getComputedStyle(ghost).transform).match(
+            /(^| )scale\(1\)$/
+          )
         }
         expect(requests).equals(1)
         expect(

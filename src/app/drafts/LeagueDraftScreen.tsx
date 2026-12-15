@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, ScrollView, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { editableRatingsMessage } from '../../common/draftRatings'
@@ -29,6 +30,7 @@ import { SearchField } from '../components/SearchField'
 import { SegmentedPill } from '../components/SegmentedPill'
 import { TextField } from '../components/TextField'
 import { useConfirmedAction } from '../components/useConfirmedAction'
+import { useRosterPageScroll } from '../scoring/RosterDragContext'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
@@ -105,6 +107,8 @@ export function LeagueDraftScreen({
   const theme = useTheme()
   const shown = useSceneShown()
   const [query, setQuery] = useState('')
+  // The draft page, which scrolls the team order with it.
+  const page = useRosterPageScroll('draft-page')
   const search = useLeagueSearchField(
     <SearchField
       testID="draft-player-search"
@@ -515,7 +519,9 @@ export function LeagueDraftScreen({
     searchPane = !searchFieldOnTop()
     content = (
       <View style={{ flex: 1 }}>
-        <ScrollView
+        <Animated.ScrollView
+          {...page.scrollProps}
+          testID="draft-page"
           onScrollBeginDrag={search.handleScrollBeginDrag}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ gap: theme.rem(0.7) }}
@@ -582,6 +588,7 @@ export function LeagueDraftScreen({
                 teams={ordering ?? board.teams}
                 editable={board.canAdmin}
                 busy={busy}
+                pageScroll={page}
                 onChange={changeTeams}
                 onRemove={t => {
                   removal.open({
@@ -803,7 +810,7 @@ export function LeagueDraftScreen({
             </>
           )}
           {search.clearance}
-        </ScrollView>
+        </Animated.ScrollView>
         {search.dock}
       </View>
     )
