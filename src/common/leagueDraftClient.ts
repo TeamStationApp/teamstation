@@ -300,7 +300,9 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
     board: async (leagueId, id) =>
       await request('GET', one(leagueId, id), board),
     teams: async (leagueId, seasonId, query) => {
-      const q = new URLSearchParams(query)
+      // By its string: React Native's URLSearchParams copies another
+      // instance's own fields, which adds a stray key the server refuses.
+      const q = new URLSearchParams(query.toString())
       q.set('draftLeague', leagueId)
       q.set('season', seasonId)
       return await request('GET', '/teams?' + q.toString(), teamPage)
