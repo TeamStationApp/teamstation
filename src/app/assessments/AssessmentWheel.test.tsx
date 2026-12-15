@@ -114,40 +114,46 @@ describe('editable rating wheel', () => {
     await click('Done')
     expect(writes).deep.eq([0, 0.1, 0, 0.3])
   })
-  it('commits the last snapped value once and ignores cancelled and vertical gestures', async () => {
+  it('commits the value a drag comes to rest on once and ignores cancelled and vertical gestures', async () => {
     const writes = await begin(integer, 0)
-    const gesture = async (
+    const pan = async (
       name: string,
       x: number,
-      y: number
+      y: number,
+      canceled = false
     ): Promise<void> => {
-      await event(name, { pageX: x, pageY: y, locationX: 75 })
+      const { config } = nativeProp<{
+        config: Record<string, (e: unknown) => void>
+      }>(view(), 'gesture')
+      await act(async () => {
+        config[name]({ x, y, velocityX: 0, canceled })
+      })
     }
-    const grant = async (): Promise<void> => {
-      await gesture('onResponderGrant', 100, 40)
+    const rest = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 400))
+      })
     }
-    await event('onLayout', { layout: { width: 150 } })
-    await grant()
-    await gesture('onResponderMove', 34, 40)
-    expect(
-      nativeProp<() => boolean>(view(), 'onResponderTerminationRequest')()
-    ).eq(false)
-    await gesture('onResponderRelease', 34, 40)
+    // Two 40 pt steps left of 0, toward the maximum.
+    await pan('onBegin', 100, 40)
+    await pan('onActivate', 90, 40)
+    await pan('onUpdate', 25, 40)
+    await pan('onDeactivate', 25, 40)
+    await pan('onFinalize', 25, 40)
+    expect(writes).deep.eq([])
+    await rest()
     expect(writes).deep.eq([2])
-    await grant()
-    await gesture('onResponderMove', 101, 84)
-    expect(
-      nativeProp<() => boolean>(view(), 'onResponderTerminationRequest')()
-    ).eq(true)
-    await gesture('onResponderRelease', 101, 84)
-    await grant()
-    await gesture('onResponderMove', 50, 40)
-    await event('onResponderTerminate', {})
-    await gesture('onResponderRelease', 50, 40)
+    await pan('onBegin', 100, 40)
+    await pan('onFinalize', 101, 84, true)
+    await pan('onBegin', 100, 40)
+    await pan('onUpdate', 50, 40)
+    await pan('onDeactivate', 50, 40, true)
+    await pan('onFinalize', 50, 40, true)
+    await rest()
     expect(writes).deep.eq([2])
-    await grant()
+    await pan('onBegin', 100, 40)
     await new Promise(resolve => setTimeout(resolve, 110))
-    await gesture('onResponderRelease', 100, 40)
+    await pan('onFinalize', 100, 40, true)
     expect(document.querySelector('[aria-label="Enter rating"]')).not.eq(null)
   })
 })
