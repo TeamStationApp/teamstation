@@ -1033,23 +1033,25 @@ export function GameFormScreen({
                 />
               </Card>
             )}
-            <Button
-              label={resetShown ? 'Reset and Swap' : 'Save'}
-              block
-              // A move spins where it was asked for, beside Counts in or on
-              // the prompt's Move, not here.
-              busy={busy && moving == null && !prompting}
-              color={resetShown ? theme.dangerColor : theme.successColor}
-              disabled={
-                (!permitted && !(swapOnly && onlySwapped())) ||
-                problem != null ||
-                prompting ||
-                moving != null
-              }
-              onPress={() => {
-                submitGame().catch(() => undefined)
-              }}
-            />
+            {/* The prompt's Move is the form's one filled button while it
+                asks: the swap is saved already. */}
+            {!prompting && (
+              <Button
+                label={resetShown ? 'Reset and Swap' : 'Save'}
+                block
+                // A move beside Counts in spins there, not here.
+                busy={busy && moving == null}
+                color={resetShown ? theme.dangerColor : theme.successColor}
+                disabled={
+                  (!permitted && !(swapOnly && onlySwapped())) ||
+                  problem != null ||
+                  moving != null
+                }
+                onPress={() => {
+                  submitGame().catch(() => undefined)
+                }}
+              />
+            )}
             <CancelAction
               label="Cancel"
               disabled={busy}

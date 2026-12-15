@@ -323,10 +323,25 @@ export function scheduleRoutes(
         // A concurrent move got there first: nothing to write or audit.
         if (locked.division_id === divisionId)
           return await divisionAnswer(trx, live, locked)
+        const movedAt = new Date()
         await trx
           .updateTable('games')
-          .set({ division_id: divisionId, updated_at: new Date() })
+          .set({ division_id: divisionId, updated_at: movedAt })
           .where('id', '=', gameId)
+          .execute()
+        // A pending proposal for the game kept it in the division it left:
+        // its terms no longer say what accepting would agree to, so it
+        // closes, as a withdrawal's or a replacement's do.
+        await trx
+          .updateTable('group_requests')
+          .set({
+            status: 'superseded',
+            resolved_at: movedAt,
+            resolved_by: actor.userId
+          })
+          .where('kind', '=', 'game')
+          .where('game_id', '=', gameId)
+          .where('status', '=', 'pending')
           .execute()
         await dropUnheldUmpireSlots(trx, gameId)
         await noteGameFigures(trx, gameId, locked)
