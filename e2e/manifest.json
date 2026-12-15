@@ -14444,6 +14444,60 @@
       "file": "e2e/tests/league/draft/publish.e2e.ts"
     },
     {
+      "id": "league/draft/team-order#hold-grip-and-edge-scroll",
+      "title": "Team order lifts a row by long press or grip, holds the page still under it, and scrolls slowly at or past the page’s edges",
+      "kind": "e2e",
+      "covers": [
+        "src/app/drafts/DraftTeamOrder.tsx",
+        "src/app/drafts/LeagueDraftScreen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        },
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "league/draft/team-order",
+      "file": "e2e/tests/league/draft/team-order.e2e.ts"
+    },
+    {
       "id": "league/draft/team-setup#order-and-add-teams",
       "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams with switches",
       "kind": "e2e",
@@ -82361,6 +82415,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -82374,7 +82432,9 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": []
+            "needs": [
+              "gpu"
+            ]
           }
         }
       },
@@ -82395,6 +82455,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -82408,7 +82472,49 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": []
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "umpires/season/order",
+      "file": "e2e/tests/umpires/season/order.e2e.ts"
+    },
+    {
+      "id": "umpires/season/order#hold-grip-and-edge-scroll",
+      "title": "A league administrator orders the league’s seasons by drag or keyboard, and the schedule sorts by that order",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts",
+        "src/server/umpires/scheduleOrder.ts",
+        "src/server/umpires/admin.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
           }
         }
       },
@@ -82429,6 +82535,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -82442,7 +82552,9 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": []
+            "needs": [
+              "gpu"
+            ]
           }
         }
       },
@@ -82463,6 +82575,10 @@
       "kind": "e2e",
       "covers": [
         "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts",
         "src/server/umpires/scheduleOrder.ts",
         "src/server/umpires/admin.ts"
       ],
@@ -82476,7 +82592,9 @@
           "devices": [],
           "browser": {
             "role": "browser",
-            "needs": []
+            "needs": [
+              "gpu"
+            ]
           }
         }
       },
@@ -82490,6 +82608,51 @@
       "manual": false,
       "spec": "umpires/season/order",
       "file": "e2e/tests/umpires/season/order.e2e.ts"
+    },
+    {
+      "id": "umpires/season/order-device#hold-grip-and-edge-scroll",
+      "title": "The season priorities lift a season by long press or grip, hold the page still under it, and scroll slowly at the page’s edges, on the phone app",
+      "kind": "e2e",
+      "covers": [
+        "src/app/umpires/UmpireRequirementsScreen.tsx",
+        "src/app/components/Screen.tsx",
+        "src/app/scoring/RosterDragContext.tsx",
+        "src/app/scoring/rosterGesture.ts",
+        "src/app/scoring/edgeScroll.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "not-saved"
+      ],
+      "manual": false,
+      "spec": "umpires/season/order-device",
+      "file": "e2e/tests/umpires/season/order-device.e2e.ts"
     },
     {
       "id": "umpires/signup/configured-types#league-card",
