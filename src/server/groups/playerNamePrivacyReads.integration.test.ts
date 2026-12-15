@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { after, before, beforeEach, describe, it } from 'mocha'
 
 import type { RosterEntry } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import type { PlayerNamePrivacy } from '../../common/playerNamePrivacy'
@@ -235,7 +236,8 @@ describe('a game named in player name privacy', function () {
     context = {
       gamePk: 'pending',
       teams,
-      setup: newSetup(teams, { away: rows(RILEY), home: rows(ALEX) })
+      setup: newSetup(teams, { away: rows(RILEY), home: rows(ALEX) }),
+      rules: BASEBALL_GAME_RULES
     }
     gameId = await addGame(db, {
       homeTeamId: f.teamA,

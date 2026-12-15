@@ -7,6 +7,7 @@ import {
   type PostedEdits,
   TeamStationClient
 } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import type { PitchCall } from '../../common/scoring/actions'
 import { type EventStore, ScoringSession } from '../../common/scoring/session'
@@ -147,7 +148,8 @@ export async function livePitch(
       gamePk: game.id,
       teams: teamsOf(game),
       setup: startingSetup(game, away, home),
-      fenceDistanceFt: game.fenceDistanceFt
+      fenceDistanceFt: game.fenceDistanceFt,
+      rules: BASEBALL_GAME_RULES
     },
     { setTimer: () => null, clearTimer: () => undefined }
   )

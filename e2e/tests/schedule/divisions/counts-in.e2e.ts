@@ -5,6 +5,7 @@ import { expect } from 'chai'
 
 import { TeamStationClient } from '../../../../src/common/api'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../../../src/common/scoring/gameRules'
 import { newSetup } from '../../../../src/common/scoring/lineup'
 import {
   type EventStore,
@@ -266,7 +267,8 @@ async function pitch(run: Run): Promise<void> {
       setup: newSetup(teams, {
         away: playersOf(away),
         home: playersOf(home)
-      })
+      }),
+      rules: BASEBALL_GAME_RULES
     },
     { setTimer: () => null, clearTimer: () => undefined }
   )

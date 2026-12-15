@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { DID_BY_TYPE } from '../../common/describePlay'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   MLB_EVENT_TYPES,
   STORED_EVENT_TYPES
@@ -74,7 +75,9 @@ function start(): GameState {
         gumboId: userId,
         shortName: `Home ${i + 1}`
       }))
-    })
+    }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 
@@ -302,7 +305,10 @@ describe('a game scored in TeamStation builds stats (U10)', function () {
       ...strikeout,
       ...strikeout
     ]
-    const state = after(freshGame('g1', TEAMS, setup), ...actions)
+    const state = after(
+      freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+      ...actions
+    )
     const result = gameStatLines(
       state.liveData.plays.allPlays.map(play =>
         foldPlay(state, play, { setupBefore: setupOf(state), actions })
@@ -335,7 +341,7 @@ describe('a game scored in TeamStation builds stats (U10)', function () {
     })
     setup.sides.home.battingOrder = setup.sides.home.battingOrder.slice(0, 9)
     const batting = after(
-      freshGame('g1', TEAMS, setup),
+      freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
       ...strikeout,
       ...strikeout,
       ...strikeout,
@@ -435,7 +441,9 @@ describe('persisted guest pitchers who share a name', function () {
           ...eight(201, 'RF'),
           { gumboId: 209, shortName: 'Player 9', positions: ['RF'] }
         ]
-      })
+      }),
+      undefined,
+      BASEBALL_GAME_RULES
     )
   const swap =
     (
@@ -530,7 +538,7 @@ describe('when each lineup change is announced', function () {
         0,
         9
       )
-    return freshGame('g1', TEAMS, setup)
+    return freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES)
   }
   type Step = (state: GameState) => ScoringAction[]
   const settle: Step = state => (nextDecision(state) === 'close' ? [close] : [])

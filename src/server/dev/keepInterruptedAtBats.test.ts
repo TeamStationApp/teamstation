@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { applyAction } from '../../common/scoring/apply'
@@ -44,7 +45,12 @@ function stored(start: GameState, actions: ScoringAction[]): StoredGame {
 }
 
 const endHalf: ScoringAction = { type: 'gameFlow', kind: 'endHalf' }
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const walked: ScoringAction[] = [ball, ball, ball, ball, close]
 
 describe('finding the at-bats a build dropped when the half was ended by hand', function () {

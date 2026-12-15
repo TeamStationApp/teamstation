@@ -4,6 +4,7 @@ import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { asGameProposal, type GameIntent } from '../../common/gameApprovals'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { asParentActions } from '../../common/groupLinks'
 import {
   asPostEventsBody,
@@ -693,7 +694,7 @@ describe('approved games and shared schedule ownership', function () {
           }
         },
         gameId,
-        { gamePk: gameId, teams, setup },
+        { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
         { setTimer: () => null, clearTimer: () => undefined }
       )
       for (const action of [

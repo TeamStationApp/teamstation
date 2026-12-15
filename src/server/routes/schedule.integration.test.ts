@@ -7,6 +7,7 @@ import { after, before, describe, it } from 'mocha'
 import { Client, Pool } from 'pg'
 
 import { TeamStationClient } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { storedGuests } from '../../common/guests'
 import {
   asPostEventsBody,
@@ -837,7 +838,7 @@ describe('scheduling a team’s games over HTTP', function () {
         }
       },
       gameId,
-      { gamePk: gameId, teams, setup },
+      { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     for (const action of [

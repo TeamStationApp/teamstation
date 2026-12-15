@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { after, game, TEAMS, walk } from '../../test/scoringGames'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import {
   addPlayer,
   applyOverride,
@@ -325,7 +326,7 @@ describe('a new game from two rosters', function () {
     expect(away.defense.C).equals(502)
     expect(away.defense['1B']).equals(null)
     expect(away.defense.SS).equals(null)
-    const state = freshGame('g2', TEAMS, setup)
+    const state = freshGame('g2', TEAMS, setup, undefined, BASEBALL_GAME_RULES)
     expect(state.liveData.linescore.offense.batter!.id).equals(501)
     expect(state.liveData.plays.currentPlay).equals(null)
     expect(state.liveData.linescore.defense.P).equals(null)

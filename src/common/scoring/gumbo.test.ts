@@ -17,6 +17,7 @@ import { userIdOfGumbo } from '../userId'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
 import { comparablePlay } from './comparable'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import {
   FINAL_INDEX,
   foldCurrentPlay,
@@ -91,7 +92,12 @@ function labels(play: GumboPlay): string[] {
   return credited(play).map(credit => credit.label)
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 
 function rostered(): GameState {
   const setup = newSetup(TEAMS, {
@@ -771,7 +777,12 @@ describe('reading a game back', function () {
         doc(3, 7002, 'field_out', 1, [{ id: 7002, end: '1B', isOut: true }], 1)
       ]
     }
-    const context = { gamePk: 'g1', teams: TEAMS, setup }
+    const context = {
+      gamePk: 'g1',
+      teams: TEAMS,
+      setup,
+      rules: BASEBALL_GAME_RULES
+    }
     const plays = documents(true)
     const replayed = replayPlays({ plays, currentPlay: null }, context)
     const state = replayed.state
@@ -921,7 +932,7 @@ describe('reading a game back', function () {
     )
     const replayed = replayPlays(
       { plays, currentPlay: null },
-      { gamePk: 'g1', teams: TEAMS, setup }
+      { gamePk: 'g1', teams: TEAMS, setup, rules: BASEBALL_GAME_RULES }
     )
     expect(replayed.state.liveData.linescore.isTopInning).equals(false)
     const bottom = replayPlays(
@@ -938,7 +949,7 @@ describe('reading a game back', function () {
         ],
         currentPlay: null
       },
-      { gamePk: 'g1', teams: TEAMS, setup }
+      { gamePk: 'g1', teams: TEAMS, setup, rules: BASEBALL_GAME_RULES }
     )
     expect(bottom.state.liveData.linescore.currentInning).equals(2)
   })

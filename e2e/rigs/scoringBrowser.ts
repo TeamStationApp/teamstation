@@ -8,6 +8,7 @@ import {
   type RosterEntry,
   TeamStationClient
 } from '../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import type { ScoringAction } from '../../src/common/scoring/actions'
 import { ScoringSession } from '../../src/common/scoring/session'
 import { startingSetup, teamsOf } from '../../src/common/scoring/startingSetup'
@@ -209,7 +210,8 @@ export class ScoringStack {
           { away: awayDefault, home: homeDefault },
           false
         ),
-        fenceDistanceFt: game.fenceDistanceFt
+        fenceDistanceFt: game.fenceDistanceFt,
+        rules: BASEBALL_GAME_RULES
       },
       { requireCurrentSetup: true }
     )

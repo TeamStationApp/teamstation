@@ -1,7 +1,9 @@
 import type { GameDetail, RosterEntry } from '../api'
+import type { GameRules } from '../gameRules/types'
 import type { Unrostered } from '../unroster'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
+import { BASEBALL_GAME_RULES, rulesOf } from './gameRules'
 import { begun, newSetup, type RosterPlayer } from './lineup'
 import {
   type Lineup,
@@ -18,7 +20,7 @@ import {
   type GameTeam,
   lineupsOf,
   type Position,
-  POSITIONS,
+  positionsFor,
   setupOf,
   type Side
 } from './state'
@@ -84,7 +86,8 @@ export function startingSetup(
   away: RosterEntry[],
   home: RosterEntry[],
   defaults: DefaultLineups = {},
-  fillRoster = true
+  fillRoster = true,
+  rules: Pick<GameRules, 'fielders'> = BASEBALL_GAME_RULES.rules
 ): GameSetup {
   const guests = game.guestPlayers ?? { away: [], home: [] }
   const unrostered = game.unrostered ?? { away: [], home: [] }
@@ -101,7 +104,8 @@ export function startingSetup(
       away: rosterOf(playing(away, 'away')),
       home: rosterOf(playing(home, 'home'))
     },
-    fillRoster
+    fillRoster,
+    rules
   )
   const reconciled = reconcileRoster(
     setup,
@@ -113,7 +117,7 @@ export function startingSetup(
   for (const side of ['away', 'home'] as const) {
     const lineup = defaults[side]
     if (lineup != null)
-      arrangeFromDefault(reconciled, teamsOf(game), side, lineup)
+      arrangeFromDefault(reconciled, teamsOf(game), side, lineup, rules)
   }
   return reconciled
 }
@@ -129,7 +133,8 @@ function arrangeFromDefault(
   setup: GameSetup,
   teams: Record<Side, GameTeam>,
   side: Side,
-  lineup: Lineup
+  lineup: Lineup,
+  rules: Pick<GameRules, 'fielders'>
 ): void {
   const team = setup.sides[side]
   const available = new Set(team.players)
@@ -142,12 +147,13 @@ function arrangeFromDefault(
     const id = idOf(person)
     if (id != null && !order.includes(id)) order.push(id)
   }
+  const positions = positionsFor(rules)
   const defense = Object.fromEntries(
-    POSITIONS.map(position => [position, null])
-  ) as Record<Position, number | null>
+    positions.map(position => [position, null])
+  ) as Partial<Record<Position, number | null>>
   const fielding = new Set<number>()
-  for (const position of POSITIONS) {
-    const id = idOf(lineup.defense[position])
+  for (const position of positions) {
+    const id = idOf(lineup.defense[position] ?? null)
     if (id != null && !fielding.has(id)) {
       defense[position] = id
       fielding.add(id)
@@ -166,7 +172,13 @@ export function withSideLineup(
 ): GameState {
   const next = copyState(state)
   const setup = setupOf(next)
-  arrangeFromDefault(setup, next.gameData.teams, side, lineup)
+  arrangeFromDefault(
+    setup,
+    next.gameData.teams,
+    side,
+    lineup,
+    rulesOf(next).rules
+  )
   next.gameData.players = setup.players
   next.liveData.boxscore.teams = setup.sides
   next.meta.tagOrder = setup.tagOrder

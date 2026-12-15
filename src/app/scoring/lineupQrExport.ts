@@ -8,14 +8,25 @@ import type {
   Side
 } from './scoringTypes'
 
-const CODE_OF = Object.fromEntries(
-  Object.entries(FIELD_CODES).map(([code, position]) => [
-    position,
-    Number(code)
-  ])
-) as Record<Position, number>
+/** GameChanger's Roamer: its one field code `FIELD_CODES` leaves out. */
+const ROAMER = 9
 const EH = 11
 const DH = 12
+
+/**
+ * Each position's GameChanger code. A softball short fielder is its Roamer;
+ * GameChanger has no code for an extra fielder, who exports as an EH.
+ */
+const CODE_OF: Record<Position, number> = {
+  ...(Object.fromEntries(
+    Object.entries(FIELD_CODES).map(([code, position]) => [
+      position,
+      Number(code)
+    ])
+  ) as Record<Exclude<Position, 'SF' | 'EF'>, number>),
+  SF: ROAMER,
+  EF: EH
+}
 
 /**
  * A player's first and last names as GameChanger is told them: the public

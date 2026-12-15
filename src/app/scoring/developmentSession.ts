@@ -1,4 +1,5 @@
 import type { GameDetail, RosterEntry } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { addPlayer, freshGame } from '../../common/scoring/rules'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import type { ScoringSessionState, Side } from './scoringTypes'
@@ -19,7 +20,8 @@ export function createDevelopmentSession(
     game.id,
     teamsOf(game),
     startingSetup(game, away, home),
-    game.fenceDistanceFt
+    game.fenceDistanceFt,
+    BASEBALL_GAME_RULES
   )
   state.meta.source = 'local-development'
   return state

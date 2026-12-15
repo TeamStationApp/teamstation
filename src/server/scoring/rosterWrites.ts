@@ -6,31 +6,42 @@ import { applyAction } from '../../common/scoring/apply'
 import { recordOf, replayPlays } from '../../common/scoring/gumbo'
 import { validateRoster } from '../../common/scoring/lineup'
 import type { SessionContext, StoredGame } from '../../common/scoring/session'
+import {
+  defensesWithin,
+  type GameSetup,
+  positionsFor
+} from '../../common/scoring/state'
 
 /**
  * Replay can preserve duplicate placements created by an account merge.
  * A newly submitted lineup action still cannot create an extra occurrence.
+ * A setup's defences are read as the fold reads them, within the game's
+ * positions: a key outside them (SF in a nine-fielder game) is dropped, not
+ * counted as a placement.
  */
 export function assertAuthoredRosters(
   previous: StoredGame,
   next: StoredGame,
   context: SessionContext
 ): void {
+  const positions = positionsFor(context.rules.rules)
+  const within = (sides: GameSetup['sides']): GameSetup['sides'] =>
+    defensesWithin(sides, positions)
   const oldRecords = [...previous.plays, previous.currentPlay].flatMap(play => {
     const record = recordOf(play, context.teams)
     return record == null ? [] : [record]
   })
   const oldActions = oldRecords.flatMap(record => record.actions)
-  const priorSides = oldRecords.map(record => record.setupBefore.sides)
+  const priorSides = oldRecords.map(record => within(record.setupBefore.sides))
   for (const action of oldActions)
     if (action.type === 'lineup' && action.setup != null)
-      priorSides.push(action.setup.sides)
+      priorSides.push(within(action.setup.sides))
   for (const play of [...next.plays, next.currentPlay]) {
     const record = recordOf(play, context.teams)
     if (record == null) continue
     const draft = {
       gameData: { teams: context.teams, players: record.setupBefore.players },
-      liveData: { boxscore: { teams: record.setupBefore.sides } }
+      liveData: { boxscore: { teams: within(record.setupBefore.sides) } }
     }
     if (
       validateRoster(draft, true) != null &&

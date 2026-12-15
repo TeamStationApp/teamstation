@@ -16,7 +16,8 @@ import {
   emptyLine,
   eventTypeCounts,
   gameStatLines,
-  type PlayerGameLine
+  type PlayerGameLine,
+  type TeamGameLine
 } from './gumboStats'
 
 type Doc = Record<string, unknown>
@@ -46,7 +47,7 @@ export function expandedGameStatLines(
   knownGumboIds: ReadonlySet<number>,
   charged?: (play: ChargedPlay) => void
 ):
-  | { kind: 'lines'; lines: ExpandedGameLine[] }
+  | { kind: 'lines'; lines: ExpandedGameLine[]; teamLines?: TeamGameLine[] }
   | { kind: 'incomplete'; detail: string } {
   const charges = new Map<GumboPlay, ChargedPlay>()
   const base = gameStatLines(plays, teams, knownGumboIds, entry => {
@@ -401,6 +402,7 @@ export function expandedGameStatLines(
   if (halfKey !== '') finishHalf()
   return {
     kind: 'lines',
-    lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId)
+    lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId),
+    ...(base.teamLines == null ? {} : { teamLines: base.teamLines })
   }
 }

@@ -1,4 +1,4 @@
-import { MAX_PLAN_INNINGS, PLAN_CELLS } from '../../common/gamePlan'
+import { MAX_PLAN_INNINGS, STORED_PLAN_CELLS } from '../../common/gamePlan'
 import { playingTimeRulesSchema } from '../groups/openApi'
 import { nullableGumboIdSchema } from '../userIdSchema'
 
@@ -44,7 +44,7 @@ const gamePlan = {
             type: 'array',
             description:
               'Exactly one per inning: a field position, DH or EH (bats without fielding), or blank (sits). An inning whose column holds no field position is not planned yet. A - from an older client is read as blank',
-            items: { type: 'string', enum: [...PLAN_CELLS, ''] }
+            items: { type: 'string', enum: [...STORED_PLAN_CELLS, ''] }
           }
         }
       }
@@ -195,7 +195,7 @@ export function gamePlanPaths(errorResponse: unknown): Record<string, unknown> {
                             gamePlan.properties.rows.items.properties.player,
                           cell: {
                             type: 'string',
-                            enum: [...PLAN_CELLS, ''],
+                            enum: [...STORED_PLAN_CELLS, ''],
                             description: 'Blank is the bench'
                           }
                         }

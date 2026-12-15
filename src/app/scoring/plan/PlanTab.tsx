@@ -35,6 +35,7 @@ import {
 } from '../../../common/planPdf'
 import { type PlanSameDay, planWarnings } from '../../../common/planWarnings'
 import type { PlayingTimeRules } from '../../../common/playingTimeRules'
+import { BASEBALL_GAME_RULES } from '../../../common/scoring/gameRules'
 import { ButtonIcon } from '../../components/ButtonIcon'
 import { TickerText } from '../../components/TickerText'
 import { useConfirmedAction } from '../../components/useConfirmedAction'
@@ -47,6 +48,7 @@ import {
   useRosterGesture
 } from '../RosterDragContext'
 import { useScoringSheetTheme } from '../scoringSheetTheme'
+import { positionsFor } from '../scoringTypes'
 import { NativePlanCell, PLAN_REFUSAL_MS, WebPlanCell } from './PlanCell'
 import { printPlanDocument, sharePlanDocument } from './planDocument'
 import type { PlanDocumentAnchor } from './planDocumentAnchor'
@@ -1370,6 +1372,8 @@ function PlanSheet({
           <PlanFieldPicker
             // Measured afresh for each cell: the card moves with its row.
             key={`${picking.row}-${picking.inning}`}
+            // The team's positions: baseball's until its rules reach the plan.
+            positions={positionsFor(BASEBALL_GAME_RULES.rules)}
             title={sprintf(
               lstrings.plan_assign_title,
               planBatterLabel(batters[picking.row]),

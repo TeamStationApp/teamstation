@@ -10,6 +10,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { GameLineupsResponse, TeamStationClient } from '../../common/api'
 import type { PlanCell } from '../../common/gamePlan'
 import type { GameSocketEvent } from '../../common/gameSocket'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession as GameSession } from '../../common/scoring/session'
 import { nodeSqliteExecutor } from '../../test/nodeSqliteExecutor'
 import { fieldServer, memoryStorage } from '../../test/offlineFieldServer'
@@ -179,7 +180,8 @@ async function scoring(innings: Answer): Promise<{
     await GameSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: teamsOf(gameFixture),
-      setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10))
+      setup: startingSetup(gameFixture, scoringRoster(1), scoringRoster(10)),
+      rules: BASEBALL_GAME_RULES
     })
   const asked: string[] = []
   const client = testCachingClient({

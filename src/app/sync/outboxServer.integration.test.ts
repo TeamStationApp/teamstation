@@ -16,6 +16,7 @@ import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { nextDecision } from '../../common/scoring/rules'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
@@ -268,7 +269,7 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context },
+          { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
           { setTimer: () => null, clearTimer: () => undefined }
         )
       const peer = await open(b.client)
@@ -383,7 +384,7 @@ describe('the outbox against the server', function () {
                 await client.saveGameEvents(id, change)
             },
             gameId,
-            { gamePk: gameId, ...context },
+            { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
             { setTimer: () => null, clearTimer: () => undefined }
           )
         const scorer = await open(b.client)
@@ -505,7 +506,7 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context },
+          { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
           { setTimer: () => null, clearTimer: () => undefined }
         )
       const ours = await open()
@@ -574,7 +575,7 @@ describe('the outbox against the server', function () {
           save: async (id, change) => await client.saveGameEvents(id, change)
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         {
           setTimer: () => null,
           clearTimer: () => undefined
@@ -660,7 +661,7 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context },
+          { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
           { setTimer: () => null, clearTimer: () => undefined }
         )
       const scorer = await open()
@@ -743,7 +744,7 @@ describe('the outbox against the server', function () {
         save: async (id, change) => await a.client.saveGameEvents(id, change)
       },
       gameId,
-      { gamePk: gameId, ...context },
+      { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     expect(
@@ -828,7 +829,7 @@ describe('the outbox against the server', function () {
           save: async (id, change) => await client.saveGameEvents(id, change)
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         {
           now: () => new Date(at),
           setTimer: () => null,
@@ -916,7 +917,7 @@ describe('the outbox against the server', function () {
           save: async (id, change) => await client.saveGameEvents(id, change)
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         {
           now: () => new Date(at),
           setTimer: () => null,
@@ -1007,7 +1008,7 @@ describe('the outbox against the server', function () {
           save: async (id, change) => await client.saveGameEvents(id, change)
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         {
           now: () => new Date(at),
           setTimer: () => null,
@@ -1080,7 +1081,7 @@ describe('the outbox against the server', function () {
         save: async (id, change) => await a.client.saveGameEvents(id, change)
       },
       gameId,
-      { gamePk: gameId, ...context },
+      { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     expect((await f.h.request('GET', `/games/${gameId}/events`)).status).equals(
@@ -1213,7 +1214,12 @@ describe('the outbox against the server', function () {
               )
           },
           gameId,
-          { gamePk: gameId, ...context, fenceDistanceFt: 400 },
+          {
+            gamePk: gameId,
+            ...context,
+            fenceDistanceFt: 400,
+            rules: BASEBALL_GAME_RULES
+          },
           {
             now: () => new Date(at),
             setTimer: () => null,
@@ -1296,7 +1302,12 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context, fenceDistanceFt: 400 },
+          {
+            gamePk: gameId,
+            ...context,
+            fenceDistanceFt: 400,
+            rules: BASEBALL_GAME_RULES
+          },
           {
             now: () => new Date(at),
             setTimer: () => null,
@@ -1394,7 +1405,12 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context, fenceDistanceFt: 400 },
+          {
+            gamePk: gameId,
+            ...context,
+            fenceDistanceFt: 400,
+            rules: BASEBALL_GAME_RULES
+          },
           {
             now: () => new Date(at),
             setTimer: () => null,
@@ -1503,7 +1519,12 @@ describe('the outbox against the server', function () {
             save: async (id, change) => await client.saveGameEvents(id, change)
           },
           gameId,
-          { gamePk: gameId, ...context, fenceDistanceFt: 400 },
+          {
+            gamePk: gameId,
+            ...context,
+            fenceDistanceFt: 400,
+            rules: BASEBALL_GAME_RULES
+          },
           {
             now: () => new Date(at),
             setTimer: () => null,
@@ -1875,7 +1896,7 @@ describe('the outbox against the server', function () {
           save: async (id, change) => await client.saveGameEvents(id, change)
         },
         gameId,
-        { gamePk: gameId, ...context },
+        { gamePk: gameId, ...context, rules: BASEBALL_GAME_RULES },
         { setTimer: () => null, clearTimer: () => undefined }
       )
       try {

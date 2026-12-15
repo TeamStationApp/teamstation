@@ -550,6 +550,22 @@ describe('a player’s settings form', function () {
     expect(changesOf({ ...jordan, jersey: null }, draft)).deep.equals({})
   })
 
+  it('sends back a stored SF or EF the editor does not offer when the positions change', function () {
+    const fielder = { ...jordan, positions: ['P', 'SF', 'EF'] }
+    const draft = {
+      jersey: fielder.jersey ?? '',
+      positions: ['C' as const],
+      bats: fielder.bats,
+      throws: fielder.throws
+    }
+    expect(changesOf(fielder, draft)).deep.equals({
+      positions: ['C', 'SF', 'EF']
+    })
+    expect(
+      changesOf(fielder, { ...draft, positions: ['P' as const] })
+    ).deep.equals({})
+  })
+
   it('sets, steps and clears the birth month, keeping a refusal on the screen', async function () {
     const sent: Array<{ year: number; month: number } | null> = []
     let refuse: Error | undefined

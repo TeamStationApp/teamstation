@@ -62,6 +62,7 @@
 - fixed: Test infrastructure: the phone-web scorer presses the field where the scoring screen draws it, so play-feedback's swing-single row in Safari on iPhone reaches its trajectory check again
 - fixed: Test infrastructure: the conversation fixture posts a peer reply quoting the viewer's own note, so the message-actions rows on Android reach the note through it again, and a read of the Android keyboard no longer crashes
 - fixed: Searching for people by name no longer waits about two seconds on each search
+- added: Every game carries the rules it is played under. The scoring API accepts softball's short fielder (SF) and extra fielder (EF) as positions, the pitch call `U` (batter hit by his own ball, a strike), four softball runner reasons, the event types `ts_hr_over_limit`, `illegal_pitch`, `ts_automatic_out` and `sac_slap`, and runs charged to the fielding team rather than a pitcher (`chargedToTeam`). Baseball games score as before.
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.

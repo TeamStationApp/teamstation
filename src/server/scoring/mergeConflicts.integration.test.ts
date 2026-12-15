@@ -3,6 +3,7 @@ import { type Kysely, sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -51,7 +52,12 @@ describe('account merges preserve distinct physical scoring roles', function () 
         start + i === 101 ? 'Babe R' : start + i === 102 ? 'Lou G' : 'Mike T'
     }))
   const setup = newSetup(teams, { away: roster(101), home: roster(110) })
-  const context = { gamePk: 'gam_merge_roles', teams, setup }
+  const context = {
+    gamePk: 'gam_merge_roles',
+    teams,
+    setup,
+    rules: BASEBALL_GAME_RULES
+  }
   const options = { setTimer: () => null, clearTimer: () => undefined }
   beforeEach(async () => {
     fixture = await accountHarness()
