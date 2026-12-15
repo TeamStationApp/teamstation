@@ -4832,7 +4832,21 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
                 name: 'leagueAssessments' as const,
                 leagueId: route.leagueId,
                 recordId: route.recordId
-              }
+              },
+              // An Add screen opens from its list.
+              ...(route.page === 'playersAdd' || route.page === 'assessorsAdd'
+                ? [
+                    {
+                      name: 'leagueAssessments' as const,
+                      leagueId: route.leagueId,
+                      recordId: route.recordId,
+                      page:
+                        route.page === 'playersAdd'
+                          ? ('players' as const)
+                          : ('assessors' as const)
+                    }
+                  ]
+                : [])
             ]
           : []),
         route
