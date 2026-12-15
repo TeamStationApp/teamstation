@@ -29,11 +29,11 @@ import {
  * `src/app/googleProviderConsistency.e2e.ts`'s E28 map, E30 and `--live`
  * E31). The event map draws Google's map, pans and gives directions; when
  * the Maps script fails (authentication, network, initialisation, or a map
- * that never settles), the page falls back to OpenStreetMap and still pans
- * and gives directions, and the next load draws Google's again. Each
- * failure is the old module's controlled script, answered for the Maps
- * script's address by maestro-d's `mockNetwork` (`blockNetwork` for the
- * network failure).
+ * that never settles), the location card shows its address with no map, no
+ * spinner and no error, directions still open, and the next load draws
+ * Google's again. Each failure is the old module's controlled script,
+ * answered for the Maps script's address by maestro-d's `mockNetwork`
+ * (`blockNetwork` for the network failure).
  */
 
 type MapMode = 'authentication' | 'network' | 'initialization' | 'timeout'
@@ -87,8 +87,8 @@ async function eventPage(ctx: HarnessContext): Promise<{
   return { web, origin, event }
 }
 
-/** The page falls back to OpenStreetMap when the Maps script fails as `mode` says. */
-async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
+/** The card shows no map when the Maps script fails as `mode` says. */
+async function noMap(ctx: HarnessContext, mode: MapMode): Promise<void> {
   const { web, origin, event } = await eventPage(ctx)
   if (mode === 'network') await web.m.blockNetwork({ patterns: [MAPS_SCRIPT] })
   else
@@ -101,14 +101,32 @@ async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
         body: sdk(mode)
       }
     })
-  await openMap(web, origin, event)
-  await mapProvider(web.page, 'openstreetmap')
-  await pan(web)
+  // Not openMap, which waits to see a frame that may leave within a second.
+  await web.m.openLink({ link: `${origin}/games/${encodeURIComponent(event)}` })
+  await web.m.assertVisible({ id: 'event-location', timeout: 20000 })
+  // In the middle, so the frame is on screen and its deadline runs.
+  await web.m.scrollUntilVisible({
+    element: { id: 'event-location' },
+    direction: 'DOWN',
+    centerElement: true
+  })
+  await ctx.checkpoint(
+    'event-without-map',
+    {
+      expect: [
+        { id: 'event-address', timeout: 20000 },
+        { text: 'Loading map', absent: true, timeout: 20000 },
+        { id: 'event-location-map', absent: true, timeout: 30000 },
+        { text: 'Retry map', absent: true },
+        { text: 'The address could not be located.*', absent: true },
+        { id: 'pin-map-unavailable', absent: true }
+      ]
+    },
+    web.m
+  )
+  if (mode === 'authentication')
+    await web.m.takeScreenshot(ctx.artifact('sdk-failure-after.png'))
   await directions(web)
-  if (mode === 'timeout') {
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    await mapProvider(web.page, 'openstreetmap')
-  }
   await web.m.clearNetworkMocks()
   await openMap(web, origin, event)
   await mapProvider(web.page, 'google')
@@ -117,13 +135,14 @@ async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
 export default defineHarness({
   id: 'account/location/map-provider-live',
   title:
-    "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+    "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
   kind: 'e2e',
   covers: [
     'src/app/components/EventMap.tsx',
     'src/app/components/MapFrame.tsx',
     'src/app/components/googleMapDocument.ts',
     'src/app/components/eventMapDocument.ts',
+    'src/app/screens/EventInfoTab.tsx',
     'src/server/location/googlePlaces.ts',
     'src/server/routes/eventInfo.ts'
   ],
@@ -149,17 +168,17 @@ export default defineHarness({
       await pan(web)
       await directions(web)
     },
-    'sdk-authentication-falls-back': async ctx => {
-      await fallsBack(ctx, 'authentication')
+    'sdk-authentication-no-map': async ctx => {
+      await noMap(ctx, 'authentication')
     },
-    'sdk-network-falls-back': async ctx => {
-      await fallsBack(ctx, 'network')
+    'sdk-network-no-map': async ctx => {
+      await noMap(ctx, 'network')
     },
-    'sdk-initialization-falls-back': async ctx => {
-      await fallsBack(ctx, 'initialization')
+    'sdk-initialization-no-map': async ctx => {
+      await noMap(ctx, 'initialization')
     },
-    'sdk-timeout-falls-back': async ctx => {
-      await fallsBack(ctx, 'timeout')
+    'sdk-timeout-no-map': async ctx => {
+      await noMap(ctx, 'timeout')
     },
     'live-places': async ctx => {
       const profile = await controlOf(ctx).call('GET', 'map-providers/profile')

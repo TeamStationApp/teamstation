@@ -386,13 +386,14 @@
     },
     {
       "id": "account/location/map-provider-live#google-map-pans",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -427,13 +428,14 @@
     },
     {
       "id": "account/location/map-provider-live#live-places",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -467,14 +469,15 @@
       "file": "e2e/tests/account/location/map-provider-live.e2e.ts"
     },
     {
-      "id": "account/location/map-provider-live#sdk-authentication-falls-back",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "id": "account/location/map-provider-live#sdk-authentication-no-map",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -508,14 +511,15 @@
       "file": "e2e/tests/account/location/map-provider-live.e2e.ts"
     },
     {
-      "id": "account/location/map-provider-live#sdk-initialization-falls-back",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "id": "account/location/map-provider-live#sdk-initialization-no-map",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -549,14 +553,15 @@
       "file": "e2e/tests/account/location/map-provider-live.e2e.ts"
     },
     {
-      "id": "account/location/map-provider-live#sdk-network-falls-back",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "id": "account/location/map-provider-live#sdk-network-no-map",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -590,14 +595,15 @@
       "file": "e2e/tests/account/location/map-provider-live.e2e.ts"
     },
     {
-      "id": "account/location/map-provider-live#sdk-timeout-falls-back",
-      "title": "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+      "id": "account/location/map-provider-live#sdk-timeout-no-map",
+      "title": "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
       "kind": "e2e",
       "covers": [
         "src/app/components/EventMap.tsx",
         "src/app/components/MapFrame.tsx",
         "src/app/components/googleMapDocument.ts",
         "src/app/components/eventMapDocument.ts",
+        "src/app/screens/EventInfoTab.tsx",
         "src/server/location/googlePlaces.ts",
         "src/server/routes/eventInfo.ts"
       ],
@@ -7729,7 +7735,7 @@
     },
     {
       "id": "app-shell/maps/frame-policy-keyed#event-map-google",
-      "title": "With a Google key the event map draws Google's map, falls back to Leaflet when refused, and a refused pin map retries",
+      "title": "With a Google key the event map draws Google's map, shows none when refused, and a refused pin map retries",
       "kind": "e2e",
       "covers": [
         "src/app/components/MapFrame.tsx",
@@ -7774,7 +7780,7 @@
     },
     {
       "id": "app-shell/maps/frame-policy-keyed#refused-key",
-      "title": "With a Google key the event map draws Google's map, falls back to Leaflet when refused, and a refused pin map retries",
+      "title": "With a Google key the event map draws Google's map, shows none when refused, and a refused pin map retries",
       "kind": "e2e",
       "covers": [
         "src/app/components/MapFrame.tsx",

@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { View } from 'react-native'
+import { AppState, View } from 'react-native'
 import MapView, { Marker, PROVIDER_GOOGLE } from 'react-native-maps'
 
 import type { EventLocation } from '../../common/eventInfo'
-import { EventMap as WebEventMap } from './EventMap.native'
 
 /**
  * Native Google Maps SDK. Its key is the GOOGLE_MAPS_ANDROID_API_KEY build
- * secret, which Gradle writes into the built manifest.
+ * secret, which Gradle writes into the built manifest. A map that has not
+ * loaded within 15 seconds in front is taken away, frame and all, so the
+ * location card keeps its address alone.
  */
 export function EventMap({
   location
@@ -26,7 +27,6 @@ export function EventMap({
   return (
     <NativeGoogleMap
       key={`${location.latitude}/${location.longitude}`}
-      location={location}
       coordinate={{
         latitude: location.latitude,
         longitude: location.longitude
@@ -36,35 +36,45 @@ export function EventMap({
 }
 
 function NativeGoogleMap({
-  location,
   coordinate
 }: {
-  location: EventLocation
   coordinate: { latitude: number; longitude: number }
-}): React.ReactElement {
-  const [fallback, setFallback] = useState(false)
+}): React.ReactElement | null {
+  const [unavailable, setUnavailable] = useState(false)
   const failed = useRef(false)
   const loaded = useRef(false)
   const clearDeadline = useRef<() => void>(() => undefined)
   useEffect(() => {
     failed.current = false
     if (loaded.current) return
-    const timer = setTimeout(() => {
-      failed.current = true
-      setFallback(true)
-    }, 15000)
-    clearDeadline.current = () => {
-      clearTimeout(timer)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const stop = (): void => {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
     }
+    // The native map pauses with the app, so its 15 seconds count only while
+    // the app is in front, from the start again on each return.
+    const start = (): void => {
+      stop()
+      if (loaded.current) return
+      timer = setTimeout(() => {
+        failed.current = true
+        setUnavailable(true)
+      }, 15000)
+    }
+    if (AppState.currentState !== 'background') start()
+    const changes = AppState.addEventListener('change', state => {
+      if (state === 'active') start()
+      else stop()
+    })
+    clearDeadline.current = stop
     return () => {
       failed.current = true
-      clearTimeout(timer)
+      stop()
+      changes.remove()
     }
   }, [])
-  if (fallback)
-    return (
-      <WebEventMap location={{ ...location, googleMapsApiKey: undefined }} />
-    )
+  if (unavailable) return null
   return (
     <View
       style={{

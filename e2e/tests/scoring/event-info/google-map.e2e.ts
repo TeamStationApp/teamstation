@@ -24,25 +24,69 @@ const VENUE_LONGITUDE = 12
 
 /**
  * What the map frame shows: Google's map once it has settled, Google's
- * refusal of the key (its error overlay, or the Leaflet map the frame falls
- * back to after `gm_authFailure`, which only the Google document defines),
- * the Leaflet map drawn for want of a key, or null while it loads.
+ * refusal of the key (its error overlay), the Leaflet map drawn for want of a
+ * key, or null while it loads. A refusal Google reports to the page takes the
+ * frame away, which `expectGoogleMap` reads from the page.
  */
 const MAP_STATE = `(()=>{
   if (document.querySelector('.gm-err')!=null || /can.t load Google Maps correctly/.test(document.body?.textContent??'')) return 'refused';
-  if (document.querySelector('.leaflet-container')!=null) return typeof window.gm_authFailure==='function' ? 'refused' : 'leaflet';
+  if (document.querySelector('.leaflet-container')!=null) return 'leaflet';
   if (window.google?.maps?.Map!=null && window.eventMap instanceof window.google.maps.Map && window.eventMapCenter!=null) return 'google';
   return null;
 })()`
 
 type MapState = 'google' | 'refused' | 'leaflet' | null
 
+/**
+ * Where the location card is: loading, holding a map, showing its failed
+ * location lookup with `Retry map`, or drawn with none.
+ */
+const CARD_STATE = `(()=>{
+  const card = document.querySelector('[data-testid="event-location"]');
+  if (card === null || card.querySelector('[aria-label="Loading map"]') !== null) return 'loading';
+  if (card.querySelector('[data-testid="event-location-map"]') !== null) return 'map';
+  return /Retry map/.test(card.textContent ?? '') ? 'failed' : 'gone';
+})()`
+
+/** The location card's failure, as it reads. */
+const CARD_FAILURE = `document.querySelector('[data-testid="event-location"] [role="alert"]')?.textContent ?? ''`
+
+/**
+ * Waits until the map frame shows a state, or the location card holds neither
+ * its spinner nor a map: drawn and gone, or its lookup failed.
+ */
+async function mapSettled(web: EventWeb, timeout = 45000): Promise<void> {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    const card = await web.evaluate<string>(CARD_STATE)
+    if (card === 'gone' || card === 'failed') return
+    if (card === 'map')
+      try {
+        if ((await inMapFrame<MapState>(web.page, MAP_STATE)) != null) return
+      } catch {
+        // A frame between documents refuses the read: read it again.
+      }
+    await new Promise(resolve => setTimeout(resolve, 250))
+  }
+  throw new Error(
+    `Within ${timeout} ms the event map neither showed a state nor left the page`
+  )
+}
+
 /** Fails with the cause when the frame is not showing Google's map. */
 async function expectGoogleMap(web: EventWeb): Promise<void> {
-  const state = await inMapFrame<MapState>(web.page, MAP_STATE)
+  const card = await web.evaluate<string>(CARD_STATE)
+  if (card === 'failed')
+    throw new Error(
+      `The event's location lookup on ${web.origin} failed before any map was drawn: the card reads "${await web.evaluate<string>(CARD_FAILURE)}" with Retry map`
+    )
+  const state =
+    card === 'gone'
+      ? 'refused'
+      : await inMapFrame<MapState>(web.page, MAP_STATE)
   if (state === 'refused')
     throw new Error(
-      `Google refused the Maps JavaScript API key for the stack at ${web.origin}: the map frame shows "This page can't load Google Maps correctly" or fell back to Leaflet. If the key is restricted by HTTP referrer, allow ${web.origin}/* (the frame may also send no referrer at all), or use an unrestricted key.`
+      `Google refused the Maps JavaScript API key for the stack at ${web.origin}: the map frame shows "This page can't load Google Maps correctly" or the event shows no map. If the key is restricted by HTTP referrer, allow ${web.origin}/* (the frame may also send no referrer at all), or use an unrestricted key.`
     )
   if (state === 'leaflet')
     throw new Error(
@@ -85,8 +129,7 @@ export default defineHarness({
       const web = await openEventWeb(ctx, w.accounts.owner, PHONE)
       const { m, page, evaluate } = web
       await web.go(`/games/${w.ids.upcoming}?section=info`)
-      await m.assertVisible({ id: 'event-location-map', timeout: 15000 })
-      await waitInMapFrame(page, `${MAP_STATE}!=null`, 45000)
+      await mapSettled(web)
       await expectGoogleMap(web)
       expect(
         await inMapFrame<boolean>(
@@ -116,7 +159,7 @@ export default defineHarness({
         await expectGoogleMap(web)
         throw error
       }
-      // The fallback Leaflet map moves under a drag too.
+      // A refusal after the drag takes the map away.
       await expectGoogleMap(web)
       await web.shot('google-map.png')
     }

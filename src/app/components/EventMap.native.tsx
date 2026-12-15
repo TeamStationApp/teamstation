@@ -1,16 +1,22 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import { Linking, View } from 'react-native'
 import { WebView } from 'react-native-webview'
 
 import type { EventLocation } from '../../common/eventInfo'
 import { eventMapDocument } from './eventMapDocument'
-import { googleMapDocument } from './googleMapDocument'
+import { googleMapDocument, MAP_UNAVAILABLE } from './googleMapDocument'
 
+/**
+ * An event's map in the iOS app, in a WebView: Google's with the server's
+ * key, else OpenStreetMap's. When Google's cannot draw, its document says so
+ * and nothing is drawn, the frame included, so the location card keeps its
+ * address alone.
+ */
 export function EventMap({
   location
 }: {
   location: EventLocation
-}): React.ReactElement {
+}): React.ReactElement | null {
   const html = useMemo(
     () =>
       location.googleMapsApiKey == null || location.googleMapsApiKey === ''
@@ -18,6 +24,8 @@ export function EventMap({
         : googleMapDocument(location),
     [location]
   )
+  const [unavailable, setUnavailable] = useState<string>()
+  if (unavailable === html) return null
   return (
     <View
       style={{
@@ -28,6 +36,9 @@ export function EventMap({
       }}
     >
       <WebView
+        // Another place's document is another WebView, so whatever the
+        // replaced one posts as it goes reaches no handler.
+        key={html}
         testID="event-location-map"
         accessibilityLabel="Event location map"
         source={{ html, baseUrl: 'https://app.teamstation.app/' }}
@@ -35,6 +46,9 @@ export function EventMap({
         userAgent="TeamStation/1.0"
         style={{ flex: 1, backgroundColor: 'transparent' }}
         scrollEnabled={false}
+        onMessage={event => {
+          if (isUnavailable(event.nativeEvent.data)) setUnavailable(html)
+        }}
         onShouldStartLoadWithRequest={request => {
           if (!request.isTopFrame) return true
           if (
@@ -54,4 +68,17 @@ export function EventMap({
       />
     </View>
   )
+}
+
+function isUnavailable(data: string): boolean {
+  try {
+    const message: unknown = JSON.parse(data)
+    return (
+      typeof message === 'object' &&
+      message != null &&
+      (message as { type?: unknown }).type === MAP_UNAVAILABLE
+    )
+  } catch {
+    return false
+  }
 }

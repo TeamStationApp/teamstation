@@ -168,6 +168,8 @@ const tsSuites = [
   'src/app/components/iconFont.test.ts',
   // Fixes M8: the pin map's Google-only document.
   'src/app/components/pinMapDocument.test.ts',
+  // Practice Scheduling 4: an event's map with no OpenStreetMap fallback.
+  'src/app/components/googleMapDocument.test.ts',
   // Fixes M9: the field on a game's Info tab, and directions to its point.
   'src/common/eventInfo.test.ts',
   'src/app/platform/eventDirections.test.ts',
@@ -221,6 +223,10 @@ const appSuites = [
   'src/app/screens/FieldScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
+  // Practice Scheduling 4: an event's map draws nothing when Google's cannot.
+  'src/app/components/EventMap.test.tsx',
+  'src/app/components/EventMap.native.test.tsx',
+  'src/app/components/EventMap.android.test.tsx',
   'src/app/components/DateWindowsEditor.test.tsx',
   // Practice Scheduling 2: the week of schedule blocks.
   'src/app/components/WeekScheduleBlocks.test.tsx',
