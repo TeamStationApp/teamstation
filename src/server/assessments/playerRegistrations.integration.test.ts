@@ -85,6 +85,8 @@ describe('private dated league registrations', function () {
         )
       ).status
     ).eq(201)
+    // The admin's own ward is not associated with the league, so cannot be
+    // added by hand; one who joined its draft pool while they were stays.
     expect(
       (
         await f.h.request(
@@ -94,7 +96,11 @@ describe('private dated league registrations', function () {
           101
         )
       ).status
-    ).eq(200)
+    ).eq(404)
+    await f.h.db
+      .insertInto('draft_players')
+      .values({ draft_id: 'registration-pool', user_id: who })
+      .execute()
     await client(101).updateLeaguePlayerRegistration(f.leagueA, who, {
       version: 0,
       birthDate: '2015-08-16'

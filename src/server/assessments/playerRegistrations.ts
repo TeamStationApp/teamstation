@@ -149,7 +149,7 @@ export async function leaguePlayerRegistration(
       .selectFrom('users')
       .select('id')
       .where('id', '=', survivor)
-      .where(await eligiblePoolPlayer(trx, actor, leagueId))
+      .where(eligiblePoolPlayer(leagueId))
       .executeTakeFirst()
     if (eligible == null) throw notFound()
     if (update == null) {

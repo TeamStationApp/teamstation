@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useContext, useEffect, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import {
@@ -48,4 +48,39 @@ export function makeSearchSocket(
     url: searchSocketUrl(client.baseUrl, pageHref()),
     ...(signedIn ? { token: () => client.token ?? null } : {})
   })
+}
+
+/**
+ * The signed-in search socket the app provides (`SearchSocketFactoryContext`)
+ * for `client`, open while the screen is: undefined until it is made, and
+ * null where none can be (no factory, address or WebSocket), where a screen
+ * asks over HTTP instead. Add Existing Player and the league pool search
+ * share it.
+ */
+export function useSearchSocket(
+  client: TeamStationClient
+): SearchSocket | null | undefined {
+  const factory = useContext(SearchSocketFactoryContext)
+  const [socket, setSocket] = useState<SearchSocket | null | undefined>(
+    factory == null ? null : undefined
+  )
+  useEffect(() => {
+    if (factory == null) {
+      setSocket(null)
+      return
+    }
+    let made: SearchSocket
+    try {
+      made = makeSearchSocket(factory, client, true)
+    } catch {
+      // No address or no WebSocket here.
+      setSocket(null)
+      return
+    }
+    setSocket(made)
+    return () => {
+      made.close()
+    }
+  }, [factory, client])
+  return socket
 }

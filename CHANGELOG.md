@@ -8,7 +8,7 @@
 - added: League administrators can set a shared age cutoff in settings or a draft. Coaches can show league age and sort their draft board by up to three fields.
 - added: League assessors can enter field ratings and notes, and league administrators can review results and individual assessor contributions.
 - added: League administrators can import assessment players into a draft, publish reviewed team placements and send family announcements. Each team’s Manager/Head Coach confirms its fixed-order picks using current ratings. The draft shows an advisory while a source assessment is editable.
-- added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment.
+- added: League administrators can review registration lists in the API or with Tess, match returning players and enroll new players in an assessment. Player and assessor search finds anyone associated with the league, and assessors need an account that can sign in.
 - added: League player assessments with shared ratings, assessor notes, per-player inclusion and permanent closure.
 
 ## 1.6.0 (2026-12-11)
