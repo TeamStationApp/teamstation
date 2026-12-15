@@ -1,5 +1,9 @@
 # teamstation
 
+## Unreleased
+
+- changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+
 ## 1.6.0 (2026-12-11)
 
 - added: Scorekeepers can record a ground double play from More or double off a runner who did not tag after a catch.
