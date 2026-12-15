@@ -6,7 +6,6 @@ import express from 'express'
 import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
-import { entryDefinition } from '../../common/assessmentRubric'
 import type {
   AssessmentDetail,
   AssessmentResult,
@@ -187,10 +186,13 @@ describe('league player assessment HTTP lifecycle', function () {
     ])
   })
 
-  it('keeps an empty sheet editable and preserves the first-entry lock after a real note is cleared', async () => {
+  it('keeps an empty sheet editable after a real note is cleared, with the ratings locked from the start', async () => {
     await write('PUT', '/rubric', { ratings })
+    expect((await read()).assessment.rubricLocked).eq(false)
     await write('PUT', `/players/${player}`, { number: 8 })
     await write('PUT', `/assessors/${first}`, {})
+    await write('PATCH', '', { state: 'closed' }, 409)
+    await write('PATCH', '', { state: 'completed' }, 409)
     await write('PATCH', '', { state: 'open' })
     for (const [field, value] of [
       ['note', null],
@@ -203,7 +205,7 @@ describe('league player assessment HTTP lifecycle', function () {
     const untouched = await read(103)
     expect(untouched.assessment).includes({
       started: false,
-      rubricLocked: false,
+      rubricLocked: true,
       lastPlayerId: null
     })
     expect(
@@ -213,7 +215,24 @@ describe('league player assessment HTTP lifecycle', function () {
         .where('assessment_id', '=', 'day-one')
         .execute()
     ).deep.eq([])
-    await write('PUT', '/rubric', { ratings })
+    // Starting locked the ratings before any entry: a save is refused and changes nothing.
+    const stored = untouched.assessment.rubric
+    const locked = JSON.parse(
+      await send(
+        'PUT',
+        '/rubric',
+        {
+          version,
+          ratings: [{ ...ratings[0], maximum: 7 }, ...ratings.slice(1)]
+        },
+        101,
+        409
+      )
+    ) as { message: string }
+    expect(locked.message).eq(
+      'This assessment has started, so its ratings are locked. Duplicate the setup to revise them.'
+    )
+    expect((await read(103)).assessment.rubric).deep.eq(stored)
     expect(JSON.parse(await entry(103, 'note', 'Clean throw'))).deep.eq({
       version: 1
     })
@@ -283,7 +302,6 @@ describe('league player assessment HTTP lifecycle', function () {
     // A closed assessment refuses the removal either way.
     await write('PUT', `/players/${player}`, { number: 9 })
     await entry(103, 'infield', 3)
-    await write('PATCH', '', { state: 'completed' })
     await write('PATCH', '', { state: 'closed' })
     await write('DELETE', `/players/${player}`, { discardEntries: true }, 409)
     await write('DELETE', `/players/${player}`, {}, 409)
@@ -291,47 +309,28 @@ describe('league player assessment HTTP lifecycle', function () {
     expect((await read()).players.map(p => p.userId)).deep.eq([player])
   })
 
-  it('rejects a queued value entered under the previous numeric scale even when it fits the new one', async () => {
+  it('saves an entry with no reviewed definition and reads a stored rubric without the retired review flag', async () => {
     await write('PUT', '/rubric', { ratings })
     await write('PUT', `/players/${player}`, { number: 8 })
     await write('PUT', `/assessors/${first}`, {})
     await write('PATCH', '', { state: 'open' })
-    const original = (await read(103)).assessment.rubric[0]
-    const changed = {
-      ...original,
-      maximum: 7,
-      description: 'Current station instructions'
-    }
-    await write('PUT', '/rubric', { ratings: [changed, ...ratings.slice(1)] })
-    const target = `/entries/${player}/${original.id}`
-    const queued = {
-      value: 3,
-      version: 0,
-      expectedAssessorId: first,
-      reviewedDefinition: entryDefinition(original)
-    }
-    const unbound = JSON.parse(
-      await send('PUT', target, { version: 0, value: 3 }, 103, 409)
-    )
-    expect(unbound.details.reason).eq('entryDefinition')
-    const refused = JSON.parse(await send('PUT', target, queued, 103, 409))
-    expect(refused.details).deep.includes({
-      reason: 'entryDefinition',
-      version: 0,
-      value: null
+    // A rubric saved before the start lock may still carry the old flag.
+    await f.h.db
+      .updateTable('league_assessments')
+      .set({
+        rubric: JSON.stringify(
+          ratings.map(r => ({ ...r, requiresReviewedDefinition: true }))
+        )
+      })
+      .where('id', '=', 'day-one')
+      .execute()
+    expect(JSON.parse(await entry(103, 'infield', 3))).deep.eq({ version: 1 })
+    const read103 = await read(103)
+    for (const row of read103.assessment.rubric)
+      expect(row).not.to.have.property('requiresReviewedDefinition')
+    expect(read103.players[0].observations[0].scores.infield).deep.include({
+      value: 3
     })
-    expect(refused.details.rating).includes({
-      maximum: 7,
-      description: changed.description
-    })
-    expect((await read(103)).assessment.rubricLocked).eq(false)
-    await send(
-      'PUT',
-      target,
-      { ...queued, reviewedDefinition: entryDefinition(changed) },
-      103
-    )
-    expect((await read(103)).assessment.rubricLocked).eq(true)
   })
   it('retains individual observations and notes, pools included calculated values, and permanently closes after corrections', async () => {
     await write('PATCH', '', { state: 'open' }, 400)
@@ -422,7 +421,7 @@ describe('league player assessment HTTP lifecycle', function () {
     await include(first, true, 1)
     await include(second, true, 1)
     expect(row(await read()).combined.composite.value).eq(3.5)
-    await write('PATCH', '', { state: 'completed' })
+    await write('PATCH', '', { state: 'completed' }, 409)
     await entry(103, 'throwing', 4.1, 1)
     await entry(103, 'throwing', 2, 1, 409)
     await entry(103, 'infield', null, 1)

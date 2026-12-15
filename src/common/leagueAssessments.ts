@@ -1,6 +1,6 @@
 import type { RatingDefinition } from './assessmentRubric'
 
-export type AssessmentState = 'setup' | 'open' | 'completed' | 'closed'
+export type AssessmentState = 'setup' | 'open' | 'closed'
 
 export interface AssessmentSummary {
   id: string
