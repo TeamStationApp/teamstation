@@ -356,6 +356,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         'scoring_authorship',
         'locked_rules',
         'locked_at',
+        'official_result',
         // The rest of what a list shows of the game (`listFieldsChanged`).
         'linescore',
         'start_at',
@@ -398,8 +399,13 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     const correctable =
       game.scoringOwner === 'teamstation' ||
       priorRows.some(row => storedRecordOf(row.gumbo) != null)
+    // A forfeited game (a final game holding an official result, the only
+    // kind that can hold one) takes a scorer's plays: they are stored, and
+    // it stays final with its result and lock until the forfeit is undone.
+    const forfeited = game.status === 'final' && game.official_result != null
     if (
       game.status === 'final' &&
+      !forfeited &&
       !(live && system === 'teamstation' && correctable) &&
       !repair
     ) {
@@ -730,7 +736,8 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     const scored = storesScoring(next.plays, next.currentPlay)
     if (locked == null && scored)
       await lockGameRules(trx, gameId, body.rules ?? null, game)
-    else if (locked != null && !scored) await releaseGameRules(trx, gameId)
+    else if (locked != null && !scored && !forfeited)
+      await releaseGameRules(trx, gameId)
     // The game's `event_players` as this post finds them, read at most once.
     let playersRead: Promise<GamePlayerRow[]> | undefined
     const playersBefore = async (): Promise<GamePlayerRow[]> =>
@@ -1005,9 +1012,11 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       )
       .where('games.id', '=', gameId)
       .executeTakeFirstOrThrow()
-    const status = live
-      ? statusAfterLivePost(game.status, stored, hasStarted)
-      : statusAfterPost(game.status, posted, hasStarted)
+    const status = forfeited
+      ? 'final'
+      : live
+        ? statusAfterLivePost(game.status, stored, hasStarted)
+        : statusAfterPost(game.status, posted, hasStarted)
     // Who added each stored action, kept beside the records with every write.
     const recordsByAtBat = (
       plays: readonly unknown[]

@@ -687,6 +687,50 @@ describe('the rules a game locks at its first pitch', function () {
     first.close()
   })
 
+  it('accepts a post whose rules differ from the Baseball lock only in what folds no play, and still refuses one that changes ballsForWalk', async function () {
+    await newGame('gam_rules_nonfolding', DIVISION_X)
+    const scorer = await open('gam_rules_nonfolding')
+    posting = null
+    await accepted(scorer, firstPitch)
+    const locked = await lockOf('gam_rules_nonfolding')
+    expect(locked.rules?.presetId).equals('baseball')
+    const lockedRules = locked.rules!
+    // Results and statistics only: a forfeit's score, ties, a double
+    // forfeit and decisions.
+    posting = {
+      ...lockedRules,
+      rules: {
+        ...lockedRules.rules,
+        forfeitScore: { winner: 7, loser: 0 },
+        tiesAllowed: false,
+        doubleForfeit: 'noResult',
+        decisions: 'ncaa'
+      }
+    }
+    posts = []
+    await accepted(scorer, () => [ball])
+    expect(posts.map(post => post.status)).deep.equals([200])
+    expect(await lockOf('gam_rules_nonfolding')).deep.equals(locked)
+
+    const held = {
+      game: await row('gam_rules_nonfolding'),
+      events: await eventsOf('gam_rules_nonfolding')
+    }
+    posts = []
+    posting = {
+      ...lockedRules,
+      rules: { ...lockedRules.rules, ballsForWalk: 3 }
+    }
+    await score(scorer, () => [ball])
+    expect(
+      refusals().map(answer => (answer.details as { reason?: string }).reason)
+    ).include('rulesChanged')
+    expect(await row('gam_rules_nonfolding')).deep.equals(held.game)
+    expect(await eventsOf('gam_rules_nonfolding')).deep.equals(held.events)
+    scorer.close()
+    posting = null
+  })
+
   it('locks what the game resolves to for an API key’s post with no rules', async function () {
     await newGame('gam_rules_none', DIVISION_A)
     const resolved = await resolvedRulesForGame(db, 'gam_rules_none')

@@ -4,6 +4,7 @@ import { type Kysely, sql } from 'kysely'
 import type { DivisionGame, ListCounts, Page } from '../../common/api'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
 import { nextGameIndex } from '../../common/nextGame'
+import type { OfficialResult } from '../../common/officialResult'
 import {
   type AdminScopes,
   canSeeTeam,
@@ -17,6 +18,7 @@ import { isRealVideo } from '../db/realVideos'
 import { teamEventSchedule } from '../events/eventInfo'
 import type { SchedulePageAsk } from '../events/eventListQuery'
 import { gameIsLive } from '../games/gameLive'
+import { officialResultOf, officialScoreSql } from '../games/officialResult'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { leaguePictures } from '../groups/leaguePictures'
 import { imageUrl } from '../media/imageUrls'
@@ -282,10 +284,12 @@ function toIso(value: Date | string | null): string | null {
  */
 export interface ScheduleRow extends Omit<
   DivisionGame,
-  'homeLogoUrl' | 'awayLogoUrl'
+  'homeLogoUrl' | 'awayLogoUrl' | 'officialResult'
 > {
   homeLogoPath: string | null
   awayLogoPath: string | null
+  /** A final game's official result; rows that are not games carry none. */
+  officialResult?: OfficialResult | null
 }
 
 export interface ScheduleFilter {
@@ -339,6 +343,7 @@ type ListedRow = Pick<
   | 'status'
   | 'videoCount'
   | 'divisionId'
+  | 'officialResult'
 >
 
 /**
@@ -352,6 +357,15 @@ export function inSchedule(
 ): boolean {
   const when = row.startAt == null ? null : Date.parse(row.startAt)
   if (filter.played === true && row.homeScore == null) return false
+  // An official result entered ahead of its game's start is not played
+  // until that start, as the games query asks.
+  if (
+    filter.played === true &&
+    row.officialResult != null &&
+    when != null &&
+    when > nowMs
+  )
+    return false
   if (filter.omitCancelled === true && row.status === 'cancelled') return false
   if (filter.since != null && (when == null || when < filter.since.getTime()))
     return false
@@ -445,12 +459,18 @@ export async function scheduleOf(
       'games.withdrawn_by_team_id as withdrawnByTeamId',
       'withdrawn.name as withdrawnByTeamName',
       'games.status as status',
-      'games.home_score as homeScore',
-      'games.away_score as awayScore',
       'games.ingest_status as ingestStatus',
+      'games.official_result',
+      'games.forfeiting_team_id',
+      'games.official_home_score',
+      'games.official_away_score',
+      'games.locked_rules',
       'home.logo_path as homeLogoPath',
       'away.logo_path as awayLogoPath'
     ])
+    // A final game's official scores are its scores here.
+    .select(officialScoreSql('home').as('homeScore'))
+    .select(officialScoreSql('away').as('awayScore'))
     .select(eb => eb.fn.count<number>('videos.id').as('videoCount'))
     .select(hasScoringEventsSql.as('hasScoringEvents'))
     // The longest video of the game: on a multi-camera game that is the
@@ -492,7 +512,17 @@ export async function scheduleOf(
     filter.visible == null ? undefined : visibleGamesWhere(filter.visible)
   if (visible != null) query = query.where(visible)
   if (filter.played === true) {
-    query = query.where('games.home_score', 'is not', null)
+    // An official result counts as played once its game has started: one
+    // entered ahead of its start would otherwise be the newest game played.
+    query = query
+      .where(officialScoreSql('home'), 'is not', null)
+      .where(eb =>
+        eb.or([
+          eb('games.official_result', 'is', null),
+          eb('games.start_at', 'is', null),
+          eb('games.start_at', '<=', effectiveNow)
+        ])
+      )
   }
   if (filter.omitCancelled === true) {
     query = query.where('games.status', '<>', 'cancelled')
@@ -522,7 +552,7 @@ export async function scheduleOf(
   if (filter.upcoming === true) {
     query = query
       .where('games.start_at', '>', effectiveNow)
-      .where('games.away_score', 'is', null)
+      .where(officialScoreSql('away'), 'is', null)
   }
   if (filter.past === true) {
     const now = effectiveNow
@@ -530,7 +560,7 @@ export async function scheduleOf(
       eb.or([
         eb('games.start_at', 'is', null),
         eb('games.start_at', '<=', now),
-        eb('games.away_score', 'is not', null)
+        eb(officialScoreSql('away'), 'is not', null)
       ])
     )
   }
@@ -650,6 +680,7 @@ export async function scheduleOf(
       status: game.status,
       homeScore: game.homeScore,
       awayScore: game.awayScore,
+      officialResult: officialResultOf(game),
       ingestStatus: game.ingestStatus,
       videoCount: Number(game.videoCount),
       durationSec: game.durationSec == null ? null : Number(game.durationSec),

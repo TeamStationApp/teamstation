@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
@@ -906,5 +907,182 @@ describe('replacement schedule participant visibility', function () {
       awayTeamId: f.standaloneTeam,
       venue: 'Demo Proposed Field'
     })
+  })
+})
+
+describe('division standings with official results', function () {
+  this.timeout(60000)
+  let f: GroupFixture
+  let hawks = ''
+  let robins = ''
+  let wrens = ''
+  before(async () => {
+    f = await groupFixture()
+    hawks = makeId('team')
+    robins = makeId('team')
+    wrens = makeId('team')
+    await f.h.db
+      .insertInto('teams')
+      .values([
+        { id: hawks, name: 'Demo Official Hawks' },
+        { id: robins, name: 'Demo Official Robins' },
+        { id: wrens, name: 'Demo Official Wrens' }
+      ])
+      .execute()
+    await f.h.db
+      .insertInto('division_teams')
+      .values(
+        [hawks, robins, wrens].map(teamId => ({
+          division_id: f.playoffs,
+          team_id: teamId,
+          active: true
+        }))
+      )
+      .execute()
+    const baseball = JSON.stringify(BASEBALL_GAME_RULES)
+    const game = (
+      day: number,
+      home: string,
+      away: string,
+      values: Record<string, unknown>
+    ): Record<string, unknown> => ({
+      id: makeId('game'),
+      home_team_id: home,
+      away_team_id: away,
+      division_id: f.playoffs,
+      start_at: new Date(`2027-04-0${day}T19:00:00Z`),
+      status: 'final',
+      ...values
+    })
+    await f.h.db
+      .insertInto('games')
+      .values([
+        // The Hawks beat the Robins 4–2.
+        game(1, hawks, robins, { home_score: 4, away_score: 2 }),
+        // The Hawks forfeit to the Robins, Baseball's 9–0, with no plays.
+        game(2, hawks, robins, {
+          official_result: 'forfeit',
+          forfeiting_team_id: hawks,
+          official_home_score: 0,
+          official_away_score: 9,
+          locked_rules: baseball
+        }),
+        // Both the Robins and the Wrens forfeit: a loss for both.
+        game(3, robins, wrens, {
+          official_result: 'doubleForfeit',
+          official_home_score: 0,
+          official_away_score: 0,
+          locked_rules: baseball
+        }),
+        // The Wrens beat the Hawks 5–1.
+        game(4, wrens, hawks, { home_score: 5, away_score: 1 }),
+        // A pair exhibition, flagged only in its locked rules: Hawks 10–0.
+        game(5, hawks, wrens, {
+          home_score: 10,
+          away_score: 0,
+          locked_rules: JSON.stringify({
+            ...BASEBALL_GAME_RULES,
+            exhibition: true
+          })
+        })
+      ] as never)
+      .execute()
+  })
+  after(async () => {
+    await f?.h.close()
+  })
+  const standings = async (query = ''): Promise<any[]> => {
+    const response = await f.h.request(
+      'GET',
+      `/divisions/${f.playoffs}/standings${query}`,
+      undefined,
+      101
+    )
+    expect(response.status).equals(200)
+    return ((await response.json()) as any[]).map(row => ({
+      teamId: row.teamId,
+      w: row.w,
+      l: row.l,
+      t: row.t,
+      runsFor: row.runsFor,
+      runsAgainst: row.runsAgainst,
+      played: row.played,
+      streak: row.streak,
+      gamesBehind: row.gamesBehind
+    }))
+  }
+  it('counts a forfeit and a lossForBoth double forfeit in the W/L, runs, streak and order the arithmetic gives', async () => {
+    expect(await standings()).deep.equals([
+      {
+        teamId: hawks,
+        w: 2,
+        l: 2,
+        t: 0,
+        runsFor: 15,
+        runsAgainst: 16,
+        played: 4,
+        streak: 'W1',
+        gamesBehind: 0
+      },
+      {
+        teamId: robins,
+        w: 1,
+        l: 2,
+        t: 0,
+        runsFor: 11,
+        runsAgainst: 4,
+        played: 3,
+        streak: 'L1',
+        gamesBehind: 0.5
+      },
+      {
+        teamId: wrens,
+        w: 1,
+        l: 2,
+        t: 0,
+        runsFor: 5,
+        runsAgainst: 11,
+        played: 3,
+        streak: 'L1',
+        gamesBehind: 0.5
+      }
+    ])
+  })
+  it('leaves out a pair-exhibition game with includeExhibitions=false', async () => {
+    expect(await standings('?includeExhibitions=false')).deep.equals([
+      {
+        teamId: wrens,
+        w: 1,
+        l: 1,
+        t: 0,
+        runsFor: 5,
+        runsAgainst: 1,
+        played: 2,
+        streak: 'W1',
+        gamesBehind: 0
+      },
+      {
+        teamId: robins,
+        w: 1,
+        l: 2,
+        t: 0,
+        runsFor: 11,
+        runsAgainst: 4,
+        played: 3,
+        streak: 'L1',
+        gamesBehind: 0.5
+      },
+      {
+        teamId: hawks,
+        w: 1,
+        l: 2,
+        t: 0,
+        runsFor: 5,
+        runsAgainst: 16,
+        played: 3,
+        streak: 'L2',
+        gamesBehind: 0.5
+      }
+    ])
   })
 })

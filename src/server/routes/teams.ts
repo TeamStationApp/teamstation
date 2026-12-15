@@ -64,6 +64,7 @@ import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
 import { loadGameRules } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
+import { officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -780,8 +781,11 @@ export function teamRoutes(
                 game.withdrawn_by_team_id
               ) ?? null),
         status: game.status,
+        // The played scores: a final game's official result, which the
+        // lists serve as its scores, is beside them.
         homeScore: game.home_score,
         awayScore: game.away_score,
+        officialResult: officialResultOf(game),
         ingestStatus: game.ingest_status,
         ingestMessage: nonMemberView ? null : game.ingest_message,
         scoringOwner: nonMemberView ? null : game.scoringOwner,

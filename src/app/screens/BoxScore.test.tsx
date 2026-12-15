@@ -1040,3 +1040,60 @@ describe('box score totals', function () {
     ).deep.equals([])
   })
 })
+
+describe('a forfeited game’s box score', function () {
+  const forfeit = {
+    kind: 'forfeit' as const,
+    forfeitingTeamId: gameFixture.homeTeamId,
+    homeScore: 0,
+    awayScore: 7,
+    doubleForfeit: null
+  }
+  const doubleForfeit = {
+    kind: 'doubleForfeit' as const,
+    forfeitingTeamId: null,
+    homeScore: 0,
+    awayScore: 0,
+    doubleForfeit: 'lossForBoth' as const
+  }
+  const box = { batting: [], pitching: [BLAIR], stats: undefined }
+  const linescore = {
+    away: { runs: [1, 0], r: 1, h: 2, e: 0, bb: 0, k: 2, hr: 0, hbp: 0 },
+    home: { runs: [0], r: 0, h: 1, e: 0, bb: 0, k: 1, hr: 0, hbp: 0 }
+  }
+  const official = (): HTMLElement | null =>
+    host!.querySelector('[data-testid="box-official-result"]')
+
+  for (const nonMemberView of [false, true])
+    it(`says Forfeit: 7–0 above the line score (${nonMemberView ? 'non-member' : 'member'})`, async function () {
+      const text = await moduleBoxScore({
+        game: {
+          ...gameFixture,
+          status: 'final',
+          nonMemberView,
+          linescore,
+          officialResult: forfeit
+        },
+        box
+      })
+      expect(official()?.textContent).equals('Forfeit: 7–0')
+      expect(text.indexOf('Forfeit: 7–0')).lessThan(text.indexOf('Owls'))
+    })
+
+  it('says Double forfeit for a double forfeit', async function () {
+    await moduleBoxScore({
+      game: { ...gameFixture, status: 'final', officialResult: doubleForfeit },
+      box
+    })
+    expect(official()?.textContent).equals('Double forfeit')
+  })
+
+  it('says nothing of the kind without an official result', async function () {
+    const text = await moduleBoxScore({
+      game: { ...gameFixture, status: 'final', officialResult: null },
+      box
+    })
+    expect(official()).equals(null)
+    expect(text).not.includes('forfeit')
+  })
+})

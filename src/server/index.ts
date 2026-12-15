@@ -101,6 +101,7 @@ import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
+import { forfeitRoutes } from './routes/forfeit'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
 import { gameRulesRoutes } from './routes/gameRules'
@@ -931,6 +932,7 @@ function runWorker(): void {
   app.use('/api/v1', divisionRoutes(db, mediaContext))
   app.use('/api/v1', seasonRoutes(db, mediaContext))
   app.use('/api/v1', gameRulesRoutes(db))
+  app.use('/api/v1', forfeitRoutes(db))
   app.use(
     '/api/v1',
     eventListRoutes(db, mediaContext, { store: scoreboard.store })
