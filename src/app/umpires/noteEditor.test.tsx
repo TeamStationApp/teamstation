@@ -184,6 +184,20 @@ describe('spreadsheet umpire notes', () => {
       input().selectionEnd
     ]).deep.equals(['Gold', 0, 4])
   })
+  it('edits in the shared boxed sheet cell, with its border, padding and height, and commits through it', async () => {
+    await mount()
+    await click('a', 'contact')
+    const style = getComputedStyle(input())
+    expect(style.borderTopWidth).equals('1px')
+    expect(style.borderTopColor).equals('rgb(21, 101, 192)')
+    expect(style.borderBottomWidth).equals('1px')
+    expect(style.paddingTop).equals('8px')
+    expect(style.minHeight).equals('48px')
+    await fill('Steady')
+    await key('Enter')
+    expect(writes).deep.equals([['a', 'contact', '', 'Steady']])
+    focused('b', 'contact')
+  })
   it('saves with Enter, selects existing text, tabs right and wraps, reverses, cancels and clears', async () => {
     await mount()
     expect(input()).equals(null)

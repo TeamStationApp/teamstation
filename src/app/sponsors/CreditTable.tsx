@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import { Pressable, Text, TextInput, View } from 'react-native'
 
 import type { CreditRow } from '../../common/sponsors/sponsorRules'
-import { Button } from '../components'
+import { ActionButton, Button } from '../components'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 
 /** Below this table width a row's picture sits over its name. */
@@ -224,9 +224,8 @@ function CreditTableRow<Row extends CreditRow>({
             <Text style={styles.inactiveLabel}>Inactive</Text>
           ) : changed ? (
             // The Schedule's Add Game button: same size and colour.
-            <Button
+            <ActionButton
               label="Save"
-              color={theme.scoreActionColor}
               accessibilityLabel={`Save remaining, ${row.name}`}
               disabled={disabled || saving || problem != null}
               busy={saving}
