@@ -2535,6 +2535,57 @@ describe('compare: ai checkpoints', function () {
     expect(statusFromCheckpoints(at.records).status).equals('failed')
   })
 
+  it('hands assertWithAI an earlier screen of the run as its reference, and refuses one outside the run', async function () {
+    const asked: Array<Record<string, unknown>> = []
+    const run = checkpoints(false)
+    const runDir = (run as any).env.runDir as string
+    const earlier = join(runDir, 'artifacts', 'before.png')
+    mkdirSync(dirname(earlier), { recursive: true })
+    writeFileSync(earlier, 'png')
+    await run.check(
+      'after',
+      {
+        compare: 'ai',
+        prompt: 'One more line than the reference',
+        reference: earlier
+      },
+      target(device([answer('pass', 0.9)], asked))
+    )
+    expect(asked[0].reference).equals(earlier)
+    expect(run.records[0].ask?.reference).equals('artifacts/before.png')
+
+    await run.check(
+      'alone',
+      { compare: 'ai', prompt: 'p' },
+      target(device([answer('pass', 0.9)], asked))
+    )
+    expect(asked[1]).not.have.property('reference')
+    expect(run.records[1].ask).not.have.property('reference')
+
+    const outside = join(scratch, 'outside.png')
+    writeFileSync(outside, 'png')
+    for (const reference of [
+      outside,
+      join(runDir, 'artifacts', 'missing.png'),
+      join(runDir, 'artifacts', 'before.txt')
+    ]) {
+      if (reference.endsWith('.txt')) writeFileSync(reference, 'text')
+      let message = 'no error'
+      try {
+        await run.check(
+          'x',
+          { compare: 'ai', prompt: 'p', reference },
+          target(device([answer('pass', 0.9)], asked))
+        )
+      } catch (error) {
+        message = `${(error as Error).constructor.name}: ${(error as Error).message}`
+      }
+      expect(message).contains('HarnessError')
+      expect(message).contains('is not an image under the run directory')
+    }
+    expect(asked).length(2)
+  })
+
   it("lowers the second call's budgetUsd by the first call's costUsd", async function () {
     const asked: Array<Record<string, unknown>> = []
     const budget = new Budget(1)
