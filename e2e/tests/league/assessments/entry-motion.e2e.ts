@@ -57,7 +57,7 @@ async function atWidth(
   day: MotionDay,
   tag: string
 ): Promise<number> {
-  await web.m.tapOn({ text: 'Start player assessments', timeout: 15000 })
+  await web.m.tapOn({ text: '^Do player assessments$', timeout: 15000 })
   await web.m.assertVisible({ text: 'Rating station, Hitting', timeout: 15000 })
   await atRest(web, 'Hitting', 'Billy Lee')
   const before = await wheelNow(web, 'Hitting', 'Billy Lee')
@@ -289,7 +289,7 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('uma', m)
   await openInApp(m, appId, appLink(day.path))
-  await m.tapOn({ text: 'Start player assessments', timeout: 20000 })
+  await m.tapOn({ text: '^Do player assessments$', timeout: 20000 })
   await m.assertVisible({ text: 'Rating station, Hitting', timeout: 15000 })
   await recordScreen(m, ctx.runDir, 'wheel-and-sheet-android', async () => {
     const wheel = await box(
