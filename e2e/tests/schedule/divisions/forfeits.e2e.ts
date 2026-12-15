@@ -151,7 +151,9 @@ export default defineHarness({
       )
       expect(preset.status, 'the league preset').equals(200)
       // The played game is the admin's newest, inside Home's three days; the
-      // other two are forfeited ahead of their start.
+      // other two are forfeited ahead of their start, the Eagles' an hour
+      // after the double forfeit, so the Hawks' streak (by start, then by
+      // id, which the seed draws) always ends on the win.
       await rows(
         ctx,
         "update games set start_at = now() - interval '2 hours' where id = $1",
@@ -159,8 +161,13 @@ export default defineHarness({
       )
       await rows(
         ctx,
-        "update games set start_at = now() + interval '2 days' where id = any($1)",
-        [[s.ids.game, s.ids.managedGame]]
+        "update games set start_at = now() + interval '2 days' where id = $1",
+        [s.ids.managedGame]
+      )
+      await rows(
+        ctx,
+        "update games set start_at = now() + interval '2 days 1 hour' where id = $1",
+        [s.ids.game]
       )
       const before = await standings(s)
       const single = await forfeit(s, s.ids.game, { forfeitingTeamId: Eagles })
