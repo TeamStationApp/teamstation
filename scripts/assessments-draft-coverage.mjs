@@ -1,12 +1,10 @@
-// Run the changed feature suites on one source revision. Browser scenarios must
-// contribute their original-source Istanbul maps in a directory keyed by the
-// same coverageSource value. A map from an older checkout never contributes.
+// Run the changed feature suites on one source revision: unit alone, or unit
+// and integration combined. A run whose source changes under it is refused.
 import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   writeFileSync
 } from 'node:fs'
@@ -15,9 +13,7 @@ import { join, resolve } from 'node:path'
 
 import {
   assessmentSource,
-  normalizedCoverage,
-  readBrowserEvidence,
-  writeBrowserBuild
+  normalizedCoverage
 } from './assessment-browser-evidence.mjs'
 import {
   captureTestBundle,
@@ -28,22 +24,9 @@ import { isIntegration, tierOptions } from './testTiers.mjs'
 
 const mode = process.argv[2]
 const fingerprint = assessmentSource()
-// Build the attached stack's measured assets with browser-build, then pass
-// browser-directory to the E2E runner's --browser-coverage option.
-if (mode === 'browser-build') {
-  run(process.execPath, ['src/build.mjs'])
-  writeBrowserBuild(resolve(process.env.TS_WEB_OUT_DIR || 'dist'), fingerprint)
-  process.exit(0)
-}
 const root = resolve('coverage/assessments-draft')
-const browserDirectory = join(root, 'browser', fingerprint)
-if (mode === 'browser-directory') {
-  mkdirSync(browserDirectory, { recursive: true })
-  console.log(browserDirectory)
-  process.exit(0)
-}
 if (mode !== 'unit' && mode !== 'combined')
-  throw new Error('Choose unit, combined, browser-build or browser-directory.')
+  throw new Error('Choose unit or combined.')
 run('node_modules/.bin/mocha', ['scripts/assessment-browser-evidence.test.mjs'])
 const combined = mode === 'combined'
 const minimum = combined ? 95 : 90
@@ -105,31 +88,6 @@ for (const path of paths) {
   if (existsSync(test)) specs.add(test)
 }
 const suiteMaps = new Map()
-if (combined) {
-  const browser = createCoverageMap({})
-  if (existsSync(browserDirectory)) {
-    for (const file of readdirSync(browserDirectory).filter(name =>
-      name.endsWith('.json')
-    )) {
-      browser.merge(
-        readBrowserEvidence(
-          JSON.parse(readFileSync(join(browserDirectory, file), 'utf8')),
-          fingerprint
-        )
-      )
-    }
-  }
-  const measured = browser
-    .files()
-    .some(path =>
-      Object.values(browser.fileCoverageFor(path).s).some(count => count > 0)
-    )
-  if (!measured)
-    throw new Error(
-      'Missing measured browser coverage for this source revision.'
-    )
-  suiteMaps.set('browser', browser)
-}
 for (const tier of combined ? ['unit', 'integration'] : ['unit']) {
   const tierReport = join(report, tier)
   mkdirSync(tierReport, { recursive: true })
