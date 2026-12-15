@@ -14114,6 +14114,46 @@
       "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
     },
     {
+      "id": "league/assessments/overview#list-and-actions",
+      "title": "A league administrator starts an assessment behind its lock confirmation and completes it behind its permanent one, from the overview’s rows and green action",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/LeagueAssessmentsScreen.tsx",
+        "src/app/components/TextWidthButton.tsx",
+        "src/app/theme/tsBallpark.ts",
+        "src/server/assessments/service.ts",
+        "src/server/assessments/results.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 4,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/assessments/overview",
+      "file": "e2e/tests/league/assessments/overview.e2e.ts"
+    },
+    {
       "id": "league/assessments/people#screens-and-search",
       "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people",
       "kind": "e2e",
