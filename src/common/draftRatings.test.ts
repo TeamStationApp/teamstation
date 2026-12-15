@@ -99,7 +99,7 @@ function source(
 }
 describe('draft ratings across imported player identities and assessment days', () => {
   it('weights distinct observations, keeps zero, shares equivalent formulas, and leaves manual players unrated', () => {
-    const a = source('Saturday', 'completed', arm, [
+    const a = source('Saturday', 'open', arm, [
       ['p', 3, 2],
       ['q', 0, 1]
     ])
@@ -367,7 +367,7 @@ describe('draft ratings across imported player identities and assessment days', 
   it('keeps independent or scale-changed definitions apart unless explicitly mapped, and guards against a duplicate column in one day', () => {
     const a = source('Day one', 'open', arm, [['p', 3, 2]])
     const other = { ...arm, id: 'throw', name: 'Throw' }
-    const b = source('Day two', 'completed', other, [['p', null, 0]])
+    const b = source('Day two', 'open', other, [['p', null, 0]])
     expect(draftRatings(pool, [a, b]).metrics).length(4)
     expect(
       editableRatingsMessage(draftRatings(pool, [a, b]).editableSources, true)
