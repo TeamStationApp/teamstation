@@ -1402,8 +1402,9 @@ describe('league assessment actions and recovery', () => {
     await click('Start assessments')
     expect(f.example.assessment.state).eq('open')
     await close!()
+    // Ratings save directly from Define ratings while still in setup.
+    f.example.assessment.state = 'setup'
     await f.mount('rubric')
-    await click('Review ratings')
     await click('Save ratings')
     expect(f.calls.at(-1)?.[0]).eq('rubric')
   })
