@@ -439,7 +439,8 @@ describe('Counts in on Game Settings', () => {
     expect(f.reads).length(2)
     expect(text()).includes(PROMPT)
     expect(find('Move to Demo South')).not.equals(undefined)
-    expect(disabled('Save')).equals(true)
+    // Move is the one filled button: Save is gone while the prompt asks.
+    expect(find('Save')).equals(undefined)
     // Counts in waits for the answer, with no hint of unsaved changes.
     expect(disabled('Counts in Demo South')).equals(true)
     expect(countsRow()).not.includes(UNSAVED)
@@ -625,12 +626,9 @@ describe('Counts in on Game Settings', () => {
     await press('Save')
     await settle()
     await press('Move to Demo South')
-    // One spinner, Move's: Save keeps its label, disabled, not busy.
+    // One spinner, Move's, and no Save beside it.
     expect(document.querySelectorAll('[role="progressbar"]')).length(1)
-    const save = find('Save')
-    expect(save, 'Save').not.equals(undefined)
-    expect(save?.getAttribute('aria-busy')).not.equals('true')
-    expect(save?.getAttribute('aria-disabled')).equals('true')
+    expect(find('Save')).equals(undefined)
     expect(disabled('Not now')).equals(true)
     answered!()
     await settle()
