@@ -445,4 +445,166 @@ describe('shared roster dragging', function () {
     await engine.move({ x: 10, y: 10 })
     expect(engine.active).equals(null)
   })
+
+  describe('a page that scrolls past its edges', function () {
+    /** A page at `box`, registered as `past`, that keeps every speed set. */
+    // eslint-disable-next-line @typescript-eslint/explicit-function-return-type
+    function page() {
+      const speeds: number[] = []
+      const deltas: number[] = []
+      let offset = 0
+      const engine = new RosterGesture(() => undefined)
+      engine.scrolls.set('page', {
+        edge: 'past',
+        measure: async () => box,
+        offset: () => offset,
+        scroll: delta => deltas.push(delta),
+        setVelocity: v => speeds.push(v)
+      })
+      return {
+        engine,
+        speeds,
+        deltas,
+        scrollTo: (y: number) => {
+          offset = y
+        }
+      }
+    }
+    async function at(
+      engine: RosterGesture,
+      point: { x: number; y: number }
+    ): Promise<void> {
+      await engine.move(point)
+      await engine.tick()
+    }
+    /** Lifts a row, past the lift's own reset of the page's speed. */
+    function lift(p: ReturnType<typeof page>): void {
+      p.engine.begin(1, 'One', { x: 150, y: 200 })
+      p.speeds.length = 0
+    }
+    it('T1: leaves the page still more than 12 px inside both edges', async function () {
+      const p = page()
+      lift(p)
+      for (const y of [150, 200, 287, 113]) await at(p.engine, { x: 150, y })
+      expect(p.speeds).deep.equals([0, 0, 0, 0])
+      expect(p.deltas).deep.equals([])
+    })
+    it('T2: scrolls slowly from 12 px inside an edge and faster past it, up to 150 px/s', async function () {
+      const p = page()
+      lift(p)
+      for (const y of [288, 294, 300, 330, 360, 420]) {
+        await at(p.engine, { x: 150, y })
+      }
+      const [band, inside, edge, thirty, sixty, beyond] = p.speeds
+      expect([band, inside, edge]).deep.equals([38, 38, 38])
+      expect(thirty).closeTo(94, 1)
+      expect([sixty, beyond]).deep.equals([150, 150])
+      p.speeds.length = 0
+      for (const y of [112, 106, 100, 70, 40, -20]) {
+        await at(p.engine, { x: 150, y })
+      }
+      expect(p.speeds.slice(0, 3)).deep.equals([-38, -38, -38])
+      expect(p.speeds[3]).closeTo(-94, 1)
+      expect(p.speeds.slice(4)).deep.equals([-150, -150])
+      expect(p.deltas).deep.equals([])
+    })
+    it('T3: leaves the page still for a point past an edge but beside the page', async function () {
+      const p = page()
+      lift(p)
+      await at(p.engine, { x: 99, y: 330 })
+      await at(p.engine, { x: 201, y: 40 })
+      expect(p.speeds).deep.equals([0, 0])
+    })
+    it('T4: steps a list with no edge as before, in its 36 px band, and sets it no speed', async function () {
+      const deltas: number[] = []
+      const speeds: number[] = []
+      const engine = new RosterGesture(() => undefined)
+      engine.scrolls.set('list', {
+        measure: async () => box,
+        scroll: delta => deltas.push(delta),
+        setVelocity: v => speeds.push(v)
+      })
+      engine.begin(1, 'One', { x: 150, y: 200 })
+      for (const y of [130, 140, 270, 260, 330]) await at(engine, { x: 150, y })
+      expect(deltas).deep.equals([-18, 18])
+      engine.cancel()
+      expect(speeds).deep.equals([])
+    })
+    it('T5: sets no speed before the drag moves, and stops the page on drop and on cancel', async function () {
+      const p = page()
+      await p.engine.tick()
+      p.engine.begin(1, 'One', { x: 150, y: 296 })
+      await p.engine.move({ x: 151, y: 297 })
+      await p.engine.tick()
+      // Only the lift's own reset: no speed from a drag that has not moved.
+      expect(p.speeds).deep.equals([0])
+      p.speeds.length = 0
+      await at(p.engine, { x: 150, y: 330 })
+      expect(p.speeds.at(-1)).closeTo(94, 1)
+      await p.engine.release({ x: 150, y: 330 })
+      expect(p.speeds.at(-1)).equals(0)
+      p.engine.begin(1, 'One', { x: 150, y: 200 })
+      await at(p.engine, { x: 150, y: 330 })
+      expect(p.speeds.at(-1)).closeTo(94, 1)
+      p.engine.cancel()
+      expect(p.speeds.at(-1)).equals(0)
+    })
+    it('moves targets in no list of their own with the page as it scrolls', async function () {
+      const p = page()
+      const drops: number[] = []
+      const row = { x: 100, y: 240, width: 100, height: 40 }
+      p.engine.sources.set('source', {
+        measure: async () => ({ ...row, y: 120 }),
+        content: null
+      })
+      p.engine.targets.set('row', {
+        measure: async () => row,
+        drop: id => drops.push(id)
+      })
+      p.engine.begin(1, 'One', { x: 150, y: 130 }, 'source')
+      await at(p.engine, { x: 150, y: 200 })
+      // The page has carried the row up 60 px since the lift: from 184 (its
+      // place once the lifted card's slot closes) to 124.
+      p.scrollTo(60)
+      await p.engine.release({ x: 150, y: 140 })
+      expect(drops).deep.equals([1])
+    })
+    it('reads the page’s offset once per move, however many rows it holds', async function () {
+      let reads = 0
+      const engine = new RosterGesture(() => undefined)
+      engine.scrolls.set('page', {
+        edge: 'past',
+        measure: async () => box,
+        offset: () => {
+          reads++
+          return 0
+        },
+        scroll: () => undefined,
+        setVelocity: () => undefined
+      })
+      engine.sources.set('source', {
+        measure: async () => ({ x: 100, y: 100, width: 100, height: 20 }),
+        content: null
+      })
+      for (let i = 0; i < 12; i++)
+        engine.targets.set('row-' + i, {
+          measure: async () => ({
+            x: 100,
+            y: 100 + i * 24,
+            width: 100,
+            height: 20
+          }),
+          drop: () => undefined
+        })
+      engine.begin(1, 'One', { x: 150, y: 110 }, 'source')
+      await engine.move({ x: 150, y: 150 })
+      reads = 0
+      await engine.move({ x: 150, y: 160 })
+      expect(reads).equals(1)
+      // Each row below the lifted one moves up into its closed slot: row 4,
+      // at 160 once its 36 px are taken back, is under the point.
+      expect(engine.preview?.target).equals('row-4')
+      engine.cancel()
+    })
+  })
 })
