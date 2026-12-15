@@ -274,7 +274,17 @@ export async function statSplits(
   const counted = countedDivision('split_member')
   const readsCounted = groups.has('division') || filter.divisionId != null
   const elsewhere = readsCounted
-    ? await elsewhereDivisions(db, { divisionId: filter.divisionId })
+    ? await elsewhereDivisions(db, {
+        divisionId: filter.divisionId,
+        // A read of some people's appearances meets only their teams.
+        teamsOf:
+          filter.userIds == null
+            ? null
+            : sql`select distinct ${team} from plate_appearances
+                join gumbo_ids person_gumbo on person_gumbo.gumbo_id = ${person}
+               where person_gumbo.user_id = any(${filter.userIds}::text[])
+                 and ${team} is not null`
+      })
     : []
   const side = sql<'home' | 'away' | null>`case
     when ${team} = games.home_team_id then 'home'

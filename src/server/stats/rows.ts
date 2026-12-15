@@ -97,7 +97,19 @@ export async function statRows(
   filter: StatRowFilter
 ): Promise<StatRowWithGame[]> {
   const lineDivision = countedDivision('line_member')
-  const elsewhere = await elsewhereDivisions(db, filter)
+  const people =
+    filter.userIds ?? (filter.userId == null ? null : [filter.userId])
+  // A person's read meets only the teams they have lines for.
+  const elsewhere = await elsewhereDivisions(db, {
+    ...filter,
+    teamsOf:
+      people == null
+        ? null
+        : sql`select distinct person_line.team_id from game_player_stats person_line
+            join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_line.gumbo_id
+           where person_gumbo.user_id = any(${people}::text[])
+             and person_line.team_id is not null`
+  })
   let query = db
     .selectFrom('game_player_stats')
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')
