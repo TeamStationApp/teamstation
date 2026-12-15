@@ -38,7 +38,6 @@ interface Filter {
   role?: string
   sourceTeam?: string
   sourceSeason?: string
-  sourceDivision?: string
   after?: string
   q: string
   limit: number
@@ -53,8 +52,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
         'after',
         'limit',
         'sourceTeam',
-        'sourceSeason',
-        'sourceDivision'
+        'sourceSeason'
       ]
   if (Object.keys(query).some(key => !allowed.includes(key)))
     throw badRequest(
@@ -74,11 +72,7 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     )
   const sourceTeam = parameter(query, 'sourceTeam')
   const sourceSeason = parameter(query, 'sourceSeason')
-  const sourceDivision = parameter(query, 'sourceDivision')
-  if (
-    role === 'assessor' &&
-    (sourceTeam != null || sourceSeason != null || sourceDivision != null)
-  )
+  if (role === 'assessor' && (sourceTeam != null || sourceSeason != null))
     throw badRequest('Historical filters apply only to players')
   const limit = Number(parameter(query, 'limit') ?? '50')
   if (!Number.isInteger(limit) || limit < 1 || limit > 100)
@@ -89,7 +83,6 @@ export function selectionQuery(query: Query, teams: boolean): Filter {
     role,
     sourceTeam,
     sourceSeason,
-    sourceDivision,
     limit,
     q: (parameter(query, 'q') ?? '').toLocaleLowerCase(),
     after: parameter(query, 'after')
@@ -164,12 +157,9 @@ export async function priorTeamChoices(
     .execute()
 }
 
-type HistoryFilter = Pick<
-  Filter,
-  'leagueId' | 'sourceTeam' | 'sourceSeason' | 'sourceDivision'
->
+type HistoryFilter = Pick<Filter, 'leagueId' | 'sourceTeam' | 'sourceSeason'>
 function history(filter: HistoryFilter): RawBuilder<unknown> {
-  const { leagueId, sourceTeam, sourceSeason, sourceDivision } = filter
+  const { leagueId, sourceTeam, sourceSeason } = filter
   // A player's affiliation in another league is never revealed by a match here.
   return sql`from memberships m join teams t on t.id=m.team_id
     left join (season_teams st join seasons s on s.id=st.season_id)
@@ -177,8 +167,7 @@ function history(filter: HistoryFilter): RawBuilder<unknown> {
       and (m.joined_at at time zone s.timezone)::date <= s.ends_on
     where m.user_id=users.id and m.is_player and t.id in (${leagueTeams(leagueId)})
     ${sourceTeam == null ? sql`` : sql`and t.id=${sourceTeam}`}
-    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}
-    ${sourceDivision == null ? sql`` : sql`and lower(s.age_group)=lower(${sourceDivision})`}`
+    ${sourceSeason == null ? sql`` : sql`and s.id=${sourceSeason}`}`
 }
 
 function historyLabels(sources: RawBuilder<unknown>): RawBuilder<string[]> {
@@ -212,10 +201,9 @@ export async function assessmentCandidates(
   const people =
     f.role === 'assessor'
       ? eligibleAssessor(f.leagueId)
-      : await eligiblePoolPlayer(db, actor, f.leagueId)
+      : eligiblePoolPlayer(f.leagueId)
   const sources = history(f)
-  const filtering =
-    f.sourceTeam != null || f.sourceSeason != null || f.sourceDivision != null
+  const filtering = f.sourceTeam != null || f.sourceSeason != null
   const base = db
     .selectFrom('users')
     .select(['users.id', 'users.first_name', 'users.last_name'])
@@ -283,7 +271,7 @@ export async function registrationMatches(
   let candidates = db
     .selectFrom('users')
     .select('users.id')
-    .where(await eligiblePoolPlayer(db, actor, leagueId))
+    .where(eligiblePoolPlayer(leagueId))
   if (partial) {
     candidates = candidates
       .where(sql<boolean>`coalesce(trim(${sql.ref(other)}),'')=''`)

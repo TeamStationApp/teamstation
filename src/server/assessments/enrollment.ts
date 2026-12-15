@@ -25,12 +25,16 @@ import { eligiblePoolPlayer, lockedAssessment } from './access'
 import { matchHistories } from './candidates'
 import {
   readPlayerRegistrations,
-  savePlayerRegistration
+  savePlayerRegistrations
 } from './playerRegistrations'
 import { savePoolPlayer } from './service'
 
 const digest = (value: unknown): string =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex')
+
+const unionOf = (found: Array<{ ids: string[] }>): string[] => [
+  ...new Set(found.flatMap(f => f.ids))
+]
 
 /** The key covers matches and number ownership, so an unrelated enrollment can proceed between preview and commit. */
 async function reviewRows(
@@ -40,7 +44,7 @@ async function reviewRows(
   id: string,
   rows: RegistrationRow[]
 ): Promise<EnrollmentReview[]> {
-  const eligible = await eligiblePoolPlayer(trx, actor, leagueId)
+  const eligible = eligiblePoolPlayer(leagueId)
   const assigned = await trx
     .selectFrom('assessment_players')
     .select(['user_id', 'number'])
@@ -65,7 +69,14 @@ async function reviewRows(
   for (const row of rows)
     if (row.number != null)
       numbers.set(row.number, (numbers.get(row.number) ?? 0) + 1)
-  const result: EnrollmentReview[] = []
+  // Each row's matches first; their histories and registrations are then
+  // read once for the whole call, not once per row, while the assessment
+  // stays locked.
+  const found: Array<{
+    row: RegistrationRow
+    ids: string[]
+    names: Map<string, string>
+  }> = []
   for (const row of rows) {
     const partial =
       row.candidateId == null && (row.firstName === '' || row.lastName === '')
@@ -125,8 +136,24 @@ async function reviewRows(
       })
       .map(p => p.id)
     if (ids.length > 50) throw badRequest(tooMany)
+    found.push({ row, ids, names })
+  }
+  // A row's history is shown only where it has more than one match.
+  const allHistories = await matchHistories(
+    trx,
+    leagueId,
+    unionOf(found.filter(f => f.ids.length > 1))
+  )
+  const registrations = await readPlayerRegistrations(
+    trx,
+    leagueId,
+    unionOf(found.filter(f => f.row.birthDate !== undefined))
+  )
+  const result: EnrollmentReview[] = []
+  for (const { row, ids, names } of found) {
     const owner = row.number == null ? null : (owners.get(row.number) ?? null)
-    const histories = await matchHistories(trx, leagueId, ids)
+    const histories =
+      ids.length < 2 ? new Map<string, string[]>() : allHistories
     const matches = ids.map(userId => ({
       ...(histories.has(userId) && { sources: histories.get(userId) }),
       userId,
@@ -138,7 +165,6 @@ async function reviewRows(
     // The legacy token remains valid for requests that leave the private registration alone.
     const dateContext: unknown[] = []
     if (row.birthDate !== undefined) {
-      const registrations = await readPlayerRegistrations(trx, leagueId, ids)
       dateContext.push(
         row.birthDate,
         ids.map(id => registrations.get(id)!.version)
@@ -228,6 +254,7 @@ export async function commitEnrollment(
         const reviewed = await reviewRows(trx, actor, leagueId, id, decisions)
         const used = new Set<string>()
         const createdNames = new Set<string>()
+        const dated: Array<{ userId: string; birthDate: string | null }> = []
         const output: Array<{
           rowKey: string
           userId: string | null
@@ -280,7 +307,7 @@ export async function commitEnrollment(
           if (match?.enrolled !== true)
             await savePoolPlayer(trx, id, userId, row.number)
           if (row.birthDate !== undefined)
-            await savePlayerRegistration(trx, leagueId, userId, row.birthDate)
+            dated.push({ userId, birthDate: row.birthDate })
           output.push({
             rowKey: row.rowKey,
             userId,
@@ -292,6 +319,8 @@ export async function commitEnrollment(
                   : 'added'
           })
         }
+        // Every row's registration in one read and one write, not per row.
+        await savePlayerRegistrations(trx, leagueId, dated)
         const changed = output.some(
           row => row.outcome === 'added' || row.outcome === 'created'
         )
