@@ -190,6 +190,20 @@ describe('the API document', function () {
       'integer'
     )
   })
+  it('lets an assessment move only to open or closed, with no reviewed definitions', () => {
+    const document = openApiDocument('0.0.0')
+    const one = (document.paths as Record<string, any>)[
+      '/leagues/{leagueId}/assessments/{assessmentId}'
+    ]
+    expect(
+      one.patch.requestBody.content['application/json'].schema.properties.state
+        .enum
+    ).deep.equals(['open', 'closed'])
+    const text = JSON.stringify(document)
+    expect(text).not.includes('reviewedDefinition')
+    expect(text).not.includes('requiresReviewedDefinition')
+  })
+
   it('publishes the optional retry interval for Tess confirmations and history', () => {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const schemaOf = (operation: any): any =>

@@ -41,7 +41,7 @@ const summary = {
   id: asString,
   leagueId: asString,
   name: asString,
-  state: asLiteral('setup', 'open', 'completed', 'closed'),
+  state: asLiteral('setup', 'open', 'closed'),
   version: asNumber,
   createdAt: asString,
   closedAt: nullableString,
@@ -209,8 +209,7 @@ export function leagueAssessmentClient(request: Request) {
       ratingId: string,
       value: number | string | null,
       expected: number,
-      expectedAssessorId: string,
-      reviewedDefinition?: string
+      expectedAssessorId: string
     ) =>
       await request(
         'PUT',
@@ -219,8 +218,7 @@ export function leagueAssessmentClient(request: Request) {
         {
           version: expected,
           value,
-          expectedAssessorId,
-          ...(reviewedDefinition !== undefined && { reviewedDefinition })
+          expectedAssessorId
         }
       ),
     include: async (
