@@ -142,7 +142,7 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
     clock: false,
     path: '/groups/league/' + world.ids.league + '/assessments/' + source
   })
-  await assessor.m.tapOn({ text: 'Start player assessments' })
+  await assessor.m.tapOn({ text: '^Do player assessments(,.*)?$' })
   await assessor.m.tapOn({ css: '[aria-label^="Throwing for "]' })
   await assessor.m.pressKey({ key: 'Enter' })
   await assessor.m.tapOn({ css: 'input[aria-label="Enter rating"]' })
@@ -160,8 +160,8 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
   await manager.m.assertVisible({ text: '^Throwing · 4$' })
   await manager.m.tapOn({ text: '^Done$' })
   await tap('Review Fresh readings')
-  await tap('Close assessment')
-  await tap('Permanently close assessment')
+  await tap('^Complete and finalize assessment$')
+  await admin.m.tapOn({ id: 'assessment-finalize-confirm', timeout: 15000 })
   await admin.m.assertVisible({ text: 'Closed · .*' })
   await manager.m.assertNotVisible({
     text: 'Ratings can still change.*',
