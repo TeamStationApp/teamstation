@@ -14196,6 +14196,44 @@
       "file": "e2e/tests/league/assessments/people.e2e.ts"
     },
     {
+      "id": "league/assessments/rubric#tab-type-and-save",
+      "title": "A league administrator tabs across Define ratings row by row, opens the type sheet from anywhere in a Type cell and saves ratings directly",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/RubricEditor.tsx",
+        "src/app/assessments/rubricNavigation.ts",
+        "src/server/assessments/service.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 3,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/assessments/rubric",
+      "file": "e2e/tests/league/assessments/rubric.e2e.ts"
+    },
+    {
       "id": "league/draft/league-age#cutoff-and-sort",
       "title": "A league chooses its age cutoff and each coach orders the draft pool before confirming the next pick",
       "kind": "e2e",
