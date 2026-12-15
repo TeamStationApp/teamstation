@@ -59,6 +59,7 @@ const record = {
 }
 const lock: QueryStep = ['pg_advisory_xact_lock_shared', []]
 const row: QueryStep = ['for update', [record]]
+const setupRow: QueryStep = ['for update', [{ ...record, state: 'setup' }]]
 const changed: QueryStep = ['update "league_assessments" set "version"', []]
 const assigned: QueryStep = [
   'from "assessment_assessors" as "s"',
@@ -160,7 +161,7 @@ describe('assessment API decisions with independent database replies', () => {
     ])
     await write('PUT', '/rubric', { version: 5, ratings }, [
       lock,
-      row,
+      setupRow,
       [
         'set "rubric"',
         [],
@@ -170,8 +171,7 @@ describe('assessment API decisions with independent database replies', () => {
     ])
     for (const [from, to] of [
       ['setup', 'open'],
-      ['open', 'completed'],
-      ['completed', 'closed']
+      ['open', 'closed']
     ]) {
       await write('PATCH', '', { version: 5, state: to }, [
         lock,
@@ -193,15 +193,28 @@ describe('assessment API decisions with independent database replies', () => {
         /changed/
       )
     })
-    await withQueryReplies(
-      [lock, ['for update', [{ ...record, first_entry_at: new Date() }]]],
-      async db => {
-        await assert.rejects(
-          request(db, 'PUT', url + '/rubric', { version: 5, ratings }),
-          /first entry/
-        )
-      }
-    )
+    for (const [from, to] of [
+      ['open', 'completed'],
+      ['setup', 'completed'],
+      ['setup', 'closed']
+    ]) {
+      await withQueryReplies(
+        [lock, ['for update', [{ ...record, state: from }]]],
+        async db => {
+          await assert.rejects(
+            request(db, 'PATCH', url, { version: 5, state: to }),
+            /cannot make that change/
+          )
+        }
+      )
+    }
+    // Starting locks the ratings, before any entry exists.
+    await withQueryReplies([lock, row], async db => {
+      await assert.rejects(
+        request(db, 'PUT', url + '/rubric', { version: 5, ratings }),
+        /started, so its ratings are locked/
+      )
+    })
   })
 
   it('preserves the original participant when a league admin re-adds a merged identity or edits its tryout number', async () => {
@@ -442,6 +455,45 @@ describe('assessment API decisions with independent database replies', () => {
         )
       }
     )
+  })
+
+  it('saves an entry with no reviewed definition and reads a stored rubric without the retired review flag', async () => {
+    const flagged = {
+      ...record,
+      rubric: ratings.map(r => ({ ...r, requiresReviewedDefinition: true }))
+    }
+    await write(
+      'PUT',
+      '/entries/runner/run',
+      { version: 0, value: 3 },
+      [
+        lock,
+        ['for update', [flagged]],
+        assigned,
+        player,
+        ['from "assessment_entries"', []],
+        ['insert into "assessment_entries"', []],
+        ['set "first_entry_at"', []],
+        ['update "assessment_assessors"', []]
+      ],
+      { version: 1 }
+    )
+    for (const state of ['setup', 'open', 'closed'])
+      await withQueryReplies(
+        [
+          ['for share', [{ ...flagged, state }]],
+          ['from "assessment_players" as "p"', []],
+          ['from "assessment_assessors" as "s"', []]
+        ],
+        async db => {
+          const detail = (await request(db, 'GET', url)) as {
+            rubric: object[]
+            rubricLocked: boolean
+          }
+          expect(detail.rubric).deep.equals(ratings)
+          expect(detail.rubricLocked).equals(state !== 'setup')
+        }
+      )
   })
 
   it('scopes inclusion to exactly one player and assessor with its own version', async () => {

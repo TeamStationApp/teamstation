@@ -1,6 +1,10 @@
 import type { Kysely, Selectable, Transaction } from 'kysely'
 
-import { makePlayerRater, numericRating } from '../../common/assessmentRubric'
+import {
+  makePlayerRater,
+  numericRating,
+  type RatingDefinition
+} from '../../common/assessmentRubric'
 import { notFound } from '../../common/errors'
 import type {
   AssessmentDetail,
@@ -26,6 +30,15 @@ import {
 type AssessmentRow = Selectable<Database['league_assessments']>
 type EntryRow = Selectable<Database['assessment_entries']>
 type InclusionRow = Selectable<Database['assessment_inclusions']>
+
+/** A rubric saved before ratings locked at the start may carry a retired review flag. */
+function storedRating(
+  row: RatingDefinition & { requiresReviewedDefinition?: unknown }
+): RatingDefinition {
+  const rating = { ...row }
+  delete rating.requiresReviewedDefinition
+  return rating
+}
 
 function summary(
   a: AssessmentRow,
@@ -192,8 +205,8 @@ async function detail(
         ? ((await shortNamesOf(trx, [a.closed_by])).get(a.closed_by) ?? null)
         : (closer?.display_name ?? null)
     ),
-    rubric: a.rubric,
-    rubricLocked: a.first_entry_at != null || a.state === 'closed',
+    rubric: a.rubric.map(storedRating),
+    rubricLocked: a.state !== 'setup',
     canAdmin: admin,
     assigned,
     ...(progress == null ? {} : { myRatedPlayerCount: Number(progress.rated) }),
