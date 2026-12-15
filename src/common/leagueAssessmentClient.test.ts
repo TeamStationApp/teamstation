@@ -3,6 +3,7 @@ import type { Cleaner } from 'cleaners'
 import { describe, it } from 'mocha'
 
 import { fieldExample } from '../test/assessmentExamples'
+import { nativeQuery } from '../test/nativeQuery'
 import { leagueAssessmentClient } from './leagueAssessmentClient'
 
 describe('league assessment client', () => {
@@ -87,6 +88,17 @@ describe('league assessment client', () => {
     )
     expect(captured.at(-1)?.path).eq(
       '/teams?q=Frank+Thomas&draftLeague=my%2Fleague&season=season'
+    )
+    // Q1: a React Native URLSearchParams is copied by its string, so its own
+    // pairs field never becomes a query key.
+    const native = nativeQuery('q=Frank+Thomas&limit=20&after=p')
+    await api.search(league, 'player', native)
+    expect(captured.at(-1)?.path).eq(
+      '/users?q=Frank+Thomas&limit=20&after=p&poolLeague=my%2Fleague&poolRole=player'
+    )
+    await api.teams(league, 'season', native)
+    expect(captured.at(-1)?.path).eq(
+      '/teams?q=Frank+Thomas&limit=20&after=p&draftLeague=my%2Fleague&season=season'
     )
     response = [{ id: 'winter', name: 'Winter team' }]
     expect(await api.priorTeams(league)).deep.eq(response)
