@@ -27,7 +27,8 @@ import {
   until,
   visit,
   weekSaved,
-  WORLD
+  WORLD,
+  worldNames
 } from '../../../rigs/schedule/schedulerSteps'
 
 /**
@@ -72,6 +73,7 @@ export default defineHarness({
     // Legacy E2, but for Field 1's pin (field-pin).
     'fields-hours-and-photos': async ctx => {
       const world = await ctx.fixture(WORLD)
+      const park = worldNames(world.nonce).park
       const venueId = world.ids.parkVenue
       const sql = sqlOf(ctx)
       // A 16:9 photo of a field's green, to upload.
@@ -81,13 +83,9 @@ export default defineHarness({
       // The notice is the toast over the page, which fades: the venue's
       // `Photo saved.` is waited out before the field's photo, so the one
       // read is the field's own.
-      const uploadPhoto = async (): Promise<void> => {
+      const uploadPhoto = async (place: string): Promise<void> => {
         await gone(admin.page, 'Photo saved.')
-        await admin.m.tapOn({
-          text: 'Add photo',
-          role: 'button',
-          timeout: STEP_MS
-        })
+        await tapLabel(admin.m, `Add ${place} photo`)
         await admin.m.uploadFile({
           css: PHOTO_INPUT,
           path: photo,
@@ -113,7 +111,7 @@ export default defineHarness({
         await tapLast(admin.m, 'Add field')
         await shown(admin.page, `${name} added.`)
       }
-      await uploadPhoto()
+      await uploadPhoto(park)
       await admin.m.takeScreenshot(ctx.artifact('venue-screen-owner.png'))
       await tapLabel(admin.m, 'Delete Field 2')
       await admin.m.tapOn({ text: 'Cancel', timeout: STEP_MS })
@@ -131,7 +129,7 @@ export default defineHarness({
       await element(admin.page, byLabel('Open Field 2'), true)
       await tapLabel(admin.m, 'Open Field 1')
       const fieldId = (await at(admin.page, /\/fields\/fld_/)).split('/')[4]
-      await uploadPhoto()
+      await uploadPhoto('Field 1')
       await admin.m.evalBrowserScript({
         script: 'window.scrollTo(0, 0); return true'
       })
@@ -216,7 +214,7 @@ export default defineHarness({
       // Kept after a reload.
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
       await element(admin.page, byLabel(BLACKOUT))
-      await scrollTo(admin.m, { text: 'FIELD SIZES' })
+      await scrollTo(admin.m, { text: 'Step 2: Field sizes' })
       await admin.m.takeScreenshot(ctx.artifact('field-screen-sizes.png'))
       await ctx.checkpoint(
         'field-two-deleted',

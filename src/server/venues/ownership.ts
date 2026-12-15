@@ -118,19 +118,31 @@ function administers(
 }
 
 /**
- * Whether the person may edit the venue and its fields: a site
- * administrator, an admin of an owning league, or, while no claim counts, an
- * admin of the league holding the first pending claim, so it can set its
- * fields up during the seven days.
+ * Whether the person runs the venue: a site administrator, or an admin of a
+ * league whose claim counts.
+ */
+function ownsVenue(
+  ownership: Ownership,
+  actor: Actor,
+  leagues: { all: boolean; ids: Set<string> }
+): boolean {
+  return (
+    actor.isAdmin ||
+    ownership.owners.some(claim => administers(leagues, claim.league_id))
+  )
+}
+
+/**
+ * Whether the person may edit the venue and its fields: whoever owns it, or,
+ * while no claim counts, an admin of the league holding the first pending
+ * claim, so it can set its fields up during the seven days.
  */
 export function editsVenue(
   ownership: Ownership,
   actor: Actor,
   leagues: { all: boolean; ids: Set<string> }
 ): boolean {
-  if (actor.isAdmin) return true
-  if (ownership.owners.some(claim => administers(leagues, claim.league_id)))
-    return true
+  if (ownsVenue(ownership, actor, leagues)) return true
   return (
     ownership.firstClaim != null &&
     administers(leagues, ownership.firstClaim.league_id)
@@ -174,6 +186,7 @@ export async function venueRights(
   const blockedByFirstClaim = ownership.firstClaim != null
   return {
     canEdit: venueId != null && editsVenue(ownership, fresh, leagues),
+    owns: venueId != null && ownsVenue(ownership, fresh, leagues),
     claimLeagues: blockedByFirstClaim ? [] : await leagueNames(db, mine),
     canClaim: !ownership.claimed && !blockedByFirstClaim && mine.length > 0,
     canRequest: ownership.claimed && mine.length > 0,

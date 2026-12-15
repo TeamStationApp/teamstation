@@ -406,6 +406,15 @@ export async function tapLast(
   await tapUncovered(web.m, `[${TAP_MARK}="tap"]`, timeout)
 }
 
+/**
+ * Opens a season's practices from the last step of its constraints. The
+ * row's name carries its subtitle once that is read, so it is matched by
+ * its start.
+ */
+export async function openPractices(web: WebSession): Promise<void> {
+  await tapUncovered(web.m, '[role="button"][aria-label^="Schedule practices"]')
+}
+
 /** A button, radio or tab with exactly this text or label: the last one. */
 export async function tapText(web: WebSession, text: string): Promise<void> {
   await tapLast(web, '[role="button"], [role="radio"], [role="tab"]', text)

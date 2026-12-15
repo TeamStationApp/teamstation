@@ -86,7 +86,7 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
   })
 
   await visit(paths.venue)
-  await pageHolds(web, 'Default blackout days')
+  await pageHolds(web, 'Step 3: Blackout dates')
   await addTime(web, on('2027-04-04'), '6:00 PM', '7:00 PM')
   const venueLabel = monthDay(on('2027-04-04')) + ', 6:00 PM – 7:00 PM'
   await pageHolds(web, venueLabel)
@@ -118,7 +118,7 @@ async function venueFieldSeason(ctx: HarnessContext): Promise<void> {
     })
   })
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'BLACKOUT DAYS')
+  await pageHolds(web, 'Step 2: Blackout dates')
   await addDay(web, on('2027-04-11'))
   await pageHolds(web, monthDay(on('2027-04-11')))
   await addTime(web, on('2027-04-18'), '10:00 AM', '12:00 PM')

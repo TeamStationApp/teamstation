@@ -16,6 +16,14 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import {
+  before,
+  dividedRows,
+  lineColor,
+  lineOf,
+  sectionHeaders,
+  showsLine
+} from '../../test/sectionHeadersDom'
+import {
   chooseDateRange,
   datesRow,
   hasLabel,
@@ -40,7 +48,28 @@ import {
   weekField,
   weekProps
 } from '../../test/weekDom'
+import { dateRangeText } from '../components/DateRangeRow'
+import { ScopedThemeProvider } from '../theme/ThemeContext'
+import { tsDark } from '../theme/tsDark'
 import { FieldScreen } from './FieldScreen'
+
+const rgb = (hex: string): string =>
+  `rgb(${[1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ')})`
+
+/** The field's steps, numbered for an owner. */
+const STEPS = [
+  'Step 1: Where it is',
+  'Step 2: Field sizes',
+  'Step 3: Date windows',
+  'Step 4: Blackout dates'
+]
+/** The same sections for anyone else. */
+const SECTIONS = [
+  'Where it is',
+  'Field sizes',
+  'Date windows',
+  'Blackout dates'
+]
 
 function fakeClient(
   venue: VenueDetail | Error,
@@ -177,6 +206,7 @@ const owned = (fieldOverrides = {}): VenueDetail =>
     fields: [venueField(fieldOverrides)],
     rights: {
       canEdit: true,
+      owns: true,
       claimLeagues: [],
       canClaim: false,
       canRequest: false,
@@ -252,13 +282,13 @@ describe('the field screen', () => {
     expect(record.updates).deep.equals([])
     expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
-    expect(hasLabel('Add photo')).equals(false)
+    expect(hasLabel('Add Field 1 photo')).equals(false)
     const add = find('Add blackout dates')!
     expect(add.getAttribute('aria-disabled')).equals('true')
     expect(Number(getComputedStyle(add).opacity)).lessThan(1)
-    // A sentence under Availability says why its controls are dimmed.
+    // A sentence under its date windows says why its controls are dimmed.
     expect(text()).includes(
-      'AVAILABILITYOnly the venue’s owners change this field’s dates, hours and blackout days.Dates'
+      'Date windowsOnly the venue’s owners change this field’s dates, hours and blackout days.Dates'
     )
     // Its dates read on, with no chevron and nothing to press.
     const dates = find('Dates: Open all year')!
@@ -310,7 +340,7 @@ describe('the field screen', () => {
         leagueId="lea_a"
       />
     )
-    expect(text()).includes('DEMO LEAGUE HOURS')
+    expect(text()).includes('Demo League hours')
     expect(text()).includes('could not load')
     await press('Retry league hours')
     await settle()
@@ -389,7 +419,7 @@ describe('the field screen', () => {
     await settle()
     await tapLabel('55/80')
     await settle()
-    await press('Add photo')
+    await press('Add Field 1 photo')
     await settle()
     // The map posts a moved pin to its frame's window.
     const frame = document.querySelector<HTMLIFrameElement>(
@@ -653,7 +683,7 @@ describe('the field screen', () => {
     expect(datesRow('Field hours from Existing hours').textContent).includes(
       'chevron_right'
     )
-    expect(locked('Add photo')).equals(false)
+    expect(locked('Add Field 1 photo')).equals(false)
     expect(locked('55/80')).equals(false)
     await held[0].answer(owned({ windows: existing([]) }))
     expect(weekProps(FIELD).saving).equals(false)
@@ -1040,5 +1070,200 @@ describe('the field screen', () => {
       { windows: null, blackouts: [], timedBlackouts: [] }
     ])
     expect(dayOn(FIELD, 'Saturday')).equals(true)
+  })
+
+  it('numbers an owner’s four steps, its dates, their choice and its hours under Step 3', async () => {
+    await mount(
+      <FieldScreen
+        client={fakeClient(owned()).client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(sectionHeaders()).deep.equals(STEPS)
+    // One header for each date step, and no Availability over them.
+    for (const gone of [
+      'Availability',
+      'AVAILABILITY',
+      'Time Windows',
+      'Blackout days'
+    ])
+      expect(showsLine(gone), gone).equals(false)
+    // The name editor, with no header, above the steps.
+    const name = document.querySelector('input[aria-label="Field name"]')!
+    expect(before(name, lineOf(STEPS[0]))).equals(true)
+    const venueHours = [...document.querySelectorAll('[role="tab"]')].find(
+      tab => tab.textContent === 'Venue hours'
+    )!
+    const inOrder = [
+      lineOf(STEPS[2]),
+      find('Dates: Open all year')!,
+      lineOf('Dates do not repeat: set them again each year.'),
+      venueHours,
+      weekField(FIELD, 'Monday', 'starts'),
+      lineOf(STEPS[3]),
+      // The venue's blackouts first, then the field's own.
+      lineOf('The venue is also closed on these days:'),
+      lineOf('This field’s own blackout days:'),
+      find('Add blackout dates')!
+    ]
+    inOrder.slice(1).forEach((node, index) => {
+      expect(before(inOrder[index], node), String(index)).equals(true)
+    })
+  })
+
+  it('shows a pending first claimant its sections editable and unnumbered, and anyone else read-only', async () => {
+    const claimant = owned()
+    claimant.rights = { ...claimant.rights, owns: false }
+    await mount(
+      <FieldScreen
+        client={fakeClient(claimant).client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(hasLabel('Field name')).equals(true)
+    expect(locked('55/80')).equals(false)
+    expect(locked('Dates: Open all year')).equals(false)
+    expect(locked('Add Field 1 photo')).equals(false)
+    await unmount()
+    await mount(
+      <FieldScreen
+        client={fakeClient(venueDetail({ fields: [venueField()] })).client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(hasLabel('Field name')).equals(false)
+    expect(locked('55/80')).equals(true)
+    expect(locked('Dates: Open all year')).equals(true)
+    expect(hasLabel('Add Field 1 photo')).equals(false)
+    expect(
+      document.querySelector('[data-testid="place-photo-empty"]')
+    ).not.equals(null)
+  })
+
+  it('heads its league’s hours and blackouts as written, unnumbered, after its steps', async () => {
+    const record = fakeClient(owned())
+    record.client.group = async () => leagueDetail(true)
+    record.client.leagueFieldHours = async () => ({
+      fieldId: 'fld_one',
+      windows: null,
+      blackouts: [],
+      timedBlackouts: []
+    })
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    expect(sectionHeaders()).deep.equals([
+      ...STEPS,
+      'Demo League hours',
+      'League blackout dates'
+    ])
+    expect(showsLine('League blackout days')).equals(false)
+    expect(text()).includes('No blackout days for this league.')
+  })
+
+  it('changes its photo in place for an owner, with no button on its hero', async () => {
+    const photoUrl = 'https://images.example.test/field-640.png'
+    const record = fakeClient(owned({ photoUrl }))
+    // Each press's pick, in turn: refused, unreadable, cancelled, then one.
+    const picks: Array<
+      () => Promise<{
+        contentType: string
+        base64: string
+      } | null>
+    > = [
+      async () => {
+        throw new Error('Photos are not allowed.')
+      },
+      async () => {
+        // A picker that fails without an Error.
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw 'denied'
+      },
+      async () => null,
+      async () => ({ contentType: 'image/png', base64: 'AAAA' })
+    ]
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        pickPhoto={async () => await picks.shift()!()}
+      />
+    )
+    expect(
+      [...document.querySelectorAll('[role="button"]')].filter(node =>
+        ['Add photo', 'Change photo'].includes(node.textContent ?? '')
+      )
+    ).deep.equals([])
+    await press('Change Field 1 photo')
+    await settle(0)
+    expect(text()).includes('Photos are not allowed.')
+    await press('Change Field 1 photo')
+    await settle(0)
+    expect(text()).includes('That photo could not be read.')
+    await press('Change Field 1 photo')
+    await settle(0)
+    expect(record.updates).deep.equals([])
+    await press('Change Field 1 photo')
+    await settle()
+    expect(record.updates).deep.equals([
+      { photo: { contentType: 'image/png', base64: 'AAAA' } }
+    ])
+  })
+
+  it('keeps its size rows and Dates row readable on a dark card, and its Dates calendar in the screen’s own colours', async () => {
+    const record = fakeClient(owned(), changes =>
+      owned({ startsOn: changes.startsOn, endsOn: changes.endsOn })
+    )
+    await mount(
+      <ScopedThemeProvider theme={tsDark}>
+        <FieldScreen
+          client={record.client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+        />
+      </ScopedThemeProvider>
+    )
+    // The card's own dark text, not the screen's light text on a light card.
+    for (const size of ['T-ball', '55/80'])
+      expect(lineColor(size), size).equals('rgb(31, 36, 24)')
+    const sizes = document.querySelector(
+      '[role="checkbox"][aria-label="55/80"]'
+    )!
+    expect(dividedRows(sizes)).equals(true)
+    expect(sizes.parentElement!.querySelectorAll('[role="checkbox"]')).length(6)
+    const dates = find('Dates: Open all year')!
+    expect(lineColor('Dates', dates)).equals('rgb(31, 36, 24)')
+    await press('Dates: Open all year')
+    // The dialog's surface is the screen's, dark, so its text is light.
+    const month = document.querySelector(
+      '[aria-label="Next month"]'
+    )!.previousElementSibling!
+    expect(getComputedStyle(month).color).equals(rgb(tsDark.primaryTextColor))
+    await chooseDateRange('2027-03-01', '2027-03-10')
+    await settle()
+    const chosen = `Dates: ${dateRangeText(
+      { startsOn: '2027-03-01', endsOn: '2027-03-10' },
+      'Open all year'
+    )}`
+    expect(find(chosen)).not.equals(undefined)
+    await press(chosen)
+    await press('Clear dates')
+    await settle()
+    expect(record.updates).deep.equals([
+      { startsOn: '2027-03-01', endsOn: '2027-03-10' },
+      { startsOn: null, endsOn: null }
+    ])
+    expect(find('Dates: Open all year')).not.equals(undefined)
   })
 })

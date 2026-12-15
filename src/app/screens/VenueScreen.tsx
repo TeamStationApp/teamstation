@@ -26,7 +26,8 @@ import {
   Emblem,
   ListCard,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   TextField
 } from '../components'
 import { ActionList, ActionRow, CardThemeScope } from '../components/ActionRow'
@@ -241,6 +242,12 @@ export function VenueScreen({
     )
   const { rights } = detail
   const id = detail.id
+  // An owner sets the venue up in steps; anyone else sees the same sections
+  // unnumbered.
+  const shown: Array<'fields' | 'windows' | 'blackouts'> = []
+  if (id != null) shown.push('fields')
+  if (id != null && rights.canEdit) shown.push('windows', 'blackouts')
+  const steps = stepNumbers(rights.owns ? shown : [])
   const claim = async (leagueId: string): Promise<void> => {
     const next = await run(
       async () =>
@@ -294,7 +301,12 @@ export function VenueScreen({
     <Screen scrollRef={page}>
       <View style={styles.page}>
         <Card style={styles.hero}>
-          <PlacePhoto uri={detail.photoUrl} label={`${detail.name} photo`} />
+          <PlacePhoto
+            uri={detail.photoUrl}
+            name={detail.name}
+            onChangePhoto={rights.canEdit ? changePhoto : undefined}
+            disabled={busy}
+          />
           <Text accessibilityRole="header" style={styles.name}>
             {detail.name}
           </Text>
@@ -322,15 +334,6 @@ export function VenueScreen({
                 <Badge label="Unclaimed" />
               )}
           </View>
-          {rights.canEdit && (
-            <Button
-              label={detail.photoUrl == null ? 'Add photo' : 'Change photo'}
-              kind="secondary"
-              small
-              disabled={busy}
-              onPress={changePhoto}
-            />
-          )}
         </Card>
         {error !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -356,112 +359,10 @@ export function VenueScreen({
         {rights.claimBlocked != null && (
           <Text style={styles.sentence}>{rights.claimBlocked}</Text>
         )}
-        {decidable.length > 0 && (
-          <View style={styles.section}>
-            <SectionHeader title="Requests" note={String(decidable.length)} />
-            <ActionList bounded>
-              {decidable.map(item => (
-                <ActionRow
-                  key={item.id}
-                  title={item.leagueName}
-                  detail={`${item.kind === 'claim' ? 'Claim' : 'Request to co-own'} · ${approvalLabel(item.approvesAt)}`}
-                  end={
-                    <View style={styles.decisions}>
-                      <ApproveButton
-                        label="Approve"
-                        accessibilityLabel={`Approve ${item.leagueName}`}
-                        disabled={busy}
-                        onPress={() => {
-                          decide(item, 'approve')
-                        }}
-                      />
-                      <DangerText
-                        label="Decline"
-                        accessibilityLabel={`Decline ${item.leagueName}`}
-                        disabled={busy}
-                        onPress={() => {
-                          decide(item, 'reject')
-                        }}
-                      />
-                    </View>
-                  }
-                />
-              ))}
-            </ActionList>
-          </View>
-        )}
-        {(detail.owners.length > 0 || pendingMine.length > 0) && id != null && (
-          <View style={styles.section}>
-            <SectionHeader
-              title="Owners"
-              note={
-                pendingMine.length === 0
-                  ? String(detail.owners.length)
-                  : `${detail.owners.length} · ${pendingMine.length} pending`
-              }
-            />
-            <ActionList bounded>
-              {[
-                ...detail.owners.map(owner => ({
-                  claimId: owner.claimId,
-                  name: owner.name,
-                  detail: 'Owner'
-                })),
-                ...pendingMine.map(item => ({
-                  claimId: item.id,
-                  name: item.leagueName,
-                  detail: `${item.kind === 'claim' ? 'Claim' : 'Request'} pending · ${approvalLabel(item.approvesAt)}`
-                }))
-              ].map(row => {
-                const own = rights.leaveClaimIds.includes(row.claimId)
-                const action = own
-                  ? row.detail === 'Owner'
-                    ? 'Leave'
-                    : 'Withdraw'
-                  : rights.canRemoveOwners
-                    ? 'Remove'
-                    : undefined
-                return (
-                  <ActionRow
-                    key={row.claimId}
-                    title={row.name}
-                    detail={row.detail}
-                    end={
-                      action == null ? undefined : (
-                        <DangerText
-                          label={action}
-                          accessibilityLabel={`${action} ${row.name}`}
-                          disabled={busy || confirm.busy}
-                          onPress={() => {
-                            confirm.open({
-                              title: `${action} ${row.name}?`,
-                              detail:
-                                action === 'Remove'
-                                  ? `${row.name} will no longer own ${detail.name}. Its fields stay.`
-                                  : `${row.name} will no longer own ${detail.name}. Its fields stay, and once no league owns it the venue is unclaimed.`,
-                              label: action,
-                              run: async current => {
-                                const since = mark()
-                                const next = await client.endVenueClaim(
-                                  id,
-                                  row.claimId
-                                )
-                                if (current()) outside(next, since)
-                              }
-                            })
-                          }}
-                        />
-                      )
-                    }
-                  />
-                )
-              })}
-            </ActionList>
-          </View>
-        )}
         {id != null && (
           <View style={styles.section}>
-            <SectionHeader
+            <StepHeader
+              step={steps.fields}
               title="Fields"
               note={String(detail.fields.length)}
               actions={
@@ -541,20 +442,7 @@ export function VenueScreen({
         )}
         {id != null && rights.canEdit && (
           <View style={styles.section}>
-            <SectionHeader title="Venue settings" />
-            <CardThemeScope>
-              <ListCard>
-                <ActionRow
-                  title="Size switch time"
-                  detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
-                  onOpen={() => {
-                    setSwitchTime(String(detail.sizeSwitchMinutes))
-                  }}
-                  openLabel="Change size switch time"
-                />
-              </ListCard>
-            </CardThemeScope>
-            <Text style={styles.subhead}>Time Windows</Text>
+            <StepHeader step={steps.windows} title="Date windows" />
             <Text style={styles.sentence}>
               Fields use these hours unless they set their own.
             </Text>
@@ -573,7 +461,11 @@ export function VenueScreen({
                 )
               }}
             />
-            <Text style={styles.subhead}>Default blackout days</Text>
+          </View>
+        )}
+        {id != null && rights.canEdit && (
+          <View style={styles.section}>
+            <StepHeader step={steps.blackouts} title="Blackout dates" />
             <Text style={styles.sentence}>
               Every field here is closed on these days.
             </Text>
@@ -594,8 +486,128 @@ export function VenueScreen({
             />
           </View>
         )}
+        {id != null && rights.canEdit && (
+          <View style={styles.section}>
+            <StepHeader title="Venue settings" />
+            <CardThemeScope>
+              <ListCard>
+                <ActionRow
+                  title="Size switch time"
+                  detail={`${detail.sizeSwitchMinutes} minutes to change a field from one size to another`}
+                  onOpen={() => {
+                    setSwitchTime(String(detail.sizeSwitchMinutes))
+                  }}
+                  openLabel="Change size switch time"
+                />
+              </ListCard>
+            </CardThemeScope>
+          </View>
+        )}
+        {decidable.length > 0 && (
+          <View style={styles.section}>
+            <StepHeader title="Requests" note={String(decidable.length)} />
+            <ActionList bounded>
+              {decidable.map(item => (
+                <ActionRow
+                  key={item.id}
+                  title={item.leagueName}
+                  detail={`${item.kind === 'claim' ? 'Claim' : 'Request to co-own'} · ${approvalLabel(item.approvesAt)}`}
+                  end={
+                    <View style={styles.decisions}>
+                      <ApproveButton
+                        label="Approve"
+                        accessibilityLabel={`Approve ${item.leagueName}`}
+                        disabled={busy}
+                        onPress={() => {
+                          decide(item, 'approve')
+                        }}
+                      />
+                      <DangerText
+                        label="Decline"
+                        accessibilityLabel={`Decline ${item.leagueName}`}
+                        disabled={busy}
+                        onPress={() => {
+                          decide(item, 'reject')
+                        }}
+                      />
+                    </View>
+                  }
+                />
+              ))}
+            </ActionList>
+          </View>
+        )}
+        {(detail.owners.length > 0 || pendingMine.length > 0) && id != null && (
+          <View style={styles.section}>
+            <StepHeader
+              title="Owners"
+              note={
+                pendingMine.length === 0
+                  ? String(detail.owners.length)
+                  : `${detail.owners.length} · ${pendingMine.length} pending`
+              }
+            />
+            <ActionList bounded>
+              {[
+                ...detail.owners.map(owner => ({
+                  claimId: owner.claimId,
+                  name: owner.name,
+                  detail: 'Owner'
+                })),
+                ...pendingMine.map(item => ({
+                  claimId: item.id,
+                  name: item.leagueName,
+                  detail: `${item.kind === 'claim' ? 'Claim' : 'Request'} pending · ${approvalLabel(item.approvesAt)}`
+                }))
+              ].map(row => {
+                const own = rights.leaveClaimIds.includes(row.claimId)
+                const action = own
+                  ? row.detail === 'Owner'
+                    ? 'Leave'
+                    : 'Withdraw'
+                  : rights.canRemoveOwners
+                    ? 'Remove'
+                    : undefined
+                return (
+                  <ActionRow
+                    key={row.claimId}
+                    title={row.name}
+                    detail={row.detail}
+                    end={
+                      action == null ? undefined : (
+                        <DangerText
+                          label={action}
+                          accessibilityLabel={`${action} ${row.name}`}
+                          disabled={busy || confirm.busy}
+                          onPress={() => {
+                            confirm.open({
+                              title: `${action} ${row.name}?`,
+                              detail:
+                                action === 'Remove'
+                                  ? `${row.name} will no longer own ${detail.name}. Its fields stay.`
+                                  : `${row.name} will no longer own ${detail.name}. Its fields stay, and once no league owns it the venue is unclaimed.`,
+                              label: action,
+                              run: async current => {
+                                const since = mark()
+                                const next = await client.endVenueClaim(
+                                  id,
+                                  row.claimId
+                                )
+                                if (current()) outside(next, since)
+                              }
+                            })
+                          }}
+                        />
+                      )
+                    }
+                  />
+                )
+              })}
+            </ActionList>
+          </View>
+        )}
         <View style={styles.section}>
-          <SectionHeader title="Map" />
+          <StepHeader title="Map" />
           <PinMap
             settings={{
               latitude: detail.map.latitude,

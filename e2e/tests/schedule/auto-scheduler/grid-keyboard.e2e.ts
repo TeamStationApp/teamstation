@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { apiAs, tokenOf } from '../../../rigs/people/pageSteps'
 import {
   gridError,
   inside,
@@ -12,20 +13,58 @@ import {
   type Node,
   nodesOf,
   openStageApp,
-  stagePaths
+  SEASON_TIMEZONE,
+  stagePaths,
+  type StageWorld
 } from '../../../rigs/schedule/seasonStages'
 
 /**
  * On an iPhone, the season grid's open cell rises above the keyboard, and
  * opening a cell keeps the grid where it was sideways (legacy I3c,
- * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on the next cell saves
+ * `src/app/autoSchedulerFixesIOS.e2e.ts`): one tap on another cell saves
  * the open one and opens it, wholly in view.
  */
 
-const SELECT_SEASONS = '(?i)select seasons to auto schedule\\.'
+const SELECT_SEASONS = '(?i)step 2: select season schedule constraints'
+
+/** Seasons that start long after the stage's two, so the grid lists them first. */
+const LATER_SEASONS = [
+  { name: 'Fall', startsOn: '2035-09-01', endsOn: '2035-11-30' },
+  { name: 'Summer', startsOn: '2035-06-01', endsOn: '2035-08-31' },
+  { name: 'Spring', startsOn: '2035-03-01', endsOn: '2035-05-31' }
+]
+
+/**
+ * Adds three seasons above Regular (the Auto-Scheduler lists a league's
+ * seasons latest first, `scheduleSetup`), so on a phone its row sits low
+ * enough for the keyboard to come up over it. With the stage's two seasons
+ * alone the row stays above the keyboard even with the page at its top.
+ */
+async function seasonsAbove(
+  ctx: HarnessContext,
+  world: StageWorld
+): Promise<void> {
+  const token = await tokenOf(
+    ctx.stack.origin,
+    world.manifest.accounts[world.admin]
+  )
+  for (const season of LATER_SEASONS) {
+    const reply = await apiAs(ctx.stack.origin, token, 'POST', '/seasons', {
+      kind: 'season',
+      name: `${season.name} ${world.manifest.nonce}`,
+      idempotencyKey: `grid-keyboard-${season.name}-${world.manifest.nonce}`,
+      startsOn: season.startsOn,
+      endsOn: season.endsOn,
+      timezone: SEASON_TIMEZONE,
+      parent: { kind: 'league', id: world.ids.league }
+    })
+    expect(reply.status, reply.text).equals(201)
+  }
+}
 
 async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
-  const { m, ids, names, visit } = await openStageApp(ctx, 'setup')
+  const world = await openStageApp(ctx, 'setup')
+  const { m, ids, names, visit } = world
   const season = ids.season
   const cellId = (column: string): string => `grid-cell-${season}-${column}`
   const inputId = (column: string): string =>
@@ -41,6 +80,7 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
       await new Promise(resolve => setTimeout(resolve, 500))
     }
   }
+  await seasonsAbove(ctx, world)
   await visit(stagePaths(ids).scheduler)
   await m.assertVisible({ text: SELECT_SEASONS, timeout: 20000 })
   await revealCell(m, cellId('gameMinutes'))
@@ -97,10 +137,9 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
     text: literal(`${names.regular} Game length in minutes: 90`),
     timeout: 20000
   })
-  // Bring the row up clear of the keyboard, then slide the grid left until
-  // # Regular is wholly in view beside Game MINS.
-  if (!(await placeRow(0.35, 0.15)))
-    throw new Error('Could not place Game MINS clear of the keyboard')
+  // The grid's scrolling part, right of its frozen Season column. A cell
+  // behind that column is still inside the whole grid's bounds, so whether a
+  // cell shows is measured against this part.
   let all: Node[] = []
   const grid = (): Node | undefined =>
     all.find(
@@ -111,78 +150,95 @@ async function cellAboveKeyboard(ctx: HarnessContext): Promise<void> {
           all.find(item => item.id === 'season-schedule-grid')
         )
     )
-  const pair = async (): Promise<{ error: number; line: number }> => {
+  /** How far the grid must slide for the cell to show wholly; 0 when it does. */
+  const slide = async (id: string): Promise<number> => {
     all = await nodesOf(m)
-    return gridError(
-      all,
-      all.find(node => node.id === cellId('gameMinutes')),
-      all.find(node => node.id === cellId('regularGames'))
-    )
+    const part = grid()?.bounds
+    const cell = all.find(node => node.id === id)?.bounds
+    if (part == null || cell == null) return 0.3
+    const width = all[0].bounds!.width
+    const right = cell.x + cell.width - (part.x + part.width)
+    const left = cell.x - part.x
+    if (right > 1) return (right + 12) / width
+    if (left < -1) return (left - 12) / width
+    return 0
   }
-  const both = await steer(
-    m,
-    'x',
-    (await pair()).line,
-    async () => (await pair()).error
-  )
-  if (!both) throw new Error('Could not show Game MINS and # Regular')
-  const before = all.find(node => node.id === cellId('gameMinutes'))!.bounds!
+  // Slide the grid until Between MINS, the next column, shows wholly,
+  // dragging along the grid's header row while it is still on screen; then
+  // bring the row up clear of the keyboard (which takes the header, with four
+  // seasons' rows between it and Regular's, off the top). Game MINS and
+  // Between MINS together are wider than the scrolling part on a phone.
+  const between = cellId('bufferMinutes')
+  all = await nodesOf(m)
+  const { line } = gridError(all, undefined, undefined)
+  if (!(await steer(m, 'x', line, async () => await slide(between))))
+    throw new Error('Could not show Between MINS')
+  if (!(await placeRow(0.35, 0.15)))
+    throw new Error('Could not place the row clear of the keyboard')
+  all = await nodesOf(m)
+  const shown = all.find(node => node.id === between)
+  expect(inside(shown, grid()), 'Between MINS wholly in view').equals(true)
+  const before = shown!.bounds!
   await m.takeScreenshot(ctx.artifact('i3c-grid-scrolled.png'))
-  await m.tapOn({ id: cellId('gameMinutes'), retryTapIfNoChange: false })
-  await byId(inputId('gameMinutes'))
+  await m.tapOn({ id: between, retryTapIfNoChange: false })
+  await byId(inputId('bufferMinutes'))
   await new Promise(resolve => setTimeout(resolve, 1500))
   await ctx.checkpoint(
     'open-keeps-grid',
     {
-      expect: [{ id: inputId('gameMinutes') }],
+      expect: [{ id: inputId('bufferMinutes') }],
       readBack: async () => {
         all = await nodesOf(m)
-        const gameOpen = all.find(node => node.id === inputId('gameMinutes'))
+        const open = all.find(node => node.id === inputId('bufferMinutes'))
         expect(
-          Math.abs(gameOpen!.bounds!.x - before.x),
-          'Game MINS’s sideways move as it opens'
+          Math.abs(open!.bounds!.x - before.x),
+          'Between MINS’s sideways move as it opens'
         ).lessThan(12)
         expect(
-          inside(
-            all.find(node => node.id === cellId('regularGames')),
-            grid()
-          ),
-          '# Regular still wholly in view'
+          inside(open, grid()),
+          'Between MINS wholly in view, open'
         ).equals(true)
       }
     },
     m
   )
-  await m.takeScreenshot(ctx.artifact('i3c-game-mins-open.png'))
-  // One tap on # Regular saves Game MINS, unchanged, and opens # Regular.
-  await m.tapOn({ id: cellId('regularGames'), retryTapIfNoChange: false })
-  await byId(inputId('regularGames'))
+  await m.takeScreenshot(ctx.artifact('i3c-between-mins-open.png'))
+  // One tap on Playoffs' Between MINS, just above, saves Regular's,
+  // unchanged, and opens Playoffs'.
+  const above = `grid-cell-${ids.playoffs}-bufferMinutes`
+  const aboveInput = `grid-cell-input-${ids.playoffs}-bufferMinutes`
+  await m.tapOn({ id: above, retryTapIfNoChange: false })
+  await byId(aboveInput)
   await new Promise(resolve => setTimeout(resolve, 1500))
   await ctx.checkpoint(
     'next-cell-open',
     {
-      expect: [{ id: inputId('regularGames') }],
+      expect: [{ id: aboveInput }],
       readBack: async () => {
         all = await nodesOf(m)
-        const regularOpen = all.find(
-          node => node.id === inputId('regularGames')
-        )
         expect(
-          inside(regularOpen, grid()),
-          '# Regular wholly in view, open'
+          inside(
+            all.find(node => node.id === aboveInput),
+            grid()
+          ),
+          'Playoffs’ Between MINS wholly in view, open'
         ).equals(true)
       }
     },
     m
   )
-  await m.takeScreenshot(ctx.artifact('i3c-regular-open.png'))
+  await m.takeScreenshot(ctx.artifact('i3c-next-cell-open.png'))
   await m.pressKey({ key: 'Enter' })
   await ctx.checkpoint(
     'regular-unchanged',
     {
       expect: [
         {
-          text: literal(`${names.regular} Regular-season games: 4`),
+          text: literal(`${names.regular} Time between games in minutes: 10`),
+          timeout: 20000
+        },
+        {
+          text: literal(`${names.playoffs} Time between games in minutes: 15`),
           timeout: 20000
         }
       ]

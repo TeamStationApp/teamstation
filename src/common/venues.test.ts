@@ -266,6 +266,8 @@ describe('venue cleaners', () => {
       map: { latitude: 40, longitude: -75 }
     })
     expect(detail.rights.claimBlocked).equals(null)
+    // An answer cached before the server sent it.
+    expect(detail.rights.owns).equals(false)
     expect(detail.map).deep.equals({
       latitude: 40,
       longitude: -75,

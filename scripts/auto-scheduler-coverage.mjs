@@ -200,7 +200,11 @@ const tsSuites = [
   // Practice Scheduling 3: the dark button's colours, and the address a
   // season's date range once had.
   'src/app/theme/tokens.test.ts',
-  'src/app/navigation/routes.test.ts'
+  'src/app/navigation/routes.test.ts',
+  // Practice Scheduling 4: who owns a venue, and a season's practice saves
+  // waited for before their count is read back.
+  'src/server/venues/ownership.unit.test.ts',
+  'src/app/screens/practiceSettingsWrites.test.ts'
 ]
 
 if (unitOnly) {
@@ -272,7 +276,14 @@ const appSuites = [
   'src/app/screens/ScheduleClearSheet.test.tsx',
   'src/app/screens/GroupSettingsScreen.test.tsx',
   'src/app/App.teamRoutes.test.tsx',
-  'src/app/screens/groupCreation.test.tsx'
+  'src/app/screens/groupCreation.test.tsx',
+  // Practice Scheduling 4: numbered step headers, the size rows and photos
+  // changed in place.
+  'src/app/components/StepHeader.test.tsx',
+  'src/app/components/SectionHeader.test.tsx',
+  'src/app/components/CheckRow.test.tsx',
+  'src/app/components/EditBadge.test.tsx',
+  'src/app/components/PlacePhoto.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

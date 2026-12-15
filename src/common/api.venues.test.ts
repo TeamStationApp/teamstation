@@ -22,6 +22,7 @@ const detail: VenueDetail = {
   fields: [],
   rights: {
     canEdit: true,
+    owns: true,
     claimLeagues: [],
     canClaim: false,
     canRequest: false,

@@ -80,7 +80,7 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
     ).settings.blackouts
   // The season: Apr 2 – Apr 5, then May 29 alone.
   await visit(setup)
-  await pageHolds(web, 'BLACKOUT DAYS')
+  await pageHolds(web, 'Step 2: Blackout dates')
   await tapText(web, 'Add blackout dates')
   await chooseRange(web, '2027-04-02', '2027-04-05')
   await pageHolds(web, 'Apr 2 – Apr 5 · 4 days')
@@ -106,7 +106,7 @@ async function seasonVenueField(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('blackouts-after.png'))
   // Example Park: Dec 20 – Jan 2, across the year end.
   await visit(paths.venue)
-  await pageHolds(web, 'Default blackout days')
+  await pageHolds(web, 'Step 3: Blackout dates')
   await tapText(web, 'Add blackout dates')
   await chooseRange(web, '2026-12-20', '2027-01-02')
   await pageHolds(web, 'Dec 20 – Jan 2 · 14 days')

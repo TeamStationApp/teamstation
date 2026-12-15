@@ -18,15 +18,17 @@ import {
   Card,
   ListCard,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   TextField
 } from '../components'
+import { CardThemeScope } from '../components/ActionRow'
 import {
   BlackoutDatesEditor,
   BlackoutRangeList
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
-import { DateRangeRow } from '../components/DateRangeRow'
+import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PinMap } from '../components/PinMap'
@@ -71,6 +73,46 @@ function ownsHours(field: VenueField): boolean {
   return field.windows !== undefined
     ? field.windows != null
     : field.hours != null
+}
+
+/**
+ * The field's Dates card and the calendar its row opens, kept here so
+ * opening and closing the calendar draws this card alone. The calendar sits
+ * beside the card's theme, not in it: the dialog has the screen's background.
+ */
+function FieldDates({
+  range,
+  disabled
+}: {
+  range: Omit<React.ComponentProps<typeof DateRangeDialog>, 'onClose'>
+  disabled: boolean
+}): React.ReactElement {
+  const [dating, setDating] = useState(false)
+  return (
+    <>
+      <CardThemeScope>
+        <ListCard>
+          <DateRangeRow
+            title="Dates"
+            {...range}
+            emptyText="Open all year"
+            disabled={disabled}
+            onOpen={() => {
+              setDating(true)
+            }}
+          />
+        </ListCard>
+      </CardThemeScope>
+      {dating && (
+        <DateRangeDialog
+          {...range}
+          onClose={() => {
+            setDating(false)
+          }}
+        />
+      )}
+    </>
+  )
 }
 
 /**
@@ -199,37 +241,54 @@ export function FieldScreen({
     longitude: venue.map.longitude
   }
   const ownHours = ownsHours(field)
+  // An owner sets the field up in steps; anyone else sees the same sections
+  // unnumbered.
+  const steps = stepNumbers(
+    venue.rights.owns
+      ? (['place', 'sizes', 'windows', 'blackouts'] as const)
+      : []
+  )
+  const changePhoto = (): void => {
+    pickPhoto().then(
+      picture => {
+        if (picture != null) save({ photo: picture }, 'Photo saved.')
+      },
+      (failure: unknown) => {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : 'That photo could not be read.'
+        )
+      }
+    )
+  }
+  // The field's dates, as its Dates row shows them and its calendar sets them.
+  const range = {
+    startsOn: field.startsOn,
+    endsOn: field.endsOn,
+    onChoose: ({ startsOn, endsOn }: { startsOn: string; endsOn: string }) => {
+      save({ startsOn, endsOn }, 'Dates saved.')
+    },
+    onClear:
+      field.startsOn == null && field.endsOn == null
+        ? undefined
+        : () => {
+            save({ startsOn: null, endsOn: null }, 'Dates cleared.')
+          }
+  }
   return (
     <Screen scrollRef={page}>
       <View style={styles.page}>
         <Card style={styles.hero}>
-          <PlacePhoto uri={field.photoUrl} label={`${field.name} photo`} />
+          <PlacePhoto
+            uri={field.photoUrl}
+            name={field.name}
+            onChangePhoto={editable ? changePhoto : undefined}
+          />
           <Text accessibilityRole="header" style={styles.name}>
             {field.name}
           </Text>
           <Text style={styles.sentence}>{venue.name}</Text>
-          {editable && (
-            <Button
-              label={field.photoUrl == null ? 'Add photo' : 'Change photo'}
-              kind="secondary"
-              small
-              onPress={() => {
-                pickPhoto().then(
-                  picture => {
-                    if (picture != null)
-                      save({ photo: picture }, 'Photo saved.')
-                  },
-                  (failure: unknown) => {
-                    setError(
-                      failure instanceof Error
-                        ? failure.message
-                        : 'That photo could not be read.'
-                    )
-                  }
-                )
-              }}
-            />
-          )}
         </Card>
         {error !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
@@ -268,7 +327,7 @@ export function FieldScreen({
           </View>
         )}
         <View style={styles.section}>
-          <SectionHeader title="Where it is" />
+          <StepHeader step={steps.place} title="Where it is" />
           <Text style={styles.sentence}>
             {editable
               ? 'Drag the pin onto the field itself, so teams find the right diamond.'
@@ -288,29 +347,31 @@ export function FieldScreen({
           />
         </View>
         <View style={styles.section}>
-          <SectionHeader title="Field sizes" />
+          <StepHeader step={steps.sizes} title="Field sizes" />
           {field.sizes.length === 0 && (
             <Text style={styles.sentence}>Practice only</Text>
           )}
-          <ListCard>
-            {FIELD_SIZES.map(size => (
-              <CheckRow
-                key={size}
-                label={fieldSizeLabel(size)}
-                checked={field.sizes.includes(size)}
-                disabled={!editable}
-                onToggle={() => {
-                  const next = field.sizes.includes(size)
-                    ? field.sizes.filter(item => item !== size)
-                    : [...field.sizes, size]
-                  save({ sizes: next }, 'Sizes saved.')
-                }}
-              />
-            ))}
-          </ListCard>
+          <CardThemeScope>
+            <ListCard>
+              {FIELD_SIZES.map(size => (
+                <CheckRow
+                  key={size}
+                  label={fieldSizeLabel(size)}
+                  checked={field.sizes.includes(size)}
+                  disabled={!editable}
+                  onToggle={() => {
+                    const next = field.sizes.includes(size)
+                      ? field.sizes.filter(item => item !== size)
+                      : [...field.sizes, size]
+                    save({ sizes: next }, 'Sizes saved.')
+                  }}
+                />
+              ))}
+            </ListCard>
+          </CardThemeScope>
         </View>
         <View style={styles.section}>
-          <SectionHeader title="Availability" />
+          <StepHeader step={steps.windows} title="Date windows" />
           {!editable && (
             // Why its date controls below are dimmed.
             <Text style={styles.sentence}>
@@ -318,29 +379,10 @@ export function FieldScreen({
               blackout days.
             </Text>
           )}
-          <ListCard>
-            <DateRangeRow
-              title="Dates"
-              startsOn={field.startsOn}
-              endsOn={field.endsOn}
-              emptyText="Open all year"
-              disabled={!editable}
-              onChoose={({ startsOn, endsOn }) => {
-                save({ startsOn, endsOn }, 'Dates saved.')
-              }}
-              onClear={
-                field.startsOn == null && field.endsOn == null
-                  ? undefined
-                  : () => {
-                      save({ startsOn: null, endsOn: null }, 'Dates cleared.')
-                    }
-              }
-            />
-          </ListCard>
+          <FieldDates range={range} disabled={!editable} />
           <Text style={styles.sentence}>
             Dates do not repeat: set them again each year.
           </Text>
-          <Text style={styles.subhead}>Time Windows</Text>
           {editable && (
             <SegmentedPill
               options={[
@@ -384,7 +426,9 @@ export function FieldScreen({
               save({ windows }, 'Time windows saved.')
             }}
           />
-          <Text style={styles.subhead}>Blackout days</Text>
+        </View>
+        <View style={styles.section}>
+          <StepHeader step={steps.blackouts} title="Blackout dates" />
           {(venue.defaultBlackouts.length > 0 ||
             venue.defaultTimedBlackouts.length > 0) && (
             <>
@@ -492,49 +536,55 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
   }
   if (name === '' && error === '') return null
   return (
-    <View style={styles.section}>
-      {name !== '' && <SectionHeader title={`${name} hours`} />}
-      {error !== '' && (
-        <Text accessibilityRole="alert" style={styles.error}>
-          {error}
-        </Text>
-      )}
-      {hours == null ? (
-        error !== '' && (
-          <Button
-            label="Retry league hours"
-            kind="text"
-            onPress={() => {
-              setRevision(value => value + 1)
-            }}
-          />
-        )
-      ) : (
-        <>
-          <CheckRow
-            label="Use league hours"
-            detail="Limit when this league can schedule on the field."
-            checked={hours.windows != null}
-            onToggle={() => {
-              save({ windows: hours.windows == null ? fieldWindows : null })
-            }}
-          />
-          {hours.windows != null && (
-            <DateWindowsEditor
-              label="League hours"
-              value={hours.windows}
-              empty="No time windows. No games can be scheduled."
-              saving={league.pending != null && 'windows' in league.pending}
-              scrollToKeyboard={scrollToKeyboard}
-              onChange={windows => {
-                // Once Use league hours is off, a save its week asks is
-                // dropped.
-                if (league.snapshot()?.windows == null) return
-                save({ windows })
+    <>
+      <View style={styles.section}>
+        {name !== '' && <StepHeader title={`${name} hours`} />}
+        {error !== '' && (
+          <Text accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        )}
+        {hours == null ? (
+          error !== '' && (
+            <Button
+              label="Retry league hours"
+              kind="text"
+              onPress={() => {
+                setRevision(value => value + 1)
               }}
             />
-          )}
-          <Text style={styles.subhead}>League blackout days</Text>
+          )
+        ) : (
+          <>
+            <CheckRow
+              label="Use league hours"
+              detail="Limit when this league can schedule on the field."
+              checked={hours.windows != null}
+              onToggle={() => {
+                save({ windows: hours.windows == null ? fieldWindows : null })
+              }}
+            />
+            {hours.windows != null && (
+              <DateWindowsEditor
+                label="League hours"
+                value={hours.windows}
+                empty="No time windows. No games can be scheduled."
+                saving={league.pending != null && 'windows' in league.pending}
+                scrollToKeyboard={scrollToKeyboard}
+                onChange={windows => {
+                  // Once Use league hours is off, a save its week asks is
+                  // dropped.
+                  if (league.snapshot()?.windows == null) return
+                  save({ windows })
+                }}
+              />
+            )}
+          </>
+        )}
+      </View>
+      {hours != null && (
+        <View style={styles.section}>
+          <StepHeader title="League blackout dates" />
           <BlackoutDatesEditor
             value={hours.blackouts}
             timedValue={hours.timedBlackouts}
@@ -546,9 +596,9 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
               save({ timedBlackouts })
             }}
           />
-        </>
+        </View>
       )}
-    </View>
+    </>
   )
 })
 
@@ -561,11 +611,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   section: { gap: theme.rem(0.75) },
-  subhead: {
-    fontFamily: theme.boldTextFont,
-    fontSize: theme.rem(1.0625),
-    color: theme.primaryTextColor
-  },
   sentence: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),

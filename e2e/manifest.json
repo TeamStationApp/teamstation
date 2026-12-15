@@ -52033,6 +52033,170 @@
       "file": "e2e/tests/schedule/auto-scheduler/run-fields.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/scheduler-steps#auto-scheduler-steps",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/scheduler-steps#photo-in-place",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/scheduler-steps#season-steps",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/scheduler-steps#venue-and-field-steps",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/season-constraints#grid-and-constraints",
       "title": "A season's constraints save from one grid row and its own page: numbers with Tab, pickers, maxima in range, field size and fields; on an iPad by the keyboard",
       "kind": "e2e",

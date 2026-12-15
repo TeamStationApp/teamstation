@@ -81,7 +81,7 @@ export default defineHarness({
           await import('../../../../src/test/mapFrameProbe')
         await keyVenue(run)
         await run.visit(paths.field)
-        await waitText(run, 'WHERE IT IS')
+        await waitText(run, 'Step 1: Where it is')
         // The drawn map first: a build without the fix fails here, on the
         // blank box.
         const drawn = await pin(run)
@@ -114,7 +114,7 @@ export default defineHarness({
         // Reloaded, the pin is where it was saved.
         await keyVenue(run)
         await run.visit(paths.field)
-        await waitText(run, 'WHERE IT IS')
+        await waitText(run, 'Step 1: Where it is')
         const saved = await pin(run)
         expect({ lat: saved.lat, lng: saved.lng }).deep.equals({
           lat: DRAGGED.latitude,

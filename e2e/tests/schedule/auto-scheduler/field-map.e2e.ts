@@ -181,9 +181,9 @@ async function dragAndReopen(
   const path = stagePaths(ids).field
   const start = await fieldPoint(web, venueId, fieldId)
   await visit(path)
-  await pageHolds(web, 'WHERE IT IS')
+  await pageHolds(web, 'Step 1: Where it is')
   await web.m.scrollUntilVisible({
-    element: { text: 'WHERE IT IS' },
+    element: { text: 'Step 1: Where it is' },
     timeout: 20000
   })
   await waitInMapFrame(web.page, 'window.pinMarker != null')
@@ -233,7 +233,7 @@ async function dragAndReopen(
   // Reopened, the map opens on the dragged pin.
   mark('reopen')
   await visit(path)
-  await pageHolds(web, 'WHERE IT IS')
+  await pageHolds(web, 'Step 1: Where it is')
   await waitInMapFrame(web.page, 'window.pinMarker != null')
   await pinMapSettled(web.page, openRequests)
   mark('pin-reopens-there')
@@ -306,12 +306,12 @@ async function appleMap(
 ): Promise<Node> {
   await m.assertVisible({ text: 'Field 1', timeout: 20000 })
   await m.scrollUntilVisible({
-    element: { text: 'FIELD SIZES' },
+    element: { text: 'Step 2: Field sizes' },
     centerElement: true,
     timeout: 20000
   })
   await m.waitForAnimationToEnd()
-  await m.assertVisible({ text: 'WHERE IT IS', timeout: 20000 })
+  await m.assertVisible({ text: 'Step 1: Where it is', timeout: 20000 })
   await m.assertVisible({ id: 'pin-map', timeout: 20000 })
   const map = (await nodesOf(m)).find(node => node.id === 'pin-map')!
   await mapPin(m, map)

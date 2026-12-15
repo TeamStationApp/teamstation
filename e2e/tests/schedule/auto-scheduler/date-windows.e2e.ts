@@ -20,6 +20,7 @@ import {
   labelCss,
   labelled,
   must,
+  openPractices,
   openStageWeb,
   pageHolds,
   pageText,
@@ -472,7 +473,7 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   )
 
   await visit(paths.season(ids.season))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   await labelled(web, `Remove Date window from ${march}`)
   await shot(
     ctx,

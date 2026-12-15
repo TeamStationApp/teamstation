@@ -2997,9 +2997,6 @@ function Shell(props: AppProps): React.ReactElement {
         onFieldManager={() => {
           push({ name: 'fieldManager', leagueId: top.leagueId })
         }}
-        onOpenPractices={seasonId => {
-          push({ name: 'seasonPractices', leagueId: top.leagueId, seasonId })
-        }}
         onOpenSeason={seasonId => {
           push({ name: 'scheduleSeason', leagueId: top.leagueId, seasonId })
         }}
@@ -4771,11 +4768,23 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       name: 'autoScheduler' as const,
       leagueId: route.leagueId
     }
+    // A season's practices open from its last step, so they sit over it.
     return {
       [tab]:
         route.name === 'autoScheduler'
           ? [league, scheduler]
-          : [league, scheduler, route]
+          : route.name === 'seasonPractices'
+            ? [
+                league,
+                scheduler,
+                {
+                  name: 'scheduleSeason' as const,
+                  leagueId: route.leagueId,
+                  seasonId: route.seasonId
+                },
+                route
+              ]
+            : [league, scheduler, route]
     }
   }
   if (route.name === 'venueField')

@@ -11,6 +11,12 @@ import {
 } from '../../common/practiceSettings'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
+  dividedRows,
+  lineColor,
+  lineOf,
+  sectionHeaders
+} from '../../test/sectionHeadersDom'
+import {
   addDateWindow,
   chooseDateRange,
   hasLabel,
@@ -37,6 +43,8 @@ import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
 } from '../components/WeekScheduleBlocks'
+import { ScopedThemeProvider } from '../theme/ThemeContext'
+import { tsDark } from '../theme/tsDark'
 import { SeasonPracticesScreen } from './SeasonPracticesScreen'
 
 /** The name of the window from this day, and of its week. */
@@ -171,7 +179,7 @@ function blackoutHeader(): HTMLElement {
   const title = [...document.querySelectorAll<HTMLElement>('div')].find(
     node =>
       node.children.length === 0 &&
-      node.textContent === 'PRACTICE BLACKOUT DATES'
+      node.textContent === 'Step 4: Blackout dates'
   )
   expect(title, 'the practice blackouts’ header').not.equals(undefined)
   return title!.parentElement!
@@ -181,6 +189,13 @@ function blackoutHeader(): HTMLElement {
 function blackoutCount(): string | null | undefined {
   return blackoutHeader().querySelector('[data-testid="settings-pill-count"]')
     ?.textContent
+}
+
+/** The blue pill that adds the first practice field, by what it reads. */
+function addFieldPill(): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+    node => node.textContent === 'Add Field'
+  )
 }
 
 async function show(client: TeamStationClient): Promise<void> {
@@ -197,7 +212,7 @@ describe('season practice settings', () => {
   it('saves each section, keeps valid dates after a rejected overlap, and opens the saved settings again', async () => {
     const { client, read } = fixture()
     await show(client)
-    expect(text()).includes('PRACTICE DATE WINDOWS')
+    expect(text()).includes('Step 3: Date windows')
     expect(
       document.querySelector<HTMLInputElement>(
         'input[aria-label="Prefer same night each week"]'
@@ -364,6 +379,91 @@ describe('season practice settings', () => {
     expect(hasLabel('East field')).equals(true)
     await tapLabel('East field')
     expect(read().fieldIds).deep.equals([])
+  })
+  it('numbers its four steps, and keeps the rows of its first two readable on a dark card, divided', async () => {
+    const { client } = fixture(asPracticeSettings({ fieldIds: ['gone'] }))
+    await mount(
+      <ScopedThemeProvider theme={tsDark}>
+        <SeasonPracticesScreen
+          client={client}
+          leagueId="league"
+          seasonId="season"
+        />
+      </ScopedThemeProvider>
+    )
+    expect(sectionHeaders()).deep.equals([
+      'Step 1: Select practice fields',
+      'Step 2: Practice settings',
+      'Step 3: Date windows',
+      'Step 4: Blackout dates'
+    ])
+    // The card's own dark text, not the screen's light text on a light card.
+    for (const line of [
+      'Practice area',
+      'Former field',
+      'Practice length',
+      'Prefer same night each week'
+    ])
+      expect(lineColor(line), line).equals('rgb(31, 36, 24)')
+    // Each card holds its rows itself, with a divider between each two.
+    const fieldRow = document.querySelector('[aria-label="Practice area"]')!
+    expect(dividedRows(fieldRow)).equals(true)
+    expect(
+      fieldRow.parentElement!.querySelectorAll('[role="checkbox"]')
+    ).length(2)
+    const lengthRow = document.querySelector(
+      '[role="button"][aria-label="Practice length"]'
+    )!
+    expect(dividedRows(lengthRow)).equals(true)
+    // The first step adds from its header while it lists a field.
+    expect(
+      document.querySelectorAll('[data-testid="settings-pill-header-action"]')
+    ).length(1)
+    expect(addFieldPill()).equals(undefined)
+  })
+  it('offers its first practice field from a pill under the step, with no empty card', async () => {
+    const { client, read } = fixture()
+    const setup = client.scheduleSetup.bind(client)
+    client.scheduleSetup = async leagueId => ({
+      ...(await setup(leagueId)),
+      fields: []
+    })
+    const load = client.practiceSettings.bind(client)
+    client.practiceSettings = async seasonId => {
+      const loaded = await load(seasonId)
+      // A field gone from the registry and not chosen is not listed.
+      return {
+        ...loaded,
+        selectedFields: loaded.selectedFields.filter(
+          field => field.id === 'gone'
+        )
+      }
+    }
+    await show(client)
+    expect(document.querySelector('[role="checkbox"]')).equals(null)
+    expect(
+      document.querySelector('[data-testid="settings-pill-header-action"]')
+    ).equals(null)
+    const pill = addFieldPill()!
+    expect(pill.getAttribute('aria-label')).equals(
+      'Add a practice field from the registry'
+    )
+    // Directly under its step's header.
+    const header = lineOf('Step 1: Select practice fields').parentElement!
+    expect(header.nextElementSibling!.contains(pill)).equals(true)
+    await press('Add a practice field from the registry')
+    await settle()
+    const venue = venueDetail()
+    await press(`${venue.name}, ${venue.address}`)
+    await settle()
+    await press('East field, Practice only')
+    expect(read().fieldIds).deep.equals(['another'])
+    // Listed, the field takes the pill's place, and the header adds the next.
+    expect(hasLabel('East field')).equals(true)
+    expect(addFieldPill()).equals(undefined)
+    expect(
+      document.querySelectorAll('[data-testid="settings-pill-header-action"]')
+    ).length(1)
   })
   it('serializes rapid edits, recovers from a rejected write and retries loading', async () => {
     const { client, read } = fixture()

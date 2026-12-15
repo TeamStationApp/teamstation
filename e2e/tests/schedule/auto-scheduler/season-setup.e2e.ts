@@ -98,9 +98,9 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'gamesAdmin')
       const { m, page } = admin
       await visit(ctx, admin, scheduler)
-      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await shown(page, 'Step 2: Select season schedule constraints')
       await tapLabel(m, `Auto-schedule ${regular}`)
-      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await shown(page, 'Step 2: Select season schedule constraints')
       await tapLabel(m, `Auto-schedule ${playoffs}`)
       await tapLabel(m, `${playoffs} Size: 60/90`)
       await tapLabel(m, '55/80')
@@ -120,7 +120,7 @@ export default defineHarness({
       await tapLabel(m, `${regular} Doubleheaders: Only if necessary`)
       await tapLabel(m, 'Only if necessary')
       // The season's detail: exhibition teams and windows.
-      await tapLabel(m, `${regular}: Change other constraints`)
+      await tapLabel(m, `${regular}: Set constraints`)
       await at(page, /\/scheduler\/seasons\//)
       await shown(page, 'Check the teams that play only exhibition games')
       await tapLabel(m, `Field 1, ${named.park}`)
@@ -195,7 +195,7 @@ export default defineHarness({
         'early-warnings',
         {
           readBack: async () => {
-            await shown(page, 'EARLY WARNINGS')
+            await shown(page, 'Early warnings')
             await shown(
               page,
               '7 teams × 3 games is 21 team games, an odd number'
@@ -230,7 +230,11 @@ export default defineHarness({
             for (const node of [grid, ...grid.querySelectorAll('div')]) node.scrollLeft = 0
           return true`
       })
-      await scrollTo(m, { text: 'SELECT SEASONS TO AUTO SCHEDULE.' }, 'start')
+      await scrollTo(
+        m,
+        { text: 'Step 2: Select season schedule constraints' },
+        'start'
+      )
       await m.takeScreenshot(ctx.artifact('scheduler-grid.png'))
       await tapLabel(m, `Auto-schedule ${playoffs}`)
       await ctx.checkpoint(

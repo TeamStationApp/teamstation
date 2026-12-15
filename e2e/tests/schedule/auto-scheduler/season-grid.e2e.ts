@@ -30,7 +30,7 @@ import {
  */
 
 const AUTO_SCHEDULER = 'Auto-Scheduler, Fields, season settings and schedules'
-const SELECT_SEASONS = 'SELECT SEASONS TO AUTO SCHEDULE.'
+const SELECT_SEASONS = 'Step 2: Select season schedule constraints'
 
 /** F1 on the web, from the `setup` stage (the legacy E7). */
 async function webCells(ctx: HarnessContext): Promise<void> {

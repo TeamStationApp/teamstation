@@ -125,7 +125,7 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
     stagePaths(ids).venue
   )
   await tapLabel(web, 'Open Field 1')
-  await pageHolds(web, `${names.league} hours`.toUpperCase())
+  await pageHolds(web, `${names.league} hours`)
   await tapLabel(web, 'Use league hours')
   // Wednesday turned off with its day button.
   const wednesday = 'League hours from ' + longDay(from) + ': Wednesday'
@@ -178,16 +178,14 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('league-hours-build.png'))
   await visit(stagePaths(ids).venue)
   await tapLabel(web, 'Open Field 1')
-  await pageHolds(web, 'AVAILABILITY')
+  await pageHolds(web, 'Step 3: Date windows')
   await ctx.checkpoint('global-field-hours-remain-open', {
     readBack: async () => {
       await labelled(
         web,
         'Field hours from ' + longDay(from) + ': Wednesday, 4:00 PM to 6:00 PM'
       )
-      expect(await pageText(web)).not.includes(
-        `${names.league} hours`.toUpperCase()
-      )
+      expect(await pageText(web)).not.includes(`${names.league} hours`)
     }
   })
   await web.m.scrollUntilVisible({

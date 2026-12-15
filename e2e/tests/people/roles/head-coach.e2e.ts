@@ -4,6 +4,7 @@ import { expect } from 'chai'
 
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { FixtureAccount, FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import type { HTTPResponse } from '../../../core/web'
 import { stackSql } from '../../../rigs/coach/coachApp'
@@ -269,7 +270,16 @@ async function constraintToggle(ctx: HarnessContext): Promise<void> {
   }, CONSTRAINT_LABEL)
   expect(readable, 'The full constraint label fits at phone width').equals(true)
   await press(web, CONSTRAINT)
-  await web.page.waitForNetworkIdle()
+  // The save has landed once the stored setup reads it off. (An idle network
+  // is no sign here: at phone width this page's never settles in time.)
+  await eventually(async () => {
+    const setup = await s.api(
+      s.world.accounts.admin,
+      'GET',
+      `/leagues/${s.ids.leagueA}/schedule-setup`
+    )
+    expect(setup.json().avoidHeadCoachConflicts).equals(false)
+  }, 20000)
   await web.m.openLink({ link: web.page.url() })
   await web.page.waitForSelector(CONSTRAINT)
   await ctx.checkpoint('constraint-off', {

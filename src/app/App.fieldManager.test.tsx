@@ -11,7 +11,7 @@ import { userIdOfGumbo } from '../common/userId'
 import type { VenueSummary } from '../common/venues'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { press, settle } from '../test/gameFormDom'
-import { tapLabel, venueDetail, venueField } from '../test/venueDom'
+import { venueDetail, venueField } from '../test/venueDom'
 import { App } from './App'
 import { parseRoute, routePath } from './navigation/routes'
 
@@ -236,7 +236,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await press('Auto-Scheduler, Fields, season settings and schedules')
     await settle()
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
-    await press('Demo Regular: Change other constraints')
+    await press('Demo Regular: Set constraints')
     await settle(200)
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/seasons/sea_a'
@@ -244,7 +244,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(document.body.textContent).includes(
       'No time windows. No games can be scheduled.'
     )
-    await press('Practices')
+    await press('Schedule practices')
     await settle(250)
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
@@ -255,13 +255,6 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     window.history.back()
     await settle(300)
     expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
-    await tapLabel('Demo Regular: Practices')
-    await settle(300)
-    expect(window.location.pathname).equals(
-      '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
-    )
-    window.history.back()
-    await settle(300)
     await press(
       'Field Manager, Find, claim and set up the venues and fields your league plays on'
     )
@@ -282,8 +275,23 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
     expect(window.location.search).equals('?leagueId=lea_a')
-    expect(document.body.textContent).includes('DEMO LEAGUE A HOURS')
+    expect(document.body.textContent).includes('Demo League A hours')
     expect(searches[0]).deep.equals({ query: '', near: undefined })
+  })
+
+  it('goes back from practices opened by their address to their season, then the Auto-Scheduler', async () => {
+    signedIn()
+    await open('/groups/league/lea_a/scheduler/seasons/sea_a/practices')
+    expect(document.body.textContent).includes('Prefer same night each week')
+    await press('Back')
+    await settle(300)
+    expect(window.location.pathname).equals(
+      '/groups/league/lea_a/scheduler/seasons/sea_a'
+    )
+    expect(document.body.textContent).includes('Step 6: Schedule practices')
+    await press('Back')
+    await settle(300)
+    expect(window.location.pathname).equals('/groups/league/lea_a/scheduler')
   })
 
   it('searches and opens a Google place, and shows an empty search and a failure', async () => {

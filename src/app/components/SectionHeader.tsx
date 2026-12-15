@@ -28,6 +28,11 @@ export interface SectionHeaderProps {
    * a long title beside several actions on a phone.
    */
   titleLines?: number
+  /**
+   * Draws the title in tracked capitals; false draws it as it is written, in
+   * the same size and weight with no tracking (`StepHeader`).
+   */
+  uppercase?: boolean
 }
 
 /** A small header pill, naming its section in its accessible label. */
@@ -55,7 +60,8 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
     actionPill = false,
     actions = [],
     noteActions = [],
-    titleLines = 1
+    titleLines = 1,
+    uppercase = true
   } = props
   const styles = getStyles(useTheme())
   const pill =
@@ -87,8 +93,11 @@ export function SectionHeader(props: SectionHeaderProps): React.ReactElement {
 
   return (
     <View style={styles.row}>
-      <Text style={styles.title} numberOfLines={titleLines}>
-        {title.toUpperCase()}
+      <Text
+        style={[styles.title, !uppercase && styles.asWritten]}
+        numberOfLines={titleLines}
+      >
+        {uppercase ? title.toUpperCase() : title}
       </Text>
       <View style={styles.right}>
         {noteActions.map(pill('note'))}
@@ -132,6 +141,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     letterSpacing: theme.rem(0.0625),
     color: theme.secondaryTextColor
   },
+  asWritten: { letterSpacing: 0 },
   right: {
     flexDirection: 'row',
     alignItems: 'center',

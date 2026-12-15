@@ -26,6 +26,7 @@ import type { VenueSummary } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import {
   fill,
+  find,
   mount,
   press,
   settle,
@@ -39,6 +40,8 @@ import {
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import { ScopedThemeProvider } from '../theme/ThemeContext'
+import { tsDark } from '../theme/tsDark'
 import {
   AutoSchedulerScreen,
   chosenSeasons,
@@ -351,6 +354,66 @@ async function key(name: string): Promise<void> {
 
 const disabled = (node: HTMLElement): boolean =>
   node.getAttribute('aria-disabled') === 'true'
+
+/** The first text drawn exactly so. */
+const drawn = (words: string): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+    node => node.textContent === words
+  )!
+
+/** Whether `first` comes before `second` on the page. */
+const above = (first: Node, second: Node): boolean =>
+  (first.compareDocumentPosition(second) &
+    window.Node.DOCUMENT_POSITION_FOLLOWING) !==
+  0
+
+const FIELD_MANAGER =
+  'Field Manager, Find, claim and set up the venues and fields your league plays on'
+
+/** The screen's section headers, top to bottom. */
+const HEADERS = [
+  'Step 1: Select fields to use in your schedule',
+  'Step 2: Select season schedule constraints',
+  'Other constraints',
+  'Early warnings',
+  'Needs rescheduling'
+]
+
+/** Two games of an earlier preview that need placing again. */
+const TO_RESCHEDULE: GameToReschedule[] = [
+  {
+    previewId: 'spv_old',
+    gameKey: 'g1',
+    gameId: 'gam_1',
+    seasonId: 'sea_a',
+    homeTeamId: 'tem_hawks',
+    awayTeamId: 'tem_owls',
+    homeTeamName: 'Demo Hawks',
+    awayTeamName: 'Demo Owls',
+    startAt: '2027-04-17T14:00:00.000Z',
+    endAt: '2027-04-17T15:30:00.000Z',
+    timezone: 'America/New_York',
+    exhibition: false,
+    fieldId: null,
+    reason: 'declined'
+  },
+  {
+    previewId: 'spv_old',
+    gameKey: 'g2',
+    gameId: null,
+    seasonId: 'sea_a',
+    homeTeamId: 'tem_foxes',
+    awayTeamId: 'tem_hawks',
+    homeTeamName: 'Demo Foxes',
+    awayTeamName: 'Demo Hawks',
+    startAt: '2027-04-24T14:00:00.000Z',
+    endAt: null,
+    timezone: 'America/New_York',
+    exhibition: false,
+    fieldId: null,
+    reason: 'teamWithdrew'
+  }
+]
 
 describe('the Auto-Scheduler setup', () => {
   afterEach(unmount)
@@ -701,13 +764,124 @@ describe('the Auto-Scheduler setup', () => {
       'Field Manager, Find, claim and set up the venues and fields your league plays on'
     )
     expect(calls.fieldManager).equals(1)
-    await tapLabel('Demo Regular: Change other constraints')
+    await tapLabel('Demo Regular: Set constraints')
     // The team count opens nothing; the season's name opens its own page.
     await tapLabel('Demo Regular Teams: 7 teams and 2 exhibition teams')
     await tapLabel('Open Demo Regular')
     await settle(20)
     expect(calls.seasons).deep.equals(['sea_a'])
     expect(calls.pages).deep.equals(['sea_a'])
+  })
+
+  it('numbers its steps above the fields and the season grid, and heads the rest unnumbered as written', async () => {
+    const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
+    await show(fake.client, { fieldManager: 0, seasons: [], builds: 0 })
+    expect(
+      [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+        .map(node => node.textContent ?? '')
+        .filter(words => HEADERS.includes(words))
+    ).deep.equals(HEADERS)
+    const [fields, seasons, others, warnings, reschedule] = HEADERS.map(drawn)
+    // Step 1 sits under the league's name and heads the Field Manager row.
+    expect(above(drawn('Demo League A'), fields)).equals(true)
+    expect(above(fields, find(FIELD_MANAGER)!)).equals(true)
+    // Step 2 heads the season grid.
+    expect(above(find(FIELD_MANAGER)!, seasons)).equals(true)
+    const grid = document.querySelector('[data-testid="season-schedule-grid"]')!
+    expect(above(seasons, grid)).equals(true)
+    // The rest follow in their order, each heading its own content.
+    const coach = document.querySelector(
+      '[aria-label="Avoid manager/head coach double bookings"]'
+    )!
+    expect(above(grid, others)).equals(true)
+    expect(above(others, coach)).equals(true)
+    expect(above(coach, warnings)).equals(true)
+    expect(above(reschedule, drawn('Demo Owls at Demo Hawks'))).equals(true)
+    // Each keeps its count.
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="settings-pill-count"]'
+        )
+      ].map(node => node.textContent)
+    ).deep.equals(['2', '2'])
+    // Drawn as written, and nothing past Step 2 is numbered.
+    for (const capitals of [
+      'SELECT SEASONS TO AUTO SCHEDULE.',
+      'OTHER CONSTRAINTS',
+      'EARLY WARNINGS',
+      'NEEDS RESCHEDULING',
+      'Step 3'
+    ])
+      expect(text()).not.includes(capitals)
+  })
+
+  it('keeps Step 2 over a league with no seasons', async () => {
+    await show(
+      fakeClient(
+        setupOf({ seasons: [], fields: [], seasonIds: [], fieldIds: [] })
+      ).client,
+      { fieldManager: 0, seasons: [], builds: 0 }
+    )
+    expect(
+      above(
+        drawn('Step 2: Select season schedule constraints'),
+        drawn('This league has no seasons yet.')
+      )
+    ).equals(true)
+    expect(
+      document.querySelector('[data-testid="season-schedule-grid"]')
+    ).equals(null)
+  })
+
+  it('draws its Field Manager, constraint and rescheduling rows in the card’s own colours on a dark theme', async () => {
+    const fake = fakeClient(setupOf(), { listed: TO_RESCHEDULE })
+    await mount(
+      <ScopedThemeProvider theme={tsDark}>
+        <AutoSchedulerScreen
+          client={fake.client}
+          leagueId="lea_a"
+          leagueName="Demo League A"
+          onFieldManager={() => undefined}
+          onOpenSeason={() => undefined}
+          onOpenSeasonPage={() => undefined}
+          onOpenPracticePreview={() => undefined}
+          onOpenPreview={() => undefined}
+        />
+      </ScopedThemeProvider>
+    )
+    await settle(50)
+    // The dark theme's text is the card's own beige: read outside the
+    // card's theme, these would not show at all.
+    const card = getComputedStyle(
+      document.querySelector<HTMLElement>(
+        '[data-testid="needs-rescheduling"] > *'
+      )!
+    ).backgroundColor
+    expect(card).equals('rgb(232, 228, 216)')
+    for (const title of [
+      'Field Manager',
+      'Avoid manager/head coach double bookings',
+      'Demo Owls at Demo Hawks',
+      'Demo Hawks at Demo Foxes'
+    ])
+      expect(getComputedStyle(drawn(title)).color, title).equals(
+        'rgb(31, 36, 24)'
+      )
+    const details = [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+      .filter(
+        node =>
+          node.textContent ===
+            'Find, claim and set up the venues and fields your league plays on' ||
+          node.textContent?.startsWith('Declined\n') === true
+      )
+      .map(node => getComputedStyle(node).color)
+    expect(details).deep.equals(['rgb(87, 93, 84)', 'rgb(87, 93, 84)'])
+    // The card's theme is around the card, so its rows keep the divider
+    // drawn between them.
+    expect(
+      document.querySelector('[data-testid="needs-rescheduling"] > *')!.children
+    ).length(3)
   })
 
   it('defaults the manager constraint on and writes only its change', async () => {
@@ -1180,14 +1354,14 @@ describe('the Auto-Scheduler setup', () => {
       await settle(20)
       await tapText('Recalculate just these teams')
       await settle(20)
-      await tapLabel('Demo Regular: Change other constraints')
+      await tapLabel('Demo Regular: Set constraints')
       await settle(20)
       expect(fake.sent).deep.equals(['save', 'build'])
       expect(text()).includes('Game MINS: choose')
       expect(calls.seasons).deep.equals([])
       // Fixed, it saves before the season's screen opens.
       await fill('Edit Demo Regular Game length in minutes', '80')
-      await tapLabel('Demo Regular: Change other constraints')
+      await tapLabel('Demo Regular: Set constraints')
       await settle(50)
       expect(fake.sent).deep.equals(['save', 'build', 'save'])
       expect(fake.saves[1][1].gameMinutes).equals(80)
@@ -1472,7 +1646,7 @@ describe('the Auto-Scheduler setup', () => {
     const fake = fakeClient(setupOf(), { listed })
     const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    expect(text()).includes('NEEDS RESCHEDULING')
+    expect(text()).includes('Needs rescheduling')
     expect(text()).includes('Demo Owls at Demo Hawks')
     expect(text()).includes('Declined')
     expect(text()).includes('A team withdrew')

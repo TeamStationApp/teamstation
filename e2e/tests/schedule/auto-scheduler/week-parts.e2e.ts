@@ -86,7 +86,7 @@ export default defineHarness({
           }
         ).settings
       await visit(ctx, admin, screen)
-      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await shown(page, 'Step 2: Select season schedule constraints')
       await ctx.checkpoint(
         'default-maximums',
         {

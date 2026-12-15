@@ -610,8 +610,8 @@ export default defineHarness({
         ).rows
       const before = await scheduled()
       await visit(ctx, admin, `/groups/league/${ids.setupLeague}/scheduler`)
-      await shown(page, 'NEEDS RESCHEDULING')
-      await scrollTo(m, { text: 'NEEDS RESCHEDULING' }, 'start')
+      await shown(page, 'Needs rescheduling')
+      await scrollTo(m, { text: 'Needs rescheduling' }, 'start')
       await m.takeScreenshot(ctx.artifact('needs-rescheduling.png'))
       await tapText(m, 'Recalculate just these teams')
       const partialId = await openPreview(admin)

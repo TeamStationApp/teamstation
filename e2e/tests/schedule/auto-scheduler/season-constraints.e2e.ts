@@ -62,12 +62,16 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   const constraints = paths.season(ids.season)
   // Each screen the change touched opens on what it now shows.
   for (const [name, path, word] of [
-    ['scheduler', paths.scheduler, 'SELECT SEASONS TO AUTO SCHEDULE.'],
+    [
+      'scheduler',
+      paths.scheduler,
+      'Step 2: Select season schedule constraints'
+    ],
     // The season's own page: its windows, blackout days, size and fields;
     // its weekday limits are the grid's since a86703d7e.
     ['constraints', constraints, 'Times are local to each field.'],
-    ['venue', paths.venue, 'Time Windows'],
-    ['field', paths.field, 'AVAILABILITY']
+    ['venue', paths.venue, 'Step 2: Date windows'],
+    ['field', paths.field, 'Step 3: Date windows']
   ]) {
     await visit(path)
     await pageHolds(web, word)
@@ -75,12 +79,14 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
-      const body = await web.page.evaluate(() => document.body.textContent)
-      expect(body).not.includes('FIELDS FOR THIS RUN')
-      expect(body).not.includes('SCHEDULE SETTINGS')
+      const body = String(
+        await web.page.evaluate(() => document.body.textContent)
+      ).toLowerCase()
+      expect(body).not.includes('fields for this run')
+      expect(body).not.includes('schedule settings')
       expect(
         await web.page.evaluate(
           () =>
@@ -195,7 +201,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await visit(paths.scheduler)
   await pageHolds(web, 'no chosen field')
   await visit(constraints)
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('field-chosen-again', {
@@ -227,7 +233,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }

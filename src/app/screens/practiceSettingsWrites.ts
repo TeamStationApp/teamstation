@@ -31,6 +31,31 @@ export async function savePracticeDraft(
   return await current
 }
 
+/**
+ * Waits until no save of the season's practice settings is on its way, for a
+ * screen that shows what was saved. Answers with the settings the last save
+ * stored, or undefined when there was no save to wait for or the last one
+ * failed, for the screen to read them itself. A save that failed is left
+ * stored, so the next practice build, or the practices screen as it opens,
+ * still learns of it from `waitForPracticeSettings`.
+ */
+export async function practiceSettingsSettled(
+  client: TeamStationClient,
+  seasonId: string
+): Promise<PracticeSettings | undefined> {
+  const seasons = writes.get(client)
+  if (seasons == null) return undefined
+  let saved: PracticeSettings | undefined
+  for (;;) {
+    const current = seasons.get(seasonId)
+    if (current == null) return saved
+    saved = await current.catch(() => undefined)
+    // Still the same save: it failed, and stays for its reader. A later
+    // save sent meanwhile is waited for too.
+    if (seasons.get(seasonId) === current) return undefined
+  }
+}
+
 export async function waitForPracticeSettings(
   client: TeamStationClient,
   seasonIds: string[]

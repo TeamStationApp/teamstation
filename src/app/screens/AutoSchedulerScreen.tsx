@@ -33,10 +33,12 @@ import {
   ListCard,
   ListRow,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   useBreakpoint,
   usePaneWidth
 } from '../components'
+import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import {
   type NumberColumn,
@@ -79,6 +81,9 @@ export function latestLabel(latest: LatestPreview): string {
     : `Built ${BUILT_AT.format(new Date(latest.createdAt))}`
 }
 
+/** The screen's steps, which it always shows. */
+const STEPS = stepNumbers(['fields', 'seasons'])
+
 /** The run's chosen seasons, in the league's order. */
 export function chosenSeasons(setup: ScheduleSetup): SetupSeason[] {
   return setup.seasons.filter(season => setup.seasonIds.includes(season.id))
@@ -95,7 +100,6 @@ export function AutoSchedulerScreen({
   leagueId,
   leagueName,
   onFieldManager,
-  onOpenPractices,
   onOpenSeason,
   onOpenSeasonPage,
   onOpenPracticePreview,
@@ -105,8 +109,7 @@ export function AutoSchedulerScreen({
   leagueId: string
   leagueName?: string
   onFieldManager: () => void
-  /** Opens a season's other scheduling constraints. */
-  onOpenPractices?: (seasonId: string) => void
+  /** Opens a season's scheduling constraints. */
   onOpenSeason: (seasonId: string) => void
   /** Opens a season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
@@ -506,14 +509,20 @@ export function AutoSchedulerScreen({
             Auto-Scheduler
           </Text>
           {leagueName != null && <Text style={styles.meta}>{leagueName}</Text>}
-          <ListCard>
-            <ListRow
-              title="Field Manager"
-              subtitle="Find, claim and set up the venues and fields your league plays on"
-              emblemIcon="stadium"
-              onPress={openFieldManager}
-            />
-          </ListCard>
+          <StepHeader
+            step={STEPS.fields}
+            title="Select fields to use in your schedule"
+          />
+          <CardThemeScope>
+            <ListCard>
+              <ListRow
+                title="Field Manager"
+                subtitle="Find, claim and set up the venues and fields your league plays on"
+                emblemIcon="stadium"
+                onPress={openFieldManager}
+              />
+            </ListCard>
+          </CardThemeScope>
           {error !== '' && (
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
@@ -538,7 +547,10 @@ export function AutoSchedulerScreen({
               : [styles.section, styles.tableSection]
           }
         >
-          <SectionHeader title="Select seasons to auto schedule." />
+          <StepHeader
+            step={STEPS.seasons}
+            title="Select season schedule constraints"
+          />
           {setup.seasons.length === 0 ? (
             <Text style={styles.meta}>This league has no seasons yet.</Text>
           ) : (
@@ -578,15 +590,6 @@ export function AutoSchedulerScreen({
                   () => undefined
                 )
               }}
-              onOpenPractices={
-                onOpenPractices == null
-                  ? undefined
-                  : seasonId => {
-                      leave(() => {
-                        onOpenPractices(seasonId)
-                      })
-                    }
-              }
               onOpenSeason={openSeason}
               onOpenSeasonPage={openSeasonPage}
               scrollToKeyboard={scrollPageToKeyboard(page)}
@@ -594,27 +597,29 @@ export function AutoSchedulerScreen({
           )}
         </View>
         <View style={narrow}>
-          <SectionHeader title="Other Constraints" />
-          <ListCard>
-            <ListRow
-              title="Avoid manager/head coach double bookings"
-              titleNumberOfLines={0}
-              end={
-                <Switch
-                  accessibilityLabel="Avoid manager/head coach double bookings"
-                  value={setup.avoidHeadCoachConflicts ?? true}
-                  disabled={busy}
-                  onValueChange={value => {
-                    choose(
-                      { avoidHeadCoachConflicts: value },
-                      setup.avoidHeadCoachConflicts ?? true
-                    ).catch(() => undefined)
-                  }}
-                />
-              }
-            />
-          </ListCard>
-          <SectionHeader title="Early warnings" note={String(checks.length)} />
+          <StepHeader title="Other constraints" />
+          <CardThemeScope>
+            <ListCard>
+              <ListRow
+                title="Avoid manager/head coach double bookings"
+                titleNumberOfLines={0}
+                end={
+                  <Switch
+                    accessibilityLabel="Avoid manager/head coach double bookings"
+                    value={setup.avoidHeadCoachConflicts ?? true}
+                    disabled={busy}
+                    onValueChange={value => {
+                      choose(
+                        { avoidHeadCoachConflicts: value },
+                        setup.avoidHeadCoachConflicts ?? true
+                      ).catch(() => undefined)
+                    }}
+                  />
+                }
+              />
+            </ListCard>
+          </CardThemeScope>
+          <StepHeader title="Early warnings" note={String(checks.length)} />
           {checks.length === 0 ? (
             <Text style={styles.meta}>No early warnings.</Text>
           ) : (
@@ -681,21 +686,23 @@ export function AutoSchedulerScreen({
           )}
           {toReschedule.length > 0 && (
             <>
-              <SectionHeader
+              <StepHeader
                 title="Needs rescheduling"
                 note={String(toReschedule.length)}
               />
               <View testID="needs-rescheduling">
-                <ListCard>
-                  {toReschedule.map(game => (
-                    <ListRow
-                      key={`${game.previewId}:${game.gameKey}`}
-                      title={`${game.awayTeamName} at ${game.homeTeamName}`}
-                      subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
-                      subtitleNumberOfLines={3}
-                    />
-                  ))}
-                </ListCard>
+                <CardThemeScope>
+                  <ListCard>
+                    {toReschedule.map(game => (
+                      <ListRow
+                        key={`${game.previewId}:${game.gameKey}`}
+                        title={`${game.awayTeamName} at ${game.homeTeamName}`}
+                        subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
+                        subtitleNumberOfLines={3}
+                      />
+                    ))}
+                  </ListCard>
+                </CardThemeScope>
               </View>
               <Button
                 label="Recalculate just these teams"

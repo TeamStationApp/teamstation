@@ -1,0 +1,673 @@
+import { writeFileSync } from 'node:fs'
+
+import { expect } from 'chai'
+
+import type { VenueDetail } from '../../../../src/common/venues'
+import {
+  defineHarness,
+  type HarnessContext,
+  type WebSession
+} from '../../../core/spec'
+import {
+  chooseRange,
+  DESKTOP,
+  gone,
+  PHONE,
+  PHOTO_INPUT,
+  scrollTo,
+  shown,
+  solidPng,
+  STEP_MS,
+  toPageEnd
+} from '../../../rigs/schedule/schedulerSteps'
+import {
+  api,
+  fillLabel,
+  HARBOR_ADDRESS,
+  labelled,
+  must,
+  openPractices,
+  openStageWeb,
+  pageHolds,
+  pageText,
+  stagePaths,
+  tapLabel,
+  tapText,
+  WORLD
+} from '../../../rigs/schedule/seasonStages'
+
+/**
+ * The scheduler's screens number their steps. The Auto-Scheduler's two steps
+ * and its grid's Set pill; a season's six steps, its field size as one of
+ * several check rows, its Add Field pill when it has no field and its
+ * practices as the last step; the practices' four steps; a venue's and a
+ * field's steps for the league that owns them, and the same headers
+ * unnumbered for another league; and a place's photo added and changed in
+ * place.
+ */
+
+/** The top of the page, which the screen may have scrolled away from. */
+async function toTop(web: WebSession): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `
+      window.scrollTo(0, 0)
+      for (const node of document.querySelectorAll('div'))
+        if (node.scrollTop > 0) node.scrollTop = 0
+      return true`
+  })
+  await web.m.waitForAnimationToEnd()
+}
+
+/** The season grid scrolled sideways to its last column. */
+async function toGridEnd(web: WebSession): Promise<void> {
+  await web.m.evalBrowserScript({
+    script: `
+      const grid = document.querySelector('[data-testid="season-schedule-grid"]')
+      if (grid === null) return 'none'
+      for (const node of [grid, ...grid.querySelectorAll('div')])
+        if (node.scrollWidth > node.clientWidth + 1)
+          node.scrollLeft = node.scrollWidth
+      return 'scrolled'`
+  })
+  await web.m.waitForAnimationToEnd()
+}
+
+/** Each text is on the page, in this order. */
+function inOrder(page: string, texts: string[]): void {
+  let from = -1
+  for (const text of texts) {
+    const at = page.indexOf(text, from + 1)
+    expect(at, `${text} after ${texts[0]}`).greaterThan(from)
+    from = at
+  }
+}
+
+/** Keeps the screen as a checkpoint left it. */
+async function keep(
+  ctx: HarnessContext,
+  web: WebSession,
+  file: string
+): Promise<void> {
+  await web.m.takeScreenshot(ctx.artifact(`${file}.png`))
+}
+
+/** A second browser at `size`, signed in as `role`. */
+async function second(
+  ctx: HarnessContext,
+  role: string,
+  size: { width: number; height: number }
+): Promise<{ web: WebSession; visit: (path: string) => Promise<void> }> {
+  const web = await ctx.browser(size)
+  const visit = async (path: string): Promise<void> => {
+    await web.m.openLink({ link: ctx.stack.origin + path })
+  }
+  await visit('/')
+  await ctx.signIn(role, web.m)
+  return { web, visit }
+}
+
+/** Where the elements named `label` are, and whether each holds a header's action. */
+async function named(
+  web: WebSession,
+  label: string
+): Promise<Array<{ top: number; bottom: number; inHeader: boolean }>> {
+  return await web.page.evaluate(
+    (wanted: string) =>
+      [...document.querySelectorAll('[aria-label]')]
+        .filter(
+          node =>
+            node.getAttribute('aria-label') === wanted &&
+            node.closest('[aria-hidden="true"]') === null
+        )
+        .map(node => {
+          const box = node.getBoundingClientRect()
+          return {
+            top: box.top,
+            bottom: box.bottom,
+            inHeader:
+              node.querySelector(
+                '[data-testid="settings-pill-header-action"]'
+              ) !== null
+          }
+        }),
+    label
+  )
+}
+
+/** The box of the one text node that reads exactly `text`. */
+async function textBox(
+  web: WebSession,
+  text: string
+): Promise<{ top: number; bottom: number; height: number } | null> {
+  return await web.page.evaluate((wanted: string) => {
+    const node = [...document.querySelectorAll('div, span')].find(
+      found =>
+        found.childElementCount === 0 &&
+        found.textContent === wanted &&
+        found.closest('[aria-hidden="true"]') === null
+    )
+    if (node === undefined) return null
+    const box = node.getBoundingClientRect()
+    return { top: box.top, bottom: box.bottom, height: box.height }
+  }, text)
+}
+
+/** The checked state of each field size row, by its name. */
+async function sizes(web: WebSession): Promise<Record<string, string>> {
+  return await web.page.evaluate(() =>
+    Object.fromEntries(
+      [...document.querySelectorAll('[role="radio"][aria-label]')]
+        .filter(node =>
+          String(node.getAttribute('aria-label')).startsWith(
+            'Required field size '
+          )
+        )
+        .map(node => [
+          String(node.getAttribute('aria-label')),
+          String(node.getAttribute('aria-checked'))
+        ])
+    )
+  )
+}
+
+/** A row's height and its floor (its minimum height), found by its exact accessible name. */
+async function rowBox(
+  web: WebSession,
+  label: string
+): Promise<{ height: number; floor: number }> {
+  return await web.page.evaluate((wanted: string) => {
+    const node = [...document.querySelectorAll('[aria-label]')].find(
+      found => found.getAttribute('aria-label') === wanted
+    )
+    if (node === undefined) return { height: -1, floor: -1 }
+    return {
+      height: node.getBoundingClientRect().height,
+      floor: parseFloat(getComputedStyle(node).minHeight)
+    }
+  }, label)
+}
+
+/** Gives the photo picker a picture of this colour. */
+async function givePhoto(
+  ctx: HarnessContext,
+  web: WebSession,
+  label: string,
+  file: string,
+  rgb: [number, number, number]
+): Promise<void> {
+  const photo = ctx.artifact(file)
+  writeFileSync(photo, solidPng(1280, 720, rgb))
+  await gone(web.page, 'Photo saved.')
+  await tapLabel(web, label)
+  await web.m.uploadFile({ css: PHOTO_INPUT, path: photo, timeout: STEP_MS })
+  await shown(web.page, 'Photo saved.')
+  await gone(web.page, 'Photo saved.')
+}
+
+export default defineHarness({
+  id: 'schedule/auto-scheduler/scheduler-steps',
+  title:
+    'The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place',
+  kind: 'e2e',
+  covers: [
+    'src/app/components/StepHeader.tsx',
+    'src/app/components/PlacePhoto.tsx',
+    'src/app/components/EditBadge.tsx',
+    'src/app/screens/AutoSchedulerScreen.tsx',
+    'src/app/screens/SeasonScheduleGrid.tsx',
+    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/screens/VenueScreen.tsx',
+    'src/app/screens/FieldScreen.tsx',
+    'src/server/venues/ownership.ts'
+  ],
+  stack: 'isolated',
+  fixtures: [WORLD],
+  exclusive: false,
+  surfaces: {
+    'web-chromium': { devices: [], browser: { role: 'browser', needs: [] } }
+  },
+  services: [],
+  apps: [],
+  secrets: [],
+  costUsd: 0,
+  minutes: 8,
+  guards: [],
+  faults: [],
+  manual: false,
+  scenarios: {
+    'auto-scheduler-steps': async ctx => {
+      const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
+        size: DESKTOP
+      })
+      const paths = stagePaths(ids)
+      await visit(paths.scheduler)
+      await pageHolds(web, 'Step 2: Select season schedule constraints')
+      await toTop(web)
+      await ctx.checkpoint(
+        'auto-scheduler-steps',
+        {
+          readBack: async () => {
+            inOrder(await pageText(web), [
+              'Step 1: Select fields to use in your schedule',
+              'Field Manager',
+              'Step 2: Select season schedule constraints',
+              'Other constraints'
+            ])
+            // The Constraints column comes first after the seasons' names.
+            const first = await web.page.evaluate(() => {
+              const grid = document.querySelector(
+                '[data-testid="season-schedule-grid"]'
+              )
+              const names = document.querySelector(
+                '[data-testid="season-schedule-names"]'
+              )
+              if (grid === null || names === null) return null
+              const leaves = [...grid.querySelectorAll('div, span')].filter(
+                node =>
+                  node.childElementCount === 0 &&
+                  !names.contains(node) &&
+                  String(node.textContent).trim() !== ''
+              )
+              const head = leaves.find(
+                node => node.textContent === 'Constraints'
+              )
+              if (head === undefined) return null
+              const top = head.getBoundingClientRect().top
+              const row = leaves.filter(
+                node => Math.abs(node.getBoundingClientRect().top - top) < 2
+              )
+              row.sort(
+                (a, b) =>
+                  a.getBoundingClientRect().left -
+                  b.getBoundingClientRect().left
+              )
+              return row[0].textContent
+            })
+            expect(first).equals('Constraints')
+            await labelled(web, `${names.regular}: Set constraints`)
+            await labelled(web, `${names.playoffs}: Set constraints`)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'auto-scheduler-after')
+      await toGridEnd(web)
+      await ctx.checkpoint(
+        'grid-end-has-no-other-columns',
+        {
+          readBack: async () => {
+            // No optional chain in page code: the transform breaks it there.
+            const grid = await web.page.evaluate(() => {
+              const node = document.querySelector(
+                '[data-testid="season-schedule-grid"]'
+              )
+              return node === null ? '' : String(node.textContent)
+            })
+            expect(grid).not.includes('Other Constraints')
+            expect(grid).not.includes('Practices')
+            await labelled(web, `${names.regular}: Practices`, false)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'auto-scheduler-grid-end-after')
+      await tapLabel(web, `${names.regular}: Set constraints`)
+      await ctx.checkpoint(
+        'set-opens-season',
+        {
+          readBack: async () => {
+            await web.page.waitForFunction(
+              (path: string) => location.pathname === path,
+              { timeout: STEP_MS },
+              paths.season(ids.season)
+            )
+            await pageHolds(web, 'Step 1: Date windows')
+          }
+        },
+        web.m
+      )
+    },
+    'season-steps': async ctx => {
+      const { web, ids, names, visit } = await openStageWeb(ctx, 'park')
+      const paths = stagePaths(ids)
+      const season = paths.season(ids.season)
+      const pill = 'Add a field from the registry'
+      await visit(season)
+      await pageHolds(web, 'Step 6: Schedule practices')
+      await ctx.checkpoint(
+        'six-steps',
+        {
+          readBack: async () => {
+            inOrder(await pageText(web), [
+              'Step 1: Date windows',
+              'Step 2: Blackout dates',
+              'Step 3: Choose required field size',
+              'Step 4: Select fields to use',
+              'Step 5: Select exhibition teams',
+              'Step 6: Schedule practices'
+            ])
+          }
+        },
+        web.m
+      )
+      // Step 4 at the centre: Step 3's header and rows above it, its pill below.
+      await scrollTo(web.m, { text: 'Step 4: Select fields to use' })
+      await ctx.checkpoint(
+        'add-field-pill',
+        {
+          readBack: async () => {
+            const found = await named(web, pill)
+            expect(found).lengthOf(1)
+            expect(found[0].inHeader, 'a pill, not the header action').equals(
+              false
+            )
+            const header = await textBox(web, 'Step 4: Select fields to use')
+            expect(header).not.equals(null)
+            expect(found[0].top - header!.bottom).within(0, 32)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'season-constraints-sizes-after')
+      // Another size, then the one Harbor Diamond has, so the field added
+      // below is one the season can use.
+      const fieldSize = 'Required field size 50/70'
+      const other = Object.keys(await sizes(web)).find(
+        name => name !== fieldSize
+      )
+      expect(other).not.equals(undefined)
+      const choices = [other!, fieldSize]
+      await tapLabel(web, choices[0])
+      await tapLabel(web, choices[1])
+      await ctx.checkpoint('size-is-one-of', {
+        readBack: async () => {
+          const checked = await sizes(web)
+          expect(checked[choices[1]]).equals('true')
+          expect(checked[choices[0]]).equals('false')
+        }
+      })
+      await toPageEnd(web)
+      await ctx.checkpoint(
+        'practices-step',
+        {
+          readBack: async () => {
+            await pageHolds(web, 'No date windows yet')
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'season-constraints-end-after')
+      // Schedule Practices at its desktop size, in a browser opened at it.
+      const wide = await second(ctx, 'parkAdmin', DESKTOP)
+      await wide.visit(`${season}/practices`)
+      await pageHolds(wide.web, 'Step 1: Select practice fields')
+      await toTop(wide.web)
+      await ctx.checkpoint(
+        'practices-steps',
+        {
+          readBack: async () => {
+            inOrder(await pageText(wide.web), [
+              'Step 1: Select practice fields',
+              'Step 2: Practice settings',
+              'Step 3: Date windows',
+              'Step 4: Blackout dates'
+            ])
+          }
+        },
+        wide.web.m
+      )
+      await keep(ctx, wide.web, 'practices-steps-after')
+      // A field added through the pill leaves the header's own action.
+      await tapLabel(web, pill)
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', names.harbor)
+      await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
+      await pageHolds(web, 'Harbor Diamond')
+      await tapLabel(web, 'Harbor Diamond, 50/70')
+      await pageHolds(web, 'Field added.')
+      const diamond = `Harbor Diamond, ${names.harbor}`
+      await labelled(web, diamond)
+      await ctx.checkpoint('header-add-after-a-field', {
+        readBack: async () => {
+          const found = await named(web, pill)
+          expect(found).lengthOf(1)
+          expect(found[0].inHeader, 'the header action').equals(true)
+          // One row floor, 3 rem, for both: a size row sits on it, and a
+          // field row grows from it by its detail line.
+          const size = await rowBox(web, choices[0])
+          const field = await rowBox(web, diamond)
+          expect(size.floor, 'the size row floor').above(0)
+          expect(field.floor, 'the field row floor').equals(size.floor)
+          expect(Math.abs(size.height - size.floor), 'a size row').at.most(1)
+          expect(field.height, 'a field row').at.least(size.floor - 1)
+        }
+      })
+      // The practices open from the last step; a window added there and
+      // left at once is counted when the season shows again.
+      await openPractices(web)
+      await pageHolds(web, 'Step 1: Select practice fields')
+      await tapText(web, 'Add date window')
+      await chooseRange(web.m, web.page, '2027-03-01', '2027-03-31')
+      await web.m.back()
+      await ctx.checkpoint(
+        'practices-step-counts-window',
+        {
+          readBack: async () => {
+            await pageHolds(web, 'Step 6: Schedule practices')
+            await pageHolds(web, '1 date window')
+          }
+        },
+        web.m
+      )
+    },
+    'venue-and-field-steps': async ctx => {
+      const { web, ids, names, visit } = await openStageWeb(ctx, 'fields', {
+        size: DESKTOP
+      })
+      const paths = stagePaths(ids)
+      const hours = `${names.league} hours`
+      await visit(paths.venue)
+      await pageHolds(web, 'Step 1: Fields')
+      await scrollTo(web.m, { text: 'Step 1: Fields' })
+      await ctx.checkpoint(
+        'owner-venue-steps',
+        {
+          readBack: async () => {
+            const page = await pageText(web)
+            inOrder(page, [
+              names.park,
+              'Step 1: Fields',
+              'Step 2: Date windows',
+              'Step 3: Blackout dates',
+              'Owners'
+            ])
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'venue-steps-after')
+      await visit(paths.field)
+      await pageHolds(web, 'Step 1: Where it is')
+      await scrollTo(web.m, { text: 'Step 1: Where it is' }, 'start')
+      await ctx.checkpoint(
+        'owner-field-steps',
+        {
+          readBack: async () => {
+            const page = await pageText(web)
+            inOrder(page, [
+              'Step 1: Where it is',
+              'Step 2: Field sizes',
+              'Step 3: Date windows',
+              'Step 4: Blackout dates'
+            ])
+            expect(page.toLowerCase()).not.includes('availability')
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'field-steps-after')
+      await visit(`${paths.field}?leagueId=${encodeURIComponent(ids.league)}`)
+      await pageHolds(web, hours)
+      await scrollTo(web.m, { text: hours })
+      await ctx.checkpoint(
+        'league-hours-unnumbered',
+        {
+          readBack: async () => {
+            const page = await pageText(web)
+            inOrder(page, [
+              'Step 4: Blackout dates',
+              hours,
+              'League blackout dates'
+            ])
+            expect(page).not.includes('League blackout days')
+            expect(page).not.includes(hours.toUpperCase())
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'field-league-hours-after')
+      const other = await second(ctx, 'neighbourAdmin', DESKTOP)
+      await other.visit(paths.venue)
+      await pageHolds(other.web, 'Request to co-own')
+      await scrollTo(other.web.m, { text: 'Fields' })
+      await ctx.checkpoint(
+        'other-league-venue',
+        {
+          readBack: async () => {
+            const page = await pageText(other.web)
+            inOrder(page, ['Request to co-own', 'Fields', 'Owners', 'Map'])
+            expect(page).not.includes('Step ')
+            expect(page).not.includes('Date windows')
+            expect(page).not.includes('Blackout dates')
+          }
+        },
+        other.web.m
+      )
+      await keep(ctx, other.web, 'venue-steps-other-league-after')
+      await other.visit(paths.field)
+      await pageHolds(other.web, 'Where it is')
+      await scrollTo(other.web.m, { text: 'Where it is' }, 'start')
+      await ctx.checkpoint(
+        'other-league-field',
+        {
+          readBack: async () => {
+            const page = await pageText(other.web)
+            inOrder(page, [
+              'Where it is',
+              'Field sizes',
+              'Date windows',
+              'Blackout dates'
+            ])
+            expect(page).not.includes('Step ')
+            await labelled(other.web, 'Field name', false)
+          }
+        },
+        other.web.m
+      )
+      await keep(ctx, other.web, 'field-steps-other-league-after')
+    },
+    'photo-in-place': async ctx => {
+      const { web, ids, names, visit } = await openStageWeb(ctx, 'fields')
+      const paths = stagePaths(ids)
+      const venuePath = '/venues/' + must(ids.venue, 'venue')
+      const photoOf = async (field?: string): Promise<string | undefined> => {
+        const venue = await api<VenueDetail>(web, 'GET', venuePath)
+        return field == null
+          ? (venue.photoUrl ?? undefined)
+          : (venue.fields.find(item => item.id === field)?.photoUrl ??
+              undefined)
+      }
+      const fieldId = must(ids.field, 'Field 1')
+      for (const [path, place, file, field] of [
+        [paths.venue, names.park, 'venue-hero', undefined],
+        [paths.field, 'Field 1', 'field-hero', fieldId]
+      ] as const) {
+        await visit(path)
+        await labelled(web, `Add ${place} photo`)
+        await toTop(web)
+        await ctx.checkpoint(
+          `${file}-add-pill`,
+          {
+            readBack: async () => {
+              const page = await pageText(web)
+              expect(page).includes('Add Photo')
+              expect(page).not.includes('Add photo')
+            }
+          },
+          web.m
+        )
+        await keep(ctx, web, `${file}-after`)
+        await givePhoto(
+          ctx,
+          web,
+          `Add ${place} photo`,
+          `${file}-1.png`,
+          [0x3f, 0x7f, 0x2f]
+        )
+        await labelled(web, `Change ${place} photo`)
+        await toTop(web)
+        const first = await photoOf(field)
+        await ctx.checkpoint(
+          `${file}-pencil`,
+          {
+            readBack: async () => {
+              expect(first).not.equals(undefined)
+              const page = await pageText(web)
+              expect(page).not.includes('Change photo')
+              expect(
+                await web.page.evaluate((wanted: string) => {
+                  const pill = [
+                    ...document.querySelectorAll('[aria-label]')
+                  ].find(node => node.getAttribute('aria-label') === wanted)
+                  return (
+                    pill !== undefined &&
+                    pill.querySelector('[data-testid="edit-badge"]') !== null
+                  )
+                }, `Change ${place} photo`),
+                'the pencil on the photo'
+              ).equals(true)
+            }
+          },
+          web.m
+        )
+        await keep(ctx, web, `${file}-pencil`)
+        await givePhoto(
+          ctx,
+          web,
+          `Change ${place} photo`,
+          `${file}-2.png`,
+          [0x2f, 0x4f, 0x9f]
+        )
+        await ctx.checkpoint(`${file}-changed`, {
+          readBack: async () => {
+            const changed = await photoOf(field)
+            expect(changed).not.equals(undefined)
+            expect(changed).not.equals(first)
+          }
+        })
+      }
+      // Another league's admin sees the photos, with no way to change them.
+      const other = await second(ctx, 'neighbourAdmin', PHONE)
+      for (const [path, place, file] of [
+        [paths.venue, names.park, 'venue'],
+        [paths.field, 'Field 1', 'field']
+      ] as const) {
+        await other.visit(path)
+        await labelled(other.web, `${place} photo`)
+        await ctx.checkpoint(`${file}-photo-locked`, {
+          readBack: async () => {
+            await labelled(other.web, `Add ${place} photo`, false)
+            await labelled(other.web, `Change ${place} photo`, false)
+            expect(
+              await other.web.page.evaluate(
+                () =>
+                  document.querySelector('[data-testid="edit-badge"]') === null
+              )
+            ).equals(true)
+          }
+        })
+      }
+    }
+  }
+})

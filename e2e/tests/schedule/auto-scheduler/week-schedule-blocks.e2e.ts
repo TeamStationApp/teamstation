@@ -33,6 +33,7 @@ import {
   must,
   type Node,
   nodesOf,
+  openPractices,
   openStageApp,
   openStageWeb,
   pageHolds,
@@ -892,7 +893,7 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
     timedBlackouts: []
   })
   await visit(stagePaths(ids).season(season))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   const block = '[data-testid="practice-block-1"]'
   const button = shown(`${block} [data-testid="week-day-mon"]`)
   await web.page.waitForSelector(button, { timeout: 15000 })

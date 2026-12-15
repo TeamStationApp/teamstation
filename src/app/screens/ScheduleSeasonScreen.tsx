@@ -1,11 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ActivityIndicator,
-  type ScrollView,
-  Switch,
-  Text,
-  View
-} from 'react-native'
+import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import { seasonFields } from '../../common/autoScheduler/seasonZones'
@@ -26,25 +20,91 @@ import {
   ListCard,
   ListRow,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   useHandoff,
   useHeaderHandoff,
   useHeaderSlot
 } from '../components'
-import { ActionList, ActionRow } from '../components/ActionRow'
+import { CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
+import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { DangerText } from '../components/DangerText'
 import { DateWindowsEditor } from '../components/DateWindowsEditor'
 import { scrollPageToKeyboard } from '../components/GridNumberCell'
+import { useSceneReveals } from '../components/sceneShown'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { FieldPickerScene } from './FieldPickerScene'
+import { practiceSettingsSettled } from './practiceSettingsWrites'
 
 function plural(count: number, one: string): string {
   return `${count} ${count === 1 ? one : `${one}s`}`
+}
+
+/** The practices row's subtitle: how many practice date windows the season has. */
+function practiceWindowsText(count: number): string {
+  return count === 0 ? 'No date windows yet' : plural(count, 'date window')
+}
+
+/**
+ * The season's last step, Schedule practices: one row, which opens Schedule
+ * Practices, its subtitle the count of the season's practice date windows.
+ * The count is read on mount and again each time Schedule Practices, pushed
+ * over this screen, pops; a save that screen sent as it closed answers first,
+ * and its answer is the count. The row shows its title alone while the count
+ * is out or after it failed. The count is this step's own, so reading it
+ * draws this row alone.
+ */
+function PracticesStep({
+  client,
+  seasonId,
+  step,
+  onOpen
+}: {
+  client: TeamStationClient
+  seasonId: string
+  step: number | undefined
+  onOpen: () => void
+}): React.JSX.Element {
+  const [windows, setWindows] = useState<number>()
+  const reveals = useSceneReveals()
+  const begin = useLatestRequest()
+  useEffect(() => {
+    const current = begin()
+    setWindows(undefined)
+    practiceSettingsSettled(client, seasonId)
+      .then(async saved => {
+        if (saved != null || !current()) return saved
+        return await client.practiceSettings(seasonId)
+      })
+      .then(
+        practices => {
+          if (practices != null && current())
+            setWindows(practices.blocks.length)
+        },
+        () => undefined
+      )
+  }, [client, seasonId, reveals, begin])
+  return (
+    <>
+      <StepHeader step={step} title="Schedule practices" />
+      <CardThemeScope>
+        <ListCard>
+          <ListRow
+            title="Schedule practices"
+            subtitle={
+              windows == null ? undefined : practiceWindowsText(windows)
+            }
+            onPress={onOpen}
+          />
+        </ListCard>
+      </CardThemeScope>
+    </>
+  )
 }
 
 /**
@@ -261,6 +321,24 @@ export function ScheduleSeasonScreen({
   const settings = season.settings
   // The windows as their latest save shows them, before it answers.
   const windows = windowsSave.latest?.windows ?? settings.windows
+  const steps = stepNumbers([
+    'windows',
+    'blackouts',
+    'size',
+    'fields',
+    'exhibition',
+    ...(onOpenPractices != null ? (['practices'] as const) : [])
+  ])
+  // The fields the list draws: one with a size, or one already chosen,
+  // which can still be removed.
+  const listedFields =
+    setup?.fields.filter(
+      field =>
+        field.sizes.length > 0 || settings.fieldIds?.includes(field.id) === true
+    ) ?? []
+  const addField = (): void => {
+    setPicking(true)
+  }
   const save = (changes: Changes, done: string): void => {
     run(async () => {
       await persist(changes)
@@ -318,7 +396,11 @@ export function ScheduleSeasonScreen({
             {error}
           </Text>
         )}
-        <SectionHeader title="Time Windows" note={String(windows.length)} />
+        <StepHeader
+          step={steps.windows}
+          title="Date windows"
+          note={String(windows.length)}
+        />
         <Text style={styles.meta}>
           When games may be played each week. A period is in force from its
           start through its end date or, with none, until the next period
@@ -353,8 +435,9 @@ export function ScheduleSeasonScreen({
             />
           </View>
         )}
-        <SectionHeader
-          title="Blackout days"
+        <StepHeader
+          step={steps.blackouts}
+          title="Blackout dates"
           note={String(
             settings.blackouts.length + (settings.timedBlackouts?.length ?? 0)
           )}
@@ -372,152 +455,164 @@ export function ScheduleSeasonScreen({
             save({ blackouts }, 'Blackout days saved.')
           }}
         />
-        {onOpenPractices != null && (
+        <StepHeader step={steps.size} title="Choose required field size" />
+        {/* The scope around the card, so the card draws its dividers
+            between the rows. */}
+        <CardThemeScope>
           <ListCard>
-            <ListRow title="Practices" onPress={onOpenPractices} />
-          </ListCard>
-        )}
-        <SectionHeader title="Choose required field size" />
-        <ActionList bounded>
-          {FIELD_SIZES.map(size => (
-            <ActionRow
-              key={size}
-              title={fieldSizeLabel(size)}
-              end={
-                <Switch
-                  accessibilityLabel={`Required field size ${fieldSizeLabel(size)}`}
-                  value={settings.fieldSize === size}
-                  disabled={busy}
-                  onValueChange={() => {
-                    if (settings.fieldSize !== size)
-                      save(
-                        current => ({
-                          fieldSize: size,
-                          fieldIds: (current.fieldIds ?? []).filter(
-                            id =>
-                              setup?.fields.some(
-                                field =>
-                                  field.id === id &&
-                                  !field.deleted &&
-                                  field.sizes.includes(size)
-                              ) === true
-                          )
-                        }),
-                        'Field size saved.'
-                      )
-                  }}
-                />
-              }
-            />
-          ))}
-        </ActionList>
-        <SectionHeader
-          title="Select fields to use"
-          actions={[
-            {
-              label: 'Add field',
-              accessibilityLabel: 'Add a field from the registry',
-              onPress: () => {
-                setPicking(true)
-              }
-            }
-          ]}
-        />
-        <ListCard>
-          {setup?.fields.map(field => {
-            // A cached, previously chosen field can still be removed.
-            if (
-              field.sizes.length === 0 &&
-              settings.fieldIds?.includes(field.id) !== true
-            )
-              return null
-            const compatible =
-              !field.deleted && field.sizes.includes(settings.fieldSize)
-            return (
-              <View
-                key={field.id}
-                style={!compatible ? styles.unavailable : undefined}
-              >
-                <CheckRow
-                  label={`${field.name}, ${field.venueName}`}
-                  detail={setupFieldDetail(field)}
-                  checked={settings.fieldIds?.includes(field.id) ?? false}
-                  disabled={busy || !compatible}
-                  onToggle={() => {
-                    const selecting =
-                      settings.fieldIds?.includes(field.id) !== true
+            {FIELD_SIZES.map(size => (
+              <CheckRow
+                key={size}
+                role="radio"
+                label={fieldSizeLabel(size)}
+                accessibilityLabel={`Required field size ${fieldSizeLabel(size)}`}
+                checked={settings.fieldSize === size}
+                disabled={busy}
+                onToggle={() => {
+                  // One size is chosen at a time: the chosen one stays.
+                  if (settings.fieldSize !== size)
                     save(
                       current => ({
-                        fieldIds: selecting
-                          ? [
-                              ...new Set([
-                                ...(current.fieldIds ?? []),
-                                field.id
-                              ])
-                            ]
-                          : (current.fieldIds ?? []).filter(
-                              id => id !== field.id
-                            )
+                        fieldSize: size,
+                        fieldIds: (current.fieldIds ?? []).filter(
+                          id =>
+                            setup?.fields.some(
+                              field =>
+                                field.id === id &&
+                                !field.deleted &&
+                                field.sizes.includes(size)
+                            ) === true
+                        )
                       }),
-                      'Fields saved.'
+                      'Field size saved.'
                     )
-                  }}
-                />
-                {!compatible &&
-                  settings.fieldIds?.includes(field.id) === true && (
-                    <DangerText
-                      label="Remove selection"
-                      accessibilityLabel={`Remove unavailable selection ${field.name}`}
-                      disabled={busy}
-                      onPress={() => {
+                }}
+              />
+            ))}
+          </ListCard>
+        </CardThemeScope>
+        <StepHeader
+          step={steps.fields}
+          title="Select fields to use"
+          actions={
+            listedFields.length > 0
+              ? [
+                  {
+                    label: 'Add field',
+                    accessibilityLabel: 'Add a field from the registry',
+                    onPress: addField
+                  }
+                ]
+              : undefined
+          }
+        />
+        {setup == null || listedFields.length === 0 ? (
+          // An empty list has no empty card, and its add is a pill of its own.
+          <BluePillButton
+            label="Add Field"
+            accessibilityLabel="Add a field from the registry"
+            onPress={addField}
+          />
+        ) : (
+          <CardThemeScope>
+            <ListCard>
+              {listedFields.map(field => {
+                const compatible =
+                  !field.deleted && field.sizes.includes(settings.fieldSize)
+                return (
+                  <View
+                    key={field.id}
+                    style={!compatible ? styles.unavailable : undefined}
+                  >
+                    <CheckRow
+                      label={`${field.name}, ${field.venueName}`}
+                      detail={setupFieldDetail(field)}
+                      checked={settings.fieldIds?.includes(field.id) ?? false}
+                      disabled={busy || !compatible}
+                      onToggle={() => {
+                        const selecting =
+                          settings.fieldIds?.includes(field.id) !== true
                         save(
                           current => ({
-                            fieldIds: (current.fieldIds ?? []).filter(id =>
-                              seasonFields(
-                                setup.fields.filter(
-                                  available => !available.deleted
-                                ),
-                                current
-                              ).some(available => available.id === id)
-                            )
+                            fieldIds: selecting
+                              ? [
+                                  ...new Set([
+                                    ...(current.fieldIds ?? []),
+                                    field.id
+                                  ])
+                                ]
+                              : (current.fieldIds ?? []).filter(
+                                  id => id !== field.id
+                                )
                           }),
                           'Fields saved.'
                         )
                       }}
                     />
-                  )}
-                {!field.ours && setup.addedFieldIds.includes(field.id) && (
-                  <DangerText
-                    label="Remove"
-                    accessibilityLabel={`Remove ${field.name}, ${field.venueName} from the list`}
-                    disabled={busy}
-                    onPress={() => {
-                      run(async () => {
-                        await persist(current => ({
-                          fieldIds: (current.fieldIds ?? []).filter(
-                            id => id !== field.id
-                          )
-                        }))
-                        const next = await client.saveScheduleSetup(leagueId, {
-                          seasonIds: setup.seasonIds,
-                          fieldIds: liveFieldIds(setup).filter(
-                            id => id !== field.id
-                          ),
-                          // Named, so another admin's added field stays.
-                          removedFieldIds: [field.id]
-                        })
-                        if (active.current && currentKey.current === screenKey)
-                          setSetup(next)
-                      }, 'Field removed.').catch(() => undefined)
-                    }}
-                  />
-                )}
-              </View>
-            )
-          })}
-        </ListCard>
-        <SectionHeader
-          title="Exhibition teams"
+                    {!compatible &&
+                      settings.fieldIds?.includes(field.id) === true && (
+                        <DangerText
+                          label="Remove selection"
+                          accessibilityLabel={`Remove unavailable selection ${field.name}`}
+                          disabled={busy}
+                          onPress={() => {
+                            save(
+                              current => ({
+                                fieldIds: (current.fieldIds ?? []).filter(id =>
+                                  seasonFields(
+                                    setup.fields.filter(
+                                      available => !available.deleted
+                                    ),
+                                    current
+                                  ).some(available => available.id === id)
+                                )
+                              }),
+                              'Fields saved.'
+                            )
+                          }}
+                        />
+                      )}
+                    {!field.ours && setup.addedFieldIds.includes(field.id) && (
+                      <DangerText
+                        label="Remove"
+                        accessibilityLabel={`Remove ${field.name}, ${field.venueName} from the list`}
+                        disabled={busy}
+                        onPress={() => {
+                          run(async () => {
+                            await persist(current => ({
+                              fieldIds: (current.fieldIds ?? []).filter(
+                                id => id !== field.id
+                              )
+                            }))
+                            const next = await client.saveScheduleSetup(
+                              leagueId,
+                              {
+                                seasonIds: setup.seasonIds,
+                                fieldIds: liveFieldIds(setup).filter(
+                                  id => id !== field.id
+                                ),
+                                // Named, so another admin's added field stays.
+                                removedFieldIds: [field.id]
+                              }
+                            )
+                            if (
+                              active.current &&
+                              currentKey.current === screenKey
+                            )
+                              setSetup(next)
+                          }, 'Field removed.').catch(() => undefined)
+                        }}
+                      />
+                    )}
+                  </View>
+                )
+              })}
+            </ListCard>
+          </CardThemeScope>
+        )}
+        <StepHeader
+          step={steps.exhibition}
+          title="Select exhibition teams"
           note={String(season.exhibitionTeams)}
         />
         <Text style={styles.meta}>
@@ -527,40 +622,52 @@ export function ScheduleSeasonScreen({
         {season.teams.length === 0 ? (
           <Text style={styles.meta}>This season has no teams yet.</Text>
         ) : (
-          <ListCard>
-            {season.teams.map(team => (
-              <CheckRow
-                key={team.id}
-                label={team.name}
-                detail={team.exhibition ? 'Exhibition team' : 'Participant'}
-                checked={team.exhibition}
-                disabled={busy}
-                onToggle={() => {
-                  run(async () => {
-                    await client.setExhibitionTeam(
-                      season.id,
-                      team.id,
-                      !team.exhibition
-                    )
-                    const teams = season.teams.map(item =>
-                      item.id === team.id
-                        ? { ...item, exhibition: !team.exhibition }
-                        : item
-                    )
-                    const flagged = teams.filter(item => item.exhibition).length
-                    if (!active.current || currentKey.current !== screenKey)
-                      return
-                    setSeason({
-                      ...currentSeason.current!,
-                      teams,
-                      exhibitionTeams: flagged,
-                      participants: teams.length - flagged
-                    })
-                  }, `${team.name} saved.`).catch(() => undefined)
-                }}
-              />
-            ))}
-          </ListCard>
+          <CardThemeScope>
+            <ListCard>
+              {season.teams.map(team => (
+                <CheckRow
+                  key={team.id}
+                  label={team.name}
+                  detail={team.exhibition ? 'Exhibition team' : 'Participant'}
+                  checked={team.exhibition}
+                  disabled={busy}
+                  onToggle={() => {
+                    run(async () => {
+                      await client.setExhibitionTeam(
+                        season.id,
+                        team.id,
+                        !team.exhibition
+                      )
+                      const teams = season.teams.map(item =>
+                        item.id === team.id
+                          ? { ...item, exhibition: !team.exhibition }
+                          : item
+                      )
+                      const flagged = teams.filter(
+                        item => item.exhibition
+                      ).length
+                      if (!active.current || currentKey.current !== screenKey)
+                        return
+                      setSeason({
+                        ...currentSeason.current!,
+                        teams,
+                        exhibitionTeams: flagged,
+                        participants: teams.length - flagged
+                      })
+                    }, `${team.name} saved.`).catch(() => undefined)
+                  }}
+                />
+              ))}
+            </ListCard>
+          </CardThemeScope>
+        )}
+        {onOpenPractices != null && (
+          <PracticesStep
+            client={client}
+            seasonId={seasonId}
+            step={steps.practices}
+            onOpen={onOpenPractices}
+          />
         )}
       </View>
       {picking && setup != null && (

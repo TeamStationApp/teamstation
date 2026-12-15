@@ -46,7 +46,7 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
   const venueId = must(ids.venue, 'venue')
   const venuePath = stagePaths(ids).venue
   await visit(venuePath)
-  await pageHolds(web, 'Time Windows')
+  await pageHolds(web, 'Step 2: Date windows')
   // The row: its plus tile (the web draws the icon from its name), its title
   // and its chevron; and no header Add beside it.
   await labelled(web, 'Add field')
@@ -129,7 +129,7 @@ async function phoneVenue(ctx: HarnessContext): Promise<void> {
   must(ids.venue, 'venue')
   await visit(stagePaths(ids).venue)
   await m.scrollUntilVisible({
-    element: { text: 'FIELDS' },
+    element: { text: 'Step 1: Fields' },
     centerElement: true,
     timeout: 20000
   })

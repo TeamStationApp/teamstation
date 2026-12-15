@@ -26,6 +26,7 @@ export function venueDetail(overrides: Partial<VenueDetail> = {}): VenueDetail {
     fields: [],
     rights: {
       canEdit: false,
+      owns: false,
       claimLeagues: [],
       canClaim: false,
       canRequest: false,

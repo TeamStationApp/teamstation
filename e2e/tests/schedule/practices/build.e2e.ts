@@ -28,6 +28,7 @@ import {
   labelCss,
   must,
   openedPreview,
+  openPractices,
   pageHolds,
   sqlRows,
   stagePaths,
@@ -276,7 +277,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await web.m.takeScreenshot(ctx.artifact('same-night-on.png'))
   await publishPracticeRun(web, fixed.id)
   await visit(stagePaths(ids).season(season))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   await tapUncovered(web.m, labelCss('Prefer same night each week'))
   await web.page.waitForFunction(
     async (route: string) => {

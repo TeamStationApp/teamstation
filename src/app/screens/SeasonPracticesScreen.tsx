@@ -9,8 +9,17 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import type { SetupField } from '../../common/seasonScheduling'
-import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
+import {
+  Button,
+  ListCard,
+  ListRow,
+  Screen,
+  StepHeader,
+  stepNumbers
+} from '../components'
+import { CardThemeScope } from '../components/ActionRow'
 import { BlackoutDatesEditor } from '../components/BlackoutDatesEditor'
+import { BluePillButton } from '../components/BluePillButton'
 import { CheckRow } from '../components/CheckRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import {
@@ -102,6 +111,15 @@ function practiceRows(
 }
 
 const blockTestID = (index: number): string => `practice-block-${index + 1}`
+
+/** Every step the screen shows, numbered in this order. */
+const STEPS = stepNumbers(['fields', 'settings', 'windows', 'blackouts'])
+
+/**
+ * The name of what opens the registry: the first step's header action while
+ * it lists a field, or the pill under it while it lists none.
+ */
+const ADD_FIELD_NAME = 'Add a practice field from the registry'
 
 /** Show edits immediately and save validated snapshots in order for each season. */
 export function SeasonPracticesScreen({
@@ -237,6 +255,17 @@ export function SeasonPracticesScreen({
       }
     )
   }
+  // A field gone from the registry stays listed while it is still chosen, so
+  // it can be let go.
+  const listed =
+    settings == null
+      ? []
+      : fields.filter(
+          field => !field.deleted || settings.fieldIds.includes(field.id)
+        )
+  const pickField = (): void => {
+    setPicking(true)
+  }
   const toggle = (field: Field): void => {
     const id = field.id
     persist(before => ({
@@ -278,63 +307,70 @@ export function SeasonPracticesScreen({
           )
         ) : (
           <>
-            <SectionHeader
-              title="Practice fields"
-              actions={[
-                {
-                  label: 'Add field',
-                  accessibilityLabel: 'Add a practice field from the registry',
-                  onPress: () => {
-                    setPicking(true)
-                  }
-                }
-              ]}
+            <StepHeader
+              step={STEPS.fields}
+              title="Select practice fields"
+              // With no row, the pill below adds the first field.
+              actions={
+                listed.length > 0
+                  ? [
+                      {
+                        label: 'Add field',
+                        accessibilityLabel: ADD_FIELD_NAME,
+                        onPress: pickField
+                      }
+                    ]
+                  : undefined
+              }
             />
-            <ListCard>
-              {fields
-                .filter(
-                  field =>
-                    !field.deleted || settings.fieldIds.includes(field.id)
-                )
-                .map(field => (
-                  <CheckRow
-                    key={field.id}
-                    label={field.name}
-                    detail={
-                      field.deleted
-                        ? `${field.venueName} · Unavailable`
-                        : field.venueName
-                    }
-                    checked={settings.fieldIds.includes(field.id)}
-                    onToggle={() => {
-                      toggle(field)
-                    }}
-                  />
-                ))}
-            </ListCard>
-            <ListCard>
-              <ListRow
-                title="Practice length"
-                accessibilityLabel="Practice length"
-                end={
-                  <Text style={styles.value}>
-                    {settings.practiceMinutes} minutes
-                  </Text>
-                }
-                onPress={() => {
-                  setLength(true)
-                }}
+            {listed.length > 0 ? (
+              <CardThemeScope>
+                <ListCard>
+                  {listed.map(field => (
+                    <CheckRow
+                      key={field.id}
+                      label={field.name}
+                      detail={
+                        field.deleted
+                          ? `${field.venueName} · Unavailable`
+                          : field.venueName
+                      }
+                      checked={settings.fieldIds.includes(field.id)}
+                      onToggle={() => {
+                        toggle(field)
+                      }}
+                    />
+                  ))}
+                </ListCard>
+              </CardThemeScope>
+            ) : (
+              <BluePillButton
+                label="Add Field"
+                accessibilityLabel={ADD_FIELD_NAME}
+                onPress={pickField}
               />
-              <SettingToggleRow
-                label="Prefer same night each week"
-                value={settings.sameSlot}
-                onChange={sameSlot => {
-                  persist(before => ({ ...before, sameSlot }))
-                }}
-              />
-            </ListCard>
-            <SectionHeader
-              title="Practice date windows"
+            )}
+            <StepHeader step={STEPS.settings} title="Practice settings" />
+            <CardThemeScope>
+              <ListCard>
+                <PracticeLengthRow
+                  minutes={settings.practiceMinutes}
+                  onPress={() => {
+                    setLength(true)
+                  }}
+                />
+                <SettingToggleRow
+                  label="Prefer same night each week"
+                  value={settings.sameSlot}
+                  onChange={sameSlot => {
+                    persist(before => ({ ...before, sameSlot }))
+                  }}
+                />
+              </ListCard>
+            </CardThemeScope>
+            <StepHeader
+              step={STEPS.windows}
+              title="Date windows"
               note={String(settings.blocks.length)}
             />
             <DateWindowsEditor
@@ -353,8 +389,9 @@ export function SeasonPracticesScreen({
                 persist(before => ({ ...before, blocks }))
               }}
             />
-            <SectionHeader
-              title="Practice blackout dates"
+            <StepHeader
+              step={STEPS.blackouts}
+              title="Blackout dates"
               note={String(
                 settings.blackouts.length + settings.timedBlackouts.length
               )}
@@ -418,6 +455,28 @@ export function SeasonPracticesScreen({
         />
       )}
     </Screen>
+  )
+}
+
+/**
+ * The practice length's row, its value drawn in the colours of the card it
+ * sits on rather than the screen's.
+ */
+function PracticeLengthRow({
+  minutes,
+  onPress
+}: {
+  minutes: number
+  onPress: () => void
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  return (
+    <ListRow
+      title="Practice length"
+      accessibilityLabel="Practice length"
+      end={<Text style={styles.value}>{minutes} minutes</Text>}
+      onPress={onPress}
+    />
   )
 }
 

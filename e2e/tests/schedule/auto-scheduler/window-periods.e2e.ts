@@ -85,7 +85,7 @@ async function webPeriods(ctx: HarnessContext): Promise<void> {
             )!
             .getBoundingClientRect()
         const nav = document.querySelector('[role="tablist"]:not([aria-label])')
-        const title = box('TIME WINDOWS').top
+        const title = box('Step 1: Date windows').top
         return {
           // Where the heading is once the title sits 22 px down.
           first: box('Mar 1 – May 20').top + 22 - title,

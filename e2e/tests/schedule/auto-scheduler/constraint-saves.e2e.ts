@@ -64,7 +64,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   if (control == null) throw new BlockedError('this stack has no fault routes')
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('scheduler-open', {
     expect: [{ text: 'Build schedule' }]
   })
@@ -104,7 +104,7 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
   const fieldId = must(ids.field, 'Field 1')
   const venuePath = `/venues/${encodeURIComponent(venueId)}`
   await visit(paths.venue)
-  await pageHolds(web, 'Time Windows')
+  await pageHolds(web, 'Step 2: Date windows')
   await tapText(web, 'Add date window')
   await chooseRange(web.m, web.page, '2027-06-01')
   await tapText(web, 'No end date')

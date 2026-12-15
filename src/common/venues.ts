@@ -311,6 +311,12 @@ export type VenueMap = ReturnType<typeof asVenueMap>
 
 export const asVenueRights = asObject({
   canEdit: asBoolean,
+  /**
+   * Whether the caller runs the venue: a site administrator, or an admin of
+   * a league whose claim counts. A first claimant still waiting may edit it
+   * and does not own it. An answer cached before this was sent reads false.
+   */
+  owns: asOptional(asBoolean, false),
   /** The caller's leagues that may claim it, or ask to co-own it. */
   claimLeagues: asArray(asObject({ id: asString, name: asString })),
   canClaim: asBoolean,

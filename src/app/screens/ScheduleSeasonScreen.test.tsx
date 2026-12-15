@@ -3,13 +3,22 @@ import { after, afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import type { PracticeSettings } from '../../common/practiceSettings'
 import type {
   ScheduleSettings,
   ScheduleSetup,
   SetupField,
   SetupSeason
 } from '../../common/seasonScheduling'
-import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { FIELD_SIZES } from '../../common/venues'
+import {
+  find,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import {
   addDateWindow,
   chooseDateRange,
@@ -32,8 +41,13 @@ import {
   weekBusy,
   weekProps
 } from '../../test/weekDom'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
+import {
+  savePracticeDraft,
+  waitForPracticeSettings
+} from './practiceSettingsWrites'
 import { ScheduleSeasonScreen } from './ScheduleSeasonScreen'
 
 const SEASON: SetupSeason = {
@@ -299,7 +313,7 @@ describe('a season of the next schedule', () => {
     await show(record.client)
     expect(text()).not.includes('Practice area')
     expect(text()).includes('Season Scheduling Constraints')
-    expect(text()).includes('CHOOSE REQUIRED FIELD SIZE')
+    expect(text()).includes('Step 3: Choose required field size')
     const incompatible = document.querySelector(
       '[aria-label="Field 2, Example Park"]'
     )!
@@ -317,10 +331,10 @@ describe('a season of the next schedule', () => {
     expect(record.saves.at(-1)).includes({ fieldSize: '60/90' })
     expect(record.saves.at(-1)?.fieldIds).deep.equals([])
     expect(
-      document.querySelector<HTMLInputElement>(
-        '[aria-label="Required field size 50/70"]'
-      )!.checked
-    ).equals(false)
+      document
+        .querySelector('[aria-label="Required field size 50/70"]')!
+        .getAttribute('aria-checked')
+    ).equals('false')
     await tapLabel('Field 2, Example Park')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_two'])
   })
@@ -912,7 +926,7 @@ describe('a season of the next schedule', () => {
       evening(6)
     ])
     expect(day('Monday')).equals('5:00 PM to 9:00 PM')
-    expect(text()).includes('TIME WINDOWS1')
+    expect(text()).includes('Step 1: Date windows1')
     expect(weekProps(WEEK).saving).equals(true)
     expect(weekBusy(WEEK)).equals(true)
     await saves[0].answer()
@@ -956,7 +970,7 @@ describe('a season of the next schedule', () => {
         .querySelector('[aria-label="Demo Hawks"]')!
         .getAttribute('aria-checked')
     ).equals('true')
-    expect(text()).includes('EXHIBITION TEAMS2')
+    expect(text()).includes('Step 5: Select exhibition teams2')
   })
 
   it('still sends a windows save waiting when the screen closes', async () => {
@@ -1086,5 +1100,495 @@ describe('a season of the next schedule', () => {
     await tapLabel('Remove Windows from Monday, March 1, 2027')
     await settle(20)
     expect(fake.saves.map(save => save.windows)).deep.equals([[]])
+  })
+})
+
+/** Two fields of the league's, one of the season's size and one larger. */
+const FIELDS: SetupField[] = [
+  {
+    id: 'fld_one',
+    name: 'Field 1',
+    venueId: 'ven_demo',
+    venueName: 'Example Park',
+    sizes: ['50/70'],
+    startsOn: null,
+    endsOn: null,
+    deleted: false,
+    ours: true,
+    ownerNames: []
+  },
+  {
+    id: 'fld_two',
+    name: 'Field 2',
+    venueId: 'ven_demo',
+    venueName: 'Example Park',
+    sizes: ['60/90'],
+    startsOn: null,
+    endsOn: null,
+    deleted: false,
+    ours: true,
+    ownerNames: []
+  }
+]
+
+/** A practice field with no size, which the season's list leaves out. */
+const PRACTICE_AREA: SetupField = {
+  ...FIELDS[0],
+  id: 'fld_practice',
+  name: 'Practice area',
+  sizes: []
+}
+
+/** The season's practice settings, with `windows` practice date windows. */
+const practices = (windows: number): PracticeSettings => ({
+  fieldIds: [],
+  practiceMinutes: 60,
+  sameSlot: false,
+  blocks: Array.from({ length: windows }, (_, index) => ({
+    from: `2027-0${3 + index}-01`,
+    until: `2027-0${3 + index}-28`,
+    hours: EVENINGS,
+    weekdayPractices: 1,
+    weekendPractices: 0
+  })),
+  blackouts: [],
+  timedBlackouts: []
+})
+
+/** One practice settings read the screen asked, answered when the test says. */
+interface HeldRead {
+  answer: (settings: PracticeSettings | Error) => Promise<void>
+}
+
+/**
+ * A client whose season loads at once with the fields given, and whose
+ * practice settings hold what was last saved. Reads answer at once unless
+ * `holdReads` is set, and each practice save waits for the test.
+ */
+function practicesClient(
+  windows: number,
+  fields: SetupField[] = []
+): {
+  client: TeamStationClient
+  stored: PracticeSettings
+  reads: number
+  holdReads: boolean
+  failReads: boolean
+  held: HeldRead[]
+  saves: Array<Held<PracticeSettings>>
+} {
+  const { client } = fakeClient(SEASON)
+  const loaded = client.scheduleSetup.bind(client)
+  client.scheduleSetup = async id => ({ ...(await loaded(id)), fields })
+  const record = {
+    client,
+    stored: practices(windows),
+    reads: 0,
+    holdReads: false,
+    failReads: false,
+    held: [] as HeldRead[],
+    saves: [] as Array<Held<PracticeSettings>>
+  }
+  client.practiceSettings = async () => {
+    record.reads++
+    const settings = record.holdReads
+      ? await new Promise<PracticeSettings>((resolve, reject) => {
+          record.held.push({
+            answer: async answer => {
+              await act(async () => {
+                if (answer instanceof Error) reject(answer)
+                else resolve(answer)
+              })
+              await settle(0)
+            }
+          })
+        })
+      : record.stored
+    if (record.failReads) throw new Error('down')
+    return { ...settings, selectedFields: [] }
+  }
+  client.savePracticeSettings = async (_seasonId, settings) =>
+    await new Promise((resolve, reject) => {
+      record.saves.push({
+        body: settings,
+        answer: async failure => {
+          await act(async () => {
+            if (failure != null) reject(failure)
+            else {
+              record.stored = settings
+              resolve(settings)
+            }
+          })
+          await settle(0)
+        }
+      })
+    })
+  return record
+}
+
+/** Shows or covers the screen, as a screen pushed over it and popped does. */
+let setShown: (shown: boolean) => void = () => undefined
+
+function Revealing({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const [shown, set] = React.useState(true)
+  setShown = set
+  return <SceneShownProvider value={shown}>{children}</SceneShownProvider>
+}
+
+/** Schedule Practices pushed over the screen. */
+const cover = async (): Promise<void> => {
+  await act(async () => {
+    setShown(false)
+  })
+}
+
+/** Schedule Practices popped, the screen shown again. */
+const uncover = async (): Promise<void> => {
+  await act(async () => {
+    setShown(true)
+  })
+  await settle(0)
+}
+
+/** The screen as the app opens it, with its way to Schedule Practices. */
+const showSteps = async (
+  client: TeamStationClient,
+  onOpenPractices: () => void = () => undefined,
+  dark = false
+): Promise<void> => {
+  const screen = (
+    <Revealing>
+      <ScheduleSeasonScreen
+        client={client}
+        leagueId="lea_a"
+        seasonId="sea_a"
+        onOpenPractices={onOpenPractices}
+      />
+    </Revealing>
+  )
+  await mount(
+    dark ? (
+      <ScopedThemeProvider theme={tsDark}>{screen}</ScopedThemeProvider>
+    ) : (
+      screen
+    )
+  )
+  await settle(50)
+}
+
+/** The step headers, top to bottom. */
+const steps = (): string[] =>
+  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+    .map(node => node.textContent ?? '')
+    .filter(words => /^Step \d+: /.test(words))
+
+/** The header row titled `title`. */
+const headerRow = (title: string): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+    node => node.textContent === title
+  )!.parentElement!
+
+/** Step 6's row's accessible name: its title, then its subtitle if it has one. */
+const practicesRow = (): string | null | undefined =>
+  find('Schedule practices')?.getAttribute('aria-label')
+
+/** The colour of the text reading `words` inside `control`. */
+const colourIn = (control: Element, words: string): string =>
+  getComputedStyle(
+    [...control.querySelectorAll<HTMLElement>('*')].find(
+      node => node.childElementCount === 0 && node.textContent === words
+    )!
+  ).color
+
+/** The control named `name`. */
+const named = (name: string): HTMLElement =>
+  document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!
+
+/**
+ * Whether a hairline divider sits between each two of the rows named, which
+ * share one card: a theme scope around the rows inside the card would leave
+ * the card one child, and no divider.
+ */
+const divided = (names: string[]): boolean => {
+  const rows = names.map(named)
+  let card = rows[0].parentElement!
+  while (!rows.every(row => card.contains(row))) card = card.parentElement!
+  const inCard = rows.map(row => {
+    let child = row
+    while (child.parentElement !== card) child = child.parentElement!
+    return child
+  })
+  return inCard.slice(1).every((row, index) => {
+    const between = row.previousElementSibling as HTMLElement | null
+    return (
+      between?.previousElementSibling === inCard[index] &&
+      between.childElementCount === 0 &&
+      getComputedStyle(between).height === '1px'
+    )
+  })
+}
+
+describe('a season’s steps', () => {
+  afterEach(unmount)
+
+  it('numbers its six steps in order, and opens the season’s practices from the last', async () => {
+    let opened = 0
+    await showSteps(practicesClient(1).client, () => {
+      opened++
+    })
+    expect(steps()).deep.equals([
+      'Step 1: Date windows',
+      'Step 2: Blackout dates',
+      'Step 3: Choose required field size',
+      'Step 4: Select fields to use',
+      'Step 5: Select exhibition teams',
+      'Step 6: Schedule practices'
+    ])
+    // The row that sat between the blackouts and the field size is gone.
+    expect(find('Practices')).equals(undefined)
+    await press('Schedule practices')
+    expect(opened).equals(1)
+  })
+
+  it('has no practices step, and reads no practices, with no way to them', async () => {
+    const record = practicesClient(1)
+    await show(record.client)
+    expect(steps()).deep.equals([
+      'Step 1: Date windows',
+      'Step 2: Blackout dates',
+      'Step 3: Choose required field size',
+      'Step 4: Select fields to use',
+      'Step 5: Select exhibition teams'
+    ])
+    expect(find('Schedule practices')).equals(undefined)
+    expect(record.reads).equals(0)
+  })
+
+  it('chooses one field size of several, and saves nothing for the one already chosen', async () => {
+    const record = fakeClient(SEASON)
+    await show(record.client)
+    const sizes = [
+      ...document.querySelectorAll<HTMLElement>('[role="radio"]')
+    ].map(row => [
+      row.getAttribute('aria-label'),
+      row.getAttribute('aria-checked')
+    ])
+    expect(sizes).deep.equals(
+      FIELD_SIZES.map(size => [
+        `Required field size ${size}`,
+        String(size === '50/70')
+      ])
+    )
+    await tapLabel('Required field size 50/70')
+    expect(record.saves).deep.equals([])
+    await tapLabel('Required field size 55/80')
+    await settle(20)
+    expect(record.saves.map(save => save.fieldSize)).deep.equals(['55/80'])
+    expect(notices).deep.equals(['Field size saved.'])
+    expect(
+      [...document.querySelectorAll('[role="radio"][aria-checked="true"]')].map(
+        row => row.getAttribute('aria-label')
+      )
+    ).deep.equals(['Required field size 55/80'])
+  })
+
+  it('adds a field with a pill under an empty list, and with the header’s action over a list', async () => {
+    await show(practicesClient(0, [PRACTICE_AREA]).client)
+    // The practice area draws no row, so the list has none.
+    expect(text()).not.includes('Practice area')
+    const adds = document.querySelectorAll(
+      '[aria-label="Add a field from the registry"]'
+    )
+    expect(adds).length(1)
+    expect(adds[0].textContent).equals('Add Field')
+    // The pill sits directly under the header, with no empty card between
+    // it and the next step.
+    const header = headerRow('Step 4: Select fields to use')
+    expect(header.querySelector('[role="button"]')).equals(null)
+    expect(header.nextElementSibling!.contains(adds[0])).equals(true)
+    expect(header.nextElementSibling!.nextElementSibling).equals(
+      headerRow('Step 5: Select exhibition teams')
+    )
+    await unmount()
+    await show(practicesClient(0, [...FIELDS, PRACTICE_AREA]).client)
+    const action = document.querySelectorAll(
+      '[aria-label="Add a field from the registry"]'
+    )
+    expect(action).length(1)
+    expect(action[0].textContent).equals('Add field')
+    expect(
+      headerRow('Step 4: Select fields to use').contains(action[0])
+    ).equals(true)
+    expect(text()).not.includes('Add Field')
+  })
+
+  it('unchecks a chosen field in the card', async () => {
+    const record = fakeClient({
+      ...SEASON,
+      settings: { ...SEASON.settings, fieldIds: ['fld_one'] }
+    })
+    const loaded = record.client.scheduleSetup.bind(record.client)
+    record.client.scheduleSetup = async id => ({
+      ...(await loaded(id)),
+      fields: FIELDS
+    })
+    await show(record.client)
+    expect(named('Field 1, Example Park').getAttribute('aria-checked')).equals(
+      'true'
+    )
+    await tapLabel('Field 1, Example Park')
+    await settle(20)
+    expect(record.saves.map(save => save.fieldIds)).deep.equals([[]])
+    expect(notices).deep.equals(['Fields saved.'])
+  })
+
+  it('counts the season’s practice date windows in Step 6’s row', async () => {
+    const counted: Array<string | null | undefined> = []
+    for (const windows of [0, 1, 3]) {
+      await showSteps(practicesClient(windows).client)
+      counted.push(practicesRow())
+      await unmount()
+    }
+    expect(counted).deep.equals([
+      'Schedule practices, No date windows yet',
+      'Schedule practices, 1 date window',
+      'Schedule practices, 3 date windows'
+    ])
+  })
+
+  it('shows Step 6’s title alone while its read is out and after it fails, and reads again on each reveal', async () => {
+    const record = practicesClient(1)
+    record.holdReads = true
+    await showSteps(record.client)
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals('Schedule practices')
+    await record.held[0].answer(practices(1))
+    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    // A read that fails.
+    record.holdReads = false
+    record.failReads = true
+    await cover()
+    await uncover()
+    expect(record.reads).equals(2)
+    expect(practicesRow()).equals('Schedule practices')
+    // A reveal reads again.
+    record.failReads = false
+    record.stored = practices(3)
+    await cover()
+    await uncover()
+    expect(record.reads).equals(3)
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+  })
+
+  it('keeps the newer read’s count over an older one that answers after it, and changes nothing once gone', async () => {
+    const record = practicesClient(1)
+    record.holdReads = true
+    await showSteps(record.client)
+    await cover()
+    await uncover()
+    expect(record.held).length(2)
+    await record.held[1].answer(practices(3))
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    await record.held[0].answer(practices(1))
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    // A read out as the screen goes answers into nothing.
+    await cover()
+    await uncover()
+    await unmount()
+    await record.held[2].answer(practices(2))
+    expect(text()).equals('')
+  })
+
+  it('counts from the answer of a practice save still on its way, without reading again', async () => {
+    const record = practicesClient(0)
+    await showSteps(record.client)
+    expect(practicesRow()).equals('Schedule practices, No date windows yet')
+    // Schedule Practices pops with its save still out.
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(2))
+    await uncover()
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals('Schedule practices')
+    await record.saves[0].answer()
+    await saving
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals('Schedule practices, 2 date windows')
+  })
+
+  it('reads nothing for a screen left while a practice save was on its way', async () => {
+    const record = practicesClient(1)
+    await showSteps(record.client)
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(2))
+    saving.catch(() => undefined)
+    await uncover()
+    await unmount()
+    await record.saves[0].answer(
+      new Error('Practice settings could not be saved')
+    )
+    expect(record.reads).equals(1)
+    // The failure is still there for the next reader.
+    let thrown: unknown
+    await waitForPracticeSettings(record.client, ['sea_a']).catch(
+      (failure: unknown) => {
+        thrown = failure
+      }
+    )
+    expect((thrown as Error).message).equals(
+      'Practice settings could not be saved'
+    )
+  })
+
+  it('shows the stored count after a practice save fails, and leaves the failure for the next reader', async () => {
+    const record = practicesClient(1)
+    await showSteps(record.client)
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(4))
+    saving.catch(() => undefined)
+    await uncover()
+    await record.saves[0].answer(
+      new Error('Practice settings could not be saved')
+    )
+    expect(record.reads).equals(2)
+    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    let thrown: unknown
+    await waitForPracticeSettings(record.client, ['sea_a']).catch(
+      (failure: unknown) => {
+        thrown = failure
+      }
+    )
+    expect((thrown as Error).message).equals(
+      'Practice settings could not be saved'
+    )
+  })
+
+  it('keeps its size, field, exhibition and practices rows readable on a dark shared card', async () => {
+    await showSteps(practicesClient(1, FIELDS).client, undefined, true)
+    const readable = 'rgb(31, 36, 24)'
+    expect(colourIn(named('Required field size 50/70'), '50/70')).equals(
+      readable
+    )
+    expect(
+      colourIn(named('Field 1, Example Park'), 'Field 1, Example Park')
+    ).equals(readable)
+    expect(colourIn(named('Demo Hawks'), 'Demo Hawks')).equals(readable)
+    expect(colourIn(find('Schedule practices')!, 'Schedule practices')).equals(
+      readable
+    )
+  })
+
+  it('draws a divider between each two rows of the size, field and exhibition cards', async () => {
+    await showSteps(practicesClient(1, FIELDS).client)
+    expect(
+      divided(FIELD_SIZES.map(size => `Required field size ${size}`))
+    ).equals(true)
+    expect(divided(['Field 1, Example Park', 'Field 2, Example Park'])).equals(
+      true
+    )
+    expect(divided(['Demo Hawks', 'Demo Owls'])).equals(true)
   })
 })

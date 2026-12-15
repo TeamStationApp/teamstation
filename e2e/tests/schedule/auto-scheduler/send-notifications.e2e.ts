@@ -103,10 +103,10 @@ async function summaryAndApprovals(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Send notifications')
   await scrollTo(
     web.m,
-    { css: labelCss(names.regular + ': Practices') },
+    { css: labelCss(names.regular + ': Set constraints') },
     'start'
   )
-  // Keep the season's practice column in view while showing the bottom actions.
+  // Keep the season's Set pill in view while showing the bottom actions.
   await scrollTo(web.m, { text: 'Send notifications…' })
   await web.m.takeScreenshot(ctx.artifact('auto-scheduler-after.png'))
   const endpoint = '/api/v1/leagues/' + ids.league + '/schedule-sends'

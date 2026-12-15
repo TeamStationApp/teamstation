@@ -51,7 +51,7 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const fieldOne = `Field 1, ${names.park}`
   const settingsPath = `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await pageHolds(web, fieldOne)
   expect(await labelText(web, harbor)).equals(null)
   // Add field opens the picker in field mode: a venue, then its field. The
@@ -149,13 +149,13 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   // Unchecked, the added field stays listed after the admin leaves the
   // screen and comes back, with its Remove action.
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
   await visit(paths.league)
   await labelled(web, AUTO_SCHEDULER)
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await pageHolds(web, `${names.harbor} · unclaimed`)
   await labelled(web, `Remove ${harbor} from the list`)
   await ctx.checkpoint('unchecked-field-kept', {

@@ -17,6 +17,12 @@ import {
   unmount
 } from '../../test/gameFormDom'
 import {
+  before,
+  lineOf,
+  sectionHeaders,
+  showsLine
+} from '../../test/sectionHeadersDom'
+import {
   chooseDateRange,
   hasLabel,
   pinMapDrawn,
@@ -29,10 +35,12 @@ import {
   dayHours,
   dayOn,
   keyboardScrolls,
+  leaveWeek,
   setHours,
   toggleDay,
   typeTime,
   weekBusy,
+  weekField,
   weekProps
 } from '../../test/weekDom'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
@@ -161,8 +169,34 @@ const busyButtons = (): Element[] => [
   ...document.querySelectorAll('[role="button"][aria-busy="true"]')
 ]
 
+/** A co-owner's request, waiting for an owner to decide it. */
+const REQUEST = {
+  id: 'vcl_b',
+  leagueId: 'lea_b',
+  leagueName: 'Demo League B',
+  kind: 'coOwner' as const,
+  status: 'pending' as const,
+  requestedAt: '2027-04-01T00:00:00.000Z',
+  approvesAt: '2027-04-08T12:00:00.000Z'
+}
+
+/** The line directly under a section's header. */
+const underHeader = (header: string): string | null | undefined =>
+  lineOf(header).parentElement!.nextElementSibling?.textContent
+
+/** Whether the control named so is drawn disabled. */
+const disabled = (label: string): boolean =>
+  find(label)!.getAttribute('aria-disabled') === 'true'
+
+/** The hero's own buttons: none of them adds or changes the photo now. */
+const heroPhotoButtons = (): Element[] =>
+  [...document.querySelectorAll('[role="button"]')].filter(node =>
+    ['Add photo', 'Change photo'].includes(node.textContent ?? '')
+  )
+
 const owner = (canEdit = true): VenueDetail['rights'] => ({
   canEdit,
+  owns: canEdit,
   claimLeagues: [],
   canClaim: false,
   canRequest: false,
@@ -590,7 +624,7 @@ describe('the venue screen', () => {
       />
     )
     // Demo League C's claim is still pending: counted beside the owners.
-    expect(text()).includes('OWNERS2 · 1 pending')
+    expect(text()).includes('Owners2 · 1 pending')
     await press('Leave Demo League A')
     await press('Cancel')
     expect(calls.endVenueClaim).equals(undefined)
@@ -780,9 +814,9 @@ describe('the venue screen', () => {
     expect(document.querySelector('[data-testid="place-photo"]')).not.equals(
       null
     )
-    await press('Change photo')
+    await press('Change Example Park photo')
     await settle()
-    await press('Change photo')
+    await press('Change Example Park photo')
     await settle()
     expect(calls.updateVenue).deep.equals([
       ['ven_demo', { sizeSwitchMinutes: 30 }],
@@ -1027,7 +1061,7 @@ describe('the venue screen', () => {
     // The blackout's answer, read before the decision, comes last.
     await held[0].answer({ ...venue, defaultBlackouts: [] })
     expect(hasLabel('Approve Demo League B')).equals(false)
-    expect(text()).includes('OWNERS2')
+    expect(text()).includes('Owners2')
     expect(text()).not.includes('Jul 3 – Jul 5')
   })
 
@@ -1200,6 +1234,230 @@ describe('the venue screen', () => {
     await settle(0)
     expect(calls.updateVenue).deep.equals([
       ['ven_demo', { defaultWindows: [] }]
+    ])
+  })
+
+  it('numbers an owner’s steps, each date step with its sentence under its one header', async () => {
+    // An owner who also runs a league with no claim on the venue.
+    const venue = venueDetail({
+      fields: [venueField()],
+      owners: [{ claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }],
+      claims: [REQUEST],
+      rights: {
+        ...owner(),
+        canRequest: true,
+        claimLeagues: [{ id: 'lea_c', name: 'Demo League C' }],
+        decidableClaimIds: ['vcl_b']
+      }
+    })
+    await mount(
+      <VenueScreen
+        client={fakeClient(venue).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(sectionHeaders()).deep.equals([
+      'Step 1: Fields',
+      'Step 2: Date windows',
+      'Step 3: Blackout dates',
+      'Venue settings',
+      'Requests',
+      'Owners',
+      'Map'
+    ])
+    // The claim text stays above the steps.
+    expect(before(find('Request to co-own')!, lineOf('Step 1: Fields'))).equals(
+      true
+    )
+    // The Fields step keeps its count and its header's Add.
+    expect(
+      lineOf('Step 1: Fields').parentElement!.querySelector(
+        '[data-testid="settings-pill-count"]'
+      )?.textContent
+    ).equals('1')
+    expect(addFieldControls()).deep.equals(['Add'])
+    expect(underHeader('Step 2: Date windows')).equals(
+      'Fields use these hours unless they set their own.'
+    )
+    expect(underHeader('Step 3: Blackout dates')).equals(
+      'Every field here is closed on these days.'
+    )
+    expect(showsLine('Time Windows')).equals(false)
+    expect(showsLine('Default blackout days')).equals(false)
+    // Venue settings keeps the size switch time alone.
+    expect(
+      before(lineOf('Venue settings'), find('Change size switch time')!) &&
+        before(find('Change size switch time')!, lineOf('Requests'))
+    ).equals(true)
+  })
+
+  it('shows a pending first claimant its sections unnumbered, and another league’s admin no venue dates', async () => {
+    // The first claim is the person's own, still pending: they set the venue
+    // up, but do not own it yet.
+    const claimant = venueDetail({
+      fields: [venueField()],
+      claims: [{ ...REQUEST, id: 'vcl_a', kind: 'claim' }],
+      rights: { ...owner(), owns: false, leaveClaimIds: ['vcl_a'] }
+    })
+    await mount(
+      <VenueScreen
+        client={fakeClient(claimant).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(sectionHeaders()).deep.equals([
+      'Fields',
+      'Date windows',
+      'Blackout dates',
+      'Venue settings',
+      'Owners',
+      'Map'
+    ])
+    expect(disabled('Add date window')).equals(false)
+    expect(disabled('Add blackout dates')).equals(false)
+    expect(hasLabel('Add Example Park photo')).equals(true)
+    await unmount()
+    // Another league's admin: the co-own text, Fields, Owners and Map.
+    const other = venueDetail({
+      fields: [venueField()],
+      owners: [{ claimId: 'vcl_b', leagueId: 'lea_b', name: 'Demo League B' }],
+      rights: {
+        ...owner(false),
+        leaveClaimIds: [],
+        canRequest: true,
+        claimLeagues: [{ id: 'lea_a', name: 'Demo League A' }]
+      }
+    })
+    await mount(
+      <VenueScreen
+        client={fakeClient(other).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(sectionHeaders()).deep.equals(['Fields', 'Owners', 'Map'])
+    expect(text()).includes('Ask to co-own it')
+    expect(find('Add date window')).equals(undefined)
+    expect(find('Add blackout dates')).equals(undefined)
+    expect(hasLabel('Add Example Park photo')).equals(false)
+  })
+
+  it('adds and changes its photo in place for an editor, locked while a claim is decided', async () => {
+    for (const photoUrl of [
+      null,
+      'https://images.example.test/venue-640.png'
+    ]) {
+      const venue = venueDetail({
+        photoUrl,
+        claims: [REQUEST],
+        rights: { ...owner(), decidableClaimIds: ['vcl_b'] }
+      })
+      const { client, held } = heldClient(venue)
+      let picked = 0
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+          pickPhoto={async () => {
+            picked++
+            return { contentType: 'image/png', base64: 'AAAA' }
+          }}
+        />
+      )
+      const photo =
+        photoUrl == null
+          ? 'Add Example Park photo'
+          : 'Change Example Park photo'
+      expect(heroPhotoButtons()).deep.equals([])
+      expect(disabled(photo)).equals(false)
+      await press('Approve Demo League B')
+      expect(disabled(photo)).equals(true)
+      await press(photo)
+      expect(picked).equals(0)
+      await held[0].answer({ ...venue, claims: [] })
+      expect(disabled(photo)).equals(false)
+      await press(photo)
+      await settle(0)
+      expect(picked).equals(1)
+      expect(held.map(each => [each.method, each.args])).deep.equals([
+        ['decideVenueClaim', ['ven_demo', 'vcl_b', 'approve']],
+        [
+          'updateVenue',
+          ['ven_demo', { photo: { contentType: 'image/png', base64: 'AAAA' } }]
+        ]
+      ])
+      await unmount()
+    }
+    // Someone who cannot edit the venue sees its photo, and nothing to press.
+    await mount(
+      <VenueScreen
+        client={fakeClient(venueDetail()).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(heroPhotoButtons()).deep.equals([])
+    expect(hasLabel('Add Example Park photo')).equals(false)
+    expect(hasLabel('Change Example Park photo')).equals(false)
+    expect(
+      document.querySelector('[data-testid="place-photo-empty"]')
+    ).not.equals(null)
+  })
+
+  it('keeps a week’s typed hours as a decision takes its request off the page', async () => {
+    const venue = venueDetail({
+      owners: [{ claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }],
+      claims: [REQUEST],
+      rights: { ...owner(), decidableClaimIds: ['vcl_b'] }
+    })
+    const { client, held } = heldClient(venue)
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    // Typed, still focused, not yet saved.
+    await typeTime(HOURS, 'Saturday', 'ends', '4pm')
+    const typed = weekField(HOURS, 'Saturday', 'ends')
+    await press('Approve Demo League B')
+    await held[0].answer({
+      ...venue,
+      owners: [
+        ...venue.owners,
+        { claimId: 'vcl_b', leagueId: 'lea_b', name: 'Demo League B' }
+      ],
+      claims: [],
+      rights: owner()
+    })
+    expect(sectionHeaders()).not.includes('Requests')
+    // The same week, never drawn anew, with its draft.
+    expect(document.contains(typed)).equals(true)
+    expect(weekField(HOURS, 'Saturday', 'ends')).equals(typed)
+    await leaveWeek()
+    expect(held.map(each => [each.method, each.args])).deep.equals([
+      ['decideVenueClaim', ['ven_demo', 'vcl_b', 'approve']],
+      [
+        'updateVenue',
+        [
+          'ven_demo',
+          {
+            defaultWindows: existing([
+              { weekday: 6, start: '08:00', end: '16:00' }
+            ])
+          }
+        ]
+      ]
     ])
   })
 })

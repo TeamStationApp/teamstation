@@ -4,7 +4,15 @@ import React, { act } from 'react'
 import { ScrollView } from 'react-native'
 
 import type { SetupSeason } from '../../common/seasonScheduling'
-import { fill, mount, settle, text, unmount } from '../../test/gameFormDom'
+import {
+  fill,
+  find,
+  mount,
+  press,
+  settle,
+  text,
+  unmount
+} from '../../test/gameFormDom'
 import { hasLabel, tapLabel } from '../../test/venueDom'
 import { type GridColumn, SeasonScheduleGrid } from './SeasonScheduleGrid'
 
@@ -84,6 +92,7 @@ describe('the season schedule grid', () => {
       .map(node => node.textContent)
       .filter(text =>
         [
+          'Constraints',
           'Game MINS',
           'Between MINS',
           '# Regular',
@@ -91,11 +100,11 @@ describe('the season schedule grid', () => {
           'Doubleheaders',
           'Max weekday games',
           'Max weekend games',
-          'Preferred days',
-          'Other Constraints'
+          'Preferred days'
         ].includes(text ?? '')
       )
     expect([...new Set(headers)]).deep.equals([
+      'Constraints',
       'Game MINS',
       'Between MINS',
       '# Regular',
@@ -103,8 +112,7 @@ describe('the season schedule grid', () => {
       'Doubleheaders',
       'Max weekday games',
       'Max weekend games',
-      'Preferred days',
-      'Other Constraints'
+      'Preferred days'
     ])
     // Bare numbers, with no unit.
     expect(hasLabel('Demo Regular Game length in minutes: 120')).equals(true)
@@ -146,7 +154,7 @@ describe('the season schedule grid', () => {
     expect(
       document.querySelector('[data-testid="grid-cell-sea_b-teams"]')
     ).equals(null)
-    await tapLabel('Demo Fall: Change other constraints')
+    await press('Demo Fall: Set constraints')
     // The checkbox and name stay put beside the cells, which scroll.
     const names = document.querySelector(
       '[data-testid="season-schedule-names"]'
@@ -170,6 +178,82 @@ describe('the season schedule grid', () => {
     expect(opened).deep.equals(['sea_b'])
     expect(pages).deep.equals(['sea_b'])
     expect(saved).deep.equals([])
+  })
+
+  it('opens each season’s constraints from a Set pill centred in the first column', async () => {
+    const opened: string[] = []
+    await mount(
+      <SeasonScheduleGrid
+        seasons={[SEASON, { ...SEASON, id: 'sea_b', name: 'Demo Fall' }]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenSeason={seasonId => {
+          opened.push(seasonId)
+        }}
+        onOpenSeasonPage={() => undefined}
+        onChooseDays={() => undefined}
+      />
+    )
+    // First of the columns beside the checkbox and name, 5.75 rem wide.
+    const head = [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-testid="season-schedule-grid"] [dir="auto"]'
+      )
+    ].find(node => node.textContent === 'Constraints')!
+    expect(
+      document
+        .querySelector('[data-testid="season-schedule-names"]')!
+        .contains(head)
+    ).equals(false)
+    expect(head.parentElement!.firstElementChild).equals(head)
+    expect(head.nextElementSibling!.textContent).equals('Teams')
+    expect(getComputedStyle(head).width).equals('92px')
+    const cell = document.querySelector<HTMLElement>(
+      '[data-testid="grid-constraints-sea_b"]'
+    )!
+    expect(getComputedStyle(cell).width).equals('92px')
+    expect(cell.parentElement!.firstElementChild).equals(cell)
+    expect(cell.nextElementSibling!.getAttribute('aria-label')).equals(
+      'Demo Fall Teams: 6 teams'
+    )
+    // A compact blue pill, centred across the cell and down it.
+    const pill = find('Demo Fall: Set constraints')!
+    expect(pill.parentElement).equals(cell)
+    expect(pill.textContent).equals('Set')
+    expect(getComputedStyle(pill).height).equals('36px')
+    expect(getComputedStyle(pill).backgroundColor).equals('rgb(29, 78, 216)')
+    expect(getComputedStyle(pill).alignSelf).equals('center')
+    expect(getComputedStyle(cell).flexDirection).equals('column')
+    expect(getComputedStyle(cell).justifyContent).equals('center')
+    await press('Demo Fall: Set constraints')
+    await press('Demo Regular: Set constraints')
+    expect(opened).deep.equals(['sea_b', 'sea_a'])
+  })
+
+  it('has no Other Constraints or Practices column, whatever it is handed', async () => {
+    const practices: string[] = []
+    // A caller still handing it the practices' opener finds nothing to tap.
+    const stale = {
+      onOpenPractices: (seasonId: string) => {
+        practices.push(seasonId)
+      }
+    }
+    await mount(
+      <SeasonScheduleGrid
+        seasons={[SEASON]}
+        onEdit={() => undefined}
+        onSaveNumber={async () => null}
+        onOpenSeason={() => undefined}
+        onOpenSeasonPage={() => undefined}
+        onChooseDays={() => undefined}
+        {...(stale as object)}
+      />
+    )
+    expect(text()).not.includes('Other Constraints')
+    expect(text()).not.includes('Practices')
+    expect(hasLabel('Demo Regular: Change other constraints')).equals(false)
+    expect(hasLabel('Demo Regular: Practices')).equals(false)
+    expect(practices).deep.equals([])
   })
 
   it('shows a cell’s refusal under the grid', async () => {

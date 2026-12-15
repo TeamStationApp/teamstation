@@ -8,6 +8,7 @@ import {
   fillLabel,
   labelCss,
   must,
+  openPractices,
   openStageWeb,
   pageHolds,
   stagePaths,
@@ -56,7 +57,7 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   expect(added?.sizes).deep.equals([])
   await tapLabel(web, 'Open ' + name)
   await pageHolds(web, 'Practice only')
-  await pageHolds(web, (names.league + ' hours').toUpperCase())
+  await pageHolds(web, names.league + ' hours')
   await web.m.scrollUntilVisible({
     element: { text: 'Practice only' },
     centerElement: true
@@ -85,11 +86,11 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
     }
   })
   await visit(paths.season(ids.season))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   await pageHolds(web, name)
   await ctx.checkpoint('season-practice-list-includes-sizeless-field', {
     readBack: async () => {
-      await pageHolds(web, 'PRACTICE FIELDS')
+      await pageHolds(web, 'Step 1: Select practice fields')
       const checked = await web.page.evaluate((label: string) => {
         const field = document.querySelector(
           '[role="checkbox"][aria-label="' + label + '"]'

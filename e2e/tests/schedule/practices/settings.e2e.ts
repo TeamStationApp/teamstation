@@ -30,6 +30,7 @@ import {
   api,
   labelCss,
   must,
+  openPractices,
   openStageWeb,
   pageHolds,
   stagePaths,
@@ -57,7 +58,7 @@ async function range(
 }
 const blockCss = (n: number): string => `[data-testid="practice-block-${n}"]`
 /** The section's header, as the page shows it. */
-const PRACTICE_BLACKOUTS = 'PRACTICE BLACKOUT DATES'
+const PRACTICE_BLACKOUTS = 'Step 4: Blackout dates'
 async function setHours(
   web: WebSession,
   n: number,
@@ -109,14 +110,14 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
     timedBlackouts: [{ date: '2027-04-14', start: '16:00', end: '17:30' }]
   })
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'Practices')
+  await pageHolds(web, 'Schedule practices')
   await pageHolds(web, 'Apr 14, 4:00 PM – 5:30 PM')
   await web.m.scrollUntilVisible({
     element: { text: 'Apr 14, 4:00 PM – 5:30 PM' },
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('season-constraints-after.png'))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   await tapLabel(web, 'Field 1')
   await tapLabel(web, 'Practice area')
   await web.resize({ width: 844, height: 390 })
@@ -288,7 +289,7 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
     '2027-04-16'
   ].map(on)
   await visit(stagePaths(ids).season(season))
-  await tapText(web, 'Practices')
+  await openPractices(web)
   await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
   await pageHolds(web, PRACTICE_BLACKOUTS)
   await tapText(web, 'Add blackout dates')
