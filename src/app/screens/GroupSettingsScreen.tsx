@@ -27,6 +27,8 @@ import {
   type UmpireSettingsDestination
 } from '../umpires/UmpireSettingsCard'
 import { DivisionParticipations } from './DivisionParticipations'
+import { gameRulesRowLabel } from './gameRulesDraft'
+import type { GameRulesSeed } from './GameRulesScreen'
 import { GroupGameSchedule } from './GroupGameSchedule'
 import { InvitationsWaiting } from './InvitationsWaiting'
 import { ManagementCard, type ManagementCardProps } from './ManagementCard'
@@ -43,6 +45,7 @@ export function GroupSettingsScreen({
   onLocation,
   onOpenTimeFrame,
   onOpenPlayingTime,
+  onOpenGameRules,
   onAddPeople,
   onInvites,
   onPromote,
@@ -60,6 +63,8 @@ export function GroupSettingsScreen({
   onOpenTimeFrame?: (ref: GroupRef) => void
   /** A division's or team's Playing Time Rules row: opens the rules. */
   onOpenPlayingTime?: (ref: { kind: 'division' | 'team'; id: string }) => void
+  /** The Game Rules row: opens the level's rules from what this screen holds. */
+  onOpenGameRules?: (ref: GroupRef, seed: GameRulesSeed) => void
   onAddPeople?: (ref: GroupRef) => void
   onInvites?: (ref: GroupRef) => void
   onUmpires?: (screen: UmpireSettingsDestination) => void
@@ -166,6 +171,28 @@ export function GroupSettingsScreen({
     group?.startsOn ?? null,
     group?.endsOn ?? null
   )
+  const gameRulesRow =
+    detail?.resolvedGameRules == null ? null : (
+      <ListRow
+        title={lstrings.game_rules_title}
+        subtitle={gameRulesRowLabel(
+          detail.resolvedGameRules,
+          detail.group.kind
+        )}
+        subtitleNumberOfLines={0}
+        disabled={busy}
+        onPress={() => {
+          onOpenGameRules?.(
+            { kind: detail.group.kind, id: detail.group.id },
+            {
+              gameRules: detail.gameRules ?? null,
+              resolvedGameRules: detail.resolvedGameRules,
+              canManage: detail.canManage
+            }
+          )
+        }}
+      />
+    )
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -186,6 +213,12 @@ export function GroupSettingsScreen({
               onAddPlayer={onAddPlayer}
               onCreatePlayer={onCreatePlayer}
             />
+            {gameRulesRow != null && (
+              <View style={styles.section}>
+                <SectionHeader title={lstrings.game_rules_rules_section} />
+                <ListCard>{gameRulesRow}</ListCard>
+              </View>
+            )}
             <Text style={styles.hint}>
               Only a current administrator can change these settings.
             </Text>
@@ -321,6 +354,7 @@ export function GroupSettingsScreen({
                     }}
                   />
                 )}
+                {gameRulesRow}
               </ListCard>
             </View>
             <ManagementCard

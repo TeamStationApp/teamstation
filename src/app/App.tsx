@@ -207,6 +207,7 @@ import {
   GameFormScreen,
   type GameSettingsResult
 } from './screens/GameFormScreen'
+import { GameRulesScreen, type GameRulesSeed } from './screens/GameRulesScreen'
 import { type GamePlaybackReturn, GameScreen } from './screens/GameScreen'
 import { GamesFeedScreen } from './screens/GamesFeedScreen'
 import { GroupLinkScreen } from './screens/GroupLinkScreen'
@@ -781,6 +782,23 @@ function Shell(props: AppProps): React.ReactElement {
       ...opened
     }
   })
+  /**
+   * What a Game Rules screen opened from settings starts from, by `kind:id`,
+   * so it reads nothing of its own; each save replaces it. It lives while a
+   * Game Rules frame of that level is in any tab's stack.
+   */
+  const gameRulesSeed = useRef(new Map<string, GameRulesSeed>())
+  useEffect(() => {
+    const held = new Set(
+      Object.values(stacks).flatMap(frames =>
+        frames.flatMap(frame =>
+          frame.name === 'gameRules' ? [`${frame.kind}:${frame.id}`] : []
+        )
+      )
+    )
+    for (const key of [...gameRulesSeed.current.keys()])
+      if (!held.has(key)) gameRulesSeed.current.delete(key)
+  }, [stacks])
   /**
    * Forgets the session, and what waits for Tess, and starts every tab over,
    * for sign-out and deletion alike.
@@ -2999,6 +3017,10 @@ function Shell(props: AppProps): React.ReactElement {
         onOpenTimeFrame={seasonId => {
           push({ name: 'seasonTimeFrame', seasonId })
         }}
+        onOpenGameRules={(seasonId, seed) => {
+          gameRulesSeed.current.set(`season:${seasonId}`, seed)
+          push({ name: 'gameRules', kind: 'season', id: seasonId })
+        }}
         onDeleted={league => {
           if (!live()) return
           // The season's screens go, and its league is what is left: the
@@ -3160,6 +3182,20 @@ function Shell(props: AppProps): React.ReactElement {
           freshSettings(sceneKeyOf(stack.length - 2))
           pop()
         }}
+      />
+    ) : top.name === 'gameRules' ? (
+      <GameRulesScreen
+        key={`${top.kind}:${top.id}`}
+        client={client}
+        level={top.kind}
+        id={top.id}
+        initial={gameRulesSeed.current.get(`${top.kind}:${top.id}`)}
+        onSaved={saved => {
+          // A remount of this frame shows the saved rules; the settings
+          // beneath read again as they are revealed.
+          gameRulesSeed.current.set(`${top.kind}:${top.id}`, saved)
+        }}
+        onCancel={pop}
       />
     ) : top.name === 'playingTimeRules' ? (
       <PlayingTimeRulesScreen
@@ -3445,6 +3481,10 @@ function Shell(props: AppProps): React.ReactElement {
         }}
         onOpenPlayingTime={group => {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
+        }}
+        onOpenGameRules={(group, seed) => {
+          gameRulesSeed.current.set(`${group.kind}:${group.id}`, seed)
+          push({ name: 'gameRules', kind: group.kind, id: group.id })
         }}
         onLocation={group => {
           if (group.kind !== 'division')
@@ -4791,10 +4831,13 @@ function heldDivision(divisionId: string): (frame: Pushed) => boolean {
 /** Whether a frame is one of this season's screens. */
 function isSeasonFrame(frame: Pushed, seasonId: string): boolean {
   return (
-    (frame.name === 'season' ||
+    ((frame.name === 'season' ||
       frame.name === 'seasonSettings' ||
       frame.name === 'seasonTimeFrame') &&
-    frame.seasonId === seasonId
+      frame.seasonId === seasonId) ||
+    (frame.name === 'gameRules' &&
+      frame.kind === 'season' &&
+      frame.id === seasonId)
   )
 }
 
@@ -4911,6 +4954,24 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
           ? [season, route]
           : [season, settings, route]
     }
+  }
+  if (route.name === 'gameRules') {
+    // Opened by its address, the settings it is opened from are underneath:
+    // a group's settings, or a season and its settings.
+    if (route.kind === 'season')
+      return {
+        [tab]: [
+          { name: 'season' as const, seasonId: route.id },
+          { name: 'seasonSettings' as const, seasonId: route.id },
+          route
+        ]
+      }
+    const settings = {
+      name: 'groupSettings' as const,
+      kind: route.kind,
+      id: route.id
+    }
+    return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
   if (route.name === 'playingTimeRules') {
     // As the date range is: the settings it was opened from are underneath.

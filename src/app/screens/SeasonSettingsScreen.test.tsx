@@ -1,14 +1,18 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { act } from 'react'
+import React, { act, Profiler } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import type { TeamStationClient } from '../../common/api'
+import type { DivisionPair } from '../../common/gameRules/pairs'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { GroupRef } from '../../common/groupCreation'
 import { asSeasonDetail, type SeasonDetail } from '../../common/seasons'
 import { seasonPeriodLabel } from '../../common/seasonTimeFrames'
+import { servedGameRules } from '../../common/servedGameRules'
 import { SceneShownProvider } from '../components/sceneShown'
 import { ThemeProvider } from '../theme/ThemeContext'
+import { DivisionPairsCard } from './DivisionPairsCard'
 import { SeasonSettingsScreen } from './SeasonSettingsScreen'
 
 let root: Root | undefined
@@ -51,7 +55,17 @@ async function fill(label: string, value: string): Promise<void> {
   })
 }
 
-const season = (divisions: number, canManage = true): SeasonDetail =>
+/** What the Game Rules rows opened, with the seed each was given. */
+let gameRulesOpened: unknown[] = []
+const RESOLVED = servedGameRules(
+  resolveGameRules([{ level: 'league', stored: { preset: 'ipride.A' } }])
+)
+
+const season = (
+  divisions: number,
+  canManage = true,
+  rules: { pairs?: DivisionPair[] | null; names?: string[] } = {}
+): SeasonDetail =>
   asSeasonDetail({
     id: 'szn_spring',
     name: 'Spring 2027',
@@ -61,13 +75,17 @@ const season = (divisions: number, canManage = true): SeasonDetail =>
     leagueId: 'lea_demo',
     divisions: Array.from({ length: divisions }, (unused, i) => ({
       id: `sea_${i}`,
-      name: `Division ${i}`,
+      name: rules.names?.[i] ?? `Division ${i}`,
       logoUrl: null,
       leaguePictureUrl: null,
       teams: 0
     })),
     league: { id: 'lea_demo', name: 'Demo League', logoUrl: null },
-    canManage
+    canManage,
+    ...(canManage
+      ? { gameRules: null, divisionPairs: rules.pairs ?? null }
+      : {}),
+    resolvedGameRules: RESOLVED
   })
 
 interface Fake {
@@ -93,6 +111,10 @@ function fake(shown: SeasonDetail): Fake {
       held = { ...held, ...fields }
       return held
     },
+    /** Sets what the next read answers, as another writer would. */
+    hold: (next: SeasonDetail) => {
+      held = next
+    },
     deleteSeason: async (id: string) => {
       f.calls.push(['delete', id])
       if (f.fail.write) throw new Error('Move or remove its divisions first')
@@ -115,6 +137,7 @@ function screen(
           seasonId="szn_spring"
           onOpenTimeFrame={id => opened.push(id)}
           onDeleted={league => deleted.push(league)}
+          onOpenGameRules={(id, seed) => gameRulesOpened.push([id, seed])}
         />
       </SceneShownProvider>
     </ThemeProvider>
@@ -269,5 +292,279 @@ describe('Season settings', () => {
     await press('Retry season')
     expect(nameField()?.value).equals('Spring 2027')
     expect(text()).not.includes('No such season')
+  })
+})
+
+describe('Season settings’ rules', () => {
+  afterEach(() => {
+    gameRulesOpened = []
+  })
+  const BC = { names: ['B', 'C'] }
+  const pairCard = (): HTMLElement =>
+    document.querySelector<HTMLElement>('[data-testid="division-pairs"]')!
+  const named = (label: string): HTMLElement | undefined =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[role="button"], [role="switch"]'
+      )
+    ].find(node => {
+      const name = node.getAttribute('aria-label') ?? node.textContent ?? ''
+      return name === label || name.startsWith(`${label}, `)
+    })
+  async function tap(label: string): Promise<void> {
+    const node = named(label)
+    expect(node, label).not.equals(undefined)
+    await act(async () => {
+      node!.click()
+    })
+    await settle()
+  }
+  const value = (label: string): string =>
+    document.querySelector(`[aria-label^="${label}: "]`)?.textContent ?? ''
+
+  it('opens the season’s Game Rules from its Rules section, after the dates hint', async () => {
+    const f = fake(season(2))
+    await mount(f)
+    const shown = text()
+    expect(shown.indexOf('Its divisions take these dates')).lessThan(
+      shown.indexOf('RULES')
+    )
+    expect(named('Game Rules')?.getAttribute('aria-label')).equals(
+      'Game Rules, iPride · Division A — from League'
+    )
+    await tap('Game Rules')
+    expect(gameRulesOpened).deep.equals([
+      [
+        'szn_spring',
+        { gameRules: null, resolvedGameRules: RESOLVED, canManage: true }
+      ]
+    ])
+  })
+
+  it('gives anyone else the read-only row and no pair editor', async () => {
+    const f = fake(season(2, false))
+    await mount(f)
+    expect(text().indexOf('Game Rules')).lessThan(
+      text().indexOf('Only a current administrator')
+    )
+    expect(pairCard()).equals(null)
+    await tap('Game Rules')
+    expect(gameRulesOpened).has.length(1)
+  })
+
+  it('lists each pair of divisions, and a hint for one division', async () => {
+    const f = fake(season(3))
+    await mount(f)
+    for (const pair of [
+      'DIVISION 0 VS DIVISION 1',
+      'DIVISION 0 VS DIVISION 2',
+      'DIVISION 1 VS DIVISION 2'
+    ])
+      expect(text()).includes(pair)
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    await mount(fake(season(1)))
+    expect(text()).includes(
+      'Add a second division to set rules for games between divisions.'
+    )
+  })
+
+  it('saves a pair’s rules from the answer, and says so', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    expect(text()).includes('B VS C')
+    const save = (): HTMLElement | undefined =>
+      named('Save games between divisions')
+    expect(save()!.getAttribute('aria-disabled')).equals('true')
+    await tap('Home run limit (B vs C)')
+    await tap('Lower division’s')
+    for (let i = 0; i < 4; i++)
+      await tap('Increase Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('5 runs')
+    await tap('Exhibition (B vs C)')
+    const reads = f.calls.length
+    await tap('Save games between divisions')
+    expect(f.calls.slice(reads)).deep.equals([
+      [
+        'update',
+        'szn_spring',
+        {
+          divisionPairs: [
+            {
+              a: 'sea_0',
+              b: 'sea_1',
+              homeRuns: 'lower',
+              runLimit: { runs: 5 },
+              exhibition: true
+            }
+          ]
+        }
+      ]
+    ])
+    expect(text()).includes('Games between divisions saved')
+    // Back to the defaults stores none.
+    await tap('Home run limit (B vs C)')
+    await tap('Each team its own')
+    for (let i = 0; i < 4; i++)
+      await tap('Decrease Run limit per half-inning (B vs C)')
+    await tap('Exhibition (B vs C)')
+    expect(text()).not.includes('Games between divisions saved')
+    await tap('Save games between divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'update',
+      'szn_spring',
+      { divisionPairs: null }
+    ])
+  })
+
+  it('shows a refused pair save inside the card, above its Save, and keeps the draft', async () => {
+    const f = fake(season(2, true, BC))
+    await mount(f)
+    await tap('Exhibition (B vs C)')
+    f.fail.write = true
+    await tap('Save games between divisions')
+    const alert = pairCard().querySelector('[role="alert"]')
+    expect(alert?.textContent).equals('That name is taken')
+    expect(
+      alert!.compareDocumentPosition(named('Save games between divisions')!) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.equals(0)
+    expect((named('Exhibition (B vs C)') as HTMLInputElement).checked).equals(
+      true
+    )
+  })
+
+  it('loads a stored pair in either order, and an odd run limit among its steps', async () => {
+    const f = fake(
+      season(2, true, {
+        ...BC,
+        pairs: [
+          {
+            a: 'sea_1',
+            b: 'sea_0',
+            homeRuns: 'higher',
+            runLimit: { runs: 2 },
+            exhibition: true
+          }
+        ]
+      })
+    )
+    await mount(f)
+    expect(named('Home run limit (B vs C)')?.getAttribute('aria-label')).equals(
+      'Home run limit (B vs C), Higher division’s'
+    )
+    expect(value('Run limit per half-inning (B vs C)')).equals('2 runs')
+    expect((named('Exhibition (B vs C)') as HTMLInputElement).checked).equals(
+      true
+    )
+    await tap('Decrease Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('At game start')
+    await tap('Increase Run limit per half-inning (B vs C)')
+    expect(value('Run limit per half-inning (B vs C)')).equals('3 runs')
+  })
+
+  it('keeps a pair being edited across Save name and a new read', async () => {
+    const f = fake(season(3, true, { names: ['A', 'B', 'C'] }))
+    await mount(f)
+    await tap('Exhibition (A vs B)')
+    await fill('Season name', 'Spring Ball')
+    await press('Save name')
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+    expect(
+      named('Save games between divisions')!.getAttribute('aria-disabled')
+    ).not.equals('true')
+    // Another writer stored A vs C: the read brings it, and keeps the edit.
+    ;(f.client as unknown as { hold: (s: SeasonDetail) => void }).hold(
+      season(3, true, {
+        names: ['A', 'B', 'C'],
+        pairs: [
+          {
+            a: 'sea_0',
+            b: 'sea_2',
+            homeRuns: 'home',
+            runLimit: 'off',
+            exhibition: false
+          }
+        ]
+      })
+    )
+    await showAgain(f)
+    expect(named('Home run limit (A vs C)')?.getAttribute('aria-label')).equals(
+      'Home run limit (A vs C), Home team’s'
+    )
+    expect((named('Exhibition (A vs B)') as HTMLInputElement).checked).equals(
+      true
+    )
+  })
+
+  it('at 20 divisions sends only the edited pair, and a name keystroke re-renders no pair', async () => {
+    const twenty = season(20)
+    const f = fake(twenty)
+    await mount(f)
+    await tap('Exhibition (Division 3 vs Division 7)')
+    await tap('Save games between divisions')
+    expect(f.calls.at(-1)).deep.equals([
+      'update',
+      'szn_spring',
+      {
+        divisionPairs: [
+          {
+            a: 'sea_3',
+            b: 'sea_7',
+            homeRuns: 'own',
+            runLimit: 'off',
+            exhibition: true
+          }
+        ]
+      }
+    ])
+    // The card alone, re-rendered by its parent with the same props.
+    await act(async () => root?.unmount())
+    root = undefined
+    document.body.replaceChildren()
+    const commits: string[] = []
+    const onSaved = (): void => undefined
+    // Each render of the card reads how many divisions it has.
+    let renders = 0
+    const divisions = new Proxy(twenty.divisions, {
+      get: (target, key, receiver) => {
+        if (key === 'length') renders++
+        return Reflect.get(target, key, receiver) as unknown
+      }
+    })
+    function Parent({ typed }: { typed: string }): React.ReactElement {
+      return (
+        <ThemeProvider>
+          <span>{typed}</span>
+          <Profiler id="pairs" onRender={(id, phase) => commits.push(phase)}>
+            <DivisionPairsCard
+              client={f.client}
+              seasonId="szn_spring"
+              divisions={divisions}
+              divisionPairs={twenty.divisionPairs}
+              onSaved={onSaved}
+            />
+          </Profiler>
+        </ThemeProvider>
+      )
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(<Parent typed="S" />)
+    })
+    await settle()
+    const settled = renders
+    expect(settled).greaterThan(0)
+    expect(commits[0]).equals('mount')
+    await act(async () => {
+      root!.render(<Parent typed="Sp" />)
+    })
+    await settle()
+    expect(renders).equals(settled)
   })
 })

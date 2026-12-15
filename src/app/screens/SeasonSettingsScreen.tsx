@@ -18,7 +18,11 @@ import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useNoticedRead } from '../hooks/useNoticedRead'
+import { lstrings } from '../locales/strings'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { DivisionPairsCard } from './DivisionPairsCard'
+import { gameRulesRowLabel } from './gameRulesDraft'
+import type { GameRulesSeed } from './GameRulesScreen'
 
 export interface SeasonSettingsScreenProps {
   client: TeamStationClient
@@ -27,6 +31,8 @@ export interface SeasonSettingsScreenProps {
   onOpenTimeFrame: (seasonId: string) => void
   /** After the season is deleted: its league. */
   onDeleted: (league: GroupRef) => void
+  /** The Game Rules row: opens the season's rules from what this screen holds. */
+  onOpenGameRules?: (seasonId: string, seed: GameRulesSeed) => void
 }
 
 /**
@@ -39,7 +45,8 @@ export function SeasonSettingsScreen({
   client,
   seasonId,
   onOpenTimeFrame,
-  onDeleted
+  onDeleted,
+  onOpenGameRules
 }: SeasonSettingsScreenProps): React.ReactElement {
   const styles = getStyles(useTheme())
   const handoff = useTitleHandoff('Season Settings')
@@ -98,6 +105,30 @@ export function SeasonSettingsScreen({
     }
   }
   const empty = season?.divisions.length === 0
+  const pairsSaved = useCallback((saved: SeasonDetail): void => {
+    setSeason(saved)
+  }, [])
+  const rules =
+    season?.resolvedGameRules == null ? null : (
+      <View style={styles.section}>
+        <SectionHeader title={lstrings.game_rules_rules_section} />
+        <ListCard>
+          <ListRow
+            title={lstrings.game_rules_title}
+            subtitle={gameRulesRowLabel(season.resolvedGameRules, 'season')}
+            subtitleNumberOfLines={0}
+            disabled={busy}
+            onPress={() => {
+              onOpenGameRules?.(seasonId, {
+                gameRules: season.gameRules ?? null,
+                resolvedGameRules: season.resolvedGameRules,
+                canManage: season.canManage
+              })
+            }}
+          />
+        </ListCard>
+      </View>
+    )
   const alert = loadError === '' ? error : loadError
   return (
     <Screen onScroll={handoff.handleScroll}>
@@ -124,9 +155,12 @@ export function SeasonSettingsScreen({
         ) : season == null ? (
           <Text style={styles.hint}>Loading…</Text>
         ) : !season.canManage ? (
-          <Text style={styles.hint}>
-            Only a current administrator can change these settings.
-          </Text>
+          <>
+            {rules}
+            <Text style={styles.hint}>
+              Only a current administrator can change these settings.
+            </Text>
+          </>
         ) : (
           <>
             <View style={styles.section}>
@@ -177,6 +211,14 @@ export function SeasonSettingsScreen({
                 Editing them does not move scheduled games.
               </Text>
             </View>
+            {rules}
+            <DivisionPairsCard
+              client={client}
+              seasonId={seasonId}
+              divisions={season.divisions}
+              divisionPairs={season.divisionPairs}
+              onSaved={pairsSaved}
+            />
             <View style={styles.section}>
               <DangerText
                 label="Delete season"
