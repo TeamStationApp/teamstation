@@ -10,6 +10,7 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import {} from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
 import { type Position, POSITIONS, setupOf } from '../../common/scoring/state'
@@ -108,7 +109,8 @@ describe('the server scoring source with default lineups (U12)', function () {
     await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     const { client: fake } = client(async () => none, store)
     const options: unknown[] = []
@@ -138,7 +140,8 @@ describe('the server scoring source with default lineups (U12)', function () {
     const first = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     expect(
       first.apply({ type: 'ballInPlay', contact: 'swing', fielder: 206 })
@@ -164,7 +167,8 @@ describe('the server scoring source with default lineups (U12)', function () {
     const first = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away.slice(0, 3), home)
+      setup: startingSetup(game, away.slice(0, 3), home),
+      rules: BASEBALL_GAME_RULES
     })
     first.apply({ type: 'pitch', call: 'B' })
     await first.flush()
@@ -206,7 +210,8 @@ describe('the server scoring source with default lineups (U12)', function () {
     const first = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     first.apply({ type: 'pitch', call: 'B' })
     await first.flush()
@@ -292,7 +297,8 @@ describe('the server scoring source with default lineups (U12)', function () {
     const first = await ScoringSession.open(store, 'g1', {
       gamePk: 'g1',
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     expect(first.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])
     await first.flush()
@@ -356,7 +362,7 @@ describe('the server scoring source’s clock (U43)', function () {
         batters: rows.map(row => person(row.gumboId!)),
         defense: Object.fromEntries(
           POSITIONS.map((position, i) => [position, person(rows[i].gumboId!)])
-        ) as Record<Position, LineupPerson | null>
+        )
       },
       fromGameId: 'g0',
       setAt: '2026-09-28T12:00:00.000Z'
@@ -508,7 +514,8 @@ describe('the server scoring source on a swap of its own', function () {
     const seed = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     seed.apply({
       type: 'lineup',
@@ -556,7 +563,8 @@ describe('the in-memory store', function () {
     const first = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     for (const call of ['S', 'S', 'S'] as const)
       expect(first.apply({ type: 'pitch', call }).problems).deep.equals([])
@@ -574,7 +582,8 @@ describe('the in-memory store', function () {
     const again = await ScoringSession.open(store, game.id, {
       gamePk: game.id,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     })
     expect(again.state.gameData.players[101].fullName).equals('Player 101')
     expect(

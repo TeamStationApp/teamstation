@@ -17,6 +17,7 @@ import {
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { gameRosterEntries } from '../../common/scoring/rosterAvailability'
 import {
   type EventStore,
@@ -97,7 +98,8 @@ function context(
     gamePk: game.id,
     teams: teamsOf(game),
     setup: startingSetup(game, away, home, defaults, fillRoster),
-    fenceDistanceFt: game.fenceDistanceFt
+    fenceDistanceFt: game.fenceDistanceFt,
+    rules: BASEBALL_GAME_RULES
   }
 }
 

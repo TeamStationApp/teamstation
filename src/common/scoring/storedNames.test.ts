@@ -22,6 +22,7 @@ import {
 import type { CurrentPlay, GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
 import type { EventSaid } from './document'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { newSetup } from './lineup'
 import { withReaderNames } from './readerNames'
 import { ScoringSession, type SessionContext, type StoredGame } from './session'
@@ -185,7 +186,8 @@ function situationsContext(): SessionContext {
     setup: newSetup(teams, {
       away: roster(1, 'Away'),
       home: roster(10, 'Home')
-    })
+    }),
+    rules: BASEBALL_GAME_RULES
   }
 }
 
@@ -393,7 +395,8 @@ async function fixtureGames(): Promise<Array<[string, StoredGame]>> {
       await scoredWith(halfInningActions(), {
         gamePk: 'g1',
         teams: TEAMS,
-        setup: setupOf(game())
+        setup: setupOf(game()),
+        rules: BASEBALL_GAME_RULES
       })
     ],
     ['situations', await scoredWith(situationActions(), situationsContext())]
@@ -625,6 +628,34 @@ describe('stored and named forms of a game document', function () {
         expect(eventSaid(play, event, namesIn(play))).equals(
           event.details.description
         )
+    })
+
+    it('reads a stored switch into SF back as SF', async function () {
+      const { play, event } = onlyEvent(
+        await scenario('switchAndOrder'),
+        'defensive_switch'
+      )
+      const found = saidFromDescription(play, {
+        ...event,
+        said: undefined,
+        position: {
+          code: '14',
+          name: 'Short Fielder',
+          type: 'Outfielder',
+          abbreviation: 'SF'
+        },
+        details: {
+          ...event.details,
+          description: 'Mookie Betts moves over to short field.'
+        }
+      })
+      expect(found).deep.equals({
+        said: { kind: 'switch', player: BETTS, position: 'SF' },
+        reproduced: false
+      })
+      expect(
+        eventSaid(play, { ...event, said: found!.said }, namesIn(play))
+      ).equals('Mookie Betts remains in the game as the short fielder.')
     })
 
     it('names each of three players a batting-order change moves', async function () {

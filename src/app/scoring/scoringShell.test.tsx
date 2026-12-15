@@ -6,6 +6,7 @@ import { Platform } from 'react-native'
 
 import { DICTATION_MODELS, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { ScoringSession } from '../../common/scoring/session'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks } from '../../test/chatAgeTesting'
@@ -398,7 +399,8 @@ describe('scoring shell and exit', function () {
           {
             gamePk: game.id,
             teams: teamsOf(game),
-            setup: startingSetup(game, away, home)
+            setup: startingSetup(game, away, home),
+            rules: BASEBALL_GAME_RULES
           }
         )
         return opened

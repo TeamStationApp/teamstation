@@ -1,5 +1,6 @@
+import { rulesOf } from '../../common/scoring/gameRules'
 import { canField, DID_NOT_TAG_UP } from '../../common/scoring/rules'
-import type { Position } from '../../common/scoring/state'
+import { type Position, positionsFor } from '../../common/scoring/state'
 import { fieldingLocation } from '../field/fieldingLocation'
 import { BASES, type GroundPoint, tagBaseAt } from '../field/fieldModel'
 import { lstrings } from '../locales/strings'
@@ -345,7 +346,11 @@ export function tagBase(
     base == null ||
     !Number.isFinite(point.x) ||
     !Number.isFinite(point.z) ||
-    !canField(state.session.liveData.linescore.defense, id)
+    !canField(
+      state.session.liveData.linescore.defense,
+      id,
+      positionsFor(rulesOf(state.session).rules)
+    )
   )
     return state
   const runner = ids[base - 1]!

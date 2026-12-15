@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import type { ScoringAction } from '../../common/scoring/actions'
 import type { ScoringRosterEntry } from '../../common/scoring/rosterAvailability'
@@ -44,7 +45,12 @@ class MemoryStore implements EventStore {
   }
 }
 
-const context = { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+const context = {
+  gamePk: 'g1',
+  teams: TEAMS,
+  setup: setupOf(game()),
+  rules: BASEBALL_GAME_RULES
+}
 const ball: ScoringAction = { type: 'pitch', call: 'B' }
 const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
 const walk = [ball, ball, ball, ball]

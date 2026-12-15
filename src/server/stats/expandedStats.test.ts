@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { mapPlayers, type ScoringAction } from '../../common/scoring/actions'
 import { foldPlay } from '../../common/scoring/gumbo'
@@ -76,7 +77,10 @@ describe('expanded game statistics', function () {
           return id
         }) as ScoringAction
     )
-    const state = after(freshGame('g1', TEAMS, setup), ...actions)
+    const state = after(
+      freshGame('g1', TEAMS, setup, undefined, BASEBALL_GAME_RULES),
+      ...actions
+    )
     const plays = state.liveData.plays.allPlays.map(play =>
       foldPlay(state, play, { setupBefore: setupOf(state), actions })
     )
@@ -402,6 +406,43 @@ describe('expanded game statistics', function () {
         })
       ]).size
     ).equals(0)
+  })
+  it('carries the Team lines of runs charged to a team, and no key without one', function () {
+    const scoring = (details: Record<string, unknown>): GumboPlay =>
+      play('single', {
+        result: { eventType: 'single', awayScore: 1, homeScore: 0 },
+        runners: [
+          {
+            movement: { start: '3B', end: 'score', isOut: false },
+            details: {
+              runner: { id: 2 },
+              eventType: 'single',
+              earned: false,
+              rbi: true,
+              ...details
+            }
+          },
+          {
+            movement: { start: null, end: '1B', isOut: false },
+            details: { runner: { id: 1 }, eventType: 'single' }
+          }
+        ]
+      })
+    const team = expandedGameStatLines(
+      [scoring({ responsiblePitcher: null, chargedToTeam: true })],
+      teams,
+      known
+    )
+    expect(team.kind === 'lines' && team.teamLines).deep.equals([
+      { teamId: 'home', pitch_r: 1, pitch_er: 0 }
+    ])
+    const pitched = expandedGameStatLines(
+      [scoring({ responsiblePitcher: { id: 11 } })],
+      teams,
+      known
+    )
+    expect(pitched.kind).equals('lines')
+    expect('teamLines' in pitched).equals(false)
   })
   it('records reaches on error, choices, first PA, opponent AB and starter', function () {
     for (const type of [

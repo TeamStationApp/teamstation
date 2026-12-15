@@ -10,9 +10,13 @@
  * base by hand, `ts_batter_out`, a batter out on a play MLB has no code
  * for ("Batter Out — Other"), `ts_batting_order`, the action a scorer's
  * change of batting order writes, `ts_courtesy_runner`, a pinch runner
- * who takes a runner's base and leaves the batting order as it is, and
+ * who takes a runner's base and leaves the batting order as it is,
  * `ts_at_bat_ended`, an at-bat the half was ended in before the batter
- * finished, with nothing but pitches in it: no plate appearance.
+ * finished, with nothing but pitches in it: no plate appearance, and
+ * softball's: `ts_hr_over_limit`, a home run past the game's limit, which is
+ * the batter's out, `illegal_pitch`, softball's balk, `ts_automatic_out`, an
+ * empty spot in the batting order coming up, and `sac_slap`, a sacrifice on a
+ * slap.
  */
 export const GUMBO_EVENT_TYPES = [
   'pickoff_1b',
@@ -96,7 +100,11 @@ export const GUMBO_EVENT_TYPES = [
   'ts_batter_out',
   'ts_batting_order',
   'ts_courtesy_runner',
-  'ts_at_bat_ended'
+  'ts_at_bat_ended',
+  'ts_hr_over_limit',
+  'illegal_pitch',
+  'ts_automatic_out',
+  'sac_slap'
 ] as const
 
 export type GumboEventType = (typeof GUMBO_EVENT_TYPES)[number]
@@ -109,7 +117,11 @@ export const GUMBO_EXTENSION_EVENT_TYPES: readonly GumboEventType[] = [
   'ts_batter_out',
   'ts_batting_order',
   'ts_courtesy_runner',
-  'ts_at_bat_ended'
+  'ts_at_bat_ended',
+  'ts_hr_over_limit',
+  'illegal_pitch',
+  'ts_automatic_out',
+  'sac_slap'
 ]
 
 /**
@@ -244,7 +256,11 @@ const EVENT_TYPE_NAMES: Record<GumboEventType, string> = {
   ts_batter_out: 'Out',
   ts_batting_order: 'Batting order change',
   ts_courtesy_runner: 'Pinch runner (order unchanged)',
-  ts_at_bat_ended: 'At-bat ended with the half'
+  ts_at_bat_ended: 'At-bat ended with the half',
+  ts_hr_over_limit: 'Home run over the limit',
+  illegal_pitch: 'Illegal pitch',
+  ts_automatic_out: 'Automatic out',
+  sac_slap: 'Sacrifice slap'
 }
 
 export function eventTypeName(eventType: string | null): string {

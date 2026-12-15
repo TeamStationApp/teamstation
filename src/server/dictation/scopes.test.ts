@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { describe, it } from 'mocha'
 
 import type { HttpError } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { toolSchema } from '../../common/scoring/actions'
 import { rosterToolSchema } from '../../common/scoring/rosterCommands'
 import { userIdOfGumbo } from '../../common/userId'
@@ -95,12 +96,16 @@ describe('dictation scopes', function () {
     const scoring = SCOPES.get('scoring')!
     expect(scoring.transcriptOnly).equals(undefined)
     expect(scoring.tools).deep.equals(
-      toolSchema().filter(tool => tool.name !== 'lineup')
+      toolSchema(BASEBALL_GAME_RULES).filter(tool => tool.name !== 'lineup')
     )
-    expect(scoring.rosterTools).deep.equals(rosterToolSchema())
+    expect(scoring.rosterTools).deep.equals(
+      rosterToolSchema(BASEBALL_GAME_RULES)
+    )
     const roster = SCOPES.get('roster')!
     expect(roster.transcriptOnly).equals(undefined)
     expect(roster.tools).deep.equals([])
-    expect(roster.rosterTools).deep.equals(rosterToolSchema())
+    expect(roster.rosterTools).deep.equals(
+      rosterToolSchema(BASEBALL_GAME_RULES)
+    )
   })
 })

@@ -24,6 +24,7 @@ import {
   unauthorized
 } from '../../common/errors'
 import { asExternalIdAt } from '../../common/externalIds'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -34,6 +35,7 @@ import {
   asRosterPlayerBody
 } from '../../common/playerSettings'
 import type { Problem, ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { addPlayer, pitchThrown } from '../../common/scoring/lineup'
 import {
   type Lineup,
@@ -57,10 +59,10 @@ import {
 } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
 import {
+  ALL_POSITIONS,
   type GameSetup,
   type GameState,
-  type Position,
-  POSITIONS,
+  positionsFor,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -966,7 +968,8 @@ export async function startingContext(
       },
       false
     ),
-    fenceDistanceFt: await fenceDistanceFor(db, gameId)
+    fenceDistanceFt: await fenceDistanceFor(db, gameId),
+    rules: BASEBALL_GAME_RULES
   }
 }
 
@@ -1053,7 +1056,7 @@ function sideActions(
     const other = setup.sides[side === 'away' ? 'home' : 'away']
     other.players = other.players.filter(held => held !== id)
     other.battingOrder = other.battingOrder.filter(held => held !== id)
-    for (const position of POSITIONS)
+    for (const position of ALL_POSITIONS)
       if (other.defense[position] === id) other.defense[position] = null
   }
   const ids: number[] = []
@@ -1108,11 +1111,11 @@ function sideActions(
   team.players = ids
   team.battingOrder = body.battingOrder.map(index => ids[index])
   team.defense = Object.fromEntries(
-    POSITIONS.map(position => {
+    positionsFor(rulesOf(state).rules).map(position => {
       const index = body.defense[position]
       return [position, index == null ? null : ids[index]]
     })
-  ) as Record<Position, number | null>
+  )
   const runners = body.runners ?? []
   if (
     held &&

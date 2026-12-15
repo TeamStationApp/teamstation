@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { after, before, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { recordOf } from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
 import { startingSetup, teamsOf } from '../../common/scoring/startingSetup'
@@ -65,7 +66,12 @@ describe('merged scoring names on public reads', function () {
         save: async (id, change) => await scorer.saveGameEvents(id, change)
       },
       f.gameId,
-      { gamePk: f.gameId, teams: teamsOf(game), setup },
+      {
+        gamePk: f.gameId,
+        teams: teamsOf(game),
+        setup,
+        rules: BASEBALL_GAME_RULES
+      },
       { setTimer: () => null, clearTimer: () => undefined }
     )
     expect(session.apply({ type: 'pitch', call: 'B' }).problems).deep.equals([])

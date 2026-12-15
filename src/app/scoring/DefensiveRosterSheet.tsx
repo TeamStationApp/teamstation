@@ -15,8 +15,8 @@ import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
 import {
+  ALL_POSITIONS,
   type Position,
-  POSITIONS,
   type ScoringSessionState,
   type Side
 } from './scoringTypes'
@@ -30,7 +30,9 @@ export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
   '3B': 'third base',
   LF: 'left field',
   CF: 'center field',
-  RF: 'right field'
+  RF: 'right field',
+  SF: 'short fielder',
+  EF: 'extra fielder'
 }
 
 export function DefensiveRosterSheet({
@@ -67,7 +69,7 @@ export function DefensiveRosterSheet({
   const team = session.liveData.boxscore.teams[side]
   const names = session.gameData.players
   const fieldPosition = (id: number): Position | undefined =>
-    POSITIONS.find(slot => team.defense[slot] === id)
+    ALL_POSITIONS.find(slot => team.defense[slot] === id)
   const ordered = byJersey(team.players, names)
   const groups = [
     { title: 'Bench', ids: ordered.filter(id => fieldPosition(id) == null) },

@@ -28,6 +28,7 @@ import ts from 'typescript'
  * `linescore` works out a game's halves and line score from its plays, as the
  * server does for `games.linescore`, so the Plays tab's half summaries agree
  * with it; it reads copies and changes nothing.
+ * `gameRules` reads the rules a game is played under; it changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -48,7 +49,8 @@ export const APP_MAY_IMPORT = [
   'scoringEntry',
   'dictatedDepth',
   'caughtFoul',
-  'linescore'
+  'linescore',
+  'gameRules'
 ]
 const LIBRARY = 'src/common/scoring'
 

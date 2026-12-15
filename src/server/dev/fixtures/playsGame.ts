@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { asPostEventsBody, type GumboPlay } from '../../../common/gumboPlay'
 import { makeId } from '../../../common/ids'
 import type { ScoringAction } from '../../../common/scoring/actions'
+import { BASEBALL_GAME_RULES } from '../../../common/scoring/gameRules'
 import { radarTargets } from '../../../common/scoring/radarSpeeds'
 import {
   ScoringSession,
@@ -317,7 +318,12 @@ async function scored(
   const session = await ScoringSession.open(
     store,
     gameId,
-    { gamePk: gameId, teams, setup: structuredClone(setup) },
+    {
+      gamePk: gameId,
+      teams,
+      setup: structuredClone(setup),
+      rules: BASEBALL_GAME_RULES
+    },
     { now: () => now, setTimer: () => null, clearTimer: () => undefined }
   )
   for (const [index, action] of actions.entries()) {

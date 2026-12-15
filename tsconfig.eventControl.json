@@ -11,5 +11,5 @@
     "lib": ["es2023"]
   },
   "include": ["tools/eventControl/**/*.ts"],
-  "exclude": ["lib", "node_modules"]
+  "exclude": ["lib", "node_modules", ".refoldBase"]
 }

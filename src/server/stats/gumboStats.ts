@@ -38,7 +38,9 @@ const PLATE_APPEARANCE = new Set([
   'sac_bunt',
   'sac_bunt_double_play',
   'ts_batter_out',
-  'ts_manual_placement'
+  'ts_manual_placement',
+  'ts_hr_over_limit',
+  'sac_slap'
 ])
 
 /** Not a plate appearance: only the runners, their runs and the outs count. */
@@ -70,7 +72,9 @@ const COUNTED_NON_PA = new Set([
   'ts_at_bat_ended',
   'runner_double_play',
   'cs_double_play',
-  'error'
+  'error',
+  'illegal_pitch',
+  'ts_automatic_out'
 ])
 
 /** A plate appearance that is not an at-bat. */
@@ -83,7 +87,8 @@ const NON_AB = new Set([
   'sac_fly_double_play',
   'sac_bunt',
   'sac_bunt_double_play',
-  'ts_manual_placement'
+  'ts_manual_placement',
+  'sac_slap'
 ])
 
 export const HIT_TYPES = new Set(['single', 'double', 'triple', 'home_run'])
@@ -151,8 +156,24 @@ export interface PlayerGameLine {
   pitch_er: number
 }
 
+/**
+ * The runs a fielding team is charged with as a team rather than through a
+ * pitcher: a scoring runner whose `responsiblePitcher` is null and who is
+ * marked `chargedToTeam`. Keyed by team: no gumbo id belongs to a team.
+ */
+export interface TeamGameLine {
+  teamId: string
+  pitch_r: number
+  pitch_er: number
+}
+
 export type GameStatResult =
-  | { kind: 'lines'; lines: PlayerGameLine[] }
+  | {
+      kind: 'lines'
+      lines: PlayerGameLine[]
+      /** Present only when a run was charged to a team. */
+      teamLines?: TeamGameLine[]
+    }
   | { kind: 'incomplete'; detail: string }
 
 type FigureKey = Exclude<keyof PlayerGameLine, 'gumboId' | 'teamId'>
@@ -219,6 +240,15 @@ function pitchingTeamForHalf(
   if (halfInning === 'top') return teams.homeTeamId
   if (halfInning === 'bottom') return teams.awayTeamId
   return null
+}
+
+/**
+ * A scoring runner's run charged to his fielding team, not a pitcher: no
+ * responsible pitcher, and marked so. A null pitcher without the mark is
+ * missing.
+ */
+function chargedToTeam(details: Record<string, unknown>): boolean {
+  return details.responsiblePitcher === null && details.chargedToTeam === true
 }
 
 function missing(atBatIndex: number, path: string): GameStatResult {
@@ -388,6 +418,7 @@ export function gameStatLines(
   charged?: (play: ChargedPlay) => void
 ): GameStatResult {
   const lines = new Map<number, PlayerGameLine>()
+  const teamLines = new Map<string, TeamGameLine>()
   let awayRuns = 0
   let homeRuns = 0
   let outsHalfKey: string | null = null
@@ -577,7 +608,10 @@ export function gameStatLines(
       }
 
       if (movement.end === 'score') {
-        if (!isRecord(details.responsiblePitcher)) {
+        const pitcher = details.responsiblePitcher
+        // A run charged to the fielding team has no pitcher, but needs a team.
+        const toTeam = chargedToTeam(details) && pitchingTeam != null
+        if (!toTeam && !isRecord(pitcher)) {
           return missing(atBatIndex, `${path}.details.responsiblePitcher`)
         }
         if (typeof details.earned !== 'boolean') {
@@ -586,13 +620,15 @@ export function gameStatLines(
         if (typeof details.rbi !== 'boolean') {
           return missing(atBatIndex, `${path}.details.rbi`)
         }
-        const rp = resolveId(
-          details.responsiblePitcher,
-          `${path}.details.responsiblePitcher`,
-          atBatIndex,
-          knownGumboIds
-        )
-        if ('incomplete' in rp) return rp.incomplete
+        if (isRecord(pitcher)) {
+          const rp = resolveId(
+            pitcher,
+            `${path}.details.responsiblePitcher`,
+            atBatIndex,
+            knownGumboIds
+          )
+          if ('incomplete' in rp) return rp.incomplete
+        }
       }
 
       // Walk owner from the batter's entry.
@@ -702,18 +738,30 @@ export function gameStatLines(
           rbi++
         }
 
-        const rp = isRecord(details.responsiblePitcher)
-          ? details.responsiblePitcher
-          : null
-        const rpId =
-          rp?.id == null
-            ? null
-            : isSafeUserId(rp.id) && knownGumboIds.has(rp.id)
-              ? rp.id
-              : null
-        addFigure(lines, rpId, pitchingTeam, 'pitch_r', 1)
-        if (details.earned === true) {
-          addFigure(lines, rpId, pitchingTeam, 'pitch_er', 1)
+        if (chargedToTeam(details) && pitchingTeam != null) {
+          // The fielding team's Team line, not a pitcher's.
+          const team = teamLines.get(pitchingTeam) ?? {
+            teamId: pitchingTeam,
+            pitch_r: 0,
+            pitch_er: 0
+          }
+          teamLines.set(pitchingTeam, team)
+          team.pitch_r++
+          if (details.earned === true) team.pitch_er++
+        } else {
+          const rp = isRecord(details.responsiblePitcher)
+            ? details.responsiblePitcher
+            : null
+          const rpId =
+            rp?.id == null
+              ? null
+              : isSafeUserId(rp.id) && knownGumboIds.has(rp.id)
+                ? rp.id
+                : null
+          addFigure(lines, rpId, pitchingTeam, 'pitch_r', 1)
+          if (details.earned === true) {
+            addFigure(lines, rpId, pitchingTeam, 'pitch_er', 1)
+          }
         }
       }
     }
@@ -760,8 +808,14 @@ export function gameStatLines(
     }
   }
 
+  const sorted = [...lines.values()].sort((a, b) => a.gumboId - b.gumboId)
+  // A game with no run charged to a team has no Team lines, not an empty list.
+  if (teamLines.size === 0) return { kind: 'lines', lines: sorted }
   return {
     kind: 'lines',
-    lines: [...lines.values()].sort((a, b) => a.gumboId - b.gumboId)
+    lines: sorted,
+    teamLines: [...teamLines.values()].sort((a, b) =>
+      a.teamId < b.teamId ? -1 : a.teamId > b.teamId ? 1 : 0
+    )
   }
 }

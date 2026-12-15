@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 
 import { asLiteral } from '../../common/asLiteral'
 import { forbidden, unavailable } from '../../common/errors'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { type Tool, toolSchema } from '../../common/scoring/actions'
 import {
   type RosterTool,
@@ -108,8 +109,10 @@ const SCOPES_BUT_TESS: ReadonlyArray<[string, Scope]> = [
     {
       // Substitutions are roster commands now; the screen still makes the
       // `lineup` actions when they are saved, but the model never does.
-      tools: toolSchema().filter(tool => tool.name !== 'lineup'),
-      rosterTools: rosterToolSchema(),
+      tools: toolSchema(BASEBALL_GAME_RULES).filter(
+        tool => tool.name !== 'lineup'
+      ),
+      rosterTools: rosterToolSchema(BASEBALL_GAME_RULES),
       authorise: async (db, actor, target) => {
         const { gameId } = asScoringTarget(target)
         await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
@@ -118,7 +121,11 @@ const SCOPES_BUT_TESS: ReadonlyArray<[string, Scope]> = [
   ],
   [
     'roster',
-    { tools: [], rosterTools: rosterToolSchema(), authorise: authoriseRoster }
+    {
+      tools: [],
+      rosterTools: rosterToolSchema(BASEBALL_GAME_RULES),
+      authorise: authoriseRoster
+    }
   ]
 ]
 

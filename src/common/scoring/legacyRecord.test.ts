@@ -9,6 +9,7 @@ import {
   promptContext
 } from './actions'
 import { applyAction } from './apply'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { recordOf } from './gumbo'
 import { upgradeRecord } from './legacyRecord'
 import { addPlayer, freshGame } from './lineup'
@@ -60,7 +61,13 @@ describe('historical scoring identities', function () {
     expect(upgraded.actions[3].fieldingRoute).deep.equals([
       { id: 1000014, point: { x: 1, z: 2 } }
     ])
-    let state = freshGame('gam_demo', TEAMS, asGameSetup(upgraded.setupBefore))
+    let state = freshGame(
+      'gam_demo',
+      TEAMS,
+      asGameSetup(upgraded.setupBefore),
+      undefined,
+      BASEBALL_GAME_RULES
+    )
     for (const action of upgraded.actions) {
       const parsed = cleanAction(action)
       if ('problem' in parsed) throw new Error(parsed.problem.message)

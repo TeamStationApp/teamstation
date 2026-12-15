@@ -8,7 +8,8 @@ import {
   asPlayerPositions,
   asPlayerSettings,
   asRosterPlayerBody,
-  PLAYER_POSITIONS
+  PLAYER_POSITIONS,
+  playerPositionsFor
 } from './playerSettings'
 
 describe('a player’s settings', function () {
@@ -51,6 +52,21 @@ describe('a player’s settings', function () {
     ])
   })
 
+  it('offers a softball team’s SF and EF before the designated hitter', function () {
+    expect(playerPositionsFor({ fielders: 9 })).deep.equals(PLAYER_POSITIONS)
+    expect(playerPositionsFor({ fielders: 10 })).deep.equals([
+      ...PLAYER_POSITIONS.slice(0, 9),
+      'SF',
+      'DH'
+    ])
+    expect(playerPositionsFor({ fielders: 11 })).deep.equals([
+      ...PLAYER_POSITIONS.slice(0, 9),
+      'SF',
+      'EF',
+      'DH'
+    ])
+  })
+
   it('stores a jersey trimmed, and an empty one as none', function () {
     expect(asJersey(' 12 ')).equals('12')
     expect(asJersey('')).equals(null)
@@ -63,6 +79,12 @@ describe('a player’s settings', function () {
     expect(asPlayerPositions(['DH', 'SS', '2B', 'SS'])).deep.equals([
       '2B',
       'SS',
+      'DH'
+    ])
+    expect(asPlayerPositions(['SF', 'P'])).deep.equals(['P', 'SF'])
+    expect(asPlayerPositions(['DH', 'EF', 'SF'])).deep.equals([
+      'SF',
+      'EF',
       'DH'
     ])
     expect(asPlayerPositions([])).deep.equals([])

@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 
 import { liveEventsBody } from '../../../common/api'
+import { BASEBALL_GAME_RULES } from '../../../common/gameRules/forGame'
 import { asPostEventsBody } from '../../../common/gumboPlay'
 import { makeId } from '../../../common/ids'
 import { newSetup, type RosterPlayer } from '../../../common/scoring/lineup'
@@ -352,7 +353,7 @@ export async function runNamePrivacy(
       }
     },
     game,
-    { gamePk: game, teams, setup },
+    { gamePk: game, teams, setup, rules: BASEBALL_GAME_RULES },
     { setTimer: () => null, clearTimer: () => undefined }
   )
   try {
