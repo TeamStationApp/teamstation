@@ -234,7 +234,7 @@ describe('where a game counts across the divisions of a season', function () {
       }
     })
 
-    it('narrows to a division’s season, a game’s season or a team', async function () {
+    it('narrows to a division’s season, a game’s season or some teams', async function () {
       const { games, teams } = world
       const all = await elsewhere()
       expect(await elsewhere({ divisionId: world.c })).deep.equals(all)
@@ -248,6 +248,14 @@ describe('where a game counts across the divisions of a season', function () {
         all.filter(key => key.startsWith(`${teams.c1} `))
       )
       expect(await elsewhere({ teamId: teams.x })).deep.equals([])
+      expect(await elsewhere({ teamIds: [teams.c1, teams.x] })).deep.equals(
+        all.filter(key => key.startsWith(`${teams.c1} `))
+      )
+      expect(
+        await elsewhere({
+          teamsOf: sql`select id from teams where id = ${teams.b1}`
+        })
+      ).deep.equals(all.filter(key => key.startsWith(`${teams.b1} `)))
     })
 
     it('lists the games listedIn lists, for each division', async function () {

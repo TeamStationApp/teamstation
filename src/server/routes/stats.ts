@@ -328,8 +328,13 @@ export function statsRoutes(
 
       const playDivision = countedDivision('play_member')
       const asked = req.query.divisionId
+      // Their plays meet only the teams the plays name.
       const elsewhere = await elsewhereDivisions(db, {
-        divisionId: typeof asked === 'string' && asked !== '' ? asked : null
+        divisionId: typeof asked === 'string' && asked !== '' ? asked : null,
+        teamsOf: sql`select distinct person_play.team_id from event_players person_play
+          join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_play.gumbo_id
+         where person_gumbo.user_id = any(${person.userIds}::text[])
+           and person_play.team_id is not null`
       })
       let query = db
         .selectFrom('event_players')

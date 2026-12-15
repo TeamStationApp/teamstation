@@ -67,6 +67,13 @@ export interface ElsewhereScope {
   divisionId?: string | null
   gameId?: string | null
   teamId?: string | null
+  /** Any of these teams. */
+  teamIds?: readonly string[] | null
+  /**
+   * The teams a read over one person's lines can meet: a subquery of team
+   * ids, from the table the read takes its lines from.
+   */
+  teamsOf?: RawBuilder<unknown> | null
 }
 
 /**
@@ -108,13 +115,14 @@ function seasonsOfTwo(
  * lines. A read narrowed to a division, a game or a team needs only part of
  * it: with `divisionId`, that division's season (every line listed in a
  * division, `listedIn`, is of a game filed in that season); with `gameId`,
- * the season of that game's division; with `teamId`, that team's rows.
+ * the season of that game's division; with `teamId` or `teamIds`, those
+ * teams' rows; with `teamsOf`, the rows of the teams that subquery names.
  */
 export async function elsewhereDivisions(
   db: Kysely<Database>,
   scope: ElsewhereScope = {}
 ): Promise<CountingDivision[]> {
-  const { divisionId, gameId, teamId } = scope
+  const { divisionId, gameId, teamId, teamIds, teamsOf } = scope
   // A team's division in a season is its first active one by id, as
   // `statDivision` takes it.
   const found = await sql<CountingDivision>`
@@ -130,6 +138,16 @@ export async function elsewhereDivisions(
                 on counted_member.division_id = counted_sibling.id
              where counted_member.active
                ${teamId == null ? sql`` : sql`and counted_member.team_id = ${teamId}`}
+               ${
+                 teamIds == null
+                   ? sql``
+                   : sql`and counted_member.team_id = any(${[...teamIds]}::text[])`
+               }
+               ${
+                 teamsOf == null
+                   ? sql``
+                   : sql`and counted_member.team_id = any(array(${teamsOf}))`
+               }
                -- A list worked out before the rest, so the seasons of two
                -- divisions or more are looked up by index.
                and counted_game.season_id = any(${seasonsOfTwo(divisionId, gameId)})
