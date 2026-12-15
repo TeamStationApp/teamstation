@@ -242,6 +242,17 @@ const flip = async (name: string, on: boolean): Promise<void> => {
     nativeProp<(value: boolean) => void>(switchOf(name), 'onValueChange')(on)
   })
 }
+const FINALIZE = 'Complete and finalize assessment'
+const DO_ASSESSMENTS =
+  'Do player assessments, Start or continue assessing chosen players.'
+/** The column that holds both an action and a heading's text. */
+function columnOf(action: Element, heading: string): HTMLElement {
+  let column = action.parentElement
+  while (column != null && !(column.textContent ?? '').includes(heading))
+    column = column.parentElement
+  if (column == null) throw Error('Missing column for ' + heading)
+  return column
+}
 const rowNames = (): string[] =>
   [...document.querySelectorAll('[data-testid="search-result-row"]')].map(
     row =>
@@ -558,29 +569,36 @@ describe('league assessment management', () => {
     expect(text()).not.contains('Number unnumbered players')
   })
 
-  it('renames the assessment and closes it only after a separate confirmation', async () => {
+  it('renames the assessment and completes it only after a separate confirmation', async () => {
     const f = setup()
     await f.mount('overview')
     await click('Rename assessment')
     const ordinaryCancel = nativeProp<string>(button('Cancel'), 'textColor')
     await changeField('Assessment name', 'Field day')
     await click('Save name')
-    expect(text()).not.contains('Mark completed')
-    expect(text()).not.contains('Correct my readings')
-    await click('Close assessment')
-    expect(
-      nativeProp<string>(button('Permanently close assessment'), 'color')
-    ).eq(ordinaryCancel)
-    expect(nativeProp<string>(button('Cancel'), 'textColor')).not.eq(
-      ordinaryCancel
+    await click(FINALIZE)
+    expect(text()).contains('Completing this assessment is permanent')
+    expect(text()).contains(
+      'The player pool, assessor assignments, ratings, readings, notes and inclusion will become read-only. This assessment cannot be reopened.'
     )
-    expect(nativeProp<boolean>(button('Cancel'), 'destructivePrimary')).eq(true)
+    // L6: the confirming action is a small green Button; Cancel is the plain one.
+    const confirm = button(FINALIZE)
+    expect(nativeProp<string>(confirm, 'color')).eq(getTheme().addActionColor)
+    expect(nativeProp<boolean>(confirm, 'small')).eq(true)
+    expect(confirm.querySelector('[data-testid="text-width-button-pill"]')).eq(
+      null
+    )
+    expect(nativeProp<string>(button('Cancel'), 'textColor')).eq(ordinaryCancel)
     await click('Cancel')
+    expect(f.writes('update')).deep.eq([[{ name: 'Field day', version: 3 }]])
     expect(f.example.assessment.state).eq('open')
-    await click('Close assessment')
-    await click('Permanently close assessment')
+    await click(FINALIZE)
+    await click(FINALIZE)
+    expect(f.writes('update').at(-1)).deep.eq([{ version: 4, state: 'closed' }])
     expect(f.example.assessment.state).eq('closed')
-    expect(text()).not.contains('Close assessment')
+    expect(text()).not.contains(FINALIZE)
+    expect(text()).not.contains('Start assessments')
+    expect(text()).not.contains('Do player assessments')
   })
   it('holds the closure confirmation during a pending request and re-enables cancellation and retry after rejection', async () => {
     const f = setup()
@@ -595,15 +613,15 @@ describe('league assessment management', () => {
       else await update(...args)
     }
     await f.mount('overview')
-    await click('Close assessment')
-    await click('Permanently close assessment')
+    await click(FINALIZE)
+    await click(FINALIZE)
     const cancel = button('Cancel')
     expect(cancel.hasAttribute('disabled')).eq(true)
     await click('Cancel')
     await act(async () => {
       nativeProp<() => void>(cancel, 'onRequestClose')()
     })
-    expect(text()).contains('Closing this assessment is permanent')
+    expect(text()).contains('Completing this assessment is permanent')
     expect(attempts).eq(1)
     await act(async () => {
       rejectClosure(Error('Could not confirm closure'))
@@ -611,9 +629,9 @@ describe('league assessment management', () => {
     expect(text()).contains('Could not confirm closure')
     expect(button('Cancel').hasAttribute('disabled')).eq(false)
     await click('Cancel')
-    expect(text()).not.contains('Closing this assessment is permanent')
-    await click('Close assessment')
-    await click('Permanently close assessment')
+    expect(text()).not.contains('Completing this assessment is permanent')
+    await click(FINALIZE)
+    await click(FINALIZE)
     expect(attempts).eq(2)
     expect(f.example.assessment.state).eq('closed')
   })
@@ -632,8 +650,161 @@ describe('league assessment management', () => {
     f.example.assessment.myRatedPlayerCount = 0
     await f.mount('overview')
     expect(text()).contains('0 of 2 players rated by you')
-    await click('Start player assessments')
+    await click(DO_ASSESSMENTS)
     expect(f.opens.at(-1)).deep.eq(['sat', 'entry'])
+  })
+
+  it('separates the list heading, list and a text-width Create assessment below it by the page gap', async () => {
+    const f = setup()
+    await f.mount('overview', 'list')
+    const create = button('Create assessment')
+    const column = columnOf(create, 'Player Assessments')
+    // L1: the page's 0.7rem gap between the heading, the list and its action.
+    expect(getComputedStyle(column).gap).eq(getTheme().rem(0.7) + 'px')
+    // L2: a content-width pill after the last row, opening the create dialog.
+    expect(
+      create.querySelector('[data-testid="text-width-button-pill"]')
+    ).not.eq(null)
+    const lastRow = button('Saturday tryouts, 2 players · 2 assessors')
+    expect(
+      lastRow.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.eq(0)
+    expect([...column.children].map(child => child.textContent)).length(3)
+    await click('Create assessment')
+    expect(document.querySelector('[aria-label="Assessment name"]')).not.eq(
+      null
+    )
+    await close!()
+    f.api.list = async () => ({ canAdmin: true, assessments: [] })
+    await f.mount('overview', 'list')
+    const empty = columnOf(button('Create assessment'), 'Player Assessments')
+    // No empty card: the heading, the hint, then the action.
+    expect([...empty.children].map(child => child.textContent)).deep.eq([
+      'Player Assessments',
+      'No assessments yet.',
+      'Create assessment'
+    ])
+  })
+
+  it('ends the overview with the people card, the assessment rows, then one green action', async () => {
+    const f = setup()
+    f.example.assessment.myRatedPlayerCount = 1
+    await f.mount('overview')
+    const page = text()
+    // L3: the administrator's card, Players and Assessors, the two rows, the pill.
+    const order = [
+      'Duplicate setup',
+      'Players · 2',
+      'Assessors · 2',
+      'Do player assessments',
+      'View assessment results',
+      'Your progress',
+      FINALIZE
+    ].map(label => page.indexOf(label))
+    expect(order.every(at => at >= 0)).eq(true)
+    expect([...order].sort((a, b) => a - b)).deep.eq(order)
+    // L4: two rows with chevrons; Do player assessments wraps its subtitle.
+    const assess = button(DO_ASSESSMENTS)
+    expect(assess.textContent).contains('chevron_right')
+    expect(nativeProp<number>(assess, 'subtitleNumberOfLines')).eq(2)
+    expect(button('View assessment results').textContent).contains(
+      'chevron_right'
+    )
+    await click(DO_ASSESSMENTS)
+    await click('View assessment results')
+    expect(f.opens).deep.eq([
+      ['sat', 'entry'],
+      ['sat', 'results']
+    ])
+    // L6: while open, the green text-width Complete and finalize assessment.
+    const finalize = button(FINALIZE)
+    expect(
+      finalize.querySelector('[data-testid="text-width-button-pill"]')
+    ).not.eq(null)
+    expect(nativeProp<string>(finalize, 'color')).eq(getTheme().addActionColor)
+    // L7: none of the retired actions.
+    for (const gone of [
+      'Mark completed',
+      'Correct my readings',
+      'Open assessment',
+      'Close assessment',
+      'Start player assessments',
+      'Continue player assessments'
+    ])
+      expect(text()).not.contains(gone)
+    await close!()
+    // Only an assigned assessor while open has Do player assessments.
+    for (const [state, assigned] of [
+      ['setup', true],
+      ['closed', true],
+      ['open', false]
+    ] as const) {
+      f.example.assessment.state = state
+      f.example.assessment.assigned = assigned
+      await f.mount('overview')
+      expect(text()).not.contains('Do player assessments')
+      expect(text()).not.contains('Your progress')
+      expect(button('View assessment results').textContent).contains(
+        'chevron_right'
+      )
+      if (state === 'closed') {
+        expect(text()).not.contains(FINALIZE)
+        expect(text()).not.contains('Start assessments')
+      }
+      for (const gone of ['Mark completed', 'Open assessment'])
+        expect(text()).not.contains(gone)
+      await close!()
+      close = undefined
+    }
+  })
+
+  it('starts an assessment only after a confirmation that its ratings lock', async () => {
+    const f = setup()
+    f.example.assessment.state = 'setup'
+    const rubric = f.example.assessment.rubric
+    f.example.assessment.rubric = rubric.filter(r => r.type === 'text')
+    await f.mount('overview')
+    // L5: disabled under the numeric-rating hint.
+    expect(text()).contains(
+      'Define at least one numeric rating before starting.'
+    )
+    expect(button('Start assessments').getAttribute('aria-disabled')).eq('true')
+    await close!()
+    f.example.assessment.rubric = rubric
+    await f.mount('overview')
+    expect(text()).not.contains('Define at least one numeric rating')
+    const start = button('Start assessments')
+    expect(
+      start.querySelector('[data-testid="text-width-button-pill"]')
+    ).not.eq(null)
+    expect(nativeProp<string>(start, 'color')).eq(getTheme().addActionColor)
+    expect(text()).not.contains(FINALIZE)
+    await click('Start assessments')
+    expect(text()).contains('Start this assessment?')
+    expect(text()).contains(
+      "Once it starts, its ratings are locked and can't be changed. Assessors can then rate the chosen players."
+    )
+    expect(nativeProp<string>(button('Start assessments'), 'color')).eq(
+      getTheme().addActionColor
+    )
+    await click('Cancel')
+    expect(text()).not.contains('Start this assessment?')
+    expect(f.writes('update')).deep.eq([])
+    // A refusal shows on the dialog's error line, and the dialog stays.
+    const update = f.api.update
+    f.api.update = async () => {
+      throw conflict('This has changed. Refresh and try again.')
+    }
+    await click('Start assessments')
+    await click('Start assessments')
+    expect(text()).contains('Start this assessment?')
+    expect(text()).contains('This has changed. Refresh and try again.')
+    f.api.update = update
+    await click('Start assessments')
+    expect(f.writes('update')).deep.eq([[{ version: 3, state: 'open' }]])
+    expect(text()).not.contains('Start this assessment?')
+    expect(text()).contains(FINALIZE)
+    expect(text()).contains('Do player assessments')
   })
 })
 
@@ -1227,7 +1398,8 @@ describe('league assessment actions and recovery', () => {
     await f.mount('overview')
     expect(text()).contains('Temporarily offline')
     await click('Refresh')
-    await click('Open assessment')
+    await click('Start assessments')
+    await click('Start assessments')
     expect(f.example.assessment.state).eq('open')
     await close!()
     await f.mount('rubric')
