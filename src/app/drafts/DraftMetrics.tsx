@@ -8,6 +8,7 @@ import type {
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
 import { ChoiceScene } from '../components/ChoiceScene'
+import { DialogStack } from '../components/PickerDialog'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 
 const matches = (
@@ -71,99 +72,102 @@ export function DraftMetrics({
     setMappings(remaining)
   }
   return (
-    <ScrollView contentContainerStyle={{ gap: 8 }}>
-      <UmpireHeading>Map rating columns</UmpireHeading>
-      <ListCard>
-        {fields.map(r => {
-          const mapping = mappings.find(m =>
-            matches(r, m.assessmentId, m.ratingId)
-          )
-          const target = fields.find(
-            f =>
-              mapping != null &&
-              matches(f, mapping.targetAssessmentId, mapping.targetRatingId)
-          )
-          return (
-            <ListRow
-              key={JSON.stringify([r.assessmentId, r.rating.id])}
+    <ScrollView>
+      <DialogStack>
+        <UmpireHeading>Map rating columns</UmpireHeading>
+        <ListCard>
+          {fields.map(r => {
+            const mapping = mappings.find(m =>
+              matches(r, m.assessmentId, m.ratingId)
+            )
+            const target = fields.find(
+              f =>
+                mapping != null &&
+                matches(f, mapping.targetAssessmentId, mapping.targetRatingId)
+            )
+            return (
+              <ListRow
+                key={JSON.stringify([r.assessmentId, r.rating.id])}
+                disabled={busy}
+                title={label(r)}
+                subtitle={
+                  r.rating.type +
+                  ' · ' +
+                  (r.rating.formula ??
+                    r.rating.minimum + '–' + r.rating.maximum)
+                }
+                detail={
+                  target == null
+                    ? 'Original column'
+                    : (mapping?.sourceDefinition !== r.definitionKey ||
+                      mapping?.targetDefinition !== target.definitionKey
+                        ? 'Review mapping to '
+                        : 'Mapped to ') + label(target)
+                }
+                onPress={() => {
+                  setField(r)
+                }}
+              />
+            )
+          })}
+        </ListCard>
+        {changed && (
+          <>
+            <Text style={s.hint}>
+              The draft changed. Reload the latest mappings and review your
+              edits before saving.
+            </Text>
+            <Button
+              label="Reload mappings"
               disabled={busy}
-              title={label(r)}
-              subtitle={
-                r.rating.type +
-                ' · ' +
-                (r.rating.formula ?? r.rating.minimum + '–' + r.rating.maximum)
-              }
-              detail={
-                target == null
-                  ? 'Original column'
-                  : (mapping?.sourceDefinition !== r.definitionKey ||
-                    mapping?.targetDefinition !== target.definitionKey
-                      ? 'Review mapping to '
-                      : 'Mapped to ') + label(target)
-              }
+              kind="secondary"
               onPress={() => {
-                setField(r)
+                setReviewed(board)
+                setMappings(board.mappings)
+                setField(null)
+                setError('')
               }}
             />
-          )
-        })}
-      </ListCard>
-      {changed && (
-        <>
-          <Text style={s.hint}>
-            The draft changed. Reload the latest mappings and review your edits
-            before saving.
-          </Text>
-          <Button
-            label="Reload mappings"
-            disabled={busy}
-            kind="secondary"
-            onPress={() => {
-              setReviewed(board)
-              setMappings(board.mappings)
-              setField(null)
-              setError('')
-            }}
-          />
-        </>
-      )}
-      {error !== '' && <Text style={s.error}>{error}</Text>}
-      <Button
-        label="Save mapping"
-        busy={busy}
-        disabled={changed}
-        onPress={() => {
-          setBusy(true)
-          setError('')
-          const confirmed = mappings.map(mapping => {
-            const source = fields.find(f =>
-              matches(f, mapping.assessmentId, mapping.ratingId)
-            )
-            const target = fields.find(f =>
-              matches(f, mapping.targetAssessmentId, mapping.targetRatingId)
-            )
-            return {
-              ...mapping,
-              ...(source?.definitionKey != null && {
-                sourceDefinition: source.definitionKey
-              }),
-              ...(target?.definitionKey != null && {
-                targetDefinition: target.definitionKey
-              })
-            }
-          })
-          onSave(confirmed, reviewed.version)
-            .catch((e: unknown) => {
-              setError(
-                e instanceof Error ? e.message : 'Could not save mapping.'
+          </>
+        )}
+        {error !== '' && <Text style={s.error}>{error}</Text>}
+        <Button
+          label="Save mapping"
+          busy={busy}
+          disabled={changed}
+          onPress={() => {
+            setBusy(true)
+            setError('')
+            const confirmed = mappings.map(mapping => {
+              const source = fields.find(f =>
+                matches(f, mapping.assessmentId, mapping.ratingId)
               )
+              const target = fields.find(f =>
+                matches(f, mapping.targetAssessmentId, mapping.targetRatingId)
+              )
+              return {
+                ...mapping,
+                ...(source?.definitionKey != null && {
+                  sourceDefinition: source.definitionKey
+                }),
+                ...(target?.definitionKey != null && {
+                  targetDefinition: target.definitionKey
+                })
+              }
             })
-            .finally(() => {
-              setBusy(false)
-            })
-        }}
-      />
-      <Button label="Cancel" kind="text" disabled={busy} onPress={onCancel} />
+            onSave(confirmed, reviewed.version)
+              .catch((e: unknown) => {
+                setError(
+                  e instanceof Error ? e.message : 'Could not save mapping.'
+                )
+              })
+              .finally(() => {
+                setBusy(false)
+              })
+          }}
+        />
+        <Button label="Cancel" kind="text" disabled={busy} onPress={onCancel} />
+      </DialogStack>
       {field != null && (
         <ChoiceScene
           title={'Equivalent to ' + label(field)}
