@@ -33,7 +33,15 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /leagues',
     'POST /leagues',
     'GET /leagues/{id}',
-    'PUT /groups/league/{id}'
+    'PUT /groups/league/{id}',
+    // A league's seasons, which group its divisions.
+    'GET /seasons',
+    'POST /seasons',
+    'GET /seasons/{seasonId}',
+    'PUT /seasons/{seasonId}',
+    'DELETE /seasons/{seasonId}',
+    'POST /seasons/{seasonId}/copy-divisions',
+    'PUT /seasons/{seasonId}/division-order'
   ],
   division: [
     'GET /divisions',

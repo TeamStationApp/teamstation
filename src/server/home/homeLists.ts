@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 
 import type { GroupKind } from '../../common/groupCreation'
 import type { PublicGroup } from '../../common/publicGroups'
@@ -81,6 +81,10 @@ interface DivisionRow {
   term: string | null
   age_group: string | null
   logo_path: string | null
+  /** The end that applies to it, `YYYY-MM-DD`. */
+  endsOn: string | null
+  seasonId: string | null
+  seasonName: string | null
 }
 
 const empty = (): HomeLists => ({ teams: [], divisions: [], leagues: [] })
@@ -165,18 +169,25 @@ async function divisionRows(
   ids: string[]
 ): Promise<DivisionRow[]> {
   if (ids.length === 0) return []
+  // Its season by a join in the same read: Home takes no transaction.
   return await db
     .selectFrom('divisions')
+    .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
     .select([
-      'id',
-      'league_id',
-      'name',
-      'year',
-      'term',
-      'age_group',
-      'logo_path'
+      'divisions.id',
+      'divisions.league_id',
+      'divisions.name',
+      'divisions.year',
+      'divisions.term',
+      'divisions.age_group',
+      'divisions.logo_path',
+      'seasons.id as seasonId',
+      'seasons.name as seasonName'
     ])
-    .where('id', 'in', ids)
+    .select(
+      sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as('endsOn')
+    )
+    .where('divisions.id', 'in', ids)
     .execute()
 }
 
@@ -202,25 +213,6 @@ async function latestByTeam(
     .groupBy('teams.id')
     .execute()
   for (const row of rows) out.set(row.id, when(row.at))
-  return out
-}
-
-async function latestByDivision(
-  db: Kysely<Database>,
-  ids: string[]
-): Promise<Map<string, Date | null>> {
-  const out = new Map<string, Date | null>()
-  if (ids.length === 0) return out
-  const rows = await db
-    .selectFrom('games')
-    .select(['division_id as id'])
-    .select(eb => eb.fn.max('start_at').as('at'))
-    .where('division_id', 'in', ids)
-    .groupBy('division_id')
-    .execute()
-  for (const row of rows) {
-    if (row.id != null) out.set(row.id, when(row.at))
-  }
   return out
 }
 
@@ -411,20 +403,15 @@ export async function homeLists(
     .filter(division => divisionSource(division.id) === 'member')
     .map(division => division.id)
 
-  const [teamAt, divisionAt, leagueAt, records, counts, externalIds] =
-    await Promise.all([
-      latestByTeam(db, listedTeamIds),
-      latestByDivision(
-        db,
-        divisions.map(division => division.id)
-      ),
-      latestByLeague(db, leagueIds),
-      memberTeamIds.length === 0
-        ? Promise.resolve([])
-        : teamRecords(db, { teamIds: memberTeamIds }),
-      divisionCounts(db, memberDivisionIds),
-      externalIdsOf(db, memberTeamIds)
-    ])
+  const [teamAt, leagueAt, records, counts, externalIds] = await Promise.all([
+    latestByTeam(db, listedTeamIds),
+    latestByLeague(db, leagueIds),
+    memberTeamIds.length === 0
+      ? Promise.resolve([])
+      : teamRecords(db, { teamIds: memberTeamIds }),
+    divisionCounts(db, memberDivisionIds),
+    externalIdsOf(db, memberTeamIds)
+  ])
 
   const divisionNames = new Map<string, { name: string; year: number }>()
   const heldYear = new Map<string, number>()
@@ -538,13 +525,19 @@ export async function homeLists(
                 division.league_id == null
                   ? null
                   : (leagueLogos.get(division.league_id) ?? null),
+              season:
+                division.seasonId == null || division.seasonName == null
+                  ? null
+                  : { id: division.seasonId, name: division.seasonName },
+              endsOn: division.endsOn,
               direct,
               source: 'member'
             }
+      // The latest-ending first: the season playing now or next.
       return {
         id: division.id,
         name: division.name,
-        at: divisionAt.get(division.id) ?? null,
+        at: when(division.endsOn),
         direct,
         entry
       }

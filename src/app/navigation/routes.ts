@@ -123,6 +123,8 @@ export type CreationRoute =
       kind: GroupKind
       parent?: GroupRef
       custodian?: GroupRef
+      /** A division made in this season of its league `parent`. */
+      seasonId?: string
     }
   | {
       name: 'groupLink'
@@ -131,7 +133,17 @@ export type CreationRoute =
       targetKind: GroupKind
       relationship: 'parent' | 'participation'
       direction: 'children' | 'parents'
+      /** The league season a division linked into the league joins. */
+      seasonId?: string
     }
+  /** A league's season (`szn_`): its divisions, in order. */
+  | { name: 'season'; seasonId: string }
+  /** A season's name, dates and delete. */
+  | { name: 'seasonSettings'; seasonId: string }
+  /** A season's dates, set from its settings. */
+  | { name: 'seasonTimeFrame'; seasonId: string }
+  /** A new season of the league. */
+  | { name: 'createSeason'; leagueId: string }
   | { name: 'notifications' }
   | { name: 'notification'; id: string }
   /** A league's Auto-Scheduler, and its Field Manager. */
@@ -177,6 +189,10 @@ export function isCreationRoute(route: {
     'teamAddPlayer',
     'createGroup',
     'groupLink',
+    'season',
+    'seasonSettings',
+    'seasonTimeFrame',
+    'createSeason',
     'notifications',
     'notification',
     'promoteExternal',
@@ -193,6 +209,10 @@ export function isCreationRoute(route: {
 }
 function groupKind(value: string | null | undefined): value is GroupKind {
   return value === 'league' || value === 'division' || value === 'team'
+}
+/** A league's season's id (`szn_`), the only id a season address takes. */
+function isSeasonId(value: string | null | undefined): value is string {
+  return value != null && /^szn_[A-Za-z0-9_-]+$/.test(value)
 }
 
 export type Route =
@@ -391,7 +411,9 @@ function peopleRoute(
 
 /**
  * The paths 1.x wrote for what is now a division, and their 2.0 spelling. A
- * `/seasons/` path counts only when its id is a division's (`sea_`).
+ * `/seasons/` path counts only when its id is a division's (`sea_`); a
+ * league's season (`szn_`) is a 2.0 address. So is `/create/season` with a
+ * `league` pair, which only Create Season writes (`legacyDivisionPath`).
  */
 const LEGACY_DIVISION_PATHS: Array<[RegExp, string]> = [
   [/^\/seasons\/(?=sea_)/, '/divisions/'],
@@ -411,10 +433,6 @@ const LEGACY_DIVISION_QUERIES: Array<{
   values?: Map<string, Map<string, string>>
   sort?: true
 }> = [
-  {
-    path: /^\/groups\/league\/[^/]+\/?$/,
-    values: new Map([['tab', new Map([['seasons', 'divisions']])]])
-  },
   {
     path: /^\/create\/[^/]+\/?$/,
     values: new Map([
@@ -485,6 +503,13 @@ export function legacyDivisionPath(pathWithQuery: string): string {
   const fragment = hashAt < 0 ? '' : pathWithQuery.slice(hashAt)
   const queryAt = address.indexOf('?')
   let path = queryAt < 0 ? address : address.slice(0, queryAt)
+  // Create Season's own address: a league's season, not a 1.x division.
+  if (
+    /^\/create\/season\/?$/.test(path) &&
+    queryAt >= 0 &&
+    (new URLSearchParams(address.slice(queryAt + 1)).get('league') ?? '') !== ''
+  )
+    return pathWithQuery
   for (const [pattern, replacement] of LEGACY_DIVISION_PATHS)
     path = path.replace(pattern, replacement)
   if (queryAt < 0) return path + fragment
@@ -617,11 +642,15 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
         ? { name: 'notifications' }
         : { name: 'notification', id: decodeURIComponent(id) }
     case 'create': {
+      const leagueId = query.get('league')
+      if (id === 'season' && leagueId != null && leagueId !== '')
+        return { name: 'createSeason', leagueId }
       if (!groupKind(id)) return { name: 'home' }
       const parentKind = query.get('parentKind')
       const parentId = query.get('parentId')
       const custodianKind = query.get('custodianKind')
       const custodianId = query.get('custodianId')
+      const seasonId = query.get('seasonId')
       return {
         name: 'createGroup',
         kind: id,
@@ -630,8 +659,18 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
           : {}),
         ...(id === 'team' && groupKind(custodianKind) && custodianId != null
           ? { custodian: { kind: custodianKind, id: custodianId } }
-          : {})
+          : {}),
+        ...(id === 'division' && isSeasonId(seasonId) ? { seasonId } : {})
       }
+    }
+    case 'seasons': {
+      // Only a league's season: `/seasons` alone, and any other id, is Home.
+      const seasonId = id == null ? undefined : decodeURIComponent(id)
+      if (!isSeasonId(seasonId)) return { name: 'home' }
+      if (parts[2] !== 'settings') return { name: 'season', seasonId }
+      return parts[3] === 'time-frame'
+        ? { name: 'seasonTimeFrame', seasonId }
+        : { name: 'seasonSettings', seasonId }
     }
     case 'groups': {
       if (!groupKind(id) || parts[2] == null) return { name: 'home' }
@@ -705,6 +744,7 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
         const targetKind = query.get('target')
         if (!groupKind(targetKind))
           return { name: 'group', kind: id, id: groupId }
+        const seasonId = query.get('seasonId')
         return {
           name: 'groupLink',
           kind: id,
@@ -715,7 +755,8 @@ export function parseRoute(askedPath: string, askedSearch = ''): Route {
               ? 'participation'
               : 'parent',
           direction:
-            query.get('direction') === 'parents' ? 'parents' : 'children'
+            query.get('direction') === 'parents' ? 'parents' : 'children',
+          ...(isSeasonId(seasonId) ? { seasonId } : {})
         }
       }
       return {
@@ -1091,7 +1132,7 @@ export function routePath(route: Route): string {
     case 'venueField':
       return `/venues/${encodeURIComponent(route.venueId)}/fields/${encodeURIComponent(route.fieldId)}`
     case 'groupLink':
-      return `/groups/${route.kind}/${encodeURIComponent(route.id)}/link?target=${route.targetKind}&relationship=${route.relationship}&direction=${route.direction}`
+      return `/groups/${route.kind}/${encodeURIComponent(route.id)}/link?target=${route.targetKind}&relationship=${route.relationship}&direction=${route.direction}${route.seasonId == null ? '' : `&seasonId=${encodeURIComponent(route.seasonId)}`}`
     case 'createGroup': {
       const query = new URLSearchParams()
       if (route.parent != null) {
@@ -1102,8 +1143,17 @@ export function routePath(route: Route): string {
         query.set('custodianKind', route.custodian.kind)
         query.set('custodianId', route.custodian.id)
       }
+      if (route.seasonId != null) query.set('seasonId', route.seasonId)
       return `/create/${route.kind}${query.size === 0 ? '' : '?' + query.toString()}`
     }
+    case 'season':
+      return `/seasons/${encodeURIComponent(route.seasonId)}`
+    case 'seasonSettings':
+      return `/seasons/${encodeURIComponent(route.seasonId)}/settings`
+    case 'seasonTimeFrame':
+      return `/seasons/${encodeURIComponent(route.seasonId)}/settings/time-frame`
+    case 'createSeason':
+      return `/create/season?league=${encodeURIComponent(route.leagueId)}`
     case 'home':
       return '/'
     case 'scoreGame':

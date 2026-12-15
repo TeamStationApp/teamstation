@@ -592,6 +592,40 @@ describe('group settings identity and individual saves', () => {
   })
 })
 
+describe("a division's Time frame row", () => {
+  afterEach(unmount)
+  it('says its dates are from the season until it overrides them', async () => {
+    for (const [season, overridden, line] of [
+      [{ id: 'szn_1', name: 'Spring 2027' }, false, 'From the season'],
+      [{ id: 'szn_1', name: 'Spring 2027' }, true, 'Time frame'],
+      [null, false, 'Time frame']
+    ] as const) {
+      const f = fixture('division')
+      const read = f.client.group.bind(f.client)
+      f.client.group = async ref => {
+        const detail = await read(ref)
+        return {
+          ...detail,
+          group: { ...detail.group, season, datesOverridden: overridden }
+        }
+      }
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'division', id: 'canonical' }}
+        />
+      )
+      await settle()
+      expect(
+        [...document.querySelectorAll('[role="button"]')]
+          .map(node => node.getAttribute('aria-label'))
+          .filter(label => label?.startsWith('Spring 2027,') === true)
+      ).deep.equals([`Spring 2027, ${line}`])
+      await unmount()
+    }
+  })
+})
+
 describe('the Playing Time Rules row on settings', () => {
   afterEach(unmount)
   const set = DEFAULT_PLAYING_TIME_RULES

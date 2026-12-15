@@ -153,13 +153,20 @@ export default defineHarness({
       const admin = await signedIn(ctx, 'baseAdmin')
       await admin.m.grantPermissions({ permissions: ['geolocation'] })
       await admin.m.setLocation(NEAR)
-      await visit(ctx, admin, `/groups/league/${league}`)
+      // The Auto-Scheduler is on the Season screen of the league's Regular
+      // division's own season, whose Parent League row names the league.
+      const regular = (await pageApiOk(
+        admin.m,
+        'GET',
+        `/divisions/${world.ids.baseDivision}`
+      )) as { group: { season: { id: string } } }
+      await visit(ctx, admin, `/seasons/${regular.group.season.id}`)
       await ctx.checkpoint(
-        'league-page',
+        'season-page',
         { expect: [containing('Auto-Scheduler'), containing(leagueName)] },
         admin.m
       )
-      await admin.m.takeScreenshot(ctx.artifact('league-page-after.png'))
+      await admin.m.takeScreenshot(ctx.artifact('season-page-after.png'))
       await admin.m.tapOn({ text: 'Auto-Scheduler', timeout: STEP_MS })
       await at(admin.page, /\/scheduler$/)
       await admin.m.tapOn({ text: 'Field Manager', timeout: STEP_MS })

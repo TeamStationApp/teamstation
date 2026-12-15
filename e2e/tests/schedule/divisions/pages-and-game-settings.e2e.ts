@@ -411,11 +411,13 @@ export default defineHarness({
       const s = await seed(ctx)
       const admin = await signedIn(ctx, 'admin', WIDE)
       await visit(ctx, admin, '/')
-      const divisionLabel = await labelWhere(admin, {
-        startsWith: `${s.names.regular},`
-      })
-      if (divisionLabel == null) throw new Error('Home division action missing')
-      await tap(admin, divisionLabel)
+      // Demo Regular's season shares its name, so its row has no second
+      // line: its label is the name alone.
+      await admin.page.waitForSelector(
+        `[role="button"][aria-label=${JSON.stringify(s.names.regular)}]`,
+        { timeout: 15000 }
+      )
+      await tap(admin, s.names.regular)
       await contains(admin, 'Include Exhibitions')
       await visit(ctx, admin, s.divisionPath)
       await contains(admin, s.names.Foxes)

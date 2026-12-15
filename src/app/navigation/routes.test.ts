@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import {
+  isCreationRoute,
   legacyDivisionPath,
   parseDevRoute,
   parseRoute,
@@ -409,6 +410,96 @@ describe('addresses', function () {
     for (const route of routes) expect(roundTrip(route)).deep.equals(route)
     expect(parseRoute('/create/player')).deep.equals({ name: 'home' })
     expect(parseRoute('/groups/team')).deep.equals({ name: 'home' })
+  })
+  it('reads and writes a season, its settings, its dates and Create Season', () => {
+    const routes: Array<[Route, string]> = [
+      [{ name: 'season', seasonId: 'szn_1' }, '/seasons/szn_1'],
+      [
+        { name: 'seasonSettings', seasonId: 'szn_1' },
+        '/seasons/szn_1/settings'
+      ],
+      [
+        { name: 'seasonTimeFrame', seasonId: 'szn_1' },
+        '/seasons/szn_1/settings/time-frame'
+      ],
+      [
+        { name: 'createSeason', leagueId: 'lea_1' },
+        '/create/season?league=lea_1'
+      ],
+      [
+        {
+          name: 'createGroup',
+          kind: 'division',
+          parent: { kind: 'league', id: 'lea_1' },
+          seasonId: 'szn_1'
+        },
+        '/create/division?parentKind=league&parentId=lea_1&seasonId=szn_1'
+      ],
+      [
+        {
+          name: 'groupLink',
+          kind: 'league',
+          id: 'lea_1',
+          targetKind: 'division',
+          relationship: 'parent',
+          direction: 'children',
+          seasonId: 'szn_1'
+        },
+        '/groups/league/lea_1/link?target=division&relationship=parent&direction=children&seasonId=szn_1'
+      ]
+    ]
+    for (const [route, path] of routes) {
+      expect(routePath(route), path).equals(path)
+      expect(roundTrip(route), path).deep.equals(route)
+    }
+    for (const name of [
+      'season',
+      'seasonSettings',
+      'seasonTimeFrame',
+      'createSeason'
+    ])
+      expect(isCreationRoute({ name }), name).equals(true)
+    // Anything else under a season is the season.
+    expect(parseRoute('/seasons/szn_1/standings')).deep.equals({
+      name: 'season',
+      seasonId: 'szn_1'
+    })
+    // Only a season's id: anything else is no season address.
+    expect(parseRoute('/seasons/abc123')).deep.equals({ name: 'home' })
+    expect(parseRoute('/seasons/abc123/settings')).deep.equals({ name: 'home' })
+    expect(parseRoute('/seasons')).deep.equals({ name: 'home' })
+    expect(parseRoute('/create/season', '?league=')).deep.equals({
+      name: 'createGroup',
+      kind: 'division'
+    })
+    // A season goes only with a division, and only as a season's id.
+    expect(
+      parseRoute('/create/team', '?parentKind=league&parentId=l&seasonId=szn_1')
+    ).deep.equals({
+      name: 'createGroup',
+      kind: 'team',
+      parent: { kind: 'league', id: 'l' }
+    })
+    expect(
+      parseRoute('/create/division', '?parentKind=league&parentId=l&seasonId=x')
+    ).deep.equals({
+      name: 'createGroup',
+      kind: 'division',
+      parent: { kind: 'league', id: 'l' }
+    })
+    expect(
+      parseRoute(
+        '/groups/league/l/link',
+        '?target=division&relationship=parent&direction=children&seasonId=sea_1'
+      )
+    ).deep.equals({
+      name: 'groupLink',
+      kind: 'league',
+      id: 'l',
+      targetKind: 'division',
+      relationship: 'parent',
+      direction: 'children'
+    })
   })
   it('reads the home screen from the root', function () {
     expect(parseRoute('/')).deep.equals({ name: 'home' })
@@ -1118,7 +1209,6 @@ const OLD_DIVISION_ADDRESSES: Array<[string, string]> = [
     '/groups/league/lea_1/scheduler/seasons/sea_1',
     '/groups/league/lea_1/scheduler/divisions/sea_1'
   ],
-  ['/groups/league/lea_1?tab=seasons', '/groups/league/lea_1?tab=divisions'],
   [
     '/create/season?parentKind=league&parentId=lea_1',
     '/create/division?parentKind=league&parentId=lea_1'
@@ -1191,6 +1281,10 @@ describe('an old division address', function () {
     for (const address of [
       '/seasons/szn_1',
       '/seasons/szn_1/standings?tab=x',
+      '/seasons/szn_1/settings/time-frame',
+      // The League page's Seasons tab, and Create Season, are 2.0's.
+      '/groups/league/lea_1?tab=seasons',
+      '/create/season?league=lea_1',
       '/divisions/sea_1?tab=standings',
       '/teams/tem_1?tab=season-recap',
       '/games/gam_1?season=sea_1',
@@ -1202,9 +1296,22 @@ describe('an old division address', function () {
       expect(legacyDivisionPath(address), address).equals(address)
   })
 
-  it('is not a route when its id is not a division’s', function () {
-    expect(parseRoute('/seasons/szn_1')).deep.equals({ name: 'home' })
+  it('is a league season’s address when its id is a season’s', function () {
+    expect(parseRoute('/seasons/szn_1')).deep.equals({
+      name: 'season',
+      seasonId: 'szn_1'
+    })
     expect(parseRoute('/seasons')).deep.equals({ name: 'home' })
+    expect(parseRoute('/groups/league/lea_1', '?tab=seasons')).deep.equals({
+      name: 'group',
+      kind: 'league',
+      id: 'lea_1',
+      tab: 'seasons'
+    })
+    expect(parseRoute('/create/season', '?league=lea_1')).deep.equals({
+      name: 'createSeason',
+      leagueId: 'lea_1'
+    })
   })
 })
 

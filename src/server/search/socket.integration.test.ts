@@ -12,6 +12,7 @@ import {
   SEARCH_FRAME_MAX_BYTES,
   SEARCH_SOCKET_PATH,
   type SearchAsk,
+  type SearchResult,
   type SearchResultsFrame,
   type SearchServerFrame
 } from '../../common/search/types'
@@ -253,6 +254,31 @@ describe('search socket', function () {
     ).equals(true)
     search(client, 2, 'mookie betts')
     expect(names(await client.next())).deep.equals([])
+  })
+
+  it("carries a division's season and end through its frame", async () => {
+    const { season_id: season } = await f.h.db
+      .selectFrom('divisions')
+      .select('season_id')
+      .where('id', '=', f.divisionA)
+      .executeTakeFirstOrThrow()
+    const client = await connect()
+    search(client, 1, 'demo')
+    const frame = (await client.next()) as SearchResultsFrame
+    const division = (id: string): SearchResult | undefined =>
+      frame.results.find(
+        result => result.kind === 'division' && result.id === id
+      )
+    // Its own season, named as it is, leaves its league alone on its line.
+    expect(division(f.divisionA)).deep.include({
+      associations: 'Demo League A',
+      season: { id: season, name: 'Demo Regular' },
+      endsOn: '2027-05-31'
+    })
+    expect(division(f.standaloneDivision)).deep.include({
+      season: null,
+      endsOn: '2027-05-31'
+    })
   })
 
   it('ranks a signed-out reader’s place pills near their forwarded address, looked up once and never logged', async () => {

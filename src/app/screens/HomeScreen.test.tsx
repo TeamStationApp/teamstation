@@ -668,7 +668,8 @@ describe('the home screen', function () {
     const rays = team('tem_rays', 'Rays', { shortName: 'Rays' })
     const owls = team('tem_owls', 'Owls')
     const spring = division('sea_spring', 'QPLL Spring 2026', {
-      term: 'Spring'
+      term: 'Spring',
+      season: { id: 'szn_spring', name: 'Spring 2026' }
     })
     const fall = division('sea_fall', 'Fall Ball 2025')
     const calls = await mount({
@@ -689,13 +690,98 @@ describe('the home screen', function () {
     labelled('Bay Stars, Sox · 5–6–1')
     labelled('Rays, Rays')
     labelled('Owls')
-    labelled('QPLL Spring 2026, 6 teams · 30 games · 12 videos')
-    expect(page).includes('Spring')
+    // A division's second line is its season; no counts, no term.
+    labelled('QPLL Spring 2026, Spring 2026')
+    expect(page).not.includes('6 teams')
 
     await press(labelled('Bay Stars, Sox · 5–6–1'))
     expect(calls.teams.map(row => row.id)).deep.equals(['tem_sox'])
-    await press(labelled('Fall Ball 2025, 6 teams · 30 games · 12 videos'))
+    await press(labelled('Fall Ball 2025'))
     expect(calls.divisions.map(row => row.id)).deep.equals(['sea_fall'])
+  })
+
+  it("names each division's season as its second line, in the server's order", async function () {
+    const inSeason = { id: 'szn_spring', name: 'Spring 2027' }
+    await mount({
+      home: async () => ({
+        teams: [],
+        divisions: [
+          {
+            ...division('sea_b', 'B', {
+              season: inSeason,
+              term: 'Spring',
+              leagueId: 'lea_a'
+            }),
+            direct: true,
+            source: 'member'
+          },
+          {
+            // Named as its season, which then adds nothing.
+            ...division('sea_regular', 'Demo Regular', {
+              season: { id: 'szn_regular', name: 'Demo Regular' },
+              leagueId: 'lea_a'
+            }),
+            direct: true,
+            source: 'member'
+          },
+          {
+            ...asPublicGroup({
+              id: 'sea_followed',
+              kind: 'division',
+              name: 'C',
+              imageUrl: null,
+              locality: null,
+              startsOn: '2027-03-01',
+              endsOn: '2027-05-31',
+              season: inSeason
+            }),
+            direct: true,
+            source: 'follow'
+          },
+          {
+            ...asPublicGroup({
+              id: 'sea_standalone',
+              kind: 'division',
+              name: 'Demo Standalone',
+              imageUrl: null,
+              locality: null,
+              startsOn: '2027-03-01',
+              endsOn: '2027-05-31',
+              season: null
+            }),
+            direct: true,
+            source: 'follow'
+          },
+          {
+            // A member division with no league has no season.
+            ...division('sea_alone', 'Alone'),
+            direct: true,
+            source: 'member'
+          }
+        ],
+        leagues: []
+      })
+    })
+    const order = ['B, Spring 2027', 'Demo Regular', 'C, Spring 2027']
+    expect(
+      order.map(label => labelled(label).getAttribute('aria-label'))
+    ).deep.equals(order)
+    const rows = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"][aria-label]')
+    ].map(node => node.getAttribute('aria-label'))
+    expect(
+      rows.filter(label =>
+        [...order, 'Demo Standalone', 'Alone'].includes(label!)
+      )
+    ).deep.equals([...order, 'Demo Standalone', 'Alone'])
+    // A followed division keeps its badge and loses its dates; no term badge.
+    expect(labelled('C, Spring 2027').textContent).includes('Following')
+    expect(labelled('Demo Standalone').textContent).includes('Following')
+    expect(text()).not.includes('Mar 1')
+    // Its tile, its name and its season: the term badge is gone.
+    expect(labelled('B, Spring 2027').textContent).equals(
+      'BBSpring 2027chevron_right'
+    )
   })
 
   it('plays the recent game in its card, and opens it to watch or to the box score', async function () {

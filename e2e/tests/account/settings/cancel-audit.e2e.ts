@@ -109,16 +109,19 @@ export default defineHarness({
   scenarios: {
     'date-range': async ctx => {
       const opened = await phone(ctx, 1200)
+      // A league's division shows the dates it is given, and Override, which
+      // opens the editor (DivisionTimeFrameScreen).
       await go(
         opened,
         opened.web,
         `/groups/division/${opened.ids.divisionA}/settings/time-frame`,
-        'Custom'
+        'Override'
       )
-      // The date range picker opens under Custom (DivisionTimeFrameScreen),
-      // whose row (ListRow: `title, subtitle`) names the range only when it
-      // is no division's. A role with text matches the whole accessible name
-      // exactly, never as a pattern, so the row is found by its label.
+      await tap(opened.web, 'Override')
+      // The date range picker opens under Custom, whose row (ListRow:
+      // `title, subtitle`) names the range only when it is no preset's. A
+      // role with text matches the whole accessible name exactly, never as
+      // a pattern, so the row is found by its label.
       await opened.web.m.tapOn({
         css: '[role="button"]:is([aria-label="Custom"], [aria-label^="Custom, "])',
         timeout: 15000

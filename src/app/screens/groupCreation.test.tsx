@@ -16,6 +16,7 @@ import {
   asPublicGame,
   asPublicGroup
 } from '../../common/publicGroups'
+import { asSeasonDetail, type CreateSeason } from '../../common/seasons'
 import { seasonTimeFrames } from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
@@ -26,7 +27,7 @@ import { DateRangePicker } from '../components/DateRangePicker'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { divisionParticipantDestination } from '../navigation/divisionParticipant'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { CreateGroupScreen } from './CreateGroupScreen'
+import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupScreen } from './GroupScreen'
 import { GroupSettingsScreen } from './GroupSettingsScreen'
@@ -578,6 +579,152 @@ describe('creation and organization interface behavior', () => {
     await press('Use initials')
     await press('Create Division')
     expect(zone).equals('America/New_York')
+  })
+  it("creates a season of a league from its name and dates, in the league's timezone", async () => {
+    const api = client()
+    api.group = async () => ({
+      ...detail,
+      group: {
+        ...group,
+        kind: 'league',
+        id: 'league_parent',
+        locality: {
+          city: 'Demo City',
+          region: 'Demo Region',
+          country: 'US',
+          placeId: null,
+          timezone: 'America/New_York'
+        }
+      }
+    })
+    const sent: CreateSeason[] = []
+    let fail = true
+    api.createSeason = async body => {
+      sent.push(body)
+      if (fail) throw new Error('Season offline')
+      return asSeasonDetail({
+        ...body,
+        id: 'szn_new',
+        divisions: [],
+        league: { id: 'league_parent', name: 'Demo League', logoUrl: null },
+        canManage: true
+      })
+    }
+    const created: CreatedGroup[] = []
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="season"
+        parent={{ kind: 'league', id: 'league_parent' }}
+        onCreated={made => created.push(made)}
+        onCancel={() => {}}
+      />
+    )
+    expect(document.body.textContent).includes('Create Season')
+    await fill('Season name', 'Spring 2027')
+    await press('Continue')
+    // The dates are the last step, with no timezone and no photo.
+    expect(document.body.textContent).includes('Custom time frame')
+    expect(document.body.textContent).not.includes('Use initials')
+    expect(document.body.textContent!.toLowerCase()).not.includes('time zone')
+    const preset = seasonTimeFrames()[1]
+    await press(preset.label)
+    await press('Create Season')
+    expect(document.body.textContent).includes('Season offline')
+    expect(created).deep.equals([])
+    fail = false
+    await press('Create Season')
+    // Retry sends the same details under the same retry key, so a season
+    // made whose answer was lost is answered, not made twice.
+    const key = sent[0].idempotencyKey
+    expect(key.length).within(8, 120)
+    const body = {
+      leagueId: 'league_parent',
+      name: 'Spring 2027',
+      startsOn: preset.startsOn,
+      endsOn: preset.endsOn,
+      timezone: 'America/New_York',
+      idempotencyKey: key
+    }
+    expect(sent).deep.equals([body, body])
+    expect(created).deep.equals([{ kind: 'season', id: 'szn_new' }])
+  })
+  it('sends a season changed after a failed create under a new retry key', async () => {
+    const api = client()
+    api.group = async () => ({
+      ...detail,
+      group: { ...group, kind: 'league', id: 'league_parent' }
+    })
+    const sent: CreateSeason[] = []
+    api.createSeason = async body => {
+      sent.push(body)
+      throw new Error('Season offline')
+    }
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="season"
+        parent={{ kind: 'league', id: 'league_parent' }}
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Season name', 'Spring 2027')
+    await press('Continue')
+    const [first, second] = seasonTimeFrames()
+    await press(first.label)
+    await press('Create Season')
+    await press(second.label)
+    await press('Create Season')
+    expect(sent.map(body => body.startsOn)).deep.equals([
+      first.startsOn,
+      second.startsOn
+    ])
+    expect(sent[1].idempotencyKey).not.equals(sent[0].idempotencyKey)
+  })
+  it("creates a division in a season with no date step, the season's sent with it", async () => {
+    const api = client()
+    api.group = async () => ({
+      ...detail,
+      group: { ...group, kind: 'league', id: 'league_parent' }
+    })
+    const sent: Array<Record<string, unknown>> = []
+    api.createGroup = async body => {
+      sent.push(body as unknown as Record<string, unknown>)
+      return {
+        id: 'division_new',
+        kind: body.kind,
+        name: body.name,
+        imageUrl: null
+      }
+    }
+    const created: CreatedGroup[] = []
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="division"
+        parent={{ kind: 'league', id: 'league_parent' }}
+        seasonId="szn_spring"
+        onCreated={made => created.push(made)}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Division name', 'C')
+    await press('Continue')
+    // The photo is the last step: the season holds the dates.
+    expect(document.body.textContent).not.includes('Custom time frame')
+    await press('Use initials')
+    await press('Create Division')
+    expect(sent).length(1)
+    expect(sent[0]).deep.include({
+      kind: 'division',
+      name: 'C',
+      parent: { kind: 'league', id: 'league_parent' },
+      seasonId: 'szn_spring'
+    })
+    expect(sent[0].startsOn).equals(undefined)
+    expect(sent[0].endsOn).equals(undefined)
+    expect(created).deep.equals([{ kind: 'division', id: 'division_new' }])
   })
   it('retains loaded invitation details offline, disables decisions and clears them on an explicit access refusal', async () => {
     const api = client()

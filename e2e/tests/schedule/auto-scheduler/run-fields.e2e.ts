@@ -152,7 +152,14 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'SELECT FIELDS TO USE')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
-  await visit(paths.league)
+  // The Auto-Scheduler row is on the Season screen of the division's own
+  // season, read through the API.
+  const { group } = await api<{ group: { season: { id: string } } }>(
+    web,
+    'GET',
+    `/divisions/${encodeURIComponent(ids.division)}`
+  )
+  await visit(`/seasons/${encodeURIComponent(group.season.id)}`)
   await labelled(web, AUTO_SCHEDULER)
   await visit(paths.division(ids.division))
   await pageHolds(web, 'SELECT FIELDS TO USE')

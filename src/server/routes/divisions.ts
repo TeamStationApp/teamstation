@@ -87,27 +87,37 @@ export function divisionRoutes(
               ...(await schedulableDivisionIds(db, actor.userId, actor.isAdmin))
             ])
 
+      // Its season by a join in the same read: this list takes no
+      // transaction.
       let query = db
         .selectFrom('divisions')
+        .leftJoin('seasons', 'seasons.id', 'divisions.season_id')
         .select([
-          'id',
-          'league_id',
-          'name',
-          'year',
-          'term',
-          'age_group',
-          'logo_path'
+          'divisions.id',
+          'divisions.league_id',
+          'divisions.name',
+          'divisions.year',
+          'divisions.term',
+          'divisions.age_group',
+          'divisions.logo_path',
+          'seasons.id as seasonId',
+          'seasons.name as seasonName'
         ])
         .select([
-          sql<string | null>`to_char(starts_on, 'YYYY-MM-DD')`.as('startsOn'),
-          sql<string | null>`to_char(ends_on, 'YYYY-MM-DD')`.as('endsOn')
+          sql<string | null>`to_char(divisions.starts_on, 'YYYY-MM-DD')`.as(
+            'startsOn'
+          ),
+          sql<string | null>`to_char(divisions.ends_on, 'YYYY-MM-DD')`.as(
+            'endsOn'
+          )
         ])
-        .orderBy('starts_on', ob => ob.desc().nullsLast())
-        .orderBy('ends_on', ob => ob.desc().nullsLast())
-        .orderBy('id')
-      if (visible != null) query = query.where('id', 'in', [...visible])
+        .orderBy('divisions.starts_on', ob => ob.desc().nullsLast())
+        .orderBy('divisions.ends_on', ob => ob.desc().nullsLast())
+        .orderBy('divisions.id')
+      if (visible != null)
+        query = query.where('divisions.id', 'in', [...visible])
       if (teamIds != null) {
-        query = query.where('id', 'in', eb =>
+        query = query.where('divisions.id', 'in', eb =>
           eb
             .selectFrom('division_teams')
             .select('division_teams.division_id')
@@ -174,6 +184,10 @@ export function divisionRoutes(
             division.league_id == null
               ? null
               : (leagueLogos.get(division.league_id) ?? null),
+          season:
+            division.seasonId == null || division.seasonName == null
+              ? null
+              : { id: division.seasonId, name: division.seasonName },
           ...(counts.get(division.id) ?? { teams: 0, games: 0, videos: 0 })
         }))
       )

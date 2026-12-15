@@ -7,7 +7,8 @@ import {
   asObject,
   asOptional,
   asString,
-  asValue
+  asValue,
+  type ObjectCleaner
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
@@ -19,12 +20,13 @@ import {
 } from './playerNamePrivacy'
 import { asPlayingTimeRules } from './playingTimeRules'
 import { asRole } from './roles'
+import { asSeasonRef, type SeasonRef } from './seasons'
 
 const nullable =
   <T>(clean: (raw: unknown) => T) =>
   (raw: unknown): T | null =>
     raw == null ? null : clean(raw)
-export const asPublicGroup = asObject({
+const cleanPublicGroup = asObject({
   id: asString,
   kind: asLiteral('league', 'division', 'team'),
   name: asString,
@@ -42,9 +44,27 @@ export const asPublicGroup = asObject({
    * it has none of its own; null for a team or a league, and absent on older
    * servers.
    */
-  leaguePictureUrl: asOptional(nullable(asString), null)
+  leaguePictureUrl: asOptional(nullable(asString), null),
+  /**
+   * A division's season; null for a league, a team or a division with no
+   * league, and absent on older servers.
+   */
+  season: asOptional(nullable(asSeasonRef), null),
+  /** True when a division's dates are its own rather than its season's. */
+  datesOverridden: asOptional(asBoolean, false)
 })
-export type PublicGroup = ReturnType<typeof asPublicGroup>
+/**
+ * A group as every public answer carries it. The cleaner always fills
+ * `season` and `datesOverridden`; a group built by hand may leave them out.
+ */
+export type PublicGroup = Omit<
+  ReturnType<typeof cleanPublicGroup>,
+  'season' | 'datesOverridden'
+> & {
+  season?: SeasonRef | null
+  datesOverridden?: boolean
+}
+export const asPublicGroup: ObjectCleaner<PublicGroup> = cleanPublicGroup
 /**
  * A row of a public search or suggestion: a group, and for a team the divisions
  * it is in, newest first, and its staff as public short names, coaches first.

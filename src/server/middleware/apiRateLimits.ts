@@ -79,15 +79,20 @@ export function apiCost(method: string, path: string): ApiCost {
       method !== 'HEAD' &&
       /^\/(node\/ownership-preflight|leagues\/[^/]+\/(umpire-settings|umpire-requirements|umpire-division-priority|umpires))$/.test(
         p
-      ))
+      )) ||
+    // A copy makes a division and its schedule settings per source division;
+    // a sort rewrites the league's division order, as the umpire priority does.
+    (method !== 'GET' &&
+      method !== 'HEAD' &&
+      /^\/seasons\/[^/]+\/(copy-divisions|division-order)$/.test(p))
   )
     return 'expensive'
 
   if (
-    /^\/(teams|leagues|divisions|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
+    /^\/(teams|leagues|divisions|seasons|events|users|venues|live|locations|location-suggestions|openapi\.json)$/.test(
       p
     ) ||
-    /^\/(teams|leagues|divisions|games|players)\/[^/]+$/.test(p) ||
+    /^\/(teams|leagues|divisions|seasons|games|players)\/[^/]+$/.test(p) ||
     /^\/me\/(home|offline-scoring|groups|roles|affiliations|notifications(\/summary)?)$/.test(
       p
     ) ||
