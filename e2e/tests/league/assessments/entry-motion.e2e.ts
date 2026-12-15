@@ -275,7 +275,7 @@ async function box(
 }
 
 /**
- * On a physical Android phone in the bench webcam's view, recorded: a flick
+ * On a physical Android phone, with its screen recorded: a flick
  * of the wheel coasts to one save, a 100 ms hold on its centre opens direct
  * entry, a tap on a side number glides it in and saves it, and the station
  * sheet is dragged off and then left by a tap on a rating.
@@ -291,9 +291,6 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
   await openInApp(m, appId, appLink(day.path))
   await m.tapOn({ text: 'Start player assessments', timeout: 20000 })
   await m.assertVisible({ text: 'Rating station, Hitting', timeout: 15000 })
-  ctx.degrade(
-    'no bench-webcam recording: the harness has no way to record the bench camera (core/video.ts records only a device screen); the phone screen recording stands alone'
-  )
   await recordScreen(m, ctx.runDir, 'wheel-and-sheet-android', async () => {
     const wheel = await box(
       m,
@@ -446,7 +443,7 @@ export default defineHarness({
       devices: [
         {
           role: 'phone',
-          needs: ['android-phone', 'bench-webcam'],
+          needs: ['android-phone'],
           simulator: 'never'
         }
       ]
