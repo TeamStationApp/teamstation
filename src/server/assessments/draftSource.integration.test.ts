@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { draftRatings } from '../../common/draftRatings'
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -134,7 +135,19 @@ describe('an assessment as a live draft source', function () {
       value: 0,
       contributors: 1
     })
-    await setup('PATCH', '', { state: 'completed' })
+    // An open source still takes corrections, so a draft reads it as editable.
+    const open = await read([imported])
+    expect(open.assessment.state).eq('open')
+    expect(
+      draftRatings(open.assessment.players, [open]).editableSources
+    ).deep.eq([{ id: source, name: open.assessment.name }])
+    const completed = await f.h.request(
+      'PATCH',
+      path + '/' + source,
+      { version, state: 'completed' },
+      101
+    )
+    expect(completed.status).eq(409)
     expect(await entry(imported, 'arm', 4, 1)).eq(200)
     expect((await read([imported])).players[0].combined.arm.value).eq(4)
     await setup('PATCH', '', { state: 'closed' })
@@ -143,6 +156,9 @@ describe('an assessment as a live draft source', function () {
     expect(closed.assessment.state).eq('closed')
     expect(closed.players[0].combined.arm.value).eq(4)
     expect(closed.assessment.closedBy).is.a('string')
+    expect(
+      draftRatings(closed.assessment.players, [closed]).editableSources
+    ).deep.eq([])
     for (const query of [
       async () => await read([]),
       async () => await read([imported], f.leagueB)
