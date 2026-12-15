@@ -281,6 +281,8 @@ async function lateLeagueRead(ctx: HarnessContext): Promise<void> {
   const cdp = await navigation.web.page.createCDPSession()
   try {
     await navigation.go(`/groups/league/${navigationLeague.id}`)
+    // A league page opens on its first tab; its divisions have a tab of their own.
+    await navigation.press('Divisions', 'tab')
     await navigation.text(divisionName)
     // Only the league's own read is held, once; everything else goes on.
     let held: { requestId: string; networkId?: string } | undefined
