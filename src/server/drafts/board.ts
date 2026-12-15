@@ -10,10 +10,14 @@ import { leagueAgeOn } from '../../common/leagueAge'
 import {
   type DraftBoard,
   type DraftSummary,
+  type DraftTeamPage,
   teamOnTurn
 } from '../../common/leagueDrafts'
 import { lockPlayerEdits } from '../admin/people'
-import { draftTeamEligible } from '../assessments/candidates'
+import {
+  draftTeamCandidates,
+  draftTeamEligible
+} from '../assessments/candidates'
 import { readPlayerRegistrations } from '../assessments/playerRegistrations'
 import { readDraftSource } from '../assessments/results'
 import type { Actor } from '../auth/sessions'
@@ -22,10 +26,12 @@ import { anyOf } from '../db/anyOf'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { canAdminister } from '../groups/rights'
+import type { SpaceSettings } from '../media/spacesHls'
 import { rowsOfPeople } from '../teams/teamStaff'
 import { shortNamesOf } from '../users/nameBook'
 import { readerOf } from '../users/readerNames'
 import { survivorsOf } from '../users/survivors'
+import { teamLines } from './teamLines'
 import {
   availablePoolIds,
   type DraftRow,
@@ -235,10 +241,12 @@ export async function readDraftBoard(
             .select(['id', 'birth_year', 'birth_month'])
             .where('id', '=', anyOf([...new Set(survivors.values())]))
             .execute()
+    // The birthdays are read by survivor already: no second merge walk.
     const registrations = await readPlayerRegistrations(
       trx,
       leagueId,
-      birthdays.map(person => person.id)
+      birthdays.map(person => person.id),
+      { survivors: true }
     )
     const ages = new Map(
       birthdays.map(p => [
@@ -283,4 +291,28 @@ export async function readDraftBoard(
       )
     }
   })
+}
+
+/**
+ * Draft setup's Add teams: a page of the season's eligible teams
+ * (`draftTeamCandidates`), each with the picture, city line and associations
+ * the Search screen draws a team with (`teamLines`).
+ */
+export async function draftTeamSearch(
+  db: Kysely<Database>,
+  actor: Actor,
+  space: SpaceSettings,
+  query: Record<string, unknown>
+): Promise<DraftTeamPage> {
+  const page = await draftTeamCandidates(db, actor, query)
+  const lines = await teamLines(
+    db,
+    actor,
+    space,
+    page.items.map(item => item.id)
+  )
+  return {
+    items: page.items.map(item => ({ ...item, ...lines.get(item.id)! })),
+    nextCursor: page.nextCursor
+  }
 }
