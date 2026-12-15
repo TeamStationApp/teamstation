@@ -12,6 +12,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import { datesOf } from '../venues/venues'
 import { seasonLeagueId } from './setup'
 
 type Db = Kysely<Database>
@@ -22,7 +23,14 @@ export async function practiceSettingsOf(
 ): Promise<PracticeSettings> {
   const row = await db
     .selectFrom('season_practice_settings')
-    .select(['field_ids', 'practice_minutes', 'same_slot', 'blocks'])
+    .select([
+      'field_ids',
+      'practice_minutes',
+      'same_slot',
+      'blocks',
+      'blackouts',
+      'timed_blackouts'
+    ])
     .where('season_id', '=', seasonId)
     .executeTakeFirst()
   return asPracticeSettings(
@@ -32,7 +40,9 @@ export async function practiceSettingsOf(
           fieldIds: row.field_ids,
           practiceMinutes: row.practice_minutes,
           sameSlot: row.same_slot,
-          blocks: row.blocks
+          blocks: row.blocks,
+          blackouts: datesOf(row.blackouts),
+          timedBlackouts: row.timed_blackouts ?? []
         }
   )
 }
@@ -74,6 +84,8 @@ export async function savePracticeSettings(
       practice_minutes: settings.practiceMinutes,
       same_slot: settings.sameSlot,
       blocks: JSON.stringify(settings.blocks),
+      blackouts: settings.blackouts,
+      timed_blackouts: JSON.stringify(settings.timedBlackouts),
       updated_at: clock.now()
     }
     await trx

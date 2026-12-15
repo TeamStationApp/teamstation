@@ -10,8 +10,6 @@ export interface PracticeBlock {
   hours: WeekdayHours[]
   weekdayPractices: number
   weekendPractices: number
-  blackouts: string[]
-  timedBlackouts: TimedBlackout[]
 }
 
 export interface PracticeSettings {
@@ -19,6 +17,9 @@ export interface PracticeSettings {
   practiceMinutes: number
   sameSlot: boolean
   blocks: PracticeBlock[]
+  /** Days closed to the season's practices in every date window. */
+  blackouts: string[]
+  timedBlackouts: TimedBlackout[]
 }
 
 export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
@@ -60,11 +61,7 @@ function asPracticeBlock(raw: unknown): PracticeBlock {
     until,
     hours,
     weekdayPractices: count(raw.weekdayPractices, 7),
-    weekendPractices: count(raw.weekendPractices, 2),
-    blackouts: asBlackouts(raw.blackouts === undefined ? [] : raw.blackouts),
-    timedBlackouts: asTimedBlackouts(
-      raw.timedBlackouts === undefined ? [] : raw.timedBlackouts
-    )
+    weekendPractices: count(raw.weekendPractices, 2)
   }
 }
 
@@ -76,7 +73,9 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
     fieldIds = [],
     practiceMinutes = 90,
     sameSlot = true,
-    blocks: supplied = []
+    blocks: supplied = [],
+    blackouts = [],
+    timedBlackouts = []
   } = raw
   if (
     !Array.isArray(fieldIds) ||
@@ -107,5 +106,12 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
     if (blocks[i].from <= blocks[i - 1].until)
       throw new TypeError('Practice date windows can’t overlap')
   }
-  return { fieldIds: [...new Set(fieldIds)], practiceMinutes, sameSlot, blocks }
+  return {
+    fieldIds: [...new Set(fieldIds)],
+    practiceMinutes,
+    sameSlot,
+    blocks,
+    blackouts: asBlackouts(blackouts),
+    timedBlackouts: asTimedBlackouts(timedBlackouts)
+  }
 }

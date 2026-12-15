@@ -23,7 +23,9 @@ const chosen = asPracticeSettings({
       weekdayPractices: 1,
       weekendPractices: 0
     }
-  ]
+  ],
+  blackouts: ['2027-01-18', '2027-01-19'],
+  timedBlackouts: [{ date: '2027-02-01', start: '16:00', end: '17:30' }]
 })
 
 describe('practice settings storage', () => {
@@ -35,13 +37,17 @@ describe('practice settings storage', () => {
       await withQueryReplies(
         query => {
           expect(query.parameters).deep.equals(['season'])
+          expect(query.sql).includes('"blackouts", "timed_blackouts"')
           return saved
             ? [
                 {
                   field_ids: chosen.fieldIds,
                   practice_minutes: chosen.practiceMinutes,
                   same_slot: false,
-                  blocks: chosen.blocks
+                  blocks: chosen.blocks,
+                  // A date column can answer with dates, in any order.
+                  blackouts: [new Date(2027, 0, 19), '2027-01-18'],
+                  timed_blackouts: chosen.timedBlackouts
                 }
               ]
             : []
@@ -81,6 +87,31 @@ describe('practice settings storage', () => {
           if (query.sql.startsWith('insert into "season_practice_settings"')) {
             expect(query.sql).includes('on conflict ("season_id") do update')
             expect(query.parameters).includes(JSON.stringify(selected.blocks))
+            // Both blackout lists are written whole, an empty one too, in a
+            // new row and over a stored one alike.
+            const lists = {
+              blackouts: selected.blackouts,
+              timed_blackouts: JSON.stringify(selected.timedBlackouts)
+            }
+            const [inserted, updated] = query.sql.split('do update set')
+            const columns = /\(([^)]+)\) values/.exec(inserted)![1]
+            expect(
+              Object.fromEntries(
+                columns
+                  .split(', ')
+                  .map((name, i) => [
+                    name.replaceAll('"', ''),
+                    query.parameters[i]
+                  ])
+              )
+            ).deep.includes(lists)
+            expect(
+              Object.fromEntries(
+                [...updated.matchAll(/"(\w+)" = \$(\d+)/g)].map(
+                  ([, name, at]) => [name, query.parameters[Number(at) - 1]]
+                )
+              )
+            ).deep.includes(lists)
             steps.push('write')
             return []
           }

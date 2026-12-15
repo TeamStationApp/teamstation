@@ -21,15 +21,20 @@ import {
   tapText
 } from './seasonStages'
 
-/** Browser build actions and signed-in read-backs shared by the practices and send scenarios. */
+/**
+ * Browser build actions and signed-in read-backs shared by the practices and
+ * send scenarios. The browser opens at `size`: a screenshot is taken at the
+ * size it opened with, whatever a later resize says.
+ */
 export async function openPracticeWorld(
-  ctx: HarnessContext
+  ctx: HarnessContext,
+  { size = DESKTOP }: { size?: { width: number; height: number } } = {}
 ): Promise<StageWeb & { on: (date: string) => string }> {
   const world = await openStageWeb(ctx, 'practice', {
-    size: DESKTOP,
+    size,
     emulation: { observeNetwork: true }
   })
-  await world.web.resize(DESKTOP)
+  await world.web.resize(size)
   const start = world.manifest.practiceStartsOn
   if (start == null) throw new Error('The practice fixture has no calendar')
   return { ...world, on: practiceCalendar(start) }

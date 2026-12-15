@@ -885,11 +885,11 @@ async function practiceHours(ctx: HarnessContext): Promise<void> {
         until: on('2027-03-14'),
         hours: [{ weekday: 1, start: '00:00', end: '24:00' }],
         weekdayPractices: 1,
-        weekendPractices: 0,
-        blackouts: [],
-        timedBlackouts: []
+        weekendPractices: 0
       }
-    ]
+    ],
+    blackouts: [],
+    timedBlackouts: []
   })
   await visit(stagePaths(ids).season(season))
   await tapText(web, 'Practices')

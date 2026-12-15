@@ -6,7 +6,21 @@
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
 - added: Test infrastructure: two stream faults, `frozen-video` and `no-audio`, freeze a player's picture or take its sound away, and the account, schedule, umpires and playback specs each name the faults they catch, so a fault run shows which check turned it red; a scenario that runs past its ceiling now ends with a result and its fault cleared, and what it asks after that is refused
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
+- added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
+- added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
+- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
+- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours for each practice date window and one list of practice blackout dates.
+- added: Venue owners can create practice-only fields by leaving every game size unchecked.
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
+- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
+- added: Games respect timed blackout periods on venues, fields and seasons.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
+- changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
+- changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
+- changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
+- fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 
 ## 1.6.0 (2026-12-11)
 
@@ -17,22 +31,9 @@
 - changed: Director, Cameraman and Distributor develop builds publish under a dotted app id (`director.develop`, `cameraman.develop`, `distributor.develop`).
 - changed: Test infrastructure: the scoring screen's legacy browser tests (controls and layout, home runs and choices, corrections, rosters and defense, field plays, ground outs, runner outs, the offline queue and the others) and the assistant-coaches test run as Mason specs, one per behaviour, that drive the page only through Mason and wait on conditions instead of fixed sleeps; the legacy browser harness they used is gone
 - added: Builds: a Mason build run can ask for `holdInputStrip`, which makes a develop test build that draws every touch into a strip on screen for the slow-motion test; it publishes under its own `holdInputStrip` variant, and a stable build refuses it, so it never reaches TestFlight or Google Play
-- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
-- added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
-- added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
-- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
-- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours and blackouts for each practice date window.
-- added: Venue owners can create practice-only fields by leaving every game size unchecked.
-- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
-- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
-- added: Games respect timed blackout periods on venues, fields and seasons.
 - changed: Test infrastructure: the streaming end-to-end specs (stream publisher, RTMP bench, handoff, slow motion, the two-hour soak and the others) run through teamstation-devops's runner on Mason devices and pool stacks like every other spec, so the streaming freeze is lifted
 - changed: Test infrastructure: `npm run -s e2e` no longer runs a spec or a stack: `run`, `stack`, `prepare`, `detect`, `freeze` and `coverage-merge` are gone with the legacy runner and its modules, and any command it no longer has prints the devops runner's command for the spec instead
 - changed: API: POST /auth/password and PUT /me/account/password declare the legacy client hashes and the normalized mark in the OpenAPI document, and an account whose password is already stored in its canonical form no longer accepts legacy client hashes
-- changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
-- changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
-- changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
-- changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
 - fixed: The first password sign-in from an updated app no longer cancels a password reset code mailed just before it, or tells a second device signing in at the same moment "Your password changed"
 - fixed: Signing in with a password: an address with no account can no longer get stuck answering "Password verification is busy" while real accounts sign in, and it costs the server the same work as a real account
 - fixed: Setting or changing a password: the same password typed with an accent composed in one field and as two keystrokes in the other now shows Passwords match
@@ -43,7 +44,6 @@
 - fixed: Searches on the Search tab are counted in the product analytics again, once per search, with how many results it found and never what was typed
 - fixed: Add Existing Player: typing a player's name words in any order finds them ("mar maria" finds Maria), each typed word needs a name word of its own, a player found by a full name you only see shortened ranks with the others instead of last, and a search that finds nobody answers at once; on the web, opening Add People's account results no longer logs a Back-button warning, and on iPhone those results no longer redraw at each typed key
 - fixed: Test infrastructure: the chat tests that drag during a held jump run the screen's jump start cap on the test's own clock, and a jump the reader drags over no longer lands by itself, so they no longer fail on a slow test runner
-- fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - fixed: Chat on Android: holding a message or a reply's quote opens its actions even while older messages load
 - fixed: Chat on the web and Android: scrolling up with a mouse wheel or trackpad stops following new messages
 - fixed: Chat on Android: a conversation you left near its end reopens where you were, not behind the composer and tab bar

@@ -876,18 +876,17 @@ async function seedPracticeCalendar(
       end: h.weekday === 6 || h.weekday === 0 ? '13:00' : '19:00'
     })),
     weekdayPractices: 1,
-    weekendPractices: 1,
-    blackouts: [
-      on('2027-03-29'),
-      on('2027-03-30'),
-      on('2027-03-31'),
-      on('2027-04-01'),
-      on('2027-04-02'),
-      on('2027-04-03'),
-      on('2027-04-04')
-    ],
-    timedBlackouts: []
+    weekendPractices: 1
   }
+  const blackouts = [
+    '2027-03-29',
+    '2027-03-30',
+    '2027-03-31',
+    '2027-04-01',
+    '2027-04-02',
+    '2027-04-03',
+    '2027-04-04'
+  ].map(on)
   await db
     .insertInto('season_practice_settings')
     .values(
@@ -896,7 +895,8 @@ async function seedPracticeCalendar(
         field_ids: practiceFields,
         practice_minutes: 90,
         same_slot: true,
-        blocks: JSON.stringify([block])
+        blocks: JSON.stringify([block]),
+        blackouts
       }))
     )
     .execute()

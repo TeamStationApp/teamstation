@@ -93,11 +93,17 @@ function sameJson(a: unknown, b: unknown): boolean {
   )
 }
 
+/** `shown` when `next` says the same, so what draws it does not draw again. */
+function kept<T>(shown: T, next: T): T {
+  return sameJson(shown, next) ? shown : next
+}
+
 /**
  * `next` with each window equal to the one `shown` has at its start kept as
- * `shown`'s, and in a window that changed, each list equal to the shown one
- * kept: an edit, or a save's answer (the server's parse, all new objects),
- * gives an unchanged window's card and week the props they had.
+ * `shown`'s, and each list equal to the shown one kept, a changed window's
+ * hours and the blackouts alike: an edit, or a save's answer (the server's
+ * parse, all new objects), gives an unchanged window's card and week, and
+ * unchanged blackouts, the props they had.
  */
 function keepUnchanged(
   shown: PracticeSettings,
@@ -109,17 +115,10 @@ function keepUnchanged(
       const before = shown.blocks.find(item => item.from === block.from)
       if (before == null) return block
       if (sameJson(before, block)) return before
-      return {
-        ...block,
-        hours: sameJson(before.hours, block.hours) ? before.hours : block.hours,
-        blackouts: sameJson(before.blackouts, block.blackouts)
-          ? before.blackouts
-          : block.blackouts,
-        timedBlackouts: sameJson(before.timedBlackouts, block.timedBlackouts)
-          ? before.timedBlackouts
-          : block.timedBlackouts
-      }
-    })
+      return { ...block, hours: kept(before.hours, block.hours) }
+    }),
+    blackouts: kept(shown.blackouts, next.blackouts),
+    timedBlackouts: kept(shown.timedBlackouts, next.timedBlackouts)
   }
 }
 
@@ -187,17 +186,6 @@ const PracticeBlockCard = React.memo(function PracticeBlockCard({
         value={block.hours}
         scrollToKeyboard={scrollToKeyboard}
         onChange={changeHours}
-      />
-      <BlackoutDatesEditor
-        today={block.from}
-        value={block.blackouts}
-        timedValue={block.timedBlackouts}
-        onChange={blackouts => {
-          update({ blackouts })
-        }}
-        onTimedChange={timedBlackouts => {
-          update({ timedBlackouts })
-        }}
       />
       <DangerText
         label="Remove date window"
@@ -561,13 +549,28 @@ export function SeasonPracticesScreen({
                         until: from,
                         hours: [],
                         weekdayPractices: 1,
-                        weekendPractices: 0,
-                        blackouts: [],
-                        timedBlackouts: []
+                        weekendPractices: 0
                       }
                     ]
                   }
                 })
+              }}
+            />
+            <SectionHeader
+              title="Practice blackout dates"
+              note={String(
+                settings.blackouts.length + settings.timedBlackouts.length
+              )}
+            />
+            <BlackoutDatesEditor
+              today={season.start}
+              value={settings.blackouts}
+              timedValue={settings.timedBlackouts}
+              onChange={blackouts => {
+                persist(before => ({ ...before, blackouts }))
+              }}
+              onTimedChange={timedBlackouts => {
+                persist(before => ({ ...before, timedBlackouts }))
               }}
             />
           </>

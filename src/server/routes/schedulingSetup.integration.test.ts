@@ -130,7 +130,9 @@ describe('scheduling setup routes', function () {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     }
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
@@ -151,11 +153,11 @@ describe('scheduling setup routes', function () {
           until: '2026-12-31',
           weekdayPractices: 2,
           weekendPractices: 1,
-          hours: [{ weekday: 2, start: '16:00', end: '19:00' }],
-          blackouts: ['2026-12-25'],
-          timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
+          hours: [{ weekday: 2, start: '16:00', end: '19:00' }]
         }
-      ]
+      ],
+      blackouts: ['2026-12-25'],
+      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
     }
     expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
       saved
@@ -183,6 +185,21 @@ describe('scheduling setup routes', function () {
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
     ).deep.equals({ ...saved, selectedFields })
+    // Each save replaces both blackout lists: an empty one clears what was
+    // stored, and so does one left out.
+    const { blackouts, timedBlackouts, ...unlisted } = saved
+    const cleared = { ...saved, blackouts: [], timedBlackouts: [] }
+    for (const body of [cleared, unlisted]) {
+      expect(
+        await json(await f.h.request('PUT', path, saved, 101))
+      ).deep.includes({ blackouts, timedBlackouts })
+      expect(await json(await f.h.request('PUT', path, body, 101))).deep.equals(
+        cleared
+      )
+      expect(
+        await json(await f.h.request('GET', path, undefined, 101))
+      ).deep.equals({ ...cleared, selectedFields })
+    }
   })
 
   it('saves weekly portion caps, preserves omitted fields, and validates new values', async () => {

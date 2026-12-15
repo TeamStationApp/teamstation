@@ -163,7 +163,9 @@ describe('api client scheduling setup', () => {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     }
     const reply = { ...saved, selectedFields: [] }
     const { api, calls } = client([reply, saved])

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import {
@@ -63,8 +63,11 @@ export function blackoutRangeLabel({ from, to }: DateRange): {
   }
 }
 
-/** Whole-day ranges and partial closures in calendar order. */
-export function BlackoutRangeList({
+/**
+ * Whole-day ranges and partial closures in calendar order. Memoized: a host
+ * drawing for something else, with the same lists and removes, draws no row.
+ */
+export const BlackoutRangeList = React.memo(function BlackoutRangeList({
   dates,
   timedValue = [],
   onRemove,
@@ -112,7 +115,7 @@ export function BlackoutRangeList({
       ))}
     </ActionList>
   )
-}
+})
 
 /** Blackout times are local wall times. Midnight closes the day at 24:00. */
 const halfHours = Array.from(
@@ -207,6 +210,9 @@ function BlackoutTimeRow({
   )
 }
 
+/** An editor's timed blackouts when its host has none: one list, kept. */
+const NO_SPANS: TimedBlackout[] = []
+
 /**
  * Blackout days, kept as a list of dates and shown as ranges: each range
  * removable as a whole, and a calendar that adds a range, or one day, at a
@@ -215,7 +221,7 @@ function BlackoutTimeRow({
 export function BlackoutDatesEditor({
   value,
   onChange,
-  timedValue = [],
+  timedValue = NO_SPANS,
   onTimedChange,
   disabled = false,
   empty = 'No blackout days.',
@@ -236,6 +242,28 @@ export function BlackoutDatesEditor({
   const [start, setStart] = useState('09:00')
   const [end, setEnd] = useState('17:00')
   const [error, setError] = useState('')
+  // The list's removes are kept for the editor's life, so the list draws only
+  // for its lists; each acts on the lists as they were last drawn.
+  const steps = {
+    removeRange: ({ from, to }: DateRange): void => {
+      setError('')
+      onChange(value.filter(date => date < from || date > to))
+    },
+    removeSpan: (span: TimedBlackout): void => {
+      setError('')
+      onTimedChange?.(timedValue.filter(item => item !== span))
+    }
+  }
+  const latest = useRef(steps)
+  latest.current = steps
+  const [removes] = useState(() => ({
+    range: (range: DateRange): void => {
+      latest.current.removeRange(range)
+    },
+    span: (span: TimedBlackout): void => {
+      latest.current.removeSpan(span)
+    }
+  }))
   return (
     <View style={styles.list}>
       {value.length === 0 && timedValue.length === 0 ? (
@@ -245,21 +273,9 @@ export function BlackoutDatesEditor({
           dates={value}
           timedValue={timedValue}
           onRemoveTimed={
-            disabled || onTimedChange == null
-              ? undefined
-              : span => {
-                  setError('')
-                  onTimedChange(timedValue.filter(item => item !== span))
-                }
+            disabled || onTimedChange == null ? undefined : removes.span
           }
-          onRemove={
-            disabled
-              ? undefined
-              : ({ from, to }) => {
-                  setError('')
-                  onChange(value.filter(date => date < from || date > to))
-                }
-          }
+          onRemove={disabled ? undefined : removes.range}
         />
       )}
       {error !== '' && (

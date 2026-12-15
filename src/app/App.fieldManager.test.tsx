@@ -68,6 +68,8 @@ function signedIn(canManage = true): void {
     practiceMinutes: 90,
     sameSlot: true,
     blocks: [],
+    blackouts: [],
+    timedBlackouts: [],
     selectedFields: []
   })
   proto.venue = async () => venueDetail({ fields: [venueField()] })

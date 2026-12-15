@@ -52980,13 +52980,51 @@
       "file": "e2e/tests/schedule/practices/build.e2e.ts"
     },
     {
+      "id": "schedule/practices/settings#blackouts-apart",
+      "title": "Practice date windows and blackouts persist and overlapping dates are refused",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/common/practiceSettings.ts",
+        "src/common/practiceScheduler/practiceCandidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/practices/settings",
+      "file": "e2e/tests/schedule/practices/settings.e2e.ts"
+    },
+    {
       "id": "schedule/practices/settings#blocks-and-blackouts",
       "title": "Practice date windows and blackouts persist and overlapping dates are refused",
       "kind": "e2e",
       "covers": [
         "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
         "src/server/scheduler/practiceSettings.ts",
-        "src/common/practiceSettings.ts"
+        "src/common/practiceSettings.ts",
+        "src/common/practiceScheduler/practiceCandidates.ts"
       ],
       "stack": "isolated",
       "fixtures": [

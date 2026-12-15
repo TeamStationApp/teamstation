@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
-import React, { useState } from 'react'
+import React, { act, useState } from 'react'
 
 import type { TimedBlackout } from '../../common/blackouts'
 import { rangeDates } from '../../common/venues'
@@ -267,6 +267,73 @@ describe('the blackout dates editor', () => {
     }
     expect(changes).deep.equals([spans])
     expect(text()).not.includes('Choose at most')
+  })
+
+  it('draws no row for its host drawing again with the same lists, and its removes act on the lists as they are now', async () => {
+    const span = { date: '2027-04-05', start: '13:00', end: '14:00' }
+    for (const timed of [true, false]) {
+      // The rows read the dates once each time they draw.
+      const dates = ['2027-04-02', '2027-04-03', '2027-04-10']
+      const read = dates[Symbol.iterator].bind(dates)
+      let drawn = 0
+      dates[Symbol.iterator] = () => {
+        drawn++
+        return read()
+      }
+      // Each change, with how many times the host had drawn again by then.
+      const changes: Array<[number, string[]]> = []
+      const timedChanges: Array<[number, TimedBlackout[]]> = []
+      let drawAgain: () => void = () => undefined
+      function Host(): React.ReactElement {
+        const [draws, setDraws] = useState(0)
+        const [value, setValue] = useState(dates)
+        const [spans, setSpans] = useState([span])
+        drawAgain = () => {
+          setDraws(count => count + 1)
+        }
+        return (
+          <BlackoutDatesEditor
+            value={value}
+            onChange={next => {
+              changes.push([draws, next])
+              setValue(next)
+            }}
+            today="2027-04-01"
+            {...(timed && {
+              timedValue: spans,
+              onTimedChange: next => {
+                timedChanges.push([draws, next])
+                setSpans(next)
+              }
+            })}
+          />
+        )
+      }
+      await mount(<Host />)
+      expect(rows()).length(timed ? 3 : 2)
+      const before = drawn
+      expect(before).greaterThan(0)
+      for (let again = 0; again < 2; again++)
+        await act(async () => {
+          drawAgain()
+        })
+      expect(drawn).equals(before)
+      // The rows drawn at first still remove through the host as it is now.
+      await press('Remove blackout Saturday, April 10, 2027')
+      expect(changes).deep.equals([[2, ['2027-04-02', '2027-04-03']]])
+      await press('Add blackout dates')
+      await chooseDateRange('2027-04-20', '2027-04-20')
+      await press(
+        'Remove blackout Friday, April 2, 2027 – Saturday, April 3, 2027'
+      )
+      expect(changes.at(-1)).deep.equals([2, ['2027-04-20']])
+      if (timed) {
+        await press('Remove blackout Monday, April 5, 2027, 1:00 PM – 2:00 PM')
+        expect(timedChanges).deep.equals([[2, []]])
+      }
+      expect(rows()).deep.equals(['Apr 202027'])
+      await unmount()
+    }
   })
 
   it('lists ranges to read only, with no remove and no add', async () => {

@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import { addDays } from '../../common/calendarDates'
 import {
   asPracticeSettings,
   type PracticeBlock,
@@ -30,6 +31,7 @@ import {
   weekProps,
   weeksProps
 } from '../../test/weekDom'
+import { BlackoutRangeList } from '../components/BlackoutDatesEditor'
 import { SeasonPracticesScreen } from './SeasonPracticesScreen'
 
 const HOURS = 'Practice hours'
@@ -96,6 +98,69 @@ function recorded(
   return sent
 }
 
+/**
+ * Holds the client's saves until the step it answers with, which lets them
+ * answer as the server does: its own parse, all new objects.
+ */
+function holdSaves(client: TeamStationClient): () => Promise<void> {
+  const save = client.savePracticeSettings.bind(client)
+  let release: () => void = () => undefined
+  let pending = Promise.resolve()
+  const hold = (): void => {
+    pending = new Promise<void>(resolve => {
+      release = resolve
+    })
+  }
+  hold()
+  client.savePracticeSettings = async (id, next) => {
+    await pending
+    return structuredClone(await save(id, next))
+  }
+  return async () => {
+    await act(async () => {
+      release()
+      await pending
+    })
+    hold()
+    await settle(0)
+  }
+}
+
+/** Each window's card: the one component given its block and actions. */
+function cards(): Array<Record<string, unknown>> {
+  return committedProps(
+    HOURS,
+    (_, props) => 'block' in props && 'update' in props && 'remove' in props
+  )
+}
+
+/** The practice blackouts' list: its props as it last drew. */
+function blackoutList(): Record<string, unknown> {
+  const found = committedProps(
+    HOURS,
+    fiber => fiber.elementType === BlackoutRangeList
+  )
+  expect(found).length(1)
+  return found[0]
+}
+
+/** The practice blackouts' header, by its title as the page shows it. */
+function blackoutHeader(): HTMLElement {
+  const title = [...document.querySelectorAll<HTMLElement>('div')].find(
+    node =>
+      node.children.length === 0 &&
+      node.textContent === 'PRACTICE BLACKOUT DATES'
+  )
+  expect(title, 'the practice blackouts’ header').not.equals(undefined)
+  return title!.parentElement!
+}
+
+/** The count beside the practice blackouts' header. */
+function blackoutCount(): string | null | undefined {
+  return blackoutHeader().querySelector('[data-testid="settings-pill-count"]')
+    ?.textContent
+}
+
 async function show(client: TeamStationClient): Promise<void> {
   await mount(
     <SeasonPracticesScreen
@@ -147,10 +212,12 @@ describe('season practice settings', () => {
       until: '2027-02-09',
       hours: [{ weekday: 1, start: '00:00', end: '24:00' }],
       weekdayPractices: 2,
-      weekendPractices: 1,
-      blackouts: ['2027-02-04', '2027-02-05'],
-      timedBlackouts: [{ date: '2027-02-06', start: '09:00', end: '17:00' }]
+      weekendPractices: 1
     })
+    expect(read().blackouts).deep.equals(['2027-02-04', '2027-02-05'])
+    expect(read().timedBlackouts).deep.equals([
+      { date: '2027-02-06', start: '09:00', end: '17:00' }
+    ])
     await tapText('Add date window')
     expect(read().blocks[1].from).equals('2027-02-10')
     await press('Date range')
@@ -161,8 +228,83 @@ describe('season practice settings', () => {
     await show(client)
     expect(dayOn(HOURS, 'Monday')).equals(true)
     expect(dayHours(HOURS, 'Monday')).equals('12:00 AM to 12:00 AM')
+    expect(text()).includes('Feb 4 – Feb 5 · 2 days')
+    expect(text()).includes('Feb 6, 9:00 AM – 5:00 PM')
     await tapLabel('Remove date window 2')
     expect(read().blocks).length(1)
+    // The blackouts are the season's: a window going leaves them.
+    expect(read().blackouts).length(2)
+  })
+  it('lists the season’s practice blackouts once, after its windows, with their count', async () => {
+    const window = { hours: [], weekdayPractices: 1, weekendPractices: 0 }
+    const { client, read } = fixture(
+      asPracticeSettings({
+        blocks: [
+          { ...window, from: '2027-04-01', until: '2027-04-30' },
+          { ...window, from: '2027-05-01', until: '2027-05-31' }
+        ]
+      })
+    )
+    await show(client)
+    const blocks = [1, 2].map(n =>
+      document.querySelector<HTMLElement>(
+        `[data-testid="practice-block-${n}"]`
+      )!
+    )
+    for (const block of blocks)
+      expect(block.textContent).not.matches(/blackout/i)
+    expect(
+      blocks[1].compareDocumentPosition(blackoutHeader()) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).greaterThan(0)
+    expect(blackoutCount()).equals('0')
+    expect(
+      [...document.querySelectorAll('[role="button"]')].filter(
+        node => node.textContent === 'Add blackout dates'
+      )
+    ).length(1)
+    // The calendar opens on the season's first month, not a window's or today's.
+    await press('Add blackout dates')
+    expect(hasLabel('2027-02-02')).equals(true)
+    expect(hasLabel('2027-04-15')).equals(false)
+    await chooseDateRange('2027-02-26', '2027-03-03')
+    expect(blackoutCount()).equals('6')
+    await press('Add blackout dates')
+    await tapLabel('All day')
+    await tapLabel('2027-02-09')
+    await tapText('Use this range')
+    expect(blackoutCount()).equals('7')
+    const span = { date: '2027-02-09', start: '09:00', end: '17:00' }
+    expect(read()).deep.includes({
+      blackouts: [
+        '2027-02-26',
+        '2027-02-27',
+        '2027-02-28',
+        '2027-03-01',
+        '2027-03-02',
+        '2027-03-03'
+      ],
+      timedBlackouts: [span]
+    })
+    expect(read().blocks.map(block => Object.keys(block).sort())).deep.equals(
+      Array(2).fill([
+        'from',
+        'hours',
+        'until',
+        'weekdayPractices',
+        'weekendPractices'
+      ])
+    )
+    for (const block of blocks)
+      expect(block.textContent).not.matches(/blackout/i)
+    await press(
+      'Remove blackout Friday, February 26, 2027 – Wednesday, March 3, 2027'
+    )
+    expect(read()).deep.includes({ blackouts: [], timedBlackouts: [span] })
+    expect(blackoutCount()).equals('1')
+    await press('Remove blackout Tuesday, February 9, 2027, 9:00 AM – 5:00 PM')
+    expect(read().timedBlackouts).deep.equals([])
+    expect(text()).includes('No blackout days.')
   })
   it('keeps a date window’s range row title whole beside its range', async () => {
     const { client } = fixture(
@@ -360,11 +502,7 @@ describe('season practice settings', () => {
             until: '2027-02-15',
             hours: [monday],
             weekdayPractices: 1,
-            weekendPractices: 0,
-            blackouts: ['2027-02-10'],
-            timedBlackouts: [
-              { date: '2027-02-11', start: '18:00', end: '19:00' }
-            ]
+            weekendPractices: 0
           }
         ]
       })
@@ -380,12 +518,6 @@ describe('season practice settings', () => {
       await pending
       return structuredClone(await save(id, next))
     }
-    // Each window's card: the one component given its block and actions.
-    const cards = (): Array<Record<string, unknown>> =>
-      committedProps(
-        HOURS,
-        (_, props) => 'block' in props && 'update' in props && 'remove' in props
-      )
     const [first, second] = cards()
     const [firstWeek, secondWeek] = weeksProps(HOURS)
     // The first window's stepper: its card draws; the second's does not, and
@@ -421,7 +553,7 @@ describe('season practice settings', () => {
       2, 1
     ])
     // The second window's stepper draws its card alone, which keeps its
-    // hours and blackouts as they were, so its week does not draw.
+    // hours as they were, so its week does not draw.
     const [, secondStepper] = document.querySelectorAll<HTMLElement>(
       '[aria-label="Increase Weekend practices per week"]'
     )
@@ -435,12 +567,137 @@ describe('season practice settings', () => {
     const [before, after] = [second.block, edited[1].block] as PracticeBlock[]
     expect(after.weekendPractices).equals(1)
     expect(after.hours).equals(before.hours)
-    expect(after.blackouts).equals(before.blackouts)
-    expect(after.timedBlackouts).equals(before.timedBlackouts)
     expect(weeksProps(HOURS)[1].value).equals(secondWeek.value)
     expect(read().blocks.map(block => block.weekendPractices)).deep.equals([
       0, 1
     ])
+  })
+  it('draws no window’s card for a practice blackout added or removed, and its week only to read busy', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({
+        blocks: [
+          ...ONE_WINDOW.blocks,
+          { ...ONE_WINDOW.blocks[0], from: '2027-02-09', until: '2027-02-15' }
+        ]
+      })
+    )
+    await show(client)
+    const answer = holdSaves(client)
+    const drawn = cards()
+    expect(drawn).length(2)
+    const hours = weeksProps(HOURS).map(week => week.value)
+    const keepsWindows = async (change: () => Promise<void>): Promise<void> => {
+      await change()
+      for (const saving of [true, false]) {
+        const now = cards()
+        expect(now).length(2)
+        now.forEach((card, index) => {
+          expect(card).equals(drawn[index])
+        })
+        const weeks = weeksProps(HOURS)
+        expect(weeks.map(week => week.saving)).deep.equals([saving, saving])
+        weeks.forEach((week, index) => {
+          expect(week.value).equals(hours[index])
+        })
+        if (saving) await answer()
+      }
+    }
+    await keepsWindows(async () => {
+      await press('Add blackout dates')
+      await chooseDateRange('2027-02-10', '2027-02-11')
+    })
+    await keepsWindows(async () => {
+      await press('Add blackout dates')
+      await tapLabel('All day')
+      await tapLabel('2027-02-12')
+      await tapText('Use this range')
+    })
+    expect(read()).deep.includes({
+      blackouts: ['2027-02-10', '2027-02-11'],
+      timedBlackouts: [{ date: '2027-02-12', start: '09:00', end: '17:00' }]
+    })
+    await keepsWindows(async () => {
+      await press(
+        'Remove blackout Wednesday, February 10, 2027 – Thursday, February 11, 2027'
+      )
+    })
+    await keepsWindows(async () => {
+      await press(
+        'Remove blackout Friday, February 12, 2027, 9:00 AM – 5:00 PM'
+      )
+    })
+    expect(read()).deep.includes({ blackouts: [], timedBlackouts: [] })
+  })
+  it('draws no blackout for an edit elsewhere or its save', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({
+        ...ONE_WINDOW,
+        // Two dozen rows: twenty single days and four parts of a day.
+        blackouts: Array.from({ length: 20 }, (_, i) =>
+          addDays('2027-03-01', i * 2)
+        ),
+        timedBlackouts: Array.from({ length: 4 }, (_, i) => ({
+          date: addDays('2027-05-01', i),
+          start: '18:00',
+          end: '19:00'
+        }))
+      })
+    )
+    await show(client)
+    const answer = holdSaves(client)
+    const list = blackoutList()
+    const rows = (): number =>
+      document.querySelectorAll('[aria-label^="Remove blackout "]').length
+    expect(rows()).equals(24)
+    const edits: Array<() => Promise<void>> = [
+      async () => {
+        await tapLabel('Increase Weekday practices per week')
+      },
+      async () => {
+        await tapLabel('Practice area')
+      },
+      async () => {
+        await tapLabel('Practice length')
+        await tapLabel('120 minutes')
+      },
+      async () => {
+        await tapLabel('Prefer same night each week')
+      },
+      async () => {
+        await toggleDay(HOURS, 'Tuesday')
+        await leaveWeek()
+        await settle(1600)
+      },
+      async () => {
+        await tapText('Add date window')
+      }
+    ]
+    for (const edit of edits) {
+      const before = read()
+      await edit()
+      // Gone out, and not answered.
+      expect(read()).equals(before)
+      expect(weeksProps(HOURS)[0].saving).equals(true)
+      expect(blackoutList()).equals(list)
+      await answer()
+      expect(read()).not.equals(before)
+      expect(weeksProps(HOURS)[0].saving).equals(false)
+      expect(blackoutList()).equals(list)
+    }
+    expect(read()).deep.includes({
+      fieldIds: ['field'],
+      practiceMinutes: 120,
+      sameSlot: false
+    })
+    // Removing one draws the list, once: its save's answer says the same.
+    await press('Remove blackout Monday, March 1, 2027')
+    const removed = blackoutList()
+    expect(removed).not.equals(list)
+    expect(rows()).equals(23)
+    await answer()
+    expect(blackoutList()).equals(removed)
+    expect(read().blackouts).length(19)
+    expect(read().timedBlackouts).length(4)
   })
   it('saves a burst pending as the screen goes, typed or toggled', async () => {
     const { client, read } = fixture(ONE_WINDOW)

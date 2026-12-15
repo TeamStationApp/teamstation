@@ -154,8 +154,8 @@ export function* practiceWeekSteps(
         return field === undefined ? [] : [field]
       })
     const duration = season.settings.practiceMinutes * 60_000
+    const closed = new Set(season.settings.blackouts)
     for (const block of season.settings.blocks) {
-      const closed = new Set(block.blackouts)
       const hours = new Map(block.hours.map(h => [h.weekday, h]))
       const firstMonday = addDays(
         block.from,
@@ -245,7 +245,7 @@ export function* practiceWeekSteps(
             const allowed = subtractIntervals(
               open,
               timedBlackoutIntervals(
-                block.timedBlackouts,
+                season.settings.timedBlackouts,
                 season.timezone,
                 date
               )

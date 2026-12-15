@@ -40,7 +40,9 @@ describe('practice preparation calendar', () => {
       fieldIds: ['f', 'deleted', 'missing'],
       practiceMinutes: 90,
       sameSlot: false,
-      blocks: [{ from: '2026-11-01', until: '2027-03-23' }]
+      blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
+      blackouts: ['2027-03-08'],
+      timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
     }))
     const shared = {
       timezone: 'America/New_York',
@@ -202,6 +204,11 @@ describe('practice preparation calendar', () => {
         ])
         expect(teamNames).deep.equals({ mine: 'Hawks' })
         expect(seasonNames).deep.equals({ s: 'Spring' })
+        expect(input.seasons[0].settings).deep.includes({
+          blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
+          blackouts: ['2027-03-08'],
+          timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
+        })
         expect(input.fields).length(1)
         expect(input.fields[0].availability.blackouts).deep.equals([
           '2027-03-03'
@@ -254,7 +261,9 @@ describe('practice preparation calendar', () => {
       fieldIds: [],
       practiceMinutes: 60,
       sameSlot: true,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     }))
     mock.method(calendar, 'occupancy', async () => [])
     mock.method(calendar, 'teamEventHolds', async () => ({
@@ -321,7 +330,9 @@ describe('practice preparation calendar', () => {
       fieldIds: [],
       practiceMinutes: 30,
       sameSlot: false,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     }))
     const coach = mock.method(snapshots, 'headCoachesOf', async () => ({}))
     await withQueryReplies(
@@ -353,11 +364,11 @@ describe('practice preparation calendar', () => {
           until: '2030-03-01',
           weekdayPractices: 1,
           weekendPractices: 0,
-          hours: [],
-          blackouts: [],
-          timedBlackouts: []
+          hours: []
         }
-      ]
+      ],
+      blackouts: [],
+      timedBlackouts: []
     }))
     await withQueryReplies([['from "season_teams"', []]], async db => {
       await assert.rejects(practiceInput(db, actor, 'L', ['s'], clock), {

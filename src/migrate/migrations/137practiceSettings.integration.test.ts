@@ -46,11 +46,39 @@ describe('season practice settings migration', function () {
       "insert into season_practice_settings(season_id) values ('sea_one')"
     )
     const result = await pool.query(
-      "select field_ids,practice_minutes,same_slot,blocks from season_practice_settings where season_id='sea_one'"
+      "select field_ids,practice_minutes,same_slot,blocks,blackouts::text[] as blackouts,timed_blackouts from season_practice_settings where season_id='sea_one'"
     )
     expect(result.rows).deep.equals([
-      { field_ids: [], practice_minutes: 90, same_slot: true, blocks: [] }
+      {
+        field_ids: [],
+        practice_minutes: 90,
+        same_slot: true,
+        blocks: [],
+        blackouts: [],
+        timed_blackouts: []
+      }
     ])
+    await pool.query(
+      `update season_practice_settings set blackouts='{2027-04-12,2027-04-13}',
+        timed_blackouts='[{"date":"2027-04-14","start":"16:00","end":"17:30"}]'`
+    )
+    expect(
+      (
+        await pool.query(
+          'select blackouts::text[] as blackouts,timed_blackouts from season_practice_settings'
+        )
+      ).rows
+    ).deep.equals([
+      {
+        blackouts: ['2027-04-12', '2027-04-13'],
+        timed_blackouts: [{ date: '2027-04-14', start: '16:00', end: '17:30' }]
+      }
+    ])
+    for (const column of ['blackouts', 'timed_blackouts'])
+      await assert.rejects(
+        pool.query(`update season_practice_settings set ${column}=null`),
+        { code: '23502' }
+      )
     await assert.rejects(
       pool.query('update season_practice_settings set practice_minutes=45'),
       { code: '23514' }

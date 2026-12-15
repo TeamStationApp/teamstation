@@ -28,9 +28,7 @@ const block = {
   until: '2027-03-07',
   hours,
   weekdayPractices: 1,
-  weekendPractices: 0,
-  blackouts: [],
-  timedBlackouts: []
+  weekendPractices: 0
 }
 const p = {
   key: 'one',
@@ -54,7 +52,9 @@ const snapshot: calendars.PracticeSnapshot = {
           fieldIds: ['f'],
           sameSlot: true,
           practiceMinutes: 90,
-          blocks: [block]
+          blocks: [block],
+          blackouts: [],
+          timedBlackouts: []
         }
       }
     ],

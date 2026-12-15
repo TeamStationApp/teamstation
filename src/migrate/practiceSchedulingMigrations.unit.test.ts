@@ -59,7 +59,15 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     "delete from game_field_warnings where kind='practiceConflict'"
   )
   expect(appliedSql).includes('drop table practice_previews')
-  expect(appliedSql).includes('create table season_practice_settings')
+  // A season's practice blackouts are its own, beside its date windows.
+  const practiceSettings = ddl.find(sql =>
+    sql.includes('create table season_practice_settings')
+  )
+  expect(practiceSettings).includes("blocks jsonb not null default '[]'")
+  expect(practiceSettings).includes("blackouts date[] not null default '{}'")
+  expect(practiceSettings).includes(
+    "timed_blackouts jsonb not null default '[]'"
+  )
   expect(appliedSql).includes('drop table season_practice_settings')
   expect(appliedSql).includes('primary key (league_id, field_id)')
   expect(appliedSql).includes('drop table league_field_windows')

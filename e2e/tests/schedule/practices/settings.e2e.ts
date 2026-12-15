@@ -1,5 +1,7 @@
 import { expect } from 'chai'
 
+import { gameCalendarDay } from '../../../../src/common/gameTime'
+import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
@@ -9,13 +11,19 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  buildPracticeRun,
+  openPracticeWorld,
+  selectSeasons
+} from '../../../rigs/schedule/practiceRuns'
+import {
   calendarTo,
   DESKTOP,
+  scrollTo,
   setDay,
-  tapTarget,
   tapUncovered,
   toPageEnd,
-  weekKey
+  weekKey,
+  weekSaved
 } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
@@ -47,6 +55,8 @@ async function range(
   await tapText(web, 'Use this range')
 }
 const blockCss = (n: number): string => `[data-testid="practice-block-${n}"]`
+/** The section's header, as the page shows it. */
+const PRACTICE_BLACKOUTS = 'PRACTICE BLACKOUT DATES'
 async function setHours(
   web: WebSession,
   n: number,
@@ -139,15 +149,11 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   await pageHolds(web, 'Mar 7, 2027 – May 15, 2027')
   await setCount(web, 2, 'Weekday practices per week', 1)
   await setCount(web, 2, 'Weekend practices per week', 0)
-  await tapTarget(web.m, {
-    css: blockCss(2) + ' [role="button"]',
-    text: 'Add blackout dates'
-  })
+  // The season's one list of practice blackouts, after its windows.
+  await pageHolds(web, PRACTICE_BLACKOUTS)
+  await tapText(web, 'Add blackout dates')
   await range(web, '2027-03-30', '2027-04-03')
-  await tapTarget(web.m, {
-    css: blockCss(2) + ' [role="button"]',
-    text: 'Add blackout dates'
-  })
+  await tapText(web, 'Add blackout dates')
   await tapLabel(web, 'All day')
   await date(web, '2027-04-14')
   await tapLabel(web, '2027-04-14')
@@ -187,16 +193,22 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
         from: '2027-03-07',
         until: '2027-05-15',
         weekdayPractices: 1,
-        weekendPractices: 0,
-        blackouts: [
-          '2027-03-30',
-          '2027-03-31',
-          '2027-04-01',
-          '2027-04-02',
-          '2027-04-03'
-        ],
-        timedBlackouts: [{ date: '2027-04-14', start: '16:00', end: '17:30' }]
+        weekendPractices: 0
       })
+      expect(saved.blocks[1]).not.to.have.any.keys(
+        'blackouts',
+        'timedBlackouts'
+      )
+      expect(saved.blackouts).deep.equals([
+        '2027-03-30',
+        '2027-03-31',
+        '2027-04-01',
+        '2027-04-02',
+        '2027-04-03'
+      ])
+      expect(saved.timedBlackouts).deep.equals([
+        { date: '2027-04-14', start: '16:00', end: '17:30' }
+      ])
     }
   })
   await web.m.takeScreenshot(ctx.artifact('season-practices.png'))
@@ -230,6 +242,145 @@ async function setCount(
     await getBlock(web, n, (i < count ? 'Increase ' : 'Decrease ') + label)
 }
 
+/**
+ * A week closed in the season's one list of practice blackouts, from the
+ * `practice` stage: listed once, after both date windows and in neither, and
+ * a build places no practice on its days.
+ */
+async function blackoutsApart(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx, {
+    size: { width: 1280, height: 1200 }
+  })
+  const { web, ids, manifest, visit, on } = world
+  const season = ids.playoffs
+  const path = '/seasons/' + season + '/practice-settings'
+  const week = {
+    hours: [1, 2, 3, 4, 5].map(weekday => ({
+      weekday,
+      start: '16:00',
+      end: '19:00'
+    })),
+    weekdayPractices: 1,
+    weekendPractices: 0
+  }
+  await api(web, 'PUT', path, {
+    fieldIds: [manifest.ids.practiceNorth, manifest.ids.practiceSouth],
+    practiceMinutes: 90,
+    sameSlot: true,
+    blocks: [
+      { ...week, from: on('2027-03-01'), until: on('2027-03-28') },
+      { ...week, from: on('2027-03-29'), until: on('2027-04-25') }
+    ],
+    // The world's closed week goes with the settings this replaces.
+    blackouts: [],
+    timedBlackouts: []
+  })
+  // Monday to Friday of the second window's third week.
+  const closed = [
+    '2027-04-12',
+    '2027-04-13',
+    '2027-04-14',
+    '2027-04-15',
+    '2027-04-16'
+  ].map(on)
+  await visit(stagePaths(ids).season(season))
+  await tapText(web, 'Practices')
+  await web.page.waitForSelector(blockCss(2), { timeout: 15000 })
+  await pageHolds(web, PRACTICE_BLACKOUTS)
+  await tapText(web, 'Add blackout dates')
+  await range(web, closed[0], closed[4])
+  const spoken = new Intl.DateTimeFormat('en', {
+    timeZone: 'UTC',
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric'
+  })
+  const label =
+    'Remove blackout ' +
+    [closed[0], closed[4]]
+      .map(day => spoken.format(new Date(day + 'T12:00:00Z')))
+      .join(' – ')
+  await web.page.waitForSelector(labelCss(label), { timeout: 15000 })
+  // The windows' weeks read busy until the save is answered.
+  await weekSaved(web.page)
+  await ctx.checkpoint('blackouts-apart', {
+    readBack: async () => {
+      const shown = await web.page.evaluate((last: string) => {
+        const open = (node: Element): boolean =>
+          node.closest('[aria-hidden="true"]') === null
+        const windows = Array.from(
+          document.querySelectorAll('[data-testid^="practice-block-"]')
+        ).filter(open)
+        const end = document.querySelector(last)
+        return {
+          windows: windows.map(node => String(node.textContent)),
+          listed: Array.from(
+            document.querySelectorAll('[aria-label^="Remove blackout "]')
+          )
+            .filter(open)
+            .map(node => ({
+              label: String(node.getAttribute('aria-label')),
+              inWindow: windows.some(item => item.contains(node)),
+              afterWindows:
+                end !== null &&
+                (end.compareDocumentPosition(node) &
+                  Node.DOCUMENT_POSITION_FOLLOWING) !==
+                  0
+            }))
+        }
+      }, blockCss(2))
+      expect(shown.listed).deep.equals([
+        { label, inWindow: false, afterWindows: true }
+      ])
+      expect(shown.windows).length(2)
+      for (const text of shown.windows) expect(text).not.matches(/blackout/i)
+      const saved = await api<PracticeSettings>(web, 'GET', path)
+      expect(saved.blackouts).deep.equals(closed)
+      expect(saved.timedBlackouts).deep.equals([])
+      expect(saved.blocks).length(2)
+      for (const block of saved.blocks)
+        expect(block).not.to.have.any.keys('blackouts', 'timedBlackouts')
+    }
+  })
+  // The last window's card, with the blackouts under it.
+  await scrollTo(web.m, { css: blockCss(2) }, 'start')
+  await web.m.waitForAnimationToEnd()
+  await web.m.takeScreenshot(ctx.artifact('practice-blackouts-after.png'))
+
+  await selectSeasons(world, [season])
+  const { id } = await buildPracticeRun(world)
+  await ctx.checkpoint('blackout-shortfall', {
+    readBack: async () => {
+      const run = await api<PracticePreview>(
+        web,
+        'GET',
+        '/practice-previews/' + id
+      )
+      const days = run.practices
+        .filter(practice => practice.seasonId === season)
+        .map(practice =>
+          gameCalendarDay(practice.startAt, run.timezones[season])
+        )
+      expect(days.filter(day => closed.includes(day))).deep.equals([])
+      // The second window's other weeks still have theirs.
+      expect(days.some(day => day > closed[4])).equals(true)
+      const short = run.shortfalls.filter(line => line.cause === 'blackout')
+      expect(short.map(line => line.teamId)).to.have.members(
+        Object.keys(run.teamNames)
+      )
+      for (const line of short)
+        expect(line).includes({
+          seasonId: season,
+          weekOf: closed[0],
+          part: 'weekdays',
+          wanted: 1,
+          placed: 0
+        })
+    }
+  })
+}
+
 export default defineHarness({
   id: 'schedule/practices/settings',
   title:
@@ -237,8 +388,10 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/SeasonPracticesScreen.tsx',
+    'src/app/components/BlackoutDatesEditor.tsx',
     'src/server/scheduler/practiceSettings.ts',
-    'src/common/practiceSettings.ts'
+    'src/common/practiceSettings.ts',
+    'src/common/practiceScheduler/practiceCandidates.ts'
   ],
   stack: 'isolated',
   fixtures: ['auto-scheduler-season'],
@@ -254,5 +407,8 @@ export default defineHarness({
   guards: [],
   faults: [],
   manual: false,
-  scenarios: { 'blocks-and-blackouts': blocksAndBlackouts }
+  scenarios: {
+    'blocks-and-blackouts': blocksAndBlackouts,
+    'blackouts-apart': blackoutsApart
+  }
 })

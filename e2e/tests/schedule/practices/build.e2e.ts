@@ -225,11 +225,11 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
         until: calendarDate('2027-04-11'),
         hours,
         weekdayPractices: 1,
-        weekendPractices: 0,
-        blackouts: [],
-        timedBlackouts: []
+        weekendPractices: 0
       }
-    ]
+    ],
+    blackouts: [],
+    timedBlackouts: []
   }
   const path = '/seasons/' + season + '/practice-settings'
   // Publish Fridays first. Extending the block opens earlier weekdays while
@@ -362,11 +362,11 @@ async function headCoachAcrossLeagues(ctx: HarnessContext): Promise<void> {
         until: date,
         hours: [{ weekday: 2, start: '22:00', end: '23:30' }],
         weekdayPractices: 1,
-        weekendPractices: 0,
-        blackouts: [],
-        timedBlackouts: []
+        weekendPractices: 0
       }
-    ]
+    ],
+    blackouts: [],
+    timedBlackouts: []
   })
   await selectSeasons(world, [ids.playoffs])
   async function switchCoachRule(enabled: boolean): Promise<void> {
@@ -585,11 +585,11 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
           until: date,
           hours: [{ weekday: 6, start: '14:00', end: '15:30' }],
           weekdayPractices: 0,
-          weekendPractices: 1,
-          blackouts: [],
-          timedBlackouts: []
+          weekendPractices: 1
         }
-      ]
+      ],
+      blackouts: [],
+      timedBlackouts: []
     })
   }
   async function practiceOn(date: string): Promise<string> {

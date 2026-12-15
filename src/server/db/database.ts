@@ -1327,6 +1327,8 @@ export interface SeasonPracticeSettingsTable {
   practice_minutes: Generated<number>
   same_slot: Generated<boolean>
   blocks: ColumnType<unknown, string | undefined, string>
+  blackouts: CalendarDates
+  timed_blackouts: ColumnType<unknown, string | undefined, string>
   updated_at: Generated<Date>
 }
 

@@ -13,9 +13,7 @@ const block = {
   until: '2027-03-06',
   hours: [{ weekday: 6, start: '08:00', end: '13:00' }],
   weekdayPractices: 2,
-  weekendPractices: 1,
-  blackouts: ['2027-02-06'],
-  timedBlackouts: [{ date: '2027-02-13', start: '09:00', end: '10:30' }]
+  weekendPractices: 1
 }
 
 describe('a season’s practice settings', () => {
@@ -35,7 +33,9 @@ describe('a season’s practice settings', () => {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     })
     expect(
       asPracticeSettings({
@@ -70,7 +70,7 @@ describe('a season’s practice settings', () => {
     }
     expect(
       asPracticeSettings({ practiceMinutes: 30, blocks: [single] }).blocks[0]
-    ).deep.equals({ ...single, blackouts: [], timedBlackouts: [] })
+    ).deep.equals(single)
     for (const from of ['2027-02-02', '2027-02-24', '2027-03-06'])
       expect(() =>
         asPracticeSettings({ blocks: [block, { ...next, from }] })
@@ -101,13 +101,62 @@ describe('a season’s practice settings', () => {
       { weekdayPractices: -1 },
       { weekendPractices: 3 },
       { weekendPractices: 0.5 },
-      { blackouts: ['yesterday'] },
       { hours: [{ weekday: 1, start: '16:05', end: '17:00' }] },
-      { hours: [{ weekday: 1, start: '16:00', end: '17:15' }] },
-      { timedBlackouts: [{ date: '2027-02-13', start: '09:15', end: '10:30' }] }
+      { hours: [{ weekday: 1, start: '16:00', end: '17:15' }] }
     ])
       expect(() =>
         asPracticeSettings({ blocks: [{ ...block, ...badBlock }] })
       ).throws(TypeError)
+  })
+  it('cleans and limits the season’s blackouts, each list empty when its key is missing', () => {
+    const span = { date: '2027-02-13', start: '09:00', end: '10:30' }
+    const later = { ...span, start: '17:00', end: '24:00' }
+    expect(
+      asPracticeSettings({
+        blackouts: ['2027-03-10', '2027-02-06', '2027-03-10'],
+        timedBlackouts: [later, { ...span, note: 'dropped' }, span]
+      })
+    ).deep.includes({
+      blackouts: ['2027-02-06', '2027-03-10'],
+      timedBlackouts: [span, later]
+    })
+    expect(asPracticeSettings({ blackouts: ['2027-02-06'] })).deep.includes({
+      blackouts: ['2027-02-06'],
+      timedBlackouts: []
+    })
+    expect(asPracticeSettings({ timedBlackouts: [span] })).deep.includes({
+      blackouts: [],
+      timedBlackouts: [span]
+    })
+    const year = Array.from({ length: 367 }, (_, i) => addDays('2027-01-01', i))
+    const spans = year.map(date => ({ ...span, date }))
+    const full = asPracticeSettings({
+      blackouts: year.slice(1),
+      timedBlackouts: spans.slice(1)
+    })
+    expect(full.blackouts).length(366)
+    expect(full.timedBlackouts).length(366)
+    for (const bad of [
+      { blackouts: year },
+      { blackouts: ['yesterday'] },
+      { blackouts: null },
+      { timedBlackouts: spans },
+      { timedBlackouts: [{ ...span, start: '09:15' }] },
+      { timedBlackouts: null }
+    ])
+      expect(() => asPracticeSettings(bad)).throws(TypeError)
+  })
+  it('does not read a blackout list given on a date window', () => {
+    const settings = asPracticeSettings({
+      blocks: [
+        {
+          ...block,
+          blackouts: ['2027-02-06'],
+          timedBlackouts: [{ date: '2027-02-13', start: '09:00', end: '10:30' }]
+        }
+      ]
+    })
+    expect(settings.blocks).deep.equals([block])
+    expect(settings).deep.includes({ blackouts: [], timedBlackouts: [] })
   })
 })

@@ -59,11 +59,11 @@ function setup(
               hours: hours(),
               weekdayPractices: 1,
               weekendPractices: 0,
-              blackouts: [],
-              timedBlackouts: [],
               ...block
             }
-          ]
+          ],
+          blackouts: [],
+          timedBlackouts: []
         }
       }
     ],
@@ -550,18 +550,85 @@ describe('building weekly team practices', () => {
       hours: hours([1]),
       weekdayPractices: 1
     }
-    const closed = setup({ ...block, blackouts: [monday] })
+    const closed = setup(block)
+    closed.seasons[0].settings.blackouts = [monday]
     expect(buildPractices(closed).shortfalls[0].cause).equals('blackout')
-    const limited = setup({
-      ...block,
-      timedBlackouts: [{ date: monday, start: '16:30', end: '18:30' }]
-    })
+    const limited = setup(block)
+    limited.seasons[0].settings.timedBlackouts = [
+      { date: monday, start: '16:30', end: '18:30' }
+    ]
     expect(buildPractices(limited).shortfalls[0].cause).equals('noFieldTime')
     const busy = setup(block)
     busy.teamBusy = [
       { teamIds: ['A'], start: ms(monday, '16:00'), end: ms(monday, '19:00') }
     ]
     expect(buildPractices(busy).shortfalls[0].cause).equals('teamBusy')
+  })
+  it('closes a season’s blackout dates and times in every date window', () => {
+    const input = setup({ hours: hours([1], '16:00', '17:30') })
+    const season = input.seasons[0]
+    const [first] = season.settings.blocks
+    // Three windows of one week, a practice possible each Monday alone.
+    season.settings.blocks = [0, 7, 14].map(days => ({
+      ...first,
+      from: addDays(monday, days),
+      until: addDays(monday, days + 6)
+    }))
+    const starts = (): string[] =>
+      buildPractices(input).practices.map(p => p.startAt.slice(0, 10))
+    expect(starts()).deep.equals([monday, '2027-03-08', '2027-03-15'])
+    const open = buildPractices(input).practices
+    season.settings.blackouts = [monday, '2027-03-15']
+    expect(starts()).deep.equals(['2027-03-08'])
+    expect(practiceConflicts(input, open)).deep.equals(
+      [open[0], open[2]].map(p => p.key)
+    )
+    season.settings.blackouts = []
+    season.settings.timedBlackouts = [monday, '2027-03-08'].map(date => ({
+      date,
+      start: '17:00',
+      end: '18:00'
+    }))
+    expect(starts()).deep.equals(['2027-03-15'])
+  })
+  it('moves a week’s practice off a closed weekday, and is short only when all five are closed', () => {
+    const input = setup({ hours: hours([1, 2, 3, 4, 5]) })
+    const season = input.seasons[0]
+    const [first] = season.settings.blocks
+    season.settings.blocks = [0, 14].map(days => ({
+      ...first,
+      from: addDays(monday, days),
+      until: addDays(monday, days + 13)
+    }))
+    season.settings.blackouts = ['2027-03-22']
+    const moved = buildPractices(input)
+    expect(moved.shortfalls).deep.equals([])
+    expect(moved.practices.map(p => p.startAt.slice(0, 10))).deep.equals([
+      monday,
+      '2027-03-08',
+      '2027-03-15',
+      '2027-03-23'
+    ])
+    season.settings.blackouts = [0, 1, 2, 3, 4].map(day =>
+      addDays('2027-03-22', day)
+    )
+    const short = buildPractices(input)
+    expect(short.practices.map(p => p.startAt.slice(0, 10))).deep.equals([
+      monday,
+      '2027-03-08',
+      '2027-03-15'
+    ])
+    expect(short.shortfalls).deep.equals([
+      {
+        seasonId: 'spring',
+        teamId: 'A',
+        weekOf: '2027-03-22',
+        part: 'weekdays',
+        wanted: 1,
+        placed: 0,
+        cause: 'blackout'
+      }
+    ])
   })
   it('intersects the two time zones and local blackout and field windows, including notBefore', () => {
     const input = setup({ until: monday, hours: hours([1], '16:00', '19:00') })

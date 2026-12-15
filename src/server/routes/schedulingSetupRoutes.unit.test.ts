@@ -145,7 +145,9 @@ describe('season practice settings HTTP routes', () => {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
-      blocks: []
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
     }
     const check = mock.method(
       rights,

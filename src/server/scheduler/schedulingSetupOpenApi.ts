@@ -48,22 +48,30 @@ const practiceSettings = {
             description: 'Practice hours use 30-minute steps in local time.'
           },
           weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
-          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 },
-          blackouts: {
-            type: 'array',
-            items: { type: 'string', format: 'date' },
-            maxItems: 366
-          },
-          timedBlackouts: timedBlackoutsSchema
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 }
         }
       }
-    }
+    },
+    blackouts: {
+      type: 'array',
+      items: { type: 'string', format: 'date' },
+      maxItems: 366,
+      default: []
+    },
+    timedBlackouts: { ...timedBlackoutsSchema, default: [] }
   }
 }
 
 export const savedPractices = {
   ...practiceSettings,
-  required: ['fieldIds', 'practiceMinutes', 'sameSlot', 'blocks']
+  required: [
+    'fieldIds',
+    'practiceMinutes',
+    'sameSlot',
+    'blocks',
+    'blackouts',
+    'timedBlackouts'
+  ]
 }
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */

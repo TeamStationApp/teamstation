@@ -9,6 +9,8 @@ create table season_practice_settings (
   practice_minutes integer not null default 90 check (practice_minutes between 30 and 240 and practice_minutes % 30 = 0),
   same_slot boolean not null default true,
   blocks jsonb not null default '[]',
+  blackouts date[] not null default '{}',
+  timed_blackouts jsonb not null default '[]',
   updated_at timestamptz not null default now()
 );
 `,
