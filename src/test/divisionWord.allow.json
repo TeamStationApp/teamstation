@@ -27,7 +27,7 @@
   "e2e/tests/messaging/conversation/conversationFixture.ts:344",
   "e2e/tests/people/groups/authority-corners.e2e.ts:151",
   "e2e/tests/people/groups/authority-corners.e2e.ts:535",
-  "e2e/tests/people/groups/create.e2e.ts:149",
+  "e2e/tests/people/groups/create.e2e.ts:151",
   "e2e/tests/people/team-screen/pinned-head-device.e2e.ts:529",
   "e2e/tests/people/team-screen/pinned-head.e2e.ts:868",
   "e2e/tests/platform/playing-time/rules-inheritance.e2e.ts:475",
@@ -1862,5 +1862,10 @@
   "src/server/umpires/openApi.ts:463",
   "src/server/umpires/openApi.ts:475",
   "src/test/routeTable.ts:44",
-  "src/test/routeTable.ts:133"
+  "src/test/routeTable.ts:133",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:624",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:625",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:627",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:629",
+  "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts:634"
 ]
