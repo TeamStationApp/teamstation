@@ -40,7 +40,7 @@ async function reviewRows(
   id: string,
   rows: RegistrationRow[]
 ): Promise<EnrollmentReview[]> {
-  const eligible = await eligiblePoolPlayer(trx, actor, leagueId)
+  const eligible = eligiblePoolPlayer(leagueId)
   const assigned = await trx
     .selectFrom('assessment_players')
     .select(['user_id', 'number'])
