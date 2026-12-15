@@ -94,7 +94,8 @@ export default defineHarness({
         await shown(admin.page, 'Photo saved.')
       }
       await visit(ctx, admin, `/venues/${venueId}`)
-      // An empty venue's Add field is a whole row, with no header Add.
+      // The venue's Add field is a whole row under its Main field, with no
+      // header Add.
       await until(
         admin.page,
         `[...document.querySelectorAll('[aria-label="Add field"]')].map(node => node.textContent).join('|') === 'addAdd fieldchevron_right'`

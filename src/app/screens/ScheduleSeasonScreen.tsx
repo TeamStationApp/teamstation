@@ -13,7 +13,7 @@ import {
   setupFieldDetail,
   type SetupSeason
 } from '../../common/seasonScheduling'
-import { FIELD_SIZES, fieldSizeLabel } from '../../common/venues'
+import { FIELD_SIZES, fieldSizeLabel, placeLabel } from '../../common/venues'
 import {
   Button,
   HandoffView,
@@ -525,7 +525,7 @@ export function ScheduleSeasonScreen({
                     style={!compatible ? styles.unavailable : undefined}
                   >
                     <CheckRow
-                      label={`${field.name}, ${field.venueName}`}
+                      label={placeLabel(field)}
                       detail={setupFieldDetail(field)}
                       checked={settings.fieldIds?.includes(field.id) ?? false}
                       disabled={busy || !compatible}
@@ -553,7 +553,7 @@ export function ScheduleSeasonScreen({
                       settings.fieldIds?.includes(field.id) === true && (
                         <DangerText
                           label="Remove selection"
-                          accessibilityLabel={`Remove unavailable selection ${field.name}`}
+                          accessibilityLabel={`Remove unavailable selection ${placeLabel(field)}`}
                           disabled={busy}
                           onPress={() => {
                             save(
@@ -575,7 +575,7 @@ export function ScheduleSeasonScreen({
                     {!field.ours && setup.addedFieldIds.includes(field.id) && (
                       <DangerText
                         label="Remove"
-                        accessibilityLabel={`Remove ${field.name}, ${field.venueName} from the list`}
+                        accessibilityLabel={`Remove ${placeLabel(field)} from the list`}
                         disabled={busy}
                         onPress={() => {
                           run(async () => {

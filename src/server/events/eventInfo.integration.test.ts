@@ -1652,7 +1652,8 @@ describe('real event info and guardian attendance', function () {
       name: 'Field 1',
       size: '50/70',
       latitude: 40.0212,
-      longitude: -75.2191
+      longitude: -75.2191,
+      byVenue: false
     }
     expect((await info(gameId)).field).deep.equals(field)
     const location = async (): Promise<Record<string, unknown>> =>

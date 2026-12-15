@@ -37,7 +37,7 @@ describe('practice preparation calendar', () => {
   it('reads the run and outside coach’s teams, pending game days, pre-game buffer, team and field holds', async () => {
     mock.method(setup, 'seasonRows', async () => [ownSeason])
     mock.method(settings, 'practiceSettingsOf', async () => ({
-      fieldIds: ['f', 'deleted', 'missing'],
+      fieldIds: ['f', 'deleted', 'missing', 'main'],
       practiceMinutes: 90,
       sameSlot: false,
       blocks: [{ from: '2026-11-01', until: '2027-03-23' }],
@@ -58,11 +58,30 @@ describe('practice preparation calendar', () => {
         new Map([
           [
             'f',
-            { id: 'f', name: 'North', availability: shared, deleted: false }
+            {
+              id: 'f',
+              name: 'North',
+              venueName: 'Example Park',
+              byVenue: false,
+              availability: shared,
+              deleted: false
+            }
           ],
           [
             'deleted',
             { id: 'deleted', name: 'Old', availability: shared, deleted: true }
+          ],
+          // A venue's only field, still its Main field.
+          [
+            'main',
+            {
+              id: 'main',
+              name: 'Main field',
+              venueName: 'Bayside Lot',
+              byVenue: true,
+              availability: shared,
+              deleted: false
+            }
           ]
         ])
     )
@@ -209,7 +228,11 @@ describe('practice preparation calendar', () => {
           blackouts: ['2027-03-08'],
           timedBlackouts: [{ date: '2027-03-09', start: '16:00', end: '17:30' }]
         })
-        expect(input.fields).length(1)
+        // Each practice's place is named with its venue, or by the venue alone.
+        expect(input.fields.map(field => [field.id, field.name])).deep.equals([
+          ['f', 'Example Park/North'],
+          ['main', 'Bayside Lot']
+        ])
         expect(input.fields[0].availability.blackouts).deep.equals([
           '2027-03-03'
         ])

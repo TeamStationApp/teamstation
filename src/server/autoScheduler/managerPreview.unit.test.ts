@@ -118,10 +118,12 @@ describe('manager-aware preview decisions without a database', () => {
         }
       ]
     }))
+    // The venue's only field, still its Main field: its venue alone names it.
     mock.method(
       facts,
       'fieldFacts',
-      async () => new Map([[venue.id, { ...venue, switchMs: 0 }]])
+      async () =>
+        new Map([[venue.id, { ...venue, byVenue: true, switchMs: 0 }]])
     )
     const restriction = {
       fieldId: venue.id,
@@ -253,6 +255,11 @@ describe('manager-aware preview decisions without a database', () => {
             expect(
               ruleContext(result, []).fields.get(venue.id)?.availability
             ).deep.equals(availability)
+            expect(result.engine.fields[0].byVenue).equals(true)
+            expect(result.fields[0].byVenue).equals(true)
+            expect(
+              ruleContext(result, []).fields.get(venue.id)?.byVenue
+            ).equals(true)
             expect(result.engine.required?.[0].key).equals('replaced:old')
             expect(result.engine.headCoaches).deep.equals(managers)
             const byKey = new Map(

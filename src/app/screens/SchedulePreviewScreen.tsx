@@ -25,7 +25,12 @@ import {
   type PublishedState,
   type SchedulePreview
 } from '../../common/schedulePreviews'
-import { type FieldSize, fieldSizeLabel } from '../../common/venues'
+import {
+  type FieldSize,
+  fieldSizeLabel,
+  placeLabel,
+  placeWhere
+} from '../../common/venues'
 import { WEEKDAYS } from '../../common/weeklyHours'
 import {
   Button,
@@ -400,7 +405,7 @@ export function SchedulePreviewScreen({
     const matchup = `${teamName(game.awayTeamId)} at ${teamName(game.homeTeamId)}`
     confirmation.open({
       title: 'Reject this game?',
-      detail: `${matchup}, ${gameTimeLabel(game, field?.timezone)}${field == null ? '' : `, ${field.name}, ${field.venueName}`}. ${published ? 'It is listed for rescheduling.' : 'Recalculate places it again; everything else stays.'}`,
+      detail: `${matchup}, ${gameTimeLabel(game, field?.timezone)}${field == null ? '' : `, ${placeLabel(field)}`}. ${published ? 'It is listed for rescheduling.' : 'Recalculate places it again; everything else stays.'}`,
       label: 'Reject',
       sheetLabel: 'Reject this game',
       dismissLabel: 'Keep this game',
@@ -894,18 +899,14 @@ function AddGameSheet({
           {row('Season', season?.name ?? 'Choose', 'season')}
           {row('Home', name(homeTeamId), 'home')}
           {row('Away', name(awayTeamId), 'away')}
-          {row(
-            'Field',
-            field == null ? 'Choose' : `${field.name}, ${field.venueName}`,
-            'field'
-          )}
+          {row('Field', field == null ? 'Choose' : placeLabel(field), 'field')}
           {row('Size', size == null ? 'Choose' : fieldSizeLabel(size), 'size')}
           {row('Date', date ?? 'Choose', 'date')}
           {row('Start', time == null ? 'Choose' : clockLabel(time), 'time')}
           <Text style={styles.formNote}>
             {field == null
               ? 'The date and start are local to the field you choose.'
-              : `The date and start are local to ${field.name} at ${field.venueName}.`}
+              : `The date and start are local to ${placeWhere(field)}.`}
           </Text>
           <CheckRow
             label="Exhibition game"
@@ -979,7 +980,7 @@ function AddGameSheet({
                   ?.fieldIds?.includes(item.id) ?? true
             )
             .map(item => ({
-              label: `${item.name}, ${item.venueName}`,
+              label: placeLabel(item),
               onPress: () => {
                 setFieldId(item.id)
                 setSize(item.sizes.length === 1 ? item.sizes[0] : undefined)

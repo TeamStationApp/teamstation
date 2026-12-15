@@ -187,7 +187,7 @@ async function builtInFieldTime(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Add game')
   await pageHolds(web, 'The date and start are local to the field you choose.')
   await tapLabel(web, 'Field: Choose')
-  await tapText(web, `Field 1, ${names.park}`)
+  await tapText(web, `${names.park}/Field 1`)
   await pageHolds(
     web,
     `The date and start are local to Field 1 at ${names.park}.`

@@ -11,13 +11,19 @@ import {
 } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
-import { asFieldSize, asWeeklyHours, fieldSizeLabel } from '../../common/venues'
+import {
+  asFieldSize,
+  asWeeklyHours,
+  fieldSizeLabel,
+  placeWhere
+} from '../../common/venues'
 import { asWindowPeriods } from '../../common/windowPeriods'
 import type { Database, GamesTable } from '../db/database'
 import { readOnce } from '../db/readOnce'
 import { type Clock, realClock } from '../groups/requests'
 import { schedulingRecipients } from '../groups/rights'
 import { gameFieldWindowsOf } from './leagueFieldWindows'
+import { byVenueSql } from './mainFields'
 import { collides, occupancy, teamEventHolds } from './occupancy'
 import { recordNotice } from './venueNotices'
 import { venueDefaults } from './venues'
@@ -54,6 +60,11 @@ export interface FieldFacts {
   id: string
   name: string
   venueName: string
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it.
+   */
+  byVenue: boolean
   sizes: string[]
   deleted: boolean
   switchMs: number
@@ -94,7 +105,8 @@ async function readFieldFacts(
       'venue_fields.windows',
       'venue_fields.blackouts',
       'venue_fields.timed_blackouts',
-      'venue_fields.deleted_at'
+      'venue_fields.deleted_at',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where('venue_fields.id', 'in', fieldIds)
     .execute()
@@ -105,6 +117,7 @@ async function readFieldFacts(
         id: row.field_id,
         name: row.field_name,
         venueName: row.name,
+        byVenue: row.by_venue === true,
         sizes: row.sizes,
         deleted: row.deleted_at != null,
         switchMs: row.size_switch_minutes * 60 * 1000,
@@ -159,7 +172,7 @@ export async function warningsOf(
   for (const game of live) {
     const field = facts.get(game.field_id!)
     if (field == null || field.sizes.length === 0) continue
-    const where = `${field.name} at ${field.venueName}`
+    const where = placeWhere(field)
     const warnings = result.get(game.id)!
     if (field.deleted) {
       warnings.push({
@@ -204,7 +217,7 @@ export async function warningsOf(
       warnings.push({
         kind: 'practiceConflict',
         otherRef: practice.key,
-        message: `A practice is booked on ${field.name} from ${time.format(practice.start)} to ${time.format(practice.end)}`
+        message: `A practice is booked on ${field.byVenue ? field.venueName : field.name} from ${time.format(practice.start)} to ${time.format(practice.end)}`
       })
     }
     for (const other of bookings) {

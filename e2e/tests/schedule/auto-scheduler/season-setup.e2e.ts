@@ -123,7 +123,7 @@ export default defineHarness({
       await tapLabel(m, `${regular}: Set constraints`)
       await at(page, /\/scheduler\/seasons\//)
       await shown(page, 'Check the teams that play only exhibition games')
-      await tapLabel(m, `Field 1, ${named.park}`)
+      await tapLabel(m, `${named.park}/Field 1`)
       for (const name of ['Otters', 'Herons']) {
         await tapLabel(m, named.team(name))
         await shown(page, `${named.team(name)} saved.`)

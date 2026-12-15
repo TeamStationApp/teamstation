@@ -80,6 +80,8 @@ async function verifyPublishedTeamCalendars(
     ).length
   ).greaterThan(0)
   await pageHolds(web, 'SHORTFALLS')
+  // The preview's first practice rows, each naming its place as Venue/Field.
+  await web.m.takeScreenshot(ctx.artifact('practice-preview-rows-after.png'))
   await web.m.scrollUntilVisible({
     element: { text: 'SHORTFALLS' },
     centerElement: true
@@ -183,8 +185,10 @@ async function verifyPublishedTeamCalendars(
     await visit('/teams/' + team + '?tab=schedule')
     await pageHolds(web, 'Practice')
     const practice = stored.find(p => p.team_id === team)!
-    const field = preview.fieldNames[String(practice.field_id)]
-    await pageHolds(web, world.names.park + ' · ' + field)
+    // The preview names each practice's place as the schedule does: Venue/Field.
+    const place = preview.fieldNames[String(practice.field_id)]
+    expect(place.startsWith(world.names.park + '/')).equals(true)
+    await pageHolds(web, place)
     if (team === ids.team('Hawks')) {
       await web.m.scrollUntilVisible({
         element: { text: 'Practice' },
@@ -192,7 +196,7 @@ async function verifyPublishedTeamCalendars(
       })
       await web.m.takeScreenshot(ctx.artifact('team-schedule-after.png'))
       await visit('/games/' + String(practice.id) + '?tab=info')
-      await pageHolds(web, world.names.park + ' · ' + field)
+      await pageHolds(web, place)
     }
   }
   const guest = await ctx.browser(DESKTOP)
@@ -684,7 +688,7 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   // Put the comparison screenshot's original fixture game on this diamond in
   // the real Game Settings form, the same way a coach changes a manual game.
   await visit('/games/' + ids.g1 + '/settings')
-  await tapLabel(web, 'Field: ' + park + ', Field 1, 50/70')
+  await tapLabel(web, 'Field: ' + park + '/Field 1, 50/70')
   await pageHolds(web, 'Choose field')
   await fillLabel(web, 'Search venues', park)
   await tapUncovered(web.m, labelCss(park + ', ' + venue.address))

@@ -307,6 +307,28 @@ describe('auto-scheduler-season world', function () {
       ])
     }
     expect(world.ids.parkField).equals(undefined)
+    // The park comes with the sizeless Main field every new venue gets.
+    expect(
+      await the()
+        .selectFrom('venue_fields')
+        .select(['name', 'sizes', 'deleted_at'])
+        .where('venue_id', '=', world.ids.parkVenue)
+        .execute()
+    ).deep.equals([{ name: 'Main field', sizes: [], deleted_at: null }])
+    for (const stage of ['fields', 'games', 'setup', 'practice']) {
+      // Field 1 is that Main field's row, so the venue holds no other.
+      const rows = await the()
+        .selectFrom('venue_fields')
+        .select('id')
+        .where('venue_id', '=', world.ids[`${stage}Venue`])
+        .where('name', 'not like', '%practice area')
+        .orderBy('name')
+        .execute()
+      expect(
+        rows.map(row => row.id),
+        stage
+      ).deep.equals([world.ids[`${stage}Field`], world.ids[`${stage}FieldTwo`]])
+    }
     for (const stage of ['fields', 'games', 'setup']) {
       const field = await the()
         .selectFrom('venue_fields')
@@ -427,6 +449,36 @@ describe('auto-scheduler-season world', function () {
       venue_id: world.ids.harborVenue,
       sizes: ['50/70']
     })
+  })
+
+  it('puts Bayside Lot in the registry, claimed by nobody, with only its Main field', async function () {
+    const venue = await the()
+      .selectFrom('venues')
+      .select('name')
+      .where('id', '=', world.ids.baysideVenue)
+      .executeTakeFirstOrThrow()
+    expect(venue.name).equals(names(world.nonce).bayside)
+    expect(venue.name).equals(`Bayside Lot ${world.nonce}`)
+    const claims = await the()
+      .selectFrom('venue_claims')
+      .select('id')
+      .where('venue_id', '=', world.ids.baysideVenue)
+      .execute()
+    expect(claims).deep.equals([])
+    expect(
+      await the()
+        .selectFrom('venue_fields')
+        .select(['id', 'name', 'sizes', 'deleted_at'])
+        .where('venue_id', '=', world.ids.baysideVenue)
+        .execute()
+    ).deep.equals([
+      {
+        id: world.ids.baysideField,
+        name: 'Main field',
+        sizes: [],
+        deleted_at: null
+      }
+    ])
   })
 
   it('seeds an independent future season and rechecks a concurrent field closure before publishing', async function () {

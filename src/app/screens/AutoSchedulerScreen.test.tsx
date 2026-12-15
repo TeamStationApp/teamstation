@@ -89,6 +89,7 @@ function field(overrides: Partial<SetupField> = {}): SetupField {
     name: 'Field 1',
     venueId: 'ven_demo',
     venueName: 'Example Park',
+    byVenue: false,
     sizes: ['50/70'],
     startsOn: null,
     endsOn: null,
@@ -986,7 +987,7 @@ describe('the Auto-Scheduler setup', () => {
     await settle(20)
     expect(fake.choices.at(-1)?.seasonIds).deep.equals(['sea_a'])
     expect(disabled(buildButton())).equals(false)
-    expect(hasLabel('Field 1, Example Park')).equals(false)
+    expect(hasLabel('Example Park/Field 1')).equals(false)
   })
 
   it('reads the setup again on coming back, so a cell’s save keeps what the season’s screen saved', async () => {
@@ -1491,13 +1492,11 @@ describe('the Auto-Scheduler setup', () => {
     }
   })
 
-  it('details a run field by whose venue it is', () => {
+  it('details a run field by who owns its venue, leaving the venue to its label', () => {
     expect(setupFieldDetail(field({ sizes: ['46/60', '50/70'] }))).equals(
       '46/60 · 50/70'
     )
-    expect(setupFieldDetail(HARBOR_DIAMOND)).equals(
-      '50/70 · 60/90 · Harbor Field · unclaimed'
-    )
+    expect(setupFieldDetail(HARBOR_DIAMOND)).equals('50/70 · 60/90 · unclaimed')
     expect(
       setupFieldDetail(
         field({
@@ -1506,7 +1505,7 @@ describe('the Auto-Scheduler setup', () => {
           ownerNames: ['Demo League B', 'Demo League C']
         })
       )
-    ).equals('50/70 · Pier Park · claimed by Demo League B, Demo League C')
+    ).equals('50/70 · claimed by Demo League B, Demo League C')
     expect(setupFieldDetail(field({ deleted: true, ours: false }))).equals(
       'Deleted. Uncheck it to leave it out.'
     )
@@ -1525,7 +1524,7 @@ describe('the Auto-Scheduler setup', () => {
     )
     const calls = { fieldManager: 0, seasons: [] as string[], builds: 0 }
     await show(fake.client, calls)
-    expect(hasLabel('Field 2, Example Park')).equals(false)
+    expect(hasLabel('Example Park/Field 2')).equals(false)
     await tapLabel('Auto-schedule Demo Fall')
     await settle(20)
     expect(fake.choices.at(-1)?.fieldIds).deep.equals(['fld_one'])

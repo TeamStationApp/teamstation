@@ -5,6 +5,7 @@ import type { WindowPeriod } from './fieldAvailability'
 import {
   asScheduleSettings,
   asSeasonScheduleSettings,
+  asSetupField,
   asWindowPeriods,
   boundedSeasonWindows,
   copyWindowPeriods,
@@ -213,4 +214,24 @@ it('validates timed blackouts in season settings and reads old responses with an
     asSeasonScheduleSettings({ seasonId: 'season', saved: true, settings })
       .settings.timedBlackouts
   ).deep.equals([])
+})
+
+describe('a run field', () => {
+  const FIELD = {
+    id: 'fld_main',
+    name: 'Main field',
+    venueId: 'ven_a',
+    venueName: 'Example Park',
+    sizes: ['50/70'],
+    startsOn: null,
+    endsOn: null,
+    deleted: false,
+    ours: true,
+    ownerNames: ['Demo League A']
+  }
+  it('reads whether its venue alone names it, false from a server that does not say', () => {
+    expect(asSetupField({ ...FIELD, byVenue: true }).byVenue).equals(true)
+    expect(asSetupField({ ...FIELD, byVenue: false }).byVenue).equals(false)
+    expect(asSetupField(FIELD).byVenue).equals(false)
+  })
 })

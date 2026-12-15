@@ -1,4 +1,5 @@
 import { makeId } from '../../../common/ids'
+import { MAIN_FIELD } from '../../../common/venues'
 import { weeklyWindow } from '../../../common/windowPeriods'
 import { refreshFieldWarnings } from '../../venues/fieldWarnings'
 import {
@@ -21,10 +22,12 @@ import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
  *             (six it manages, and the Visitors, who only compete) and the
  *             Otters and Herons, its Playoffs season with no teams, and G1
  *             (Hawks at Owls, 2027-04-10 14:00–16:00 UTC, at "Demo Park").
- * - `park`:   + Example Park, claimed by the league and approved.
- * - `fields`: + Field 1 as `seedFields` left it (46/60 and 50/70, open
- *             2026-10-01 to 2027-09-30, FIELD_ONE_HOURS, FIELD_ONE_PIN), and
- *             Field 2 (50/70, 55/80) deleted.
+ * - `park`:   + Example Park, claimed by the league and approved, with the
+ *             sizeless Main field every new venue gets.
+ * - `fields`: + that Main field made Field 1, as `seedFields` leaves it
+ *             (46/60 and 50/70, open 2026-10-01 to 2027-09-30,
+ *             FIELD_ONE_HOURS, FIELD_ONE_PIN), and Field 2 (50/70, 55/80)
+ *             deleted.
  * - `games`:  + the venue's 30-minute size switch, G1 on Field 1 at 50/70, and
  *             the second game (Bears at Comets, 16:00–18:00 UTC the same day)
  *             on Field 1 at 46/60; their field warnings told as the server
@@ -52,14 +55,16 @@ import { practiceCalendar, practiceStartsOn } from './practiceCalendar'
  * has them `<stage>Venue`, `<stage>Field` (Field 1), `<stage>FieldTwo` (the
  * deleted Field 2), `<stage>Second` (the second game); and, shared,
  * `neighbourLeague`, `harborVenue` and `harborDiamond` (Harbor Field, which
- * nobody has claimed, with its one field, as `seedHarborField` made it).
+ * nobody has claimed, with its one field, as `seedHarborField` made it), and
+ * `baysideVenue` and `baysideField` (Bayside Lot, which nobody has claimed,
+ * with only its Main field).
  *
  * Names carry the nonce (see `names`): leagues `<Stage> League <nonce>`
  * (`Base League 1a2b3c4d`), the neighbour `Neighbour League <nonce>`,
  * seasons `Regular <nonce>` and `Playoffs <nonce>`, teams `<Name> <nonce>`
- * (`Hawks 1a2b3c4d`), venues `Example Park <nonce>` and
- * `Harbor Field <nonce>`. Fields keep `Field 1`, `Field 2` and
- * `Harbor Diamond`.
+ * (`Hawks 1a2b3c4d`), venues `Example Park <nonce>`, `Harbor Field <nonce>`
+ * and `Bayside Lot <nonce>`. Fields keep `Field 1`, `Field 2`,
+ * `Harbor Diamond` and `Main field`.
  *
  * Deviation from the plan's first contract: each Example Park has its own
  * Google place id (`fixture:auto-scheduler-season:<stage>:<nonce>`), not the
@@ -178,6 +183,7 @@ export function names(nonce: string): {
   team: (name: string) => string
   park: string
   harbor: string
+  bayside: string
 } {
   return {
     league: stage =>
@@ -187,7 +193,8 @@ export function names(nonce: string): {
     playoffs: `Playoffs ${nonce}`,
     team: name => `${name} ${nonce}`,
     park: `Example Park ${nonce}`,
-    harbor: `Harbor Field ${nonce}`
+    harbor: `Harbor Field ${nonce}`,
+    bayside: `Bayside Lot ${nonce}`
   }
 }
 
@@ -340,10 +347,21 @@ async function insertTeam(
 
 interface Park {
   venue: string
-  field?: string
+  /** The Main field Example Park is made with, which `fields` makes Field 1. */
+  field: string
 }
 
-/** Example Park, its claim by the league counting since now. */
+/** A venue's sizeless Main field, as a venue made in the registry gets it. */
+async function insertMainField(db: Db, venue: string): Promise<string> {
+  const field = makeId('venueField')
+  await db
+    .insertInto('venue_fields')
+    .values({ id: field, venue_id: venue, name: MAIN_FIELD, sizes: [] })
+    .execute()
+  return field
+}
+
+/** Example Park with its Main field, its claim by the league counting since now. */
 async function insertPark(
   db: Db,
   stage: Stage,
@@ -351,7 +369,7 @@ async function insertPark(
   league: string,
   admin: FixtureAccount,
   now: Date
-): Promise<string> {
+): Promise<Park> {
   const venue = makeId('venue')
   await db
     .insertInto('venues')
@@ -381,22 +399,23 @@ async function insertPark(
       decided_at: now
     })
     .execute()
-  return venue
+  return { venue, field: await insertMainField(db, venue) }
 }
 
-/** Field 1 as `seedFields` leaves it, and Field 2 deleted. */
+/**
+ * Field 1 as `seedFields` leaves it, made from the park's Main field so it
+ * keeps that row's id, and Field 2 deleted.
+ */
 async function insertFields(
   db: Db,
-  venue: string,
+  park: Park,
   on: (date: string) => string,
   now: Date
 ): Promise<{ one: string; two: string }> {
-  const one = makeId('venueField')
+  const one = park.field
   await db
-    .insertInto('venue_fields')
-    .values({
-      id: one,
-      venue_id: venue,
+    .updateTable('venue_fields')
+    .set({
       name: 'Field 1',
       sizes: ['46/60', '50/70'],
       pin_latitude: FIELD_ONE_PIN.latitude,
@@ -407,13 +426,14 @@ async function insertFields(
       windows: JSON.stringify(weeklyWindow(FIELD_ONE_HOURS)),
       blackouts: []
     })
+    .where('id', '=', one)
     .execute()
   const two = makeId('venueField')
   await db
     .insertInto('venue_fields')
     .values({
       id: two,
-      venue_id: venue,
+      venue_id: park.venue,
       name: 'Field 2',
       sizes: ['50/70', '55/80'],
       blackouts: [],
@@ -526,12 +546,10 @@ async function seedStage(
   for (const [name, id] of Object.entries(teams))
     ids[`${stage}Team${name}`] = id
   if (at < STAGES.indexOf('park')) return
-  const park: Park = {
-    venue: await insertPark(db, stage, context, league, admin, now)
-  }
+  const park = await insertPark(db, stage, context, league, admin, now)
   ids[`${stage}Venue`] = park.venue
   if (at < STAGES.indexOf('fields')) return
-  const fields = await insertFields(db, park.venue, on, now)
+  const fields = await insertFields(db, park, on, now)
   ids[`${stage}Field`] = fields.one
   ids[`${stage}FieldTwo`] = fields.two
   if (at < STAGES.indexOf('games')) return
@@ -715,6 +733,30 @@ async function insertHarbor(
     })
     .execute()
   return { venue, diamond }
+}
+
+/**
+ * Bayside Lot: in the registry, claimed by nobody, with only the Main field
+ * a venue is made with.
+ */
+async function insertBayside(
+  db: Db,
+  nonce: string
+): Promise<{ venue: string; field: string }> {
+  const venue = makeId('venue')
+  await db
+    .insertInto('venues')
+    .values({
+      id: venue,
+      google_place_id: `fixture:${WORLD}:bayside:${nonce}`,
+      name: names(nonce).bayside,
+      address: '2 Demo Way, Demo City',
+      latitude: 40.04,
+      longitude: -75.19,
+      timezone: SEASON_TIMEZONE
+    })
+    .execute()
+  return { venue, field: await insertMainField(db, venue) }
 }
 
 /** A separate seeded league keeps the original field and game scenarios independent. */
@@ -933,6 +975,9 @@ export async function runAutoSchedulerSeason(
   const harbor = await insertHarbor(db, nonce)
   ids.harborVenue = harbor.venue
   ids.harborDiamond = harbor.diamond
+  const bayside = await insertBayside(db, nonce)
+  ids.baysideVenue = bayside.venue
+  ids.baysideField = bayside.field
   for (const stage of STAGES)
     await seedStage(
       context,

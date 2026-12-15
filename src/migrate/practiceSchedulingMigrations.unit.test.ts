@@ -15,7 +15,8 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     '137practiceSettings',
     '138practiceRuns',
     '139scheduleSends',
-    '140scheduleSummaryTeams'
+    '140scheduleSummaryTeams',
+    '141venueMainFields'
   ]
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)
@@ -74,6 +75,14 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   expect(appliedSql).includes('check (sizes <@ array[')
   expect(appliedSql).includes('check (cardinality(sizes) > 0 and sizes <@')
   expect(appliedSql).includes('Practice-only fields exist')
+  // A venue with no live field gets a Main field, and the rollback removes
+  // only the ones nothing points at.
+  expect(appliedSql).includes(
+    "select ts_make_id('fld'), v.id, 'Main field', '{}' from venues v"
+  )
+  expect(appliedSql).includes(
+    'select 1 from season_practice_settings s where f.id = any(s.field_ids)'
+  )
   for (const table of ['venues', 'venue_fields', 'season_schedule_settings']) {
     const column =
       table === 'venues' ? 'default_timed_blackouts' : 'timed_blackouts'

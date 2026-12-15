@@ -2,7 +2,8 @@ import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 
-import type { VenueDetail } from '../../../../src/common/venues'
+import type { VenueDetail, VenueSummary } from '../../../../src/common/venues'
+import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
@@ -18,13 +19,18 @@ import {
   shown,
   solidPng,
   STEP_MS,
+  tapUncovered,
   toPageEnd
 } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
+  apiCall,
+  EXAMPLE_PARK_ADDRESS,
   fillLabel,
   HARBOR_ADDRESS,
+  labelCss,
   labelled,
+  labelText,
   must,
   openPractices,
   openStageWeb,
@@ -187,6 +193,20 @@ async function rowBox(
   }, label)
 }
 
+/** Whether the input with exactly this label takes typing. */
+async function editable(web: WebSession, label: string): Promise<boolean> {
+  return await web.page.evaluate((wanted: string) => {
+    const input = [
+      ...document.querySelectorAll<HTMLInputElement>('input, textarea')
+    ].find(
+      node =>
+        node.getAttribute('aria-label') === wanted &&
+        node.closest('[aria-hidden="true"]') === null
+    )
+    return input !== undefined && !input.readOnly && !input.disabled
+  }, label)
+}
+
 /** Gives the photo picker a picture of this colour. */
 async function givePhoto(
   ctx: HarnessContext,
@@ -219,6 +239,12 @@ export default defineHarness({
     'src/app/screens/SeasonPracticesScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
+    'src/app/screens/FieldPickerScene.tsx',
+    'src/app/screens/GameFormScreen.tsx',
+    'src/app/screens/EventInfoTab.tsx',
+    'src/common/venues.ts',
+    'src/server/venues/mainFields.ts',
+    'src/server/venues/venues.ts',
     'src/server/venues/ownership.ts'
   ],
   stack: 'isolated',
@@ -418,15 +444,14 @@ export default defineHarness({
         wide.web.m
       )
       await keep(ctx, wide.web, 'practices-steps-after')
-      // A field added through the pill leaves the header's own action.
+      // A field added through the pill leaves the header's own action. Harbor
+      // Field offers one game field, so tapping the venue adds Harbor Diamond.
       await tapLabel(web, pill)
       await pageHolds(web, 'Choose field')
       await fillLabel(web, 'Search venues', names.harbor)
       await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
-      await pageHolds(web, 'Harbor Diamond')
-      await tapLabel(web, 'Harbor Diamond, 50/70')
       await pageHolds(web, 'Field added.')
-      const diamond = `Harbor Diamond, ${names.harbor}`
+      const diamond = `${names.harbor}/Harbor Diamond`
       await labelled(web, diamond)
       await ctx.checkpoint('header-add-after-a-field', {
         readBack: async () => {
@@ -668,6 +693,309 @@ export default defineHarness({
           }
         })
       }
+    },
+    // E17: a venue with one field to offer is one choice in each of the field
+    // picker's three hosts, and a field shown with its venue reads Venue/Field.
+    'one-field-venues': async ctx => {
+      const { web, ids, names, manifest, visit } = await openStageWeb(
+        ctx,
+        'setup'
+      )
+      const paths = stagePaths(ids)
+      const world = await ctx.fixture(WORLD)
+      must(world.ids.baysideVenue, 'Bayside Lot in the world')
+      const bayside = `Bayside Lot ${manifest.nonce}`
+      const parkField = `${names.park}/Field 1`
+      const harborField = `${names.harbor}/Harbor Diamond`
+      // Step 4: Harbor Field offers one game field, so tapping it adds that field.
+      await visit(paths.season(ids.season))
+      await pageHolds(web, 'Step 4: Select fields to use')
+      await labelled(web, parkField)
+      await tapLabel(web, 'Add a field from the registry')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', names.harbor)
+      await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
+      await gone(web.page, 'Choose field')
+      await pageHolds(web, 'Field added.')
+      await labelled(web, harborField)
+      await scrollTo(web.m, { text: 'Step 4: Select fields to use' }, 'start')
+      await ctx.checkpoint(
+        'one-tap-season',
+        {
+          readBack: async () => {
+            expect(await labelText(web, harborField)).equals(
+              `✓${harborField}50/70 · unclaimed`
+            )
+            expect(await labelText(web, parkField)).includes(parkField)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'place-labels-after')
+      // Bayside Lot's only field is its Main field, with no size, so it has
+      // no game field to offer; Back returns to the venues.
+      await tapLabel(web, 'Add a field from the registry')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', bayside)
+      await tapUncovered(web.m, `[aria-label^="${bayside}, "]`)
+      await pageHolds(web, 'This venue has no game fields.')
+      await tapText(web, 'Back')
+      await labelled(web, 'Search venues')
+      await tapText(web, 'Cancel')
+      await gone(web.page, 'Choose field')
+      // Schedule Practices: Bayside Lot's Main field, in one tap, by its venue alone.
+      await visit(`${paths.season(ids.season)}/practices`)
+      await pageHolds(web, 'Step 1: Select practice fields')
+      await tapLabel(web, 'Add a practice field from the registry')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', bayside)
+      await tapUncovered(web.m, `[aria-label^="${bayside}, "]`)
+      await gone(web.page, 'Choose field')
+      await labelled(web, bayside)
+      await ctx.checkpoint(
+        'one-tap-practices',
+        {
+          readBack: async () => {
+            expect(await labelText(web, bayside)).equals(`✓${bayside}`)
+          }
+        },
+        web.m
+      )
+      // Event Info's place line, before the game form below leaves an edit open.
+      await visit(paths.gameInfo)
+      await pageHolds(web, parkField)
+      await toTop(web)
+      await ctx.checkpoint(
+        'place-line',
+        {
+          readBack: async () => {
+            await pageHolds(web, parkField)
+            expect(await pageText(web)).not.includes(`${names.park} · Field 1`)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'event-place-after')
+      // The game form: Example Park's one field goes straight to its sizes.
+      await visit(`/games/${encodeURIComponent(ids.g1)}/settings`)
+      await pageHolds(web, 'Swap home and away')
+      await tapUncovered(web.m, '[aria-label^="Field: "]')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', names.park)
+      await tapLabel(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      await pageHolds(web, 'Choose size')
+      await ctx.checkpoint(
+        'one-field-sizes',
+        {
+          readBack: async () => {
+            await labelled(web, 'Use 46/60')
+            await labelled(web, 'Use 50/70')
+            expect(
+              await web.page.evaluate(
+                () =>
+                  document.querySelector('[aria-label^="Field 1, "]') === null
+              )
+            ).equals(true)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'one-field-picker-after')
+      await tapText(web, 'Back')
+      await labelled(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      await tapLabel(web, `${names.park}, ${EXAMPLE_PARK_ADDRESS}`)
+      await tapLabel(web, 'Use 50/70')
+      const row = `Field: ${parkField}, 50/70`
+      await labelled(web, row)
+      await scrollTo(web.m, { css: labelCss(row) })
+      await ctx.checkpoint(
+        'game-field-row',
+        {
+          readBack: async () => {
+            await labelled(web, row)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'game-field-row-after')
+    },
+    // E24: a new venue starts with a Main field, kept as its last field and
+    // renamed once the venue is claimed.
+    'main-field': async ctx => {
+      const { web, ids, manifest, visit } = await openStageWeb(ctx, 'setup')
+      const paths = stagePaths(ids)
+      const lakeside = `Lakeside Park ${manifest.nonce}`
+      const address = '3 Demo Way, Demo City'
+      const control = ctx.stack.control
+      if (control == null)
+        throw new BlockedError('this stack has no control routes')
+      await control.call('PUT', 'places', {
+        query: lakeside,
+        answer: {
+          id: `e2e-lakeside-park-${manifest.nonce}`,
+          displayName: { text: lakeside },
+          formattedAddress: address,
+          location: { latitude: 34.002, longitude: 13.002 },
+          primaryType: 'park'
+        }
+      })
+      const found = await api<{ items: VenueSummary[] }>(
+        web,
+        'GET',
+        `/venues?query=${encodeURIComponent(lakeside)}`
+      )
+      const placeId = must(
+        found.items.find(item => item.name === lakeside)?.placeId,
+        'the scripted place'
+      )
+      const venue = await api<VenueDetail>(web, 'POST', '/venues', {
+        placeId,
+        leagueId: ids.league
+      })
+      expect(venue.fields.map(field => [field.name, field.sizes])).deep.equals([
+        ['Main field', []]
+      ])
+      expect(venue.claims.map(claim => claim.status)).deep.equals(['pending'])
+      const venueId = must(venue.id ?? undefined, 'the new venue')
+      const fieldId = venue.fields[0].id
+      const venuePath = `/venues/${encodeURIComponent(venueId)}`
+      const fieldPath = `${venuePath}/fields/${encodeURIComponent(fieldId)}`
+      await visit(venuePath)
+      await labelled(web, 'Open Main field')
+      await scrollTo(web.m, { css: labelCss('Add field') })
+      await ctx.checkpoint(
+        'main-field-created',
+        {
+          readBack: async () => {
+            await pageHolds(web, 'Practice only')
+            await labelled(web, 'Delete Main field', false)
+            await labelled(web, 'Add field')
+            expect(
+              (await named(web, 'Add')).filter(each => each.inHeader)
+            ).deep.equals([])
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'main-field-venue-after')
+      // Before the claim counts: the last field stays, and keeps its name.
+      const refused = await apiCall(web, 'DELETE', fieldPath)
+      expect(refused.status).equals(409)
+      expect(JSON.stringify(refused.body)).includes(
+        'A venue needs at least one field. Add another field before deleting this one.'
+      )
+      expect(
+        (await api<VenueDetail>(web, 'GET', venuePath)).fields.map(
+          field => field.id
+        )
+      ).deep.equals([fieldId])
+      await visit(fieldPath)
+      await pageHolds(
+        web,
+        'This field can be renamed once the venue is claimed.'
+      )
+      await scrollTo(web.m, { css: labelCss('Field name') })
+      await ctx.checkpoint(
+        'main-field-locked',
+        {
+          readBack: async () => {
+            expect(await editable(web, 'Field name')).equals(false)
+            expect(await pageText(web)).not.includes('Save name')
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'main-field-name-after')
+      expect(
+        (await apiCall(web, 'PUT', fieldPath, { name: 'North diamond' })).status
+      ).equals(409)
+      // Schedule Practices: the venue's only Main field, by its venue alone.
+      const practices = `${paths.season(ids.season)}/practices`
+      await visit(practices)
+      await pageHolds(web, 'Step 1: Select practice fields')
+      await tapLabel(web, 'Add a practice field from the registry')
+      await pageHolds(web, 'Choose field')
+      await fillLabel(web, 'Search venues', lakeside)
+      await tapLabel(web, `${lakeside}, ${address}`)
+      await gone(web.page, 'Choose field')
+      await labelled(web, lakeside)
+      await toTop(web)
+      await ctx.checkpoint(
+        'venue-alone-label',
+        {
+          readBack: async () => {
+            expect(await labelText(web, lakeside)).equals(`✓${lakeside}`)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'venue-alone-label-after')
+      // The site administrator approves the claim; the name opens.
+      const site = await second(ctx, 'siteAdmin', PHONE)
+      await api(
+        site.web,
+        'POST',
+        `${venuePath}/claims/${encodeURIComponent(venue.claims[0].id)}/decisions`,
+        { decision: 'approve' }
+      )
+      await visit(fieldPath)
+      await labelled(web, 'Field name')
+      await gone(
+        web.page,
+        'This field can be renamed once the venue is claimed.'
+      )
+      expect(await editable(web, 'Field name')).equals(true)
+      await fillLabel(web, 'Field name', 'North diamond')
+      await tapText(web, 'Save name')
+      await pageHolds(web, 'Name saved.')
+      expect(
+        (await api<VenueDetail>(web, 'GET', venuePath)).fields.map(field => [
+          field.id,
+          field.name
+        ])
+      ).deep.equals([[fieldId, 'North diamond']])
+      const renamed = `${lakeside}/North diamond`
+      await visit(practices)
+      await labelled(web, renamed)
+      await toTop(web)
+      await ctx.checkpoint(
+        'main-field-renamed',
+        {
+          readBack: async () => {
+            expect(await labelText(web, renamed)).equals(`✓${renamed}`)
+          }
+        },
+        web.m
+      )
+      await keep(ctx, web, 'practice-fields-after')
+      // A second field brings back Delete on both; deleting it hides it again.
+      await visit(venuePath)
+      await tapUncovered(web.m, labelCss('Add field'))
+      await pageHolds(web, 'The sizes it can be set up in.')
+      await fillLabel(web, 'Field name', 'South diamond')
+      await tapText(web, 'Add field')
+      await pageHolds(web, 'South diamond added.')
+      await labelled(web, 'Delete North diamond')
+      await labelled(web, 'Delete South diamond')
+      await tapLabel(web, 'Delete South diamond')
+      await pageHolds(web, 'Delete South diamond?')
+      await tapText(web, 'Delete')
+      await labelled(web, 'Open South diamond', false)
+      await ctx.checkpoint(
+        'last-field-kept',
+        {
+          readBack: async () => {
+            await labelled(web, 'Open North diamond')
+            await labelled(web, 'Delete North diamond', false)
+            expect(
+              (await api<VenueDetail>(web, 'GET', venuePath)).fields.map(
+                field => field.name
+              )
+            ).deep.equals(['North diamond'])
+          }
+        },
+        web.m
+      )
     }
   }
 })

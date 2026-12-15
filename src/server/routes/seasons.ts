@@ -46,6 +46,7 @@ import {
   seasonParticipants
 } from '../stats/seasonTeams'
 import { assignedUmpireGames } from '../umpires/presence'
+import { byVenueSql } from '../venues/mainFields'
 
 /**
  * Seasons, and what is in one.
@@ -726,7 +727,15 @@ export async function scheduleOf(
       .selectFrom('team_events')
       .innerJoin('teams', 'teams.id', 'team_events.team_id')
       .leftJoin('venue_fields', 'venue_fields.id', 'team_events.field_id')
-      .select('venue_fields.name as fieldName')
+      // On its venue's only Main field, the venue alone names a practice's
+      // place, so the list gets no field name.
+      .select(
+        sql<
+          string | null
+        >`case when ${byVenueSql('venue_fields')} then null else venue_fields.name end`.as(
+          'fieldName'
+        )
+      )
       .selectAll('team_events')
       .select(['teams.name as teamName', 'teams.logo_path as logoPath'])
     if (filter.teamId != null)

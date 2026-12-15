@@ -85,7 +85,7 @@ async function getBlock(
   await tapUncovered(web.m, blockCss(n) + ' ' + labelCss(control))
 }
 async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
-  const { web, ids, visit } = await openStageWeb(ctx, 'setup', {
+  const { web, ids, names, visit } = await openStageWeb(ctx, 'setup', {
     size: DESKTOP
   })
   await web.resize(DESKTOP)
@@ -118,8 +118,8 @@ async function blocksAndBlackouts(ctx: HarnessContext): Promise<void> {
   })
   await web.m.takeScreenshot(ctx.artifact('season-constraints-after.png'))
   await openPractices(web)
-  await tapLabel(web, 'Field 1')
-  await tapLabel(web, 'Practice area')
+  await tapLabel(web, `${names.park}/Field 1`)
+  await tapLabel(web, `${names.park}/Practice area`)
   await web.resize({ width: 844, height: 390 })
   await tapLabel(web, 'Practice length')
   await tapText(web, '30 minutes')

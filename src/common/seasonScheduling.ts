@@ -355,7 +355,12 @@ export const asSetupField = asObject({
   /** True when this league is among the venue's owners. */
   ours: asBoolean,
   /** The leagues whose claims on the venue count, by name; empty if none. */
-  ownerNames: asArray(asString)
+  ownerNames: asArray(asString),
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 export type SetupField = ReturnType<typeof asSetupField>
 
@@ -478,7 +483,7 @@ export function liveFieldIds(setup: ScheduleSetup): string[] {
 
 /**
  * A run field's detail: its sizes, and, for a field of a venue the league
- * doesn't own, the venue and who owns it.
+ * doesn't own, who owns it. The venue is in the row's label.
  */
 export function setupFieldDetail(field: SetupField): string {
   if (field.deleted) return 'Deleted. Uncheck it to leave it out.'
@@ -488,5 +493,5 @@ export function setupFieldDetail(field: SetupField): string {
     field.ownerNames.length === 0
       ? 'unclaimed'
       : `claimed by ${field.ownerNames.join(', ')}`
-  return `${sizes} · ${field.venueName} · ${owners}`
+  return `${sizes} · ${owners}`
 }

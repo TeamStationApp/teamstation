@@ -50426,7 +50426,7 @@
     },
     {
       "id": "schedule/auto-scheduler/add-field-row#empty-venue-add-field",
-      "title": "A venue with no fields offers a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned on is open all day",
+      "title": "A venue’s fields end with a whole Add field row, whose sizes list T-ball and 46/60 apart, and a day turned on is open all day",
       "kind": "e2e",
       "covers": [
         "src/app/screens/VenueScreen.tsx",
@@ -52052,6 +52052,106 @@
         "src/app/screens/SeasonPracticesScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/scheduler-steps#main-field",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
+        "src/server/venues/ownership.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/scheduler-steps",
+      "file": "e2e/tests/schedule/auto-scheduler/scheduler-steps.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/scheduler-steps#one-field-venues",
+      "title": "The Auto-Scheduler, season constraints, practices, venues and fields number their steps, and photos change in place",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/StepHeader.tsx",
+        "src/app/components/PlacePhoto.tsx",
+        "src/app/components/EditBadge.tsx",
+        "src/app/screens/AutoSchedulerScreen.tsx",
+        "src/app/screens/SeasonScheduleGrid.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
         "src/server/venues/ownership.ts"
       ],
       "stack": "isolated",
@@ -52093,6 +52193,12 @@
         "src/app/screens/SeasonPracticesScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
         "src/server/venues/ownership.ts"
       ],
       "stack": "isolated",
@@ -52134,6 +52240,12 @@
         "src/app/screens/SeasonPracticesScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
         "src/server/venues/ownership.ts"
       ],
       "stack": "isolated",
@@ -52175,6 +52287,12 @@
         "src/app/screens/SeasonPracticesScreen.tsx",
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/FieldPickerScene.tsx",
+        "src/app/screens/GameFormScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/common/venues.ts",
+        "src/server/venues/mainFields.ts",
+        "src/server/venues/venues.ts",
         "src/server/venues/ownership.ts"
       ],
       "stack": "isolated",

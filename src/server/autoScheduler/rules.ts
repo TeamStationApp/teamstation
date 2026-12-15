@@ -4,7 +4,7 @@ import { coversGame } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
 import type { Doubleheaders } from '../../common/seasonScheduling'
-import { type FieldSize, fieldSizeLabel } from '../../common/venues'
+import { type FieldSize, fieldSizeLabel, placeWhere } from '../../common/venues'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
@@ -29,6 +29,11 @@ export interface RuleContext {
     {
       name: string
       venueName: string
+      /**
+       * True while the field is its venue's only live field and still named
+       * Main field, so the venue's name alone names it.
+       */
+      byVenue: boolean
       sizes: readonly string[]
       availability: Availability
       switchMs: number
@@ -95,7 +100,7 @@ export function ruleProblem(
 ): string | null {
   const field = context.fields.get(game.fieldId)
   if (field == null) return 'Choose one of this run’s fields.'
-  const where = `${field.name} at ${field.venueName}`
+  const where = placeWhere(field)
   if (!field.sizes.includes(game.size))
     return `${where} can’t be set up as ${fieldSizeLabel(game.size)}.`
   if (

@@ -2,7 +2,13 @@ import { seasonFields } from './autoScheduler/seasonZones'
 import { monthDay as shortDate } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
 import type { ScheduleSettings } from './seasonScheduling'
-import { type FieldSize, fieldSizeLabel, wallMinutes } from './venues'
+import {
+  type FieldSize,
+  fieldSizeLabel,
+  type PlaceName,
+  placeWhere,
+  wallMinutes
+} from './venues'
 
 export type SchedulingCheckKind =
   | 'noSeasons'
@@ -46,10 +52,8 @@ export interface CheckedSeason {
     Partial<Pick<ScheduleSettings, 'maxGamesOnWeekdays' | 'maxGamesOnWeekend'>>
 }
 
-export interface CheckedField {
+export interface CheckedField extends PlaceName {
   id: string
-  name: string
-  venueName: string
   sizes: readonly FieldSize[]
   startsOn: string | null
   endsOn: string | null
@@ -181,7 +185,7 @@ export function schedulingChecks(
         add(
           'fieldDates',
           season.id,
-          `${field.name} at ${field.venueName} is open ${shortDate(field.startsOn)} to ${shortDate(field.endsOn)}, not all of ${name}.`
+          `${placeWhere(field)} is open ${shortDate(field.startsOn)} to ${shortDate(field.endsOn)}, not all of ${name}.`
         )
     if (s.windows.every(period => period.hours.length === 0))
       add('noWindows', season.id, `${name} has no game windows.`, true)

@@ -84,7 +84,12 @@ const asGameFieldSummary = asObject({
   fieldId: asString,
   fieldName: asString,
   size: asString,
-  address: asString
+  address: asString,
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 /** A game's registry field, as its form names it. */
 export type GameFieldSummary = ReturnType<typeof asGameFieldSummary>

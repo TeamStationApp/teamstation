@@ -48,6 +48,7 @@ export function field(changes: Partial<EngineField> = {}): EngineField {
     id: FIELD,
     name: 'Field 1',
     venueName: 'Demo Park',
+    byVenue: false,
     sizes: ['46/60', '50/70'],
     availability: {
       startsOn: '2026-10-01',

@@ -13,6 +13,11 @@ import {
   blackoutRanges,
   FIELD_SIZES,
   fieldSizeLabel,
+  MAIN_FIELD,
+  namedByVenue,
+  placeLabel,
+  type PlaceName,
+  placeWhere,
   rangeDates,
   sizesLabel,
   wallMinutes,
@@ -236,6 +241,38 @@ describe('venue cleaners', () => {
     fails(
       () => asFieldChanges({ startsOn: '2027-09-30' }, false),
       'calendar date'
+    )
+  })
+
+  it('names a field by its venue alone only while it is the venue’s only Main field', () => {
+    const main = { id: 'fld_main', name: MAIN_FIELD }
+    const renamed = { id: 'fld_main', name: 'North diamond' }
+    const other = { id: 'fld_two', name: 'Field 2' }
+    // Its venue's only live field, still Main field.
+    expect(namedByVenue(main, [main])).equals(true)
+    // Renamed, or beside another live field.
+    expect(namedByVenue(renamed, [renamed])).equals(false)
+    expect(namedByVenue(main, [main, other])).equals(false)
+    // A list that does not hold it.
+    expect(namedByVenue(main, [other])).equals(false)
+    expect(namedByVenue(main, [])).equals(false)
+    const at = (name: string, byVenue: boolean): PlaceName => ({
+      name,
+      venueName: 'Example Park',
+      byVenue
+    })
+    expect(placeLabel(at(MAIN_FIELD, true))).equals('Example Park')
+    expect(placeWhere(at(MAIN_FIELD, true))).equals('Example Park')
+    expect(placeLabel(at('North diamond', false))).equals(
+      'Example Park/North diamond'
+    )
+    expect(placeWhere(at('North diamond', false))).equals(
+      'North diamond at Example Park'
+    )
+    // A Main field beside another reads as any field.
+    expect(placeLabel(at(MAIN_FIELD, false))).equals('Example Park/Main field')
+    expect(placeWhere(at(MAIN_FIELD, false))).equals(
+      'Main field at Example Park'
     )
   })
 

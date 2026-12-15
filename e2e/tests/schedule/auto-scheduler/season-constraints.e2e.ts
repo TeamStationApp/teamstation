@@ -58,7 +58,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const fieldId = must(ids.field, 'Field 1')
   const regular = names.regular
-  const fieldOne = `Field 1, ${names.park}`
+  const fieldOne = `${names.park}/Field 1`
   const constraints = paths.season(ids.season)
   // Each screen the change touched opens on what it now shows.
   for (const [name, path, word] of [

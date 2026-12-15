@@ -61,6 +61,44 @@ export function sizesLabel(sizes: readonly FieldSize[]): string {
     : sizes.map(fieldSizeLabel).join(' · ')
 }
 
+/**
+ * The field a venue with no other field has, so every booking names a field:
+ * made with the venue, it keeps this name until an owner renames it.
+ */
+export const MAIN_FIELD = 'Main field'
+
+/** A field named with its venue, and whether the venue's name alone names it. */
+export interface PlaceName {
+  name: string
+  venueName: string
+  byVenue: boolean
+}
+
+/**
+ * Whether the venue's name alone names `field`: it is the venue's only live
+ * field (`fields`, the venue's live fields) and is still `Main field`.
+ */
+export function namedByVenue(
+  field: { id: string; name: string },
+  fields: ReadonlyArray<{ id: string }>
+): boolean {
+  return (
+    field.name === MAIN_FIELD &&
+    fields.length === 1 &&
+    fields[0].id === field.id
+  )
+}
+
+/** A field as a label: `<venue>/<field>`, or the venue alone. */
+export function placeLabel(place: PlaceName): string {
+  return place.byVenue ? place.venueName : `${place.venueName}/${place.name}`
+}
+
+/** A field in a sentence: `<field> at <venue>`, or the venue alone. */
+export function placeWhere(place: PlaceName): string {
+  return place.byVenue ? place.venueName : `${place.name} at ${place.venueName}`
+}
+
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
 

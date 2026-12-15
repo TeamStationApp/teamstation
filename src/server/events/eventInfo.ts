@@ -49,6 +49,7 @@ import { noteScopeChange } from '../socket/syncRevision'
 import { recheckUmpireAssignments } from '../umpires/assignments'
 import { type Reader, readerOf } from '../users/readerNames'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { byVenueSql } from '../venues/mainFields'
 
 type ResolvedEvent = Omit<EventInfo, 'attendees' | 'replyUserIds'> & {
   teamIds: string[]
@@ -88,13 +89,14 @@ export async function resolveEvent(
       event.field_id != null
         ? await db
             .selectFrom('venue_fields')
-            .select('name')
+            .select(['name', byVenueSql('venue_fields').as('by_venue')])
             .where('id', '=', event.field_id)
             .executeTakeFirst()
         : undefined
     return {
       id,
-      ...(practiceField == null
+      // On its venue's only Main field, the venue alone names the place.
+      ...(practiceField == null || practiceField.by_venue === true
         ? {}
         : { practiceFieldName: practiceField.name }),
       eventKind: 'event',
@@ -183,7 +185,7 @@ export async function resolveEvent(
  * The registry field a game is on, named even once deleted, at its pin or,
  * without one, its venue's point.
  */
-async function gameField(
+export async function gameField(
   db: Kysely<Database>,
   fieldId: string | null,
   size: string | null
@@ -197,7 +199,8 @@ async function gameField(
       'venue_fields.pin_latitude',
       'venue_fields.pin_longitude',
       'venues.latitude',
-      'venues.longitude'
+      'venues.longitude',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where('venue_fields.id', '=', fieldId)
     .executeTakeFirst()
@@ -208,7 +211,8 @@ async function gameField(
         name: row.name,
         size: asFieldSize(size),
         latitude: row.pin_latitude ?? row.latitude,
-        longitude: row.pin_longitude ?? row.longitude
+        longitude: row.pin_longitude ?? row.longitude,
+        byVenue: row.by_venue === true
       }
 }
 
@@ -931,7 +935,7 @@ export function teamEventSchedule(
     endAt: iso(row.end_at),
     venue:
       row.event_type === 'practice' && fieldName != null
-        ? [row.venue, fieldName].filter(Boolean).join(' · ')
+        ? [row.venue, fieldName].filter(Boolean).join('/')
         : row.venue,
     address: row.address,
     latitude: row.latitude,

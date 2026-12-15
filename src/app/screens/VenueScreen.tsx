@@ -241,6 +241,8 @@ export function VenueScreen({
       </Screen>
     )
   const { rights } = detail
+  // A venue's last field cannot be deleted.
+  const canDeleteFields = rights.canEdit && detail.fields.length > 1
   const id = detail.id
   // An owner sets the venue up in steps; anyone else sees the same sections
   // unnumbered.
@@ -365,38 +367,11 @@ export function VenueScreen({
               step={steps.fields}
               title="Fields"
               note={String(detail.fields.length)}
-              actions={
-                // An empty venue's Add is the row below, so it is not twice.
-                rights.canEdit && detail.fields.length > 0
-                  ? [
-                      {
-                        label: 'Add',
-                        accessibilityLabel: 'Add field',
-                        onPress: () => {
-                          setAddingField(true)
-                        }
-                      }
-                    ]
-                  : undefined
-              }
             />
-            {detail.fields.length === 0 ? (
-              rights.canEdit ? (
-                <ActionList bounded>
-                  <ActionRow
-                    title="Add field"
-                    leading={<Emblem fallback="" icon="add" />}
-                    onOpen={() => {
-                      setAddingField(true)
-                    }}
-                    openLabel="Add field"
-                  />
-                </ActionList>
-              ) : (
-                <Text style={styles.sentence}>
-                  No fields have been set up here yet.
-                </Text>
-              )
+            {detail.fields.length === 0 && !rights.canEdit ? (
+              <Text style={styles.sentence}>
+                No fields have been set up here yet.
+              </Text>
             ) : (
               <ActionList bounded>
                 {detail.fields.map(field => (
@@ -408,9 +383,11 @@ export function VenueScreen({
                       onOpenField(id, field.id)
                     }}
                     openLabel={`Open ${field.name}`}
-                    separateEndAction={rights.canEdit}
+                    // A venue keeps at least one field, so its only one has
+                    // no Delete, and opens from its chevron as any row does.
+                    separateEndAction={canDeleteFields}
                     end={
-                      rights.canEdit ? (
+                      canDeleteFields ? (
                         <DangerText
                           label="Delete"
                           accessibilityLabel={`Delete ${field.name}`}
@@ -436,6 +413,18 @@ export function VenueScreen({
                     }
                   />
                 ))}
+                {/* An editor adds a field from the last row, the one way to. */}
+                {rights.canEdit && (
+                  <ActionRow
+                    key="add"
+                    title="Add field"
+                    leading={<Emblem fallback="" icon="add" />}
+                    onOpen={() => {
+                      setAddingField(true)
+                    }}
+                    openLabel="Add field"
+                  />
+                )}
               </ActionList>
             )}
           </View>

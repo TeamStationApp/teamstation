@@ -30,6 +30,11 @@ export interface EngineField {
   id: string
   name: string
   venueName: string
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it.
+   */
+  byVenue: boolean
   sizes: FieldSize[]
   availability: Availability
   /** Time a field needs between games of different sizes. */

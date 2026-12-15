@@ -24,6 +24,7 @@ const context = (others: Holding[]): RuleContext => ({
       {
         name: 'Field 1',
         venueName: 'Demo Park',
+        byVenue: false,
         sizes: ['50/70'],
         availability: {
           startsOn: null,
@@ -76,6 +77,33 @@ const tooClose = (
 }
 
 describe('the scheduler’s hard rules', () => {
+  it('names a field with its venue, or by the venue alone for its only Main field', () => {
+    const checked = {
+      ...game('candidate', 'sea_a', '14:00', '15:00', ['home', 'away']),
+      size: '60/90' as const
+    }
+    const ctx = context([])
+    expect(ruleProblem(checked, ctx)).equals(
+      'Field 1 at Demo Park can’t be set up as 60/90.'
+    )
+    const field = ctx.fields.get('fld_one')!
+    ctx.fields.set('fld_one', { ...field, name: 'Main field', byVenue: true })
+    expect(ruleProblem(checked, ctx)).equals(
+      'Demo Park can’t be set up as 60/90.'
+    )
+    const closed = game('closed', 'sea_a', '14:00', '15:00', ['home', 'away'])
+    ctx.fields.get('fld_one')!.availability.hours = []
+    expect(ruleProblem(closed, ctx)).equals(
+      'Demo Park is not open for all of this game.'
+    )
+    const other = game('other', 'sea_b', '14:30', '15:30', ['a', 'b'])
+    expect(
+      ruleProblem(
+        game('near', 'sea_a', '14:00', '15:00', ['c', 'd']),
+        context([other])
+      )
+    ).equals('Another game on Field 1 at Demo Park is too close to this one.')
+  })
   it('applies a season blackout to the game’s field-local date and only its own season', () => {
     const ctx = context([])
     const availability = ctx.fields.get('fld_one')!.availability
@@ -351,6 +379,7 @@ describe('the scheduler’s hard rules', () => {
           {
             name: each.name,
             venueName: each.venueName,
+            byVenue: each.byVenue,
             sizes: each.sizes,
             availability: each.availability,
             switchMs: 0

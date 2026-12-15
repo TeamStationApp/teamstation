@@ -10,7 +10,7 @@ import type {
   SetupField,
   SetupSeason
 } from '../../common/seasonScheduling'
-import { FIELD_SIZES } from '../../common/venues'
+import { FIELD_SIZES, MAIN_FIELD } from '../../common/venues'
 import {
   find,
   mount,
@@ -281,6 +281,7 @@ describe('a season of the next schedule', () => {
         name: 'Field 1',
         venueId: 'ven_demo',
         venueName: 'Example Park',
+        byVenue: false,
         sizes: ['50/70'],
         startsOn: null,
         endsOn: null,
@@ -293,6 +294,7 @@ describe('a season of the next schedule', () => {
         name: 'Field 2',
         venueId: 'ven_demo',
         venueName: 'Example Park',
+        byVenue: false,
         sizes: ['60/90'],
         startsOn: null,
         endsOn: null,
@@ -315,12 +317,12 @@ describe('a season of the next schedule', () => {
     expect(text()).includes('Season Scheduling Constraints')
     expect(text()).includes('Step 3: Choose required field size')
     const incompatible = document.querySelector(
-      '[aria-label="Field 2, Example Park"]'
+      '[aria-label="Example Park/Field 2"]'
     )!
     expect(incompatible.getAttribute('aria-disabled')).equals('true')
-    await tapLabel('Field 2, Example Park')
+    await tapLabel('Example Park/Field 2')
     expect(record.saves).length(0)
-    await tapLabel('Field 1, Example Park')
+    await tapLabel('Example Park/Field 1')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_one'])
     await act(async () => {
       document
@@ -335,7 +337,7 @@ describe('a season of the next schedule', () => {
         .querySelector('[aria-label="Required field size 50/70"]')!
         .getAttribute('aria-checked')
     ).equals('false')
-    await tapLabel('Field 2, Example Park')
+    await tapLabel('Example Park/Field 2')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_two'])
   })
 
@@ -379,6 +381,7 @@ describe('a season of the next schedule', () => {
             name: 'Gone Field',
             venueId: venue.id!,
             venueName: venue.name,
+            byVenue: false,
             deleted: true,
             ours: true,
             ownerNames: []
@@ -387,6 +390,7 @@ describe('a season of the next schedule', () => {
             ...chosen,
             venueId: venue.id!,
             venueName: venue.name,
+            byVenue: false,
             deleted: false,
             ours: false,
             ownerNames: []
@@ -397,14 +401,13 @@ describe('a season of the next schedule', () => {
     await show(record.client)
     await tapLabel('Add a field from the registry')
     await settle()
+    // The venue offers one field with a size, so its tap adds that field.
     await press(`${venue.name}, ${venue.address}`)
     await settle()
     expect(text()).not.includes('Practice area')
-    await press('Harbor Diamond, 50/70')
-    await settle()
     expect(added).deep.equals(['fld_harbor'])
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_harbor'])
-    await tapLabel(`Remove Harbor Diamond, ${venue.name} from the list`)
+    await tapLabel(`Remove ${venue.name}/Harbor Diamond from the list`)
     await settle()
     expect(added).deep.equals([])
     expect(listed).deep.equals([])
@@ -425,6 +428,7 @@ describe('a season of the next schedule', () => {
       name: 'Old Field',
       venueId: 'venue',
       venueName: 'Park',
+      byVenue: false,
       sizes: ['50/70'],
       startsOn: null,
       endsOn: null,
@@ -456,15 +460,21 @@ describe('a season of the next schedule', () => {
     await show(record.client)
     expect(
       document
-        .querySelector('[aria-label="Old Field, Park"]')!
+        .querySelector('[aria-label="Park/Old Field"]')!
         .getAttribute('aria-disabled')
     ).equals('true')
-    await tapLabel('Remove unavailable selection Old Field')
+    await tapLabel('Remove unavailable selection Park/Old Field')
     await settle()
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['valid'])
-    expect(hasLabel('Remove unavailable selection Old Field')).equals(false)
-    expect(hasLabel('Remove unavailable selection Old Field 2')).equals(false)
-    expect(hasLabel('Remove unavailable selection Large Field')).equals(false)
+    expect(hasLabel('Remove unavailable selection Park/Old Field')).equals(
+      false
+    )
+    expect(hasLabel('Remove unavailable selection Park/Old Field 2')).equals(
+      false
+    )
+    expect(hasLabel('Remove unavailable selection Park/Large Field')).equals(
+      false
+    )
   })
 
   it('leaves the weekly maximums and preferred days to the Auto-Scheduler’s table', async () => {
@@ -1110,6 +1120,7 @@ const FIELDS: SetupField[] = [
     name: 'Field 1',
     venueId: 'ven_demo',
     venueName: 'Example Park',
+    byVenue: false,
     sizes: ['50/70'],
     startsOn: null,
     endsOn: null,
@@ -1122,6 +1133,7 @@ const FIELDS: SetupField[] = [
     name: 'Field 2',
     venueId: 'ven_demo',
     venueName: 'Example Park',
+    byVenue: false,
     sizes: ['60/90'],
     startsOn: null,
     endsOn: null,
@@ -1137,6 +1149,21 @@ const PRACTICE_AREA: SetupField = {
   id: 'fld_practice',
   name: 'Practice area',
   sizes: []
+}
+
+/**
+ * The field another venue was made with, its only one: no size, so the
+ * season's list leaves it out too, and named by its venue alone.
+ */
+const MAIN: SetupField = {
+  ...FIELDS[0],
+  id: 'fld_main',
+  name: MAIN_FIELD,
+  venueId: 'ven_lot',
+  venueName: 'Bayside Lot',
+  byVenue: true,
+  sizes: [],
+  ours: false
 }
 
 /** The season's practice settings, with `windows` practice date windows. */
@@ -1397,9 +1424,12 @@ describe('a season’s steps', () => {
   })
 
   it('adds a field with a pill under an empty list, and with the header’s action over a list', async () => {
-    await show(practicesClient(0, [PRACTICE_AREA]).client)
-    // The practice area draws no row, so the list has none.
+    await show(practicesClient(0, [PRACTICE_AREA, MAIN]).client)
+    // The practice area and the sizeless Main field draw no row, so the list
+    // has none.
     expect(text()).not.includes('Practice area')
+    expect(text()).not.includes('Bayside Lot')
+    expect(text()).not.includes(MAIN_FIELD)
     const adds = document.querySelectorAll(
       '[aria-label="Add a field from the registry"]'
     )
@@ -1426,6 +1456,29 @@ describe('a season’s steps', () => {
     expect(text()).not.includes('Add Field')
   })
 
+  it('names a venue’s only Main field by the venue alone, in its row and its removes', async () => {
+    const record = fakeClient({
+      ...SEASON,
+      settings: { ...SEASON.settings, fieldIds: ['fld_one', 'fld_main'] }
+    })
+    const loaded = record.client.scheduleSetup.bind(record.client)
+    record.client.scheduleSetup = async id => ({
+      ...(await loaded(id)),
+      addedFieldIds: ['fld_main'],
+      // Given a size the season does not use, so it stays chosen, unavailable.
+      fields: [FIELDS[0], { ...MAIN, sizes: ['60/90'] }]
+    })
+    await show(record.client)
+    expect(named('Bayside Lot').getAttribute('aria-disabled')).equals('true')
+    expect(hasLabel('Remove unavailable selection Bayside Lot')).equals(true)
+    expect(hasLabel('Remove Bayside Lot from the list')).equals(true)
+    expect(text()).not.includes(MAIN_FIELD)
+    // A field beside others at its venue names both.
+    expect(named('Example Park/Field 1').getAttribute('aria-checked')).equals(
+      'true'
+    )
+  })
+
   it('unchecks a chosen field in the card', async () => {
     const record = fakeClient({
       ...SEASON,
@@ -1437,10 +1490,10 @@ describe('a season’s steps', () => {
       fields: FIELDS
     })
     await show(record.client)
-    expect(named('Field 1, Example Park').getAttribute('aria-checked')).equals(
+    expect(named('Example Park/Field 1').getAttribute('aria-checked')).equals(
       'true'
     )
-    await tapLabel('Field 1, Example Park')
+    await tapLabel('Example Park/Field 1')
     await settle(20)
     expect(record.saves.map(save => save.fieldIds)).deep.equals([[]])
     expect(notices).deep.equals(['Fields saved.'])
@@ -1573,7 +1626,7 @@ describe('a season’s steps', () => {
       readable
     )
     expect(
-      colourIn(named('Field 1, Example Park'), 'Field 1, Example Park')
+      colourIn(named('Example Park/Field 1'), 'Example Park/Field 1')
     ).equals(readable)
     expect(colourIn(named('Demo Hawks'), 'Demo Hawks')).equals(readable)
     expect(colourIn(find('Schedule practices')!, 'Schedule practices')).equals(
@@ -1586,7 +1639,7 @@ describe('a season’s steps', () => {
     expect(
       divided(FIELD_SIZES.map(size => `Required field size ${size}`))
     ).equals(true)
-    expect(divided(['Field 1, Example Park', 'Field 2, Example Park'])).equals(
+    expect(divided(['Example Park/Field 1', 'Example Park/Field 2'])).equals(
       true
     )
     expect(divided(['Demo Hawks', 'Demo Owls'])).equals(true)

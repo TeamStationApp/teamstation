@@ -10,6 +10,7 @@ import {
   type Rsvp
 } from '../../common/eventInfo'
 import type { UmpireGameBlock } from '../../common/umpireSchedule'
+import { placeLabel } from '../../common/venues'
 import {
   Button,
   ButtonIcon,
@@ -169,15 +170,21 @@ export function EventInfoTab({
       : info?.venue
   const latitude = info?.latitude
   const longitude = info?.longitude
-  // A game on a registry field names it after its venue: "Example Park ·
-  // Field 1".
+  // A game or practice on a registry field names it with its venue:
+  // "Example Park/Field 1", or the venue alone for its only Main field. A
+  // practice there answers no field name, so it reads the venue alone too.
   const fieldName = info?.field?.name ?? info?.practiceFieldName
+  const venueName = info?.venue?.trim() ?? ''
   const place =
     fieldName == null
       ? info?.venue
-      : [info?.venue?.trim(), fieldName]
-          .filter(part => part != null && part !== '')
-          .join(' · ')
+      : venueName === ''
+        ? fieldName
+        : placeLabel({
+            name: fieldName,
+            venueName,
+            byVenue: info?.field?.byVenue ?? false
+          })
   useEffect(() => {
     setLocation(undefined)
     setMapError('')

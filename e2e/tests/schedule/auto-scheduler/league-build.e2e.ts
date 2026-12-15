@@ -14,6 +14,7 @@ import {
   chooseDate,
   DESKTOP,
   disabled,
+  element,
   FIELD_ONE_HOURS,
   firstRejectLabel,
   gone,
@@ -637,6 +638,8 @@ export default defineHarness({
       )[0]
       await tapLabel(m, await firstRejectLabel(page))
       await shown(page, 'Reject this game?')
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('reject-detail-after.png'))
       await tapLast(m, 'Reject')
       await shown(page, 'Game rejected.')
       expect(await disabled(page, 'Recalculate')).equals(false)
@@ -654,7 +657,12 @@ export default defineHarness({
       await tapLabel(m, 'Away: Choose')
       await tapLastLabel(m, nameOf(rejected.awayTeamId))
       await tapLabel(m, 'Field: Choose')
-      await tapLabel(m, `Field 1, ${named.park}`)
+      await element(page, byLabel(`${named.park}/Field 1`))
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('add-game-field-choices-after.png'))
+      await tapLabel(m, `${named.park}/Field 1`)
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('add-game-field-row-after.png'))
       await tapLabel(m, 'Size: Choose')
       await tapLabel(m, '50/70')
       const local = new Date(rejected.startAt).toLocaleString('sv-SE', {

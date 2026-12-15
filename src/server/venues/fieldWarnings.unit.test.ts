@@ -299,3 +299,94 @@ it('announces a new practice overlap once to staff of both teams and forgets it 
     occupancy.mock.restore()
   }
 })
+
+it('names a warning’s field with its venue, or by the venue alone for its venue’s only Main field', async () => {
+  const start = new Date('2027-04-10T16:00:00Z')
+  const end = new Date('2027-04-10T17:00:00Z')
+  const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
+  const game = {
+    id: 'game',
+    field_id: 'field',
+    field_size: '60/90',
+    status: 'scheduled' as const,
+    start_at: start,
+    end_at: end,
+    home_team_id: 'home',
+    away_team_id: 'away',
+    timezone: 'UTC'
+  }
+  const events = mock.method(calendar, 'teamEventHolds', async () => ({
+    teamHolds: [],
+    practiceDays: [],
+    fieldHolds: [
+      {
+        key: 'practice',
+        fieldId: 'field',
+        start: +start,
+        end: +end,
+        practice: true
+      }
+    ]
+  }))
+  const other: calendar.Booking = {
+    key: 'other',
+    pending: false,
+    fieldId: 'field',
+    size: '60/90',
+    homeTeamId: 'visitors',
+    awayTeamId: 'guests',
+    seasonId: null,
+    start: +start,
+    end: +end
+  }
+  const bookings = mock.method(calendar, 'occupancy', async () => [other])
+  try {
+    for (const byVenue of [true, false]) {
+      await withQueryReplies(
+        query => {
+          if (query.sql.includes('from "venue_fields"')) {
+            // The venue alone names an only, live field still named Main field.
+            expect(query.sql).includes(
+              `"venue_fields"."deleted_at" is null and "venue_fields"."name" = 'Main field' and not exists`
+            )
+            return [
+              {
+                field_id: 'field',
+                field_name: byVenue ? 'Main field' : 'Diamond',
+                name: 'Park',
+                sizes: ['50/70'],
+                timezone: 'UTC',
+                size_switch_minutes: 0,
+                default_windows: weeklyWindow([
+                  { weekday: 6, start: '08:00', end: '12:00' }
+                ]),
+                default_hours: [],
+                default_blackouts: [],
+                ...(byVenue ? { by_venue: true } : {})
+              }
+            ]
+          }
+          return []
+        },
+        async db => {
+          const facts = (await fieldFacts(db, ['field'])).get('field')!
+          expect(facts.byVenue).equals(byVenue)
+          const where = byVenue ? 'Park' : 'Diamond at Park'
+          expect(
+            (await warningsOf(db, [game], clock))
+              .get('game')!
+              .map(warning => warning.message)
+          ).deep.equals([
+            `${where} can no longer be set up as 60/90. Choose another field or size for this game.`,
+            `${where} is not open for all of this game.`,
+            `A practice is booked on ${byVenue ? 'Park' : 'Diamond'} from 4:00 PM to 5:00 PM`,
+            `Another game is booked on ${where} at the same time.`
+          ])
+        }
+      )
+    }
+  } finally {
+    events.mock.restore()
+    bookings.mock.restore()
+  }
+})

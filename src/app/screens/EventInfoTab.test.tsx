@@ -8,6 +8,7 @@ import { TeamStationClient } from '../../common/api'
 import { asEventInfo, type EventInfo } from '../../common/eventInfo'
 import type { UmpireGameBlock } from '../../common/umpireSchedule'
 import { userIdOfGumbo } from '../../common/userId'
+import { MAIN_FIELD } from '../../common/venues'
 import { mapDocumentOf } from '../../test/mapFrameDom'
 import { type SuccessNotice, SuccessToast } from '../components/SuccessToast'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -521,7 +522,42 @@ describe('event Info location and family controls', () => {
     )
     expect(
       document.querySelector('[data-testid="event-place"]')?.textContent
-    ).equals('Example Park · North diamond')
+    ).equals('Example Park/North diamond')
+  })
+  it('names a game’s field by its venue alone while it is the venue’s only Main field', async () => {
+    await render(
+      clientFor({
+        ...initial(),
+        venue: 'Example Park',
+        address: '1 Example Way',
+        field: {
+          id: 'fld_main',
+          name: MAIN_FIELD,
+          size: '50/70',
+          latitude: 40.0212,
+          longitude: -75.2191,
+          byVenue: true
+        }
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-place"]')?.textContent
+    ).equals('Example Park')
+  })
+  it('names a practice’s field alone when it has no venue name', async () => {
+    await render(
+      clientFor({
+        ...initial(),
+        eventKind: 'event',
+        eventType: 'practice',
+        venue: null,
+        address: '1 Example Way',
+        practiceFieldName: 'North diamond'
+      })
+    )
+    expect(
+      document.querySelector('[data-testid="event-place"]')?.textContent
+    ).equals('North diamond')
   })
   it('titles a field-linked game with its venue and field, and routes to the field’s point', async () => {
     const client = clientFor({
@@ -535,7 +571,8 @@ describe('event Info location and family controls', () => {
         name: 'Field 1',
         size: '50/70',
         latitude: 40.0212,
-        longitude: -75.2191
+        longitude: -75.2191,
+        byVenue: false
       }
     })
     client.eventLocation = async () => ({
@@ -557,7 +594,7 @@ describe('event Info location and family controls', () => {
         await new Promise(resolve => setTimeout(resolve, 0))
       })
       const place = document.querySelector('[data-testid="event-place"]')
-      expect(place?.textContent).equals('Example Park · Field 1')
+      expect(place?.textContent).equals('Example Park/Field 1')
       const address = document.querySelector('[data-testid="event-address"]')
       expect(address?.textContent).equals('1 Example Way, Demo City')
       // The title comes before the address.
@@ -606,7 +643,8 @@ describe('event Info location and family controls', () => {
         name: 'Field 1',
         size: '50/70',
         latitude: 40.0212,
-        longitude: -75.2191
+        longitude: -75.2191,
+        byVenue: false
       }
     })
     const open = window.open.bind(window)

@@ -612,6 +612,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/valkey/client.js',
   'server/venues/fieldWarnings.js',
   'server/venues/leagueFieldWindows.js',
+  'server/venues/mainFields.js',
   'server/venues/occupancy.js',
   'server/venues/ownership.js',
   'server/venues/venueNotices.js',

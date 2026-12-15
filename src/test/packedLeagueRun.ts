@@ -73,6 +73,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f1',
     name: 'F1',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['T-ball'],
     availability: lit('18:30', '18:30'),
     switchMinutes: 0
@@ -81,6 +82,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f2',
     name: 'F2',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: unlit(),
     switchMinutes: 0
@@ -89,6 +91,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f3',
     name: 'F3',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: lit('19:30', '19:30'),
     switchMinutes: 0
@@ -97,6 +100,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f4',
     name: 'F4',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: unlit(),
     switchMinutes: 0
@@ -105,6 +109,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f5',
     name: 'F5',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: lit('20:00', '19:30'),
     switchMinutes: 0

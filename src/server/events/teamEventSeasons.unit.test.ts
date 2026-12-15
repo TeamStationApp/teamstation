@@ -100,14 +100,36 @@ describe('season attribution on team events', () => {
     mock.method(rights, 'currentActor', async () => actor)
     mock.method(rights, 'canScheduleFor', async () => true)
     mock.method(access, 'visibleScopes', async () => ({ isAdmin: true }))
-    for (const season of ['regular', null]) {
+    // On North diamond the place is the venue and field; on a venue's only
+    // Main field, and with no field, it is the venue alone.
+    const cases = [
+      {
+        season: 'regular',
+        field: { id: 'north', name: 'North diamond', listed: 'North diamond' },
+        place: 'Example Park/North diamond',
+        practiceFieldName: 'North diamond'
+      },
+      {
+        season: 'regular',
+        field: { id: 'main', name: 'Main field', listed: null, by_venue: true },
+        place: 'Example Park',
+        practiceFieldName: undefined
+      },
+      {
+        season: null,
+        field: null,
+        place: 'Example Park',
+        practiceFieldName: undefined
+      }
+    ]
+    for (const { season, field, place, practiceFieldName } of cases) {
       const event = {
         id: 'practice',
         team_id: 'team',
         teamName: 'Hawks',
         logoPath: null,
-        field_id: season == null ? null : 'north',
-        fieldName: season == null ? null : 'North diamond',
+        field_id: field?.id ?? null,
+        fieldName: field?.listed ?? null,
         season_id: season,
         event_type: 'practice',
         title: 'Practice',
@@ -122,29 +144,38 @@ describe('season attribution on team events', () => {
         longitude: null,
         status: 'scheduled'
       }
+      let listed = false
       await withQueryReplies(
         query => {
-          if (query.sql.includes('from "team_events"')) return [event]
+          if (query.sql.includes('from "team_events"')) {
+            if (query.sql.includes('left join "venue_fields"')) {
+              listed = true
+              expect(query.sql).includes(
+                `case when ("venue_fields"."deleted_at" is null and "venue_fields"."name" = 'Main field' and not exists`
+              )
+            }
+            return [event]
+          }
           if (query.sql.includes('from "teams"')) return [{ name: 'Hawks' }]
-          if (query.sql.includes('from "venue_fields"'))
-            return [{ name: 'North diamond' }]
+          if (query.sql.includes('from "venue_fields"')) {
+            expect(query.sql).includes('main_sibling')
+            return field == null ? [] : [field]
+          }
           return []
         },
         async db => {
           const rows = await scheduleOf(db, media, { seasonIds: ['regular'] })
           expect(rows.map(row => row.seasonId)).deep.equals([season])
-          expect(rows[0].venue).equals(
-            season == null ? 'Example Park' : 'Example Park · North diamond'
-          )
+          expect(rows[0].venue).equals(place)
           const info = await resolveEvent(db, actor, event.id, {
             withField: true
           })
           expect(info.venue).equals('Example Park')
-          expect(info.practiceFieldName).equals(
-            season == null ? undefined : 'North diamond'
-          )
+          expect(info.practiceFieldName).equals(practiceFieldName)
+          expect('practiceFieldName' in info).equals(practiceFieldName != null)
           const detail = await teamEventDetail(db, actor, event.id)
           expect(detail?.seasonId).equals(season)
+          expect(listed).equals(true)
         }
       )
     }

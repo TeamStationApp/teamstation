@@ -87,9 +87,8 @@ function fakeClient(
 }
 
 /**
- * What each control labelled "Add field" reads: the header's small "Add", or
- * the empty list's row, its plus icon (drawn from its name on the web), its
- * title and its chevron.
+ * What each control labelled "Add field" reads: the list's last row, its plus
+ * icon (drawn from its name on the web), its title and its chevron.
  */
 function addFieldControls(): string[] {
   return [...document.querySelectorAll('[aria-label="Add field"]')].map(
@@ -226,7 +225,8 @@ function toasts(): {
 describe('the venue screen', () => {
   it('keeps its field rows readable on a dark shared card', async () => {
     const venue = venueDetail({
-      fields: [venueField()],
+      // Two, so each has its Delete.
+      fields: [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })],
       claims: [
         {
           id: 'vcl_b',
@@ -673,8 +673,11 @@ describe('the venue screen', () => {
       />
     )
     expect(text()).includes('46/60 · 50/70')
-    // With a field, Add is the header's, and there is no Add field row.
-    expect(addFieldControls()).deep.equals(['Add'])
+    // Add is the list's last row, under the field.
+    expect(addFieldControls()).deep.equals(['addAdd fieldchevron_right'])
+    // The venue's only field has no Delete, and opens from its chevron.
+    expect(hasLabel('Delete Field 1')).equals(false)
+    expect(find('Open Field 1')!.textContent).includes('chevron_right')
     await press('Open Field 1')
     expect(opened).deep.equals(['ven_demo/fld_one'])
     await press('Add field')
@@ -691,13 +694,16 @@ describe('the venue screen', () => {
     ])
     expect(toast.shown).deep.equals(['Field 2 added.'])
     expect(text()).not.includes('Field 2 added.')
+    // With two, each has its Delete.
+    expect(hasLabel('Delete Field 2')).equals(true)
+    expect(find('Open Field 1')!.textContent).not.includes('chevron_right')
     await press('Delete Field 1')
     await tapText('Delete')
     await settle()
     expect(calls.deleteField).deep.equals([['ven_demo', 'fld_one']])
   })
 
-  it('shows an empty venue’s owner an Add field row in place of the header’s Add, until a field exists', async () => {
+  it('shows an empty venue’s owner an Add field row in place of the header’s Add', async () => {
     const { client, calls } = fakeClient(
       venueDetail({ rights: owner() }),
       method =>
@@ -733,7 +739,7 @@ describe('the venue screen', () => {
       ['ven_demo', { name: 'Practice area', sizes: [] }]
     ])
     expect(text()).includes('Practice areaPractice only')
-    expect(addFieldControls()).deep.equals(['Add'])
+    expect(addFieldControls()).deep.equals(['addAdd fieldchevron_right'])
     await unmount()
     const reader = fakeClient(venueDetail())
     await mount(
@@ -746,6 +752,48 @@ describe('the venue screen', () => {
     )
     expect(text()).includes('No fields have been set up here yet.')
     expect(hasLabel('Add field')).equals(false)
+  })
+
+  it('adds fields from the list’s last row alone, and offers no Delete on a venue’s only field', async () => {
+    // A first claimant still waiting edits the venue without owning it.
+    const venue = venueDetail({
+      fields: [venueField()],
+      rights: { ...owner(), owns: false }
+    })
+    await mount(
+      <VenueScreen
+        client={fakeClient(venue).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    const header = lineOf('Fields').parentElement!
+    expect(header.querySelector('[role="button"]')).equals(null)
+    expect(
+      document.querySelector('[data-testid="settings-pill-header-action"]')
+    ).equals(null)
+    const add = find('Add field')!
+    expect(before(find('Open Field 1')!, add)).equals(true)
+    expect(hasLabel('Delete Field 1')).equals(false)
+    await unmount()
+    // Anyone else opens the fields and adds or deletes none.
+    const reader = venueDetail({
+      fields: [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    })
+    await mount(
+      <VenueScreen
+        client={fakeClient(reader).client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(hasLabel('Add field')).equals(false)
+    expect(hasLabel('Delete Field 1')).equals(false)
+    expect(hasLabel('Delete Field 2')).equals(false)
+    expect(find('Open Field 2')!.textContent).includes('chevron_right')
+    expect(text()).not.includes('No fields have been set up here yet.')
   })
 
   it('saves the timed venue closures and retains the entry on failure', async () => {
@@ -945,7 +993,11 @@ describe('the venue screen', () => {
   })
 
   it('keeps the new hours when a field’s delete answers last with the old ones', async () => {
-    const venue = venueDetail({ rights: owner(), fields: [venueField()] })
+    const venue = venueDetail({
+      rights: owner(),
+      // Two, so the first can be deleted.
+      fields: [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    })
     const { client, held } = heldClient(venue)
     await mount(
       <VenueScreen
@@ -967,7 +1019,7 @@ describe('the venue screen', () => {
       defaultWindows: existing([opened(2), SATURDAY])
     })
     // The delete was read before the hours were saved, and answers last.
-    await held[0].answer({ ...venue, fields: [] })
+    await held[0].answer({ ...venue, fields: [venue.fields[1]] })
     expect(hasLabel('Open Field 1')).equals(false)
     expect(showsOpen('Tuesday')).equals(true)
   })
@@ -1271,13 +1323,13 @@ describe('the venue screen', () => {
     expect(before(find('Request to co-own')!, lineOf('Step 1: Fields'))).equals(
       true
     )
-    // The Fields step keeps its count and its header's Add.
+    // The Fields step keeps its count.
     expect(
       lineOf('Step 1: Fields').parentElement!.querySelector(
         '[data-testid="settings-pill-count"]'
       )?.textContent
     ).equals('1')
-    expect(addFieldControls()).deep.equals(['Add'])
+    expect(addFieldControls()).deep.equals(['addAdd fieldchevron_right'])
     expect(underHeader('Step 2: Date windows')).equals(
       'Fields use these hours unless they set their own.'
     )

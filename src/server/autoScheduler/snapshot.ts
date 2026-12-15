@@ -63,6 +63,7 @@ export interface Snapshot {
     id: string
     name: string
     venueName: string
+    byVenue: boolean
     sizes: FieldSize[]
   }>
   teams: Array<{ id: string; name: string }>
@@ -428,6 +429,7 @@ export async function snapshot(
       id: field.id,
       name: field.name,
       venueName: field.venueName,
+      byVenue: field.byVenue,
       sizes: field.sizes.map(asFieldSize),
       availability: narrowAvailability(field.availability, restriction),
       switchMinutes: field.switchMs / 60000
@@ -504,6 +506,7 @@ export async function snapshot(
       id: field.id,
       name: field.name,
       venueName: field.venueName,
+      byVenue: field.byVenue,
       sizes: field.sizes
     })),
     teams

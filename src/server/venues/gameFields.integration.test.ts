@@ -227,7 +227,8 @@ describe('games on registry fields', function () {
       fieldId: FIELD,
       fieldName: 'Field 1',
       size: '46/60',
-      address: '1 Example Way, Demo City'
+      address: '1 Example Way, Demo City',
+      byVenue: false
     })
     expect(read.version).not.equals(gameVersion(material))
   })
@@ -830,7 +831,8 @@ describe('games on registry fields', function () {
       name: 'Field 1',
       size: '50/70',
       latitude: 40.021,
-      longitude: -75.221
+      longitude: -75.221,
+      byVenue: false
     })
     // Field 2 has no pin: it is at the venue's point.
     const single = (
@@ -841,7 +843,8 @@ describe('games on registry fields', function () {
       name: 'Field 2',
       size: '60/90',
       latitude: 40.02,
-      longitude: -75.22
+      longitude: -75.22,
+      byVenue: false
     })
     const plain = (await propose({ startAt: AT(18), endAt: AT(20) }))
       .gameId as string

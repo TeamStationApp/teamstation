@@ -87,10 +87,10 @@ export default defineHarness({
       await shown(admin.page, 'Swap home and away')
       await tapLabel(admin.m, 'Field: none chosen')
       await shown(admin.page, 'Choose field')
+      // Example Park has one live field, so its venue goes straight to sizes.
       await admin.m.tapOn({ text: named.park, timeout: STEP_MS })
-      await admin.m.tapOn({ text: 'Field 1', timeout: STEP_MS })
       await tapLabel(admin.m, 'Use 50/70')
-      await element(admin.page, byLabel(`Field: ${named.park}, Field 1, 50/70`))
+      await element(admin.page, byLabel(`Field: ${named.park}/Field 1, 50/70`))
       // Game Settings scrolled to its venue fields, once the form has loaded.
       await until(
         admin.page,

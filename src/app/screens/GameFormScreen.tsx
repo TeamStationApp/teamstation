@@ -8,7 +8,7 @@ import {
   resetWarning,
   SWAP_SCORED_ELSEWHERE
 } from '../../common/scoring/playsLost'
-import { type FieldSize, fieldSizeLabel } from '../../common/venues'
+import { type FieldSize, fieldSizeLabel, placeLabel } from '../../common/venues'
 import { Button, Card, Screen, TextField } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { EventArrivalField } from '../components/EventArrivalField'
@@ -517,6 +517,19 @@ export function GameFormScreen({
       />
     )
   }
+  // The chosen registry field, named with its venue, and its size.
+  const fieldPlace =
+    draft.field == null
+      ? undefined
+      : placeLabel({
+          name: draft.field.fieldName,
+          venueName: draft.field.venueName,
+          byVenue: draft.field.byVenue
+        })
+  const fieldSize =
+    draft.field == null
+      ? undefined
+      : fieldSizeLabel(draft.field.size as FieldSize)
   return (
     <Screen onScroll={handoff.handleScroll}>
       <View style={styles.page}>
@@ -604,7 +617,7 @@ export function GameFormScreen({
                 accessibilityLabel={
                   draft.field == null
                     ? 'Field: none chosen'
-                    : `Field: ${draft.field.venueName}, ${draft.field.fieldName}, ${fieldSizeLabel(draft.field.size as FieldSize)}`
+                    : `Field: ${fieldPlace}, ${fieldSize}`
                 }
                 disabled={inert}
                 onPress={() => {
@@ -620,7 +633,7 @@ export function GameFormScreen({
                 <Text style={styles.fieldValue}>
                   {draft.field == null
                     ? 'Choose a field from the registry'
-                    : `${draft.field.venueName} · ${draft.field.fieldName} · ${fieldSizeLabel(draft.field.size as FieldSize)}`}
+                    : `${fieldPlace} · ${fieldSize}`}
                 </Text>
               </Pressable>
               {draft.field != null && (

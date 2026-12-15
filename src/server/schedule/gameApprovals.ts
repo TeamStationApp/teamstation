@@ -94,6 +94,7 @@ import {
   umpireRechecker
 } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { byVenueSql } from '../venues/mainFields'
 import { seasonGameConsent } from './seasonGameConsent'
 
 type GameRow = Selectable<GamesTable>
@@ -2249,7 +2250,7 @@ export async function schedulingGame(
 }
 
 /** A game's field as the game form names it. */
-async function fieldSummary(
+export async function fieldSummary(
   db: Kysely<Database>,
   fieldId: string | null,
   size: string | null
@@ -2262,7 +2263,8 @@ async function fieldSummary(
       'venues.id as venue_id',
       'venues.name as venue_name',
       'venues.address',
-      'venue_fields.name as field_name'
+      'venue_fields.name as field_name',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where('venue_fields.id', '=', fieldId)
     .executeTakeFirst()
@@ -2274,7 +2276,8 @@ async function fieldSummary(
         fieldId,
         fieldName: field.field_name,
         size,
-        address: field.address
+        address: field.address,
+        byVenue: field.by_venue === true
       }
 }
 

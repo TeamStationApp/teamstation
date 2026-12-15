@@ -23,6 +23,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { seasonParticipants } from '../stats/seasonTeams'
+import { byVenueSql } from '../venues/mainFields'
 import { claimCounts } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
 
@@ -514,7 +515,8 @@ export async function setupFields(
       'venue_fields.sizes',
       'venue_fields.starts_on',
       'venue_fields.ends_on',
-      'venue_fields.deleted_at'
+      'venue_fields.deleted_at',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where(eb =>
       eb.or([
@@ -563,7 +565,8 @@ export async function setupFields(
       ours: owning.some(owner => owner.id === leagueId),
       ownerNames: owning
         .map(owner => owner.name)
-        .sort((a, b) => a.localeCompare(b))
+        .sort((a, b) => a.localeCompare(b)),
+      byVenue: row.by_venue === true
     }
   })
 }

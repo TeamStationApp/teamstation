@@ -269,7 +269,12 @@ export const asSchedulePreview = asObject({
       venueName: asString,
       sizes: asArray(asFieldSize),
       /** The field's zone: its games are placed and read in its local time. */
-      timezone: asString
+      timezone: asString,
+      /**
+       * True while the field is its venue's only live field and still named
+       * Main field, so the venue's name alone names it. False when absent.
+       */
+      byVenue: asOptional(asBoolean, false)
     })
   )
 })

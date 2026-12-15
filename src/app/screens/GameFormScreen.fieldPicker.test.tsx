@@ -5,7 +5,7 @@ import React from 'react'
 import { TeamStationClient } from '../../common/api'
 import type { GameProposal } from '../../common/gameApprovals'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
-import type { VenueSummary } from '../../common/venues'
+import { MAIN_FIELD, type VenueSummary } from '../../common/venues'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
   hasLabel,
@@ -120,7 +120,9 @@ describe('the Field row of the game form', () => {
     await press('Field 1, 46/60 · 50/70')
     await tapLabel('Use 50/70')
     await settle()
-    expect(hasLabel('Field: Example Park, Field 1, 50/70')).equals(true)
+    // The field is named with its venue.
+    expect(hasLabel('Field: Example Park/Field 1, 50/70')).equals(true)
+    expect(text()).includes('Example Park/Field 1 · 50/70')
     expect(input('Venue name (optional)').value).equals('Example Park')
     expect(input('Venue address (optional)').value).equals(
       '1 Example Way, Demo City'
@@ -157,7 +159,7 @@ describe('the Field row of the game form', () => {
     await settle()
     await press('Field 2, 60/90')
     await settle()
-    expect(hasLabel('Field: Example Park, Field 2, 60/90')).equals(true)
+    expect(hasLabel('Field: Example Park/Field 2, 60/90')).equals(true)
     await press('Clear field')
     expect(hasLabel('Field: none chosen')).equals(true)
     expect(locked('Venue name (optional)')).equals(false)
@@ -167,6 +169,28 @@ describe('the Field row of the game form', () => {
     await press('Save')
     await settle()
     expect(Object.keys(sent[0].game)).not.includes('fieldId')
+  })
+
+  it('chooses a venue’s one game field with its tap, named by the venue while it is its only Main field', async () => {
+    const { client, sent } = api()
+    client.venue = async () =>
+      venueDetail({
+        fields: [
+          venueField({ id: 'fld_main', name: MAIN_FIELD, sizes: ['50/70'] })
+        ]
+      })
+    await open(client)
+    await press('Field: none chosen')
+    await settle(400)
+    await press('Example Park, 1 Example Way, Demo City')
+    await settle()
+    expect(text()).not.includes('Choose size')
+    expect(hasLabel('Field: Example Park, 50/70')).equals(true)
+    expect(text()).includes('Example Park · 50/70')
+    expect(text()).not.includes(MAIN_FIELD)
+    await press('Save')
+    await settle()
+    expect(sent[0].game).include({ fieldId: 'fld_main', fieldSize: '50/70' })
   })
 
   it('says when no venue matches, and when the list fails', async () => {

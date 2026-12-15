@@ -2,15 +2,21 @@ import { expect } from 'chai'
 
 import type { VenueDetail } from '../../../../src/common/venues'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { DESKTOP, tapUncovered } from '../../../rigs/schedule/schedulerSteps'
+import {
+  DESKTOP,
+  gone,
+  tapUncovered
+} from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
   fillLabel,
   labelCss,
+  labelled,
   must,
   openPractices,
   openStageWeb,
   pageHolds,
+  pageText,
   stagePaths,
   tapLabel,
   tapText
@@ -73,16 +79,15 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, 'Add a field from the registry')
   await pageHolds(web, 'Choose field')
   await fillLabel(web, 'Search venues', park)
+  // The venue offers one game field, Field 1, so its tap chooses it; the
+  // sizeless practice area is never offered for games.
   await tapLabel(web, park + ', ' + venue.address)
-  await pageHolds(web, 'Field 1')
+  await gone(web.page, 'Choose field')
+  await labelled(web, park + '/Field 1')
   await ctx.checkpoint('game-picker-omits-sizeless-field', {
     readBack: async () => {
-      const fields = await web.page.evaluate(() => {
-        const picker = document.querySelector('[data-testid="field-picker"]')
-        return picker === null ? '' : String(picker.textContent)
-      })
-      expect(fields).includes('Field 1')
-      expect(fields).not.includes(name)
+      await labelled(web, park + '/Field 1')
+      expect(await pageText(web)).not.includes(name)
     }
   })
   await visit(paths.season(ids.season))
@@ -91,12 +96,15 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('season-practice-list-includes-sizeless-field', {
     readBack: async () => {
       await pageHolds(web, 'Step 1: Select practice fields')
-      const checked = await web.page.evaluate((label: string) => {
-        const field = document.querySelector(
-          '[role="checkbox"][aria-label="' + label + '"]'
-        )
-        return field === null ? null : field.getAttribute('aria-checked')
-      }, name)
+      const checked = await web.page.evaluate(
+        (label: string) => {
+          const field = document.querySelector(
+            '[role="checkbox"][aria-label="' + label + '"]'
+          )
+          return field === null ? null : field.getAttribute('aria-checked')
+        },
+        park + '/' + name
+      )
       expect(checked).equals('false')
     }
   })

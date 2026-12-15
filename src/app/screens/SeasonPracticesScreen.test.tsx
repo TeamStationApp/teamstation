@@ -9,6 +9,7 @@ import {
   type PracticeBlock,
   type PracticeSettings
 } from '../../common/practiceSettings'
+import { MAIN_FIELD } from '../../common/venues'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
   dividedRows,
@@ -46,6 +47,11 @@ import {
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { SeasonPracticesScreen } from './SeasonPracticesScreen'
+
+/** A field row's text: its check, its label and any detail. */
+const rowText = (label: string): string | null =>
+  document.querySelector(`[role="checkbox"][aria-label="${label}"]`)!
+    .textContent
 
 /** The name of the window from this day, and of its week. */
 const windowFrom = (date: string): string =>
@@ -219,7 +225,7 @@ describe('season practice settings', () => {
       )!.checked
     ).equals(true)
     await tapLabel('Prefer same night each week')
-    await tapLabel('Practice area')
+    await tapLabel('Example Park/Practice area')
     await press('Practice length')
     await tapLabel('120 minutes')
     expect(read()).deep.includes({
@@ -364,21 +370,78 @@ describe('season practice settings', () => {
       asPracticeSettings({ fieldIds: ['gone', 'gone2', 'missing', 'field'] })
     )
     await show(client)
-    await tapLabel('Former field')
+    await tapLabel('Example Park/Former field')
     expect(read().fieldIds).deep.equals(['field'])
-    expect(hasLabel('Retired field')).equals(false)
-    await tapLabel('Practice area')
-    expect(hasLabel('Former field')).equals(false)
+    expect(hasLabel('Example Park/Retired field')).equals(false)
+    await tapLabel('Example Park/Practice area')
+    expect(hasLabel('Example Park/Former field')).equals(false)
     await press('Add a practice field from the registry')
     await settle()
     const venue = venueDetail()
+    // Its one field is chosen with the venue.
     await press(`${venue.name}, ${venue.address}`)
     await settle()
-    await press('East field, Practice only')
     expect(read().fieldIds).deep.equals(['another'])
-    expect(hasLabel('East field')).equals(true)
-    await tapLabel('East field')
+    expect(hasLabel('Example Park/East field')).equals(true)
+    await tapLabel('Example Park/East field')
     expect(read().fieldIds).deep.equals([])
+  })
+  it('names each field with its venue, or a venue’s only Main field by the venue alone', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({ fieldIds: ['gone', 'lot'] })
+    )
+    const setup = client.scheduleSetup.bind(client)
+    client.scheduleSetup = async leagueId => {
+      const loaded = await setup(leagueId)
+      return {
+        ...loaded,
+        fields: [
+          ...loaded.fields,
+          {
+            id: 'lot',
+            name: MAIN_FIELD,
+            venueId: 'ven_lot',
+            venueName: 'Bayside Lot',
+            byVenue: true,
+            sizes: [],
+            startsOn: null,
+            endsOn: null,
+            deleted: false,
+            ours: false,
+            ownerNames: []
+          }
+        ]
+      }
+    }
+    const main = venueField({ id: 'main', name: MAIN_FIELD, sizes: [] })
+    const park = venueDetail({ fields: [main] })
+    client.venues = async () => [
+      {
+        ...park,
+        pendingClaim: false,
+        claimed: true,
+        group: 'yours',
+        distanceKm: null
+      }
+    ]
+    client.venue = async () => park
+    await show(client)
+    // A live field's row is its label alone; a deleted one says so.
+    expect(rowText('Bayside Lot')).equals('✓Bayside Lot')
+    expect(rowText('Example Park/Practice area')).equals(
+      'Example Park/Practice area'
+    )
+    expect(rowText('Example Park/Former field')).equals(
+      '✓Example Park/Former fieldUnavailable'
+    )
+    await press('Add a practice field from the registry')
+    await settle()
+    await press(`${park.name}, ${park.address}`)
+    await settle()
+    expect(read().fieldIds).deep.equals(['gone', 'lot', 'main'])
+    // The park's only field is still Main field, so the park names it.
+    expect(rowText('Example Park')).equals('✓Example Park')
+    expect(text()).not.includes(MAIN_FIELD)
   })
   it('numbers its four steps, and keeps the rows of its first two readable on a dark card, divided', async () => {
     const { client } = fixture(asPracticeSettings({ fieldIds: ['gone'] }))
@@ -399,14 +462,16 @@ describe('season practice settings', () => {
     ])
     // The card's own dark text, not the screen's light text on a light card.
     for (const line of [
-      'Practice area',
-      'Former field',
+      'Example Park/Practice area',
+      'Example Park/Former field',
       'Practice length',
       'Prefer same night each week'
     ])
       expect(lineColor(line), line).equals('rgb(31, 36, 24)')
     // Each card holds its rows itself, with a divider between each two.
-    const fieldRow = document.querySelector('[aria-label="Practice area"]')!
+    const fieldRow = document.querySelector(
+      '[aria-label="Example Park/Practice area"]'
+    )!
     expect(dividedRows(fieldRow)).equals(true)
     expect(
       fieldRow.parentElement!.querySelectorAll('[role="checkbox"]')
@@ -456,10 +521,9 @@ describe('season practice settings', () => {
     const venue = venueDetail()
     await press(`${venue.name}, ${venue.address}`)
     await settle()
-    await press('East field, Practice only')
     expect(read().fieldIds).deep.equals(['another'])
     // Listed, the field takes the pill's place, and the header adds the next.
-    expect(hasLabel('East field')).equals(true)
+    expect(hasLabel('Example Park/East field')).equals(true)
     expect(addFieldPill()).equals(undefined)
     expect(
       document.querySelectorAll('[data-testid="settings-pill-header-action"]')
@@ -485,7 +549,7 @@ describe('season practice settings', () => {
       await pending
       return await save(id, next)
     }
-    await tapLabel('Practice area')
+    await tapLabel('Example Park/Practice area')
     await tapLabel('Prefer same night each week')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekday practices per week')
@@ -498,10 +562,10 @@ describe('season practice settings', () => {
     client.savePracticeSettings = async () => {
       throw new Error('Could not save field')
     }
-    await tapLabel('Practice area')
+    await tapLabel('Example Park/Practice area')
     expect(text()).includes('Could not save field')
     client.savePracticeSettings = save
-    await tapLabel('Practice area')
+    await tapLabel('Example Park/Practice area')
     expect(read().fieldIds).deep.equals([])
   })
   it('keeps a window’s hours when its Dates row moves it, and lands later hours on it', async () => {
@@ -760,7 +824,7 @@ describe('season practice settings', () => {
         await tapLabel('Increase Weekday practices per week')
       },
       async () => {
-        await tapLabel('Practice area')
+        await tapLabel('Example Park/Practice area')
       },
       async () => {
         await tapLabel('Practice length')

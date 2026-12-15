@@ -9,6 +9,7 @@ import {
   type PracticeSettings
 } from '../../common/practiceSettings'
 import type { SetupField } from '../../common/seasonScheduling'
+import { namedByVenue, placeLabel } from '../../common/venues'
 import {
   Button,
   ListCard,
@@ -39,7 +40,10 @@ import {
   waitForPracticeSettings
 } from './practiceSettingsWrites'
 
-type Field = Pick<SetupField, 'id' | 'name' | 'venueName' | 'deleted'>
+type Field = Pick<
+  SetupField,
+  'id' | 'name' | 'venueName' | 'byVenue' | 'deleted'
+>
 
 const lengths = Array.from(
   { length: (PRACTICE_MINUTES.max - PRACTICE_MINUTES.min) / 30 + 1 },
@@ -329,12 +333,10 @@ export function SeasonPracticesScreen({
                   {listed.map(field => (
                     <CheckRow
                       key={field.id}
-                      label={field.name}
-                      detail={
-                        field.deleted
-                          ? `${field.venueName} · Unavailable`
-                          : field.venueName
-                      }
+                      label={placeLabel(field)}
+                      // The label names the venue, so a live field needs no
+                      // detail.
+                      detail={field.deleted ? 'Unavailable' : undefined}
                       checked={settings.fieldIds.includes(field.id)}
                       onToggle={() => {
                         toggle(field)
@@ -427,6 +429,7 @@ export function SeasonPracticesScreen({
                       id: field.id,
                       name: field.name,
                       venueName: venue.name,
+                      byVenue: namedByVenue(field, venue.fields),
                       deleted: false
                     }
                   ]

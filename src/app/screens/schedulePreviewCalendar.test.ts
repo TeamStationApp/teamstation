@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type { PlannedGame } from '../../common/autoScheduler/types'
+import { MAIN_FIELD } from '../../common/venues'
 import {
   ALL_GAMES,
   calendarWeeks,
@@ -51,6 +52,7 @@ const PREVIEW = {
       id: 'fld_tb1',
       name: 'TB1',
       venueName: 'Morley Field Sports Complex',
+      byVenue: false,
       sizes: ['46/60' as const],
       timezone: 'America/Los_Angeles'
     },
@@ -58,6 +60,7 @@ const PREVIEW = {
       id: 'fld_one',
       name: 'Field 1',
       venueName: 'Balboa',
+      byVenue: false,
       sizes: ['46/60' as const],
       timezone: 'America/Los_Angeles'
     }
@@ -91,7 +94,41 @@ describe('the schedule preview calendar', () => {
     expect(fieldPillLabel(PREVIEW.fields[0])).equals('MFS/TB1')
     // A venue of ten characters or fewer stays whole.
     expect(fieldPillLabel(PREVIEW.fields[1])).equals('BALBOA/Field 1')
-    expect(fieldPillLabel({ venueName: 'Park', name: 'B' })).not.includes(' /')
+    expect(
+      fieldPillLabel({ venueName: 'Park', name: 'B', byVenue: false })
+    ).not.includes(' /')
+  })
+
+  it('names a venue’s only Main field by its shortened venue alone', () => {
+    const main = {
+      id: 'main',
+      name: MAIN_FIELD,
+      venueName: 'Demo Ridge Sports Complex',
+      byVenue: true
+    }
+    const grove = {
+      id: 'grove',
+      name: 'Field 1',
+      venueName: 'Demo Grove',
+      byVenue: false
+    }
+    expect(fieldPillLabel(main)).equals('DRS')
+    expect([...fieldLabels([main, grove]).values()]).deep.equals([
+      'DRS',
+      'DEMO GROVE/Field 1'
+    ])
+    // Two venues that shorten alike read in full: the venue alone.
+    expect([
+      ...fieldLabels([
+        main,
+        { ...main, id: 'b', venueName: 'Demo Ridge Softball Complex' },
+        { ...main, id: 'c', venueName: '***' }
+      ]).values()
+    ]).deep.equals([
+      'Demo Ridge Sports Complex',
+      'Demo Ridge Softball Complex',
+      '***'
+    ])
   })
 
   it('names two fields whose short labels would match in full', () => {
@@ -102,7 +139,7 @@ describe('the schedule preview calendar', () => {
       { id: 'd', name: 'Main', venueName: '***' },
       { id: 'e', name: 'Field 1', venueName: 'The' },
       { id: 'f', name: 'Field 2', venueName: 'Team' }
-    ]
+    ].map(field => ({ ...field, byVenue: false }))
     expect([...fieldLabels(fields).values()]).deep.equals([
       'Morley Field Sports Complex/Field 1',
       'Morley Field Softball Complex/Field 1',

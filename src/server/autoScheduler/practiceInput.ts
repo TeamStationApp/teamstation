@@ -5,6 +5,7 @@ import { gameCalendarDay } from '../../common/gameTime'
 import { narrowAvailability } from '../../common/leagueFieldWindows'
 import type { PracticeInput } from '../../common/practiceScheduler/buildPractices'
 import { checkPracticeHorizon } from '../../common/practiceSettings'
+import { placeLabel } from '../../common/venues'
 import { wallInstant, wallMinutes } from '../../common/weeklyHours'
 import { roleScopes } from '../access'
 import type { Actor } from '../auth/sessions'
@@ -143,7 +144,8 @@ export async function practiceInput(
       : [
           {
             id,
-            name: f.name,
+            // The preview names each practice's place with its venue.
+            name: placeLabel(f),
             availability: narrowAvailability(
               f.availability,
               leagueHours.get(id) ?? null

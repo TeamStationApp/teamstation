@@ -4,11 +4,18 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
+import type { HttpError } from '../../common/errors'
 import { weeklyWindow } from '../../common/windowPeriods'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as rights from '../groups/rights'
+import * as lookups from '../location/googleLookupLimits'
+import type { GooglePlaces } from '../location/googlePlaces'
 import * as ownership from './ownership'
+import * as notices from './venueNotices'
 import {
+  claimPlace,
   createField,
+  deleteField,
   updateField,
   updateVenue,
   type VenueServices
@@ -206,4 +213,205 @@ describe('timed blackouts on venue and field writes', () => {
       }
     )
   }
+})
+
+describe('a venue’s Main field', () => {
+  const main = { ...field, id: 'fld_main', name: 'Main field', sizes: [] }
+  const now = new Date('2027-03-01T12:00:00Z')
+  const clock = { now: () => now }
+  /** What the venue's detail reads besides its rows. */
+  const detailReads = (): void => {
+    mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'liveClaims', async () => [])
+    mock.method(ownership, 'describeClaims', async () => ({
+      owners: [],
+      claims: []
+    }))
+    mock.method(ownership, 'venueRights', async () => ({ canEdit: true }))
+  }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+
+  it('makes a new venue its Main field in the transaction that inserts it, and a claim on a venue makes one too', async () => {
+    detailReads()
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(lookups, 'limitGoogleLookup', async () => undefined)
+    mock.method(notices, 'noticeClaimFiled', async () => undefined)
+    const steps: string[] = []
+    mock.method(ownership, 'fileClaim', async () => {
+      steps.push('claim')
+      return {} as unknown as ownership.ClaimRow
+    })
+    const places = {
+      venueDetails: async (placeId: string) => ({
+        placeId,
+        name: venue.name,
+        address: venue.address,
+        latitude: venue.latitude,
+        longitude: venue.longitude,
+        timezone: venue.timezone
+      })
+    } as unknown as GooglePlaces
+    let created = ''
+    await withQueryReplies(
+      query => {
+        if (query.sql.includes('pg_advisory_xact_lock')) {
+          steps.push(`lock ${(query.parameters[0] as string[]).join()}`)
+          return []
+        }
+        if (query.sql.startsWith('insert into "venues"')) {
+          created = query.parameters[0] as string
+          steps.push('venue')
+          return []
+        }
+        if (query.sql.startsWith('insert into venue_fields')) {
+          // Sizeless, and only while the venue has no live field.
+          expect(query.sql).includes(`'Main field', '{}'::text[]`)
+          expect(query.sql).includes(
+            'where not exists (\n      select 1 from venue_fields where venue_id = $3 and deleted_at is null'
+          )
+          expect(query.parameters[0]).matches(/^fld_/)
+          expect(query.parameters.slice(1)).deep.equals([created, created])
+          steps.push('main field')
+          return []
+        }
+        if (query.sql.startsWith('select "id" from "venues"')) return []
+        if (query.sql.includes('from "venues"'))
+          return [{ ...venue, id: created }]
+        if (query.sql.includes('from "venue_fields"')) return [main]
+        throw new Error(query.sql)
+      },
+      async db => {
+        const detail = await claimPlace(db, actor, 'demo', 'lea_one', {
+          ...services,
+          places,
+          clock
+        })
+        expect(detail.fields.map(each => [each.name, each.sizes])).deep.equals([
+          ['Main field', []]
+        ])
+      }
+    )
+    expect(steps).deep.equals([
+      'lock venue-place:demo',
+      'venue',
+      `lock venue:${created}`,
+      'main field',
+      'claim',
+      `lock venue:${created}`,
+      'main field'
+    ])
+  })
+
+  it('refuses to delete a venue’s last live field, and deletes one beside another', async () => {
+    detailReads()
+    mock.method(ownership, 'requireVenueEditor', async () => undefined)
+    for (const sibling of [false, true]) {
+      let deleted = false
+      const run = withQueryReplies(
+        query => {
+          if (query.sql.includes('pg_advisory_xact_lock')) return []
+          if (query.sql.startsWith('update "venue_fields"')) {
+            deleted = true
+            return []
+          }
+          if (query.sql.includes('"id" <> $')) {
+            expect(query.sql).includes('"deleted_at" is null')
+            expect(query.parameters).deep.equals([venue.id, field.id, 1])
+            return sibling ? [{ id: 'fld_two' }] : []
+          }
+          if (query.sql.includes('from "venue_fields"')) return [field]
+          if (query.sql.includes('from "venues"')) return [venue]
+          throw new Error(query.sql)
+        },
+        async db => {
+          await deleteField(db, actor, venue.id, field.id, services)
+        }
+      )
+      if (sibling) await run
+      else
+        await rejects(run, {
+          code: 'conflict',
+          message:
+            'A venue needs at least one field. Add another field before deleting this one.'
+        } satisfies Partial<HttpError>)
+      expect(deleted, `beside another: ${String(sibling)}`).equals(sibling)
+    }
+  })
+
+  it('renames Main field only once a claim on its venue counts, keeping its id, and sets its sizes before then', async () => {
+    detailReads()
+    mock.method(ownership, 'requireVenueEditor', async () => undefined)
+    const claim = (approvesAt: number): Record<string, unknown> => ({
+      id: 'vcl_one',
+      venue_id: venue.id,
+      league_id: 'lea_one',
+      kind: 'claim',
+      requested_by: 'usr_one',
+      status: 'pending',
+      requested_at: new Date(approvesAt - ownership.CLAIM_WAIT_MS),
+      approves_at: new Date(approvesAt),
+      decided_by: null,
+      decided_at: null
+    })
+    const pending = claim(now.getTime() + 60 * 60 * 1000)
+    const matured = claim(now.getTime() - 1000)
+    const leagueAdmin = { userId: 'usr_one', scopes: [], isAdmin: false }
+    const cases = [
+      // The first pending claim's league, and a site administrator, wait.
+      { who: leagueAdmin, claims: [pending], changes: { name: 'North' } },
+      { who: actor, claims: [pending], changes: { name: 'North' } },
+      { who: actor, claims: [], changes: { name: 'North' } },
+      // Its sizes, or its own name again, are no rename.
+      {
+        who: leagueAdmin,
+        claims: [pending],
+        changes: { name: 'Main field', sizes: ['50/70' as const] }
+      },
+      { who: leagueAdmin, claims: [matured], changes: { name: 'North' } }
+    ]
+    for (const { who, claims, changes } of cases) {
+      const renames = changes.name !== 'Main field'
+      const allowed = !renames || claims === cases[4].claims
+      let written: readonly unknown[] | undefined
+      let claimsRead = false
+      const run = withQueryReplies(
+        query => {
+          if (query.sql.includes('pg_advisory_xact_lock')) return []
+          if (query.sql.startsWith('update "venue_fields"')) {
+            written = query.parameters
+            return []
+          }
+          if (query.sql.includes('from "venue_claims"')) {
+            claimsRead = true
+            return claims
+          }
+          if (query.sql.includes('from "venue_fields"')) return [main]
+          if (query.sql.includes('from "venues"')) return [venue]
+          throw new Error(query.sql)
+        },
+        async db => {
+          await updateField(db, who, venue.id, main.id, changes, {
+            ...services,
+            clock
+          })
+        }
+      )
+      const label = JSON.stringify({ who: who.userId, claims, changes })
+      if (allowed) await run
+      else
+        await rejects(run, {
+          code: 'conflict',
+          message: 'Main field can be renamed once this venue is claimed.'
+        } satisfies Partial<HttpError>)
+      expect(claimsRead, label).equals(renames)
+      if (!allowed) expect(written, label).equals(undefined)
+      else {
+        // The same row, under its new name or with its sizes.
+        expect(written, label).includes(main.id)
+        expect(written, label).includes(changes.name)
+      }
+    }
+  })
 })

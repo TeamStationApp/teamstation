@@ -6,6 +6,7 @@ import type { GameFieldSummary } from '../../common/gameApprovals'
 import {
   type FieldSize,
   fieldSizeLabel,
+  namedByVenue,
   sizesLabel,
   type VenueDetail,
   type VenueField,
@@ -37,8 +38,9 @@ export type FieldPickerMode =
 
 /**
  * Chooses a registry field: a venue, then one of its fields, and, for a
- * game, the size it is set up in. A long, searchable picker, so it is a
- * scene of its own that slides up.
+ * game, the size it is set up in. A venue with one field to offer is one
+ * choice: tapping it chooses that field. A long, searchable picker, so it is
+ * a scene of its own that slides up.
  */
 export function FieldPickerScene(
   props: {
@@ -56,6 +58,9 @@ export function FieldPickerScene(
   const [field, setField] = useState<VenueField>()
   const [error, setError] = useState('')
   const begin = useLatestRequest()
+  // A venue's detail that answers after another venue was tapped, after the
+  // search changed, or after the picker closed, chooses nothing.
+  const beginVenue = useLatestRequest()
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => {
     clearTimeout(timer.current)
@@ -79,21 +84,52 @@ export function FieldPickerScene(
       clearTimeout(timer.current)
     }
   }, [client, query, begin])
-  const choose = (chosen: VenueField, size: FieldSize): void => {
-    if (venue?.id == null || props.onChoose == null) return
+  // A game, or a list of fields for games, takes only fields with a size.
+  const offered = (detail: VenueDetail): VenueField[] =>
+    props.forGames === true
+      ? detail.fields.filter(item => item.sizes.length > 0)
+      : detail.fields
+  const choose = (
+    detail: VenueDetail,
+    chosen: VenueField,
+    size: FieldSize
+  ): void => {
+    if (detail.id == null || props.onChoose == null) return
     props.onChoose({
-      venueId: venue.id,
-      venueName: venue.name,
+      venueId: detail.id,
+      venueName: detail.name,
+      byVenue: namedByVenue(chosen, detail.fields),
       fieldId: chosen.id,
       fieldName: chosen.name,
       size,
-      address: venue.address
+      address: detail.address
     })
   }
-  const fields =
-    props.forGames === true
-      ? venue?.fields.filter(item => item.sizes.length > 0)
-      : venue?.fields
+  // A field is the choice itself, or, for a game, with its one size; with
+  // several, the size is asked for next.
+  const pick = (detail: VenueDetail, item: VenueField): void => {
+    if (props.onChooseField != null) props.onChooseField(item, detail)
+    else if (item.sizes.length === 1) choose(detail, item, item.sizes[0])
+    else {
+      setVenue(detail)
+      setField(item)
+    }
+  }
+  const openVenue = (id: string): void => {
+    const current = beginVenue()
+    client.venue(id).then(
+      detail => {
+        if (!current()) return
+        const fields = offered(detail)
+        if (fields.length === 1) pick(detail, fields[0])
+        else setVenue(detail)
+      },
+      () => {
+        if (current()) setError('The venue could not load. Try again.')
+      }
+    )
+  }
+  const fields = venue == null ? undefined : offered(venue)
   const title =
     field != null ? 'Choose size' : venue != null ? venue.name : 'Choose field'
   return (
@@ -138,7 +174,10 @@ export function FieldPickerScene(
               <TextField
                 label="Search venues"
                 value={query}
-                onChangeText={setQuery}
+                onChangeText={next => {
+                  beginVenue()
+                  setQuery(next)
+                }}
                 placeholder="A venue in the registry"
                 leadingIcon="search"
                 autoCapitalize="words"
@@ -159,9 +198,7 @@ export function FieldPickerScene(
                       subtitle={item.address}
                       emblemIcon="stadium"
                       onPress={() => {
-                        client.venue(item.id!).then(setVenue, () => {
-                          setError('The venue could not load. Try again.')
-                        })
+                        openVenue(item.id!)
                       }}
                     />
                   ))}
@@ -181,11 +218,7 @@ export function FieldPickerScene(
                     title={item.name}
                     subtitle={sizesLabel(item.sizes)}
                     onPress={() => {
-                      if (props.onChooseField != null)
-                        props.onChooseField(item, venue)
-                      else if (item.sizes.length === 1)
-                        choose(item, item.sizes[0])
-                      else setField(item)
+                      pick(venue, item)
                     }}
                   />
                 ))}
@@ -199,7 +232,7 @@ export function FieldPickerScene(
                   title={fieldSizeLabel(size)}
                   accessibilityLabel={`Use ${fieldSizeLabel(size)}`}
                   onPress={() => {
-                    choose(field, size)
+                    choose(venue, field, size)
                   }}
                 />
               ))}
@@ -210,8 +243,11 @@ export function FieldPickerScene(
               label="Back"
               kind="text"
               onPress={() => {
-                if (field != null) setField(undefined)
-                else setVenue(undefined)
+                setField(undefined)
+                // A venue with one field to offer showed no list to step
+                // back to, so its size step goes back to the venues.
+                if (field == null || (fields?.length ?? 0) < 2)
+                  setVenue(undefined)
               }}
             />
           )}

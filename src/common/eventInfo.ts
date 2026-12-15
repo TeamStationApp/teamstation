@@ -365,7 +365,12 @@ export const asEventField = asObject({
   name: asString,
   size: asFieldSize,
   latitude: asNumber,
-  longitude: asNumber
+  longitude: asNumber,
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 export type EventField = ReturnType<typeof asEventField>
 export interface EventInfo extends ReturnType<typeof asInfo> {

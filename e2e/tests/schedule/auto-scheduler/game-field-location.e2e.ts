@@ -58,7 +58,7 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'games', {
     emulation: { beforeLoad: KEEP_OPENED }
   })
-  const title = `${names.park} · Field 1`
+  const title = `${names.park}/Field 1`
   await visit(stagePaths(ids).gameInfo)
   await pageHolds(web, title)
   await web.m.scrollUntilVisible({
@@ -126,7 +126,7 @@ async function webInfo(ctx: HarnessContext): Promise<void> {
 /** I2 on the iPhone, from the `games` stage. */
 async function phoneInfo(ctx: HarnessContext): Promise<void> {
   const { m, appId, ids, names, visit } = await openStageApp(ctx, 'games')
-  const title = `${names.park} · Field 1`
+  const title = `${names.park}/Field 1`
   // The map shows the point the event's location gives: Field 1's own pin,
   // never the venue's or a geocoded address.
   expect(await gamePin(ctx, ids.g1)).deep.equals(FIELD_ONE_PIN)

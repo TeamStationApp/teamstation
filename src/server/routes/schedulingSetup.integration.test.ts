@@ -202,6 +202,73 @@ describe('scheduling setup routes', function () {
     }
   })
 
+  it('answers whether the venue alone names each chosen field: its only live field, still named Main field', async () => {
+    const path = `/seasons/${f.seasonA}/practice-settings`
+    const main = await venue('main', f.leagueA)
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ name: 'Main field', sizes: [] })
+      .where('id', '=', main)
+      .execute()
+    const other = await venue('other', null)
+    await json(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [main, other],
+          practiceMinutes: 90,
+          sameSlot: true,
+          blocks: [],
+          blackouts: [],
+          timedBlackouts: []
+        },
+        101
+      )
+    )
+    const byVenue = async (): Promise<Record<string, boolean>> =>
+      Object.fromEntries(
+        (
+          await json<{
+            selectedFields: Array<{ id: string; byVenue: boolean }>
+          }>(await f.h.request('GET', path, undefined, 101))
+        ).selectedFields.map(field => [field.id, field.byVenue])
+      )
+    expect(await byVenue()).deep.equals({ [main]: true, [other]: false })
+    // The league's own venue's fields in its setup answer it the same way.
+    const setup = await json<{
+      fields: Array<{ id: string; byVenue: boolean }>
+    }>(
+      await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/schedule-setup`,
+        undefined,
+        101
+      )
+    )
+    expect(setup.fields.find(field => field.id === main)?.byVenue).equals(true)
+    // A live field beside it names it with its venue again; a deleted one
+    // does not.
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({ id: 'fld_beside', venue_id: 'main', name: 'Beside', sizes: [] })
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: false, [other]: false })
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ deleted_at: f.clock.now() })
+      .where('id', '=', 'fld_beside')
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: true, [other]: false })
+    // Renamed, the only field is named with its venue.
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ name: 'North diamond' })
+      .where('id', '=', main)
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: false, [other]: false })
+  })
+
   it('saves weekly portion caps, preserves omitted fields, and validates new values', async () => {
     const path = `/seasons/${f.seasonA}/schedule-settings`
     const initial = await json<SeasonScheduleSettings>(

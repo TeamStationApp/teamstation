@@ -51,6 +51,7 @@ export function ruleContext(
         {
           name: field.name,
           venueName: field.venueName,
+          byVenue: field.byVenue,
           sizes: field.sizes,
           availability: field.availability,
           switchMs: field.switchMinutes * 60000

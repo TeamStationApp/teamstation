@@ -393,7 +393,15 @@ describe('the event info cleaner’s field', () => {
       asEventInfo({ ...answer, practiceFieldName: 'North diamond' })
         .practiceFieldName
     ).equals('North diamond')
-    expect(asEventInfo({ ...answer, field: FIELD }).field).deep.equals(FIELD)
+    // An answer from a server that does not send byVenue reads it as false.
+    expect(asEventInfo({ ...answer, field: FIELD }).field).deep.equals({
+      ...FIELD,
+      byVenue: false
+    })
+    expect(
+      asEventInfo({ ...answer, field: { ...FIELD, byVenue: true } }).field
+        ?.byVenue
+    ).equals(true)
     expect(
       asEventInfo({ ...answer, field: { ...FIELD, size: 'T-ball' } }).field
         ?.size

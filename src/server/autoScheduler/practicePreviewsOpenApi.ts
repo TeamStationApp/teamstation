@@ -175,7 +175,7 @@ export function practicePreviewPaths(
   const success = {
     200: {
       description:
-        'The saved practice preview and the names of its fields, seasons and teams.',
+        'The saved practice preview and the names of its fields, seasons and teams. Each field is named by its place label: its venue and name, as <venue>/<field>, or its venue’s name alone for a venue’s only field still named Main field.',
       content: { 'application/json': { schema: view } }
     },
     ...errors

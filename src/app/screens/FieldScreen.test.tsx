@@ -5,7 +5,7 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import { asGroupDetail } from '../../common/publicGroups'
-import type { VenueDetail } from '../../common/venues'
+import { MAIN_FIELD, type VenueDetail } from '../../common/venues'
 import {
   fill,
   find,
@@ -803,6 +803,52 @@ describe('the field screen', () => {
     await leaveWeek()
     await unmount()
     expect(held.map(each => each.body)).deep.equals([{ windows: null }])
+  })
+
+  it('keeps Main field’s name until a claim on its venue counts', async () => {
+    const note = 'This field can be renamed once the venue is claimed.'
+    const nameInput = (): HTMLInputElement =>
+      document.querySelector<HTMLInputElement>(
+        'input[aria-label="Field name"]'
+      )!
+    const unclaimed = owned({ name: MAIN_FIELD, sizes: [] })
+    await mount(
+      <FieldScreen
+        client={fakeClient(unclaimed).client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    // Shown, but drawn read-only with no clear button, and the note says why.
+    expect(nameInput().value).equals(MAIN_FIELD)
+    expect(nameInput().readOnly).equals(true)
+    expect(hasLabel('Clear Field name')).equals(false)
+    expect(text()).includes(note)
+    expect(getComputedStyle(lineOf(note)).fontSize).equals('13px')
+    expect(before(nameInput(), lineOf(note))).equals(true)
+    expect(find('Save name')).equals(undefined)
+    // Its sizes are edited as any field's are.
+    expect(locked('55/80')).equals(false)
+    await unmount()
+    const claimed = owned({ name: MAIN_FIELD, sizes: [] })
+    claimed.owners = [
+      { claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }
+    ]
+    const record = fakeClient(claimed)
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+      />
+    )
+    expect(nameInput().readOnly).equals(false)
+    expect(text()).not.includes(note)
+    expect(find('Save name')).equals(undefined)
+    await fill('Field name', 'North Diamond')
+    await press('Save name')
+    await settle()
+    expect(record.updates).deep.equals([{ name: 'North Diamond' }])
   })
 
   it('keeps Save name in view and busy until its own change answers, and shows it again when refused', async () => {

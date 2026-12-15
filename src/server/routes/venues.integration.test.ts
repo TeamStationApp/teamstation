@@ -97,6 +97,10 @@ describe('venue routes', function () {
     ).deep.equals([])
     const venue = await claim()
     expect(venue.id).matches(/^ven_/)
+    // A venue comes into the registry with its sizeless Main field.
+    expect(venue.fields.map(field => [field.name, field.sizes])).deep.equals([
+      ['Main field', []]
+    ])
     // A registry venue's map carries the tile address as well.
     expect((venue.map as { tileUrl?: unknown }).tileUrl).a('string')
     expect(venue).include({
@@ -488,6 +492,7 @@ describe('venue routes', function () {
       .selectFrom('venue_fields')
       .select(['name', 'photo_path'])
       .where('venue_id', '=', id)
+      .where('id', '=', field.id)
       .execute()
     expect(photos).deep.equals([{ name: 'Field 1', photo_path: null }])
   })
@@ -611,10 +616,12 @@ describe('venue routes', function () {
     const deleted = await json<VenueDetail>(
       await f.h.request('DELETE', `/venues/${id}/fields/${field.id}`)
     )
-    expect(deleted.fields).deep.equals([])
+    // The venue's Main field is left.
+    expect(deleted.fields.map(each => each.name)).deep.equals(['Main field'])
     const kept = await f.h.db
       .selectFrom('venue_fields')
       .select(['id', 'deleted_at'])
+      .where('id', '=', field.id)
       .executeTakeFirstOrThrow()
     expect(kept.id).equals(field.id)
     expect(kept.deleted_at).not.equals(null)
@@ -625,27 +632,129 @@ describe('venue routes', function () {
       }),
       201
     )
-    expect(practice.fields).to.have.length(1)
-    expect(practice.fields[0].sizes).deep.equals([])
+    const area = (detail: VenueDetail): VenueDetail['fields'][number] =>
+      detail.fields.find(each => each.name === 'Practice area')!
+    expect(practice.fields.map(each => each.name)).deep.equals([
+      'Main field',
+      'Practice area'
+    ])
+    expect(area(practice).sizes).deep.equals([])
     const resized = await json<VenueDetail>(
-      await f.h.request(
-        'PUT',
-        `/venues/${id}/fields/${practice.fields[0].id}`,
-        { sizes: ['50/70'] }
-      )
+      await f.h.request('PUT', `/venues/${id}/fields/${area(practice).id}`, {
+        sizes: ['50/70']
+      })
     )
-    expect(resized.fields[0].sizes).deep.equals(['50/70'])
+    expect(area(resized).sizes).deep.equals(['50/70'])
     const cleared = await json<VenueDetail>(
-      await f.h.request(
-        'PUT',
-        `/venues/${id}/fields/${practice.fields[0].id}`,
-        { sizes: [] }
-      )
+      await f.h.request('PUT', `/venues/${id}/fields/${area(practice).id}`, {
+        sizes: []
+      })
     )
-    expect(cleared.fields[0].sizes).deep.equals([])
+    expect(area(cleared).sizes).deep.equals([])
     expect(
       (await f.h.request('DELETE', `/venues/${id}/fields/${field.id}`)).status
     ).equals(404)
+  })
+})
+
+describe('a venue’s Main field', function () {
+  this.timeout(120000)
+  let stub: Awaited<ReturnType<typeof googlePlacesStub>>
+  let f: GroupFixture
+  const json = async <T>(response: Response, status = 200): Promise<T> => {
+    const text = await response.text()
+    expect(response.status, text).equals(status)
+    return JSON.parse(text) as T
+  }
+  beforeEach(async () => {
+    stub = await googlePlacesStub()
+    f = await groupFixture(
+      undefined,
+      undefined,
+      undefined,
+      googlePlaces({ apiKey: 'placeholder-key', baseUrl: stub.baseUrl })
+    )
+  })
+  afterEach(async () => {
+    await f?.h.close()
+    await stub?.close()
+  })
+
+  it('keeps its name until a claim counts and its id through a rename, and is never deleted while it is the last field', async () => {
+    const venue = await json<VenueDetail>(
+      await f.h.request('POST', '/venues', {
+        placeId: EXAMPLE_PARK.id,
+        leagueId: f.leagueA
+      }),
+      201
+    )
+    const id = venue.id!
+    const [main] = venue.fields
+    expect(main).include({ name: 'Main field' })
+    expect(main.sizes).deep.equals([])
+    const fieldPath = `/venues/${id}/fields/${main.id}`
+
+    // The last field stays.
+    const last = await f.h.request('DELETE', fieldPath)
+    expect(last.status).equals(409)
+    expect(await last.text()).includes(
+      'A venue needs at least one field. Add another field before deleting this one.'
+    )
+    expect(
+      (await json<VenueDetail>(await f.h.request('GET', `/venues/${id}`)))
+        .fields
+    ).deep.equals(venue.fields)
+
+    // While the claim is pending nobody renames it, a site administrator
+    // included, but its sizes can be set.
+    for (const user of [101, 105]) {
+      const renamed = await f.h.request(
+        'PUT',
+        fieldPath,
+        { name: 'North diamond' },
+        user
+      )
+      expect(renamed.status, `as ${user}`).equals(409)
+      expect(await renamed.text()).includes(
+        'Main field can be renamed once this venue is claimed.'
+      )
+    }
+    const sized = await json<VenueDetail>(
+      await f.h.request('PUT', fieldPath, {
+        name: 'Main field',
+        sizes: ['50/70']
+      })
+    )
+    expect(
+      sized.fields.map(each => [each.id, each.name, each.sizes])
+    ).deep.equals([[main.id, 'Main field', ['50/70']]])
+
+    // Once the claim's seven days pass it counts, and the owner renames it.
+    f.advance(WEEK)
+    await json<VenueDetail>(
+      await f.h.request('PUT', fieldPath, { name: 'North diamond' })
+    )
+    const read = await json<VenueDetail>(
+      await f.h.request('GET', `/venues/${id}`)
+    )
+    expect(read.fields.map(each => [each.id, each.name])).deep.equals([
+      [main.id, 'North diamond']
+    ])
+
+    // With a second field, the first can go.
+    const added = await json<VenueDetail>(
+      await f.h.request('POST', `/venues/${id}/fields`, {
+        name: 'South diamond',
+        sizes: []
+      }),
+      201
+    )
+    expect(added.fields.map(each => each.name)).deep.equals([
+      'North diamond',
+      'South diamond'
+    ])
+    const left = await json<VenueDetail>(await f.h.request('DELETE', fieldPath))
+    expect(left.fields.map(each => each.name)).deep.equals(['South diamond'])
   })
 })
 

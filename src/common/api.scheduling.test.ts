@@ -65,6 +65,7 @@ const SETUP: ScheduleSetup = {
       name: 'Field 1',
       venueId: 'ven_a',
       venueName: 'Example Park',
+      byVenue: false,
       sizes: ['50/70'],
       startsOn: null,
       endsOn: '2027-09-30',
@@ -244,6 +245,45 @@ describe('api client scheduling setup', () => {
     ])
   })
 
+  it('reads whether a setup or preview field’s venue alone names it, false from a server that does not say', async () => {
+    const [field] = SETUP.fields
+    const { byVenue: _setupByVenue, ...unsaid } = field
+    const place = {
+      id: 'fld_one',
+      name: 'Main field',
+      venueName: 'Example Park',
+      sizes: ['50/70'],
+      timezone: 'UTC'
+    }
+    const preview = {
+      id: 'spv/1',
+      leagueId: 'lea/a',
+      mode: 'full',
+      existing: 'workAround',
+      status: 'open',
+      createdAt: '2026-10-22T12:00:00.000Z',
+      options: [],
+      blocking: null,
+      provenOptimal: true,
+      edits: { option: 0, rejectedGameKeys: [], addedGames: [] },
+      replacing: 0,
+      publishedOption: null,
+      publishedAt: null,
+      published: [],
+      teams: [],
+      seasons: []
+    }
+    const { api } = client([
+      { ...SETUP, fields: [{ ...field, byVenue: true }, unsaid] },
+      { ...preview, fields: [{ ...place, byVenue: true }, place] }
+    ])
+    expect(
+      (await api.scheduleSetup('lea/a')).fields.map(each => each.byVenue)
+    ).deep.equals([true, false])
+    expect(
+      (await api.schedulePreview('spv/1')).fields.map(each => each.byVenue)
+    ).deep.equals([true, false])
+  })
   it('reads an explicit off setting and sends a deliberate change', async () => {
     const { api, calls } = client([
       { ...SETUP, avoidHeadCoachConflicts: false },

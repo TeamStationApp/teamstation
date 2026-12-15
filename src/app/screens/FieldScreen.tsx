@@ -9,6 +9,7 @@ import {
   FIELD_SIZES,
   type FieldSize,
   fieldSizeLabel,
+  MAIN_FIELD,
   type VenueDetail,
   type VenueField
 } from '../../common/venues'
@@ -236,6 +237,9 @@ export function FieldScreen({
       </Screen>
     )
   const editable = venue.rights.canEdit
+  // The field a venue is made with keeps its name until a claim on the venue
+  // counts: nobody renames it before then.
+  const nameLocked = field.name === MAIN_FIELD && venue.owners.length === 0
   const pin = field.pin ?? {
     latitude: venue.map.latitude,
     longitude: venue.map.longitude
@@ -303,27 +307,34 @@ export function FieldScreen({
               onChangeText={setName}
               maxLength={100}
               autoCapitalize="words"
+              locked={nameLocked}
             />
-            {(savingName ||
-              (name.trim() !== field.name && name.trim() !== '')) && (
-              <Button
-                label="Save name"
-                busy={savingName}
-                onPress={() => {
-                  // In view and busy until its own change answers, though
-                  // the field shows the new name from the press.
-                  setSavingName(true)
-                  queue.save({ name: name.trim() }, 'Name saved.').then(
-                    () => {
-                      setSavingName(false)
-                    },
-                    () => {
-                      setSavingName(false)
-                    }
-                  )
-                }}
-              />
+            {nameLocked && (
+              <Text style={styles.lockedNote}>
+                This field can be renamed once the venue is claimed.
+              </Text>
             )}
+            {!nameLocked &&
+              (savingName ||
+                (name.trim() !== field.name && name.trim() !== '')) && (
+                <Button
+                  label="Save name"
+                  busy={savingName}
+                  onPress={() => {
+                    // In view and busy until its own change answers, though
+                    // the field shows the new name from the press.
+                    setSavingName(true)
+                    queue.save({ name: name.trim() }, 'Name saved.').then(
+                      () => {
+                        setSavingName(false)
+                      },
+                      () => {
+                        setSavingName(false)
+                      }
+                    )
+                  }}
+                />
+              )}
           </View>
         )}
         <View style={styles.section}>
@@ -614,6 +625,12 @@ const getStyles = cacheStyles((theme: Theme) => ({
   sentence: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
+    color: theme.secondaryTextColor
+  },
+  // A read-only value's reason, as the game form's venue fields give theirs.
+  lockedNote: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.8125),
     color: theme.secondaryTextColor
   },
   error: {
