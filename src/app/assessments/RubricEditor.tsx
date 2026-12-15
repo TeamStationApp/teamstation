@@ -13,10 +13,19 @@ import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
-import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import {
+  SheetCellInput,
+  UmpireCell,
+  UmpireHeading,
+  useUmpireStyles
+} from '../umpires/shared'
 import { AssessmentTable } from './AssessmentTable'
 
 const types: RatingType[] = ['integer', 'decimal', 'text', 'formula']
+const styles = {
+  // A cell at rest keeps the box's room, so focusing one moves nothing.
+  restingCell: { borderColor: 'transparent' }
+}
 const letters = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 const typeLabel = (type: RatingType): string =>
   type[0].toUpperCase() + type.slice(1)
@@ -149,7 +158,7 @@ export function RubricEditor({
     const value = r[store] ?? ''
     return (
       <UmpireCell divided compact width={width}>
-        <TextInput
+        <SheetCellInput
           ref={el => {
             if (el == null) inputs.current.delete(id)
             else inputs.current.set(id, el)
@@ -159,20 +168,21 @@ export function RubricEditor({
           value={value}
           keyboardType={bound ? 'numbers-and-punctuation' : 'default'}
           editable={!readOnly}
+          invalid={invalid}
           onFocus={() => {
             setFocused(id)
+          }}
+          onBlur={() => {
+            setFocused(old => (old === id ? '' : old))
           }}
           onChangeText={text => {
             proposed(r.id, { [store]: text })
           }}
+          // The box shows on the cell being edited, and on an invalid one.
           style={[
+            // The rubric's own text size, not the umpire grid's smaller one.
             s.text,
-            {
-              width: '100%',
-              padding: 4,
-              borderBottomWidth: invalid || focused === id ? 2 : 0,
-              borderColor: invalid ? theme.dangerColor : theme.primaryTextColor
-            }
+            !invalid && (readOnly || focused !== id) && styles.restingCell
           ]}
         />
       </UmpireCell>
@@ -338,6 +348,7 @@ export function RubricEditor({
                     compact
                     accessibilityLabel={'Remove rating ' + r.letter}
                     label="Remove"
+                    textColor={theme.dangerColor}
                     onPress={() => {
                       remove(r)
                     }}
