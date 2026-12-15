@@ -2767,5 +2767,7 @@
   "e2e/tests/schedule/seasons/seasonlessWeb.ts:25",
   "e2e/tests/schedule/seasons/seasonlessWeb.ts:33",
   "e2e/tests/schedule/seasons/seasonlessWeb.ts:439",
-  "e2e/tests/schedule/seasons/seasonlessWeb.ts:472"
+  "e2e/tests/schedule/seasons/seasonlessWeb.ts:472",
+  "src/common/observability/serverCodeFiles.ts",
+  "src/common/gameRules/**"
 ]
