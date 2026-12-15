@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { type Kysely, sql, type Transaction } from 'kysely'
 
 import {
-  entryDefinition,
   numericRating,
   type RatingDefinition,
   ratingOrigin,
@@ -203,12 +202,7 @@ export async function updateAssessment(
       } else if (data.state === 'open' && a.state === 'setup') {
         checkRubric(a.rubric, [], true)
         await change.set({ state: 'open' }).execute()
-      } else if (data.state === 'completed' && a.state === 'open') {
-        await change.set({ state: 'completed' }).execute()
-      } else if (
-        data.state === 'closed' &&
-        (a.state === 'open' || a.state === 'completed')
-      ) {
+      } else if (data.state === 'closed' && a.state === 'open') {
         await change
           .set({
             state: 'closed',
@@ -238,25 +232,12 @@ export async function saveRubric(
     id,
     data.version,
     async (trx, a) => {
-      if (a.first_entry_at != null)
+      if (a.state !== 'setup')
         throw conflict(
-          'The first entry locked this rubric. Duplicate the setup to revise it.'
+          'This assessment has started, so its ratings are locked. Duplicate the setup to revise them.'
         )
       const rows = ratingsOf(data.ratings, a.id, a.rubric)
-      checkRubric(rows, a.rubric, a.state !== 'setup')
-      if (a.state !== 'setup') {
-        const previous = new Map(a.rubric.map(row => [row.id, row]))
-        for (const row of rows) {
-          const prior = previous.get(row.id)
-          if (
-            row.type !== 'formula' &&
-            (prior?.requiresReviewedDefinition === true ||
-              prior == null ||
-              entryDefinition(row) !== entryDefinition(prior))
-          )
-            row.requiresReviewedDefinition = true
-        }
-      }
+      checkRubric(rows, a.rubric, false)
       await trx
         .updateTable('league_assessments')
         .set({ rubric: JSON.stringify(rows) })
@@ -512,21 +493,6 @@ export async function saveEntry(
       .where('rating_id', '=', ratingId)
       .executeTakeFirst()
     const actual = existing?.version ?? 0
-    if (
-      (row.requiresReviewedDefinition === true ||
-        data.reviewedDefinition !== undefined) &&
-      data.reviewedDefinition !== entryDefinition(row)
-    ) {
-      throw conflict(
-        'The station changed after this rating was entered. Review its current definition.',
-        {
-          reason: 'entryDefinition',
-          rating: row,
-          version: actual,
-          value: (note ? existing?.note : existing?.reading) ?? null
-        }
-      )
-    }
     if (
       note
         ? value !== null && (typeof value !== 'string' || value.length > 32000)
