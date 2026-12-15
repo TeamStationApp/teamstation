@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type SqlBool } from 'kysely'
 
 import { divisionStandings } from '../../common/divisionStandings'
 import { badRequest, notFound, unauthorized } from '../../common/errors'
@@ -18,7 +18,13 @@ import { imageUrl } from '../media/imageUrls'
 import type { MediaContext } from '../media/mediaContext'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
-import { listedIn, statDivision } from '../seasons/crossDivision'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import {
   battingLines,
   battingRates,
@@ -320,11 +326,23 @@ export function statsRoutes(
       // Games their part in was withdrawn from are not on their record.
       const withdrawn = await withdrawnGames(db, person.userIds)
 
+      const playDivision = countedDivision('play_member')
+      const asked = req.query.divisionId
+      const elsewhere = await elsewhereDivisions(db, {
+        divisionId: typeof asked === 'string' && asked !== '' ? asked : null
+      })
       let query = db
         .selectFrom('event_players')
         .innerJoin('gumbo_ids', 'gumbo_ids.gumbo_id', 'event_players.gumbo_id')
         .innerJoin('events', 'events.id', 'event_players.event_id')
         .innerJoin('games', 'games.id', 'events.gameId')
+        // The division the play counts in, as its team's line does, worked
+        // out once for the read.
+        .leftJoin(statDivisionJoin(elsewhere, 'play_member'), join =>
+          join.on(
+            statDivisionOn('play_member', sql.ref('event_players.team_id'))
+          )
+        )
         .select([
           'events.id as eventId',
           'events.gameId as gameId',
@@ -334,9 +352,9 @@ export function statsRoutes(
           'events.eventType as eventType',
           'events.rbi as rbi',
           'events.startTime as startTime',
-          // The division the play counts in, as its team's line does, and
-          // the one its game is filed in, which decides who may see it.
-          statDivision(sql.ref('event_players.team_id')).as('divisionId'),
+          // The division the play counts in, and the one its game is filed
+          // in, which decides who may see it.
+          playDivision.as('divisionId'),
           'games.division_id as gameDivisionId',
           'games.start_at as gameStartAt',
           'event_players.team_id as teamId',
@@ -351,12 +369,8 @@ export function statsRoutes(
       const divisionId = req.query.divisionId
       if (typeof divisionId === 'string' && divisionId !== '') {
         query = query
-          .where(listedIn([divisionId]))
-          .where(
-            statDivision(sql.ref('event_players.team_id')),
-            '=',
-            divisionId
-          )
+          .where(await listedInDivision(db, divisionId))
+          .where(sql<SqlBool>`${playDivision} = ${divisionId}`)
       }
       const eventType = req.query.eventType
       if (typeof eventType === 'string' && eventType !== '') {

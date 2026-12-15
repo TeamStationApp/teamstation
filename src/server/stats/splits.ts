@@ -5,7 +5,13 @@ import { visibleGamesWhere, type VisibleScopes } from '../access'
 import { survivorsOf } from '../admin/people'
 import type { Database } from '../db/database'
 import { publicNames } from '../groups/playerNamePrivacy'
-import { listedIn, statDivision } from '../seasons/crossDivision'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  listedInDivision,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { battingRates, DEFAULT_ERA_INNINGS, pitchingRates } from '../stats'
 import type { Reader } from '../users/readerNames'
 
@@ -263,8 +269,13 @@ export async function statSplits(
   const opponent = pitching
     ? sql.ref('plate_appearances.batting_team_id')
     : sql.ref('plate_appearances.pitching_team_id')
-  // The division the line counts in: the team's (`statDivision`).
-  const counted = statDivision(team)
+  // The division the line counts in: the team's (`statDivision`), from a
+  // join made only for a split that reads it.
+  const counted = countedDivision('split_member')
+  const readsCounted = groups.has('division') || filter.divisionId != null
+  const elsewhere = readsCounted
+    ? await elsewhereDivisions(db, { divisionId: filter.divisionId })
+    : []
   const side = sql<'home' | 'away' | null>`case
     when ${team} = games.home_team_id then 'home'
     when ${team} = games.away_team_id then 'away'
@@ -289,6 +300,11 @@ export async function statSplits(
     .innerJoin('games', 'games.id', 'plate_appearances.game_id')
     .leftJoin('gumbo_ids', join =>
       join.on(sql<SqlBool>`gumbo_ids.gumbo_id = ${person}`)
+    )
+    .$if(readsCounted, qb =>
+      qb.leftJoin(statDivisionJoin(elsewhere, 'split_member'), join =>
+        join.on(statDivisionOn('split_member', team))
+      )
     )
     .select([
       sql<number>`count(distinct plate_appearances.game_id)::int`.as('games'),
@@ -402,7 +418,7 @@ export async function statSplits(
   if (filter.divisionId != null) {
     const divisionId = filter.divisionId
     q = q
-      .where(listedIn([divisionId]))
+      .where(await listedInDivision(db, divisionId))
       .where(
         filter.teamId == null
           ? sql<SqlBool>`${counted} = ${divisionId}`

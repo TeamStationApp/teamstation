@@ -60,7 +60,12 @@ import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { maySeeAge } from '../people/guardians'
 import { gumboIdsOfUsers } from '../scoring/gumboIds'
-import { statDivision } from '../seasons/crossDivision'
+import {
+  countedDivision,
+  elsewhereDivisions,
+  statDivisionJoin,
+  statDivisionOn
+} from '../seasons/crossDivision'
 import { highlightSettings } from '../settings'
 import { notifyLiveGamesRenamed } from '../socket/gameChanges'
 import { playerFilterOf } from '../stats/rows'
@@ -418,12 +423,22 @@ export function playerRoutes(
             team
           }))
         )
-        const counts = sql<boolean>`exists (select 1
+        // Worked out once, as one set over every credited play, not for
+        // each play of each batch the page reads.
+        const counting = await sql<{ id: string }>`
+          select distinct credit.event_id as id
           from unnest(${credited.map(each => each.eventId)}::text[],
                       ${credited.map(each => each.team)}::text[])
             as credit(event_id, team_id)
-          where credit.event_id = events.id
-            and ${statDivision(sql.ref('credit.team_id'))} = ${divisionId})`
+          join events on events.id = credit.event_id
+          join games on games.id = events."gameId"
+          left join ${statDivisionJoin(
+            await elsewhereDivisions(db, { divisionId }),
+            'credit_member'
+          )}
+            on ${statDivisionOn('credit_member', sql.ref('credit.team_id'))}
+          where ${countedDivision('credit_member')} = ${divisionId}`.execute(db)
+        const counts = sql<boolean>`events.id = any(${counting.rows.map(row => row.id)}::text[])`
         plays = plays.where(
           teamId == null
             ? counts
