@@ -1,9 +1,14 @@
 import React, { useRef, useState } from 'react'
-import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
+import {
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Text,
+  View
+} from 'react-native'
 
 import {
   numericRating,
-  ratePlayer,
   type RatingDefinition,
   type RatingType,
   validateRubric
@@ -20,6 +25,12 @@ import {
   useUmpireStyles
 } from '../umpires/shared'
 import { AssessmentTable } from './AssessmentTable'
+import {
+  nextRubricCell,
+  type RubricCell,
+  rubricCells,
+  type RubricMove
+} from './rubricNavigation'
 
 const types: RatingType[] = ['integer', 'decimal', 'text', 'formula']
 const styles = {
@@ -66,19 +77,20 @@ export function RubricEditor({
   const s = useUmpireStyles()
   const theme = useTheme()
   const [rows, setRows] = useState(() => assessment.rubric.map(editable))
-  const [review, setReview] = useState(false)
   const [choosing, setChoosing] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [sample, setSample] = useState<Record<string, number | null>>({})
   const [focused, setFocused] = useState('')
-  const inputs = useRef(new Map<string, React.ComponentRef<typeof TextInput>>())
+  // Every cell the keyboard reaches, the Type cells included.
+  const inputs = useRef(new Map<string, { focus: () => void }>())
   const defs = rows.map(definition)
+  // The numeric requirement is the server's, at Start.
   const problems = validateRubric(defs, {
     previous: assessment.rubric,
-    requireNumeric: review || assessment.state !== 'setup'
+    requireNumeric: false
   })
   const readOnly = assessment.rubricLocked || !assessment.canAdmin
+  const cells = rubricCells(rows, readOnly)
   const nextLetter = letters.find(l => !rows.some(r => r.letter === l))
   const proposed = (id: string, patch: Partial<EditRow>): void => {
     setError('')
@@ -136,13 +148,69 @@ export function RubricEditor({
     setError('')
   }
   const focus = (letter: string, field: string): void => {
-    setReview(false)
     const id = letter + '-' + field
     setFocused(id)
     requestAnimationFrame(() => {
       inputs.current.get(id)?.focus()
     })
   }
+  const register =
+    (id: string) =>
+    (el: { focus: () => void } | null): void => {
+      if (el == null) inputs.current.delete(id)
+      else inputs.current.set(id, el)
+    }
+  /** Moves to the answered cell; with none, the key is left to the browser. */
+  const move = (
+    from: RubricCell,
+    to: RubricMove,
+    event?: { preventDefault: () => void }
+  ): void => {
+    const next = nextRubricCell(cells, from, to)
+    if (next == null) return
+    event?.preventDefault()
+    // The cell is already rendered: focus it now, so keys typed straight
+    // after the move land in it, not a frame later.
+    const id = next.letter + '-' + next.field
+    const target = inputs.current.get(id)
+    if (target == null) focus(next.letter, next.field)
+    else {
+      setFocused(id)
+      target.focus()
+    }
+  }
+  // Tab and Shift+Tab walk the grid row by row; Enter goes down a column.
+  const keys = (
+    from: RubricCell,
+    enter: 'down' | 'open'
+  ): Record<string, unknown> =>
+    Platform.OS === 'web'
+      ? {
+          [enter === 'down' ? 'onKeyPress' : 'onKeyDown']: (
+            event: NativeSyntheticEvent<unknown>
+          ) => {
+            const e = (enter === 'down' ? event.nativeEvent : event) as {
+              key: string
+              shiftKey?: boolean
+              isComposing?: boolean
+            }
+            const prevent = {
+              preventDefault: () => {
+                event.preventDefault()
+              }
+            }
+            if (e.isComposing === true) return
+            if (e.key === 'Tab')
+              move(from, e.shiftKey === true ? 'previous' : 'next', prevent)
+            else if (e.key === 'Enter' && enter === 'down')
+              move(from, 'down', prevent)
+            else if ((e.key === 'Enter' || e.key === ' ') && enter === 'open') {
+              event.preventDefault()
+              setChoosing(rows.find(r => r.letter === from.letter)?.id ?? null)
+            }
+          }
+        }
+      : {}
   const input = (
     r: EditRow,
     field: Field,
@@ -159,10 +227,7 @@ export function RubricEditor({
     return (
       <UmpireCell divided compact width={width}>
         <SheetCellInput
-          ref={el => {
-            if (el == null) inputs.current.delete(id)
-            else inputs.current.set(id, el)
-          }}
+          ref={register(id)}
           accessibilityLabel={r.letter + ' ' + field}
           testID={'rubric-' + id}
           value={value}
@@ -178,6 +243,10 @@ export function RubricEditor({
           onChangeText={text => {
             proposed(r.id, { [store]: text })
           }}
+          onSubmitEditing={() => {
+            if (Platform.OS !== 'web') move({ letter: r.letter, field }, 'down')
+          }}
+          {...keys({ letter: r.letter, field }, 'down')}
           // The box shows on the cell being edited, and on an invalid one.
           style={[
             // The rubric's own text size, not the umpire grid's smaller one.
@@ -196,7 +265,11 @@ export function RubricEditor({
   const rowHeight = 56
   const headerStyle = [s.tableRow, { height: rowHeight }]
   const save = async (): Promise<void> => {
-    if (problems.length > 0 || busy) return
+    if (busy) return
+    if (problems.length > 0) {
+      focus(problems[0].letter, problems[0].field)
+      return
+    }
     setBusy(true)
     try {
       await onSave(defs)
@@ -207,12 +280,9 @@ export function RubricEditor({
       setBusy(false)
     }
   }
-  const checked = ratePlayer(defs, sample)
   return (
     <View style={{ flex: 1, gap: theme.rem(0.5) }}>
-      <UmpireHeading>
-        {review ? 'Validate ratings' : 'Define ratings'}
-      </UmpireHeading>
+      <UmpireHeading>Define ratings</UmpireHeading>
       {readOnly && (
         <Text style={s.hint}>
           These rating definitions are locked. Duplicate this assessment to
@@ -224,190 +294,139 @@ export function RubricEditor({
           {error}
         </Text>
       )}
-      {review ? (
-        <ScrollView keyboardShouldPersistTaps="handled">
-          {problems.length === 0 ? (
-            <Text style={s.text}>Ratings are valid.</Text>
-          ) : (
-            problems.map((p, i) => (
-              <Button
-                key={i}
-                kind="text"
-                label={p.letter + ' · ' + p.message}
+      <>
+        <AssessmentTable
+          fixedHeading={
+            <View style={headerStyle}>
+              {label('', 30)}
+              {label('Name', 124)}
+            </View>
+          }
+          fixedRows={rows.map(r => (
+            <View key={r.id} style={headerStyle}>
+              <UmpireCell compact divided width={30}>
+                {r.letter}
+              </UmpireCell>
+              {input(r, 'name', 124)}
+            </View>
+          ))}
+          headings={
+            <View style={headerStyle}>
+              {label('Description', 180)}
+              {label('Type', 85)}
+              {label('Minimum', 82)}
+              {label('Maximum', 82)}
+              {!readOnly && label('', 85)}
+            </View>
+          }
+          rows={rows.map(r => (
+            <View key={r.id} style={headerStyle}>
+              {input(r, 'description', 180)}
+              {/* The whole cell, padding included, opens the type sheet. */}
+              <Pressable
+                ref={register(r.letter + '-type')}
+                accessibilityRole="button"
+                accessibilityLabel={r.letter + ' type ' + typeLabel(r.type)}
+                testID={'rubric-' + r.letter + '-type'}
+                disabled={readOnly}
+                focusable={!readOnly}
                 onPress={() => {
-                  focus(p.letter, p.field)
+                  setChoosing(r.id)
                 }}
-              />
-            ))
-          )}
-          <UmpireHeading>Sample player</UmpireHeading>
-          {defs.map(r => (
-            <View key={r.id} style={s.tableRow}>
-              <UmpireCell width={150}>{r.name}</UmpireCell>
+                {...(readOnly
+                  ? {}
+                  : keys({ letter: r.letter, field: 'type' }, 'open'))}
+                style={({ pressed }) => [
+                  s.cell,
+                  s.compactCell,
+                  s.dividedCell,
+                  { width: 85 },
+                  pressed && { opacity: 0.6 }
+                ]}
+              >
+                <Text style={[s.text, { color: theme.linkTextColor }]}>
+                  {typeLabel(r.type)}
+                </Text>
+              </Pressable>
               {numericRating(r) ? (
-                <TextInput
-                  accessibilityLabel={'Sample ' + r.name}
-                  placeholder="N/A"
-                  keyboardType="numbers-and-punctuation"
-                  style={s.text}
-                  onChangeText={t => {
-                    setSample(v => ({
-                      ...v,
-                      [r.id]: t.trim() === '' ? null : Number(t)
-                    }))
+                <>
+                  {input(r, 'minimum', 82)}
+                  {input(r, 'maximum', 82)}
+                </>
+              ) : r.type === 'formula' ? (
+                input(r, 'formula', 164)
+              ) : (
+                <UmpireCell width={164} compact divided>
+                  —
+                </UmpireCell>
+              )}
+              {!readOnly && (
+                <Button
+                  kind="text"
+                  compact
+                  accessibilityLabel={'Remove rating ' + r.letter}
+                  label="Remove"
+                  textColor={theme.dangerColor}
+                  onPress={() => {
+                    remove(r)
                   }}
                 />
-              ) : (
-                <Text style={s.text}>
-                  {r.type === 'text'
-                    ? '—'
-                    : String(
-                        checked[r.id]?.value ??
-                          (checked[r.id]?.reason === 'zero'
-                            ? 'N/A · divisor is zero'
-                            : 'N/A')
-                      )}
-                </Text>
               )}
             </View>
           ))}
-          <Button
-            kind="secondary"
-            label="Back to definitions"
-            onPress={() => {
-              setReview(false)
-            }}
-          />
+        >
+          {problems.map((p, i) => (
+            <Pressable
+              key={i}
+              accessibilityRole="button"
+              onPress={() => {
+                focus(p.letter, p.field)
+              }}
+            >
+              <Text style={s.error}>
+                {p.letter} · {p.message}
+              </Text>
+            </Pressable>
+          ))}
+        </AssessmentTable>
+        {nextLetter == null && (
+          <Text style={s.hint}>All 26 rating letters are in use.</Text>
+        )}
+        <View style={s.row}>
+          {!readOnly && (
+            <Button
+              kind="secondary"
+              label="Add rating"
+              disabled={nextLetter == null}
+              onPress={() => {
+                if (nextLetter != null)
+                  setRows(old => [
+                    ...old,
+                    editable({
+                      id: randomUuid(),
+                      letter: nextLetter,
+                      name: '',
+                      description: '',
+                      type: 'integer',
+                      minimum: 1,
+                      maximum: 5
+                    })
+                  ])
+              }}
+            />
+          )}
           {!readOnly && (
             <Button
               label="Save ratings"
-              disabled={problems.length > 0}
               busy={busy}
               onPress={() => {
                 save().catch(() => undefined)
               }}
             />
           )}
-        </ScrollView>
-      ) : (
-        <>
-          <AssessmentTable
-            fixedHeading={
-              <View style={headerStyle}>
-                {label('', 30)}
-                {label('Name', 124)}
-              </View>
-            }
-            fixedRows={rows.map(r => (
-              <View key={r.id} style={headerStyle}>
-                <UmpireCell compact divided width={30}>
-                  {r.letter}
-                </UmpireCell>
-                {input(r, 'name', 124)}
-              </View>
-            ))}
-            headings={
-              <View style={headerStyle}>
-                {label('Description', 180)}
-                {label('Type', 85)}
-                {label('Minimum', 82)}
-                {label('Maximum', 82)}
-                {!readOnly && label('', 85)}
-              </View>
-            }
-            rows={rows.map(r => (
-              <View key={r.id} style={headerStyle}>
-                {input(r, 'description', 180)}
-                <UmpireCell compact divided width={85}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={r.letter + ' type ' + typeLabel(r.type)}
-                    disabled={readOnly}
-                    onPress={() => {
-                      setChoosing(r.id)
-                    }}
-                  >
-                    <Text style={s.text}>{typeLabel(r.type)}</Text>
-                  </Pressable>
-                </UmpireCell>
-                {numericRating(r) ? (
-                  <>
-                    {input(r, 'minimum', 82)}
-                    {input(r, 'maximum', 82)}
-                  </>
-                ) : r.type === 'formula' ? (
-                  input(r, 'formula', 164)
-                ) : (
-                  <UmpireCell width={164} compact divided>
-                    —
-                  </UmpireCell>
-                )}
-                {!readOnly && (
-                  <Button
-                    kind="text"
-                    compact
-                    accessibilityLabel={'Remove rating ' + r.letter}
-                    label="Remove"
-                    textColor={theme.dangerColor}
-                    onPress={() => {
-                      remove(r)
-                    }}
-                  />
-                )}
-              </View>
-            ))}
-          >
-            {problems.map((p, i) => (
-              <Pressable
-                key={i}
-                accessibilityRole="button"
-                onPress={() => {
-                  focus(p.letter, p.field)
-                }}
-              >
-                <Text style={s.error}>
-                  {p.letter} · {p.message}
-                </Text>
-              </Pressable>
-            ))}
-          </AssessmentTable>
-          {nextLetter == null && (
-            <Text style={s.hint}>All 26 rating letters are in use.</Text>
-          )}
-          <View style={s.row}>
-            {!readOnly && (
-              <Button
-                kind="secondary"
-                label="Add rating"
-                disabled={nextLetter == null}
-                onPress={() => {
-                  if (nextLetter != null)
-                    setRows(old => [
-                      ...old,
-                      editable({
-                        id: randomUuid(),
-                        letter: nextLetter,
-                        name: '',
-                        description: '',
-                        type: 'integer',
-                        minimum: 1,
-                        maximum: 5
-                      })
-                    ])
-                }}
-              />
-            )}
-            <Button
-              label="Review ratings"
-              onPress={() => {
-                setError('')
-                setReview(true)
-              }}
-            />
-            <Button kind="text" label="Back" onPress={onBack} />
-          </View>
-        </>
-      )}
+          <Button kind="text" label="Back" onPress={onBack} />
+        </View>
+      </>
       {choosing != null && (
         <ChoiceSheet
           title="Rating type"
