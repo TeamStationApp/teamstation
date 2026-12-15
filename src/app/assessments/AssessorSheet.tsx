@@ -46,9 +46,7 @@ export function AssessorSheet({
   const theme = useTheme()
   const s = useUmpireStyles()
   const { width, height } = useWindowDimensions()
-  const editable =
-    assessment.canAdmin &&
-    (assessment.state === 'open' || assessment.state === 'completed')
+  const editable = assessment.canAdmin && assessment.state === 'open'
   const [pending, setPending] = useState<{
     id: string
     included: boolean
