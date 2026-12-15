@@ -73,7 +73,13 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     await m.tapOn({ css: 'input[aria-label="Enter rating"]' })
   } else {
     await m.longPressOn({ text: '^N/A$' })
-    await m.tapOn({ text: '^N/A$' })
+    // The typed-entry field itself. iOS names an empty field by its label,
+    // so there '^N/A$' finds the wheel behind the dialog, whose centre lies
+    // under the dialog's Cancel once the keyboard is up; Android shows the
+    // field's "N/A" placeholder as its text.
+    await m.tapOn({
+      text: ctx.surface === 'ios-app' ? '^Enter rating$' : '^N/A$'
+    })
   }
   await m.inputText({ text: '4' })
   await m.tapOn({ text: '^Done$' })
@@ -83,7 +89,6 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
   await m.pressKey({ key: 'Enter' })
   await m.inputText({ text: 'Quick throw' })
   await m.tapOn({ text: '^Done$' })
-  await m.assertVisible({ text: 'Saved', timeout: 15000 })
   if (reviewing != null) {
     await waitForWeb(reviewing, () => {
       const sheet = document.querySelector(
@@ -95,10 +100,17 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     })
   }
   const sql = stackSql(ctx)
+  // "Saved" fades two seconds after a save, so the checkpoint reads what
+  // stays: the station, and no failed save's actions. The read-back proves
+  // the save.
   await ctx.checkpoint(
     'recorded-rating-and-note',
     {
-      expect: [{ text: 'Saved' }],
+      expect: [
+        { text: 'Rating station, Throwing' },
+        { text: '^Retry save$', absent: true },
+        { text: '^Apply my edit$', absent: true }
+      ],
       readBack: async () => {
         const until = Date.now() + 8000
         let values: Array<Record<string, unknown>> = []
