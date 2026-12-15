@@ -688,6 +688,51 @@ describe('the GraphQL API', function () {
         // Drew Ellis's only line is a run batted in pinch-hitting.
         ['Drew Ellis', 'Demo Hawks', 0, 1]
       ])
+      // A team's, an opponent's and a member's figures by division count
+      // each line where the site administrator's whole read counts it.
+      type ByDivision = Array<{
+        team: { id: string } | null
+        opponent: { id: string } | null
+        division: { id: string } | null
+        pa: number
+      }>
+      const lines = async (
+        who: number,
+        variables: Record<string, unknown>
+      ): Promise<ByDivision> => {
+        const answer = await stats(who, variables)
+        expect(answer.body.errors).equals(undefined)
+        return answer.body.data.stats as ByDivision
+      }
+      const counted = (rows: ByDivision): string[] =>
+        rows.map(row => `${row.division?.id} ${row.pa}`).sort()
+      const everyTeam = await lines(105, { groupBy: ['TEAM', 'DIVISION'] })
+      expect(everyTeam).length.greaterThan(0)
+      expect(
+        counted(
+          await lines(105, {
+            filter: { teamId: f.teamA },
+            groupBy: ['DIVISION']
+          })
+        )
+      ).deep.equals(counted(everyTeam.filter(row => row.team?.id === f.teamA)))
+      const everyOpponent = await lines(105, {
+        groupBy: ['OPPONENT', 'DIVISION']
+      })
+      expect(
+        counted(
+          await lines(105, {
+            filter: { opponentId: f.teamA },
+            groupBy: ['DIVISION']
+          })
+        )
+      ).deep.equals(
+        counted(everyOpponent.filter(row => row.opponent?.id === f.teamA))
+      )
+      const sum = (rows: ByDivision): number =>
+        rows.reduce((total, row) => total + row.pa, 0)
+      const member = await lines(104, { groupBy: ['DIVISION'] })
+      expect(sum(member)).equals(sum(await lines(104, {})))
       // A date alone would be UTC midnight, not the caller's: a time with
       // its offset is required.
       for (const from of ['yesterday', '2026-09-10', '2026-09-10T00:00:00']) {

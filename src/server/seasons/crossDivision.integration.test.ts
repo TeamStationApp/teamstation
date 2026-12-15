@@ -17,12 +17,15 @@ import {
 import { type Database, makeDatabase } from '../db/database'
 import {
   countedIn,
+  type CountingDivision,
   elsewhereDivisions,
+  elsewhereQuery,
   type ElsewhereScope,
   gameTeamDivisions,
   listedIn,
   listedInDivision,
-  statDivision
+  statDivision,
+  statDivisionJoin
 } from './crossDivision'
 import { teamDivisionForGame } from './teamDivision'
 
@@ -219,6 +222,18 @@ describe('where a game counts across the divisions of a season', function () {
         }
       expect(expected).length.greaterThan(0)
       expect(await elsewhere()).deep.equals(expected.sort())
+    })
+
+    it('reads the same rows as a subquery joined in the statement', async function () {
+      const key = (row: CountingDivision): string =>
+        `${row.team_id} ${row.game_division_id} ${row.id} ${row.name} ${row.year}`
+      const fetched = (await elsewhereDivisions(the())).map(key).sort()
+      expect(fetched).length.greaterThan(0)
+      const joined = await the()
+        .selectFrom(statDivisionJoin(elsewhereQuery(), 'joined'))
+        .selectAll()
+        .execute()
+      expect(joined.map(key).sort()).deep.equals(fetched)
     })
 
     it('names each division by its name and year', async function () {

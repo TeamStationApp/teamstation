@@ -122,10 +122,20 @@ export async function elsewhereDivisions(
   db: Kysely<Database>,
   scope: ElsewhereScope = {}
 ): Promise<CountingDivision[]> {
+  return (await elsewhereQuery(scope).execute(db)).rows
+}
+
+/**
+ * `elsewhereDivisions` as a subquery, for a read that meets every team (an
+ * admin's whole read): joined in the statement rather than fetched first.
+ */
+export function elsewhereQuery(
+  scope: ElsewhereScope = {}
+): RawBuilder<CountingDivision> {
   const { divisionId, gameId, teamId, teamIds, teamsOf } = scope
   // A team's division in a season is its first active one by id, as
   // `statDivision` takes it.
-  const found = await sql<CountingDivision>`
+  return sql<CountingDivision>`
     select elsewhere.team_id, elsewhere.game_division_id, elsewhere.id,
            counted_division.name, counted_division.year
       from (select counted_member.team_id,
@@ -153,10 +163,7 @@ export async function elsewhereDivisions(
                and counted_game.season_id = any(${seasonsOfTwo(divisionId, gameId)})
              group by counted_member.team_id, counted_game.id
             having min(counted_member.division_id) <> counted_game.id) elsewhere
-      join divisions counted_division on counted_division.id = elsewhere.id`.execute(
-    db
-  )
-  return found.rows
+      join divisions counted_division on counted_division.id = elsewhere.id`
 }
 
 /**
@@ -165,15 +172,20 @@ export async function elsewhereDivisions(
  * it does not name counts in its game's.
  */
 export function statDivisionJoin<A extends string>(
-  elsewhere: readonly CountingDivision[],
+  elsewhere: readonly CountingDivision[] | RawBuilder<CountingDivision>,
   alias: A
 ): AliasedRawBuilder<CountingDivision, A> {
+  if (!Array.isArray(elsewhere))
+    return sql<CountingDivision>`(${elsewhere as RawBuilder<CountingDivision>})`.as(
+      alias
+    )
+  const rows = elsewhere as readonly CountingDivision[]
   return sql<CountingDivision>`(select * from unnest(
-      ${elsewhere.map(row => row.team_id)}::text[],
-      ${elsewhere.map(row => row.game_division_id)}::text[],
-      ${elsewhere.map(row => row.id)}::text[],
-      ${elsewhere.map(row => row.name)}::text[],
-      ${elsewhere.map(row => row.year)}::int[])
+      ${rows.map(row => row.team_id)}::text[],
+      ${rows.map(row => row.game_division_id)}::text[],
+      ${rows.map(row => row.id)}::text[],
+      ${rows.map(row => row.name)}::text[],
+      ${rows.map(row => row.year)}::int[])
     as elsewhere(team_id, game_division_id, id, name, year))`.as(alias)
 }
 
