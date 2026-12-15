@@ -181,8 +181,18 @@ export function assessmentPaths(
   operation(
     one + '/players/{userId}',
     'delete',
-    'Remove a player from this assessment',
-    body({ version })
+    'Remove a player; one with saved readings or notes needs discardEntries, which deletes them too',
+    body(
+      {
+        version,
+        discardEntries: {
+          type: 'boolean',
+          description:
+            'Delete the player’s saved readings, notes and inclusion switches with the player, in the same change'
+        }
+      },
+      ['version']
+    )
   )
   operation(
     one + '/assessors/{userId}',
@@ -199,7 +209,7 @@ export function assessmentPaths(
   operation(
     one + '/numbering',
     'post',
-    'Assign available tryout numbers to unnumbered assessment players',
+    'Give unnumbered assessment players the lowest free tryout numbers, by last then first name; returns how many were numbered',
     body({ version })
   )
   operation(
