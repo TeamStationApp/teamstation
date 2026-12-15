@@ -10128,12 +10128,13 @@ export function openApiDocument(version: string): OpenApiDocument {
             '`{divisionId, options, canMove, movable}`. `divisionId` is the ' +
             'division the game counts in, or null. `options` are the home ' +
             'and then the away team’s division for the game, those they ' +
-            'have, each `{divisionId, name, teamId}`: the team’s active ' +
-            'division in the season of the game’s division, or, for a ' +
-            'division with no season, that division when the team plays in ' +
-            'it. `canMove` says the caller may move the game to another of ' +
-            'them (`PUT`), `movable` that it is still before the first ' +
-            'pitch and not withdrawn.',
+            'have, each `{divisionId, name, teamId, canMove}`: the team’s ' +
+            'active division in the season of the game’s division, or, for ' +
+            'a division with no season, that division when the team plays ' +
+            'in it. An option’s `canMove` says the caller may move the game ' +
+            'there (`PUT`); the answer’s, that they may move it to any of ' +
+            'them. `movable` says it is still before the first pitch and ' +
+            'not withdrawn.',
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -12830,11 +12831,12 @@ const gameDivisionAnswer = {
           type: 'array',
           items: {
             type: 'object',
-            required: ['divisionId', 'name', 'teamId'],
+            required: ['divisionId', 'name', 'teamId', 'canMove'],
             properties: {
               divisionId: { type: 'string' },
               name: { type: 'string' },
-              teamId: { type: 'string' }
+              teamId: { type: 'string' },
+              canMove: { type: 'boolean' }
             }
           }
         },

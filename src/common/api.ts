@@ -9620,12 +9620,18 @@ export class TeamStationClient {
 /**
  * Where a game counts (`GET /games/:gameId/division`): its division, and the
  * home and then the away team's division for the game, those they have.
- * `canMove` says the caller may move it to another of them, `movable` that
- * it is still before the first pitch.
+ * An option's `canMove` says the caller may move it there, the answer's
+ * that they may move it to any of them; `movable` that it is still before
+ * the first pitch.
  */
 export interface GameDivision {
   divisionId: string | null
-  options: Array<{ divisionId: string; name: string; teamId: string }>
+  options: Array<{
+    divisionId: string
+    name: string
+    teamId: string
+    canMove: boolean
+  }>
   canMove: boolean
   movable: boolean
 }
@@ -9633,7 +9639,12 @@ export interface GameDivision {
 const asGameDivision: Cleaner<GameDivision> = asObject({
   divisionId: asNullable(asString),
   options: asArray(
-    asObject({ divisionId: asString, name: asString, teamId: asString })
+    asObject({
+      divisionId: asString,
+      name: asString,
+      teamId: asString,
+      canMove: asBoolean
+    })
   ),
   canMove: asBoolean,
   movable: asBoolean

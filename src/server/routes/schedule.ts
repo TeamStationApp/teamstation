@@ -260,13 +260,14 @@ export function scheduleRoutes(
       const rights = await scheduleRights(db, actor.userId, actor.isAdmin)
       if (!schedulesTeamOf(rights, game)) throw forbidden(MOVE_FORBIDDEN)
       const { divisionId } = cleanBody(asMoveDivisionBody, req.body)
-      const target = await targetDivision(db, game, divisionId)
+      const target = await targetDivision(db, actor, game, divisionId)
       if (
         !(await canScheduleFor(db, actor, { kind: 'division', id: divisionId }))
       )
         throw forbidden(
           `Only an administrator of ${target.name} may move a game into it`
         )
+      await mustMayLeaveHost(db, actor, game)
       if (divisionId === game.division_id) {
         res.json(await divisionAnswer(db, actor, game))
         return
@@ -310,12 +311,15 @@ export function scheduleRoutes(
           throw forbidden(
             'Administrator authority changed. Reload before moving this game.'
           )
+        await mustMayLeaveHost(trx, live, locked)
         if (systemCancelled(locked.cancellation_reason))
           throw conflict(WITHDRAWN_GAME)
         if (!(await maySwapSides(trx, locked)))
           throw conflict(DIVISION_MOVE_REFUSED)
-        await targetDivision(trx, locked, divisionId)
-        if (locked.division_id === divisionId) return locked
+        await targetDivision(trx, live, locked, divisionId)
+        // A concurrent move got there first: nothing to write or audit.
+        if (locked.division_id === divisionId)
+          return { game: locked, from: undefined }
         await trx
           .updateTable('games')
           .set({ division_id: divisionId, updated_at: new Date() })
@@ -324,16 +328,20 @@ export function scheduleRoutes(
         await noteGameFigures(trx, gameId, locked)
         await notifyGameChange(trx, { game: gameId, kind: 'game' })
         await requestGameStats(trx, gameId)
-        return { ...locked, division_id: divisionId }
+        return {
+          game: { ...locked, division_id: divisionId },
+          from: { divisionId: locked.division_id }
+        }
       })
 
-      setAudit(res.locals, {
-        entityType: 'game',
-        entityId: gameId,
-        before: { divisionId: game.division_id },
-        after: { divisionId }
-      })
-      res.json(await divisionAnswer(db, actor, moved))
+      if (moved.from != null)
+        setAudit(res.locals, {
+          entityType: 'game',
+          entityId: gameId,
+          before: moved.from,
+          after: { divisionId }
+        })
+      res.json(await divisionAnswer(db, actor, moved.game))
     })
   )
 
@@ -369,6 +377,11 @@ interface DivisionOption {
   divisionId: string
   name: string
   teamId: string
+}
+
+/** An option as the caller reads it: whether they may move the game there. */
+interface AnsweredOption extends DivisionOption {
+  canMove: boolean
 }
 
 const asMoveDivisionBody = asObject({
@@ -428,9 +441,13 @@ async function divisionOptions(
   return options
 }
 
-/** The option `divisionId` names, or 400. */
+/**
+ * The option `divisionId` names, or 400. The refusal names the division only
+ * to a caller who can see it or administers it.
+ */
 async function targetDivision(
   db: Kysely<Database>,
+  actor: Actor,
   game: DivisionGame,
   divisionId: string
 ): Promise<DivisionOption> {
@@ -443,10 +460,52 @@ async function targetDivision(
     .select('name')
     .where('id', '=', divisionId)
     .executeTakeFirst()
+  const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
+  const seen =
+    named != null &&
+    (scopes.isAdmin ||
+      scopes.divisionIds.has(divisionId) ||
+      (await schedulesFor(db, actor, divisionId)))
   throw badRequest(
-    named == null
-      ? 'Choose the home or the away team’s division'
-      : `${named.name} is neither team’s division for this game`
+    seen
+      ? `${named.name} is neither team’s division for this game`
+      : 'Choose the home or the away team’s division'
+  )
+}
+
+/**
+ * Whether the caller may take the game out of the division it counts in: a
+ * division that is neither team's for it (a host division) asks for its own
+ * administrator, as an immediate change to a game's placement does; a team's
+ * own division asks for nothing more, since either side may move it back.
+ */
+async function mayLeaveHost(
+  db: Kysely<Database>,
+  actor: Actor,
+  game: DivisionGame,
+  options: DivisionOption[]
+): Promise<boolean> {
+  const current = game.division_id
+  if (current == null) return true
+  if (options.some(option => option.divisionId === current)) return true
+  return await schedulesFor(db, actor, current)
+}
+
+/** 403 unless the caller may take the game out of its host division. */
+async function mustMayLeaveHost(
+  db: Kysely<Database>,
+  actor: Actor,
+  game: DivisionGame
+): Promise<void> {
+  if (await mayLeaveHost(db, actor, game, await divisionOptions(db, game)))
+    return
+  const host = await db
+    .selectFrom('divisions')
+    .select('name')
+    .where('id', '=', game.division_id!)
+    .executeTakeFirst()
+  throw forbidden(
+    `Only an administrator of ${host?.name ?? 'its division'} may move a game out of it`
   )
 }
 
@@ -469,7 +528,8 @@ async function schedulesFor(
 
 /**
  * Where the game counts, where it could, whether this caller may move it to
- * another of those divisions, and whether it is still before the first pitch.
+ * each of those divisions and to any, and whether it is still before the
+ * first pitch.
  */
 async function divisionAnswer(
   db: Kysely<Database>,
@@ -477,25 +537,31 @@ async function divisionAnswer(
   game: DivisionGame
 ): Promise<{
   divisionId: string | null
-  options: DivisionOption[]
+  options: AnsweredOption[]
   canMove: boolean
   movable: boolean
 }> {
   const options = await divisionOptions(db, game)
-  const others = options.filter(
-    option => option.divisionId !== game.division_id
-  )
-  let canMove = false
-  if (
-    others.length > 0 &&
-    schedulesTeamOf(await scheduleRights(db, actor.userId, actor.isAdmin), game)
-  )
-    for (const option of others)
-      if (await schedulesFor(db, actor, option.divisionId)) canMove = true
+  const mayMove =
+    options.some(option => option.divisionId !== game.division_id) &&
+    schedulesTeamOf(
+      await scheduleRights(db, actor.userId, actor.isAdmin),
+      game
+    ) &&
+    (await mayLeaveHost(db, actor, game, options))
+  const answered: AnsweredOption[] = []
+  for (const option of options)
+    answered.push({
+      ...option,
+      canMove:
+        mayMove &&
+        option.divisionId !== game.division_id &&
+        (await schedulesFor(db, actor, option.divisionId))
+    })
   return {
     divisionId: game.division_id,
-    options,
-    canMove,
+    options: answered,
+    canMove: answered.some(option => option.canMove),
     movable:
       !systemCancelled(game.cancellation_reason) &&
       (await maySwapSides(db, game))

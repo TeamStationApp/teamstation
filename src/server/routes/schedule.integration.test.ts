@@ -2374,6 +2374,7 @@ describe('scheduling a team’s games over HTTP', function () {
         's2Admin',
         'bAdmin',
         's1AndB',
+        's1AndS3',
         'bMember',
         'machine'
       ]
@@ -2429,7 +2430,9 @@ describe('scheduling a team’s games over HTTP', function () {
               ['s2Admin', 'division', s2],
               ['bAdmin', 'team', teamB],
               ['s1AndB', 'division', s1],
-              ['s1AndB', 'team', teamB]
+              ['s1AndB', 'team', teamB],
+              ['s1AndS3', 'division', s1],
+              ['s1AndS3', 'division', s3]
             ] as const
           ).map(([person, scopeType, scopeId]) => ({
             id: makeId('scopeRole'),
@@ -2604,22 +2607,49 @@ describe('scheduling a team’s games over HTTP', function () {
         .select(['division_id', 'updated_at'])
         .where('id', '=', gameId)
         .executeTakeFirstOrThrow()
+    /** Each option, with whether the caller may move the game there. */
     const options = {
-      s2ForB: { divisionId: s2, name: 'Demo S2', teamId: teamB },
-      s1ForA: { divisionId: s1, name: 'Demo S1', teamId: teamA }
+      s2ForB: (canMove: boolean) => ({
+        divisionId: s2,
+        name: 'Demo S2',
+        teamId: teamB,
+        canMove
+      }),
+      s1ForA: (canMove: boolean) => ({
+        divisionId: s1,
+        name: 'Demo S1',
+        teamId: teamA,
+        canMove
+      })
+    }
+    /** The audit rows of a game, once the first of them is written. */
+    const audits = async (
+      gameId: string
+    ): Promise<Array<{ before: unknown; after: unknown }>> => {
+      let audited: Array<{ before: unknown; after: unknown }> = []
+      for (let tries = 0; tries < 50 && audited.length === 0; tries++) {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        audited = await db!
+          .selectFrom('audit_log')
+          .select(['before', 'after'])
+          .where('entity_type', '=', 'game')
+          .where('entity_id', '=', gameId)
+          .execute()
+      }
+      return audited
     }
 
     it('answers where a game counts, where it could, and who may move it', async function () {
       const gameId = await newGame()
       expect(await client('leagueAdmin').gameDivision(gameId)).deep.equals({
         divisionId: s2,
-        options: [options.s2ForB, options.s1ForA],
+        options: [options.s2ForB(false), options.s1ForA(true)],
         canMove: true,
         movable: true
       })
       expect(await client('bMember').gameDivision(gameId)).deep.equals({
         divisionId: s2,
-        options: [options.s2ForB, options.s1ForA],
+        options: [options.s2ForB(false), options.s1ForA(false)],
         canMove: false,
         movable: true
       })
@@ -2641,7 +2671,9 @@ describe('scheduling a team’s games over HTTP', function () {
       const open = await newGame({ home_team_id: teamM, division_id: n })
       expect(await client('site').gameDivision(open)).deep.equals({
         divisionId: n,
-        options: [{ divisionId: n, name: 'Demo N', teamId: teamM }],
+        options: [
+          { divisionId: n, name: 'Demo N', teamId: teamM, canMove: false }
+        ],
         canMove: false,
         movable: true
       })
@@ -2670,7 +2702,7 @@ describe('scheduling a team’s games over HTTP', function () {
         const answer = await client('leagueAdmin').moveGameDivision(gameId, s1)
         expect(answer).deep.equals({
           divisionId: s1,
-          options: [options.s2ForB, options.s1ForA],
+          options: [options.s2ForB(true), options.s1ForA(false)],
           canMove: true,
           movable: true
         })
@@ -2696,17 +2728,7 @@ describe('scheduling a team’s games over HTTP', function () {
         .where('game_id', '=', gameId)
         .executeTakeFirstOrThrow()
       expect(stats.status).equals('pending')
-      let audited: Array<{ before: unknown; after: unknown }> = []
-      for (let tries = 0; tries < 50 && audited.length === 0; tries++) {
-        await new Promise(resolve => setTimeout(resolve, 10))
-        audited = await db!
-          .selectFrom('audit_log')
-          .select(['before', 'after'])
-          .where('entity_type', '=', 'game')
-          .where('entity_id', '=', gameId)
-          .execute()
-      }
-      expect(audited).deep.equals([
+      expect(await audits(gameId)).deep.equals([
         { before: { divisionId: s2 }, after: { divisionId: s1 } }
       ])
     })
@@ -2752,6 +2774,13 @@ describe('scheduling a team’s games over HTTP', function () {
           JSON.stringify(body)
         ).equals(400)
       expect((await stored(gameId)).division_id).equals(s2)
+
+      // A division the caller cannot see is not named to them.
+      const unseen = await move('s1Admin', gameId, { divisionId: s3 })
+      expect(unseen.status).equals(400)
+      expect(unseen.body.message).equals(
+        'Choose the home or the away team’s division'
+      )
 
       // A league-less division is the only one its game may count in.
       const open = await newGame({ home_team_id: teamM, division_id: n })
@@ -2850,6 +2879,66 @@ describe('scheduling a team’s games over HTTP', function () {
       const other = await newGame()
       expect((await move('site', other, { divisionId: s1 })).status).equals(200)
       expect((await stored(other)).division_id).equals(s1)
+    })
+
+    it('audits two moves of a game to the same division once', async function () {
+      const gameId = await newGame()
+      const answers = await Promise.all([
+        move('leagueAdmin', gameId, { divisionId: s1 }),
+        move('leagueAdmin', gameId, { divisionId: s1 })
+      ])
+      expect(answers.map(answer => answer.status)).deep.equals([200, 200])
+      expect((await stored(gameId)).division_id).equals(s1)
+      expect(await audits(gameId)).length(1)
+      await new Promise(resolve => setTimeout(resolve, 200))
+      expect(await audits(gameId)).deep.equals([
+        { before: { divisionId: s2 }, after: { divisionId: s1 } }
+      ])
+    })
+
+    it('moves a game out of a third division it is hosted in only for that division’s administrator', async function () {
+      const gameId = await newGame({ division_id: s3 })
+      // S1's admin schedules A, and may not take the game from S3.
+      expect(await client('s1Admin').gameDivision(gameId)).deep.equals({
+        divisionId: s3,
+        options: [options.s2ForB(false), options.s1ForA(false)],
+        canMove: false,
+        movable: true
+      })
+      const refused = await move('s1Admin', gameId, { divisionId: s1 })
+      expect(refused.status).equals(403)
+      expect(refused.body.message).equals(
+        'Only an administrator of Demo S3 may move a game out of it'
+      )
+      expect((await stored(gameId)).division_id).equals(s3)
+
+      // S3's and S1's admin may move it to S1 only, and each option says so.
+      expect(await client('s1AndS3').gameDivision(gameId)).deep.equals({
+        divisionId: s3,
+        options: [options.s2ForB(false), options.s1ForA(true)],
+        canMove: true,
+        movable: true
+      })
+      const intoS2 = await move('s1AndS3', gameId, { divisionId: s2 })
+      expect(intoS2.status).equals(403)
+      expect(intoS2.body.message).equals(
+        'Only an administrator of Demo S2 may move a game into it'
+      )
+      expect((await stored(gameId)).division_id).equals(s3)
+      expect((await move('s1AndS3', gameId, { divisionId: s1 })).status).equals(
+        200
+      )
+      expect((await stored(gameId)).division_id).equals(s1)
+
+      const other = await newGame({ division_id: s3 })
+      expect(await client('leagueAdmin').gameDivision(other)).deep.include({
+        options: [options.s2ForB(true), options.s1ForA(true)],
+        canMove: true
+      })
+      expect(
+        (await move('leagueAdmin', other, { divisionId: s2 })).status
+      ).equals(200)
+      expect((await stored(other)).division_id).equals(s2)
     })
 
     it('files a new away game in the home team’s division of the season when the caller administers it', async function () {
@@ -2983,6 +3072,58 @@ describe('scheduling a team’s games over HTTP', function () {
         .where('entity_id', '=', other)
         .execute()
       expect(otherIds).deep.equals([])
+    })
+
+    it('lands an away row’s id on its twin that Counts in moved into the row’s own division', async function () {
+      const twin = await newGame()
+      const { start_at: start } = await db!
+        .selectFrom('games')
+        .select('start_at')
+        .where('id', '=', twin)
+        .executeTakeFirstOrThrow()
+      expect(
+        (await move('leagueAdmin', twin, { divisionId: s1 })).status
+      ).equals(200)
+      const games = async (): Promise<string[]> =>
+        (
+          await db!
+            .selectFrom('games')
+            .select('id')
+            .where('home_team_id', '=', teamB)
+            .where('away_team_id', '=', teamA)
+            .where('start_at', '=', start)
+            .execute()
+        ).map(row => row.id)
+      expect(await games()).deep.equals([twin])
+      // Filed in S2 by default, it finds the game in S1, where it was moved.
+      const landed = await call(
+        'leagueAdmin',
+        'POST',
+        `/teams/${teamA}/games`,
+        {
+          games: [
+            {
+              opponent: { teamId: teamB },
+              side: 'away',
+              startAt: start.toISOString(),
+              externalId: { system: 'otherLeague', id: 'counts-twin-3' }
+            }
+          ]
+        }
+      )
+      expect(landed.body.results[0]).deep.include({
+        result: 'updated',
+        gameId: twin
+      })
+      expect(await games()).deep.equals([twin])
+      expect((await stored(twin)).division_id).equals(s1)
+      const holder = await db!
+        .selectFrom('external_ids')
+        .select('entity_id')
+        .where('system', '=', 'otherLeague')
+        .where('external_id', '=', 'counts-twin-3')
+        .executeTakeFirst()
+      expect(holder?.entity_id).equals(twin)
     })
 
     it('files a game in the division a row names, as before, even one neither team plays in', async function () {

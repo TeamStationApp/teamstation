@@ -51,18 +51,58 @@ const game = {
   status: 'scheduled' as const
 }
 
-/** Where the Hawks-at-home game counts: North, the Hawks', or South. */
-function answer(fields: Partial<GameDivision> = {}): GameDivision {
-  return {
-    divisionId: north.divisionId,
-    options: [
+type Option = Omit<GameDivision['options'][number], 'canMove'>
+
+/**
+ * Where the Hawks-at-home game counts: North, the Hawks', or South. A caller
+ * who may move it may move it to each option it does not count in.
+ */
+function answer(
+  fields: Partial<Omit<GameDivision, 'options'>> & { options?: Option[] } = {}
+): GameDivision {
+  const {
+    options = [
       { ...north, teamId: home.id },
       { ...south, teamId: away.id }
     ],
+    ...rest
+  } = fields
+  const read = {
+    divisionId: north.divisionId,
     canMove: true,
     movable: true,
-    ...fields
+    ...rest
   }
+  return {
+    ...read,
+    options: options.map(option => ({
+      ...option,
+      canMove: read.canMove && option.divisionId !== read.divisionId
+    }))
+  }
+}
+
+/**
+ * A game hosted in a third division, which the caller may move to South
+ * only.
+ */
+const hosted: GameDivision = {
+  divisionId: 'division_host',
+  options: [
+    { ...north, teamId: home.id, canMove: false },
+    { ...south, teamId: away.id, canMove: true }
+  ],
+  canMove: true,
+  movable: true
+}
+
+/** The same game, which the caller may move to North only. */
+const hostedNorthOnly: GameDivision = {
+  ...hosted,
+  options: [
+    { ...north, teamId: home.id, canMove: true },
+    { ...south, teamId: away.id, canMove: false }
+  ]
 }
 
 interface Fixture {
@@ -280,6 +320,20 @@ describe('Counts in on Game Settings', () => {
     expect(document.querySelector('[role="progressbar"]')).equals(null)
   })
 
+  it('offers only the divisions the caller may move the game to', async () => {
+    const f = fixture([hosted])
+    await mount(f)
+    expect(checked('Demo North')).equals(false)
+    expect(checked('Demo South')).equals(false)
+    expect(disabled('Counts in Demo North')).equals(true)
+    expect(disabled('Counts in Demo South')).equals(false)
+    await press('Counts in Demo North')
+    expect(f.moves).length(0)
+    await press('Counts in Demo South')
+    await settle()
+    expect(f.moves).deep.equals([['game_demo', south.divisionId]])
+  })
+
   it('keeps the choices read-only after the first pitch, and says why', async () => {
     const f = fixture([answer({ movable: false })])
     await mount(f)
@@ -417,6 +471,10 @@ describe('Counts in on Game Settings', () => {
       answer({ divisionId: south.divisionId })
     ],
     ['the caller may not move it', answer({ canMove: false })],
+    [
+      'the caller may not move it to the new home team’s division',
+      hostedNorthOnly
+    ],
     ['the game has begun', answer({ movable: false })]
   ] as const)
     it(`closes right after the swap when ${what}`, async () => {
