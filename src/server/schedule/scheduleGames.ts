@@ -495,7 +495,9 @@ async function applyRow(
 
   if (externalId != null && opponentId != null) {
     // The other team of the game may have scheduled it already, under its
-    // own id: the same two teams, the same division, the same moment.
+    // own id: the same two teams, the same moment, in the division the row
+    // files it in or the one it resolved to, where Counts in may have moved
+    // it.
     const twin = await trx
       .selectFrom('games')
       .select([
@@ -510,7 +512,7 @@ async function applyRow(
         'exhibition',
         'timezone'
       ])
-      .where('division_id', '=', divisionId)
+      .where('division_id', 'in', [...new Set([resolved.id, divisionId])])
       .where('start_at', '=', startAt)
       .where(eb =>
         eb.or([

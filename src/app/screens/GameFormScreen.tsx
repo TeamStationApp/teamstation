@@ -370,9 +370,8 @@ export function GameFormScreen({
     )
     if (!mounted.current) return
     if (
-      fresh?.canMove === true &&
-      fresh.movable &&
-      newHome != null &&
+      fresh?.movable === true &&
+      newHome?.canMove === true &&
       newHome.divisionId !== fresh.divisionId
     ) {
       // The prompt opens clean, as useConfirmedAction's does: a refusal
@@ -726,6 +725,10 @@ export function GameFormScreen({
                     >
                       {counts.options.map(option => {
                         const chosen = option.divisionId === counts.divisionId
+                        // The one it counts in, or one the caller may move
+                        // it to.
+                        const disabled =
+                          !countsEditable || (!chosen && !option.canMove)
                         return (
                           <Pressable
                             key={option.divisionId}
@@ -733,12 +736,12 @@ export function GameFormScreen({
                             accessibilityLabel={`Counts in ${option.name}`}
                             accessibilityState={{
                               checked: chosen,
-                              disabled: !countsEditable
+                              disabled
                             }}
                             // react-native-web renders no `aria-checked` from
                             // the state above.
                             aria-checked={chosen}
-                            disabled={!countsEditable}
+                            disabled={disabled}
                             onPress={() => {
                               if (!chosen)
                                 moveDivision(option).catch(() => undefined)
