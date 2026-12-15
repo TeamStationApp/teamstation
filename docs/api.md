@@ -434,7 +434,12 @@ feature flag. Older clients retaining keys continue verifying and reading
 messages; cross-segment recovery requires upgraded granting and receiving
 clients. Recoverability depends on an authorized device retaining old keys.
 
-### Reviewing assessment definitions
+### Assessment rating definitions
+
+An assessment is in `setup`, `open` or `closed`. Its ratings are saved with
+`PUT …/rubric` only in setup; once it starts (`PATCH` with `state: "open"`) the
+rubric is locked and a save answers HTTP 409. To revise the ratings, duplicate
+the setup.
 
 A rating ID belongs to one assessment. Creating a rating assigns a server-owned
 origin. Copy a setup with `copyFrom` to retain its ratings’ origins. An edit keeps
@@ -442,11 +447,7 @@ the origin of each retained rating ID. A removed rating added again gets a new
 origin. Independently created fields, including older fields with no recorded
 common origin, stay separate in a draft until an administrator maps them.
 
-A queued reading or note includes `reviewedDefinition` alongside its entry version.
-The token is the JSON encoding of the station’s ID, name, description, type, minimum,
-and maximum as an array, with null for an absent bound. If the station changed, the
-server returns HTTP 409 with the new rating and current saved value for the assessor
-to review. Older clients can still write unchanged stations. A station revised after it opened requires the current token. Each field on the draft board supplies a `definitionKey`. When saving an
+Each field on the draft board supplies a `definitionKey`. When saving an
 explicit metric mapping, send the keys for both selected fields as `sourceDefinition`
 and `targetDefinition`. A changed key requires another review. A saved mapping with
 a changed or missing key leaves the readings in their original columns.

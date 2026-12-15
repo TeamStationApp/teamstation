@@ -161,7 +161,7 @@ export function assessmentPaths(
       {
         version,
         name: string,
-        state: { type: 'string', enum: ['open', 'completed', 'closed'] }
+        state: { type: 'string', enum: ['open', 'closed'] }
       },
       ['version']
     )
@@ -169,7 +169,7 @@ export function assessmentPaths(
   operation(
     one + '/rubric',
     'put',
-    'Save rating definitions with stable A–Z letters before the first saved entry',
+    'Save rating definitions with stable A–Z letters while the assessment is in setup; starting it locks them',
     body({ version, ratings: rubric })
   )
   operation(
@@ -220,11 +220,6 @@ export function assessmentPaths(
       {
         version,
         value: { type: ['number', 'string', 'null'] },
-        reviewedDefinition: {
-          type: 'string',
-          description:
-            'The numeric station definition at entry time. A changed definition returns a conflict for the assessor to review.'
-        },
         expectedAssessorId: {
           type: 'string',
           description:
