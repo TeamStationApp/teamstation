@@ -6,6 +6,7 @@ import express from 'express'
 import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -117,7 +118,7 @@ describe('records for an imported game', function () {
         authorization: `Bearer ${admin.token}`,
         'content-type': 'application/json',
         // A live post comes from an app that writes this protocol.
-        'x-teamstation-protocol': '5'
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       },
       body: JSON.stringify(body)
     })
@@ -165,9 +166,12 @@ describe('records for an imported game', function () {
         { status: 'scheduled', withdrawn: false }
       )
     ).equals('reset')
-    // An app from before override slots reads it, as it read the import.
+    // A current app reads it, as it read the import.
     const read = await fetch(`${base}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${admin.token}` }
+      headers: {
+        authorization: `Bearer ${admin.token}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     expect(read.status).equals(200)
   })
@@ -543,7 +547,10 @@ describe('records for an imported game', function () {
     const converted = await convertImportedGames(db, { gameIds: [gameId] })
     expect(converted.unreadable).deep.equals([gameId])
     const res = await fetch(`${base}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${admin.token}` }
+      headers: {
+        authorization: `Bearer ${admin.token}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     expect(res.status).equals(200)
     expect(await hasRecordedPlays(db, gameId, null)).equals(false)

@@ -8,6 +8,10 @@ import { expect } from 'chai'
 import NodeSocket from 'ws'
 
 import { dictationModelOf } from '../../../../src/common/api'
+import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../../../src/common/gameSocket'
 import { idOfTag } from '../../../../src/common/scoring/playerTags'
 import {
   SCORING_FEATURE_HEADER,
@@ -323,7 +327,9 @@ function pipeline(ctx: HarnessContext): Suite {
       headers: {
         cookie: `ts_session=${encodeURIComponent(token)}`,
         // The records this checkout's app reads; without it a newer record is refused.
-        [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+        [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+        // Its protocol; without it the read is refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       }
     })
     return (await response.json()) as Stored

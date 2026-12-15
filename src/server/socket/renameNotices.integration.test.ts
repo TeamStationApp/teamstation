@@ -9,7 +9,11 @@ import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Client } from 'pg'
 
-import type { GameChange } from '../../common/gameSocket'
+import {
+  GAME_SOCKET_PROTOCOL,
+  type GameChange,
+  PROTOCOL_HEADER
+} from '../../common/gameSocket'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import type { PlayerAddTerms } from '../../common/notifications'
 import { applyPlayEdits } from '../../common/playEdits'
@@ -342,7 +346,10 @@ describe('renames told to the games they name', function () {
     gameId: string
   ): Promise<StoredGame & { batter: string }> => {
     const response = await fetch(`${base}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${tokens.get(admin.userId)}` }
+      headers: {
+        authorization: `Bearer ${tokens.get(admin.userId)}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     expect(response.status).equals(200)
     const answer = (await response.json()) as {

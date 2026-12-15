@@ -9,6 +9,7 @@ import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
@@ -191,6 +192,8 @@ describe('names derived from accounts', function () {
       method,
       headers: {
         authorization: `Bearer ${tokens.get(role)}`,
+        // A current app's, which may read a game's replay source.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         ...(body == null ? {} : { 'content-type': 'application/json' })
       },
       body: body == null ? undefined : JSON.stringify(body)

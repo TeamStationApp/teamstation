@@ -116,6 +116,38 @@ async function servedGame(): Promise<
 }
 
 /**
+ * The server's copy of a game whose top of the first holds a fielder's
+ * choice with `outs` out: that many strikeouts and a walk, then a ball to
+ * the shortstop, the batter safe at first and the runner from first put out
+ * at second. With two out the putout ends the half, as the base engine files
+ * it: the out's row, with its out number, and no row for the batter.
+ */
+async function servedChoiceGame(outs: number): Promise<StoredGame> {
+  const server = memoryStore()
+  const scorer = await ScoringSession.open(server, game.id, context)
+  for (let out = 0; out < outs; out++) applied(scorer, strikeout)
+  applied(scorer, walk)
+  const defense = scorer.state.liveData.boxscore.teams.home.defense
+  const runner = scorer.state.liveData.linescore.offense.first!.id
+  const batter = scorer.state.liveData.linescore.offense.batter!.id
+  applied(scorer, [
+    { type: 'ballInPlay', contact: 'swing', fielder: defense.SS! },
+    { type: 'result', eventType: 'fielders_choice' },
+    { type: 'runnerMovement', runner: batter, to: '1B' },
+    {
+      type: 'runnerMovement',
+      runner,
+      to: '2B',
+      out: true,
+      fielders: [defense.SS!, defense['2B']!]
+    }
+  ])
+  if (scorer.state.pending != null) applied(scorer, [close])
+  await scorer.flush()
+  return copied(server.games.get(game.id)!)
+}
+
+/**
  * A phone on a build from before `keepAtBat`: it reads the server's game as
  * that build does, scores a strikeout, and queues the save, which it holds
  * on its copy of the game as the server sent it. Answers that copy and the
@@ -429,6 +461,58 @@ describe('a save of plays an older build queued', function () {
         held: async () => undefined,
         server: async () => copied(kept.games.get(game.id)!)
       })
+    ).equals(true)
+  })
+  it('holds a fold-6 save when either copy ends a half on a fielder’s choice', async function () {
+    const chosen = await servedChoiceGame(2)
+    const plain = await servedChoiceGame(1)
+    const unread = async (): Promise<StoredGame> => {
+      throw new Error('not read')
+    }
+    // The base engine's third-out choice: its putout made the third out.
+    const third = chosen.plays.find(
+      play => play.result.eventType === 'force_out'
+    ) as
+      | {
+          runners: Array<{ movement: { outNumber?: number } }>
+          teamStation: { actions: unknown[] }
+        }
+      | undefined
+    expect(
+      third?.runners.map(runner => runner.movement.outNumber ?? null)
+    ).deep.equals([3])
+    expect(third?.teamStation.actions).to.deep.include({
+      type: 'result',
+      eventType: 'fielders_choice'
+    })
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => chosen,
+        server: unread
+      })
+    ).equals(false)
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => plain,
+        server: async () => chosen
+      })
+    ).equals(false)
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => undefined,
+        server: async () => chosen
+      })
+    ).equals(false)
+    // A choice with one out leaves the half open: both folds agree.
+    expect(
+      await olderSaveFoldsAlike(6, {
+        held: async () => plain,
+        server: async () => plain
+      })
+    ).equals(true)
+    // The current fold reads neither copy.
+    expect(
+      await olderSaveFoldsAlike(FOLD_VERSION, { held: unread, server: unread })
     ).equals(true)
   })
   it('throws a server read that failed, for the queue to try again', async function () {

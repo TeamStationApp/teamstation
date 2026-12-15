@@ -391,7 +391,10 @@ export default defineHarness({
         const read = await scorer.game(world.gameId)
         const events = (await (
           await fetch(`${stack.api}/games/${world.gameId}/events`, {
-            headers: { authorization: `Bearer ${token}` }
+            headers: {
+              authorization: `Bearer ${token}`,
+              ...(await protocolHeader())
+            }
           })
         ).json()) as { playsDigest: string; generation: number }
         stack.note(

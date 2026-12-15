@@ -9,7 +9,7 @@ import { after, before, describe, it } from 'mocha'
 
 import { readTvStatistics, statisticsAt } from '../../app/tv/replayStatistics'
 import { TeamStationClient } from '../../common/api'
-import { PROTOCOL_HEADER } from '../../common/gameSocket'
+import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import { statisticsForCount } from '../../common/gameStatistics'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
@@ -103,10 +103,14 @@ describe('unified box-score HTTP resource', function () {
   })
   const get = async (
     path: string,
-    token: string | undefined = owner.token
+    token: string | undefined = owner.token,
+    protocol: string | null = String(GAME_SOCKET_PROTOCOL)
   ): Promise<Response> =>
     await fetch(base + path, {
-      headers: token === undefined ? {} : { authorization: `Bearer ${token}` }
+      headers: {
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+        ...(protocol == null ? {} : { [PROTOCOL_HEADER]: protocol })
+      }
     })
   it('serves imported inning scores even when player details are incomplete', async () => {
     const answer = await client.gameStatistics(gameId)
@@ -230,7 +234,7 @@ describe('unified box-score HTTP resource', function () {
       await fetch(`${base}/games/${id}/box-score?view=${view}`, {
         headers: {
           authorization: `Bearer ${actor.token}`,
-          [PROTOCOL_HEADER]: '5',
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
           [SCORING_FEATURE_HEADER]: features
         }
       })
@@ -276,7 +280,7 @@ describe('unified box-score HTTP resource', function () {
     }
   })
 
-  it('requires an updated replay reader only once override-slot actions are present', async () => {
+  it('requires protocol 7 for every replay', async () => {
     const context = await addScorableTeams(db, {
       away: 'Visitors',
       home: 'Hosts'
@@ -289,9 +293,13 @@ describe('unified box-score HTTP resource', function () {
       homeTeamId: context.teams.home.id,
       startAt: new Date(epoch)
     })
-    const read = async (view: string, protocol?: number): Promise<Response> =>
+    const read = async (
+      view: string,
+      protocol?: number,
+      game = id
+    ): Promise<Response> =>
       await fetch(
-        `${base}/games/${id}/${view === 'events' ? 'events' : `box-score?view=${view}`}`,
+        `${base}/games/${game}/${view === 'events' ? 'events' : `box-score?view=${view}`}`,
         {
           headers: {
             authorization: `Bearer ${actor.token}`,
@@ -299,36 +307,46 @@ describe('unified box-score HTTP resource', function () {
           }
         }
       )
+    const refused = async (response: Response): Promise<void> => {
+      expect(response.status).equals(503)
+      expect(JSON.stringify(await response.json())).includes('updateRequired')
+    }
+    // A game with no override actions at all: any older replay is refused.
     await scoreDirectly(db, id, context, [
       { type: 'pitch', call: 'B' },
-      { type: 'gameFlow', kind: 'override', outs: 1 }
+      { type: 'pitch', call: 'C' }
     ])
-    expect((await read('playback', 3)).status).equals(503)
-    expect((await read('events', 3)).status).equals(503)
-    expect((await read('events', 5)).status).equals(200)
+    expect(GAME_SOCKET_PROTOCOL).equals(7)
+    for (const protocol of [undefined, 3, 5, 6]) {
+      await refused(await read('events', protocol))
+      await refused(await read('playback', protocol))
+    }
+    expect((await read('events', 7)).status).equals(200)
+    expect((await read('playback', 7)).status).equals(200)
+    for (const view of ['board', 'line'])
+      expect((await read(view, 3)).status, view).equals(200)
+    // Refused before the game is read: a game that does not exist, or one
+    // the reader cannot see, is refused the same, not 404 or 403.
+    const unseen = await addGame(db, {
+      awayTeamId: await addTeam(db, 'Elsewhere'),
+      homeTeamId: await addTeam(db, 'Faraway'),
+      startAt: new Date(epoch)
+    })
+    for (const game of ['gam_missing', unseen]) {
+      await refused(await read('events', 6, game))
+      await refused(await read('playback', 6, game))
+    }
+    expect((await read('playback', 7, 'gam_missing')).status).equals(404)
+    expect((await read('playback', 7, unseen)).status).equals(403)
+    // So is a game with override actions, as before.
     await scoreDirectly(db, id, context, [
       { type: 'pitch', call: 'B' },
       { type: 'gameFlow', kind: 'override', batterIndex: 0 }
     ])
-    for (const protocol of [undefined, 3, 4]) {
-      const events = await read('events', protocol)
-      expect(events.status).equals(503)
-      expect(JSON.stringify(await events.json())).includes('updateRequired')
-      const answer = await read('playback', protocol)
-      expect(answer.status).equals(503)
-      expect(JSON.stringify(await answer.json())).includes('updateRequired')
-    }
-    expect((await read('playback', 5)).status).equals(200)
-    expect((await read('events', 5)).status).equals(200)
-    await scoreDirectly(db, id, context, [
-      { type: 'pitch', call: 'B' },
-      { type: 'gameFlow', kind: 'override', batterIndex: 0 },
-      { type: 'pitch', call: 'C' },
-      { type: 'pitch', call: 'C' },
-      { type: 'pitch', call: 'C' }
-    ])
-    expect((await read('events', 3)).status).equals(503)
-    expect((await read('events', 5)).status).equals(200)
+    await refused(await read('events', 6))
+    await refused(await read('playback', 6))
+    expect((await read('events', 7)).status).equals(200)
+    expect((await read('playback', 7)).status).equals(200)
     const apiKey = `${USER_API_KEY_PREFIX}${makeToken()}`
     const machine = makeToken()
     await db
@@ -353,7 +371,8 @@ describe('unified box-score HTTP resource', function () {
       .execute()
     for (const token of [apiKey, machine]) {
       for (const path of ['events', 'box-score?view=playback']) {
-        const response = await get(`/games/${id}/${path}`, token)
+        // Exempt: no protocol header at all.
+        const response = await get(`/games/${id}/${path}`, token, null)
         expect(response.status, path).equals(200)
         expect(JSON.stringify(await response.json())).includes('override')
       }

@@ -11,8 +11,8 @@ import {
   updateRequired
 } from '../../common/errors'
 import {
-  MINIMUM_OVERRIDE_REPLAY_PROTOCOL,
   PROTOCOL_HEADER,
+  replaysCurrent,
   saveProtocolOf
 } from '../../common/gameSocket'
 import {
@@ -20,7 +20,6 @@ import {
   type CurrentPlay,
   type GumboPlay
 } from '../../common/gumboPlay'
-import { usesOverrideSlots } from '../../common/scoring/actions'
 import type { ScoringAuthorship } from '../../common/scoring/authorship'
 import { halfOutcomes } from '../../common/scoring/linescore'
 import type { SwapEffect } from '../../common/scoring/playsLost'
@@ -490,6 +489,14 @@ export function eventRoutes(
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
+      // Every replay of stored actions needs a current fold. Refused before
+      // the game is read, so an older build's rereads cost one header check.
+      if (
+        actor.apiKey == null &&
+        !isMachine(actor) &&
+        !replaysCurrent(req.header(PROTOCOL_HEADER))
+      )
+        throw updateRequired('Update TeamStation to replay this game.')
       await requireVisibleGame(db, actor.userId, actor.isAdmin, gameId)
       let teams: readonly string[] = []
       const result = await readGameUnlocked(
@@ -525,26 +532,6 @@ export function eventRoutes(
       // Dictation's, so nothing Tess, who does not dictate, is told.
       const spoken = isSpoken() ? {} : await modelNames(db, teams)
       const answer = await folded(result)
-      if (
-        actor.apiKey == null &&
-        !isMachine(actor) &&
-        !(
-          Number(req.header(PROTOCOL_HEADER)) >=
-          MINIMUM_OVERRIDE_REPLAY_PROTOCOL
-        ) &&
-        [
-          ...answer.plays.map(
-            row => (row as { gumbo?: unknown } | null)?.gumbo
-          ),
-          answer.currentPlay
-        ].some(play => {
-          const actions = (
-            play as { teamStation?: { actions?: unknown } } | null
-          )?.teamStation?.actions
-          return Array.isArray(actions) && actions.some(usesOverrideSlots)
-        })
-      )
-        throw updateRequired('Update TeamStation to replay this game.')
       res.json({
         ...answer,
         ...(Object.keys(spoken).length === 0 ? {} : { modelNames: spoken }),

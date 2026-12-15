@@ -5,6 +5,10 @@ import { parseArgs } from 'node:util'
 import type { CDPSession, Dialog, ElementHandle, Page } from 'puppeteer'
 import puppeteer, { type Browser } from 'puppeteer'
 
+import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../src/common/gameSocket'
 import { requireServerHost } from './actors'
 import {
   type BrowserAccount,
@@ -1227,12 +1231,21 @@ class BrowserSurface implements Surface {
 
   async api(method: string, path: string, body?: unknown): Promise<Answer> {
     return await this.page.evaluate(
-      async (verb: string, url: string, payload: string | null) => {
+      async (
+        verb: string,
+        url: string,
+        payload: string | null,
+        protocol: [string, string]
+      ) => {
+        // The protocol the app names: a read of a game's plays without it
+        // is refused as an older app's.
         const response = await fetch(url, {
           method: verb,
           credentials: 'include',
-          headers:
-            payload == null ? {} : { 'content-type': 'application/json' },
+          headers: {
+            [protocol[0]]: protocol[1],
+            ...(payload == null ? {} : { 'content-type': 'application/json' })
+          },
           body: payload === null ? undefined : payload
         })
         const text = await response.text()
@@ -1246,7 +1259,8 @@ class BrowserSurface implements Surface {
       },
       method,
       `/api/v1${path}`,
-      body === undefined ? null : JSON.stringify(body)
+      body === undefined ? null : JSON.stringify(body),
+      [PROTOCOL_HEADER, String(GAME_SOCKET_PROTOCOL)] as [string, string]
     )
   }
 

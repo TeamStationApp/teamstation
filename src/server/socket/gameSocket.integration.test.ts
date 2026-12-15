@@ -221,7 +221,10 @@ describe('the game socket (U14)', function () {
   const store: EventStore = {
     load: async () => {
       const response = await fetch(`${base}/games/${scored}/events`, {
-        headers: { authorization: `Bearer ${SCORER}` }
+        headers: {
+          authorization: `Bearer ${SCORER}`,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
       })
       const read = (await response.json()) as {
         plays: Array<{ gumbo: GumboPlay }>
@@ -1004,8 +1007,9 @@ describe('the game socket (U14)', function () {
     }
 
     it('subscribes protocol 3 and 5, refuses none, 1 or 2 with updateRequired, and sends the refused nothing later', async function () {
-      // Only a save of plays needs 5: an app of protocol 3 still follows.
-      expect(GAME_SOCKET_PROTOCOL).equals(6)
+      // Only a save of plays and a replay need 7: an app of protocol 3
+      // still follows.
+      expect(GAME_SOCKET_PROTOCOL).equals(7)
       const watcher = await listen(VIEWER)
       watcher.send({ type: 'subscribe', gameId: scored, id: 'w1', protocol: 3 })
       expect(
@@ -1207,13 +1211,15 @@ describe('the game socket (U14)', function () {
 
     it('delivers play edits and game for a post, and lineups only when they change', async function () {
       const listener = await listen(VIEWER)
+      // Watchers below protocol 7 still subscribe, and reread every play
+      // edit through the HTTP resource: their frames carry no edits.
       const legacy = await Promise.all([listen(VIEWER), listen(VIEWER)])
       for (let i = 0; i < legacy.length; i++) {
         legacy[i].send({
           type: 'subscribe',
           gameId: scored,
           id: 'old',
-          protocol: i + 3
+          protocol: [3, GAME_SOCKET_PROTOCOL - 1][i]
         })
         await legacy[i].next(frame => frame.type === 'subscribed')
       }
@@ -1257,8 +1263,9 @@ describe('the game socket (U14)', function () {
         )
         if (frame?.type !== 'change' || frame.kind !== 'playEdits')
           throw new Error('Expected play edits')
-        expect(frame.data.edits).deep.equals([])
-        expect(frame.data.currentPlay).not.equals(undefined)
+        expect(frame.data.edits).equals(null)
+        expect(frame.data.fromDigest).equals(null)
+        expect(frame.data.currentPlay).equals(undefined)
       }
       const edits = playsFrame()
       expect(edits).to.have.keys(
@@ -1275,7 +1282,10 @@ describe('the game socket (U14)', function () {
       expect(edits?.currentPlay).to.have.nested.property('about.atBatIndex', 0)
       const read = (await (
         await fetch(`${base}/games/${scored}/events`, {
-          headers: { authorization: `Bearer ${SCORER}` }
+          headers: {
+            authorization: `Bearer ${SCORER}`,
+            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+          }
         })
       ).json()) as {
         playsDigest: string
@@ -1335,7 +1345,7 @@ describe('the game socket (U14)', function () {
       await apply(ball)
       expect(await settled(listener, from)).deep.equals(['game', 'playEdits'])
 
-      // Only a frame containing newer override semantics forces old readers to HTTP.
+      // An override's frame, like every other, sends old readers to HTTP.
       from = listener.frames.length
       const oldFrom = legacy.map(old => old.frames.length)
       await apply({ type: 'gameFlow', kind: 'override', outs: 1 })

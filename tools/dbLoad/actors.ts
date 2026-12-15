@@ -297,12 +297,12 @@ export async function request(
       method,
       headers: {
         authorization: `Bearer ${account.token}`,
+        // Every request, as the app sends it: a read of a game's plays
+        // without it is refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         ...(options.body === undefined
           ? {}
-          : {
-              'content-type': 'application/json',
-              [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
-            })
+          : { 'content-type': 'application/json' })
       },
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),

@@ -15,7 +15,6 @@ import {
   TYPING_INTERVAL_MS,
   type UserTopic
 } from '../../common/gameSocket'
-import { usesOverrideSlots } from '../../common/scoring/actions'
 import {
   canSeeGame,
   canSeeTeam,
@@ -1388,23 +1387,13 @@ export function attachGameSocket(
             (connection.gameProtocols.get(message.gameId) ?? 0) < 6
           )
             return
-          // Older scorers must reread through the protocol-gated HTTP resource;
-          // never deliver newer action documents directly in a socket frame.
+          // Older scorers must reread through the protocol-gated HTTP resource,
+          // which refuses them; never deliver action documents they would
+          // misfold directly in a socket frame.
           if (
             message.kind === 'playEdits' &&
             (connection.gameProtocols.get(message.gameId) ?? 0) <
-              MINIMUM_OVERRIDE_REPLAY_PROTOCOL &&
-            [
-              message.data.currentPlay,
-              ...(message.data.edits ?? []).flatMap(edit =>
-                edit.op === 'put' ? [edit.play.gumbo] : []
-              )
-            ].some(play => {
-              const actions = (
-                play as { teamStation?: { actions?: unknown } } | null
-              )?.teamStation?.actions
-              return Array.isArray(actions) && actions.some(usesOverrideSlots)
-            })
+              MINIMUM_OVERRIDE_REPLAY_PROTOCOL
           ) {
             reply(connection, {
               ...message,

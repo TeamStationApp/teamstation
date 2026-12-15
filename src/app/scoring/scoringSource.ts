@@ -13,6 +13,7 @@ import {
   OVERRIDE_SLOTS_SINCE,
   RUNNER_CHAIN_SINCE,
   type ScoringAction,
+  THIRD_OUT_CHOICE_SINCE,
   usesOverrideSlots,
   usesRunnerChain
 } from '../../common/scoring/actions'
@@ -179,9 +180,40 @@ export interface OlderSaveReads {
   server: () => Promise<StoredGame>
 }
 
+/**
+ * Whether a stored play ends a half on a fielder's choice: its log holds a
+ * fielder's choice result and one of its runners is out for the third out.
+ */
+function endsHalfOnChoice(play: unknown): boolean {
+  const stored = play as {
+    teamStation?: { actions?: unknown }
+    runners?: unknown
+  } | null
+  const actions = stored?.teamStation?.actions
+  if (
+    !Array.isArray(actions) ||
+    !actions.some(
+      action =>
+        (action as { type?: unknown } | null)?.type === 'result' &&
+        (action as { eventType?: unknown }).eventType === 'fielders_choice'
+    )
+  )
+    return false
+  return (
+    Array.isArray(stored?.runners) &&
+    stored.runners.some(runner => {
+      const movement = (
+        runner as { movement?: { isOut?: unknown; outNumber?: unknown } } | null
+      )?.movement
+      return movement?.isOut === true && movement.outNumber === 3
+    })
+  )
+}
+
 /** Whether a stored game uses semantics that the queued save could not read. */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
+    if (version < THIRD_OUT_CHOICE_SINCE && endsHalfOnChoice(play)) return true
     const record = (
       play as {
         teamStation?: { actions?: unknown; requiredFeatures?: unknown }
@@ -211,6 +243,9 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
  * a build below 5 also cannot read explicit pitcher resets, batting slots
  * or their pinch-hit replacements, nor corrections with an empty mound.
  * Missing-pitcher actions are held conservatively without replaying the log.
+ * A build below 7 files no batter's row on a fielder's choice whose putout
+ * made the third out, so a save it queued in a game that ends a half on one
+ * is held too.
  * In other games the folds agree. A failed
  * read of the server throws.
  */

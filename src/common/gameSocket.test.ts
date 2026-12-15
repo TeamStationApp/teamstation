@@ -6,8 +6,13 @@ import {
   GAME_SOCKET_PROTOCOL,
   GameSocket,
   type GameSocketEvent,
+  MINIMUM_GAME_SOCKET_PROTOCOL,
+  MINIMUM_OVERRIDE_REPLAY_PROTOCOL,
+  MINIMUM_SAVE_PROTOCOL,
   RECONNECT_DELAYS_MS,
+  replaysCurrent,
   RESUBSCRIBE_DELAYS_MS,
+  saveProtocolOf,
   type ScreenScopeEvent,
   socketUrl,
   TYPING_INTERVAL_MS,
@@ -110,6 +115,31 @@ function makeSocket(
 const last = (): FakeSocket => FakeSocket.made[FakeSocket.made.length - 1]
 
 /** U16: the shared client, against a fake WebSocket. */
+describe('the protocol floors', function () {
+  it('names protocol 7, which every save and every replay needs', function () {
+    expect(GAME_SOCKET_PROTOCOL).equals(7)
+    expect(MINIMUM_SAVE_PROTOCOL).equals(7)
+    expect(MINIMUM_OVERRIDE_REPLAY_PROTOCOL).equals(7)
+    // Following a game or a screen still takes only 3.
+    expect(MINIMUM_GAME_SOCKET_PROTOCOL).equals(3)
+  })
+
+  it('lets a reader replay at 7 or newer, however the header names it', function () {
+    expect(replaysCurrent('7')).equals(true)
+    expect(replaysCurrent(7)).equals(true)
+    expect(replaysCurrent('8')).equals(true)
+    expect(replaysCurrent('6')).equals(false)
+    expect(replaysCurrent(undefined)).equals(false)
+    expect(replaysCurrent('abc')).equals(false)
+  })
+
+  it('holds a save to 7, or a configured floor above it', function () {
+    expect(saveProtocolOf(undefined)).equals(7)
+    expect(saveProtocolOf(3)).equals(7)
+    expect(saveProtocolOf(8)).equals(8)
+  })
+})
+
 describe('GameSocket (U16)', function () {
   describe('its address', function () {
     it('turns http into ws and https into wss, on the same host and port', function () {

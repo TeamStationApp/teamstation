@@ -7,6 +7,10 @@ import { expect } from 'chai'
 import { teamsOf } from '../../../../src/app/scoring/developmentSession'
 import type { GameDetail, RosterEntry } from '../../../../src/common/api'
 import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../../../src/common/gameSocket'
+import {
   dictatedAction,
   type ScoringAction
 } from '../../../../src/common/scoring/actions'
@@ -116,7 +120,9 @@ async function stored(token: string, gameId: string): Promise<Stored> {
     headers: {
       cookie: `ts_session=${encodeURIComponent(token)}`,
       // The records this checkout's app reads; without it a newer record is refused.
-      [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+      [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+      // Its protocol; without it the read is refused as an older app's.
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
     }
   })
   return (await response.json()) as Stored

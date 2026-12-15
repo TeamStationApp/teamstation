@@ -339,9 +339,16 @@ async function scorerPath(ctx: HarnessContext): Promise<void> {
   expect(new URL(page.url()).pathname).equals(`/games/${gameId}/score-game`)
   // Saving rosters and scoring the pitch both post to this route. Observe
   // the committed pitch even if the first successful POST saved the roster.
+  // The protocol this checkout's app names: without it the read is refused
+  // as an older app's.
+  const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } =
+    await import('../../../../src/common/gameSocket')
   await until('the pitch was stored', async () => {
     const events = await fetch(`${apiOf(ctx)}/games/${gameId}/events`, {
-      headers: { authorization: `Bearer ${boards.runner}` }
+      headers: {
+        authorization: `Bearer ${boards.runner}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     expect(events.status).equals(200)
     const stored = (await events.json()) as {

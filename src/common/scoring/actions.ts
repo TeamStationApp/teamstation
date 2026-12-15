@@ -537,8 +537,10 @@ export function dictatedAction(
  * log into plays at other indexes or with other results. 4: an end of the
  * half can keep its at-bat (`keepAtBat`). 5 reads explicit pitcher resets,
  * selected batting slots and their pinch-hit replacement relationship.
+ * 7 files the batter's row on a fielder's choice whose putout made the third
+ * out.
  */
-export const FOLD_VERSION = 6
+export const FOLD_VERSION = 7
 
 /** The first fold that preserves decisions tied to an earlier chain pitch. */
 export const RUNNER_CHAIN_SINCE = 6
@@ -591,6 +593,8 @@ export function usesRunnerChain(
 export const KEEPS_AT_BAT_SINCE = 4
 /** Explicit pitcher resets and batting-slot overrides. */
 export const OVERRIDE_SLOTS_SINCE = 5
+/** The fold that first files the batter's row on a third-out fielder's choice. */
+export const THIRD_OUT_CHOICE_SINCE = 7
 
 /**
  * Whether `action` is an end of the half that keeps the at-bat in progress:
