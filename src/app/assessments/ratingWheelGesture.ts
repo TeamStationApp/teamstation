@@ -1,6 +1,6 @@
 import type { RatingDefinition } from '../../common/assessmentRubric'
 
-/** Index zero is N/A. Only the visible five choices are ever rendered. */
+/** Index zero is N/A. Only the numbers near the centre are ever rendered. */
 export function wheelLimit(row: RatingDefinition): number {
   const units = row.type === 'decimal' ? 10 : 1
   const span = ((row.maximum ?? 0) - (row.minimum ?? 0)) * units
