@@ -143,6 +143,8 @@ async function division(ctx: HarnessContext): Promise<void> {
   const page = await openPage(ctx, 'emptyHome', PINNED)
   try {
     await page.go(`/groups/league/${made.league}`)
+    // A league page opens on its first tab; its divisions have a tab of their own.
+    await page.press('Divisions', 'tab')
     await page.press('Create division')
     await page.fill('Division name', name)
     await page.press('Continue')
