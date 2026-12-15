@@ -540,6 +540,8 @@ async function applyRow(
     // already when the row would change nothing in it: it matches, unchanged,
     // and keeps no id of theirs. A row that would change it goes on, and the
     // hosting division's consent refuses it; neither makes a second game.
+    // The answer names only the game's id and status, which the caller sees
+    // already: whoever may schedule this team sees its games.
     if (
       twin != null &&
       twin.division_id !== resolved.id &&

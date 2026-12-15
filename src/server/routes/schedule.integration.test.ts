@@ -3293,11 +3293,42 @@ describe('scheduling a team’s games over HTTP', function () {
           })
         ).body.results[0]
 
-      // S1 and B's admin, not S2's: the row that changes nothing matches.
-      expect(await importHome({})).deep.include({
+      const auditCount = async (): Promise<number> =>
+        (
+          await db!
+            .selectFrom('audit_log')
+            .select('id')
+            .where('entity_type', '=', 'game')
+            .where('entity_id', '=', atA)
+            .execute()
+        ).length
+      // The move's own audit row, written before either import.
+      expect(await audits(atA)).length.above(0)
+      const audited = await auditCount()
+
+      // S1 and B's admin, not S2's: the row that changes nothing matches,
+      // writes nothing, and answers only the game's id and status, no field
+      // of S2's beyond them. The caller sees the game already, as one of A's:
+      // a game they could not see would answer 404 here.
+      const unchanged = await importHome({})
+      expect(unchanged).deep.equals({
+        index: 0,
         result: 'unchanged',
-        gameId: atA
+        gameId: atA,
+        status: 'scheduled'
       })
+      expect(
+        (await call('s1AndB', 'GET', `/games/${atA}/division`)).status
+      ).equals(200)
+      expect(
+        (
+          await db!
+            .selectFrom('games')
+            .select('updated_at')
+            .where('id', '=', atA)
+            .executeTakeFirstOrThrow()
+        ).updated_at
+      ).deep.equals(before)
       // A row that would change the game is S2's to authorize.
       const refused = await importHome({ venue: 'Demo Field 9' })
       expect(refused).deep.include({ result: 'error' })
@@ -3324,6 +3355,7 @@ describe('scheduling a team’s games over HTTP', function () {
         .where('external_id', '=', 'counts-unadmin-1')
         .executeTakeFirst()
       expect(holder).equals(undefined)
+      expect(await auditCount()).equals(audited)
     })
 
     it('looks for a row’s twin only in the division the row names', async function () {
