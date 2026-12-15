@@ -41,6 +41,7 @@ const palette = {
   amber: '#ffa500',
   gold: '#DAA520',
   scoreBlue: '#1D4ED8',
+  actionGreen: '#2E7D32',
   djPurple: '#5B21B6',
 
   blackOp30: 'rgba(0, 0, 0, .3)',
@@ -104,6 +105,7 @@ export const tsDark: Theme = {
   darkButtonPressedColor: palette.whitePressed,
   darkButtonTextColor: palette.black,
   scoreActionColor: palette.scoreBlue,
+  addActionColor: palette.actionGreen,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,
   dayOffTextColor: palette.white,

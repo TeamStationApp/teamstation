@@ -70,6 +70,11 @@ export interface Theme {
   darkButtonTextColor: string
   /** The Score action on a game's hero. */
   scoreActionColor: string
+  /**
+   * The green of an action that adds or starts: Start assessments, Complete
+   * and finalize assessment, the create-player plus.
+   */
+  addActionColor: string
   /** The blue pill of the Videos tab's camera setup. */
   streamActionColor: string
   streamActionTextColor: string
