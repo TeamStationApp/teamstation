@@ -1962,5 +1962,6 @@
   "e2e/runner/run.test.mjs:3863",
   "e2e/runner/run.test.mjs:3874",
   "e2e/runner/sweep/sweep.test.mjs:271",
-  "e2e/runner/sweep/sweep.test.mjs:310"
+  "e2e/runner/sweep/sweep.test.mjs:310",
+  "src/common/gameRules/**"
 ]
