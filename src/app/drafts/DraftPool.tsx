@@ -6,6 +6,7 @@ import { assessmentReadingText } from '../../common/leagueAssessments'
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
 import { PickerDialog } from '../components/PickerDialog'
+import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { ageField, DraftSort, sortedPlayers, sortField } from './DraftSort'
 
@@ -79,6 +80,7 @@ export function DraftPool({
   onSelect?: (player: DraftPlayerRatings) => void
 }): React.ReactElement {
   const s = useUmpireStyles()
+  const theme = useTheme()
   const [available, setAvailable] = useState(true)
   const [savedSort, setSort] = useState([sortField(ageField)])
   const [showAge, setShowAge] = useState(true)
@@ -333,6 +335,7 @@ export function DraftPool({
             <Button
               kind="text"
               label="Remove from draft pool"
+              textColor={theme.dangerColor}
               onPress={() => {
                 onRemove(selected)
                 setDetail(null)

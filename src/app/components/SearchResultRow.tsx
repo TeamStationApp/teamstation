@@ -1,5 +1,11 @@
 import React, { useState } from 'react'
-import { type LayoutChangeEvent, Pressable, Text, View } from 'react-native'
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
 import type { SearchResult } from '../../common/search/types'
 import {
@@ -89,6 +95,9 @@ export function nameLines(
  * covers the whole card beneath the content; the drawn tile, name, lines and
  * chevron let touches through to it and are hidden from assistive tech,
  * which reads the target's label instead, as a `ListRow` row does.
+ *
+ * With `toggle`, where a screen chooses results rather than opening them,
+ * the app's switch takes the chevron's place, and pressing the row flips it.
  */
 export function SearchResultRow({
   result,
@@ -96,15 +105,24 @@ export function SearchResultRow({
   onPress,
   follow,
   followBusy = false,
-  onToggleFollow
+  onToggleFollow,
+  toggle
 }: {
   result: SearchResult
   accessibilityLabel: string
-  onPress: () => void
+  /** Opens the result; with `toggle`, the row flips the switch instead. */
+  onPress?: () => void
   /** The Follow pill's state; null or absent draws none. */
   follow?: 'follow' | 'following' | null
   followBusy?: boolean
   onToggleFollow?: () => void
+  /** A switch in the chevron's place, which the whole row flips. */
+  toggle?: {
+    value: boolean
+    onValueChange: (value: boolean) => void
+    accessibilityLabel: string
+    disabled?: boolean
+  }
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -140,7 +158,14 @@ export function SearchResultRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        onPress={onPress}
+        disabled={toggle?.disabled}
+        onPress={
+          toggle == null
+            ? onPress
+            : () => {
+                toggle.onValueChange(!toggle.value)
+              }
+        }
         style={({ pressed }) => [styles.target, pressed && styles.pressed]}
       />
       <View style={[styles.row, styles.through]}>
@@ -244,9 +269,20 @@ export function SearchResultRow({
             </View>
           )}
         </View>
-        <View {...drawn} style={styles.inert}>
-          <ButtonIcon name="chevron_right" color={theme.secondaryTextColor} />
-        </View>
+        {toggle == null ? (
+          <View {...drawn} style={styles.inert}>
+            <ButtonIcon name="chevron_right" color={theme.secondaryTextColor} />
+          </View>
+        ) : (
+          <Switch
+            accessibilityLabel={toggle.accessibilityLabel}
+            value={toggle.value}
+            disabled={toggle.disabled}
+            onValueChange={value => {
+              toggle.onValueChange(value)
+            }}
+          />
+        )}
       </View>
     </Card>
   )

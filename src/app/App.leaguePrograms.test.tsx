@@ -8,6 +8,7 @@ import { asGroupDetail } from '../common/publicGroups'
 import { userIdOfGumbo } from '../common/userId'
 import { fieldExample } from '../test/assessmentExamples'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
+import { FakeSearchServer } from '../test/fakeSearchSocket'
 import { press, settle } from '../test/gameFormDom'
 import { App } from './App'
 import { parseRoute, routePath } from './navigation/routes'
@@ -20,7 +21,7 @@ describe('league assessment and draft navigation', () => {
   let root: Root | undefined
   let host: HTMLElement | undefined
   let originalFetch: typeof fetch | undefined
-  async function open(path: string): Promise<void> {
+  async function open(path: string, server?: FakeSearchServer): Promise<void> {
     const example = fieldExample()
     proto.whoAmI = async () =>
       asSessionUser({
@@ -81,7 +82,7 @@ describe('league assessment and draft navigation', () => {
     document.body.append(host)
     root = createRoot(host)
     await act(async () => {
-      root!.render(<App />)
+      root!.render(<App searchSocketFactory={server?.factory} />)
     })
     await settle(200)
   }
@@ -102,9 +103,15 @@ describe('league assessment and draft navigation', () => {
     const paths = [
       'assessments',
       'assessments/Day%201',
-      ...['entry', 'results', 'rubric', 'players', 'assessors'].map(
-        page => 'assessments/Day%201/' + page
-      ),
+      ...[
+        'entry',
+        'results',
+        'rubric',
+        'players',
+        'assessors',
+        'players/add',
+        'assessors/add'
+      ].map(page => 'assessments/Day%201/' + page),
       'drafts',
       'drafts/Draft%201'
     ]
@@ -119,6 +126,12 @@ describe('league assessment and draft navigation', () => {
     expect(new Set(keys).size).eq(paths.length)
     expect(routePath(parseRoute(prefix + 'assessments/sat/obsolete', ''))).eq(
       prefix + 'assessments/sat'
+    )
+    expect(
+      routePath(parseRoute(prefix + 'assessments/sat/players/other', ''))
+    ).eq(prefix + 'assessments/sat/players')
+    expect(routePath(parseRoute(prefix + 'assessments/sat/rubric/add', ''))).eq(
+      prefix + 'assessments/sat/rubric'
     )
     expect(parseRoute('/groups/team/team/assessments', '').name).not.eq(
       'leagueAssessments'
@@ -147,6 +160,29 @@ describe('league assessment and draft navigation', () => {
     expect(window.location.pathname).eq('/groups/league/league/drafts')
     expect(document.body.textContent).contains('No drafts')
   })
+  for (const [page, shows, parent] of [
+    ['players', 'Number unnumbered players', 'sat'],
+    ['assessors', 'Ozzie Smith', 'sat'],
+    ['players/add', 'Add players', 'sat/players'],
+    ['assessors/add', 'Add assessors', 'sat/assessors']
+  ])
+    it(`restores ${page} on reload, over its parent`, async () => {
+      await open(
+        '/groups/league/league/assessments/sat/' + page,
+        new FakeSearchServer()
+      )
+      expect(window.location.pathname).eq(
+        '/groups/league/league/assessments/sat/' + page
+      )
+      const shown = document.body.textContent
+      expect(shown).contains(shows)
+      expect(shown?.includes('Done')).eq(page.endsWith('/add'))
+      await press('Back')
+      await settle(250)
+      expect(window.location.pathname).eq(
+        '/groups/league/league/assessments/' + parent
+      )
+    })
   it('restores the assessment detail as the parent of a cold results link', async () => {
     await open('/groups/league/league/assessments/sat/results')
     expect(
