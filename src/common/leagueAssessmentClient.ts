@@ -269,7 +269,9 @@ export function leagueAssessmentClient(request: Request) {
       role: 'player' | 'assessor',
       query: URLSearchParams
     ) => {
-      const q = new URLSearchParams(query)
+      // By its string: React Native's URLSearchParams copies another
+      // instance's own fields, which adds a stray key the server refuses.
+      const q = new URLSearchParams(query.toString())
       q.set('poolLeague', league)
       q.set('poolRole', role)
       return await request('GET', '/users?' + q.toString(), page)
@@ -281,7 +283,7 @@ export function leagueAssessmentClient(request: Request) {
         asArray(asObject({ id: asString, name: asString }))
       ),
     teams: async (league: string, season: string, query: URLSearchParams) => {
-      const q = new URLSearchParams(query)
+      const q = new URLSearchParams(query.toString())
       q.set('draftLeague', league)
       q.set('season', season)
       return await request('GET', '/teams?' + q.toString(), page)

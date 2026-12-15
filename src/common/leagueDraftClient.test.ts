@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import type { Cleaner } from 'cleaners'
 import { describe, it } from 'mocha'
 
+import { nativeQuery } from '../test/nativeQuery'
 import { leagueDraftClient } from './leagueDraftClient'
 
 describe('typed draft requests', () => {
@@ -208,6 +209,12 @@ describe('typed draft requests', () => {
     expect(paths).deep.eq([
       '/teams?q=o&after=astros&draftLeague=A%2FB&season=spring'
     ])
+    // Q1: React Native's URLSearchParams keeps its pairs in an own field;
+    // copied as an object, that field would become a stray query key.
+    await api.teams('A/B', 'spring', nativeQuery('q=o&after=astros'))
+    expect(paths.at(-1)).eq(
+      '/teams?q=o&after=astros&draftLeague=A%2FB&season=spring'
+    )
     expect(page).deep.eq({
       items: [
         {
