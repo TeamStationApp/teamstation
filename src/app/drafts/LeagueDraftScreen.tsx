@@ -23,7 +23,7 @@ import { Button, ListCard, ListRow, Screen } from '../components'
 import { CancelAction } from '../components/CancelAction'
 import { ChoiceScene } from '../components/ChoiceScene'
 import { LeagueAgeCutoffRow } from '../components/LeagueAgeCutoffRow'
-import { PickerDialog } from '../components/PickerDialog'
+import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { SearchField } from '../components/SearchField'
 import { SegmentedPill } from '../components/SegmentedPill'
@@ -37,6 +37,7 @@ import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool, DraftSourceSummary } from './DraftPool'
 import { DraftPublication } from './DraftPublication'
+import { DraftTeamOrder } from './DraftTeamOrder'
 
 interface DraftPlayerMatch {
   sources?: string[]
@@ -149,6 +150,8 @@ export function LeagueDraftScreen({
   } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // The team order being saved, shown until the board is read again.
+  const [ordering, setOrdering] = useState<DraftTeam[] | null>(null)
   const active = useRef(true)
   const seq = useRef(0)
   const saving = useRef(false)
@@ -267,13 +270,16 @@ export function LeagueDraftScreen({
       proxyTeamIds: teams.filter(t => t.allowProxy).map(t => t.teamId)
     })
   }
-  const reorder = (index: number, diff: number): void => {
-    if (board == null) return
-    const teams = [...board.teams]
-    const [moving] = teams.splice(index, 1)
-    teams.splice(index + diff, 0, moving)
+  /** A dropped or moved row, or a proxy switch: one `teams` write. */
+  const changeTeams = (teams: DraftTeam[]): void => {
+    if (saving.current) return
+    setOrdering(teams)
     run(async () => {
-      await saveTeams(teams)
+      try {
+        await saveTeams(teams)
+      } finally {
+        if (active.current) setOrdering(null)
+      }
     })
   }
   const currentTeam = board?.teams.find(t => t.teamId === board.nextTeamId)
@@ -367,27 +373,86 @@ export function LeagueDraftScreen({
         leagueId={leagueId}
         seasonId={board.seasonId}
         role={team ? 'team' : 'player'}
-        selectedIds={
+        selected={
           team
-            ? board.teams.map(t => t.teamId)
-            : board.players.map(p => p.userId)
+            ? board.teams.map(t => ({ id: t.teamId, name: t.name }))
+            : board.players.map(p => ({ id: p.userId, name: p.name }))
         }
         onBack={() => {
           setSection(null)
         }}
-        onAdd={async p => {
-          if (team)
+        onDone={async ({ added, removed }) => {
+          if (team) {
+            const gone = new Set(removed.map(p => p.id))
+            // One write: those kept in their places, those added last.
             await saveTeams([
-              ...board.teams,
-              {
+              ...board.teams.filter(t => !gone.has(t.teamId)),
+              ...added.map(p => ({
                 name: p.name,
                 teamId: p.id,
                 managerId: null,
                 managerName: null,
                 allowProxy: false
-              }
+              }))
             ])
-          else await setup('addPlayer', { userId: p.id })
+            return
+          }
+          // Each write moves the draft on a version.
+          let version = board.version
+          const write = async (
+            action: 'addPlayer' | 'removePlayer',
+            userId: string
+          ): Promise<void> => {
+            version = (
+              await api.setup(leagueId, board.id, version, action, { userId })
+            ).version
+          }
+          try {
+            for (const p of added) await write('addPlayer', p.id)
+            for (const p of removed) await write('removePlayer', p.id)
+          } finally {
+            await load()
+          }
+        }}
+        confirmRemoval={async removed => {
+          if (team)
+            return {
+              title:
+                removed.length === 1
+                  ? 'Remove ' + removed[0].name + ' from ' + board.name + '?'
+                  : 'Remove ' +
+                    removed.length +
+                    ' teams from ' +
+                    board.name +
+                    '?',
+              message:
+                removed.length === 1
+                  ? 'The team will lose its place in the order and its manager will lose access through this team.'
+                  : 'The teams will lose their places in the order and their managers will lose access through them.',
+              choices: removed
+            }
+          // Only a player with draft ratings or a pick is confirmed.
+          const held = removed.filter(p => {
+            const player = board.players.find(r => r.userId === p.id)
+            return (
+              (player != null &&
+                (player.sources.length > 0 ||
+                  Object.keys(player.combined).length > 0)) ||
+              board.picks.some(k => k.playerId === p.id && k.undoneAt == null)
+            )
+          })
+          if (held.length === 0) return null
+          return {
+            title:
+              held.length === 1
+                ? 'Remove ' + held[0].name + ' from ' + board.name + '?'
+                : 'Remove ' + held.length + ' players from ' + board.name + '?',
+            message:
+              held.map(p => p.name).join(', ') +
+              (held.length === 1 ? ' has' : ' have') +
+              ' draft ratings or a pick. Removing a player also removes their assessment links from this draft.',
+            choices: held
+          }
         }}
         onCreate={team ? undefined : addManualPlayer}
       />
@@ -513,103 +578,38 @@ export function LeagueDraftScreen({
             <>
               <DraftSourceSummary board={board} />
               <Text style={[s.text, s.tableHeading]}>Team order</Text>
-              <ListCard>
-                {board.teams.map((t, i) => (
-                  <View key={t.teamId}>
-                    <ListRow
-                      title={i + 1 + '. ' + t.name}
-                      subtitle={
-                        t.managerName ??
-                        (t.allowProxy
-                          ? 'League admin proxy'
-                          : 'Missing Manager/Head Coach')
-                      }
-                    />
-                    {board.canAdmin && (
-                      <View style={s.row}>
-                        <Button
-                          kind="text"
-                          compact
-                          label="Move up"
-                          accessibilityLabel={'Move ' + t.name + ' up'}
-                          disabled={busy || i === 0}
-                          onPress={() => {
-                            reorder(i, -1)
-                          }}
-                        />
-                        <Button
-                          kind="text"
-                          compact
-                          label="Move down"
-                          accessibilityLabel={'Move ' + t.name + ' down'}
-                          disabled={busy || i === board.teams.length - 1}
-                          onPress={() => {
-                            reorder(i, 1)
-                          }}
-                        />
-                        <Button
-                          kind="text"
-                          compact
-                          label="Remove"
-                          accessibilityLabel={'Remove ' + t.name}
-                          onPress={() => {
-                            removal.open({
-                              title:
-                                'Remove ' +
-                                t.name +
-                                ' from ' +
-                                board.name +
-                                '?',
-                              detail:
-                                'The team will lose its place in the order and its manager will lose access through this team.',
-                              label: 'Remove team',
-                              run: async current => {
-                                const remaining = board.teams.filter(
-                                  v => v.teamId !== t.teamId
-                                )
-                                await api.setup(
-                                  leagueId,
-                                  board.id,
-                                  board.version,
-                                  'teams',
-                                  {
-                                    teamIds: remaining.map(v => v.teamId),
-                                    proxyTeamIds: remaining
-                                      .filter(v => v.allowProxy)
-                                      .map(v => v.teamId)
-                                  }
-                                )
-                                if (current()) await load()
-                              }
-                            })
-                          }}
-                        />
-                        {t.managerId == null && (
-                          <Button
-                            compact
-                            label={
-                              t.allowProxy
-                                ? 'Remove proxy'
-                                : 'Allow admin proxy'
-                            }
-                            onPress={() => {
-                              run(async () => {
-                                await saveTeams(
-                                  board.teams.map(v =>
-                                    v.teamId === t.teamId
-                                      ? { ...v, allowProxy: !v.allowProxy }
-                                      : v
-                                  )
-                                )
-                              })
-                            }}
-                          />
-                        )}
-                      </View>
-                    )}
-                  </View>
-                ))}
-              </ListCard>
+              <DraftTeamOrder
+                teams={ordering ?? board.teams}
+                editable={board.canAdmin}
+                busy={busy}
+                onChange={changeTeams}
+                onRemove={t => {
+                  removal.open({
+                    title: 'Remove ' + t.name + ' from ' + board.name + '?',
+                    detail:
+                      'The team will lose its place in the order and its manager will lose access through this team.',
+                    label: 'Remove team',
+                    run: async current => {
+                      const remaining = board.teams.filter(
+                        v => v.teamId !== t.teamId
+                      )
+                      await api.setup(
+                        leagueId,
+                        board.id,
+                        board.version,
+                        'teams',
+                        {
+                          teamIds: remaining.map(v => v.teamId),
+                          proxyTeamIds: remaining
+                            .filter(v => v.allowProxy)
+                            .map(v => v.teamId)
+                        }
+                      )
+                      if (current()) await load()
+                    }
+                  })
+                }}
+              />
               {board.teams.length > 0 && (
                 <Text style={s.hint}>
                   Pick order ·{' '}
@@ -838,56 +838,58 @@ export function LeagueDraftScreen({
             if (!saving.current) setCreate(null)
           }}
         >
-          <UmpireHeading>Create draft</UmpireHeading>
-          <TextField
-            label="Draft name"
-            value={create.name}
-            onChangeText={name => {
-              setCreate({ ...create, name })
-            }}
-          />
-          <PickOrderChoice
-            selected={create.pickOrder}
-            disabled={busy}
-            onSelect={pickOrder => {
-              setCreate({ ...create, pickOrder })
-            }}
-          />
-          <Button
-            label={season?.name ?? 'Choose season'}
-            kind="secondary"
-            onPress={() => {
-              setChooseSeason(true)
-            }}
-          />
-          {seasons.length === 0 && (
-            <Text style={s.hint}>Add a season to this league first.</Text>
-          )}
-          {error !== '' && <Text style={s.error}>{error}</Text>}
-          <Button
-            label="Create"
-            disabled={season == null || create.name.trim() === ''}
-            busy={busy}
-            onPress={() => {
-              run(async () => {
-                const r = await api.create(
-                  leagueId,
-                  create.id,
-                  create.name,
-                  season!.id,
-                  create.pickOrder
-                )
+          <DialogStack>
+            <UmpireHeading>Create draft</UmpireHeading>
+            <TextField
+              label="Draft name"
+              value={create.name}
+              onChangeText={name => {
+                setCreate({ ...create, name })
+              }}
+            />
+            <PickOrderChoice
+              selected={create.pickOrder}
+              disabled={busy}
+              onSelect={pickOrder => {
+                setCreate({ ...create, pickOrder })
+              }}
+            />
+            <Button
+              label={season?.name ?? 'Choose season'}
+              kind="secondary"
+              onPress={() => {
+                setChooseSeason(true)
+              }}
+            />
+            {seasons.length === 0 && (
+              <Text style={s.hint}>Add a season to this league first.</Text>
+            )}
+            {error !== '' && <Text style={s.error}>{error}</Text>}
+            <Button
+              label="Create"
+              disabled={season == null || create.name.trim() === ''}
+              busy={busy}
+              onPress={() => {
+                run(async () => {
+                  const r = await api.create(
+                    leagueId,
+                    create.id,
+                    create.name,
+                    season!.id,
+                    create.pickOrder
+                  )
+                  setCreate(null)
+                  onOpen(r.id)
+                })
+              }}
+            />
+            <CancelAction
+              disabled={busy}
+              onPress={() => {
                 setCreate(null)
-                onOpen(r.id)
-              })
-            }}
-          />
-          <CancelAction
-            disabled={busy}
-            onPress={() => {
-              setCreate(null)
-            }}
-          />
+              }}
+            />
+          </DialogStack>
         </PickerDialog>
       )}
       {manual != null &&
@@ -898,53 +900,56 @@ export function LeagueDraftScreen({
               if (!saving.current) setManual(null)
             }}
           >
-            <UmpireHeading>Choose the player to add</UmpireHeading>
-            <RegistrationMatchRows
-              matches={manual.matches}
-              disabled={match =>
-                busy ||
-                (manual.choice != null &&
-                  (!('matchUserId' in manual.choice) ||
-                    manual.choice.matchUserId !== match.userId))
-              }
-              onChoose={match => {
-                chooseManualPlayer({
-                  matchUserId: match.userId,
-                  registrationVersion: match.registrationVersion
-                })
-              }}
-              onFind={() => {
-                setManual(null)
-              }}
-              findDisabled={busy || manual.choice != null}
-            />
-            {manual.name.birthDate != null && (
-              <Text style={s.text}>
-                Registration birth date · {manual.name.birthDate}
-              </Text>
-            )}
-            <Button
-              kind="secondary"
-              label="Create a different player with this name"
-              disabled={
-                busy ||
-                (manual.choice != null && !('createDistinct' in manual.choice))
-              }
-              onPress={() => {
-                chooseManualPlayer({ createDistinct: true })
-              }}
-            />
-            {error !== '' && (
-              <Text accessibilityRole="alert" style={s.error}>
-                {error}
-              </Text>
-            )}
-            <CancelAction
-              disabled={busy}
-              onPress={() => {
-                setManual(null)
-              }}
-            />
+            <DialogStack>
+              <UmpireHeading>Choose the player to add</UmpireHeading>
+              <RegistrationMatchRows
+                matches={manual.matches}
+                disabled={match =>
+                  busy ||
+                  (manual.choice != null &&
+                    (!('matchUserId' in manual.choice) ||
+                      manual.choice.matchUserId !== match.userId))
+                }
+                onChoose={match => {
+                  chooseManualPlayer({
+                    matchUserId: match.userId,
+                    registrationVersion: match.registrationVersion
+                  })
+                }}
+                onFind={() => {
+                  setManual(null)
+                }}
+                findDisabled={busy || manual.choice != null}
+              />
+              {manual.name.birthDate != null && (
+                <Text style={s.text}>
+                  Registration birth date · {manual.name.birthDate}
+                </Text>
+              )}
+              <Button
+                kind="secondary"
+                label="Create a different player with this name"
+                disabled={
+                  busy ||
+                  (manual.choice != null &&
+                    !('createDistinct' in manual.choice))
+                }
+                onPress={() => {
+                  chooseManualPlayer({ createDistinct: true })
+                }}
+              />
+              {error !== '' && (
+                <Text accessibilityRole="alert" style={s.error}>
+                  {error}
+                </Text>
+              )}
+              <CancelAction
+                disabled={busy}
+                onPress={() => {
+                  setManual(null)
+                }}
+              />
+            </DialogStack>
           </PickerDialog>
         )}
       {chooseSeason && (
