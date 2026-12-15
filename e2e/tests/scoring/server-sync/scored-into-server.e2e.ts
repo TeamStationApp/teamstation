@@ -6,6 +6,7 @@ import { expect } from 'chai'
 
 import { teamsOf } from '../../../../src/app/scoring/developmentSession'
 import type { GameDetail, RosterEntry } from '../../../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../../../src/common/gameRules/forGame'
 import {
   dictatedAction,
   type ScoringAction
@@ -813,7 +814,13 @@ export default defineHarness({
       })
       expect(placed).deep.equals([])
 
-      let dictated: GameState = freshGame(gameId, teams, setup)
+      let dictated: GameState = freshGame(
+        gameId,
+        teams,
+        setup,
+        undefined,
+        BASEBALL_GAME_RULES
+      )
       for (const action of script) {
         const applied = applyAction(dictated, action)
         expect(applied.problems, JSON.stringify(action)).deep.equals([])
@@ -833,7 +840,8 @@ export default defineHarness({
         await ScoringSession.open(store, gameId, {
           gamePk: gameId,
           teams,
-          setup
+          setup,
+          rules: BASEBALL_GAME_RULES
         })
       ).state
       expect(

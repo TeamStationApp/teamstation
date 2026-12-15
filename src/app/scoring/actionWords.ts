@@ -14,7 +14,8 @@ const PITCHES = {
   S: () => lstrings.remote_log_pitch_swinging,
   F: () => lstrings.remote_log_pitch_foul,
   T: () => lstrings.remote_log_pitch_foul_tip,
-  L: () => lstrings.remote_log_pitch_foul_bunt
+  L: () => lstrings.remote_log_pitch_foul_bunt,
+  U: () => lstrings.remote_log_pitch_own_ball
 } as const
 const FLOW = {
   closePlay: () => lstrings.remote_log_close_play,

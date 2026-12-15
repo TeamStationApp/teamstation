@@ -1,6 +1,7 @@
 import type { RosterEntry } from '../../common/api'
 import { shortName } from '../../common/names'
 import { gamePlayerNames } from '../../common/replay/replayNames'
+import { rulesOf } from '../../common/scoring/gameRules'
 import { begun } from '../../common/scoring/lineup'
 import { awaitingResult, battingLineupKey } from '../../common/scoring/rules'
 import {
@@ -12,18 +13,24 @@ import { copyState, isPosition } from '../../common/scoring/state'
 import { createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { fieldingSide } from './scoringSelectors'
 import {
+  ALL_POSITIONS,
   type FielderRef,
   type Position,
-  POSITIONS,
+  positionsFor,
   type ScoringPlayer,
   type ScoringSessionState,
   type ScoringState
 } from './scoringTypes'
 
-/** Every position nobody is playing: each is drawn as a plate to fill. */
+/**
+ * Every position of the game nobody is playing: each is drawn as a plate to
+ * fill.
+ */
 export function emptyPositions(session: ScoringSessionState): Position[] {
   const defense = session.liveData.boxscore.teams[fieldingSide(session)].defense
-  return POSITIONS.filter(position => defense[position] == null)
+  return positionsFor(rulesOf(session).rules).filter(
+    position => defense[position] == null
+  )
 }
 /**
  * The positions scoring waits for: only the pitcher. Any other position
@@ -250,7 +257,7 @@ export function assignDefender(
   const next = copyState(session)
   const team = next.liveData.boxscore.teams[fieldingSide(next)]
   if (!team.players.includes(id)) return next
-  for (const slot of POSITIONS)
+  for (const slot of ALL_POSITIONS)
     if (team.defense[slot] === id) team.defense[slot] = null
   team.defense[position] = id
   return next

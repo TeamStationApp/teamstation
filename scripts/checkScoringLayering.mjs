@@ -25,6 +25,7 @@ import ts from 'typescript'
  * game, changes nothing. `dictatedDepth` and `caughtFoul` read a dictated
  * sentence's words (how deep, which base, whether a caught foul is placed),
  * so the app and the server read them alike; they read text, nothing else.
+ * `gameRules` reads the rules a game is played under; it changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -44,7 +45,8 @@ export const APP_MAY_IMPORT = [
   'swapDocuments',
   'scoringEntry',
   'dictatedDepth',
-  'caughtFoul'
+  'caughtFoul',
+  'gameRules'
 ]
 const LIBRARY = 'src/common/scoring'
 

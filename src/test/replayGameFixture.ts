@@ -1,3 +1,4 @@
+import { BASEBALL_GAME_RULES } from '../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../common/gumboPlay'
 import type { ScoringAction } from '../common/scoring/actions'
 import { applyAction } from '../common/scoring/apply'
@@ -162,7 +163,12 @@ export class MemoryStore implements EventStore {
 export const REPLAY_GAME_ID = 'gam_replayFixture'
 
 export function replayContext(setup = replaySetup()): SessionContext {
-  return { gamePk: REPLAY_GAME_ID, teams: REPLAY_TEAMS, setup }
+  return {
+    gamePk: REPLAY_GAME_ID,
+    teams: REPLAY_TEAMS,
+    setup,
+    rules: BASEBALL_GAME_RULES
+  }
 }
 
 const close: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }
@@ -535,7 +541,13 @@ export function firstActionOfHalf(
   half: 'top' | 'bottom',
   setup = replaySetup()
 ): number {
-  let state = freshGame(REPLAY_GAME_ID, REPLAY_TEAMS, setup)
+  let state = freshGame(
+    REPLAY_GAME_ID,
+    REPLAY_TEAMS,
+    setup,
+    undefined,
+    BASEBALL_GAME_RULES
+  )
   for (const [index, action] of actions.entries()) {
     const linescore = state.liveData.linescore
     if (

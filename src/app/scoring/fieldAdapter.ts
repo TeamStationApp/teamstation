@@ -1,3 +1,4 @@
+import { rulesOf } from '../../common/scoring/gameRules'
 import { isPosition } from '../../common/scoring/state'
 import { createStartingPlayers } from '../field/batterModel'
 import { BASES, createPlayers, type FieldPlayer } from '../field/fieldModel'
@@ -5,7 +6,7 @@ import { shortPlayerNames } from './currentSetup'
 import { baseIds, fieldingSide } from './scoringSelectors'
 import {
   type FielderRef,
-  POSITIONS,
+  positionsFor,
   type ScoringSessionState
 } from './scoringTypes'
 
@@ -16,7 +17,8 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
   const labels = shortPlayerNames(Object.values(session.gameData.players))
   const label = (id: number): string => labels.get(id) ?? ''
   const players: FieldPlayer[] = []
-  for (const position of POSITIONS) {
+  // A position with no field template (softball's SF and EF) is not drawn.
+  for (const position of positionsFor(rulesOf(session).rules)) {
     const ref = line.defense[position]
     if (ref == null) continue
     const template = templates.find(player => player.id === position)

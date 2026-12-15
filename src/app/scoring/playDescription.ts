@@ -11,12 +11,12 @@ import {
 import { overrideOf, trajectoryOf } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
 import {
+  ALL_POSITIONS,
   BASE_KEYS,
   type FielderRef,
   type GameState,
   isPosition,
-  type Position,
-  POSITIONS
+  type Position
 } from '../../common/scoring/state'
 import type { HistoryEntry } from './scoringTypes'
 
@@ -46,7 +46,9 @@ const DIRECTIONS: Record<Position, string> = {
   '3B': 'third',
   LF: 'left',
   CF: 'center',
-  RF: 'right'
+  RF: 'right',
+  SF: 'the short fielder',
+  EF: 'the extra fielder'
 }
 const DIRECTION_WORDS: Record<Direction, string> = {
   left: 'left',
@@ -92,7 +94,9 @@ const STAND_IN_WORDS: Record<Position, string> = {
   '3B': 'third baseman',
   LF: 'left fielder',
   CF: 'center fielder',
-  RF: 'right fielder'
+  RF: 'right fielder',
+  SF: 'short fielder',
+  EF: 'extra fielder'
 }
 
 class Words {
@@ -106,7 +110,7 @@ class Words {
   position(id: FielderRef): Position | undefined {
     if (isPosition(id)) return id
     const defense = this.game.liveData.linescore.defense
-    return POSITIONS.find(position => defense[position]?.id === id)
+    return ALL_POSITIONS.find(position => defense[position]?.id === id)
   }
 
   /**

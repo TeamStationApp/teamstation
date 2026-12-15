@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { after, TEAMS } from '../../test/scoringGames'
+import { BASEBALL_GAME_RULES } from '../gameRules/forGame'
 import type { GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from '../scoring/actions'
 import { currentDocumentOf, finalDocumentOf } from '../scoring/document'
@@ -52,7 +53,9 @@ function start(): GameState {
         gumboId: userId,
         shortName: `Home ${i + 1}`
       }))
-    })
+    }),
+    undefined,
+    BASEBALL_GAME_RULES
   )
 }
 
@@ -193,6 +196,72 @@ describe('the reference validator (U22)', function () {
     expect(gumboViolations(finalDocumentOf(state, stamp))).deep.equals([])
   })
 
+  it('passes a softball game’s plays with SF and EF credits and a substitution into SF', function () {
+    const eleven = {
+      ...BASEBALL_GAME_RULES,
+      rules: { ...BASEBALL_GAME_RULES.rules, fielders: 11 as const }
+    }
+    // The hosts' 210 plays SF, 211 EF, and 212 waits on the bench.
+    const home = [...HOME, 210, 211, 212]
+    const setup = newSetup(
+      TEAMS,
+      {
+        away: AWAY.map((userId, i) => ({
+          userId: userIdOfGumbo(userId),
+          gumboId: userId,
+          shortName: `Away ${i + 1}`
+        })),
+        home: home.map((userId, i) => ({
+          userId: userIdOfGumbo(userId),
+          gumboId: userId,
+          shortName: `Home ${i + 1}`
+        }))
+      },
+      false,
+      eleven.rules
+    )
+    setup.sides.home.battingOrder = home.slice(0, 11)
+    const actions: ScoringAction[] = [
+      { type: 'ballInPlay', contact: 'swing', fielder: 210 },
+      { type: 'result', eventType: 'field_out', outBy: 'throw' },
+      {
+        type: 'runnerMovement',
+        runner: 101,
+        to: 'batter',
+        out: true,
+        fielders: [210, F['1B']]
+      },
+      close,
+      ball,
+      {
+        type: 'lineup',
+        kind: 'substitute',
+        side: 'home',
+        player: 212,
+        replaces: 210
+      },
+      { type: 'ballInPlay', contact: 'swing', fielder: 211 },
+      { type: 'result', eventType: 'field_out', outBy: 'catch' },
+      close
+    ]
+    const state = after(
+      freshGame('g1', TEAMS, setup, undefined, eleven),
+      ...actions
+    )
+    const stamp = { setupBefore: setup, actions }
+    const plays = state.liveData.plays.allPlays.map(play =>
+      foldPlay(state, play, stamp)
+    )
+    expect(plays).length(2)
+    for (const play of plays)
+      expect(gumboViolations(play), String(play.about.atBatIndex)).deep.equals(
+        []
+      )
+    const json = JSON.stringify(plays)
+    expect(json).include('"code":"14"')
+    expect(json).include('"code":"15"')
+  })
+
   it('names one violation for each departure from the lists', function () {
     const { plays } = scored()
     const [single, double] = plays
@@ -247,6 +316,55 @@ describe('the reference validator (U22)', function () {
     ]
     expect(named(creditHolder)).deep.equals([
       'position runners[0].credits[0].position.code'
+    ])
+  })
+
+  it('takes a batter hit by his own ball, and a run charged to the fielding team', function () {
+    const { plays } = scored()
+    const double = plays[1]
+
+    // Softball's pitch call U is a listed code.
+    const ownBall = copy(double)
+    const pitch = (
+      ownBall.playEvents as Array<{
+        isPitch: boolean
+        details: Record<string, unknown>
+      }>
+    ).find(event => event.isPitch)!
+    pitch.details.code = 'U'
+    pitch.details.call = { code: 'U', description: 'Batter Hit by Own Ball' }
+    pitch.details.description = 'Batter Hit by Own Ball'
+    expect(named(ownBall)).deep.equals([])
+
+    // The run that scored on the double, charged to the team, not a pitcher.
+    const scoring = (play: Json): number =>
+      (play.runners as Json[]).findIndex(
+        runner => runner.movement.end === 'score'
+      )
+    const at = scoring(double)
+    expect(at).not.equals(-1)
+    const details = (play: Json): Record<string, unknown> =>
+      (play.runners as Json[])[at].details as Record<string, unknown>
+    expect(details(double)).not.have.property('chargedToTeam')
+    const team = copy(double)
+    details(team).responsiblePitcher = null
+    details(team).chargedToTeam = true
+    expect(named(team)).deep.equals([])
+    // Not marked, with a pitcher: the feed's own run.
+    const unmarked = copy(double)
+    details(unmarked).chargedToTeam = false
+    expect(named(unmarked)).deep.equals([])
+
+    // Marked with a pitcher, or marked with anything but a boolean.
+    const withPitcher = copy(double)
+    details(withPitcher).chargedToTeam = true
+    expect(named(withPitcher)).deep.equals([
+      `runner runners[${at}].details.chargedToTeam`
+    ])
+    const notBoolean = copy(team)
+    details(notBoolean).chargedToTeam = 'yes'
+    expect(named(notBoolean)).deep.equals([
+      `runner runners[${at}].details.chargedToTeam`
     ])
   })
 

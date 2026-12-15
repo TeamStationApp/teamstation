@@ -1,4 +1,4 @@
-import { POSITIONS } from '../../common/scoring/state'
+import { ALL_POSITIONS } from '../../common/scoring/state'
 
 /**
  * A readable account of the game a dictation prompt was about, written into
@@ -7,7 +7,7 @@ import { POSITIONS } from '../../common/scoring/state'
  * both rosters, and Coach Game carries one team's roster.
  */
 
-const FIELDER_SPLIT = new RegExp(`, (?=(?:${POSITIONS.join('|')}) )`)
+const FIELDER_SPLIT = new RegExp(`, (?=(?:${ALL_POSITIONS.join('|')}) )`)
 
 export interface RosterSideSummary {
   side: string
@@ -273,7 +273,7 @@ function defenseFromRosters(teams: RosterSideSummary[]): string[] {
       if (!byPosition.has(position))
         byPosition.set(position, `${position} ${name}`)
     }
-  return POSITIONS.flatMap(position => {
+  return ALL_POSITIONS.flatMap(position => {
     const named = byPosition.get(position)
     return named == null ? [] : [named]
   })

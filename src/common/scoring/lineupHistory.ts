@@ -17,9 +17,12 @@ import {
 } from '../gumboPlay'
 import { asGumboId } from '../userId'
 import type { ScoringAction } from './actions'
+import type { GameRulesForGame } from './gameRules'
 import { recordOf, replayPlays, storedRecordOf } from './gumbo'
 import { addPlayer, begun } from './lineup'
 import {
+  ALL_POSITIONS,
+  asDefenseOf,
   copyState,
   type GamePlayer,
   type GameSetup,
@@ -28,7 +31,7 @@ import {
   type Lineups,
   lineupsOf,
   type Position,
-  POSITIONS,
+  positionsIn,
   setupOf,
   type Side
 } from './state'
@@ -51,7 +54,7 @@ export interface LineupPerson {
 export interface Lineup {
   /** The batting order: slot 0 leads off. */
   batters: LineupPerson[]
-  defense: Record<Position, LineupPerson | null>
+  defense: Partial<Record<Position, LineupPerson | null>>
 }
 
 export type SubstitutionType = (typeof SUBSTITUTION_TYPES)[number]
@@ -102,6 +105,8 @@ export interface LineupContext {
    */
   setup?: GameSetup
   fenceDistanceFt?: number
+  /** The rules the game is played under. */
+  rules: GameRulesForGame
 }
 
 /** A pinch runner who keeps the batting order, as the play records him. */
@@ -159,7 +164,7 @@ function benchOf(state: GameState): Record<Side, LineupPerson[]> {
   const people = (side: Side): LineupPerson[] => {
     const team = state.liveData.boxscore.teams[side]
     const playing = new Set<number>(team.battingOrder)
-    for (const position of POSITIONS) {
+    for (const position of ALL_POSITIONS) {
       const id = team.defense[position]
       if (id != null) playing.add(id)
     }
@@ -186,11 +191,7 @@ const asLineupPerson: Cleaner<LineupPerson> = asObject({
 /** Checks a lineup: a team's default, or one the server sent. */
 export const asLineup: Cleaner<Lineup> = asObject({
   batters: asArray(asLineupPerson),
-  defense: asObject(
-    Object.fromEntries(
-      POSITIONS.map(position => [position, asEither(asNull, asLineupPerson)])
-    ) as Record<Position, Cleaner<LineupPerson | null>>
-  )
+  defense: asDefenseOf(asEither(asNull, asLineupPerson))
 })
 
 const asLineupChange: Cleaner<LineupChange> = asObject({
@@ -239,7 +240,7 @@ export type StoredLineupPerson = Omit<LineupPerson, 'name'> & { name?: string }
 /** A lineup as a team's default stores it. */
 export interface StoredLineup {
   batters: StoredLineupPerson[]
-  defense: Record<Position, StoredLineupPerson | null>
+  defense: Partial<Record<Position, StoredLineupPerson | null>>
 }
 
 /** A team's default lineup as `teams.default_lineup` stores it. */
@@ -261,14 +262,7 @@ export const asStoredDefaultLineup: Cleaner<StoredDefaultLineup> = asObject({
     asNull,
     asObject({
       batters: asArray(asStoredLineupPerson),
-      defense: asObject(
-        Object.fromEntries(
-          POSITIONS.map(position => [
-            position,
-            asEither(asNull, asStoredLineupPerson)
-          ])
-        ) as Record<Position, Cleaner<StoredLineupPerson | null>>
-      )
+      defense: asDefenseOf(asEither(asNull, asStoredLineupPerson))
     })
   ),
   fromGameId: asEither(asNull, asString),
@@ -299,16 +293,16 @@ export function lineupOf(
   return {
     batters: own.battingOrder.map(person),
     defense: Object.fromEntries(
-      POSITIONS.map(position => {
+      positionsIn(own.defense).map(position => {
         const id = own.defense[position]
         return [position, id == null ? null : person(id)]
       })
-    ) as Record<Position, LineupPerson | null>
+    )
   }
 }
 
 /** A person as two lineups compare him: his user id, or a placeholder's name. */
-function personKey(person: LineupPerson | null): string {
+function personKey(person: LineupPerson | null | undefined): string {
   if (person == null) return ''
   return person.gumboId != null
     ? `user:${person.gumboId}`
@@ -325,7 +319,7 @@ export function sameArrangement(a: Lineup, b: Lineup): boolean {
     a.batters.every(
       (person, slot) => personKey(person) === personKey(b.batters[slot])
     ) &&
-    POSITIONS.every(
+    ALL_POSITIONS.every(
       position =>
         personKey(a.defense[position]) === personKey(b.defense[position])
     )
@@ -520,12 +514,13 @@ export function reconcileShownLineup(
       const next = idOf(id)
       if (next != null && !order.includes(next)) order.push(next)
     }
+    const positions = positionsIn(snap.defense)
     const defense = Object.fromEntries(
-      POSITIONS.map(position => [position, null])
-    ) as Record<Position, number | null>
+      positions.map(position => [position, null])
+    ) as Partial<Record<Position, number | null>>
     const fielding = new Set<number>()
-    for (const position of POSITIONS) {
-      const id = idOf(snap.defense[position])
+    for (const position of positions) {
+      const id = idOf(snap.defense[position] ?? null)
       if (id != null && !fielding.has(id)) {
         defense[position] = id
         fielding.add(id)
@@ -534,7 +529,7 @@ export function reconcileShownLineup(
     const roster = [...sides[side].players]
     for (const id of [
       ...order,
-      ...POSITIONS.map(position => defense[position])
+      ...positions.map(position => defense[position])
     ])
       if (id != null && !roster.includes(id)) roster.push(id)
     sides[side] = {
@@ -592,7 +587,8 @@ export function readLineups(
       gamePk: context.gamePk,
       teams: context.teams,
       setup: context.setup ?? firstRecord.setupBefore,
-      fenceDistanceFt: context.fenceDistanceFt
+      fenceDistanceFt: context.fenceDistanceFt,
+      rules: context.rules
     })
     if (replayed.problems.length > 0) problem = replayed.problems[0].message
   } catch (error) {

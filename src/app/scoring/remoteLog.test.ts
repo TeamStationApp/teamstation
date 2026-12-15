@@ -415,6 +415,7 @@ describe('remote log', () => {
       actionWords(foul),
       actionWords({ type: 'pitch', call: 'T' }),
       actionWords({ type: 'pitch', call: 'L' }),
+      actionWords({ type: 'pitch', call: 'U' }),
       actionWords({ type: 'lineup', kind: 'roster' }),
       actionWords(contact),
       actionWords({
@@ -469,6 +470,7 @@ describe('remote log', () => {
       lstrings.remote_log_pitch_foul,
       lstrings.remote_log_pitch_foul_tip,
       lstrings.remote_log_pitch_foul_bunt,
+      lstrings.remote_log_pitch_own_ball,
       lstrings.remote_log_lineup,
       lstrings.remote_log_ball_in_play,
       'Line drive to left',
@@ -486,6 +488,9 @@ describe('remote log', () => {
       lstrings.remote_log_place_runner,
       lstrings.remote_log_override
     ])
+  })
+  it('words a batter hit by his own ball', () => {
+    expect(actionWords({ type: 'pitch', call: 'U' })).equals('Hit by own ball')
   })
   it('keeps what the scorer dismissed dismissed, and shows only later work', () => {
     const history = new History()

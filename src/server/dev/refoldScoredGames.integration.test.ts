@@ -3,6 +3,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import {
   asPostEventsBody,
   type CurrentPlay,
@@ -122,7 +123,8 @@ describe('refolding the stored plays (U11)', function () {
   const context = (gameId: string): SessionContext => ({
     gamePk: gameId,
     teams: TEAMS,
-    setup
+    setup,
+    rules: BASEBALL_GAME_RULES
   })
 
   /** Where a session reads and writes: the database, as a scorer posts. */
@@ -621,7 +623,7 @@ describe('refolding the stored plays (U11)', function () {
         player: guest.userId
       }
     ]
-    let state = freshGame(old, TEAMS, setup)
+    let state = freshGame(old, TEAMS, setup, undefined, BASEBALL_GAME_RULES)
     for (const action of first) state = applyAction(state, action).state
     // What that code stored: the order as saved, with Away 3 kept in it so
     // that today's code keeps him on base too.

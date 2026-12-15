@@ -12,6 +12,7 @@ import {
   POSITIONS
 } from '../../../../src/app/scoring/scoringTypes'
 import { type RosterEntry, TeamStationClient } from '../../../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../../../src/common/gameRules/forGame'
 import { shortName } from '../../../../src/common/names'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
 import { ScoringSession } from '../../../../src/common/scoring/session'
@@ -428,7 +429,8 @@ async function open(fixture: Fixture = {}): Promise<Opened> {
       {
         gamePk: gameId,
         teams: teamsOf(detail),
-        setup: startingSetup(detail, away, home, defaults, false)
+        setup: startingSetup(detail, away, home, defaults, false),
+        rules: BASEBALL_GAME_RULES
       },
       { requireCurrentSetup: true }
     )

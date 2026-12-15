@@ -234,6 +234,8 @@ export async function scoringSession(
   flush: () => Promise<void>
 }> {
   const { TeamStationClient } = await import('../../../../src/common/api')
+  const { BASEBALL_GAME_RULES } =
+    await import('../../../../src/common/gameRules/forGame')
   const { ScoringSession } =
     await import('../../../../src/common/scoring/session')
   const { startingSetup, teamsOf } =
@@ -253,7 +255,8 @@ export async function scoringSession(
     {
       gamePk: gameId,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     },
     { setTimer: () => null, clearTimer: () => undefined }
   )

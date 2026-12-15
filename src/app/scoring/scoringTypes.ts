@@ -18,7 +18,12 @@ import type { RunnerChain } from './runnerChain'
 import type { ContactKind, Outcome } from './scoringContract'
 import type { PresentationSequence } from './scoringPresentation'
 
-export { POSITIONS } from '../../common/scoring/state'
+export {
+  ALL_POSITIONS,
+  isPosition,
+  POSITIONS,
+  positionsFor
+} from '../../common/scoring/state'
 export type {
   BatSide,
   FielderRef,

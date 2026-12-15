@@ -8,6 +8,7 @@ import { after, afterEach, before, describe, it } from 'mocha'
 import { Pool, type PoolClient } from 'pg'
 import { WebSocket } from 'ws'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import {
   asPostEventsBody,
@@ -285,7 +286,7 @@ describe('the board timeline', function () {
     const session = await ScoringSession.open(
       store,
       gameId,
-      { gamePk: gameId, teams, setup },
+      { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES },
       {
         now: () => new Date(clock),
         setTimer: () => null,
@@ -433,7 +434,13 @@ describe('the board timeline', function () {
         await score(action)
       }
 
-      let state = freshGame(gameId, teams, setup)
+      let state = freshGame(
+        gameId,
+        teams,
+        setup,
+        undefined,
+        BASEBALL_GAME_RULES
+      )
       const expected: BoardStep[] = []
       actions.forEach((action, i) => {
         state = applyAction(state, action).state
@@ -572,7 +579,13 @@ describe('the board timeline', function () {
       expect(times).length(actions.length)
 
       // At each time, the board after the last action at it.
-      let state = freshGame(gameId, teams, setup)
+      let state = freshGame(
+        gameId,
+        teams,
+        setup,
+        undefined,
+        BASEBALL_GAME_RULES
+      )
       const expected: BoardStep[] = []
       actions.forEach((action, i) => {
         state = applyAction(state, action).state

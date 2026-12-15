@@ -1,3 +1,4 @@
+import { BASEBALL_GAME_RULES } from '../../src/common/gameRules/forGame'
 import type { GumboPlay } from '../../src/common/gumboPlay'
 import type { ScoringAction } from '../../src/common/scoring/actions'
 import { newSetup } from '../../src/common/scoring/lineup'
@@ -90,7 +91,7 @@ export function contextOf(gameId: string, sides: GameSides): SessionContext {
     for (const player of starters)
       team.defense[player.position as Position] = player.gumboId
   }
-  return { gamePk: gameId, teams, setup }
+  return { gamePk: gameId, teams, setup, rules: BASEBALL_GAME_RULES }
 }
 
 const CLOSE: ScoringAction = { type: 'gameFlow', kind: 'closePlay' }

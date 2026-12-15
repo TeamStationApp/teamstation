@@ -7,6 +7,7 @@ import {
 } from '../../../../src/app/scoring/developmentSession'
 import { TeamStationClient } from '../../../../src/common/api'
 import { HttpError } from '../../../../src/common/errors'
+import { BASEBALL_GAME_RULES } from '../../../../src/common/gameRules/forGame'
 import { makeId } from '../../../../src/common/ids'
 import { NO_OVERRIDES } from '../../../../src/common/scoreboard'
 import type { ScoringAction } from '../../../../src/common/scoring/actions'
@@ -247,7 +248,8 @@ async function scorer(
     {
       gamePk: gameId,
       teams: teamsOf(game),
-      setup: startingSetup(game, away, home)
+      setup: startingSetup(game, away, home),
+      rules: BASEBALL_GAME_RULES
     },
     { setTimer: () => null, clearTimer: () => undefined }
   )

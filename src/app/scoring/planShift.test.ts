@@ -86,7 +86,7 @@ const rosters = (log: readonly ScoringAction[]): ScoringAction[] =>
 const defenseOf = (
   state: ScoringState,
   side: Side
-): Record<Position, number | null> =>
+): Partial<Record<Position, number | null>> =>
   state.session.liveData.boxscore.teams[side].defense
 
 /** The starting defence of a side, or with the positions given changed. */

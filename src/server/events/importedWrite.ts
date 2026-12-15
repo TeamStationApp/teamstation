@@ -4,6 +4,7 @@ import { captureException } from '@sentry/node'
 import type { Kysely } from 'kysely'
 import { DatabaseError } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { teamStationOf } from '../../common/scoring/document'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -178,6 +179,7 @@ export async function writeImportedRecords(
   let unreadable = false
   let converted: ImportedRecords = { records: new Map(), corrections: [] }
   let built: Json[]
+  const rules = BASEBALL_GAME_RULES
   try {
     converted = importedRecords(
       {
@@ -187,7 +189,8 @@ export async function writeImportedRecords(
       {
         gamePk: game.id,
         teams,
-        setup: importedSetup(plays, rosters, teams),
+        setup: importedSetup(plays, rosters, teams, rules.rules),
+        rules,
         final: game.status === 'final'
       }
     )

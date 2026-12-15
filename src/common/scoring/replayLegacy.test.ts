@@ -11,6 +11,7 @@ import {
   SPOKEN_RUNNER_REASONS
 } from './actions'
 import { documentOf } from './document'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { recordOf, replayPlays } from './gumbo'
 import { setupOf } from './state'
 
@@ -34,7 +35,12 @@ describe('a game stored before ground outs advanced runners', function () {
         plays: fixture.stored.plays.map(play => asGumboPlay(play)),
         currentPlay: asCurrentPlay(fixture.stored.currentPlay)
       },
-      { gamePk: 'g1', teams: TEAMS, setup: setupOf(game()) }
+      {
+        gamePk: 'g1',
+        teams: TEAMS,
+        setup: setupOf(game()),
+        rules: BASEBALL_GAME_RULES
+      }
     )
     expect(replayed.problems).deep.equals([])
     const live = replayed.state.liveData

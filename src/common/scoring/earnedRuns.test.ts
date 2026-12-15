@@ -19,6 +19,7 @@ import type { GumboPlay } from '../gumboPlay'
 import { type ScoringAction, toolSchema } from './actions'
 import { applyAction } from './apply'
 import { earnsRbi } from './earnedRuns'
+import { BASEBALL_GAME_RULES } from './gameRules'
 import { foldPlay, replayPlays } from './gumbo'
 import { playerRef } from './lineup'
 import { rosterError } from './rules'
@@ -283,7 +284,8 @@ describe('the responsible pitcher (U5)', function () {
     const replayed = replayPlays(stored, {
       gamePk: 'g1',
       teams: { away: live.gameData.teams.away, home: live.gameData.teams.home },
-      setup: setupBefore
+      setup: setupBefore,
+      rules: BASEBALL_GAME_RULES
     })
     expect(replayed.problems).deep.equals([])
     expect(replayed.state.liveData.linescore).deep.equals(
@@ -925,7 +927,9 @@ describe('a pinch runner (U23)', function () {
   })
 
   it('is offered to a dictation model with the base he takes', function () {
-    const lineup = toolSchema().find(tool => tool.name === 'lineup')!
+    const lineup = toolSchema(BASEBALL_GAME_RULES).find(
+      tool => tool.name === 'lineup'
+    )!
     const properties = lineup.input_schema.properties!
     expect(properties.kind.enum).includes('pinchRunner')
     expect(properties.base.enum).deep.equals(['1B', '2B', '3B'])

@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { expect } from 'chai'
 
 import { TeamStationClient } from '../../../src/common/api'
+import { BASEBALL_GAME_RULES } from '../../../src/common/gameRules/forGame'
 import type { ScoringAction } from '../../../src/common/scoring/actions'
 import { newSetup } from '../../../src/common/scoring/lineup'
 import {
@@ -206,7 +207,7 @@ async function endHalf(setup: SponsorSetup): Promise<void> {
   const session = await ScoringSession.open(
     store,
     gameId,
-    { gamePk: gameId, teams, setup: lineup },
+    { gamePk: gameId, teams, setup: lineup, rules: BASEBALL_GAME_RULES },
     { setTimer: () => null, clearTimer: () => undefined }
   )
   const strike: ScoringAction = { type: 'pitch', call: 'C' }
