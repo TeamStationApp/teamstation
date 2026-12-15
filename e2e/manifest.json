@@ -14323,6 +14323,51 @@
       "file": "e2e/tests/league/draft/native-publication.e2e.ts"
     },
     {
+      "id": "league/draft/native-team-setup#add-teams-native",
+      "title": "A league administrator searches and adds a draft team from Add teams on the Android app",
+      "kind": "e2e",
+      "covers": [
+        "src/common/leagueDraftClient.ts",
+        "src/common/leagueAssessmentClient.ts",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/server/assessments/candidates.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone"
+              ],
+              "simulator": "allowed"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 5,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/draft/native-team-setup",
+      "file": "e2e/tests/league/draft/native-team-setup.e2e.ts"
+    },
+    {
       "id": "league/draft/publish#live-source-and-close",
       "title": "A league imports overlapping tryout days and a team manager confirms the pick before separate roster publication and family notification",
       "kind": "e2e",
