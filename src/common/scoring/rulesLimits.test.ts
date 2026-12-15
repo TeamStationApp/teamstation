@@ -1158,6 +1158,90 @@ describe('the run limit', function () {
         })
       })
     })
+    describe('on a dropped third strike, once the batter’s call is in', function () {
+      /** Two out, four in, 7 on third, 8 at bat with two strikes. */
+      const twoStrikes = [...FOUR_IN, ...K, ...K, ...triple, strike, strike]
+      const dropped: ScoringAction = { type: 'result', eventType: 'strikeout' }
+      const runHome: ScoringAction = {
+        type: 'runnerMovement',
+        runner: 7,
+        to: 'home',
+        reason: 'Passed Ball'
+      }
+      const batterOut: ScoringAction = {
+        type: 'runnerMovement',
+        runner: 8,
+        to: '1B',
+        out: true,
+        fielders: [CATCHER, 13]
+      }
+      const batterSafe: ScoringAction = {
+        type: 'runnerMovement',
+        runner: 8,
+        to: '1B',
+        reason: 'Passed Ball'
+      }
+
+      it('lets the batter’s out at first take the run back, in either order', function () {
+        const actions = [...twoStrikes, dropped, runHome, batterOut]
+        const limited = after(gameUnder(RUN_LIMIT), ...actions)
+        const baseball = after(game(), ...actions)
+        expect(runs(limited)).equals(4)
+        expect(runs(baseball)).equals(4)
+        expect(outs(limited)).equals(3)
+        const play = currentPlay(limited)
+        expect(play.source.teamstation).not.have.property('halfEndedBy')
+        expect(rows(play)).deep.equals(rows(currentPlay(baseball)))
+        const start = gameUnder(RUN_LIMIT)
+        const scored = score(start, [...actions, close])
+        expect(scored.plays.at(-1)!.result.awayScore).equals(4)
+        expect(runs(replayed(start, RUN_LIMIT, scored))).equals(4)
+        // Called first, the third out leaves no run to score, as in baseball.
+        for (const rules of [RUN_LIMIT, null]) {
+          const out = after(
+            rules == null ? game() : gameUnder(rules),
+            ...twoStrikes,
+            dropped,
+            batterOut
+          )
+          expect(runs(out)).equals(4)
+          expect(refused(out, runHome)).deep.equals([
+            {
+              code: 'illegal',
+              message: 'The third out ended the half: Player 7 cannot score'
+            }
+          ])
+        }
+      })
+
+      it('ends the half at the run once the batter is safe at first, in either order', function () {
+        for (const calls of [
+          [runHome, batterSafe],
+          [batterSafe, runHome]
+        ]) {
+          const actions = [...twoStrikes, dropped, ...calls]
+          const limited = after(gameUnder(RUN_LIMIT), ...actions)
+          expect(runs(limited), JSON.stringify(calls)).equals(5)
+          expect(outs(limited)).equals(3)
+          const detail = currentPlay(limited).source.teamstation
+          expect(detail.halfEndedBy).equals('runLimit')
+          const start = gameUnder(RUN_LIMIT)
+          const scored = score(start, [...actions, close])
+          expect(scored.plays.at(-1)!.result.awayScore).equals(5)
+          expect(runs(replayed(start, RUN_LIMIT, scored))).equals(5)
+        }
+      })
+
+      it('settles a held run when End Game files the strikeout', function () {
+        const endGame: ScoringAction = { type: 'gameFlow', kind: 'endGame' }
+        const actions = [...twoStrikes, dropped, runHome, endGame]
+        const ended = after(gameUnder(RUN_LIMIT), ...actions)
+        expect(runs(ended)).equals(5)
+        expect(lastFiled(ended).source.teamstation.halfEndedBy).equals(
+          'runLimit'
+        )
+      })
+    })
 
     it('takes the end back with the run that reached it', function () {
       const inside = after(gameUnder(RUN_LIMIT), ...FOUR_IN, ...inPark)

@@ -654,7 +654,8 @@ function filePlay(ctx: Ctx): void {
  * Files the calls already made while a result is still waiting on the scorer.
  * A run held for a lead runner still headed home settles the run limit now:
  * that runner never crosses, so nobody is left headed home, the runs past the
- * limit are taken back from the trailing runners, and the half ends at it.
+ * limit are taken back from the trailing runners, and the half ends at it. So
+ * does a run held for a dropped third strike's batter who was never called.
  */
 function filePartialResult(ctx: Ctx): void {
   const pending = ctx.state.pending!
@@ -666,10 +667,12 @@ function filePartialResult(ctx: Ctx): void {
     if (batter?.decision === 'pending') setBase(ctx, batter.playerId, 0)
   }
   fileChoiceMovements(ctx)
+  // A run held for a lead runner still headed home, or for a dropped third
+  // strike's batter never called, settles now.
   if (leadStillHome(ctx)) {
     ctx.state.homeQueue = []
     settleRunLimit(ctx)
-  }
+  } else if (pending.outcome === 'Dropped Third Strike') settleRunLimit(ctx)
   filePlay(ctx)
 }
 
@@ -2664,8 +2667,17 @@ function commitSafe(
           moved(ctx, movement)
         }
       }
-      recordRunner(ctx, movement, { reason: pending.outcome })
-      if (action.legacyDroppedThirdStrike !== true) return
+      // A run scored while the batter is undecided waits for his call: an out
+      // at first that is the third out takes it back (a force), as in any
+      // order of the calls.
+      recordRunner(ctx, movement, {
+        reason: pending.outcome,
+        holdRunLimit: choiceOpen(ctx.state)
+      })
+      if (action.legacyDroppedThirdStrike !== true) {
+        if (!choiceOpen(ctx.state)) settleRunLimit(ctx)
+        return
+      }
     }
     let required = 0
     for (const other of [...pending.movements]
