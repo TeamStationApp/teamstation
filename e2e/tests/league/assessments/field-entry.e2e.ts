@@ -83,7 +83,6 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
   await m.pressKey({ key: 'Enter' })
   await m.inputText({ text: 'Quick throw' })
   await m.tapOn({ text: '^Done$' })
-  await m.assertVisible({ text: 'Saved', timeout: 15000 })
   if (reviewing != null) {
     await waitForWeb(reviewing, () => {
       const sheet = document.querySelector(
@@ -95,10 +94,17 @@ async function field(ctx: HarnessContext, narrow: boolean): Promise<void> {
     })
   }
   const sql = stackSql(ctx)
+  // "Saved" fades two seconds after a save, so the checkpoint reads what
+  // stays: the station, and no failed save's actions. The read-back proves
+  // the save.
   await ctx.checkpoint(
     'recorded-rating-and-note',
     {
-      expect: [{ text: 'Saved' }],
+      expect: [
+        { text: 'Rating station, Throwing' },
+        { text: '^Retry save$', absent: true },
+        { text: '^Apply my edit$', absent: true }
+      ],
       readBack: async () => {
         const until = Date.now() + 8000
         let values: Array<Record<string, unknown>> = []
