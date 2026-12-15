@@ -10,11 +10,14 @@ import {
   asSessionUser,
   TeamStationClient
 } from '../common/api'
+import { resolveGameRules } from '../common/gameRules/resolve'
+import type { StoredGameRules } from '../common/gameRules/stored'
 import {
   DEFAULT_PLAYING_TIME_RULES,
   type PlayingTimeRules
 } from '../common/playingTimeRules'
 import { asGroupDetail, type GroupDetail } from '../common/publicGroups'
+import { servedGameRules } from '../common/servedGameRules'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
@@ -200,6 +203,194 @@ describe('team route frames', () => {
       window.history.replaceState(null, '', '/')
     }
   }).timeout(20000)
+  it('puts group settings, or a season and its settings, under Game Rules opened by its address', () => {
+    for (const kind of ['league', 'team', 'division'] as const) {
+      const route = { name: 'gameRules' as const, kind, id: 'g1' }
+      const stack = stackFor(route).home!
+      expect(stack.at(-1)).deep.equals(route)
+      expect(stack.at(-2)).deep.equals(
+        stackFor({ name: 'groupSettings', kind, id: 'g1' }).home!.at(-1)
+      )
+    }
+    const season = {
+      name: 'gameRules' as const,
+      kind: 'season' as const,
+      id: 'szn_1'
+    }
+    expect(Object.values(stackFor(season))[0]).deep.equals([
+      { name: 'season', seasonId: 'szn_1' },
+      { name: 'seasonSettings', seasonId: 'szn_1' },
+      season
+    ])
+  })
+  it('opens Game Rules from settings with their seed, reading only on return, and by its address with one read', async () => {
+    const proto = TeamStationClient.prototype
+    const originals = Object.getOwnPropertyDescriptors(proto)
+    let reads = 0
+    let own: StoredGameRules | null = null
+    const read = (kind: 'team' | 'division'): GroupDetail =>
+      asGroupDetail({
+        nonMemberView: false,
+        group: {
+          kind,
+          id: 'canonical',
+          name: kind === 'team' ? 'Demo Hawks' : 'Demo Regular',
+          imageUrl: null,
+          locality: null,
+          startsOn: kind === 'division' ? '2027-03-01' : null,
+          endsOn: kind === 'division' ? '2027-05-31' : null
+        },
+        parents: [],
+        children: [],
+        participatingDivisions: [],
+        competingTeams: [],
+        games: [],
+        staff: [],
+        canViewPrivate: false,
+        canManage: true,
+        playingTimeRules: null,
+        gameRules: own,
+        resolvedGameRules: servedGameRules(
+          resolveGameRules([
+            { level: 'league', stored: { preset: 'ipride.A' } },
+            { level: kind, stored: own }
+          ])
+        )
+      })
+    proto.whoAmI = async () =>
+      asSessionUser({
+        id: userIdOfGumbo(1),
+        displayName: 'Demo Admin',
+        isAdmin: false
+      })
+    proto.myRoles = async () => ({ teams: {}, guardianOf: [] })
+    proto.hasNotifications = async () => false
+    proto.group = async ref => {
+      reads++
+      return read(ref.kind === 'division' ? 'division' : 'team')
+    }
+    proto.gameProposals = async () => []
+    proto.updateGroup = async (ref, fields) => {
+      own = fields.gameRules ?? null
+      return read(ref.kind === 'division' ? 'division' : 'team').group
+    }
+    const settle = async (): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+      })
+    }
+    const top = (): string =>
+      document.querySelector('[data-scene-role="top"]')?.textContent ?? ''
+    const press = async (label: string): Promise<void> => {
+      const named = (scope: string): HTMLElement | undefined =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            `${scope}[role="button"], ${scope}[role="switch"]`
+          )
+        ].find(node =>
+          [node.getAttribute('aria-label'), node.textContent].some(
+            name => name === label || name?.startsWith(label + ', ') === true
+          )
+        )
+      const button = named('[data-scene-role="top"] ') ?? named('')
+      expect(button, label).not.equals(undefined)
+      await act(async () => {
+        button!.click()
+      })
+      await settle()
+    }
+    const tab = async (id: string): Promise<void> => {
+      await act(async () => {
+        document
+          .querySelector<HTMLElement>(`[data-testid="tab-${id}"]`)!
+          .click()
+      })
+      await settle()
+    }
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const settings = '/groups/division/canonical/settings'
+    let mounted = true
+    try {
+      window.history.replaceState(null, '', settings)
+      await act(async () => {
+        root.render(<App />)
+      })
+      await settle()
+      expect(top()).includes('iPride · Division A — from League')
+      // From the settings: no read of its own, and one by the settings on
+      // return, however it is left.
+      for (const leave of ['Done', 'Back', 'none'] as const) {
+        let before = reads
+        await press('Game Rules')
+        expect(window.location.pathname).equals(`${settings}/game-rules`)
+        expect(top()).includes('Rule set')
+        expect(reads, leave).equals(before)
+        if (leave !== 'none') {
+          await press('Stealing')
+          await press('Save')
+          await press('Bunting')
+          await press('Save')
+          // One read per save, and none by the settings beneath.
+          expect(reads, leave).equals(before + 2)
+          expect(top()).includes('Game Rules saved')
+        }
+        before = reads
+        if (leave === 'Back') await press('Back')
+        else await press('Done')
+        expect(window.location.pathname).equals(settings)
+        expect(reads, leave).equals(before + 1)
+        own = null
+      }
+      // Saved, then a tab switch and back: the saved rules, from the seed.
+      await press('Game Rules')
+      await press('Stealing')
+      await press('Save')
+      await tab('videos')
+      const before = reads
+      await tab('home')
+      expect(window.location.pathname).equals(`${settings}/game-rules`)
+      expect(reads).equals(before + 1)
+      expect(
+        document.querySelector('[data-testid="game-rule-stealing"]')
+          ?.textContent
+      ).includes('Custom')
+      // Left, its seed goes: by its address it reads once more.
+      await press('Done')
+      own = null
+      mounted = false
+      await act(async () => {
+        root.unmount()
+      })
+      reads = 0
+      window.history.replaceState(null, '', `${settings}/game-rules`)
+      const again = createRoot(host)
+      try {
+        await act(async () => {
+          again.render(<App />)
+        })
+        await settle()
+        expect(top()).includes('Rule set')
+        // Game Rules' read and its settings' beneath.
+        expect(reads).equals(2)
+        await press('Done')
+        expect(window.location.pathname).equals(settings)
+      } finally {
+        await act(async () => {
+          again.unmount()
+        })
+      }
+    } finally {
+      if (mounted)
+        await act(async () => {
+          root.unmount()
+        })
+      host.remove()
+      Object.defineProperties(proto, originals)
+      window.history.replaceState(null, '', '/')
+    }
+  })
   it('reconstructs Settings under every directly opened management child', () => {
     for (const name of [
       'groupLocation',

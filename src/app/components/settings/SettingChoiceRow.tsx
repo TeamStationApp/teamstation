@@ -15,13 +15,19 @@ export function SettingChoiceRow<Id extends string | number>({
   options,
   selected,
   onSelect,
-  disabled = false
+  disabled = false,
+  accessibilityLabel
 }: {
   label: string
   options: ReadonlyArray<{ id: Id; label: string }>
   selected: Id
   onSelect: (id: Id) => void
   disabled?: boolean
+  /**
+   * The row's name, where its label alone would repeat another row's; it is
+   * read with the choice it holds, as the row's own name is.
+   */
+  accessibilityLabel?: string
 }): React.ReactElement {
   const styles = settingRowStyles(useTheme())
   const [open, setOpen] = useState(false)
@@ -37,6 +43,13 @@ export function SettingChoiceRow<Id extends string | number>({
         titleNumberOfLines={0}
         subtitle={chosen?.label}
         subtitleNumberOfLines={0}
+        accessibilityLabel={
+          accessibilityLabel == null
+            ? undefined
+            : [accessibilityLabel, chosen?.label]
+                .filter(part => part != null)
+                .join(', ')
+        }
         disabled={disabled}
         onPress={() => {
           setOpen(true)

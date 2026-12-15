@@ -4,9 +4,11 @@ import React, { act } from 'react'
 import { Platform } from 'react-native'
 
 import { asManagePage, TeamStationClient } from '../../common/api'
+import { resolveGameRules } from '../../common/gameRules/resolve'
 import type { GroupRef } from '../../common/groupCreation'
 import { DEFAULT_PLAYING_TIME_RULES } from '../../common/playingTimeRules'
 import { asGroupDetail, asPublicGroup } from '../../common/publicGroups'
+import { servedGameRules } from '../../common/servedGameRules'
 import {
   fill,
   find,
@@ -698,6 +700,105 @@ describe('the Playing Time Rules row on settings', () => {
       await settle()
       expect(text()).includes('Only a current administrator')
       expect(text()).not.includes('Playing Time Rules')
+      await unmount()
+    }
+  })
+})
+
+describe('the Game Rules row on settings', () => {
+  afterEach(unmount)
+  const resolved = servedGameRules(
+    resolveGameRules([{ level: 'league', stored: { preset: 'ipride.C' } }])
+  )
+
+  it('opens each level’s rules with the seed the settings hold', async () => {
+    for (const [kind, line] of [
+      ['league', 'iPride · Division C — set here'],
+      ['division', 'iPride · Division C — from League'],
+      ['team', 'iPride · Division C — from League']
+    ] as const) {
+      const f = fixture(kind)
+      const read = f.client.group.bind(f.client)
+      const own = kind === 'league' ? { preset: 'ipride.C' as const } : null
+      f.client.group = async ref => ({
+        ...(await read(ref)),
+        gameRules: own,
+        resolvedGameRules: resolved
+      })
+      const opened: unknown[] = []
+      const playing: unknown[] = []
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind, id: 'canonical' }}
+          onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+          onOpenPlayingTime={ref => playing.push(ref)}
+        />
+      )
+      await settle()
+      expect(find('Game Rules')?.getAttribute('aria-label')).equals(
+        `Game Rules, ${line}`
+      )
+      expect(text().indexOf('Game Rules')).greaterThan(
+        text().indexOf('Player Name Privacy')
+      )
+      await press('Game Rules')
+      expect(opened, kind).deep.equals([
+        [
+          { kind, id: 'canonical' },
+          { gameRules: own, resolvedGameRules: resolved, canManage: true }
+        ]
+      ])
+      if (kind !== 'league') {
+        await press('Playing Time Rules')
+        expect(playing).deep.equals([{ kind, id: 'canonical' }])
+      }
+      await unmount()
+    }
+  })
+
+  it('gives a non-administrator a read-only row in its own Rules card', async () => {
+    const f = fixture('division')
+    f.controls.allowed = false
+    const read = f.client.group.bind(f.client)
+    f.client.group = async ref => ({
+      ...(await read(ref)),
+      resolvedGameRules: resolved
+    })
+    const opened: unknown[] = []
+    await mount(
+      <GroupSettingsScreen
+        client={f.client}
+        groupRef={{ kind: 'division', id: 'canonical' }}
+        onOpenGameRules={(ref, seed) => opened.push([ref, seed])}
+      />
+    )
+    await settle()
+    expect(text()).includes('RULES')
+    expect(text().indexOf('Game Rules')).lessThan(
+      text().indexOf('Only a current administrator')
+    )
+    await press('Game Rules')
+    expect(opened).deep.equals([
+      [
+        { kind: 'division', id: 'canonical' },
+        { gameRules: null, resolvedGameRules: resolved, canManage: false }
+      ]
+    ])
+  })
+
+  it('has no row when the answer carries no Game Rules', async () => {
+    for (const allowed of [true, false]) {
+      const f = fixture('team')
+      f.controls.allowed = allowed
+      await mount(
+        <GroupSettingsScreen
+          client={f.client}
+          groupRef={{ kind: 'team', id: 'canonical' }}
+        />
+      )
+      await settle()
+      expect(text()).not.includes('Game Rules')
       await unmount()
     }
   })
