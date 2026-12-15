@@ -32,7 +32,9 @@ describe('league assessment client', () => {
     await api.participant(league, record, 'assessors', 'c', true, {
       version: 1
     })
-    await api.number(league, record, 1)
+    response = { version: 2, numbered: 3 }
+    expect(await api.number(league, record, 1)).deep.eq(response)
+    response = { version: 2 }
     await api.entry(league, record, 'p', 'A', 0, 1, 'c')
     await api.include(league, record, 'p', 'c', false, 1)
     await api.enroll(league, record, 'batch', [])
@@ -90,5 +92,15 @@ describe('league assessment client', () => {
     expect(await api.priorTeams(league)).deep.eq(response)
     expect(captured.at(-1)?.path).eq('/teams?poolLeague=my%2Fleague')
     expect(search.has('poolRole')).eq(false)
+    response = { version: 3 }
+    await api.participant(league, record, 'players', 'a/b', true, {
+      version: 2,
+      discardEntries: true
+    })
+    expect(captured.at(-1)).deep.eq({
+      method: 'DELETE',
+      path: root + '/players/a%2Fb',
+      body: { version: 2, discardEntries: true }
+    })
   })
 })
