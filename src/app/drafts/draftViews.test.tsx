@@ -1786,6 +1786,120 @@ describe('draft setup lists', () => {
     expect(order()).deep.eq(['foxes', 'comets'])
   })
 
+  // After a touch a browser sends the emulated mouse events, whose mouseup
+  // ends React Native Web's wait for them: without it, the next suite's
+  // mouse presses are taken for them and ignored.
+  afterEach(async () => {
+    await act(async () => {
+      document.body.dispatchEvent(
+        new window.MouseEvent('mouseup', { bubbles: true })
+      )
+    })
+  })
+  /** A one-finger touch event of `type` at `y`, dispatched on `node`. */
+  async function touch(node: Element, type: string, y: number): Promise<Event> {
+    const e = new window.Event(type, { bubbles: true, cancelable: true })
+    const point = { identifier: 1, clientX: 20, clientY: y }
+    const lifted = type === 'touchend' || type === 'touchcancel'
+    Object.defineProperties(e, {
+      touches: { value: lifted ? [] : [point] },
+      changedTouches: { value: [point] }
+    })
+    await act(async () => {
+      node.dispatchEvent(e)
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+    return e
+  }
+  /** Whether the draft page scrolls: not while a row is held. */
+  const pageScrolls = (): boolean =>
+    getComputedStyle(
+      document.querySelector<HTMLElement>('[data-testid="draft-page"]')!
+    ).overflowY !== 'hidden'
+  const lifted = (): boolean =>
+    document.querySelector('[data-testid="Roster dragged card"]') != null
+
+  it('T6: leaves a touch on a team row’s body to the page and marks the grip', async () => {
+    const f = setupDraft()
+    await f.mount()
+    for (let i = 0; i < 2; i++) {
+      expect(orderRow(i).style.touchAction).eq('auto')
+      expect(orderRow(i).querySelector('[data-roster-grip]')).not.eq(null)
+    }
+  })
+
+  it('T7: lifts a team row after a held touch or at once from its grip, never from a swipe', async () => {
+    const f = setupDraft()
+    await f.mount()
+    const body = words('1. Comets')
+    // A swipe that starts on the name scrolls the page: no lift, ever.
+    await touch(body, 'touchstart', 20)
+    const swipe = await touch(body, 'touchmove', 60)
+    expect(swipe.defaultPrevented).eq(false)
+    await pause(600)
+    expect(lifted()).eq(false)
+    expect(pageScrolls()).eq(true)
+    await touch(body, 'touchend', 60)
+    // A touch held still lifts the row once the hold's time is up.
+    await touch(body, 'touchstart', 20)
+    await pause(200)
+    expect(pageScrolls()).eq(true)
+    await pause(400)
+    expect(lifted()).eq(true)
+    await touch(body, 'touchend', 20)
+    expect(lifted()).eq(false)
+    // The grip lifts the row as the touch lands.
+    const grip = orderRow(1).querySelector('[data-roster-grip]')!
+    await touch(grip, 'touchstart', 80)
+    expect(pageScrolls()).eq(false)
+    await pause(50)
+    expect(lifted()).eq(true)
+    await touch(grip, 'touchcancel', 80)
+    expect(lifted()).eq(false)
+    expect(f.writes).deep.eq([])
+  })
+
+  it('T8: holds the draft page still while a team row is held, and lets it scroll after a drop or a cancel', async () => {
+    const f = setupDraft()
+    await f.mount()
+    const box = (index: number): DOMRect => {
+      const rect = { x: 0, y: index * 60, width: 300, height: 56 }
+      return {
+        ...rect,
+        top: rect.y,
+        left: rect.x,
+        right: rect.x + rect.width,
+        bottom: rect.y + rect.height,
+        toJSON: () => rect
+      }
+    }
+    for (let i = 0; i < 2; i++) orderRow(i).getBoundingClientRect = () => box(i)
+    expect(pageScrolls()).eq(true)
+    // Foxes, held, then dropped on the top of the first row.
+    const foxes = words('2. Foxes')
+    await touch(foxes, 'touchstart', 88)
+    await pause(600)
+    expect(pageScrolls()).eq(false)
+    const drag = await touch(foxes, 'touchmove', 60)
+    expect(drag.defaultPrevented).eq(true)
+    await touch(foxes, 'touchmove', 4)
+    await pause()
+    expect(pageScrolls()).eq(false)
+    await touch(foxes, 'touchend', 4)
+    await pause()
+    expect(pageScrolls()).eq(true)
+    expect(order()).deep.eq(['foxes', 'comets'])
+    expect(f.writes.map(w => w.data.teamIds)).deep.eq([['foxes', 'comets']])
+    // Held again, and called off.
+    const comets = words('2. Comets')
+    await touch(comets, 'touchstart', 88)
+    await pause(600)
+    expect(pageScrolls()).eq(false)
+    await touch(comets, 'touchcancel', 88)
+    expect(pageScrolls()).eq(true)
+    expect(f.writes).length(1)
+  })
+
   it('confirms the remove badge with a red Remove team and saves the order without the team', async () => {
     const f = setupDraft()
     await f.mount()
