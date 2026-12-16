@@ -3,10 +3,12 @@ import { readFileSync } from 'node:fs'
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../gameRules/forGame'
+import { PRESETS } from '../gameRules/presets'
 import type { GameRules } from '../gameRules/types'
 import { asGumboPlay, type GumboPlay } from '../gumboPlay'
 import { usesOverrideSlots } from './actions'
-import { BASEBALL_GAME_RULES } from './gameRules'
+import { BASEBALL_GAME_RULES, type GameRulesForGame } from './gameRules'
 import { replayPlays, type TeamStationRecord } from './gumbo'
 import {
   type ImportedContext,
@@ -165,13 +167,17 @@ function play(spec: PlaySpec): GumboPlay {
   })
 }
 
-function context(plays: GumboPlay[], final = false): ImportedContext {
+function context(
+  plays: GumboPlay[],
+  final = false,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): ImportedContext {
   return {
     gamePk: 'gam_invented',
     teams: TEAMS,
     setup: importedSetup(plays, ROSTERS, TEAMS),
     final,
-    rules: BASEBALL_GAME_RULES
+    rules
   }
 }
 
@@ -186,8 +192,12 @@ interface Converted {
  * Converts the plays, stores each record on its play, and replays the game
  * as the scoring screen and the server do.
  */
-function convert(plays: GumboPlay[], final = false): Converted {
-  const ctx = context(plays, final)
+function convert(
+  plays: GumboPlay[],
+  final = false,
+  rules: GameRulesForGame = BASEBALL_GAME_RULES
+): Converted {
+  const ctx = context(plays, final, rules)
   const out = importedRecords({ plays, currentPlay: null }, ctx)
   const stored = plays.map(item => ({
     ...item,
@@ -967,6 +977,70 @@ describe('records for imported plays', function () {
     expect(converted.state.final).equals(true)
     // The final files no open play, so an older reader replays the record.
     expect(converted.records.get(3)?.liveScoring).equals(undefined)
+  })
+
+  it('keeps every home run a document recorded when replayed under a home-run limit', function () {
+    const homeRun = (index: number, batter: number, kind?: string): GumboPlay =>
+      asGumboPlay({
+        ...play({
+          index,
+          batter,
+          eventType: 'home_run',
+          outs: 0,
+          away: index + 1,
+          events: [pitch('E', { hitData: { trajectory: 'fly_ball' } })],
+          runners: [runner({ id: batter, end: 'score', event: 'home_run' })]
+        }),
+        ...(kind == null
+          ? {}
+          : { teamStation: { detail: { homeRunKind: kind } } })
+      })
+    const plays = [
+      homeRun(0, 1, 'out-of-park'),
+      homeRun(1, 2),
+      homeRun(2, 3, 'in-park'),
+      homeRun(3, 4)
+    ]
+    // Baseball with a limit of one home run over the fence a side: the
+    // records are converted under the game's own rules, as the server does.
+    const chain = {
+      presetId: 'baseball' as const,
+      rules: { ...PRESETS.baseball.rules, homeRunLimit: 1 }
+    }
+    const limited = rulesForGame({ homeRules: chain, awayRules: chain })
+    const converted = convert(plays, false, limited)
+    expect(
+      plays.map(
+        item =>
+          converted.records
+            .get(item.about.atBatIndex)
+            ?.actions.find(taken => taken.type === 'ballInPlay')?.homeRunKind
+      )
+    ).deep.equals(['out-of-park', 'in-park', 'in-park', 'in-park'])
+    const replayed = replayPlays(
+      { plays: converted.stored, currentPlay: null },
+      { ...context(plays), rules: limited }
+    )
+    expect(replayed.problems).deep.equals([])
+    expect(
+      replayed.state.liveData.plays.allPlays.map(item => [
+        item.result.eventType,
+        item.source.teamstation.homeRunKind
+      ])
+    ).deep.equals([
+      ['home_run', 'out-of-park'],
+      ['home_run', 'in-park'],
+      ['home_run', 'in-park'],
+      ['home_run', 'in-park']
+    ])
+    expectReproduced(plays, replayed.state)
+    // With no limit, a home run said to be neither keeps no kind on its ball.
+    expect(
+      [...convert(plays).records.values()].map(
+        record =>
+          record.actions.find(taken => taken.type === 'ballInPlay')?.homeRunKind
+      )
+    ).deep.equals(['out-of-park', undefined, 'in-park', undefined])
   })
 
   it('continues from recorded plays, and leaves their records as they are', function () {
