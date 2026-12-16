@@ -8,6 +8,7 @@ import {
 } from 'react-native-reanimated'
 
 import { mount, settle, unmount } from '../../test/gameFormDom'
+import { installTimerClock } from '../../test/timerClock'
 import { HeaderSlotProvider } from './headerSlot'
 import {
   PageScrollContext,
@@ -246,12 +247,25 @@ describe('page scroll', function () {
           },
           { active: true }
         )
-        source.beganDrag()
-        source.scrolled(100, 800)
-        await settle(STILL_MS + REST_MS + 50)
-        expect(source.moving()).equals(false)
-        expect(rest.count).equals(1)
-        expect(ended).equals(1)
+        // Two timers in a row, the second set when the first fires: on the
+        // wall clock, a worker stalled across the first one's end runs the
+        // second past any margin, so this clock moves only by hand.
+        const clock = installTimerClock()
+        try {
+          source.beganDrag()
+          source.scrolled(100, 800)
+          clock.advance(STILL_MS - 1)
+          expect(ended).equals(0)
+          clock.advance(1)
+          expect(ended).equals(1)
+          expect(source.moving()).equals(true)
+          clock.advance(REST_MS)
+          expect(source.moving()).equals(false)
+          expect(rest.count).equals(1)
+          expect(ended).equals(1)
+        } finally {
+          clock.restore()
+        }
       })
 
       it('waits for a finger that goes on moving, and answers `atRest` once it stops', async function () {
