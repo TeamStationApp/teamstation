@@ -123,6 +123,13 @@ describe('sending schedule changes', () => {
           expect(q.sql).includes("status <> 'cancelled'")
           expect(q.sql).includes("e.event_type = 'practice'")
           expect(q.sql).includes('from group_requests')
+          // Shared practice slots come from the same query: the season's
+          // practices joined to each other on field and start.
+          expect(q.sql).includes('shared as')
+          expect(q.sql).includes(
+            'o.field_id = e.field_id and o.start_at = e.start_at'
+          )
+          expect(q.sql).includes('o.season_id = e.season_id')
           return [
             {
               team_id: 'a',
@@ -133,7 +140,8 @@ describe('sending schedule changes', () => {
               awaiting: 1,
               practices: 2,
               first_day: '2027-03-07',
-              last_day: '2027-05-14'
+              last_day: '2027-05-14',
+              shared_with: ['Hawks', 'Terns']
             },
             {
               team_id: 'a',
@@ -144,7 +152,8 @@ describe('sending schedule changes', () => {
               awaiting: 0,
               practices: 1,
               first_day: '2027-05-15',
-              last_day: '2027-05-15'
+              last_day: '2027-05-15',
+              shared_with: null
             },
             {
               team_id: 'b',
@@ -219,7 +228,7 @@ describe('sending schedule changes', () => {
       metadata: { teamId: 'a' }
     })
     expect(messages[0][0].description).equals(
-      'Spring: 3 games (1 awaiting approval), 2 practices, Mar 7 – May 14\nPlayoffs: 1 game, 1 practice, May 15'
+      'Spring: 3 games (1 awaiting approval), 2 practices (shared with Hawks, Terns), Mar 7 – May 14\nPlayoffs: 1 game, 1 practice, May 15'
     )
     expect(messages[0][1]).deep.includes({
       description: 'Spring: 0 games, 0 practices',

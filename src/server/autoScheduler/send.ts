@@ -30,6 +30,8 @@ interface TeamSeasonSummary {
   practices: number
   first_day: string | null
   last_day: string | null
+  /** The other teams of the season in one of its practice slots, by name. */
+  shared_with: string[] | null
 }
 
 /** Each participant's current numbers, including the zeroes of an emptied season. */
@@ -92,17 +94,35 @@ async function summaries(
       where season_id = any(${ids}::text[])
       union
       select season_id, team_id from calendar
+    ), shared as (
+      -- The other teams of the season holding one of a team's practice
+      -- slots: a practice of the season at the same field and start.
+      select pair.season_id, pair.team_id,
+        array_agg(t.name order by t.name, t.id) as shared_with
+      from (
+        select distinct e.season_id, e.team_id, o.team_id as other_id
+        from team_events e
+        join team_events o on o.field_id = e.field_id and o.start_at = e.start_at
+          and o.season_id = e.season_id and o.team_id <> e.team_id
+          and o.event_type = 'practice' and o.status = 'scheduled'
+        where e.season_id = any(${ids}::text[]) and e.event_type = 'practice'
+          and e.status = 'scheduled' and e.field_id is not null
+      ) pair
+      join teams t on t.id = pair.other_id
+      group by pair.season_id, pair.team_id
     )
     select m.team_id, t.name as team_name, m.season_id, s.name as season_name,
       count(*) filter (where c.kind in ('game', 'awaiting'))::int as games,
       count(*) filter (where c.kind in ('awaiting','cancellation'))::int as awaiting,
       count(*) filter (where c.kind = 'practice')::int as practices,
-      min(c.day)::text as first_day, max(c.day)::text as last_day
+      min(c.day)::text as first_day, max(c.day)::text as last_day,
+      sh.shared_with
     from members m
     join teams t on t.id = m.team_id
     join seasons s on s.id = m.season_id
+    left join shared sh on sh.team_id = m.team_id and sh.season_id = m.season_id
     left join calendar c on c.team_id = m.team_id and c.season_id = m.season_id
-    group by m.team_id, t.name, m.season_id, s.name
+    group by m.team_id, t.name, m.season_id, s.name, sh.shared_with
     order by t.name, m.team_id, s.name, m.season_id
   `.execute(db)
   return result.rows
@@ -122,7 +142,11 @@ function describeSummary(row: TeamSeasonSummary): string {
         [...new Set([row.first_day, row.last_day])]
           .map(d => dayLabel.format(new Date(d + 'T12:00:00Z')))
           .join(' – ')
-  return `${row.season_name}: ${row.games} game${row.games === 1 ? '' : 's'}${waiting}, ${row.practices} practice${row.practices === 1 ? '' : 's'}${dates}`
+  const shared =
+    row.shared_with == null || row.shared_with.length === 0
+      ? ''
+      : ` (shared with ${row.shared_with.join(', ')})`
+  return `${row.season_name}: ${row.games} game${row.games === 1 ? '' : 's'}${waiting}, ${row.practices} practice${row.practices === 1 ? '' : 's'}${shared}${dates}`
 }
 async function release(
   trx: Transaction<Database>,

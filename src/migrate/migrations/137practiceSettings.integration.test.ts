@@ -46,13 +46,14 @@ describe('season practice settings migration', function () {
       "insert into season_practice_settings(season_id) values ('sea_one')"
     )
     const result = await pool.query(
-      "select field_ids,practice_minutes,same_slot,blocks,blackouts::text[] as blackouts,timed_blackouts from season_practice_settings where season_id='sea_one'"
+      "select field_ids,practice_minutes,same_slot,share_teams,blocks,blackouts::text[] as blackouts,timed_blackouts from season_practice_settings where season_id='sea_one'"
     )
     expect(result.rows).deep.equals([
       {
         field_ids: [],
         practice_minutes: 90,
         same_slot: true,
+        share_teams: 0,
         blocks: [],
         blackouts: [],
         timed_blackouts: []
@@ -84,6 +85,26 @@ describe('season practice settings migration', function () {
       { code: '23514' }
     )
     await pool.query('update season_practice_settings set practice_minutes=240')
+    // A slot holds the team and up to four others of its season.
+    await pool.query('update season_practice_settings set share_teams=4')
+    for (const shareTeams of [5, -1])
+      await assert.rejects(
+        pool.query(
+          `update season_practice_settings set share_teams=${shareTeams}`
+        ),
+        { code: '23514' }
+      )
+    await assert.rejects(
+      pool.query('update season_practice_settings set share_teams=null'),
+      { code: '23502' }
+    )
+    expect(
+      (
+        await pool.query(
+          "select data_type from information_schema.columns where table_name='season_practice_settings' and column_name='share_teams'"
+        )
+      ).rows
+    ).deep.equals([{ data_type: 'smallint' }])
     await assert.rejects(
       pool.query(
         "insert into season_practice_settings(season_id) values ('missing')"

@@ -13,6 +13,7 @@ export function practiceDeviceFixture(): PracticeInput {
           fieldIds: ['north'],
           practiceMinutes: 90,
           sameSlot: true,
+          shareTeams: 0,
           blocks: [
             {
               from: '2027-03-01',

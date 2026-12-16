@@ -67,6 +67,7 @@ function signedIn(canManage = true): void {
     fieldIds: [],
     practiceMinutes: 90,
     sameSlot: true,
+    shareTeams: 0,
     blocks: [],
     blackouts: [],
     timedBlackouts: [],
@@ -249,7 +250,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     expect(window.location.pathname).equals(
       '/groups/league/lea_a/scheduler/seasons/sea_a/practices'
     )
-    expect(document.body.textContent).includes('Prefer same night each week')
+    expect(document.body.textContent).includes('Prefer same day each week')
     window.history.back()
     await settle(300)
     window.history.back()
@@ -282,7 +283,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
   it('goes back from practices opened by their address to their season, then the Auto-Scheduler', async () => {
     signedIn()
     await open('/groups/league/lea_a/scheduler/seasons/sea_a/practices')
-    expect(document.body.textContent).includes('Prefer same night each week')
+    expect(document.body.textContent).includes('Prefer same day each week')
     await press('Back')
     await settle(300)
     expect(window.location.pathname).equals(

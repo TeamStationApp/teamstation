@@ -16,6 +16,7 @@
 - added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
 - added: Games respect timed blackout periods on venues, fields and seasons.
 - added: Every venue has at least one field: a new venue starts with a Main field, which can be renamed once the venue is claimed, and a venue's last field cannot be deleted.
+- added: League administrators can let up to four other teams of a season share a practice slot and its field, set in Step 2 of Schedule Practices: a team joins a taken slot only when no free one is left that week, and the practice preview, the season's practices step and each team's schedule summary name the teams it shares with.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
@@ -26,6 +27,7 @@
 - changed: The Auto-Scheduler, a season's scheduling constraints, practices, venues and fields number their steps; each season's constraints open from a Set button in the season grid, and its practices from the last step of its constraints; venue and field photos are added and changed in place.
 - changed: When Google's map cannot load, an event shows its address with no map instead of an OpenStreetMap map; OpenStreetMap is used only on the web and on iPhone and iPad where no Google Maps key is set.
 - changed: Choosing a venue with one field to offer in a field picker chooses that field, and a field shown with its venue reads Venue/Field, or the venue's name alone for a venue's only Main field.
+- changed: The practice settings screen is titled Schedule Practices, and its switch reads Prefer same day each week.
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 
 ## 1.6.0 (2026-12-11)

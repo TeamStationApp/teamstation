@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 
 import { gameCalendarDay } from '../../../../src/common/gameTime'
@@ -13,6 +15,7 @@ import {
 import {
   buildPracticeRun,
   openPracticeWorld,
+  publishPracticeRun,
   selectSeasons
 } from '../../../rigs/schedule/practiceRuns'
 import {
@@ -29,10 +32,13 @@ import {
 import {
   api,
   labelCss,
+  labelled,
   must,
   openPractices,
   openStageWeb,
   pageHolds,
+  PHONE,
+  sqlRows,
   stagePaths,
   tapLabel,
   tapText
@@ -386,6 +392,351 @@ async function blackoutsApart(ctx: HarnessContext): Promise<void> {
   })
 }
 
+/** Keeps the screen as a checkpoint left it. */
+async function shot(
+  ctx: HarnessContext,
+  web: WebSession,
+  file: string
+): Promise<void> {
+  await web.m.waitForAnimationToEnd()
+  await web.m.takeScreenshot(ctx.artifact(`${file}.png`))
+}
+
+/** Waits until the screen on top holds `text`. */
+async function topHolds(
+  web: WebSession,
+  text: string,
+  timeout = 15000
+): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => {
+      // No `??` or `?.` in here: this runs in the page, which has no helper
+      // for them.
+      let root: Element = document.body
+      const scene = document.querySelector('[data-scene-role="top"]')
+      if (scene !== null) root = scene
+      return String((root as HTMLElement).innerText).includes(wanted)
+    },
+    { timeout },
+    text
+  )
+}
+
+/**
+ * Brings the top screen's element whose own text is `text`, or a step header
+ * `Step <n>: <text>`, to the top under the app's header, as the rig's
+ * `scrollTo(…, 'start')` does, but only on the screen on top: a screen pushed
+ * over another keeps the one beneath mounted, with texts of its own.
+ */
+async function toTop(web: WebSession, text: string): Promise<void> {
+  const found = await web.page.evaluate((wanted: string) => {
+    let root: Element = document.body
+    const scene = document.querySelector('[data-scene-role="top"]')
+    if (scene !== null) root = scene
+    // The deepest element of any tag whose text is the wanted text: a title
+    // may be a heading, and its text may sit in nested elements.
+    const matches = [...root.querySelectorAll('*')].filter(item => {
+      const own = String(item.textContent)
+      return own === wanted || own.replace(/^Step \d+: /, '') === wanted
+    })
+    if (matches.length === 0) return false
+    const node = matches[matches.length - 1]
+    node.scrollIntoView({ block: 'start' })
+    let scroller = node.parentElement
+    while (scroller !== null && scroller.scrollHeight <= scroller.clientHeight)
+      scroller = scroller.parentElement
+    if (scroller !== null) scroller.scrollTop -= 72
+    else window.scrollBy(0, -72)
+    return true
+  }, text)
+  if (!found) throw new Error(`Nothing reads ${text} on the screen on top`)
+  await web.m.waitForAnimationToEnd()
+}
+
+const SHARE = 'Number of other teams to share practice time and field'
+const SAME_DAY = 'Prefer same day each week'
+
+/** Whether the control with this label is disabled. */
+async function disabled(web: WebSession, label: string): Promise<boolean> {
+  return await web.page.evaluate((css: string) => {
+    const control = document.querySelector(css)
+    return control !== null && control.getAttribute('aria-disabled') === 'true'
+  }, labelCss(label))
+}
+
+/** Waits until the season's saved practice settings share with `count` teams. */
+async function sharesSaved(
+  web: WebSession,
+  path: string,
+  count: number
+): Promise<void> {
+  await web.page.waitForFunction(
+    async ({ route, wanted }: { route: string; wanted: number }) => {
+      const r = await fetch('/api/v1' + route)
+      return r.ok && (await r.json()).shareTeams === wanted
+    },
+    { timeout: 15000 },
+    { route: path, wanted: count }
+  )
+}
+
+/**
+ * The season's Step 6 opens the practices screen titled Schedule Practices,
+ * whose Step 2 steps how many other teams share a slot, under the same day
+ * switch, from 0 to 4; each press is saved.
+ */
+async function titleAndOrder(ctx: HarnessContext): Promise<void> {
+  const { web, ids, visit } = await openStageWeb(ctx, 'setup')
+  const path = '/seasons/' + ids.season + '/practice-settings'
+  await visit(stagePaths(ids).season(ids.season))
+  await pageHolds(web, 'Schedule practices')
+  await openPractices(web)
+  await topHolds(web, 'Practice settings')
+  await labelled(web, SAME_DAY)
+  await ctx.checkpoint('practices-title', {
+    readBack: async () => {
+      await topHolds(web, 'Schedule Practices')
+      await labelled(web, 'Prefer same night each week', false)
+      await labelled(web, `${SHARE}: 0`)
+      expect(await disabled(web, `Decrease ${SHARE}`)).equals(true)
+      expect(await disabled(web, `Increase ${SHARE}`)).equals(false)
+      // The stepper comes straight after the switch: nothing labelled
+      // stands between them.
+      const between = await web.page.evaluate(
+        ({ after, share }: { after: string; share: string }) => {
+          let root: Element = document.body
+          const scene = document.querySelector('[data-scene-role="top"]')
+          if (scene !== null) root = scene
+          const labels = [...root.querySelectorAll('[aria-label]')].map(node =>
+            String(node.getAttribute('aria-label'))
+          )
+          const from = labels.lastIndexOf(after)
+          const to = labels.indexOf('Decrease ' + share)
+          if (from < 0 || to < from) return null
+          return labels
+            .slice(from + 1, to)
+            .filter(label => label !== after && !label.startsWith(share))
+        },
+        { after: SAME_DAY, share: SHARE }
+      )
+      expect(between).deep.equals([])
+    }
+  })
+  await toTop(web, 'Practice settings')
+  await shot(ctx, web, 'practices-after')
+  await tapLabel(web, `Increase ${SHARE}`)
+  await sharesSaved(web, path, 1)
+  await labelled(web, `${SHARE}: 1`)
+  expect(await disabled(web, `Decrease ${SHARE}`)).equals(false)
+  for (const count of [2, 3, 4]) {
+    await tapLabel(web, `Increase ${SHARE}`)
+    await sharesSaved(web, path, count)
+  }
+  await labelled(web, `${SHARE}: 4`)
+  expect(await disabled(web, `Increase ${SHARE}`)).equals(true)
+  // Back to none, as the world had it.
+  for (const count of [3, 2, 1, 0]) {
+    await tapLabel(web, `Decrease ${SHARE}`)
+    await sharesSaved(web, path, count)
+  }
+  await labelled(web, `${SHARE}: 0`)
+}
+
+/**
+ * The Playoffs season's three teams over one slot that holds two: the
+ * preview names each sharing team's partner, publishing books both at one
+ * field and time, Step 6 says how many teams a slot holds, and each team's
+ * summary on Send names the team it shares with.
+ */
+async function shareTeams(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const { web, ids, manifest, names, on, visit } = world
+  const season = ids.playoffs
+  await selectSeasons(world, [season])
+  await api(web, 'PUT', '/seasons/' + season + '/practice-settings', {
+    fieldIds: [must(manifest.ids.practiceNorth, 'practiceNorth')],
+    practiceMinutes: 90,
+    sameSlot: true,
+    shareTeams: 1,
+    blocks: [
+      {
+        from: on('2027-03-01'),
+        until: on('2027-03-07'),
+        hours: [{ weekday: 1, start: '16:00', end: '17:30' }],
+        weekdayPractices: 1,
+        weekendPractices: 0
+      }
+    ],
+    blackouts: [],
+    timedBlackouts: []
+  })
+  const preview = await buildPracticeRun(world)
+  const log: string[] = ['$ build']
+  const name = (team: string): string =>
+    must(preview.teamNames[team], 'the name of ' + team)
+  expect(preview.practices).length(2)
+  const [first, second] = preview.practices
+  expect([second.fieldId, second.startAt, second.endAt]).deep.equals([
+    first.fieldId,
+    first.startAt,
+    first.endAt
+  ])
+  const sharing = [first.teamId, second.teamId]
+  const left = Object.keys(preview.teamNames).filter(
+    team => !sharing.includes(team)
+  )
+  expect(left).length(1)
+  expect(preview.shortfalls.map(line => [line.teamId, line.cause])).deep.equals(
+    [[left[0], 'noFieldTime']]
+  )
+  for (const p of preview.practices)
+    log.push(`${name(p.teamId)}: ${p.startAt} – ${p.endAt} on ${p.fieldId}`)
+  log.push(`${name(left[0])}: short of field time`)
+  await topHolds(web, name(first.teamId))
+  const partners = async (): Promise<string[]> =>
+    await web.page.evaluate(() => {
+      let root: Element = document.body
+      const scene = document.querySelector('[data-scene-role="top"]')
+      if (scene !== null) root = scene
+      // The deepest elements whose text names a shared slot: each row's
+      // subtitle.
+      return [...root.querySelectorAll('*')]
+        .filter(
+          node =>
+            String(node.textContent).includes(' · Shared with ') &&
+            [...node.children].every(
+              child => !String(child.textContent).includes(' · Shared with ')
+            )
+        )
+        .map(node => {
+          const text = String(node.textContent)
+          return text.slice(text.indexOf(' · Shared with ') + 15)
+        })
+    })
+  await ctx.checkpoint('practice-preview-shared', {
+    readBack: async () => {
+      expect((await partners()).sort()).deep.equals(sharing.map(name).sort())
+    }
+  })
+  await shot(ctx, web, 'practice-preview-shared')
+
+  const publication = await publishPracticeRun(web, preview.id)
+  log.push('$ POST ' + publication.path, 'HTTP ' + publication.status)
+  const booked: Array<[string, string | null, string | null, string | null]> =
+    []
+  for (const team of sharing) {
+    const events = await api<
+      Array<{
+        eventType?: string
+        startAt: string | null
+        endAt?: string | null
+        venue: string | null
+      }>
+    >(web, 'GET', '/teams/' + team + '/games')
+    const practices = events.filter(event => event.eventType === 'practice')
+    expect(practices, name(team)).length(1)
+    const [practice] = practices
+    booked.push([
+      team,
+      practice.startAt,
+      practice.endAt ?? null,
+      practice.venue
+    ])
+    log.push(
+      `$ GET /api/v1/teams/${team}/games`,
+      `${name(team)}: practice ${String(practice.startAt)} – ${String(practice.endAt)} at ${String(practice.venue)}`
+    )
+  }
+  expect(booked[1].slice(1)).deep.equals(booked[0].slice(1))
+  expect(Date.parse(String(booked[0][1]))).equals(Date.parse(first.startAt))
+  const fields = await sqlRows(
+    ctx,
+    'select distinct field_id from team_events where practice_preview_id=$1',
+    [preview.id]
+  )
+  expect(fields).deep.equals([{ field_id: first.fieldId }])
+
+  await visit(stagePaths(ids).season(season))
+  const step6 = async (): Promise<string> =>
+    await web.page.evaluate(() => {
+      const row = document.querySelector(
+        '[role="button"][aria-label^="Schedule practices"]'
+      )
+      return row === null ? '' : String(row.getAttribute('aria-label'))
+    })
+  await web.page.waitForFunction(
+    () => {
+      const row = document.querySelector(
+        '[role="button"][aria-label^="Schedule practices"]'
+      )
+      return (
+        row !== null &&
+        String(row.getAttribute('aria-label')).includes('teams per slot')
+      )
+    },
+    { timeout: 15000 }
+  )
+  await ctx.checkpoint('season-step6', {
+    readBack: async () => {
+      expect(await step6()).equals(
+        'Schedule practices, 1 date window · 2 teams per slot'
+      )
+    }
+  })
+  await toTop(web, 'Schedule practices')
+  await shot(ctx, web, 'season-step6-after')
+
+  // Send for the Playoffs season alone.
+  await visit(stagePaths(ids).scheduler)
+  await tapText(web, 'Send notifications…')
+  for (const [label, wanted] of [
+    [names.playoffs, true],
+    [names.regular, false]
+  ] as Array<[string, boolean]>) {
+    const selector = '[data-testid="schedule-send-sheet"] ' + labelCss(label)
+    const checked = await web.page.evaluate((css: string) => {
+      const box = document.querySelector(css)
+      return box === null ? null : box.getAttribute('aria-checked')
+    }, selector)
+    if (checked === null && !wanted) continue
+    expect(checked, label).oneOf(['true', 'false'])
+    if ((checked === 'true') !== wanted) await tapUncovered(web.m, selector)
+  }
+  const endpoint = '/api/v1/leagues/' + ids.league + '/schedule-sends'
+  const sent = web.page.waitForResponse(
+    r =>
+      new URL(r.url()).pathname === endpoint && r.request().method() === 'POST',
+    { timeout: 30000 }
+  )
+  await tapLabel(web, 'Send seasonal notifications')
+  expect((await sent).status()).equals(200)
+  log.push('$ POST ' + endpoint, 'HTTP 200')
+  const notices = await sqlRows(
+    ctx,
+    "select metadata->>'teamId' as team, metadata->>'description' as description from notification_events where source_type='schedulePublished' and metadata->>'teamId'=any($1::text[])",
+    [[...sharing, ...left]]
+  )
+  const lines = new Map(
+    notices.map(row => [
+      String(row.team),
+      String(row.description)
+        .split('\n')
+        .find(line => line.startsWith(names.playoffs + ': '))
+    ])
+  )
+  for (const team of [...sharing, ...left]) {
+    const line = must(lines.get(team), 'the summary of ' + name(team))
+    log.push(`${name(team)}: ${line}`)
+    const partner = sharing.find(other => other !== team)
+    if (left.includes(team)) expect(line).not.includes('shared with')
+    else
+      expect(line).includes(
+        `1 practice (shared with ${name(must(partner, 'partner'))})`
+      )
+  }
+  writeFileSync(ctx.artifact('shared-practices.log'), log.join('\n') + '\n')
+}
+
 export default defineHarness({
   id: 'schedule/practices/settings',
   title:
@@ -397,7 +748,15 @@ export default defineHarness({
     'src/app/components/BlackoutDatesEditor.tsx',
     'src/server/scheduler/practiceSettings.ts',
     'src/common/practiceSettings.ts',
-    'src/common/practiceScheduler/practiceCandidates.ts'
+    'src/common/practiceScheduler/practiceCandidates.ts',
+    'src/app/screens/ScheduleSeasonScreen.tsx',
+    'src/app/screens/PracticePreviewScreen.tsx',
+    'src/common/practicePreviews.ts',
+    'src/common/practiceScheduler/buildPractices.ts',
+    'src/server/autoScheduler/practiceInput.ts',
+    'src/server/autoScheduler/practices.ts',
+    'src/server/autoScheduler/send.ts',
+    'src/server/venues/occupancy.ts'
   ],
   stack: 'isolated',
   fixtures: ['auto-scheduler-season'],
@@ -415,6 +774,8 @@ export default defineHarness({
   manual: false,
   scenarios: {
     'blocks-and-blackouts': blocksAndBlackouts,
-    'blackouts-apart': blackoutsApart
+    'blackouts-apart': blackoutsApart,
+    'title-and-order': titleAndOrder,
+    'share-teams': shareTeams
   }
 })

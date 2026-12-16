@@ -50,10 +50,15 @@ export class BusyTimes {
   }
 
   free(key: string, start: number, end: number): boolean {
+    return this.meeting(key, start, end) === undefined
+  }
+
+  /** The first held interval that overlaps this time, if any does. */
+  meeting(key: string, start: number, end: number): Interval | undefined {
     const list = this.intervals.get(key)
-    if (list === undefined) return true
+    if (list === undefined) return undefined
     const next = list[this.firstEndingAfter(list, start)]
-    return next === undefined || next.start >= end
+    return next === undefined || next.start >= end ? undefined : next
   }
 
   add(key: string, start: number, end: number): void {
@@ -71,6 +76,105 @@ export class BusyTimes {
     }
     list.splice(first, last - first, { start, end })
   }
+}
+
+/** One practice slot the build holds: whose it is and how many teams are in it. */
+export interface HeldSlot {
+  seasonId: string
+  fieldId: string
+  end: number
+  teams: number
+}
+
+/**
+ * Times held for each key (a field, or a head coach): those that close it
+ * whole, and the practice slots of the seasons a build places, which teams of
+ * that season may share. The slots on one key never overlap one another
+ * except as the same slot, so the one interval a time meets, found by binary
+ * search, says whether it is that very slot.
+ */
+export class SlotHolds {
+  private readonly closed = new BusyTimes()
+  private readonly slots = new BusyTimes()
+  /** Each key's slots by start. */
+  private readonly held = new Map<string, Map<number, HeldSlot>>()
+
+  /** Holds this time whole: nothing may share it. */
+  close(key: string, start: number, end: number): void {
+    this.closed.add(key, start, end)
+  }
+
+  /**
+   * Counts one more team of `seasonId` in the slot on `fieldId`. A time that
+   * meets another slot, or the same one of another season or field, closes
+   * the key whole instead.
+   */
+  hold(
+    key: string,
+    start: number,
+    end: number,
+    seasonId: string,
+    fieldId: string
+  ): void {
+    const met = this.slots.meeting(key, start, end)
+    if (met === undefined) {
+      this.slots.add(key, start, end)
+      let starts = this.held.get(key)
+      if (starts === undefined) {
+        starts = new Map()
+        this.held.set(key, starts)
+      }
+      starts.set(start, { seasonId, fieldId, end, teams: 1 })
+      return
+    }
+    const slot = this.held.get(key)?.get(start)
+    if (
+      met.start === start &&
+      met.end === end &&
+      slot?.seasonId === seasonId &&
+      slot.fieldId === fieldId
+    )
+      slot.teams++
+    else this.close(key, start, end)
+  }
+
+  /**
+   * What this time on `key` meets: `undefined` when nothing holds any of it,
+   * the slot when it is exactly a held slot and nothing closes it, and `null`
+   * when it is closed.
+   */
+  meets(key: string, start: number, end: number): HeldSlot | null | undefined {
+    if (!this.closed.free(key, start, end)) return null
+    const met = this.slots.meeting(key, start, end)
+    if (met === undefined) return undefined
+    if (met.start !== start || met.end !== end) return null
+    return this.held.get(key)!.get(start)!
+  }
+}
+
+/** Whether a team of `season` may join a slot its season's teams hold. */
+export function joinable(
+  slot: HeldSlot,
+  season: PracticeInput['seasons'][number]
+): boolean {
+  return (
+    slot.seasonId === season.id && slot.teams < 1 + season.settings.shareTeams
+  )
+}
+
+/**
+ * Whether a team of `season` may practice on this field at this time:
+ * nothing holds it, or it is a slot of the season with room for one more.
+ */
+export function fieldFree(
+  fields: SlotHolds,
+  season: PracticeInput['seasons'][number],
+  fieldId: string,
+  start: number,
+  end: number
+): boolean {
+  const slot = fields.meets(fieldId, start, end)
+  return slot === undefined || (slot !== null && joinable(slot, season))
 }
 
 const STEP = 30 * 60_000
@@ -92,7 +196,7 @@ function* blockMondays(
 /** Generate a block's local grid once, independently of the number of teams seeking practices. */
 export function* practiceWeekSteps(
   input: PracticeInput,
-  fieldsBusy: BusyTimes,
+  fieldsBusy: SlotHolds,
   submitted?: Map<string, SubmittedPracticeDates>
 ): Generator<void, PracticeWeek[]> {
   const weeks: PracticeWeek[] = []
@@ -291,7 +395,7 @@ export function* practiceWeekSteps(
                   near[index].some(
                     span => span.start <= start && end <= span.end
                   ) &&
-                  fieldsBusy.free(fieldId, start, end)
+                  fieldFree(fieldsBusy, season, fieldId, start, end)
                 ) {
                   week.slots.push({
                     fieldId,

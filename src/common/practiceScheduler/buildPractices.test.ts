@@ -8,6 +8,7 @@ import type { PracticeBlock } from '../practiceSettings'
 import { wallInstant, type WeekdayHours } from '../weeklyHours'
 import {
   buildPractices,
+  type PlannedPractice,
   practiceConflicts,
   type PracticeInput
 } from './buildPractices'
@@ -52,6 +53,7 @@ function setup(
           fieldIds: ['east'],
           practiceMinutes: 90,
           sameSlot: true,
+          shareTeams: 0,
           blocks: [
             {
               from: monday,
@@ -76,6 +78,37 @@ function setup(
   }
 }
 const ms = (day: string, time: string): number => wallInstant(day, time, utc)
+/** The input with every season letting this many other teams share a slot. */
+function share(input: PracticeInput, shareTeams: number): PracticeInput {
+  for (const season of input.seasons) season.settings.shareTeams = shareTeams
+  return input
+}
+/** How many placed practices start at each field and UTC time. */
+function slotCounts(input: PracticeInput): Record<string, number> {
+  const counts: Record<string, number> = {}
+  for (const p of buildPractices(input).practices) {
+    const slot = p.fieldId + ' ' + p.startAt.slice(0, 16)
+    counts[slot] = (counts[slot] ?? 0) + 1
+  }
+  return counts
+}
+/** A 90-minute practice of `team` on `fieldId`, at `time` on `day`. */
+function practiceAt(
+  team: string,
+  time: string,
+  seasonId = 'spring',
+  fieldId = 'east',
+  day = monday
+): PlannedPractice {
+  return {
+    key: [seasonId, team, fieldId, day, time].join(' '),
+    seasonId,
+    teamId: team,
+    fieldId,
+    startAt: new Date(ms(day, time)).toISOString(),
+    endAt: new Date(ms(day, time) + 5_400_000).toISOString()
+  }
+}
 function spans(input: PracticeInput): string[][] {
   return buildPractices(input).practices.map(p => [
     p.teamId,
@@ -485,7 +518,7 @@ describe('building weekly team practices', () => {
     ])
   })
 
-  it('spreads early and late practices and weekdays when the same night is switched off', () => {
+  it('spreads early and late practices and weekdays when the same day is switched off', () => {
     const input = setup({ until: '2027-04-25', hours: hours([1, 2]) })
     input.seasons[0].settings.sameSlot = false
     const built = buildPractices(input)
@@ -678,6 +711,251 @@ describe('building weekly team practices', () => {
         targetMilliseconds: 1000
       }) + '\n'
     )
+  })
+  it('measures placement with shared slots beside the unshared run, accounting for every demand', () => {
+    const teams = Array.from({ length: 30 }, (_, i) => 'T' + i)
+    const open = hours(undefined, '14:00', '20:00')
+    const input = setup(
+      {
+        until: addDays(monday, 16 * 7 - 1),
+        weekdayPractices: 1,
+        weekendPractices: 1,
+        hours: open
+      },
+      teams
+    )
+    // One field: each week's free slots fill, and the rest of the teams join.
+    input.fields = [field('east', { hours: open })]
+    share(input, 4)
+    const start = performance.now()
+    const result = buildPractices(input)
+    const duration = performance.now() - start
+    const missing = result.shortfalls.reduce(
+      (sum, line) => sum + line.wanted - line.placed,
+      0
+    )
+    expect(result.practices.length + missing).equals(30 * 16 * 2)
+    const slots = new Map<string, number>()
+    for (const p of result.practices) {
+      const slot = p.fieldId + ' ' + p.startAt
+      slots.set(slot, (slots.get(slot) ?? 0) + 1)
+    }
+    expect(Math.max(...slots.values()))
+      .greaterThan(1)
+      .and.at.most(5)
+    expect(practiceConflicts(input, result.practices)).deep.equals([])
+    process.stdout.write(
+      JSON.stringify({
+        case: 'practice-placement-shared',
+        teams: 30,
+        weeks: 16,
+        shareTeams: 4,
+        milliseconds: Math.round(duration),
+        targetMilliseconds: 1000
+      }) + '\n'
+    )
+  })
+})
+
+describe('sharing a practice slot among teams of one season', () => {
+  /** Monday 4:00 to 7:00 PM: two slots that do not overlap, 4:00 and 5:30. */
+  const evening = { hours: hours([1], '16:00', '19:00') }
+  const slot = {
+    fieldId: 'east',
+    start: ms(monday, '16:00'),
+    end: ms(monday, '17:30')
+  }
+  it('joins a slot of the season only once the week has no free slot left, up to its share', () => {
+    expect(slotCounts(share(setup(evening, ['A', 'B']), 1))).deep.equals({
+      'east 2027-03-01T16:00': 1,
+      'east 2027-03-01T17:30': 1
+    })
+    // The third team joins the earliest slot.
+    expect(slotCounts(share(setup(evening, ['A', 'B', 'C']), 1))).deep.equals({
+      'east 2027-03-01T16:00': 2,
+      'east 2027-03-01T17:30': 1
+    })
+    const full = share(setup(evening, ['A', 'B', 'C', 'D', 'E']), 1)
+    expect(slotCounts(full)).deep.equals({
+      'east 2027-03-01T16:00': 2,
+      'east 2027-03-01T17:30': 2
+    })
+    expect(buildPractices(full).shortfalls.map(s => s.cause)).deep.equals([
+      'noFieldTime'
+    ])
+    // With no share, each slot holds one team.
+    expect(slotCounts(share(setup(evening, ['A', 'B', 'C']), 0))).deep.equals({
+      'east 2027-03-01T16:00': 1,
+      'east 2027-03-01T17:30': 1
+    })
+  })
+  it('keeps the slots that overlap a practice closed, so a second team joins its slot only when no free one is left', () => {
+    // 4:00 and 4:30 PM: the 4:30 PM slot overlaps a 4:00 PM practice.
+    const overlapping = { hours: hours([1], '16:00', '18:00') }
+    expect(slotCounts(share(setup(overlapping, ['A', 'B']), 1))).deep.equals({
+      'east 2027-03-01T16:00': 2
+    })
+    // A free slot on Tuesday is taken first.
+    const tuesday = setup(
+      { hours: [...overlapping.hours, ...hours([2], '16:00', '17:30')] },
+      ['A', 'B']
+    )
+    expect(slotCounts(share(tuesday, 1))).deep.equals({
+      'east 2027-03-01T16:00': 1,
+      'east 2027-03-02T16:00': 1
+    })
+  })
+  it('never joins a game or another season’s practice, and joins a published practice of its season in a refill', () => {
+    const input = share(setup({ hours: hours([1], '16:00', '17:30') }), 1)
+    for (const [hold, placed] of [
+      [slot, 0],
+      [{ ...slot, seasonId: 'autumn', teamId: 'Z' }, 0],
+      [{ ...slot, seasonId: 'spring', teamId: 'Z' }, 1]
+    ] as const) {
+      input.fieldBusy = [hold]
+      const result = buildPractices(input)
+      expect(result.practices, JSON.stringify(hold)).length(placed)
+      expect(result.shortfalls.map(s => s.cause)).deep.equals(
+        placed === 0 ? ['noFieldTime'] : []
+      )
+      expect(practiceConflicts(input, result.practices)).deep.equals([])
+      expect(practiceConflicts(input, [practiceAt('A', '16:00')])).deep.equals(
+        placed === 0 ? [practiceAt('A', '16:00').key] : []
+      )
+    }
+    // Two of the season's published practices that overlap leave no slot to
+    // join: the later one closes the time it holds.
+    input.fieldBusy = [
+      { ...slot, seasonId: 'spring', teamId: 'Z' },
+      {
+        ...slot,
+        start: slot.start + 1_800_000,
+        end: slot.end + 1_800_000,
+        seasonId: 'spring',
+        teamId: 'Y'
+      }
+    ]
+    expect(buildPractices(input).practices).deep.equals([])
+    // With no share, the season's own practice holds the field whole.
+    share(input, 0)
+    expect(buildPractices(input).practices).deep.equals([])
+  })
+  it('says a team left out beside a slot it could join is busy, not short of field time', () => {
+    const input = share(setup({ hours: hours([1], '16:00', '17:30') }), 1)
+    input.fieldBusy = [{ ...slot, seasonId: 'spring', teamId: 'Z' }]
+    input.gameDays = { A: [monday] }
+    expect(buildPractices(input).shortfalls.map(s => s.cause)).deep.equals([
+      'teamBusy'
+    ])
+    share(input, 0)
+    expect(buildPractices(input).shortfalls.map(s => s.cause)).deep.equals([
+      'noFieldTime'
+    ])
+  })
+  it('puts no two seasons’ teams in one slot when both share one field', () => {
+    const input = share(setup(evening, ['A', 'B', 'C']), 1)
+    input.seasons.push({
+      ...input.seasons[0],
+      id: 'summer',
+      teamIds: ['D', 'E', 'F'],
+      settings: { ...input.seasons[0].settings }
+    })
+    const { practices, shortfalls } = buildPractices(input)
+    const seasons = new Map<string, Set<string>>()
+    for (const p of practices) {
+      const key = p.fieldId + ' ' + p.startAt
+      seasons.set(key, (seasons.get(key) ?? new Set()).add(p.seasonId))
+    }
+    expect([...seasons.values()].map(held => held.size)).deep.equals([1, 1])
+    expect(practices.length).greaterThan(seasons.size)
+    expect(practices.length + shortfalls.length).equals(6)
+    expect(practiceConflicts(input, practices)).deep.equals([])
+  })
+  it('rechecks a practice that joins a slot within the share, and refuses one beyond it, in an overlapping slot or in another season’s slot', () => {
+    const input = share(setup(evening, ['A', 'B', 'C']), 1)
+    const [a, b, c] = ['A', 'B', 'C'].map(team => practiceAt(team, '16:00'))
+    expect(practiceConflicts(input, [a, b])).deep.equals([])
+    expect(practiceConflicts(input, [a, b, c])).deep.equals([c.key])
+    const later = practiceAt('B', '16:30')
+    expect(practiceConflicts(input, [a, later])).deep.equals([later.key])
+    input.seasons.push({
+      ...input.seasons[0],
+      id: 'summer',
+      teamIds: ['D'],
+      settings: { ...input.seasons[0].settings }
+    })
+    const other = practiceAt('D', '16:00', 'summer')
+    expect(practiceConflicts(input, [a, other])).deep.equals([other.key])
+    input.seasons[0].settings.shareTeams = 0
+    expect(practiceConflicts(input, [a, b])).deep.equals([b.key])
+  })
+  it('lets two teams with one head coach share a slot, and never hold overlapping slots apart', () => {
+    // 4:00 and 4:30 PM on two fields.
+    const input = share(
+      setup({ hours: hours([1], '16:00', '18:00') }, ['A', 'B']),
+      1
+    )
+    input.fields.push(field('west'))
+    input.seasons[0].settings.fieldIds.push('west')
+    const places = (): string[] =>
+      buildPractices(input)
+        .practices.map(p => p.fieldId + ' ' + p.startAt.slice(11, 16))
+        .sort()
+    expect(places()).deep.equals(['east 16:00', 'west 16:00'])
+    // One coach: the other field at 4:00 or 4:30 PM is the coach's time.
+    input.headCoaches = { A: 'one', B: 'one' }
+    expect(places()).deep.equals(['east 16:00', 'east 16:00'])
+    const [first] = buildPractices(input).practices
+    const second = (fieldId: string, time: string): PlannedPractice =>
+      practiceAt(first.teamId === 'A' ? 'B' : 'A', time, 'spring', fieldId)
+    expect(
+      practiceConflicts(input, [first, second('east', '16:00')])
+    ).deep.equals([])
+    for (const [fieldId, time] of [
+      ['west', '16:00'],
+      ['west', '16:30']
+    ]) {
+      const apart = second(fieldId, time)
+      expect(practiceConflicts(input, [first, apart])).deep.equals([apart.key])
+    }
+  })
+  it('lets a team join its coach’s published practice of the season in a refill, but not one of another season or with no field', () => {
+    const input = share(
+      setup({ hours: hours([1], '16:00', '17:30') }, ['B']),
+      1
+    )
+    input.headCoaches = { A: 'one', B: 'one' }
+    input.fieldBusy = [{ ...slot, seasonId: 'spring', teamId: 'A' }]
+    const { start, end } = slot
+    const beside = (
+      hold: Partial<PracticeInput['teamBusy'][number]>
+    ): number => {
+      input.teamBusy = [{ teamIds: ['A'], start, end, ...hold }]
+      return buildPractices(input).practices.length
+    }
+    expect(beside({ fieldId: 'east', seasonId: 'spring' })).equals(1)
+    expect(practiceConflicts(input, [practiceAt('B', '16:00')])).deep.equals([])
+    expect(beside({ fieldId: 'east', seasonId: 'autumn' })).equals(0)
+    expect(beside({ fieldId: 'west', seasonId: 'spring' })).equals(0)
+    expect(beside({})).equals(0)
+    expect(practiceConflicts(input, [practiceAt('B', '16:00')])).deep.equals([
+      practiceAt('B', '16:00').key
+    ])
+  })
+  it('keeps a team on its usual weekday and time while free, moves it the week that time is taken, and returns it the week after', () => {
+    const input = setup({
+      until: addDays(monday, 20),
+      hours: hours([1, 2, 3, 4, 5], '16:00', '19:00')
+    })
+    const taken = addDays(monday, 7)
+    input.fieldBusy = [
+      { fieldId: 'east', start: ms(taken, '16:00'), end: ms(taken, '17:30') }
+    ]
+    expect(spans(input).map(([, , start]) => start)).deep.equals([
+      '2027-03-01T16:00',
+      '2027-03-08T17:30',
+      '2027-03-15T16:00'
+    ])
   })
 })
 

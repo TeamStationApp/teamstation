@@ -15,6 +15,7 @@ const chosen = asPracticeSettings({
   fieldIds: ['practice-area', 'diamond'],
   practiceMinutes: 120,
   sameSlot: false,
+  shareTeams: 2,
   blocks: [
     {
       from: '2027-01-02',
@@ -38,12 +39,14 @@ describe('practice settings storage', () => {
         query => {
           expect(query.parameters).deep.equals(['season'])
           expect(query.sql).includes('"blackouts", "timed_blackouts"')
+          expect(query.sql).includes('"same_slot", "share_teams"')
           return saved
             ? [
                 {
                   field_ids: chosen.fieldIds,
                   practice_minutes: chosen.practiceMinutes,
                   same_slot: false,
+                  share_teams: 2,
                   blocks: chosen.blocks,
                   // A date column can answer with dates, in any order.
                   blackouts: [new Date(2027, 0, 19), '2027-01-18'],
@@ -87,9 +90,10 @@ describe('practice settings storage', () => {
           if (query.sql.startsWith('insert into "season_practice_settings"')) {
             expect(query.sql).includes('on conflict ("season_id") do update')
             expect(query.parameters).includes(JSON.stringify(selected.blocks))
-            // Both blackout lists are written whole, an empty one too, in a
-            // new row and over a stored one alike.
+            // Both blackout lists and the share are written whole, an empty
+            // list and no share too, in a new row and over a stored one alike.
             const lists = {
+              share_teams: selected.shareTeams,
               blackouts: selected.blackouts,
               timed_blackouts: JSON.stringify(selected.timedBlackouts)
             }

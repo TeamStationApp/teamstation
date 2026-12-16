@@ -212,7 +212,12 @@ export function collides(
   return a.start < b.end + gap && b.start < a.end + gap
 }
 
-/** Team calendar entries hold their team, and practices also hold their field and local day. */
+/**
+ * Team calendar entries hold their team, and practices also hold their field
+ * and local day. A practice's holds name its season, and its field hold its
+ * team and its team hold its field, so a practice build can tell its own
+ * season's practices from what closes the field or the coach's time.
+ */
 export interface EventHolds {
   fieldHolds: Array<{
     key: string
@@ -220,8 +225,17 @@ export interface EventHolds {
     start: number
     end: number
     practice: boolean
+    seasonId?: string
+    teamId?: string
   }>
-  teamHolds: Array<{ key: string; teamId: string; start: number; end: number }>
+  teamHolds: Array<{
+    key: string
+    teamId: string
+    start: number
+    end: number
+    fieldId?: string
+    seasonId?: string
+  }>
   practiceDays: Array<{
     teamId: string
     seasonId?: string
@@ -297,9 +311,17 @@ export async function teamEventHolds(
   for (const row of rows) {
     const start = row.start_at.getTime()
     const end = row.end_at?.getTime() ?? start + EVENT_HOLD_MINUTES * 60_000
+    const practice = row.event_type === 'practice'
     if (teamIds.includes(row.team_id)) {
-      holds.teamHolds.push({ key: row.id, teamId: row.team_id, start, end })
-      if (row.event_type === 'practice')
+      holds.teamHolds.push({
+        key: row.id,
+        teamId: row.team_id,
+        start,
+        end,
+        ...(practice && row.field_id != null && { fieldId: row.field_id }),
+        ...(practice && row.season_id != null && { seasonId: row.season_id })
+      })
+      if (practice)
         holds.practiceDays.push({
           teamId: row.team_id,
           ...(row.season_id != null && { seasonId: row.season_id }),
@@ -311,17 +333,15 @@ export async function teamEventHolds(
           timezone: row.timezone
         })
     }
-    if (
-      row.event_type === 'practice' &&
-      row.field_id !== null &&
-      fieldIds.includes(row.field_id)
-    )
+    if (practice && row.field_id !== null && fieldIds.includes(row.field_id))
       holds.fieldHolds.push({
         key: row.id,
         fieldId: row.field_id,
         start,
         end,
-        practice: true
+        practice: true,
+        ...(row.season_id != null && { seasonId: row.season_id }),
+        teamId: row.team_id
       })
   }
   return holds

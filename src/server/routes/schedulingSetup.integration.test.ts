@@ -130,6 +130,7 @@ describe('scheduling setup routes', function () {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
+      shareTeams: 0,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -147,6 +148,7 @@ describe('scheduling setup routes', function () {
       fieldIds: [fieldId],
       practiceMinutes: 60,
       sameSlot: false,
+      shareTeams: 2,
       blocks: [
         {
           from: '2026-12-01',
@@ -168,6 +170,13 @@ describe('scheduling setup routes', function () {
       }
     >(await f.h.request('GET', path, undefined, 101))
     expect(read).deep.equals(saved)
+    expect(
+      await f.h.db
+        .selectFrom('season_practice_settings')
+        .select('share_teams')
+        .where('season_id', '=', f.seasonA)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ share_teams: 2 })
     expect(selectedFields).length(1)
     expect(selectedFields[0]).deep.includes({ id: fieldId, sizes: [] })
     expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
@@ -182,6 +191,17 @@ describe('scheduling setup routes', function () {
         )
       ).status
     ).equals(400)
+    // A slot holds the team and at most four others.
+    const tooMany = await f.h.request(
+      'PUT',
+      path,
+      { ...saved, shareTeams: 5 },
+      101
+    )
+    expect(tooMany.status).equals(400)
+    expect(await tooMany.text()).includes(
+      'Choose from 0 to 4 other teams to share a practice'
+    )
     expect(
       await json(await f.h.request('GET', path, undefined, 101))
     ).deep.equals({ ...saved, selectedFields })

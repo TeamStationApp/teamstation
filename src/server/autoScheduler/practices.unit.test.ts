@@ -51,6 +51,7 @@ const snapshot: calendars.PracticeSnapshot = {
         settings: {
           fieldIds: ['f'],
           sameSlot: true,
+          shareTeams: 0,
           practiceMinutes: 90,
           blocks: [block],
           blackouts: [],
@@ -219,6 +220,103 @@ describe('practice previews and publication', () => {
       }
     )
     expect(writes).deep.equals(['replace', 'save'])
+  })
+  it('names the teams of the published practices of its season that a placed practice joins, and never answers the field holds', async () => {
+    const start = Date.parse(p.startAt)
+    const second = {
+      ...p,
+      key: 'two',
+      teamId: 'u',
+      startAt: '2027-03-01T17:30:00.000Z',
+      endAt: '2027-03-01T19:00:00.000Z'
+    }
+    const shared = (
+      fieldBusy: calendars.PracticeSnapshot['input']['fieldBusy']
+    ): typeof open => ({
+      ...open,
+      result: { practices: [p, second], shortfalls: [] },
+      input: {
+        ...snapshot,
+        input: {
+          ...snapshot.input,
+          seasons: [
+            {
+              ...snapshot.input.seasons[0],
+              teamIds: ['t', 'u'],
+              settings: { ...snapshot.input.seasons[0].settings, shareTeams: 2 }
+            }
+          ],
+          fieldBusy
+        }
+      }
+    })
+    let row: unknown
+    await withQueryReplies(
+      q => {
+        if (q.sql.startsWith('select')) return [row]
+        throw new Error(q.sql)
+      },
+      async db => {
+        // The first practice joins two published practices of its season in
+        // its slot, once each, and not the one of another season there.
+        row = shared([
+          {
+            fieldId: 'f',
+            start,
+            end: start + 5_400_000,
+            seasonId: 's',
+            teamId: 'v'
+          },
+          {
+            fieldId: 'f',
+            start,
+            end: start + 5_400_000,
+            seasonId: 's',
+            teamId: 'w'
+          },
+          {
+            fieldId: 'f',
+            start,
+            end: start + 5_400_000,
+            seasonId: 's',
+            teamId: 'v'
+          },
+          {
+            fieldId: 'f',
+            start,
+            end: start + 5_400_000,
+            seasonId: 'x',
+            teamId: 'y'
+          },
+          {
+            fieldId: 'g',
+            start,
+            end: start + 5_400_000,
+            seasonId: 's',
+            teamId: 'z'
+          }
+        ])
+        const joined = await practicePreviewFor(db, actor, 'p')
+        expect(joined.joinedTeamIds).deep.equals({ one: ['v', 'w'] })
+        expect(joined).not.have.property('fieldBusy')
+        expect(JSON.stringify(joined)).not.includes('"y"')
+        // Games and other seasons' practices hold the field whole: nothing
+        // is joined.
+        row = shared([
+          { fieldId: 'f', start, end: start + 5_400_000 },
+          {
+            fieldId: 'f',
+            start,
+            end: start + 5_400_000,
+            seasonId: 'x',
+            teamId: 'y'
+          }
+        ])
+        expect(
+          (await practicePreviewFor(db, actor, 'p')).joinedTeamIds
+        ).deep.equals({})
+      }
+    )
   })
   it('checks states and authorization before changing a preview', async () => {
     let row: unknown

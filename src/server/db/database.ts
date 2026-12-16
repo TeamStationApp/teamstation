@@ -1326,6 +1326,8 @@ export interface SeasonPracticeSettingsTable {
   field_ids: Generated<string[]>
   practice_minutes: Generated<number>
   same_slot: Generated<boolean>
+  /** How many other teams of the season may share one practice slot, 0 to 4. */
+  share_teams: Generated<number>
   blocks: ColumnType<unknown, string | undefined, string>
   blackouts: CalendarDates
   timed_blackouts: ColumnType<unknown, string | undefined, string>

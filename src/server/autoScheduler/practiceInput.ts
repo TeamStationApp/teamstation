@@ -222,14 +222,43 @@ export async function practiceInput(
   }
   const datesOf = (teams: Map<string, Set<string>>): Record<string, string[]> =>
     Object.fromEntries([...teams].map(([id, dates]) => [id, [...dates].sort()]))
+  // A published practice of a season this build places is one team in its
+  // slot, and its coach's slot, which the season's other teams may share.
+  // Only those name their season, team and field: the teams are this
+  // league's own, and no other season's id reaches the device.
+  const building = new Set(seasonIds)
   const fieldBusy: PracticeInput['fieldBusy'] = events.fieldHolds.map(
-    ({ fieldId, start, end }) => ({ fieldId, start, end })
+    ({ fieldId, start, end, seasonId, teamId }) =>
+      seasonId !== undefined && building.has(seasonId)
+        ? {
+            fieldId,
+            start,
+            end,
+            seasonId,
+            ...(teamId !== undefined && { teamId })
+          }
+        : { fieldId, start, end }
   )
   const teamBusy: PracticeInput['teamBusy'] = events.teamHolds.map(hold => ({
     teamIds: [hold.teamId],
     start: hold.start,
-    end: hold.end
+    end: hold.end,
+    ...(hold.fieldId !== undefined &&
+      hold.seasonId !== undefined &&
+      building.has(hold.seasonId) && {
+        fieldId: hold.fieldId,
+        seasonId: hold.seasonId
+      })
   }))
+  // The preview names the team of a published practice another team joins,
+  // which need not be one this build schedules.
+  const teamNames = Object.fromEntries(teams.map(t => [t.id, t.name]))
+  const memberNames = new Map(membersOfSeasons.map(t => [t.id, t.name]))
+  for (const { teamId } of fieldBusy) {
+    if (teamId === undefined || teamId in teamNames) continue
+    const name = memberNames.get(teamId)
+    if (name !== undefined) teamNames[teamId] = name
+  }
   const practiceDayHolds: NonNullable<PracticeInput['practiceDayHolds']> = []
   for (const practice of events.practiceDays) {
     addDay(practice.teamId, practice.start, practice.seasonId ?? null)
@@ -292,7 +321,7 @@ export async function practiceInput(
       headCoaches,
       notBefore: now.getTime()
     },
-    teamNames: Object.fromEntries(teams.map(t => [t.id, t.name])),
+    teamNames,
     seasonNames: Object.fromEntries(rows.map(row => [row.id, row.name]))
   }
 }

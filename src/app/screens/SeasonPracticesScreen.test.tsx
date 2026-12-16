@@ -40,6 +40,7 @@ import {
   weekProps
 } from '../../test/weekDom'
 import { dateLabel } from '../components/BlackoutDatesEditor'
+import { HeaderSlotProvider } from '../components/headerSlot'
 import {
   WeekScheduleBlocks,
   type WeekScheduleBlocksProps
@@ -204,6 +205,35 @@ function addFieldPill(): HTMLElement | undefined {
   )
 }
 
+/** The share stepper's name: how many other teams may join a team's slot. */
+const SHARE = 'Number of other teams to share practice time and field'
+
+/** Whether the stepper's button with this name is disabled. */
+const stepperEnd = (label: string): boolean =>
+  document
+    .querySelector(`[role="button"][aria-label="${label}"]`)!
+    .getAttribute('aria-disabled') === 'true'
+
+/** The screen under a header that draws what the screen hands up to it. */
+function UnderHeader({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const [handoff, setHandoff] = useState<React.ReactNode>(null)
+  return (
+    <HeaderSlotProvider
+      headerHeight={48}
+      onHandoff={node => {
+        setHandoff(node)
+      }}
+    >
+      <div data-testid="header">{handoff}</div>
+      {children}
+    </HeaderSlotProvider>
+  )
+}
+
 async function show(client: TeamStationClient): Promise<void> {
   await mount(
     <SeasonPracticesScreen
@@ -221,10 +251,10 @@ describe('season practice settings', () => {
     expect(text()).includes('Step 3: Date windows')
     expect(
       document.querySelector<HTMLInputElement>(
-        'input[aria-label="Prefer same night each week"]'
+        'input[aria-label="Prefer same day each week"]'
       )!.checked
     ).equals(true)
-    await tapLabel('Prefer same night each week')
+    await tapLabel('Prefer same day each week')
     await tapLabel('Example Park/Practice area')
     await press('Practice length')
     await tapLabel('120 minutes')
@@ -443,6 +473,63 @@ describe('season practice settings', () => {
     expect(rowText('Example Park')).equals('✓Example Park')
     expect(text()).not.includes(MAIN_FIELD)
   })
+  it('is titled Schedule Practices, on the page and in the header it scrolls into', async () => {
+    const { client } = fixture()
+    await mount(
+      <UnderHeader>
+        <SeasonPracticesScreen
+          client={client}
+          leagueId="league"
+          seasonId="season"
+        />
+      </UnderHeader>
+    )
+    expect(document.querySelector('[role="heading"]')!.textContent).equals(
+      'Schedule Practices'
+    )
+    expect(text()).includes('Spring')
+    expect(
+      document.querySelector('[data-testid="header"]')!.textContent
+    ).equals('Schedule Practices')
+  })
+  it('steps how many other teams share a practice slot, from 0 to 4, under the same day switch in Step 2’s card', async () => {
+    const { client, read } = fixture()
+    const sent = recorded(client)
+    await show(client)
+    // One card: the length, the switch, then the stepper.
+    const card = document.querySelector(
+      '[role="button"][aria-label="Practice length"]'
+    )!.parentElement!
+    expect(
+      [...card.children].map(row => row.textContent).filter(line => line !== '')
+    ).deep.equals([
+      'Practice length90 minuteschevron_right',
+      'Prefer same day each week',
+      `${SHARE}−0+`
+    ])
+    expect(hasLabel(`${SHARE}: 0`)).equals(true)
+    expect(stepperEnd(`Decrease ${SHARE}`)).equals(true)
+    expect(stepperEnd(`Increase ${SHARE}`)).equals(false)
+    await tapLabel(`Increase ${SHARE}`)
+    expect(read().shareTeams).equals(1)
+    expect(sent.map(([, settings]) => settings.shareTeams)).deep.equals([1])
+    expect(stepperEnd(`Decrease ${SHARE}`)).equals(false)
+    for (const shareTeams of [2, 3, 4]) {
+      await tapLabel(`Increase ${SHARE}`)
+      expect(read().shareTeams).equals(shareTeams)
+    }
+    expect(hasLabel(`${SHARE}: 4`)).equals(true)
+    expect(stepperEnd(`Increase ${SHARE}`)).equals(true)
+    await tapLabel(`Increase ${SHARE}`)
+    expect(sent).length(4)
+    await tapLabel(`Decrease ${SHARE}`)
+    expect(read()).deep.includes({ shareTeams: 3, sameSlot: true })
+    expect(sent).length(5)
+    // The saved share is what the screen opens with again.
+    await unmount()
+    await show(client)
+    expect(hasLabel(`${SHARE}: 3`)).equals(true)
+  })
   it('numbers its four steps, and keeps the rows of its first two readable on a dark card, divided', async () => {
     const { client } = fixture(asPracticeSettings({ fieldIds: ['gone'] }))
     await mount(
@@ -465,7 +552,8 @@ describe('season practice settings', () => {
       'Example Park/Practice area',
       'Example Park/Former field',
       'Practice length',
-      'Prefer same night each week'
+      'Prefer same day each week',
+      SHARE
     ])
       expect(lineColor(line), line).equals('rgb(31, 36, 24)')
     // Each card holds its rows itself, with a divider between each two.
@@ -550,7 +638,7 @@ describe('season practice settings', () => {
       return await save(id, next)
     }
     await tapLabel('Example Park/Practice area')
-    await tapLabel('Prefer same night each week')
+    await tapLabel('Prefer same day each week')
     await tapLabel('Increase Weekday practices per week')
     await tapLabel('Increase Weekday practices per week')
     await act(async () => {
@@ -831,7 +919,7 @@ describe('season practice settings', () => {
         await tapLabel('120 minutes')
       },
       async () => {
-        await tapLabel('Prefer same night each week')
+        await tapLabel('Prefer same day each week')
       },
       async () => {
         await toggleDay(FEB_2, 'Tuesday')

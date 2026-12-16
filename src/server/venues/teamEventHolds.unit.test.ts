@@ -58,24 +58,36 @@ describe('published and hand-made events hold team and field time', () => {
           teamIds: ['local', 'outside'],
           fieldIds: ['field']
         })
+        // A practice's holds name its team, field and season, where it has
+        // them.
         expect(holds.fieldHolds).deep.equals([
           {
             key: 'practice',
             fieldId: 'field',
             start: +start,
             end: +end,
-            practice: true
+            practice: true,
+            seasonId: 'spring',
+            teamId: 'local'
           },
           {
             key: 'visitor',
             fieldId: 'field',
             start: +start,
             end: +start + 3_600_000,
-            practice: true
+            practice: true,
+            teamId: 'visitor'
           }
         ])
         expect(holds.teamHolds).deep.equals([
-          { key: 'practice', teamId: 'local', start: +start, end: +end },
+          {
+            key: 'practice',
+            teamId: 'local',
+            start: +start,
+            end: +end,
+            fieldId: 'field',
+            seasonId: 'spring'
+          },
           {
             key: 'meeting',
             teamId: 'local',
@@ -86,7 +98,8 @@ describe('published and hand-made events hold team and field time', () => {
             key: 'coach',
             teamId: 'outside',
             start: +start,
-            end: +start + 3_600_000
+            end: +start + 3_600_000,
+            fieldId: 'other-field'
           }
         ])
         expect(holds.practiceDays).deep.equals([

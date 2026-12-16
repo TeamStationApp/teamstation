@@ -28,6 +28,14 @@ const practiceSettings = {
       default: 90
     },
     sameSlot: { type: 'boolean', default: true },
+    shareTeams: {
+      type: 'integer',
+      description:
+        'How many other teams of the season may share one practice slot.',
+      minimum: 0,
+      maximum: 4,
+      default: 0
+    },
     blocks: {
       type: 'array',
       maxItems: 20,
@@ -68,6 +76,7 @@ export const savedPractices = {
     'fieldIds',
     'practiceMinutes',
     'sameSlot',
+    'shareTeams',
     'blocks',
     'blackouts',
     'timedBlackouts'

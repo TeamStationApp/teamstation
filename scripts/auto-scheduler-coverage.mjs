@@ -208,7 +208,11 @@ const tsSuites = [
   // Practice Scheduling 4: who owns a venue, and a season's practice saves
   // waited for before their count is read back.
   'src/server/venues/ownership.unit.test.ts',
-  'src/app/screens/practiceSettingsWrites.test.ts'
+  'src/app/screens/practiceSettingsWrites.test.ts',
+  // Practice Scheduling 6: practices that share a slot, built, published and
+  // sent, and the practice settings' share_teams column.
+  'src/server/autoScheduler/practices.integration.test.ts',
+  'src/migrate/migrations/137practiceSettings.integration.test.ts'
 ]
 
 if (unitOnly) {

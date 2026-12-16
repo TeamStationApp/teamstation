@@ -13,6 +13,7 @@ const DRAFT: PracticeSettings = {
   fieldIds: [],
   practiceMinutes: 60,
   sameSlot: false,
+  shareTeams: 0,
   blocks: [],
   blackouts: [],
   timedBlackouts: []

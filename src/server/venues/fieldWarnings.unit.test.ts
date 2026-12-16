@@ -390,3 +390,72 @@ it('names a warning’s field with its venue, or by the venue alone for its venu
     bookings.mock.restore()
   }
 })
+
+it('warns a game over a practice slot two teams share once for each practice, as for any two practices', async () => {
+  const start = new Date('2027-04-10T16:00:00Z')
+  const end = new Date('2027-04-10T17:30:00Z')
+  const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
+  const game = {
+    id: 'game',
+    field_id: 'field',
+    field_size: '50/70',
+    status: 'scheduled' as const,
+    start_at: start,
+    end_at: end,
+    home_team_id: 'home',
+    away_team_id: 'away',
+    timezone: 'UTC'
+  }
+  const shared = (
+    key: string,
+    teamId: string
+  ): calendar.EventHolds['fieldHolds'][number] => ({
+    key,
+    fieldId: 'field',
+    start: +start,
+    end: +end,
+    practice: true,
+    seasonId: 'spring',
+    teamId
+  })
+  const events = mock.method(calendar, 'teamEventHolds', async () => ({
+    teamHolds: [],
+    practiceDays: [],
+    fieldHolds: [shared('hawks', 'one'), shared('owls', 'two')]
+  }))
+  const bookings = mock.method(calendar, 'occupancy', async () => [])
+  try {
+    await withQueryReplies(
+      query =>
+        query.sql.includes('from "venue_fields"')
+          ? [
+              {
+                field_id: 'field',
+                field_name: 'Diamond',
+                name: 'Park',
+                sizes: ['50/70'],
+                timezone: 'UTC',
+                size_switch_minutes: 0,
+                default_windows: weeklyWindow([
+                  { weekday: 6, start: '08:00', end: '19:00' }
+                ]),
+                default_hours: [],
+                default_blackouts: []
+              }
+            ]
+          : [],
+      async db => {
+        const warnings = (await warningsOf(db, [game], clock)).get('game')!
+        expect(
+          warnings.map(warning => [warning.kind, warning.otherRef])
+        ).deep.equals([
+          ['practiceConflict', 'hawks'],
+          ['practiceConflict', 'owls']
+        ])
+      }
+    )
+  } finally {
+    events.mock.restore()
+    bookings.mock.restore()
+  }
+})

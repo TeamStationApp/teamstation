@@ -64,6 +64,10 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   const practiceSettings = ddl.find(sql =>
     sql.includes('create table season_practice_settings')
   )
+  // Up to four other teams of the season may share a practice slot.
+  expect(practiceSettings).includes(
+    'share_teams smallint not null default 0 check (share_teams between 0 and 4)'
+  )
   expect(practiceSettings).includes("blocks jsonb not null default '[]'")
   expect(practiceSettings).includes("blackouts date[] not null default '{}'")
   expect(practiceSettings).includes(

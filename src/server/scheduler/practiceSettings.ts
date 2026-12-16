@@ -27,6 +27,7 @@ export async function practiceSettingsOf(
       'field_ids',
       'practice_minutes',
       'same_slot',
+      'share_teams',
       'blocks',
       'blackouts',
       'timed_blackouts'
@@ -40,6 +41,7 @@ export async function practiceSettingsOf(
           fieldIds: row.field_ids,
           practiceMinutes: row.practice_minutes,
           sameSlot: row.same_slot,
+          shareTeams: row.share_teams,
           blocks: row.blocks,
           blackouts: datesOf(row.blackouts),
           timedBlackouts: row.timed_blackouts ?? []
@@ -83,6 +85,7 @@ export async function savePracticeSettings(
       field_ids: settings.fieldIds,
       practice_minutes: settings.practiceMinutes,
       same_slot: settings.sameSlot,
+      share_teams: settings.shareTeams,
       blocks: JSON.stringify(settings.blocks),
       blackouts: settings.blackouts,
       timed_blackouts: JSON.stringify(settings.timedBlackouts),

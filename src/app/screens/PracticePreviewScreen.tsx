@@ -19,10 +19,50 @@ const reasons = {
   noFieldTime: 'no field time'
 }
 
+/** A practice of the preview, with the names of the teams that share its slot. */
+type SharedPractice = PracticePreview['practices'][number] & {
+  sharedWith: string[]
+}
+
+/**
+ * The names of the other teams in each practice's slot, by its key: the
+ * preview's practices of the same season, field and start, and the published
+ * ones it joins. Grouped once, so each row and the slot it names agree.
+ */
+function sharedNames(preview: PracticePreview): Map<string, string[]> {
+  const slots = new Map<string, string[]>()
+  const slotOf = (practice: PracticePreview['practices'][number]): string =>
+    JSON.stringify([practice.seasonId, practice.fieldId, practice.startAt])
+  for (const practice of preview.practices) {
+    const slot = slotOf(practice)
+    const teams = slots.get(slot)
+    if (teams === undefined) slots.set(slot, [practice.teamId])
+    else teams.push(practice.teamId)
+  }
+  const names = new Map<string, string[]>()
+  for (const practice of preview.practices) {
+    const others = [
+      ...slots.get(slotOf(practice))!,
+      ...(preview.joinedTeamIds?.[practice.key] ?? [])
+    ].filter(team => team !== practice.teamId)
+    names.set(
+      practice.key,
+      [...new Set(others)]
+        .flatMap(team => {
+          const name = preview.teamNames[team]
+          return name === undefined ? [] : [name]
+        })
+        .sort((a, b) => a.localeCompare(b))
+    )
+  }
+  return names
+}
+
 function practicesByWeek(
   preview: PracticePreview
-): Array<[string, PracticePreview['practices']]> {
-  const groups = new Map<string, PracticePreview['practices']>()
+): Array<[string, SharedPractice[]]> {
+  const shared = sharedNames(preview)
+  const groups = new Map<string, SharedPractice[]>()
   for (const practice of preview.practices) {
     const day = gameCalendarDay(
       practice.startAt,
@@ -34,7 +74,7 @@ function practicesByWeek(
       week = []
       groups.set(monday, week)
     }
-    week.push(practice)
+    week.push({ ...practice, sharedWith: shared.get(practice.key)! })
   }
   for (const week of groups.values()) {
     week.sort((a, b) => {
@@ -226,7 +266,10 @@ export function PracticePreviewScreen({
                             ' ' +
                             zoneName(p.startAt, preview.timezones[p.seasonId]) +
                             ' · ' +
-                            preview.fieldNames[p.fieldId]
+                            preview.fieldNames[p.fieldId] +
+                            (p.sharedWith.length === 0
+                              ? ''
+                              : ' · Shared with ' + p.sharedWith.join(', '))
                           }
                           subtitleNumberOfLines={0}
                           detail={preview.seasonNames[p.seasonId]}

@@ -4,6 +4,7 @@ import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 import type { TeamStationClient } from '../../common/api'
 import {
   asPracticeSettings,
+  MAX_SHARE_TEAMS,
   PRACTICE_MINUTES,
   type PracticeBlock,
   type PracticeSettings
@@ -49,6 +50,9 @@ const lengths = Array.from(
   { length: (PRACTICE_MINUTES.max - PRACTICE_MINUTES.min) / 30 + 1 },
   (_, i) => PRACTICE_MINUTES.min + i * 30
 )
+
+/** How many other teams may share a team's practice slot: none up to the most. */
+const shares = Array.from({ length: MAX_SHARE_TEAMS + 1 }, (_, i) => i)
 
 /** `shown` when `next` says the same, so what draws it does not draw again. */
 function kept<T>(shown: T, next: T): T {
@@ -136,7 +140,7 @@ export function SeasonPracticesScreen({
   seasonId: string
 }): React.ReactElement {
   const styles = getStyles(useTheme())
-  const handoff = useTitleHandoff('Practices')
+  const handoff = useTitleHandoff('Schedule Practices')
   const [settings, setSettings] = useState<PracticeSettings>()
   const [fields, setFields] = useState<Field[]>([])
   const [season, setSeason] = useState<{ name: string; start: string }>()
@@ -289,7 +293,7 @@ export function SeasonPracticesScreen({
       <View style={styles.page}>
         <View ref={handoff.ref}>
           <Text accessibilityRole="header" style={styles.title}>
-            Practices
+            Schedule Practices
           </Text>
           {season != null && <Text style={styles.meta}>{season.name}</Text>}
         </View>
@@ -362,10 +366,18 @@ export function SeasonPracticesScreen({
                   }}
                 />
                 <SettingToggleRow
-                  label="Prefer same night each week"
+                  label="Prefer same day each week"
                   value={settings.sameSlot}
                   onChange={sameSlot => {
                     persist(before => ({ ...before, sameSlot }))
+                  }}
+                />
+                <SettingStepperRow
+                  label="Number of other teams to share practice time and field"
+                  steps={shares}
+                  value={settings.shareTeams}
+                  onChange={shareTeams => {
+                    persist(before => ({ ...before, shareTeams }))
                   }}
                 />
               </ListCard>

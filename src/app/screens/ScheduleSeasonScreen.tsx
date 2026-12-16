@@ -50,14 +50,32 @@ function practiceWindowsText(count: number): string {
   return count === 0 ? 'No date windows yet' : plural(count, 'date window')
 }
 
+/** What the practices row says of the season's practice settings. */
+interface PracticesSummary {
+  /** How many practice date windows the season has. */
+  windows: number
+  /** How many other teams may share a team's practice slot. */
+  shareTeams: number
+}
+
+/**
+ * The practices row's whole subtitle: its date windows, then, when the
+ * season's teams share practice slots, how many teams a slot holds.
+ */
+function practicesText({ windows, shareTeams }: PracticesSummary): string {
+  const text = practiceWindowsText(windows)
+  return shareTeams > 0 ? `${text} · ${1 + shareTeams} teams per slot` : text
+}
+
 /**
  * The season's last step, Schedule practices: one row, which opens Schedule
- * Practices, its subtitle the count of the season's practice date windows.
- * The count is read on mount and again each time Schedule Practices, pushed
+ * Practices, its subtitle the count of the season's practice date windows
+ * and, when its teams share practice slots, how many teams a slot holds.
+ * They are read on mount and again each time Schedule Practices, pushed
  * over this screen, pops; a save that screen sent as it closed answers first,
- * and its answer is the count. The row shows its title alone while the count
- * is out or after it failed. The count is this step's own, so reading it
- * draws this row alone.
+ * and its answer is what the row says. The row shows its title alone while
+ * the read is out or after it failed. The summary is this step's own, so
+ * reading it draws this row alone.
  */
 function PracticesStep({
   client,
@@ -70,12 +88,12 @@ function PracticesStep({
   step: number | undefined
   onOpen: () => void
 }): React.JSX.Element {
-  const [windows, setWindows] = useState<number>()
+  const [summary, setSummary] = useState<PracticesSummary>()
   const reveals = useSceneReveals()
   const begin = useLatestRequest()
   useEffect(() => {
     const current = begin()
-    setWindows(undefined)
+    setSummary(undefined)
     practiceSettingsSettled(client, seasonId)
       .then(async saved => {
         if (saved != null || !current()) return saved
@@ -84,7 +102,10 @@ function PracticesStep({
       .then(
         practices => {
           if (practices != null && current())
-            setWindows(practices.blocks.length)
+            setSummary({
+              windows: practices.blocks.length,
+              shareTeams: practices.shareTeams
+            })
         },
         () => undefined
       )
@@ -96,9 +117,7 @@ function PracticesStep({
         <ListCard>
           <ListRow
             title="Schedule practices"
-            subtitle={
-              windows == null ? undefined : practiceWindowsText(windows)
-            }
+            subtitle={summary == null ? undefined : practicesText(summary)}
             onPress={onOpen}
           />
         </ListCard>

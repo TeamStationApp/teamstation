@@ -8,6 +8,7 @@ import { makeId } from '../../../../src/common/ids'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
 import type { ScheduleSettings } from '../../../../src/common/seasonScheduling'
 import type { VenueDetail } from '../../../../src/common/venues'
+import { wallInstant } from '../../../../src/common/weeklyHours'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   buildAndPublishGames,
@@ -282,7 +283,7 @@ async function sameNightAndRotation(ctx: HarnessContext): Promise<void> {
   await publishPracticeRun(web, fixed.id)
   await visit(stagePaths(ids).season(season))
   await openPractices(web)
-  await tapUncovered(web.m, labelCss('Prefer same night each week'))
+  await tapUncovered(web.m, labelCss('Prefer same day each week'))
   await web.page.waitForFunction(
     async (route: string) => {
       const r = await fetch('/api/v1' + route)
@@ -776,6 +777,151 @@ async function gameOnPracticeWarning(ctx: HarnessContext): Promise<void> {
   await web.m.assertNotVisible({ text: 'A practice is booked on .*' })
 }
 
+/**
+ * With the same day preferred, a team whose usual time is taken one week
+ * practices at that week's first free slot, nobody's usual time, and goes
+ * back to its own the week after; the other teams keep theirs.
+ */
+async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx)
+  const { on: calendarDate, web, ids, manifest } = world
+  const season = ids.playoffs
+  const field = must(manifest.ids.practiceNorth, 'practiceNorth')
+  await selectSeasons(world, [season])
+  type Hours = Array<{ weekday: number; start: string; end: string }>
+  const hours = (weekdays: number[]): Hours =>
+    weekdays.map(weekday => ({ weekday, start: '16:00', end: '19:00' }))
+  const settings = (open: Hours): unknown => ({
+    fieldIds: [field],
+    practiceMinutes: 90,
+    sameSlot: true,
+    blocks: [
+      {
+        from: calendarDate('2027-03-01'),
+        until: calendarDate('2027-03-21'),
+        hours: open,
+        weekdayPractices: 1,
+        weekendPractices: 0
+      }
+    ],
+    blackouts: [],
+    timedBlackouts: []
+  })
+  const path = '/seasons/' + season + '/practice-settings'
+  // Thursdays and Fridays first: four slots a week for three teams.
+  await api(web, 'PUT', path, settings(hours([4, 5])))
+  const first = await buildPracticeRun(world)
+  const zone = first.timezones[season]
+  const weekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    weekday: 'short'
+  })
+  const time = new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23'
+  })
+  const at = (startAt: string): string =>
+    weekday.format(new Date(startAt)) + ' ' + time.format(new Date(startAt))
+  const weeks = ['2027-03-01', '2027-03-08', '2027-03-15'].map(calendarDate)
+  const weekOf = (startAt: string): number =>
+    weeks.filter(monday => gameCalendarDay(startAt, zone) >= monday).length
+  /** Each team's day and time, week by week. */
+  const placed = (
+    practices: Array<{ teamId: string; startAt: string }>
+  ): Map<string, string[]> => {
+    const by = new Map<string, string[]>()
+    for (const p of [...practices].sort((a, b) =>
+      a.startAt.localeCompare(b.startAt)
+    )) {
+      expect(weekOf(p.startAt)).within(1, 3)
+      by.set(p.teamId, [...(by.get(p.teamId) ?? []), at(p.startAt)])
+    }
+    return by
+  }
+  const log: string[] = ['$ first build: Thursdays and Fridays']
+  const anchors = placed(first.practices)
+  const teams = Object.keys(first.teamNames)
+  expect(teams).length(3)
+  for (const team of teams) {
+    const times = must(anchors.get(team)?.[0], 'an anchor')
+    expect(anchors.get(team)).deep.equals([times, times, times])
+    log.push(`${first.teamNames[team]}: ${anchors.get(team)!.join(', ')}`)
+  }
+  expect(teams.map(team => anchors.get(team)![0]).sort()).deep.equals([
+    'Fri 16:00',
+    'Thu 16:00',
+    'Thu 17:30'
+  ])
+  const moved = must(
+    teams.find(team => anchors.get(team)![0] === 'Thu 16:00'),
+    'the Thursday 4:00 PM team'
+  )
+  await publishPracticeRun(web, first.id)
+  // Monday to Friday: the second week's first free slot is nobody's.
+  await api(web, 'PUT', path, settings(hours([1, 2, 3, 4, 5])))
+  // A game of two teams from outside the season, with no season of its own,
+  // takes the moved team's usual time in the second week.
+  const neighbour = makeId('team')
+  const game = makeId('game')
+  const thursday = calendarDate('2027-03-11')
+  await sqlRows(
+    ctx,
+    'insert into teams (id, name, league_id) values ($1, $2, $3)',
+    [
+      neighbour,
+      'Gulls ' + manifest.nonce,
+      must(manifest.ids.neighbourLeague, 'the neighbour league')
+    ]
+  )
+  // A game on a field must carry a size. This field lists no sizes, so it
+  // takes any, and the world's own games play at 50/70.
+  await sqlRows(
+    ctx,
+    `insert into games (id, home_team_id, away_team_id, field_id, field_size, start_at, end_at, timezone, status)
+     values ($1, $2, $3, $4, '50/70', $5, $6, $7, 'scheduled')`,
+    [
+      game,
+      ids.team('Visitors'),
+      neighbour,
+      field,
+      new Date(wallInstant(thursday, '16:00', zone)).toISOString(),
+      new Date(wallInstant(thursday, '17:30', zone)).toISOString(),
+      zone
+    ]
+  )
+  log.push(`$ game on ${thursday} 16:00 – 17:30, ${field}`)
+  await clearPracticeCalendar(world, {
+    seasonIds: [season],
+    from: weeks[1],
+    until: calendarDate('2027-03-21'),
+    games: false,
+    practices: true
+  })
+  const again = await buildPracticeRun(world)
+  expect(again.shortfalls).deep.equals([])
+  const refilled = placed(again.practices)
+  log.push('$ second build: Monday to Friday, weeks 2 and 3')
+  for (const team of teams) {
+    const expected =
+      team === moved
+        ? ['Mon 16:00', 'Thu 16:00']
+        : [anchors.get(team)![0], anchors.get(team)![0]]
+    log.push(`${again.teamNames[team]}: ${refilled.get(team)!.join(', ')}`)
+    expect(refilled.get(team), again.teamNames[team]).deep.equals(expected)
+  }
+  expect(
+    again.practices
+      .filter(p => p.teamId === moved)
+      .map(p => [weekOf(p.startAt), p.fieldId])
+  ).deep.equals([
+    [2, field],
+    [3, field]
+  ])
+  writeFileSync(ctx.artifact('same-day-flexible.log'), log.join('\n') + '\n')
+}
+
 export default defineHarness({
   id: 'schedule/practices/build',
   title:
@@ -801,12 +947,16 @@ export default defineHarness({
     'src/server/autoScheduler/practices.ts',
     'src/server/venues/occupancy.ts',
     'src/server/venues/fieldWarnings.ts',
-    'src/app/screens/EventInfoTab.tsx'
+    'src/app/screens/EventInfoTab.tsx',
+    'src/common/practiceScheduler/buildPractices.ts',
+    'src/common/practiceScheduler/practiceCandidates.ts',
+    'src/server/autoScheduler/practiceInput.ts'
   ],
   scenarios: {
     'publish-and-shortfalls': publishAndShortfalls,
     'same-night-and-rotation': sameNightAndRotation,
     'head-coach-across-leagues': headCoachAcrossLeagues,
-    'game-on-practice-warning': gameOnPracticeWarning
+    'game-on-practice-warning': gameOnPracticeWarning,
+    'same-day-flexible': sameDayFlexible
   }
 })

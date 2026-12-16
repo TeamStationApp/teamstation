@@ -7,9 +7,13 @@ import { makeId } from '../../common/ids'
 import {
   asPracticeResult,
   type PracticePreparation,
-  type PracticePreview
+  type PracticePreview,
+  type PracticeResult
 } from '../../common/practicePreviews'
-import { practiceConflicts } from '../../common/practiceScheduler/buildPractices'
+import {
+  practiceConflicts,
+  type PracticeInput
+} from '../../common/practiceScheduler/buildPractices'
 import type { Actor } from '../auth/sessions'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
@@ -48,6 +52,43 @@ async function previewRow(
   return row
 }
 
+/**
+ * For each placed practice that joins a published practice of its season,
+ * at the same field and start, the teams of the practices it joins. Those
+ * published practices are the input's field holds that name their team.
+ */
+function joinedTeamIds(
+  input: PracticeInput,
+  result: PracticeResult
+): Record<string, string[]> {
+  const published = new Map<string, string[]>()
+  for (const { seasonId, teamId, fieldId, start } of input.fieldBusy) {
+    if (seasonId === undefined || teamId === undefined) continue
+    const key = JSON.stringify([seasonId, fieldId, start])
+    const teams = published.get(key)
+    if (teams === undefined) published.set(key, [teamId])
+    else if (!teams.includes(teamId)) teams.push(teamId)
+  }
+  const shares = new Map(
+    input.seasons.map(season => [season.id, season.settings.shareTeams])
+  )
+  const joined: Record<string, string[]> = {}
+  for (const practice of result.practices) {
+    const teams = published
+      .get(
+        JSON.stringify([
+          practice.seasonId,
+          practice.fieldId,
+          Date.parse(practice.startAt)
+        ])
+      )
+      ?.filter(team => team !== practice.teamId)
+      .slice(0, shares.get(practice.seasonId) ?? 0)
+    if (teams != null && teams.length > 0) joined[practice.key] = teams
+  }
+  return joined
+}
+
 function view(row: Row): PracticePreview {
   if (row.status === 'building')
     throw conflict('The device has not finished building practices')
@@ -65,7 +106,8 @@ function view(row: Row): PracticePreview {
     ),
     timezones: Object.fromEntries(
       snapshot.input.seasons.map(s => [s.id, s.timezone])
-    )
+    ),
+    joinedTeamIds: joinedTeamIds(snapshot.input, result)
   }
 }
 

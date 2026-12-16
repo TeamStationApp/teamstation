@@ -84,7 +84,16 @@ export function practicePreviewPaths(
       ),
       fields: array(object({ id: string, name: string, availability })),
       fieldBusy: array(
-        object({ fieldId: string, start: integer, end: integer })
+        object(
+          {
+            fieldId: string,
+            start: integer,
+            end: integer,
+            seasonId: string,
+            teamId: string
+          },
+          ['seasonId', 'teamId']
+        )
       ),
       practiceDayHolds: array(
         object({ teamId: string, start: integer, end: integer })
@@ -97,9 +106,11 @@ export function practicePreviewPaths(
             teamIds: array(string),
             start: integer,
             end: integer,
-            game: { type: 'boolean' }
+            game: { type: 'boolean' },
+            fieldId: string,
+            seasonId: string
           },
-          ['game']
+          ['game', 'fieldId', 'seasonId']
         )
       ),
       headCoaches: dictionary(string),
@@ -159,7 +170,8 @@ export function practicePreviewPaths(
       'teamNames',
       'seasonNames',
       'fieldNames',
-      'timezones'
+      'timezones',
+      'joinedTeamIds'
     ],
     properties: {
       ...result.properties,
@@ -169,7 +181,13 @@ export function practicePreviewPaths(
       teamNames: names,
       seasonNames: names,
       fieldNames: names,
-      timezones: names
+      timezones: names,
+      joinedTeamIds: {
+        type: 'object',
+        description:
+          'For each placed practice, by its key, that joins a published practice of its season at the same field and start: the teams of those practices.',
+        additionalProperties: array(string)
+      }
     }
   }
   const success = {

@@ -5,6 +5,7 @@ import { addDays } from './calendarDates'
 import {
   asPracticeSettings,
   checkPracticeHorizon,
+  MAX_SHARE_TEAMS,
   PRACTICE_MINUTES
 } from './practiceSettings'
 
@@ -28,11 +29,12 @@ describe('a season’s practice settings', () => {
     }).to.throw('731 days')
   })
 
-  it('defaults to 90 minutes, the same night, no selected fields and no blocks', () => {
+  it('defaults to 90 minutes, the same day, no shared slots, no selected fields and no blocks', () => {
     expect(asPracticeSettings({})).deep.equals({
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
+      shareTeams: 0,
       blocks: [],
       blackouts: [],
       timedBlackouts: []
@@ -41,13 +43,24 @@ describe('a season’s practice settings', () => {
       asPracticeSettings({
         fieldIds: ['outfield', 'diamond', 'outfield'],
         practiceMinutes: 240,
-        sameSlot: false
+        sameSlot: false,
+        shareTeams: 4
       })
     ).deep.includes({
       fieldIds: ['outfield', 'diamond'],
       practiceMinutes: PRACTICE_MINUTES.max,
-      sameSlot: false
+      sameSlot: false,
+      shareTeams: MAX_SHARE_TEAMS
     })
+  })
+  it('shares a slot with from 0 to 4 other teams, in whole teams', () => {
+    for (const shareTeams of [0, 1, 4])
+      expect(asPracticeSettings({ shareTeams }).shareTeams).equals(shareTeams)
+    for (const shareTeams of [-1, 5, 1.5, '1', null, true])
+      expect(() => asPracticeSettings({ shareTeams })).throws(
+        TypeError,
+        'Choose from 0 to 4 other teams to share a practice'
+      )
   })
   it('keeps independent preseason and postseason blocks in chronological order with inclusive end dates', () => {
     const early = { ...block, from: '2026-10-01', until: '2026-12-31' }
@@ -86,7 +99,9 @@ describe('a season’s practice settings', () => {
         'practice fields'
       )
     expect(() => asPracticeSettings(null)).throws('practice settings')
-    expect(() => asPracticeSettings({ sameSlot: 1 })).throws('same night')
+    expect(() => asPracticeSettings({ sameSlot: 1 })).throws(
+      'Choose whether to prefer the same day each week'
+    )
     for (const blocks of [null, Array(21).fill(block)])
       expect(() => asPracticeSettings({ blocks })).throws(
         '20 practice date windows'

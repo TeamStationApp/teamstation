@@ -164,6 +164,7 @@ describe('api client scheduling setup', () => {
       fieldIds: [],
       practiceMinutes: 90,
       sameSlot: true,
+      shareTeams: 0,
       blocks: [],
       blackouts: [],
       timedBlackouts: []

@@ -6,9 +6,12 @@ import { checkPracticeHorizon } from '../practiceSettings'
 import { wallInstant } from '../weeklyHours'
 import {
   BusyTimes,
+  fieldFree,
+  joinable,
   type PracticeWeek,
   practiceWeekSteps,
   type Slot,
+  SlotHolds,
   type SubmittedPracticeDates
 } from './practiceCandidates'
 import type {
@@ -20,22 +23,46 @@ import type {
 
 export type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
 
-/** Fields, team calendars, and the calendars shared by teams with the same head coach. */
+type Season = PracticeInput['seasons'][number]
+
+/** How a team may take a slot: on a free field, joining its season's teams there, or not at all. */
+type Taking = 'free' | 'join' | undefined
+
+/**
+ * Fields, team calendars, and the calendars shared by teams with the same
+ * head coach. The practice slots of the seasons being placed are held apart
+ * from what closes a field or a coach's time whole, so teams of one season
+ * may share a slot up to its share.
+ */
 class PracticeCalendar {
-  readonly fields = new BusyTimes()
+  readonly fields = new SlotHolds()
   private readonly practiceDays = new BusyTimes()
   private readonly teams = new BusyTimes()
-  private readonly coaches = new BusyTimes()
+  private readonly coaches = new SlotHolds()
   private readonly gameDaysByField = new Map<string, BusyTimes>()
   private readonly datesByZone = new Map<string, Map<string, Set<string>>>()
+  /** The seasons being placed. */
+  private readonly placed: Set<string>
 
-  constructor(private readonly input: PracticeInput) {}
+  constructor(private readonly input: PracticeInput) {
+    this.placed = new Set(input.seasons.map(season => season.id))
+  }
 
   *load(): Generator<void, void> {
     const input = this.input
     for (const hold of input.fieldBusy) {
       yield
-      this.fields.add(hold.fieldId, hold.start, hold.end)
+      // A published practice of a season being placed is one team in its
+      // slot; anything else holds the field whole.
+      if (hold.seasonId !== undefined && this.placed.has(hold.seasonId))
+        this.fields.hold(
+          hold.fieldId,
+          hold.start,
+          hold.end,
+          hold.seasonId,
+          hold.fieldId
+        )
+      else this.fields.close(hold.fieldId, hold.start, hold.end)
     }
     for (const hold of input.practiceDayHolds ?? []) {
       yield
@@ -50,7 +77,26 @@ class PracticeCalendar {
     }
     for (const hold of input.teamBusy) {
       yield
-      for (const team of hold.teamIds) this.holdTeam(team, hold.start, hold.end)
+      for (const team of hold.teamIds) {
+        this.teams.add(team, hold.start, hold.end)
+        const coach = this.input.headCoaches[team]
+        if (coach === undefined) continue
+        // The coach of a published practice of a season being placed holds
+        // its slot, which another of the coach's teams may share.
+        if (
+          hold.fieldId !== undefined &&
+          hold.seasonId !== undefined &&
+          this.placed.has(hold.seasonId)
+        )
+          this.coaches.hold(
+            coach,
+            hold.start,
+            hold.end,
+            hold.seasonId,
+            hold.fieldId
+          )
+        else this.coaches.close(coach, hold.start, hold.end)
+      }
       if (hold.game !== true) continue
       // Publishing this practice first would reserve its field-local day against games.
       // A game ending at midnight occupies only the previous day.
@@ -75,14 +121,24 @@ class PracticeCalendar {
     }
   }
 
-  private holdTeam(team: string, start: number, end: number): void {
-    this.teams.add(team, start, end)
+  /**
+   * Whether the team's head coach is free then: nothing of the coach's holds
+   * the time, or it is the very slot, on the same field, that another of the
+   * coach's teams of the season holds.
+   */
+  private coachFree(team: string, slot: Slot, season: Season): boolean {
     const coach = this.input.headCoaches[team]
-    if (coach !== undefined) this.coaches.add(coach, start, end)
+    if (coach === undefined) return true
+    const held = this.coaches.meets(coach, slot.start, slot.end)
+    return (
+      held === undefined ||
+      (held !== null &&
+        held.seasonId === season.id &&
+        held.fieldId === slot.fieldId)
+    )
   }
 
-  teamFree(team: string, slot: Slot): boolean {
-    const coach = this.input.headCoaches[team]
+  teamFree(team: string, slot: Slot, season: Season): boolean {
     return (
       this.datesByZone.get(slot.timezone)!.get(team)?.has(slot.date) !== true &&
       this.gameDaysByField
@@ -90,20 +146,34 @@ class PracticeCalendar {
         .free(team, slot.start, slot.start + 1) &&
       this.practiceDays.free(team, slot.start, slot.start + 1) &&
       this.teams.free(team, slot.start, slot.end) &&
-      (coach === undefined || this.coaches.free(coach, slot.start, slot.end))
+      this.coachFree(team, slot, season)
     )
   }
 
-  free(team: string, slot: Slot): boolean {
-    return (
-      this.teamFree(team, slot) &&
-      this.fields.free(slot.fieldId, slot.start, slot.end)
-    )
+  /** How a team of `season` may take the slot, if it may. */
+  taking(team: string, slot: Slot, season: Season): Taking {
+    if (!this.teamFree(team, slot, season)) return undefined
+    const held = this.fields.meets(slot.fieldId, slot.start, slot.end)
+    if (held === undefined) return 'free'
+    return held !== null && joinable(held, season) ? 'join' : undefined
   }
 
-  reserve(team: string, slot: Slot): void {
-    this.fields.add(slot.fieldId, slot.start, slot.end)
-    this.holdTeam(team, slot.start, slot.end)
+  free(team: string, slot: Slot, season: Season): boolean {
+    return this.taking(team, slot, season) !== undefined
+  }
+
+  reserve(team: string, slot: Slot, season: Season): void {
+    this.fields.hold(
+      slot.fieldId,
+      slot.start,
+      slot.end,
+      season.id,
+      slot.fieldId
+    )
+    this.teams.add(team, slot.start, slot.end)
+    const coach = this.input.headCoaches[team]
+    if (coach !== undefined)
+      this.coaches.hold(coach, slot.start, slot.end, season.id, slot.fieldId)
     if (this.datesByZone.size > 1)
       this.practiceDays.add(
         team,
@@ -258,12 +328,24 @@ function* chooseSlot(
   let bestAnchor = Infinity
   let bestTime = Infinity
   let bestDay = Infinity
+  // A slot another team of the season holds is joined only when the week has
+  // no free one left: the anchor's first, then the earliest.
+  let join: Slot | undefined
+  let joinAnchor = Infinity
   for (const [index, slot] of week.slots.entries()) {
     if (index % 128 === 0) yield
-    if (!calendar.free(team, slot)) continue
+    const taking = calendar.taking(team, slot, week.season)
+    if (taking === undefined) continue
     const sameTime =
       anchor?.weekday === slot.weekday && slot.minute === anchor.minute
     const anchorRank = sameTime ? (slot.fieldId === anchor.fieldId ? 0 : 1) : 2
+    if (taking === 'join') {
+      if (anchorRank < joinAnchor) {
+        join = slot
+        joinAnchor = anchorRank
+      }
+      continue
+    }
     const timeCount = week.season.settings.sameSlot
       ? 0
       : slot.minute < LATE_START
@@ -290,7 +372,7 @@ function* chooseSlot(
         break
     }
   }
-  return best
+  return best ?? join
 }
 
 function* shortage(
@@ -300,7 +382,16 @@ function* shortage(
   if (week.dates > 0 && week.dates === week.blackouts) return 'blackout'
   for (const [index, slot] of week.slots.entries()) {
     if (index % 128 === 0) yield
-    if (calendar.fields.free(slot.fieldId, slot.start, slot.end))
+    // A slot the season's teams may still join is field time too.
+    if (
+      fieldFree(
+        calendar.fields,
+        week.season,
+        slot.fieldId,
+        slot.start,
+        slot.end
+      )
+    )
       return 'teamBusy'
   }
   return 'noFieldTime'
@@ -333,7 +424,7 @@ function* demands(
       yield
       for (const [index, slot] of week.slots.entries()) {
         if (index % 128 === 0) yield
-        if (calendar.free(team, slot)) available++
+        if (calendar.free(team, slot, week.season)) available++
       }
       result.push({ team, week, available, rotation: ranks.get(team)! })
     }
@@ -387,7 +478,7 @@ export function* buildPracticeSteps(
         if (occupied.has(ordinal)) continue
         const slot = yield* chooseSlot(week, team, ordinal, history, calendar)
         if (slot === undefined) break
-        calendar.reserve(team, slot)
+        calendar.reserve(team, slot, week.season)
         placed++
         history.anchors[ordinal] ??= slot
         countStart(history, slot.weekday, slot.minute)
@@ -483,7 +574,7 @@ export function practiceConflicts(
       !choice.week.season.teamIds.includes(practice.teamId) ||
       Date.parse(practice.endAt) !== choice.slot.end ||
       keys.has(practice.key) ||
-      !calendar.free(practice.teamId, choice.slot)
+      !calendar.free(practice.teamId, choice.slot, choice.week.season)
     ) {
       stale.push(practice.key)
       continue
@@ -503,7 +594,7 @@ export function practiceConflicts(
     }
     keys.add(practice.key)
     counts.set(key, count + 1)
-    calendar.reserve(practice.teamId, choice.slot)
+    calendar.reserve(practice.teamId, choice.slot, choice.week.season)
   }
   return stale
 }

@@ -16,6 +16,8 @@ export interface PracticeSettings {
   fieldIds: string[]
   practiceMinutes: number
   sameSlot: boolean
+  /** How many other teams of the season may share one practice slot. */
+  shareTeams: number
   blocks: PracticeBlock[]
   /** Days closed to the season's practices in every date window. */
   blackouts: string[]
@@ -23,6 +25,9 @@ export interface PracticeSettings {
 }
 
 export const PRACTICE_MINUTES = { min: 30, max: 240 } as const
+
+/** At most this many other teams share a team's practice slot. */
+export const MAX_SHARE_TEAMS = 4
 
 /** Limit expanded calendar dates, including partial weeks, while allowing gaps between blocks. */
 export function checkPracticeHorizon(blocks: PracticeBlock[]): void {
@@ -73,6 +78,7 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
     fieldIds = [],
     practiceMinutes = 90,
     sameSlot = true,
+    shareTeams = 0,
     blocks: supplied = [],
     blackouts = [],
     timedBlackouts = []
@@ -96,7 +102,16 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
       'Choose a practice length from 30 to 240 minutes in 30-minute steps'
     )
   if (typeof sameSlot !== 'boolean')
-    throw new TypeError('Choose whether to prefer the same night each week')
+    throw new TypeError('Choose whether to prefer the same day each week')
+  if (
+    typeof shareTeams !== 'number' ||
+    !Number.isInteger(shareTeams) ||
+    shareTeams < 0 ||
+    shareTeams > MAX_SHARE_TEAMS
+  )
+    throw new TypeError(
+      `Choose from 0 to ${MAX_SHARE_TEAMS} other teams to share a practice`
+    )
   if (!Array.isArray(supplied) || supplied.length > 20)
     throw new TypeError('Choose at most 20 practice date windows')
   const blocks = supplied
@@ -110,6 +125,7 @@ export function asPracticeSettings(raw: unknown): PracticeSettings {
     fieldIds: [...new Set(fieldIds)],
     practiceMinutes,
     sameSlot,
+    shareTeams,
     blocks,
     blackouts: asBlackouts(blackouts),
     timedBlackouts: asTimedBlackouts(timedBlackouts)

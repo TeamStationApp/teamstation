@@ -51,8 +51,15 @@ const open: PracticePreview = {
       placed: 1,
       cause: 'noFieldTime'
     }
-  ]
+  ],
+  joinedTeamIds: {}
 }
+/** Each practice row's subtitle after its field, in page order. */
+const afterField = (): string[] =>
+  [...document.querySelectorAll('[dir="auto"]')]
+    .map(node => node.textContent ?? '')
+    .filter(line => line.includes(' · North diamond'))
+    .map(line => line.slice(line.indexOf(' · North diamond') + 16))
 async function show(
   overrides: Partial<TeamStationClient> = {},
   onDiscarded = (): void => {}
@@ -91,6 +98,43 @@ describe('practice preview screen', () => {
     expect(page.indexOf('WEEK OF MAR 8')).greaterThan(
       page.indexOf('Sunday, March 7')
     )
+  })
+  it('names the other teams in each shared slot, and the published practices a practice joins', async () => {
+    const at = (
+      key: string,
+      teamId: string,
+      day: string
+    ): PracticePreview['practices'][number] => ({
+      key,
+      seasonId: 's',
+      teamId,
+      fieldId: 'f',
+      startAt: `2027-03-${day}T21:00:00.000Z`,
+      endAt: `2027-03-${day}T22:30:00.000Z`
+    })
+    const shared: PracticePreview = {
+      ...open,
+      teamNames: { a: 'Hawks', b: 'Bears', c: 'Owls', d: 'Terns' },
+      practices: [
+        at('a1', 'a', '08'),
+        at('b1', 'b', '08'),
+        at('c1', 'c', '08'),
+        at('a2', 'a', '09'),
+        at('b2', 'b', '10')
+      ],
+      shortfalls: [],
+      // Bears' second practice joins the Terns' published one.
+      joinedTeamIds: { b2: ['d'] }
+    }
+    await show({ practicePreview: async () => shared })
+    // Bears, then Hawks, then Owls, each by time.
+    expect(afterField()).deep.equals([
+      ' · Shared with Hawks, Owls',
+      ' · Shared with Terns',
+      ' · Shared with Bears, Owls',
+      '',
+      ' · Shared with Bears, Hawks'
+    ])
   })
   it('publishes and displays the saved status without offering to publish it again', async () => {
     const writes: string[] = []

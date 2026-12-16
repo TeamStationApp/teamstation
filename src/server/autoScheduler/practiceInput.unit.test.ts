@@ -347,6 +347,123 @@ describe('practice preparation calendar', () => {
       }
     )
   })
+  it('names the season and team of a published practice of a season it places, on its field and its coach’s hold, and no other season’s', async () => {
+    mock.method(setup, 'seasonRows', async () => [ownSeason])
+    // The administrator schedules the Hawks alone; the Owls are the
+    // season's too.
+    mock.method(access, 'roleScopes', async () => ({
+      isAdmin: false,
+      admin: {
+        leagueIds: new Set(),
+        seasonIds: new Set(),
+        teamIds: new Set(['mine'])
+      },
+      coach: { teamIds: new Set() },
+      assistant: { teamIds: new Set() }
+    }))
+    mock.method(settings, 'practiceSettingsOf', async () => ({
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      shareTeams: 1,
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
+    }))
+    mock.method(calendar, 'occupancy', async () => [])
+    mock.method(calendar, 'teamEventHolds', async () => ({
+      fieldHolds: [
+        {
+          key: 'owls',
+          fieldId: 'f',
+          start: 10,
+          end: 20,
+          practice: true,
+          seasonId: 's',
+          teamId: 'joined'
+        },
+        {
+          key: 'elsewhere',
+          fieldId: 'f',
+          start: 10,
+          end: 20,
+          practice: true,
+          seasonId: 'other',
+          teamId: 'visitor'
+        },
+        { key: 'loose', fieldId: 'f', start: 30, end: 40, practice: true }
+      ],
+      teamHolds: [
+        {
+          key: 'hawks',
+          teamId: 'mine',
+          start: 10,
+          end: 20,
+          fieldId: 'f',
+          seasonId: 's'
+        },
+        {
+          key: 'away',
+          teamId: 'mine',
+          start: 50,
+          end: 60,
+          fieldId: 'g',
+          seasonId: 'other'
+        },
+        { key: 'hand-made', teamId: 'mine', start: 70, end: 80, fieldId: 'g' },
+        { key: 'meeting', teamId: 'mine', start: 90, end: 100 }
+      ],
+      practiceDays: []
+    }))
+    await withQueryReplies(
+      [
+        [
+          'from "season_teams"',
+          [
+            { id: 'mine', name: 'Hawks', season_id: 's' },
+            { id: 'joined', name: 'Owls', season_id: 's' }
+          ]
+        ],
+        [
+          'from "league_schedule_setups"',
+          [{ avoid_head_coach_conflicts: false }]
+        ]
+      ],
+      async db => {
+        const { input, teamNames } = await practiceInput(
+          db,
+          actor,
+          'L',
+          ['s'],
+          clock
+        )
+        expect(input.seasons[0].teamIds).deep.equals(['mine'])
+        expect(input.fieldBusy).deep.equals([
+          { fieldId: 'f', start: 10, end: 20, seasonId: 's', teamId: 'joined' },
+          { fieldId: 'f', start: 10, end: 20 },
+          { fieldId: 'f', start: 30, end: 40 }
+        ])
+        expect(input.teamBusy).deep.equals([
+          {
+            teamIds: ['mine'],
+            start: 10,
+            end: 20,
+            fieldId: 'f',
+            seasonId: 's'
+          },
+          { teamIds: ['mine'], start: 50, end: 60 },
+          { teamIds: ['mine'], start: 70, end: 80 },
+          { teamIds: ['mine'], start: 90, end: 100 }
+        ])
+        // The joined practice's team is named, though the build does not
+        // schedule it.
+        expect(teamNames).deep.equals({ mine: 'Hawks', joined: 'Owls' })
+        const safe = JSON.stringify(practiceDeviceInput(input))
+        for (const outside of ['visitor', 'other'])
+          expect(safe).not.includes(outside)
+      }
+    )
+  })
   it('skips the coach and game buffer queries when the league turns the rule off and there are no games', async () => {
     mock.method(setup, 'seasonRows', async () => [ownSeason])
     mock.method(settings, 'practiceSettingsOf', async () => ({

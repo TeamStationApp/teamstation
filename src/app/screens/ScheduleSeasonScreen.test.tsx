@@ -1166,11 +1166,15 @@ const MAIN: SetupField = {
   ours: false
 }
 
-/** The season's practice settings, with `windows` practice date windows. */
-const practices = (windows: number): PracticeSettings => ({
+/**
+ * The season's practice settings, with `windows` practice date windows and
+ * `shareTeams` other teams to a practice slot.
+ */
+const practices = (windows: number, shareTeams = 0): PracticeSettings => ({
   fieldIds: [],
   practiceMinutes: 60,
   sameSlot: false,
+  shareTeams,
   blocks: Array.from({ length: windows }, (_, index) => ({
     from: `2027-0${3 + index}-01`,
     until: `2027-0${3 + index}-28`,
@@ -1513,6 +1517,26 @@ describe('a season’s steps', () => {
     ])
   })
 
+  it('says how many teams a slot holds in Step 6’s row when the season’s teams share practice slots', async () => {
+    const said: Array<string | null | undefined> = []
+    for (const [windows, shareTeams] of [
+      [2, 1],
+      [0, 4],
+      [2, 0]
+    ]) {
+      const record = practicesClient(windows)
+      record.stored = practices(windows, shareTeams)
+      await showSteps(record.client)
+      said.push(practicesRow())
+      await unmount()
+    }
+    expect(said).deep.equals([
+      'Schedule practices, 2 date windows · 2 teams per slot',
+      'Schedule practices, No date windows yet · 5 teams per slot',
+      'Schedule practices, 2 date windows'
+    ])
+  })
+
   it('shows Step 6’s title alone while its read is out and after it fails, and reads again on each reveal', async () => {
     const record = practicesClient(1)
     record.holdReads = true
@@ -1562,14 +1586,16 @@ describe('a season’s steps', () => {
     expect(practicesRow()).equals('Schedule practices, No date windows yet')
     // Schedule Practices pops with its save still out.
     await cover()
-    const saving = savePracticeDraft(record.client, 'sea_a', practices(2))
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(2, 1))
     await uncover()
     expect(record.reads).equals(1)
     expect(practicesRow()).equals('Schedule practices')
     await record.saves[0].answer()
     await saving
     expect(record.reads).equals(1)
-    expect(practicesRow()).equals('Schedule practices, 2 date windows')
+    expect(practicesRow()).equals(
+      'Schedule practices, 2 date windows · 2 teams per slot'
+    )
   })
 
   it('reads nothing for a screen left while a practice save was on its way', async () => {

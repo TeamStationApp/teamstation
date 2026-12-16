@@ -1,4 +1,11 @@
-import { asArray, asNumber, asObject, asString, asUnknown } from 'cleaners'
+import {
+  asArray,
+  asNumber,
+  asObject,
+  asOptional,
+  asString,
+  asUnknown
+} from 'cleaners'
 
 import { asLiteral } from './asLiteral'
 import { asCalendarDate } from './groupCreation'
@@ -68,6 +75,12 @@ export interface PracticePreview extends PracticeResult {
   seasonNames: Record<string, string>
   fieldNames: Record<string, string>
   timezones: Record<string, string>
+  /**
+   * For each placed practice, by its key, that joins a published practice of
+   * its season in the same slot: the teams of those published practices.
+   * A server from before shared slots leaves it out.
+   */
+  joinedTeamIds?: Record<string, string[]>
 }
 
 /** The input comes from this league's authorized calendar, as for a game preparation. */
@@ -82,7 +95,8 @@ const previewInfo = asObject({
   teamNames: asObject(asString),
   seasonNames: asObject(asString),
   fieldNames: asObject(asString),
-  timezones: asObject(asString)
+  timezones: asObject(asString),
+  joinedTeamIds: asOptional(asObject(asArray(asString)), {})
 })
 export function asPracticePreview(raw: unknown): PracticePreview {
   return { ...previewInfo(raw), ...asPracticeResult(raw) }
