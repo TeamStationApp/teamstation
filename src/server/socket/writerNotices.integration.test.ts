@@ -20,6 +20,7 @@ import {
   type ScreenScopeNotices
 } from '../../test/screenScopeNotices'
 import { attachGameSocket, type GameSocketHandle } from './gameSocket'
+import { announceNotedScopes } from './syncRevision'
 
 /**
  * The writes that change what home, schedule and an event show, each heard
@@ -40,6 +41,9 @@ describe('notices from the writes', function () {
   const gameId = makeId('game')
   /** A game nobody has scored. */
   const unscored = makeId('game')
+  /** A game only `screensSettled` names. */
+  const barrierGame = makeId('game')
+  let probe: ScopeSocket | undefined
   const user = (id: number): string => userIdOfGumbo(id)
 
   before(async () => {
@@ -47,7 +51,7 @@ describe('notices from the writes', function () {
     await f.h.db
       .insertInto('games')
       .values(
-        [gameId, unscored].map(id => ({
+        [gameId, unscored, barrierGame].map(id => ({
           id,
           home_team_id: f.teamA,
           away_team_id: f.standaloneTeam,
@@ -119,7 +123,39 @@ describe('notices from the writes', function () {
     return opened
   }
 
-  /** Long enough for the worker's window to have passed. */
+  /**
+   * Waits until every notice committed so far has chosen the screens it
+   * tells, so a screen subscribed after this hears nothing written before.
+   * The worker starts each notice's delivery in commit order, and a delivery
+   * chooses its screens before it reads anything: once this notice's frame
+   * reaches the probe, each before it has chosen.
+   */
+  const screensSettled = async (): Promise<void> => {
+    if (probe == null) {
+      probe = await scopeSocket(101)
+      expect(
+        await probe.ask({
+          type: 'subscribe',
+          scope: 'event',
+          gameId: barrierGame
+        })
+      ).deep.include({ type: 'subscribed', scope: 'event' })
+    }
+    const from = probe.frames.length
+    await f.h.db.transaction().execute(async trx => {
+      await announceNotedScopes(trx, { gameId: barrierGame })
+    })
+    await probe.heard(from, {
+      type: 'changed',
+      scope: 'event',
+      gameId: barrierGame
+    })
+  }
+
+  /**
+   * Long enough for the worker's window to have passed: for checking that
+   * nothing more came, once what should come has.
+   */
   const quiet = async (): Promise<void> => {
     await new Promise(resolve => setTimeout(resolve, 400))
   }
@@ -275,6 +311,7 @@ describe('notices from the writes', function () {
   })
 
   it('tells a team’s rename to a schedule that sees the team, and to no other (Team rename)', async function () {
+    await screensSettled()
     const sees = await scopeSocket(101)
     const others = await scopeSocket(102)
     const nobody = await scopeSocket(104)
@@ -282,12 +319,11 @@ describe('notices from the writes', function () {
       expect(
         await each.ask({ type: 'subscribe', scope: 'schedule' })
       ).deep.include({ type: 'subscribed' })
-    // What earlier tests committed has been told by now.
-    await quiet()
     const from = [sees, others, nobody].map(each => each.frames.length)
     const mark = notices.mark()
     await ok('PUT', `/groups/team/${f.teamA}`, { name: 'Demo Falcons' }, 101)
     await notices.named(mark, { teamId: f.teamA })
+    await sees.heard(from[0], { type: 'changed', scope: 'schedule' })
     await quiet()
     expect(sees.changes(from[0])).deep.equals([
       { type: 'changed', scope: 'schedule' }
@@ -297,11 +333,11 @@ describe('notices from the writes', function () {
   })
 
   it('tells the receiving team’s schedule of a new game proposed to it, and of its withdrawal', async function () {
+    await screensSettled()
     const receiving = await scopeSocket(102)
     expect(
       await receiving.ask({ type: 'subscribe', scope: 'schedule' })
     ).deep.include({ type: 'subscribed' })
-    await quiet()
     let from = receiving.frames.length
     let mark = notices.mark()
     const proposed = await ok(
@@ -330,7 +366,7 @@ describe('notices from the writes', function () {
     expect(request.status).equals('pending')
     expect(request.gameId).equals(null)
     await notices.named(mark, { teamId: f.teamB })
-    await quiet()
+    await receiving.heard(from, { type: 'changed', scope: 'schedule' })
     expect(receiving.changes(from)).deep.include({
       type: 'changed',
       scope: 'schedule'
@@ -339,7 +375,7 @@ describe('notices from the writes', function () {
     mark = notices.mark()
     await ok('POST', `/game-requests/${request.id}/withdraw`, {}, 101)
     await notices.named(mark, { teamId: f.teamB })
-    await quiet()
+    await receiving.heard(from, { type: 'changed', scope: 'schedule' })
     expect(receiving.changes(from)).deep.include({
       type: 'changed',
       scope: 'schedule'
@@ -405,6 +441,7 @@ describe('notices from the writes', function () {
   })
 
   it('tells only those who can see a game of its play (Visibility)', async function () {
+    await screensSettled()
     const event = await scopeSocket(101)
     const home = await scopeSocket(103)
     const stranger = await scopeSocket(104)
@@ -417,11 +454,22 @@ describe('notices from the writes', function () {
     expect(
       await stranger.ask({ type: 'subscribe', scope: 'schedule' })
     ).deep.include({ type: 'subscribed' })
-    await quiet()
     const from = [event, home, stranger].map(each => each.frames.length)
     const mark = notices.mark()
     await ok('POST', `/games/${gameId}/events`, livePost(3), 101)
     await notices.named(mark, { gameId })
+    await event.heard(from[0], {
+      type: 'changed',
+      scope: 'event',
+      gameId,
+      byPost: true
+    })
+    await home.heard(from[1], {
+      type: 'changed',
+      scope: 'home',
+      gameId,
+      byPost: true
+    })
     await quiet()
     expect(event.changes(from[0])).deep.equals([
       { type: 'changed', scope: 'event', gameId, byPost: true }
@@ -434,11 +482,11 @@ describe('notices from the writes', function () {
   })
 
   it('sends two plays inside the window as one changed (Coalesce)', async function () {
+    await screensSettled()
     const event = await scopeSocket(103)
     expect(
       await event.ask({ type: 'subscribe', scope: 'event', gameId })
     ).deep.include({ type: 'subscribed', scope: 'event' })
-    await quiet()
     const from = event.frames.length
     const mark = notices.mark()
     await Promise.all([
@@ -447,6 +495,12 @@ describe('notices from the writes', function () {
     ])
     const heard = await notices.since(mark)
     expect(heard.map(payload => payload.gameId)).deep.equals([gameId, gameId])
+    await event.heard(from, {
+      type: 'changed',
+      scope: 'event',
+      gameId,
+      byPost: true
+    })
     await quiet()
     expect(event.changes(from)).deep.equals([
       { type: 'changed', scope: 'event', gameId, byPost: true }
@@ -599,6 +653,7 @@ describe('notices from the writes', function () {
       home: ScopeSocket
       schedule: ScopeSocket
     }> => {
+      await screensSettled()
       const event = await scopeSocket(101)
       const home = await scopeSocket(101)
       const schedule = await scopeSocket(103)
@@ -615,7 +670,6 @@ describe('notices from the writes', function () {
       expect(
         await schedule.ask({ type: 'subscribe', scope: 'schedule' })
       ).deep.include({ type: 'subscribed' })
-      await quiet()
       return { event, home, schedule }
     }
 
@@ -628,6 +682,14 @@ describe('notices from the writes', function () {
         await ok('POST', `/games/${gameId}/events`, atBat(['B', 'C', 'F']), 101)
       })
       expect(sent).deep.equals([])
+      await event.waitFor(
+        from[0],
+        frame =>
+          frame.type === 'change' &&
+          frame.gameId === gameId &&
+          frame.kind === 'playEdits',
+        'playEdits change'
+      )
       await quiet()
       expect(
         event.frames
@@ -654,14 +716,20 @@ describe('notices from the writes', function () {
         })
         expect(sent).lengthOf(1)
         expect(sent[0]).deep.include({ gameId, byPost: true })
-        await quiet()
-        for (const [index, each] of [home, schedule].entries())
+        for (const [index, each] of [home, schedule].entries()) {
+          await each.heard(from[index], {
+            type: 'changed',
+            scope: index === 0 ? 'home' : 'schedule',
+            gameId,
+            byPost: true
+          })
           expect(each.changes(from[index])).deep.include({
             type: 'changed',
             scope: index === 0 ? 'home' : 'schedule',
             gameId,
             byPost: true
           })
+        }
       }
       // A run scored.
       await shown(homeRun)

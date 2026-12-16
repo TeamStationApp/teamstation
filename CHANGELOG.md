@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- fixed: Tests: the screen notice tests wait for each expected frame, and for earlier writes' notices to be sent before they subscribe, instead of pausing a fixed 400 ms
 - fixed: Tests: the dictation route tests wait for the server to take each hold and release instead of pausing a fixed 30 ms, and fail with what arrived rather than hang
 - fixed: Server: closing the database while a query waits for a new connection no longer hangs the close for ever; the query runs first
 - fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
