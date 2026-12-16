@@ -5,6 +5,7 @@
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - fixed: Tests: the account deletion test waits for the sign-out instead of failing on a busy test machine
 - fixed: Tests: the page scroll test of a silent finger turns its timers by hand instead of failing on a busy test machine
+- fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 
 ## 1.6.0 (2026-12-11)
 

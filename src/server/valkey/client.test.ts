@@ -14,6 +14,7 @@ import {
   SocketTimeoutError
 } from 'redis'
 
+import { installTimerClock } from '../../test/timerClock'
 import {
   closeValkey,
   type EnqueueConnection,
@@ -83,15 +84,16 @@ const hangs = async (): Promise<never> =>
 
 /** The answer or the failure, and how long it took. */
 async function timed<T>(
-  work: () => Promise<T>
+  work: () => Promise<T>,
+  now: () => number = Date.now
 ): Promise<{ ms: number; answer?: T; error?: string }> {
-  const started = Date.now()
+  const started = now()
   try {
     const answer = await work()
-    return { ms: Date.now() - started, answer }
+    return { ms: now() - started, answer }
   } catch (error) {
     return {
-      ms: Date.now() - started,
+      ms: now() - started,
       error: error instanceof Error ? error.message : String(error)
     }
   }
@@ -469,35 +471,48 @@ describe('enqueueWithin', function () {
   })
 
   it('stays within the budget across reconnect times, never trying more than twice', async function () {
-    this.timeout(20000)
-    for (const reconnectMs of [0, 1, 50, 200, 400, 480, 499, 500, 520, 800]) {
-      const connection = new Connection()
-      let tries = 0
-      const result = await timed(
-        async () =>
-          await replayable(
-            connection,
-            async timeoutMs => {
-              tries++
-              expect(timeoutMs).at.most(ENQUEUE_TIMEOUT_MS)
-              if (tries === 1) {
-                connection.lose()
-                connection.later(reconnectMs, 'ready')
-                throw new SocketClosedUnexpectedlyError()
-              }
-              await sleep(Math.min(timeoutMs, 30))
-              return 'queued'
-            },
-            ENQUEUE_TIMEOUT_MS
+    // A wait, a reconnect and a try in a row: on the wall clock a loaded
+    // worker runs each late, and the lateness adds up past any slack. This
+    // clock fires each at its time, so the budget holds to the millisecond.
+    const clock = installTimerClock()
+    try {
+      for (const reconnectMs of [0, 1, 50, 200, 400, 480, 499, 500, 520, 800]) {
+        const connection = new Connection()
+        let tries = 0
+        const result = await clock.settle(
+          timed(
+            async () =>
+              await replayable(
+                connection,
+                async timeoutMs => {
+                  tries++
+                  expect(timeoutMs).at.most(ENQUEUE_TIMEOUT_MS)
+                  if (tries === 1) {
+                    connection.lose()
+                    connection.later(reconnectMs, 'ready')
+                    throw new SocketClosedUnexpectedlyError()
+                  }
+                  await sleep(Math.min(timeoutMs, 30))
+                  return 'queued'
+                },
+                ENQUEUE_TIMEOUT_MS,
+                clock.now
+              ),
+            clock.now
           )
-      )
-      expect(tries, `reconnect at ${reconnectMs} ms`).at.most(2)
-      expect(result.ms, `reconnect at ${reconnectMs} ms`).at.most(
-        ENQUEUE_TIMEOUT_MS + SLACK_MS
-      )
-      if (reconnectMs <= 400)
-        expect(result.answer, `reconnect at ${reconnectMs} ms`).equals('queued')
-      await sleep(Math.max(0, reconnectMs - result.ms) + 5)
+        )
+        expect(tries, `reconnect at ${reconnectMs} ms`).at.most(2)
+        expect(result.ms, `reconnect at ${reconnectMs} ms`).at.most(
+          ENQUEUE_TIMEOUT_MS
+        )
+        if (reconnectMs <= 400)
+          expect(result.answer, `reconnect at ${reconnectMs} ms`).equals(
+            'queued'
+          )
+        clock.advance(Math.max(0, reconnectMs - result.ms) + 5)
+      }
+    } finally {
+      clock.restore()
     }
   })
 })
