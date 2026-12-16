@@ -9,10 +9,14 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 import type { RatingDefinition } from '../../common/assessmentRubric'
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { type QueryStep, withQueryReplies } from '../../test/queryReplies'
+import * as scopes from '../access'
 import type { Database } from '../db/database'
 import * as rights from '../groups/rights'
+import { imageUrl } from '../media/imageUrls'
 import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
+import { PERSON_ASSOCIATIONS_MAX } from '../search/engine'
 import * as names from '../users/nameBook'
+import * as affiliations from '../users/personAffiliations'
 
 const user = { userId: 'assessor', isAdmin: false, scopes: [] }
 const ratings: RatingDefinition[] = [
@@ -68,6 +72,13 @@ const assigned: QueryStep = [
 const player: QueryStep = ['from "assessment_players"', [{ user_id: 'runner' }]]
 const selected: QueryStep = ['from "users"', [{ id: 'runner' }]]
 const collection = '/leagues/league1/assessments'
+const space = {
+  endpoint: 'https://media.example.test',
+  region: 'test',
+  bucket: 'media',
+  accessKeyId: 'key',
+  secretAccessKey: 'secret'
+}
 const url = collection + '/spring'
 
 async function request(
@@ -86,7 +97,7 @@ async function request(
       type: () => res
     }
     const router = Router()
-    registerLeagueAssessmentRoutes(router, db)
+    registerLeagueAssessmentRoutes(router, db, space)
     router(
       { method, url: path, actor: user, body, query } as unknown as Request,
       res as unknown as Response,
@@ -679,5 +690,132 @@ describe('assessment API decisions with independent database replies', () => {
       })
       expect(csv).is.a('string').and.includes('R.')
     })
+  })
+
+  it('PE1: answers the added players’ and assessors’ pictures and lines in one read after the access check', async () => {
+    const avatar = 'images/user/' + '0123456789abcdef'.repeat(2)
+    const visible = { leagueIds: new Set(['league1']) }
+    const grants = { reader: 'assessor' }
+    mock.method(scopes, 'visibleScopes', async () => visible)
+    mock.method(scopes, 'fullNameGrants', async () => grants)
+    const lines = mock.method(
+      affiliations,
+      'personAffiliations',
+      async (_db: unknown, ids: string[]) =>
+        new Map(ids.map(id => [id, 'Guardian of ' + id]))
+    )
+    // The assessment row, read without a row lock, then the page's people
+    // with their picture paths, in one statement.
+    const assessment: QueryStep = [
+      'from "league_assessments"',
+      [{ id: 'spring' }],
+      q => {
+        expect(q.sql).not.includes('for share')
+        expect(q.parameters).deep.eq(['spring', 'league1'])
+      }
+    ]
+    await withQueryReplies(
+      [
+        assessment,
+        [
+          'from "assessment_players" as "p" inner join "users"',
+          [{ userId: 'runner', avatarPath: avatar }],
+          q => expect(q.sql).includes('"users"."avatar_path"')
+        ]
+      ],
+      async db => {
+        expect(
+          await request(db, 'GET', url + '/people', undefined, {
+            role: 'player'
+          })
+        ).deep.eq({
+          people: [
+            {
+              userId: 'runner',
+              avatarUrl: imageUrl(space, avatar),
+              associations: 'Guardian of runner'
+            }
+          ]
+        })
+        const [, ids, options] = lines.mock.calls[0].arguments
+        expect(ids).deep.eq(['runner'])
+        expect(options).deep.eq({
+          reader: { userId: user.userId, isAdmin: false },
+          scopes: visible,
+          grants,
+          budget: PERSON_ASSOCIATIONS_MAX
+        })
+      }
+    )
+    await withQueryReplies(
+      [
+        assessment,
+        [
+          'from "assessment_assessors" as "s" inner join "users"',
+          [{ userId: 'assessor', avatarPath: null }]
+        ]
+      ],
+      async db => {
+        expect(
+          await request(db, 'GET', url + '/people', undefined, {
+            role: 'assessor'
+          })
+        ).deep.eq({
+          people: [
+            {
+              userId: 'assessor',
+              avatarUrl: null,
+              associations: 'Guardian of assessor'
+            }
+          ]
+        })
+      }
+    )
+    // Nobody added: nothing more is read.
+    await withQueryReplies(
+      [assessment, ['from "assessment_assessors" as "s"', []]],
+      async db => {
+        expect(
+          await request(db, 'GET', url + '/people', undefined, {
+            role: 'assessor'
+          })
+        ).deep.eq({ people: [] })
+      }
+    )
+    expect(lines.mock.callCount()).eq(2)
+    for (const role of [undefined, 'coach', ['player']])
+      await withQueryReplies([], async db => {
+        await assert.rejects(
+          request(db, 'GET', url + '/people', undefined, { role }),
+          { code: 'badRequest' }
+        )
+      })
+    // An assessment of another league, and a reader without its access.
+    await withQueryReplies([['from "league_assessments"', []]], async db => {
+      await assert.rejects(
+        request(db, 'GET', url + '/people', undefined, { role: 'player' }),
+        { code: 'notFound' }
+      )
+    })
+    mock.method(rights, 'canAdminister', async () => false)
+    const none = {
+      leagueIds: new Set(),
+      seasonIds: new Set(),
+      teamIds: new Set()
+    }
+    mock.method(scopes, 'roleScopes', async () => ({
+      coach: none,
+      assistant: none
+    }))
+    await withQueryReplies(
+      [assessment, ['from "assessment_assessors" as "x"', []]],
+      async db => {
+        await assert.rejects(
+          request(db, 'GET', url + '/people', undefined, { role: 'player' }),
+          { code: 'notFound' }
+        )
+      }
+    )
+    expect(lines.mock.callCount()).eq(2)
   })
 })

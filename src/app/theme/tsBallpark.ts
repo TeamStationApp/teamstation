@@ -70,6 +70,8 @@ const palette = {
   crimson: '#BA1A1A',
   scoreBlue: '#1D4ED8',
   actionGreen: '#2E7D32',
+  // An action with nothing to do yet, such as Save with no change.
+  idleGray: '#9E9E9E',
   djPurple: '#5B21B6',
   crimsonPale: '#FFDAD6',
   blue: '#1565C0',
@@ -139,6 +141,7 @@ export const tsBallpark: Theme = {
   darkButtonTextColor: palette.white,
   scoreActionColor: palette.scoreBlue,
   addActionColor: palette.actionGreen,
+  idleActionColor: palette.idleGray,
   streamActionColor: palette.scoreBlue,
   streamActionTextColor: palette.white,
   dayOffTextColor: palette.white,

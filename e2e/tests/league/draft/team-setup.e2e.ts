@@ -6,11 +6,15 @@ import {
   type WebSession
 } from '../../../core/spec'
 import {
+  add,
+  addedIs,
   buttonColour,
-  flip,
   isRed,
+  oneLineRows,
   proof,
-  switchIs
+  remove,
+  saveIs,
+  search
 } from '../../../rigs/league/assessmentPeople'
 import {
   badgeColour,
@@ -36,8 +40,8 @@ const GONE = [
 /**
  * Draft setup's Team order and Add teams: a drag by the grip that a reload
  * keeps, the "Allow proxy" switch beside a manager-less team, the red remove
- * badge and its confirmation, and Add teams' staged switches with Cancel and
- * Done, at desktop and phone width.
+ * badge and its confirmation, and Add teams' one-line team rows, staged adds
+ * and red X removals with Cancel and Save, at desktop and phone width.
  */
 async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
   const world = await ctx.fixture('umpire-league')
@@ -198,38 +202,44 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
     admin.m
   )
 
-  // Add teams: Search team rows with switches, those in the draft on.
+  // Add teams: the teams in the draft, each a one-line Search team row with
+  // its emblem, its associations and a red X; Save grey until a change.
   await tap(admin, '^Add teams$')
-  await switchIs(admin, 'Demo Hawks', true)
-  await switchIs(admin, 'Comets', true)
-  await switchIs(admin, 'Owls', false)
-  await switchIs(admin, 'Foxes', false)
+  await addedIs(admin, 'Demo Hawks', true)
+  await addedIs(admin, 'Comets', true)
+  await saveIs(admin, false)
   await ctx.checkpoint(
     'add-teams-rows',
     {
       expect: [
         { text: '^Cancel$' },
-        { text: '^Done$' },
+        { text: '^Save$' },
+        { text: '^Done$', absent: true },
         { text: '^Added$', absent: true }
       ],
       readBack: async () => {
-        const rows = await admin.page.evaluate(() =>
-          [
-            ...document.querySelectorAll(
-              '[data-scene-role="top"] [data-testid="search-result-row"]'
-            )
-          ].map(card => card.querySelector('input[role="switch"]') !== null)
-        )
-        expect(rows.length, 'team rows').to.be.at.least(4)
-        expect(rows.every(Boolean), 'a switch on every row').eq(true)
+        const rows = await oneLineRows(admin)
+        const added = rows.filter(row => row.remove)
+        expect(
+          added.map(row => row.label.split(',')[0]).sort(),
+          'the teams in the draft, each with a red X'
+        ).deep.eq(['Comets', 'Demo Hawks'])
+        for (const row of added)
+          expect(
+            row.ticker,
+            `${row.label}: its associations on one line`
+          ).not.eq(null)
       }
     },
     admin.m
   )
   await proof(ctx, admin, 'draft-add-teams-1440.png')
   // Cancel writes nothing.
-  await flip(admin, 'Owls', true)
-  await flip(admin, 'Comets', false)
+  await search(admin, 'Search teams', 'owls')
+  await add(admin, 'Owls')
+  await saveIs(admin, true)
+  await search(admin, 'Search teams', '')
+  await remove(admin, 'Comets')
   await tap(admin, '^Cancel$')
   await shownOrder(admin, [hawks, comets])
   await ctx.checkpoint(
@@ -244,11 +254,16 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
     },
     admin.m
   )
-  // One on and one off, then Done, after the confirmation.
+  // One added and one removed, then Save, after the confirmation.
   await tap(admin, '^Add teams$')
-  await flip(admin, 'Owls', true)
-  await flip(admin, 'Comets', false)
-  await tap(admin, '^Done$')
+  await addedIs(admin, 'Comets', true)
+  await saveIs(admin, false)
+  await search(admin, 'Search teams', 'owls')
+  await add(admin, 'Owls')
+  await search(admin, 'Search teams', '')
+  await remove(admin, 'Comets')
+  await saveIs(admin, true)
+  await tap(admin, '^Save$')
   await ctx.checkpoint(
     'add-teams-confirmation',
     {
@@ -312,14 +327,15 @@ async function orderAndAddTeams(ctx: HarnessContext): Promise<void> {
 export default defineHarness({
   id: 'league/draft/team-setup',
   title:
-    'A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams with switches',
+    'A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and red X',
   kind: 'e2e',
   covers: [
     'src/app/drafts/DraftTeamOrder.tsx',
     'src/app/drafts/LeagueDraftScreen.tsx',
     'src/app/components/RemoveBadge.tsx',
     'src/app/assessments/PoolSearch.tsx',
-    'src/server/drafts/board.ts'
+    'src/server/drafts/board.ts',
+    'src/server/drafts/choices.ts'
   ],
   stack: 'isolated',
   fixtures: ['umpire-league'],
