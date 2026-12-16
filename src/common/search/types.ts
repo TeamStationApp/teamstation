@@ -187,6 +187,16 @@ export const asLocation: Cleaner<Location> = raw => {
 export type SearchMode = 'all' | 'people'
 
 /**
+ * Whether a search's rows draw their kind pill (Person, Team, Season,
+ * League): only where the search can answer more than one kind, as the
+ * Search screen's general search (`all`) can. A one-kind search, such as a
+ * league pool's people search, draws none.
+ */
+export function searchShowsKinds(mode: SearchMode): boolean {
+  return mode === 'all'
+}
+
+/**
  * Whom a league search (`forLeague`) looks for: the league's players,
  * anybody associated with it, or its assessors, those of them whose account
  * can sign in.
