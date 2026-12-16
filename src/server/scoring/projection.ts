@@ -1,7 +1,11 @@
 import { mapPlayers } from '../../common/scoring/actions'
 import { recordOf, type TeamStationRecord } from '../../common/scoring/gumbo'
 import type { StoredGame } from '../../common/scoring/session'
-import { type GameSetup, positionsIn } from '../../common/scoring/state'
+import {
+  type GameSetup,
+  positionsIn,
+  SELF_PITCH_ID
+} from '../../common/scoring/state'
 import {
   isTeamRecordVersion,
   ownTeams,
@@ -38,6 +42,14 @@ export class ScoringProjectionConflict extends Error {
 }
 
 /**
+ * A saved scoring id: an account's gumbo id, or the self-pitch stand-in
+ * (`SELF_PITCH_ID`), which names nobody.
+ */
+function asScoringId(raw: unknown): number {
+  return raw === SELF_PITCH_ID ? SELF_PITCH_ID : asGumboId(raw)
+}
+
+/**
  * An event's `said` with its players' ids changed: the players its sentence
  * names (`player`, `replaced`), a batting order's moved players, and an
  * action's lead. A typed name with no id stays.
@@ -45,7 +57,7 @@ export class ScoringProjectionConflict extends Error {
 function mapSaid(raw: unknown, resolve: (id: number) => number): unknown {
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) return raw
   const id = (value: unknown): unknown =>
-    typeof value === 'number' ? resolve(asGumboId(value)) : value
+    typeof value === 'number' ? resolve(asScoringId(value)) : value
   const withPlayer = (value: unknown): unknown =>
     value != null && typeof value === 'object' && !Array.isArray(value)
       ? {
@@ -62,8 +74,17 @@ function mapSaid(raw: unknown, resolve: (id: number) => number): unknown {
   return out
 }
 
-/** Change only scoring identity fields. Positions, counts, clocks and event ids stay intact. */
-function mapDocument<T>(document: T, resolve: (id: number) => number): T {
+/**
+ * Change only scoring identity fields. Positions, counts, clocks and event
+ * ids stay intact, and so does the self-pitch stand-in, which no account
+ * resolves and no lookup is asked for.
+ */
+function mapDocument<T>(
+  document: T,
+  resolveAccount: (id: number) => number
+): T {
+  const resolve = (id: number): number =>
+    id === SELF_PITCH_ID ? id : resolveAccount(id)
   const setup = (held: GameSetup): GameSetup => {
     const players: GameSetup['players'] = {}
     const originals = new Map<number, GameSetup['players'][number]>()
@@ -93,7 +114,7 @@ function mapDocument<T>(document: T, resolve: (id: number) => number): T {
       const old = held.sides[side]
       const pitchCounts: Record<number, number> = {}
       for (const [key, count] of Object.entries(old.pitchCounts)) {
-        const id = resolve(asGumboId(Number(key)))
+        const id = resolve(asScoringId(Number(key)))
         pitchCounts[id] = (pitchCounts[id] ?? 0) + count
       }
       sides[side] = {
@@ -142,7 +163,7 @@ function mapDocument<T>(document: T, resolve: (id: number) => number): T {
                   : { detail: visit(record.detail) }),
                 setupBefore: setup(record.setupBefore),
                 actions: record.actions.map(action => ({
-                  ...mapPlayers(action, value => resolve(asGumboId(value)), {
+                  ...mapPlayers(action, value => resolve(asScoringId(value)), {
                     keepPositions: true
                   }),
                   ...('setup' in action && action.setup != null
@@ -160,7 +181,7 @@ function mapDocument<T>(document: T, resolve: (id: number) => number): T {
                 ['first', 'second', 'third'].includes(parent))))) &&
         value != null
       ) {
-        result[key] = resolve(asGumboId(value))
+        result[key] = resolve(asScoringId(value))
       } else result[key] = visit(value, key, parent)
     }
     return result

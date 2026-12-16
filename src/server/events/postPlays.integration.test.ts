@@ -11,6 +11,7 @@ import {
   type SaveLineupsBody,
   TeamStationClient
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import {
   asGameRulesForGame,
   BASEBALL_GAME_RULES,
@@ -34,6 +35,7 @@ import {
   type GameSetup,
   type GameState,
   POSITIONS,
+  SELF_PITCH_ID,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -685,6 +687,130 @@ describe('the rules a game locks at its first pitch', function () {
     })
     expect(tooled.snapshot).deep.equals([DIVISION_A, DIVISION_C, 'A', 'C'])
     first.close()
+  })
+
+  it('accepts a post whose rules differ from the Baseball lock only in what folds no play, and still refuses one that changes ballsForWalk', async function () {
+    await newGame('gam_rules_nonfolding', DIVISION_X)
+    const scorer = await open('gam_rules_nonfolding')
+    posting = null
+    await accepted(scorer, firstPitch)
+    const locked = await lockOf('gam_rules_nonfolding')
+    expect(locked.rules?.presetId).equals('baseball')
+    const lockedRules = locked.rules!
+    // Results and statistics only: a forfeit's score, ties, a double
+    // forfeit and decisions.
+    posting = {
+      ...lockedRules,
+      rules: {
+        ...lockedRules.rules,
+        forfeitScore: { winner: 7, loser: 0 },
+        tiesAllowed: false,
+        doubleForfeit: 'noResult',
+        decisions: 'ncaa'
+      }
+    }
+    posts = []
+    await accepted(scorer, () => [ball])
+    expect(posts.map(post => post.status)).deep.equals([200])
+    expect(await lockOf('gam_rules_nonfolding')).deep.equals(locked)
+
+    const held = {
+      game: await row('gam_rules_nonfolding'),
+      events: await eventsOf('gam_rules_nonfolding')
+    }
+    posts = []
+    posting = {
+      ...lockedRules,
+      rules: { ...lockedRules.rules, ballsForWalk: 3 }
+    }
+    await score(scorer, () => [ball])
+    expect(
+      refusals().map(answer => (answer.details as { reason?: string }).reason)
+    ).include('rulesChanged')
+    expect(await row('gam_rules_nonfolding')).deep.equals(held.game)
+    expect(await eventsOf('gam_rules_nonfolding')).deep.equals(held.events)
+    scorer.close()
+    posting = null
+  })
+
+  it('saves and reads back a game whose home side pitches to itself, the stand-in kept as the stand-in', async function () {
+    await newGame('gam_rules_selfpitch', DIVISION_A)
+    const resolved = await resolvedRulesForGame(db, 'gam_rules_selfpitch')
+    expect(foldsLikeBaseball(resolved)).equals(false)
+    const scorer = await open('gam_rules_selfpitch', { rules: resolved })
+    posting = resolved
+    const toItself: ScoringAction = {
+      type: 'lineup',
+      kind: 'position',
+      side: 'home',
+      position: 'P',
+      player: SELF_PITCH_ID
+    }
+    await accepted(scorer, session => [
+      confirmed(session),
+      toItself,
+      ball,
+      ...walked,
+      ball
+    ])
+    expect(posts.length).above(0)
+    expect(posts.map(post => post.status)).deep.equals(posts.map(() => 200))
+    scorer.close()
+    expect((await eventsOf('gam_rules_selfpitch')).length).above(0)
+    // Read back, as the next device opens it, and scored on.
+    const next = await open('gam_rules_selfpitch', { rules: resolved })
+    expect(next.state.liveData.boxscore.teams.home.defense.P).equals(
+      SELF_PITCH_ID
+    )
+    posts = []
+    await accepted(next, () => [ball])
+    expect(posts.map(post => post.status)).deep.equals([200])
+    next.close()
+  })
+
+  it('refuses a record whose stored setup puts the stand-in at P on a Baseball game, with no lineup action to try', async function () {
+    await newGame('gam_rules_selfpitch_stored', DIVISION_X)
+    const scorer = await open('gam_rules_selfpitch_stored')
+    await accepted(scorer, session => [confirmed(session), ball, ...walked])
+    scorer.close()
+    const held = {
+      game: await row('gam_rules_selfpitch_stored'),
+      events: await eventsOf('gam_rules_selfpitch_stored')
+    }
+    expect(held.events.length).above(0)
+    // The same records, their actions untouched, each setup's home P made
+    // the stand-in.
+    const plays = held.events.map(event => {
+      const gumbo = structuredClone((event as [number, unknown])[1]) as {
+        teamStation: {
+          setupBefore: {
+            sides?: Record<Side, { defense: Record<string, unknown> }>
+            teams?: Record<string, { defense: Record<string, unknown> }>
+          }
+        }
+      }
+      const setup = gumbo.teamStation.setupBefore
+      const home = setup.sides?.home ?? setup.teams![TEAMS.home.id]
+      home.defense.P = SELF_PITCH_ID
+      return gumbo
+    })
+    const refused: unknown = await postGamePlays(
+      db,
+      'gam_rules_selfpitch_stored',
+      asPostEventsBody({ plays, source: { system: 'teamstation' } })
+    ).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).status).equals(409)
+    expect((refused as HttpError).message).equals(
+      `${TEAMS.home.name} has an invalid or duplicate defender.`
+    )
+    expect(await row('gam_rules_selfpitch_stored')).deep.equals(held.game)
+    expect(await eventsOf('gam_rules_selfpitch_stored')).deep.equals(
+      held.events
+    )
   })
 
   it('locks what the game resolves to for an API key’s post with no rules', async function () {

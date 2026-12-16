@@ -115,6 +115,7 @@ export async function eventListItems(
     const onThisGame = streams.filter(one => one.gameId === row.id)
     return {
       ...game,
+      officialResult: game.officialResult ?? null,
       gameId: game.id,
       homeLogoUrl: imageUrl(media.space, homeLogoPath),
       awayLogoUrl: imageUrl(media.space, awayLogoPath),

@@ -340,6 +340,11 @@ describe("Tess's deny list", function () {
     expect(refused('POST', '/games/gam_1/rules/reapply')).equals(false)
   })
 
+  it('may propose a forfeit and taking it back, as an API key may', function () {
+    expect(refused('POST', '/games/gam_1/forfeit')).equals(false)
+    expect(refused('DELETE', '/games/gam_1/forfeit')).equals(false)
+  })
+
   it('denies or explicitly allows every mounted route for the person alone', function () {
     const gated = personRoutes()
     // The routes this guards today, so a scan that finds nothing fails.

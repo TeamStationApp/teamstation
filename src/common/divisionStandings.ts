@@ -1,4 +1,5 @@
 import type { StandingsRow } from './api'
+import { officialOutcome, type OfficialResult } from './officialResult'
 
 export interface DivisionTeam {
   id: string
@@ -15,6 +16,8 @@ export interface DivisionResult {
   homeScore: number | null
   awayScore: number | null
   exhibition: boolean
+  /** How a final game with an official result counts; its scores are the official ones. */
+  officialResult: OfficialResult | null
 }
 
 /** Published results alone determine records; scheduled teams still have a zero row. */
@@ -55,12 +58,26 @@ export function divisionStandings(
       game.awayScore == null
     )
       continue
+    const official = game.officialResult
+    // A double forfeit that counts for nobody is left out, as a cancelled
+    // game is.
+    if (official != null && officialOutcome(official, game.homeTeamId) == null)
+      continue
     for (const side of ['home', 'away'] as const) {
-      const row = byId.get(side === 'home' ? game.homeTeamId : game.awayTeamId)
+      const teamId = side === 'home' ? game.homeTeamId : game.awayTeamId
+      const row = byId.get(teamId)
       if (row == null) continue
       const own: number = side === 'home' ? game.homeScore : game.awayScore
       const other: number = side === 'home' ? game.awayScore : game.homeScore
-      const result = own > other ? 'w' : own < other ? 'l' : 't'
+      // An official result decides by its kind, never by its runs.
+      const result =
+        official != null
+          ? (officialOutcome(official, teamId) ?? 't')
+          : own > other
+            ? 'w'
+            : own < other
+              ? 'l'
+              : 't'
       row[result] += 1
       row[side][result] += 1
       row.runsFor += own

@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'mocha'
 import { gamesFor } from '../../app/screens/whenFilter'
 import type { ListCounts } from '../../common/api'
 import type { GameRequestTerms } from '../../common/gameApprovals'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { asGroupDetail } from '../../common/publicGroups'
 import { userIdOfGumbo } from '../../common/userId'
@@ -14,7 +15,7 @@ import {
   groupFixture
 } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
-import { groupDetail } from './publicSummary'
+import { groupDetail, publicGames } from './publicSummary'
 
 describe('limited public organization profiles', function () {
   this.timeout(60000)
@@ -722,6 +723,58 @@ describe('limited public organization profiles', function () {
     expect(
       (await f.h.request('GET', '/teams/missing', undefined, null)).status
     ).equals(404)
+  })
+  it("serves a division's forfeit with its official scores and official result, and a played game with its own", async () => {
+    const [forfeited, played] = [makeId('game'), makeId('game')]
+    await f.h.db
+      .insertInto('games')
+      .values([
+        {
+          id: forfeited,
+          home_team_id: f.teamA,
+          away_team_id: f.teamB,
+          division_id: f.playoffs,
+          start_at: new Date('2027-04-01T19:00:00Z'),
+          status: 'final',
+          home_score: 2,
+          away_score: 5,
+          official_result: 'forfeit',
+          forfeiting_team_id: f.teamB,
+          official_home_score: 9,
+          official_away_score: 0,
+          locked_rules: JSON.stringify(BASEBALL_GAME_RULES)
+        },
+        {
+          id: played,
+          home_team_id: f.teamB,
+          away_team_id: f.teamA,
+          division_id: f.playoffs,
+          start_at: new Date('2027-04-02T19:00:00Z'),
+          status: 'final',
+          home_score: 4,
+          away_score: 1
+        }
+      ])
+      .execute()
+    const games = await publicGames(f.h.db, {
+      kind: 'division',
+      id: f.playoffs
+    })
+    const of = (id: string): (typeof games)[number] | undefined =>
+      games.find(game => game.id === id)
+    expect(of(forfeited)).deep.include({ homeScore: 9, awayScore: 0 })
+    expect(of(forfeited)?.officialResult).deep.equals({
+      kind: 'forfeit',
+      forfeitingTeamId: f.teamB,
+      homeScore: 9,
+      awayScore: 0,
+      doubleForfeit: null
+    })
+    expect(of(played)).deep.include({
+      homeScore: 4,
+      awayScore: 1,
+      officialResult: null
+    })
   })
 })
 

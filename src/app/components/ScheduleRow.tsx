@@ -1,7 +1,8 @@
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
-import { scheduleDate } from '../screens/format'
+import type { OfficialResult } from '../../common/officialResult'
+import { officialStatus, scheduleDate } from '../screens/format'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Badge, type BadgeTone } from './Badge'
 import { SideCamera } from './SideCamera'
@@ -43,6 +44,12 @@ export interface ScheduleRowProps {
    * to say which score is whose. LIVE still takes its place while scored.
    */
   result?: { label: string; tone: BadgeTone }
+  /**
+   * A final game's forfeit or double forfeit, badged as one (`FORFEIT 7–0`)
+   * where no `result` says it from a side: its scores alone read as a game
+   * played, a double forfeit's 0–0 as a tie.
+   */
+  officialResult?: OfficialResult | null
   onPress?: () => void
 }
 
@@ -65,6 +72,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
     homeScore,
     videoCount,
     result,
+    officialResult,
     onPress,
     pendingApproval = false,
     cancellationReason,
@@ -77,6 +85,7 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
   const live = props.isGameLive === true
   const scored = awayScore != null && homeScore != null && !inProgress
   const cancelled = status === 'cancelled'
+  const official = status === 'final' ? (officialResult ?? null) : null
   const badgeLabel = pendingApproval
     ? 'Pending approval'
     : cancelled
@@ -85,9 +94,11 @@ export function ScheduleRow(props: ScheduleRowProps): React.ReactElement {
         ? 'LIVE'
         : result != null
           ? result.label
-          : scored
-            ? `${awayScore}\u2013${homeScore}`
-            : undefined
+          : official != null
+            ? officialStatus(official)
+            : scored
+              ? `${awayScore}\u2013${homeScore}`
+              : undefined
   const badgeTone: BadgeTone =
     pendingApproval || cancelled
       ? 'neutral'

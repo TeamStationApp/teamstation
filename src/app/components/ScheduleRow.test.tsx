@@ -92,6 +92,69 @@ describe('ScheduleRow', function () {
     expect(container.querySelector('[aria-label="Video"]')).not.equals(null)
   })
 
+  it('badges a final forfeit as one, not as a played score, and a double forfeit not as a tie', async function () {
+    const forfeit = await render(
+      row({
+        awayScore: 0,
+        homeScore: 7,
+        officialResult: {
+          kind: 'forfeit',
+          forfeitingTeamId: 'tem_away',
+          homeScore: 7,
+          awayScore: 0,
+          doubleForfeit: null
+        }
+      })
+    )
+    expect(text(forfeit)).includes('FORFEIT 7\u20130')
+    expect(text(forfeit)).not.includes('0\u20137')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    const double = await render(
+      row({
+        awayScore: 0,
+        homeScore: 0,
+        officialResult: {
+          kind: 'doubleForfeit',
+          forfeitingTeamId: null,
+          homeScore: 0,
+          awayScore: 0,
+          doubleForfeit: 'lossForBoth'
+        }
+      })
+    )
+    expect(text(double)).includes('DOUBLE FORFEIT')
+    expect(text(double)).not.includes('0\u20130')
+  })
+
+  it('keeps a side’s result before the official badge, and no badge for a game no longer final', async function () {
+    const official = {
+      kind: 'forfeit' as const,
+      forfeitingTeamId: 'tem_away',
+      homeScore: 7,
+      awayScore: 0,
+      doubleForfeit: null
+    }
+    const sided = await render(
+      row({
+        officialResult: official,
+        result: { label: 'W 7\u20130 \u00b7 Forfeit', tone: 'win' }
+      })
+    )
+    expect(text(sided)).includes('W 7\u20130 \u00b7 Forfeit')
+    expect(text(sided)).not.includes('FORFEIT 7')
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    const live = await render(
+      row({ status: 'inProgress', officialResult: official })
+    )
+    expect(text(live)).not.includes('FORFEIT')
+  })
+
   it('says LIVE instead of the score while the game is being scored', async function () {
     const container = await render(
       row({
