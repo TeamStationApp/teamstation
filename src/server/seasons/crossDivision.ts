@@ -180,6 +180,21 @@ export function elsewhereQuery(
                    ? sql``
                    : sql`and counted_member.team_id = any(${scoped})`
                }
+               ${
+                 // A division's read keeps the lines of its own teams and of
+                 // games filed in it; the filter is on the team, so every
+                 // membership a team has still decides its row.
+                 divisionId != null &&
+                 teamId == null &&
+                 teamIds == null &&
+                 teamsOf == null
+                   ? sql`and (counted_game.id = ${divisionId}
+                       or counted_member.team_id = any(array(
+                         select own_member.team_id from division_teams own_member
+                          where own_member.division_id = ${divisionId}
+                            and own_member.active)))`
+                   : sql``
+               }
                -- A list worked out before the rest, so the seasons of two
                -- divisions or more are looked up by index.
                and counted_game.season_id = any(${seasonsOfTwo(
