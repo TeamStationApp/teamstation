@@ -369,7 +369,14 @@ export default defineHarness({
       await m.assertVisible({ text: 'In-Season', timeout: 15000 })
       await nativeTap(m, 'Schedule', DIVISION_SECTIONS)
       await nativeTap(m, 'Upcoming')
-      await m.assertVisible({ text: 'Pending approval', timeout: 15000 })
+      // A division's header has a line for its league and one above its
+      // counts, so the pending game can start below the fold.
+      await m.scrollUntilVisible({
+        element: { text: 'Pending approval' },
+        centerElement: true,
+        maxScrolls: 6,
+        timeout: 15000
+      })
       const pendingAction = flatten(await m.hierarchy()).find(
         n =>
           n.text?.includes(s.names.Visitors) === true &&
