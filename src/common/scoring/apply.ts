@@ -60,6 +60,7 @@ import { pitchZone } from './pitchLocation'
 import { pitchTypeOf } from './pitchType'
 import {
   atHomeRunLimit,
+  awaitingResult,
   canField,
   choiceOpen,
   closesFirst,
@@ -130,7 +131,11 @@ export interface Applied {
   state: GameState
   /** This action used scoring semantics introduced in record version 5. */
   liveScoring?: true
-  /** Surviving engine indexes when filing removed unused reserved events. */
+  /**
+   * Surviving engine indexes when the action removed events of the play:
+   * unused reserved events at its filing, or the event of a run taken back
+   * past the run limit.
+   */
   filedEventIndexes?: {
     atBatIndex: number
     indexes: ReadonlyMap<number, number>
@@ -349,7 +354,8 @@ function settleRunLimit(ctx: Ctx): void {
  * headed home, undecided, until the half's end clears him. Between pitches,
  * in a half read from documents already at the limit, the only run that is
  * the action's own is the one just recorded: its row goes, with no event of
- * its own, and nothing is pending to leave him in.
+ * its own, and nothing is pending to leave him in. An event that named his
+ * row passes to another runner it moved, or, with none, goes with it.
  */
 function takeBackRunsPast(ctx: Ctx, over: number): void {
   const pending = ctx.state.pending
@@ -359,14 +365,35 @@ function takeBackRunsPast(ctx: Ctx, over: number): void {
     .filter(row => row.movement.runScored === true)
     .sort((a, b) => a.movement.start - b.movement.start)
     .slice(0, over)
+  const dropped = new Set<number>()
   for (const row of trailing) {
     const index = play.runners.indexOf(row)
     play.runners.splice(index, 1)
     play.source.teamstation.runnerActions!.splice(index, 1)
-    // The events of the rows after it point one row earlier.
     for (const event of play.playEvents) {
       const entry = event.details.runnerEntry
-      if (entry != null && entry > index) event.details.runnerEntry = entry - 1
+      // The events of the rows after it point one row earlier.
+      if (entry == null || entry < index) continue
+      if (entry > index) {
+        event.details.runnerEntry = entry - 1
+        continue
+      }
+      // The event his advance wrote, or a reserved advance he took. Another
+      // runner it moved takes it over; one still reserved for runners to come
+      // is open again; otherwise it goes, as no runner made it.
+      const joined = play.runners.findIndex(
+        other => other.details.playIndex === event.index
+      )
+      if (joined >= 0) {
+        event.details.runnerEntry = joined
+        event.player = play.runners[joined].details.runner
+      } else if (
+        play.source.teamstation.chainErrors?.some(
+          group => group.event === event.index
+        ) === true
+      )
+        delete event.details.runnerEntry
+      else dropped.add(event.index)
     }
     ctx.runTakenBack = row.details.movementReason
     if (pending != null)
@@ -374,6 +401,7 @@ function takeBackRunsPast(ctx: Ctx, over: number): void {
         move => move.playerId === row.details.runner.id
       )!.decision = 'pending'
   }
+  dropEvents(ctx, dropped)
   countRbi(play)
   line(ctx).teams[battingSide(ctx.state)].runs -= trailing.length
   if (trailing.length > 0)
@@ -606,18 +634,40 @@ function discardUnusedChainEvents(ctx: Ctx): void {
         : []
     })
   )
+  dropEvents(ctx, omitted)
+}
+
+/**
+ * Removes the current play's events `omitted` names, keeping the surviving
+ * runners, pitches and reservations linked to the same events after their
+ * indexes change. The indexes the action left (`filedEventIndexes`) map each
+ * surviving event from where it stood before the action.
+ */
+function dropEvents(ctx: Ctx, omitted: ReadonlySet<number>): void {
   if (omitted.size === 0) return
+  const play = current(ctx)
+  const detail = play.source.teamstation
   const indexes = new Map<number, number>()
   play.playEvents = play.playEvents.filter(event => !omitted.has(event.index))
   play.playEvents.forEach((event, index) => {
     indexes.set(event.index, index)
     event.index = index
   })
-  ctx.filedEventIndexes = { atBatIndex: play.about.atBatIndex, indexes }
+  const earlier = ctx.filedEventIndexes
+  if (earlier?.atBatIndex === play.about.atBatIndex) {
+    const composed = new Map<number, number>()
+    for (const [original, intermediate] of earlier.indexes) {
+      const index = indexes.get(intermediate)
+      if (index != null) composed.set(original, index)
+    }
+    ctx.filedEventIndexes = { ...earlier, indexes: composed }
+  } else ctx.filedEventIndexes = { atBatIndex: play.about.atBatIndex, indexes }
   for (const runner of play.runners) {
     const prior = runner.details.playIndex
     if (prior != null) runner.details.playIndex = indexes.get(prior)
   }
+  for (const group of detail.chainErrors ?? [])
+    if (group.event != null) group.event = indexes.get(group.event)
   const remapPitch = (
     ref: NonNullable<GameState['recentPitch']>
   ): typeof ref =>
@@ -2271,6 +2321,17 @@ function runnerMovement(
   joining?: number
 ): void {
   const state = ctx.state
+  // A run that would reach the run limit before the ball in play has its
+  // result would end the half without that result: the result comes first.
+  const limit = runLimitOf(state)
+  if (
+    limit != null &&
+    action.out !== true &&
+    destinationBase(action.to) === 4 &&
+    awaitingResult(state) &&
+    halfRuns(state) + 1 >= limit
+  )
+    refuse('notNow', 'A ball in play needs its result')
   if (action.error != null) {
     if (
       action.out === true ||
@@ -2779,7 +2840,9 @@ function commitSafe(
     thrower: route?.[0]?.point,
     defender: route?.at(-1)?.point
   })
-  if (action.error != null && action.errorEvent == null)
+  // The team's error goes with the fielder's credit on the row, so a run
+  // taken back past the run limit charges neither.
+  if (stands && action.error != null && action.errorEvent == null)
     line(ctx).teams[fieldingSide(ctx.state)].errors++
   // A hit-offer advance belongs on the in-play pitch, not a new action event,
   // and a run taken back past the run limit has no row for one to name.
@@ -3058,10 +3121,18 @@ function illegalPitch(ctx: Ctx): void {
     ctx.state.pending = pending
     everyRunnerUp(ctx, pending)
     applyAwardMovements(ctx, 'Illegal Pitch')
+    // The fielding side's pitcher, read before the award can end the half.
+    const counts =
+      ctx.state.liveData.boxscore.teams[fieldingSide(ctx.state)].pitchCounts
+    const pitcher = held.matchup.pitcher.id
     // The award is closed before the ball, which needs no play open.
     settle(ctx)
-    // Its run reached the run limit and ended the half: no ball follows.
-    if (held.about.isComplete) return
+    // Its run reached the run limit and ended the half: the pitch counts,
+    // and no ball follows.
+    if (held.about.isComplete) {
+      counts[pitcher] = (counts[pitcher] ?? 0) + 1
+      return
+    }
   }
   pitch(ctx, { type: 'pitch', call: 'B' })
 }

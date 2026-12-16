@@ -8,10 +8,21 @@ import {
   type GameRulesForGame,
   rulesOf
 } from './gameRules'
-import { actionForReplay, recordOf, type TeamStationRecord } from './gumbo'
+import {
+  actionForReplay,
+  documentHomeRunKind,
+  recordOf,
+  type TeamStationRecord
+} from './gumbo'
 import { baseIds, freshGame, newSetup, type RosterPlayer } from './lineup'
+import type { HomeRunKind } from './park'
 import { PITCH_TYPES, type PitchType } from './pitchType'
-import { nextDecision } from './rules'
+import {
+  atHomeRunLimit,
+  homeRunLimitOf,
+  nextDecision,
+  unsaidHomeRunKind
+} from './rules'
 import {
   copyGame,
   type FielderRef,
@@ -608,7 +619,34 @@ function ballInPlayOf(
   if (mapped != null) action.trajectory = mapped
   const fielder = firstFielder(play, positionsFor(rulesOf(state).rules))
   if (fielder != null) action.fielder = fielderAt(state, fielder)
+  if (play.result.eventType === 'home_run') {
+    const kind = recordedHomeRunKind(play, state)
+    if (kind != null) action.homeRunKind = kind
+  }
   return action as ScoringAction
+}
+
+/**
+ * The kind of a home run a document recorded, said on its ball, so that a
+ * replay reads it as converted rather than by its own rules' reading of one
+ * said to be neither (`unsaidHomeRunKind`), which could turn it into an out
+ * at the home-run limit: the document's own kind, else, where the batting
+ * team has a home-run limit, the kind the rules converting it give one said
+ * to be neither. One the document recorded with its team at the limit stayed
+ * a home run, so it was in the park. With no kind said and no limit, the ball
+ * says none, as the document does.
+ */
+function recordedHomeRunKind(
+  play: GumboPlay,
+  state: GameState
+): HomeRunKind | undefined {
+  const side = battingSide(state)
+  const said = documentHomeRunKind(play)
+  if (said == null && homeRunLimitOf(state, side) == null) return undefined
+  const kind = said ?? unsaidHomeRunKind(state, side)
+  return kind === 'out-of-park' && atHomeRunLimit(state, side)
+    ? 'in-park'
+    : kind
 }
 
 const TRAJECTORY_OF: Record<string, string> = {
