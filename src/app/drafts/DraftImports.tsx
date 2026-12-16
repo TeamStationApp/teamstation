@@ -141,9 +141,7 @@ export function DraftImports({
             ))}
           </ListCard>
           {sources.length === 0 && (
-            <Text style={s.hint}>
-              No open, completed or closed assessments.
-            </Text>
+            <Text style={s.hint}>No open or closed assessments.</Text>
           )}
           <Button
             label="Preview players"

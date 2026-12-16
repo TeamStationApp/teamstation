@@ -1,21 +1,31 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ScrollView, Text, View } from 'react-native'
+import {
+  FlatList,
+  Platform,
+  Text,
+  type TextInput,
+  type TextInputKeyPressEvent,
+  View
+} from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PoolCandidate } from '../../common/assessmentEnrollment'
 import type { DraftTeamCandidate } from '../../common/leagueDrafts'
 import { SEARCH_TEXT_MAX, type SearchResult } from '../../common/search/types'
 import type { SearchSocketStatus } from '../../common/searchSocket'
-import { ActionButton, Button } from '../components'
+import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { listGap } from '../components/listGap'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
-import { SearchField } from '../components/SearchField'
+import { RoundIconButton } from '../components/RoundIconButton'
+import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
 import { useSearchSocket } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
+import { useUnsavedWarning } from '../umpires/UmpireSelector'
 import {
   type NewLeaguePlayer,
   PlayerRegistrationDialog
@@ -24,13 +34,28 @@ import { useLeagueSearchField } from './useLeagueSearchField'
 
 type Role = 'player' | 'assessor' | 'team'
 
-/** A person or team the screen adds or removes. */
+/**
+ * A person or team the screen adds or removes, with what its row draws: a
+ * person's avatar, or a team's emblem and city, and its associations.
+ */
 export interface PoolChoice {
   id: string
   name: string
+  avatarUrl?: string | null
+  imageUrl?: string | null
+  cityLine?: string | null
+  associations?: string
 }
 
-/** What Done applies: those switched on here, and those switched off. */
+/** What a page reads for those already added, by id, to draw their rows. */
+export interface PoolDetail {
+  avatarUrl?: string | null
+  imageUrl?: string | null
+  cityLine?: string | null
+  associations: string
+}
+
+/** What Save applies: those added here, and those removed. */
 export interface PoolChanges {
   added: PoolChoice[]
   removed: PoolChoice[]
@@ -38,7 +63,7 @@ export interface PoolChanges {
   confirmed: PoolChoice[]
 }
 
-/** The confirmation Done asks for before it removes. */
+/** The confirmation Save asks for before it removes. */
 export interface RemovalWarning {
   title: string
   message: string
@@ -51,13 +76,19 @@ interface Props {
   leagueId: string
   seasonId?: string
   role: Role
-  /** Those already added, listed with their switch on. */
+  /** Those already added, listed with their red X. */
   selected: readonly PoolChoice[]
-  /** Whether one already added may be switched off here. */
+  /** Whether one already added may be removed here. */
   removable?: boolean
-  /** Leaves the screen: after Done, or on Cancel. */
+  /**
+   * Reads the avatars or emblems and associations of those already added,
+   * once, when the page opens. Until it answers, or if it fails, their rows
+   * draw their names alone.
+   */
+  details?: () => Promise<ReadonlyMap<string, PoolDetail>>
+  /** Leaves the screen: after Save, or on Cancel. */
   onBack: () => void
-  /** Applies the adds and removals switched here. */
+  /** Applies the adds and removals staged here. */
   onDone: (changes: PoolChanges) => Promise<void>
   /** What to confirm before these removals, or null for nothing. */
   confirmRemoval?: (removed: PoolChoice[]) => Promise<RemovalWarning | null>
@@ -73,10 +104,17 @@ interface Row {
 
 /** A pool route's row: a draft team's carries what Search draws it with. */
 type Candidate = PoolCandidate &
-  Partial<Pick<DraftTeamCandidate, 'imageUrl' | 'cityLine' | 'associations'>>
+  Partial<Pick<DraftTeamCandidate, 'imageUrl' | 'cityLine' | 'associations'>> &
+  Pick<PoolChoice, 'avatarUrl'>
+
+/** A choice as the pool route answers one, to draw it as a row. */
+function candidateOf(choice: PoolChoice): Candidate {
+  return { ...choice, sources: [] }
+}
 
 function rowOfCandidate(item: Candidate, role: Role): Row {
   const associations = item.associations ?? item.sources.join(' · ')
+  const choice: PoolChoice = { id: item.id, name: item.name, associations }
   return {
     result:
       role === 'team'
@@ -93,10 +131,17 @@ function rowOfCandidate(item: Candidate, role: Role): Row {
             kind: 'person',
             userId: item.id,
             name: item.name,
-            avatarUrl: null,
+            avatarUrl: item.avatarUrl ?? null,
             associations
           },
-    choice: { id: item.id, name: item.name },
+    choice:
+      role === 'team'
+        ? {
+            ...choice,
+            imageUrl: item.imageUrl ?? null,
+            cityLine: item.cityLine ?? null
+          }
+        : { ...choice, avatarUrl: item.avatarUrl ?? null },
     label: [
       item.name,
       ...(item.associations == null
@@ -111,7 +156,12 @@ function rowOfResult(result: SearchResult): Row[] {
   return [
     {
       result,
-      choice: { id: result.userId, name: result.name },
+      choice: {
+        id: result.userId,
+        name: result.name,
+        avatarUrl: result.avatarUrl,
+        associations: result.associations
+      },
       label: [result.name, result.associations]
         .filter(line => line !== '')
         .join(', ')
@@ -128,10 +178,16 @@ function rowOfResult(result: SearchResult): Row[] {
  * socket, come from the pool routes. With the field empty the engine finds
  * nobody, so those already added (and any switched here) are listed.
  *
- * Each row's switch, in the chevron's place, starts on for one already added.
- * Flipping it only stages an add or a removal, kept across searches; Done
- * applies them all (after `confirmRemoval`'s warning, when it gives one), and
- * Cancel leaves with nothing written.
+ * Every row, found or already added, is the Search row with its avatar or
+ * emblem and its associations on one line, and no kind pill: these searches
+ * answer one kind. Pressing a row not yet added stages it, clears the field
+ * and keeps the keyboard up in it for the next name; one already added has a
+ * red X, which stages its removal. On the web, Arrow Down and Arrow Up pick a
+ * result while the cursor stays in the field, and Enter adds the pick as a
+ * press does. Nothing is written until Save, which is grey and disabled
+ * until the staged set differs from the saved one, and applies them all
+ * (after `confirmRemoval`'s warning, when it gives one); Cancel leaves with
+ * nothing written.
  */
 export function PoolSearch({
   client,
@@ -140,6 +196,7 @@ export function PoolSearch({
   role,
   selected,
   removable = true,
+  details,
   onBack,
   onDone,
   confirmRemoval,
@@ -149,7 +206,12 @@ export function PoolSearch({
   const theme = useTheme()
   const [query, setQuery] = useState('')
   const [createdCount, setCreatedCount] = useState(0)
-  // Each switch flipped here, by id, until Done.
+  // The row the keyboard picked, an index into those shown.
+  const [picked, setPicked] = useState<number | null>(null)
+  const [known, setKnown] = useState<ReadonlyMap<string, PoolDetail>>(new Map())
+  const input = useRef<React.ComponentRef<typeof TextInput>>(null)
+  const list = useRef<FlatList<Row>>(null)
+  // Each add or removal staged here, by id, until Save.
   const [staged, setStaged] = useState<
     ReadonlyMap<string, { choice: PoolChoice; on: boolean }>
   >(new Map())
@@ -179,6 +241,24 @@ export function PoolSearch({
   const fail = (e: unknown): void => {
     setError(e instanceof Error ? e.message : 'Could not complete the request.')
   }
+  // Read once on mount: a parent re-rendering with a new function (the
+  // draft board's refresh) never reads them again.
+  const detailsRef = useRef(details)
+  detailsRef.current = details
+  useEffect(() => {
+    let live = true
+    detailsRef
+      .current?.()
+      .then(answer => {
+        if (live) setKnown(answer)
+      })
+      .catch(() => {
+        // Without them the rows still draw their names.
+      })
+    return () => {
+      live = false
+    }
+  }, [])
   useEffect(() => {
     if (peopleSocket == null) return
     setStatus(peopleSocket.status)
@@ -275,17 +355,21 @@ export function PoolSearch({
   }
   const added = new Set(selected.map(choice => choice.id))
   const isOn = (id: string): boolean => staged.get(id)?.on ?? added.has(id)
-  const flip = (choice: PoolChoice, on: boolean): void => {
+  const stage = (choice: PoolChoice, on: boolean): void => {
     setStaged(old => new Map(old).set(choice.id, { choice, on }))
   }
+  const changed = [...staged.values()].some(
+    ({ choice, on }) => on !== added.has(choice.id)
+  )
+  useUnsavedWarning(changed)
   const answered = answer?.text === text
   const found = viaHttp
     ? items.map(item => rowOfCandidate(item, role))
     : answered
       ? answer.results.flatMap(rowOfResult)
       : []
-  // With the field empty, those already added, and those switched here,
-  // come first.
+  // With the field empty, those added, already or here, come first, drawn
+  // with what they were found with or what `details` read for them.
   const listed = new Set(found.map(row => row.choice.id))
   const kept = new Map<string, PoolChoice>()
   if (text === '')
@@ -293,27 +377,64 @@ export function PoolSearch({
       ...selected,
       ...[...staged.values()].map(change => change.choice)
     ])
-      if (!listed.has(choice.id)) kept.set(choice.id, choice)
+      if (!listed.has(choice.id) && isOn(choice.id))
+        kept.set(choice.id, { ...choice, ...known.get(choice.id) })
   const rows = [
     ...[...kept.values()].map(choice =>
-      rowOfCandidate({ ...choice, sources: [] }, role)
+      rowOfCandidate(candidateOf(choice), role)
     ),
     ...found
   ]
+  const pick = picked != null && picked < rows.length ? picked : null
+  useEffect(() => {
+    if (pick != null)
+      list.current?.scrollToIndex({
+        index: pick,
+        viewPosition: 0.5,
+        animated: false
+      })
+  }, [pick])
+  // A press adds one not yet added, and keeps one that is; either way the
+  // field is cleared and keeps the keyboard, ready for the next name.
+  const choose = (row: Row): void => {
+    if (!isOn(row.choice.id)) stage(row.choice, true)
+    setQuery('')
+    setPicked(null)
+    input.current?.focus()
+  }
+  const onKeyPress = (event: TextInputKeyPressEvent): void => {
+    const { key } = event.nativeEvent
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      event.preventDefault()
+      if (rows.length === 0) return
+      setPicked(
+        key === 'ArrowDown'
+          ? pick == null
+            ? 0
+            : Math.min(pick + 1, rows.length - 1)
+          : pick == null || pick === 0
+            ? null
+            : pick - 1
+      )
+    } else if (key === 'Enter') {
+      // Never submitted or blurred: the next name is typed at once.
+      event.preventDefault()
+      if (pick != null && !busy) choose(rows[pick])
+    }
+  }
   const apply = async (changes: PoolChanges): Promise<void> => {
     await onDone(changes)
     onBack()
   }
-  const done = (): void => {
+  const save = (): void => {
     act(async () => {
       const changes: PoolChanges = { added: [], removed: [], confirmed: [] }
       for (const { choice, on } of staged.values())
         if (on !== added.has(choice.id))
-          (on ? changes.added : changes.removed).push(choice)
-      if (changes.added.length === 0 && changes.removed.length === 0) {
-        onBack()
-        return
-      }
+          (on ? changes.added : changes.removed).push({
+            id: choice.id,
+            name: choice.name
+          })
       const warn =
         changes.removed.length === 0 || confirmRemoval == null
           ? null
@@ -322,7 +443,7 @@ export function PoolSearch({
       else await apply(changes)
     })
   }
-  const search = useLeagueSearchField(
+  const field = (
     <SearchField
       testID="pool-search"
       placeholder={
@@ -334,8 +455,40 @@ export function PoolSearch({
             : 'players')
       }
       value={query}
-      onChangeText={setQuery}
+      onChangeText={next => {
+        setQuery(next)
+        setPicked(null)
+      }}
+      inputRef={input}
+      onKeyPress={Platform.OS === 'web' ? onKeyPress : undefined}
     />
+  )
+  const search = useLeagueSearchField(
+    role === 'player' && onCreate != null ? (
+      <View
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: theme.rem(0.5)
+        }}
+      >
+        <View style={{ flex: 1 }}>{field}</View>
+        <RoundIconButton
+          icon="add"
+          size={SEARCH_FIELD_HEIGHT}
+          color={theme.addActionColor}
+          accessibilityLabel="Create player"
+          testID="pool-create-player"
+          disabled={busy}
+          onPress={() => {
+            setError('')
+            setCreating(randomUuid())
+          }}
+        />
+      </View>
+    ) : (
+      field
+    )
   )
   const title =
     role === 'team'
@@ -364,7 +517,14 @@ export function PoolSearch({
           disabled={busy}
           onPress={onBack}
         />
-        <ActionButton compact label="Done" busy={busy} onPress={done} />
+        <Button
+          compact
+          label="Save"
+          disabled={!changed || busy}
+          busy={busy}
+          color={changed ? theme.scoreActionColor : theme.idleActionColor}
+          onPress={save}
+        />
       </View>
       {search.inline}
       {offline && text !== '' && (
@@ -377,55 +537,71 @@ export function PoolSearch({
           {error}
         </Text>
       )}
-      <ScrollView
+      <FlatList
+        ref={list}
+        testID="pool-search-list"
+        data={rows}
+        keyExtractor={row => row.choice.id}
+        initialNumToRender={12}
+        windowSize={5}
+        ItemSeparatorComponent={ROW_GAP}
         keyboardDismissMode="on-drag"
         onScrollBeginDrag={search.handleScrollBeginDrag}
         keyboardShouldPersistTaps="handled"
+        onScrollToIndexFailed={({ index, averageItemLength }) => {
+          list.current?.scrollToOffset({
+            offset: index * averageItemLength,
+            animated: false
+          })
+        }}
         style={{ flex: 1 }}
-      >
-        {answered && text !== '' && found.length === 0 && error === '' && (
-          <Text style={s.hint}>Nothing matches.</Text>
-        )}
-        <View style={{ gap: theme.rem(theme.spaceSmRem) }}>
-          {rows.map(row => (
+        ListHeaderComponent={
+          answered && text !== '' && found.length === 0 && error === '' ? (
+            <Text style={s.hint}>Nothing matches.</Text>
+          ) : undefined
+        }
+        renderItem={({ item: row, index }) => {
+          const on = isOn(row.choice.id)
+          return (
             <SearchResultRow
-              key={row.choice.id}
               result={row.result}
               accessibilityLabel={row.label}
-              toggle={{
-                value: isOn(row.choice.id),
-                accessibilityLabel: 'Add ' + row.choice.name,
-                disabled: busy || (!removable && added.has(row.choice.id)),
-                onValueChange: on => {
-                  flip(row.choice, on)
-                }
+              kindPill={false}
+              selected={index === pick}
+              disabled={busy}
+              onAdd={() => {
+                choose(row)
               }}
+              remove={
+                on && (removable || !added.has(row.choice.id))
+                  ? {
+                      accessibilityLabel: 'Remove ' + row.choice.name,
+                      disabled: busy,
+                      onPress: () => {
+                        stage(row.choice, false)
+                      }
+                    }
+                  : undefined
+              }
             />
-          ))}
-        </View>
-        {next != null && (
-          <Button
-            kind="text"
-            label="Show more"
-            busy={busy}
-            onPress={() => {
-              act(more)
-            }}
-          />
-        )}
-        {role === 'player' && onCreate != null && (
-          <Button
-            kind="text"
-            label="Create player"
-            disabled={busy}
-            onPress={() => {
-              setError('')
-              setCreating(randomUuid())
-            }}
-          />
-        )}
-        {search.clearance}
-      </ScrollView>
+          )
+        }}
+        ListFooterComponent={
+          <>
+            {next != null && (
+              <Button
+                kind="text"
+                label="Show more"
+                busy={busy}
+                onPress={() => {
+                  act(more)
+                }}
+              />
+            )}
+            {search.clearance}
+          </>
+        }
+      />
       {search.dock}
       {creating != null && onCreate != null && (
         <PlayerRegistrationDialog
@@ -481,3 +657,6 @@ export function PoolSearch({
     </View>
   )
 }
+
+/** The space between the list's cards; the list ends at its last card. */
+const ROW_GAP = listGap(theme => theme.spaceSmRem)

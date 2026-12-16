@@ -170,6 +170,35 @@ describe('the API document', function () {
     expect(text).not.includes('requiresReviewedDefinition')
   })
 
+  it('OA2: documents the added people of an assessment and the choices of a draft, with their kinds and answers', () => {
+    const paths = openApiDocument('0.0.0').paths as Record<string, any>
+    const people =
+      paths['/leagues/{leagueId}/assessments/{assessmentId}/people'].get
+    const choices = paths['/leagues/{leagueId}/drafts/{draftId}/choices'].get
+    const query = (operation: any, name: string): any =>
+      operation.parameters.find((p: any) => p.in === 'query' && p.name === name)
+    expect(query(people, 'role')).deep.include({ required: true })
+    expect(query(people, 'role').schema.enum).deep.eq(['player', 'assessor'])
+    expect(query(choices, 'kind')).deep.include({ required: true })
+    expect(query(choices, 'kind').schema.enum).deep.eq(['team', 'player'])
+    const answer = (operation: any): any =>
+      operation.responses[200].content['application/json'].schema
+    const person = {
+      userId: { type: 'string' },
+      avatarUrl: { type: ['string', 'null'] },
+      associations: { type: 'string' }
+    }
+    expect(answer(people).properties.people.items.properties).deep.eq(person)
+    const [teams, players] = answer(choices).oneOf
+    expect(teams.properties.teams.items.properties).deep.eq({
+      teamId: { type: 'string' },
+      imageUrl: { type: ['string', 'null'] },
+      cityLine: { type: ['string', 'null'] },
+      associations: { type: 'string' }
+    })
+    expect(players.properties.players.items.properties).deep.eq(person)
+  })
+
   it('publishes the optional retry interval for Tess confirmations and history', () => {
     const paths = openApiDocument('0.0.0').paths as Record<string, any>
     const schemaOf = (operation: any): any =>

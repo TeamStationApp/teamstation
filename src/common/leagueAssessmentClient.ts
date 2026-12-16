@@ -18,6 +18,7 @@ import type {
 import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentDetail,
+  AssessmentPersonDetail,
   AssessmentResults,
   AssessmentSummary
 } from './leagueAssessments'
@@ -126,6 +127,15 @@ const page = asObject({
   ),
   nextCursor: nullableString
 })
+const people: Cleaner<{ people: AssessmentPersonDetail[] }> = asObject({
+  people: asArray(
+    asObject({
+      userId: asString,
+      avatarUrl: nullableString,
+      associations: asString
+    })
+  )
+})
 const version = asObject({ version: asNumber })
 const enc = encodeURIComponent
 const collection = (league: string): string =>
@@ -162,6 +172,17 @@ export function leagueAssessmentClient(request: Request) {
       await request('GET', record(league, id), asDetail),
     results: async (league: string, id: string) =>
       await request('GET', record(league, id) + '/results', result),
+    /** Each added player's or assessor's picture and associations line. */
+    people: async (
+      league: string,
+      id: string,
+      role: 'player' | 'assessor'
+    ): Promise<{ people: AssessmentPersonDetail[] }> =>
+      await request(
+        'GET',
+        record(league, id) + '/people?role=' + enc(role),
+        people
+      ),
     update: async (
       league: string,
       id: string,
