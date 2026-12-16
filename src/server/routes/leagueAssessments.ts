@@ -8,6 +8,7 @@ import type {
 } from '../../common/leagueAssessments'
 import { commitEnrollment, previewEnrollment } from '../assessments/enrollment'
 import { assessmentCsv } from '../assessments/export'
+import { readAssessmentPeople } from '../assessments/people'
 import { leaguePlayerRegistration } from '../assessments/playerRegistrations'
 import {
   listAssessments,
@@ -26,6 +27,7 @@ import {
 } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 
@@ -55,9 +57,34 @@ function exportOptions(req: Request): ResultQuery {
   }
 }
 
+/** The most players one results read may be narrowed to. */
+export const RESULT_PLAYERS_MAX = 500
+
+/**
+ * The `player` filter on the results collection, repeated for several:
+ * undefined when it is left out, so the answer stays the whole assessment.
+ */
+export function resultPlayers(
+  value: unknown,
+  format: unknown
+): string[] | undefined {
+  if (value === undefined) return undefined
+  const ids = Array.isArray(value) ? value : [value]
+  if (ids.length === 0 || ids.some(id => typeof id !== 'string' || id === ''))
+    throw badRequest('Choose each player by id')
+  if (ids.length > RESULT_PLAYERS_MAX)
+    throw badRequest(
+      'Choose at most ' + RESULT_PLAYERS_MAX + ' players at a time'
+    )
+  if (format != null && format !== 'json')
+    throw badRequest('The player filter answers JSON only, not CSV')
+  return [...new Set(ids as string[])]
+}
+
 export function registerLeagueAssessmentRoutes(
   router: Router,
-  db: Kysely<Database>
+  db: Kysely<Database>,
+  space: SpaceSettings
 ): void {
   const registration = '/leagues/:leagueId/player-registrations/:userId'
   for (const method of ['get', 'put'] as const) {
@@ -224,11 +251,28 @@ export function registerLeagueAssessmentRoutes(
     })
   )
   router.get(
+    record + '/people',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      const { role } = req.query
+      if (role !== 'player' && role !== 'assessor')
+        throw badRequest('Choose player or assessor')
+      res.json(await readAssessmentPeople(db, actor, space, leagueId, id, role))
+    })
+  )
+  router.get(
     record + '/results',
     requireActor,
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
-      const results = await readAssessmentResults(db, actor, leagueId, id)
+      const results = await readAssessmentResults(
+        db,
+        actor,
+        leagueId,
+        id,
+        resultPlayers(req.query.player, req.query.format)
+      )
       if (req.query.format === 'csv' || req.query.format === 'csv-json') {
         if (!results.assessment.canAdmin)
           throw forbidden(

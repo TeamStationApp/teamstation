@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, ScrollView, Switch, Text } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
@@ -11,22 +11,28 @@ import { UmpireHeading, useUmpireStyles } from '../umpires/shared'
 
 /**
  * A `ListRow` chosen with the app's switch where its badge would be, on when
- * chosen. Pressing the row or the switch flips it.
+ * chosen. Pressing the row or the switch flips it. Memoized on plain props
+ * and one `onToggle` shared by every row, so a flip draws that row alone.
  */
-function SwitchRow({
+const SwitchRow = memo(function SwitchRow({
+  id,
   value,
-  onValueChange,
+  onToggle,
   switchLabel,
   disabled,
   ...row
 }: Pick<ListRowProps, 'title' | 'subtitle' | 'detail'> & {
+  id: string
   value: boolean
-  onValueChange: (value: boolean) => void
+  onToggle: (id: string, on: boolean) => void
   /** The switch's own label, for a screen reader on the web. */
   switchLabel: string
   disabled: boolean
 }): React.ReactElement {
   const theme = useTheme()
+  const onValueChange = (on: boolean): void => {
+    onToggle(id, on)
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -60,7 +66,13 @@ function SwitchRow({
       />
     </Pressable>
   )
-}
+})
+
+/** `list` with `id` in it when `on`, and out of it when not. */
+const choose = (list: string[], id: string, on: boolean): string[] => [
+  ...list.filter(item => item !== id),
+  ...(on ? [id] : [])
+]
 
 export function DraftImports({
   client,
@@ -107,10 +119,33 @@ export function DraftImports({
         setBusy(false)
       })
   }
-  const choose = (list: string[], id: string, on: boolean): string[] => [
-    ...list.filter(item => item !== id),
-    ...(on ? [id] : [])
-  ]
+  const chosenDays = useMemo(() => new Set(days), [days])
+  const chosenPlayers = useMemo(() => new Set(players), [players])
+  const toggleDay = useCallback((id: string, on: boolean): void => {
+    setDays(list => choose(list, id, on))
+  }, [])
+  const togglePlayer = useCallback((id: string, on: boolean): void => {
+    setPlayers(list => choose(list, id, on))
+  }, [])
+  // Each player's assessments, named once per preview rather than per flip.
+  const sourcesOf = useMemo(() => {
+    if (review == null) return new Map<string, string>()
+    const names = new Map<string, string>(
+      review.sources.map(d => [d.id, d.name])
+    )
+    return new Map<string, string>(
+      review.players.map(p => [
+        p.userId,
+        p.sources
+          .map(
+            source =>
+              (names.get(source.id) ?? '') +
+              (source.number == null ? '' : ' #' + source.number)
+          )
+          .join(' · ')
+      ])
+    )
+  }, [review])
   return (
     <ScrollView contentContainerStyle={{ gap: 10 }}>
       <UmpireHeading>
@@ -123,6 +158,7 @@ export function DraftImports({
             {sources.map(a => (
               <SwitchRow
                 key={a.id}
+                id={a.id}
                 title={a.name}
                 subtitle={
                   new Date(a.createdAt).toLocaleDateString() +
@@ -133,17 +169,13 @@ export function DraftImports({
                 }
                 disabled={busy}
                 switchLabel={'Use ' + a.name}
-                value={days.includes(a.id)}
-                onValueChange={on => {
-                  setDays(list => choose(list, a.id, on))
-                }}
+                value={chosenDays.has(a.id)}
+                onToggle={toggleDay}
               />
             ))}
           </ListCard>
           {sources.length === 0 && (
-            <Text style={s.hint}>
-              No open, completed or closed assessments.
-            </Text>
+            <Text style={s.hint}>No open or closed assessments.</Text>
           )}
           <Button
             label="Preview players"
@@ -174,22 +206,14 @@ export function DraftImports({
             {review.players.map(p => (
               <SwitchRow
                 key={p.userId}
+                id={p.userId}
                 title={p.name}
-                subtitle={p.sources
-                  .map(
-                    source =>
-                      (review.sources.find(d => d.id === source.id)?.name ??
-                        '') +
-                      (source.number == null ? '' : ' #' + source.number)
-                  )
-                  .join(' · ')}
+                subtitle={sourcesOf.get(p.userId)}
                 disabled={busy}
                 switchLabel={'Import ' + p.name}
-                value={players.includes(p.userId)}
+                value={chosenPlayers.has(p.userId)}
                 detail={p.inPool ? 'Already in draft pool' : undefined}
-                onValueChange={on => {
-                  setPlayers(list => choose(list, p.userId, on))
-                }}
+                onToggle={togglePlayer}
               />
             ))}
           </ListCard>

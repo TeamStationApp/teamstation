@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import { TeamStationClient } from '../../common/api'
 import type { RatingDefinition } from '../../common/assessmentRubric'
+import type { DraftChoices } from '../../common/leagueDrafts'
 import type { SearchGroupResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import {
@@ -10,9 +11,13 @@ import {
   type GroupFixture,
   groupFixture
 } from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { previewEnrollment } from '../assessments/enrollment'
+import type { Actor } from '../auth/sessions'
+import { imageUrl } from '../media/imageUrls'
 import { searchOnce } from '../search/engine'
 import { draftTeamSearch, listDrafts, readDraftBoard } from './board'
+import { readDraftChoices } from './choices'
 import { createDraft, editDraftSetup, previewImport } from './setup'
 import { changeDraftState, confirmPick } from './turns'
 
@@ -965,5 +970,194 @@ describe('current assessment results in a separate draft pool', function () {
       'conflict'
     )
     expect((await board(admin)).players).deep.eq([])
+  })
+  it('S2: answers the draft teams’ and pool players’ pictures and lines in a fixed number of statements, to its administrator or a participating head coach', async () => {
+    const { db } = f.h
+    const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
+    const avatar = 'images/user/' + 'fedcba9876543210'.repeat(2)
+    await db
+      .updateTable('teams')
+      .set({ logo_path: logo })
+      .where('id', '=', f.teamA)
+      .execute()
+    await db
+      .updateTable('users')
+      .set({ avatar_path: avatar })
+      .where('id', '=', p)
+      .execute()
+    const [hawks] = (
+      await draftTeamSearch(db, admin, f.h.space, {
+        draftLeague: f.leagueA,
+        season: f.seasonA
+      })
+    ).items
+    await edit({ action: 'teams', teamIds: [f.teamA] })
+    const second = userIdOfGumbo(104)
+    await db
+      .insertInto('draft_players')
+      .values([p, second].map(userId => ({ draft_id: id, user_id: userId })))
+      .execute()
+    const choices = async (
+      user: number,
+      kind: string,
+      status = 200
+    ): Promise<DraftChoices | null> => {
+      const response = await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/drafts/${id}/choices?kind=${kind}`,
+        undefined,
+        user
+      )
+      const text = await response.text()
+      expect(response.status, text).eq(status)
+      return status === 200 ? (JSON.parse(text) as DraftChoices) : null
+    }
+    // The same emblem, city line and associations Add teams draws it with.
+    const teams = {
+      teams: [
+        {
+          teamId: f.teamA,
+          imageUrl: hawks.imageUrl,
+          cityLine: hawks.cityLine,
+          associations: hawks.associations
+        }
+      ]
+    }
+    expect(hawks.associations).includes('Demo League A')
+    expect(await choices(101, 'team')).deep.eq(teams)
+    expect(await choices(103, 'team')).deep.eq(teams)
+    const pool = await choices(101, 'player')
+    const players =
+      pool != null && 'players' in pool
+        ? [...pool.players].sort((a, b) => (a.userId < b.userId ? -1 : 1))
+        : []
+    expect(players.map(row => row.userId)).deep.eq([p, second].sort())
+    for (const row of players)
+      expect(row).to.have.all.keys('userId', 'avatarUrl', 'associations')
+    expect(players.find(row => row.userId === p)?.avatarUrl).eq(
+      imageUrl(f.h.space, avatar)
+    )
+    // The head coach reads them too, each line as that reader may see it.
+    const coached = await choices(103, 'player')
+    expect(
+      coached != null && 'players' in coached
+        ? coached.players.map(row => row.userId).sort()
+        : []
+    ).deep.eq([p, second].sort())
+    for (const kind of ['team', 'player']) {
+      await choices(102, kind, 404)
+      await choices(106, kind, 404)
+    }
+    await choices(101, 'coach', 400)
+
+    // 2 teams and 12, 2 pool players and 12: the same statements, for the
+    // administrator and for the head coach.
+    const others = Array.from({ length: 11 }, (_, i) => 'tem_choice' + i)
+    await db
+      .insertInto('teams')
+      .values(
+        others.map(team => ({
+          id: team,
+          name: 'Demo Choice ' + team,
+          league_id: f.leagueA
+        }))
+      )
+      .execute()
+    const extra = Array.from({ length: 10 }, (_, i) => 301 + i)
+    await insertFixtureUsers(
+      db,
+      extra.map(person => ({
+        id: person,
+        legacyId: 'usr_choice_' + person,
+        display_name: 'Demo Player ' + person,
+        first_name: 'Demo',
+        last_name: 'Player ' + person
+      }))
+    )
+    const addTeams = async (from: number, to: number): Promise<void> => {
+      await db
+        .insertInto('draft_teams')
+        .values(
+          others.slice(from, to).map((team, i) => ({
+            draft_id: id,
+            team_id: team,
+            position: from + i + 1
+          }))
+        )
+        .execute()
+    }
+    const counted = async (
+      who: Actor,
+      kind: 'team' | 'player'
+    ): Promise<{ statements: string[]; size: number }> => {
+      const statements: string[] = []
+      const watched = db.withPlugin({
+        transformQuery: args => {
+          statements.push(JSON.stringify(args.node))
+          return args.node
+        },
+        transformResult: async args => await Promise.resolve(args.result)
+      })
+      const answer = await readDraftChoices(
+        watched,
+        who,
+        f.h.space,
+        f.leagueA,
+        id,
+        kind
+      )
+      return {
+        statements,
+        size: 'teams' in answer ? answer.teams.length : answer.players.length
+      }
+    }
+    const reading = (statements: string[], name: string): number =>
+      statements.filter(q => q.includes(`"name":"${name}"`)).length
+    await addTeams(0, 1)
+    const few = new Map<string, { statements: string[]; size: number }>()
+    for (const who of [admin, manager])
+      for (const kind of ['team', 'player'] as const) {
+        await counted(who, kind)
+        few.set(who.userId + kind, await counted(who, kind))
+      }
+    await addTeams(1, 11)
+    await db
+      .insertInto('draft_players')
+      .values(
+        extra.map(person => ({ draft_id: id, user_id: userIdOfGumbo(person) }))
+      )
+      .execute()
+    for (const who of [admin, manager])
+      for (const kind of ['team', 'player'] as const) {
+        const before = few.get(who.userId + kind)!
+        const after = await counted(who, kind)
+        expect([before.size, after.size], who.userId + kind).deep.eq([2, 12])
+        expect(after.statements.length, who.userId + kind).eq(
+          before.statements.length
+        )
+        // No read of a team's head coach per team.
+        expect(reading(after.statements, 'scope_roles')).eq(
+          reading(before.statements, 'scope_roles')
+        )
+        // The draft row is read without a row lock.
+        for (const q of after.statements.filter(q =>
+          q.includes('"name":"league_drafts"')
+        ))
+          expect(q).not.match(/ForShare|ForUpdate/)
+        if (kind === 'team') {
+          // One read of the teams' rows, for their emblems and cities.
+          expect(reading(after.statements, 'logo_path')).eq(1)
+        } else {
+          expect(reading(after.statements, 'user_links')).eq(
+            reading(before.statements, 'user_links')
+          )
+          expect(reading(after.statements, 'user_links')).greaterThan(0)
+        }
+      }
+
+    // The board names no picture and no line.
+    expect(JSON.stringify(await board(admin))).not.match(
+      /avatarUrl|associations/
+    )
   })
 })
