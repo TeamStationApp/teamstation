@@ -19,7 +19,11 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import { Agent, buildConnector, type Dispatcher } from 'undici'
 import { WebSocket } from 'ws'
 
-import { asPostedEdits, type PostedEdits } from '../../src/common/api'
+import {
+  asPostedEdits,
+  liveEventsBody,
+  type PostedEdits
+} from '../../src/common/api'
 import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER,
@@ -552,21 +556,9 @@ export function httpStore(
           {
             route: '/games/:id/events',
             tally,
-            body: {
-              mode: 'live',
-              source: { system: 'teamstation' },
-              plays: change.plays,
-              remove: change.remove,
-              ...(change.currentPlay === undefined
-                ? {}
-                : { currentPlay: change.currentPlay }),
-              ...(change.lineupsBase === undefined
-                ? {}
-                : { lineupsBase: change.lineupsBase }),
-              ...(change.generation === undefined
-                ? {}
-                : { generation: change.generation })
-            }
+            // The body the app posts, built by the app's own function, so it
+            // carries the scoring base and every field the server requires.
+            body: liveEventsBody(change)
           }
         )
       } catch (error) {
