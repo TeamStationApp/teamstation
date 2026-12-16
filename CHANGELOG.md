@@ -8,6 +8,7 @@
 - fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
 - fixed: Tests: the search query-count test counts round trips instead of timing them, so a busy test machine no longer fails it
+- fixed: Server: closing the database while a query waits for a new connection no longer hangs the close for ever; the query runs first
 
 ## 1.6.0 (2026-12-11)
 

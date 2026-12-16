@@ -5,7 +5,7 @@ import {
   Kysely,
   PostgresDialect
 } from 'kysely'
-import { Pool, type PoolConfig } from 'pg'
+import { Pool, type PoolClient, type PoolConfig } from 'pg'
 
 import type { Role } from '../../common/roles'
 import type * as Config from '../serverConfig'
@@ -2002,18 +2002,50 @@ const WAIT_LOG_MS = 60_000
 /** Keep the monitored request pool available for reads that must discard a stalled client. */
 export class PooledDatabase extends Kysely<Database> {
   private closing?: Promise<void>
+  /** Connections Kysely has asked the pool for and not yet been given. */
+  private readonly connecting: Set<Promise<unknown>>
 
   constructor(readonly pool: Pool) {
-    super({ dialect: new PostgresDialect({ pool }) })
+    const connecting = new Set<Promise<unknown>>()
+    super({
+      dialect: new PostgresDialect({ pool: trackingConnects(pool, connecting) })
+    })
+    this.connecting = connecting
   }
 
   override async destroy(): Promise<void> {
-    // Kysely opens its driver lazily. A direct pool read can be its only use.
-    this.closing ??= super.destroy().then(async () => {
+    this.closing ??= (async () => {
+      // Kysely forgets its pool as it is destroyed, and a query whose new
+      // connection arrives after that fails reading the pool and never hands
+      // the connection back: the pool's end then waits for it for ever. So
+      // the connections already asked for arrive first, and what they were
+      // for runs; a query asked after the destroy began is refused.
+      while (this.connecting.size > 0)
+        await Promise.allSettled([...this.connecting])
+      // Kysely opens its driver lazily. A direct pool read can be its only use.
+      await super.destroy()
       if (!this.pool.ending) await this.pool.end()
-    })
+    })()
     await this.closing
   }
+}
+
+/** `pool`, as Kysely sees it, keeping each connection asked for until it arrives or fails. */
+function trackingConnects(pool: Pool, connecting: Set<Promise<unknown>>): Pool {
+  return new Proxy(pool, {
+    get: (target, key) => {
+      if (key !== 'connect') return Reflect.get(target, key, target)
+      return async (): Promise<PoolClient> => {
+        const connection = target.connect()
+        connecting.add(connection)
+        try {
+          return await connection
+        } finally {
+          connecting.delete(connection)
+        }
+      }
+    }
+  })
 }
 
 export function makeDatabase(

@@ -864,17 +864,36 @@ describe('the account harness’s search socket', function () {
           }
         }
       )
-      const answer = new Promise<SearchServerFrame>((resolve, reject) => {
+      // Whatever ends the wait says so: a refused upgrade its status, a
+      // close its code and reason, rather than a hang to the timeout.
+      const frame = await new Promise<SearchServerFrame>((resolve, reject) => {
+        ws.once('open', () => {
+          ws.send(
+            JSON.stringify({ type: 'search', seq: 1, ...ask('demo hawks') })
+          )
+        })
         ws.once('message', data => {
           resolve(
             asSearchServerFrame(JSON.parse((data as Buffer).toString('utf8')))
           )
         })
+        ws.once('unexpected-response', (_req, res) => {
+          res.resume()
+          reject(
+            new Error(
+              `the upgrade was answered ${String(res.statusCode)} ${res.statusMessage ?? ''}`
+            )
+          )
+        })
+        ws.once('close', (code, reason) => {
+          reject(
+            new Error(
+              `the socket closed ${code} (${reason.toString('utf8')}) before its first frame`
+            )
+          )
+        })
         ws.once('error', reject)
       })
-      await new Promise(resolve => ws.once('open', resolve))
-      ws.send(JSON.stringify({ type: 'search', seq: 1, ...ask('demo hawks') }))
-      const frame = await answer
       expect(frame).include({ seq: 1, stage: 'lexicographic' })
       expect(names(frame)).include('Demo Hawks')
       ws.close()
