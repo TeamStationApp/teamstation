@@ -329,6 +329,13 @@ export function scheduleRoutes(
           .set({ division_id: divisionId, updated_at: movedAt })
           .where('id', '=', gameId)
           .execute()
+        // A game the Auto-Scheduler published counts in its new division on
+        // the rescheduling list too, and is placed again there.
+        await trx
+          .updateTable('schedule_preview_games')
+          .set({ division_id: divisionId })
+          .where('game_id', '=', gameId)
+          .execute()
         // A pending proposal for the game kept it in the division it left:
         // its terms no longer say what accepting would agree to, so it
         // closes, as a withdrawal's or a replacement's do.
