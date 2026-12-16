@@ -29,7 +29,9 @@ import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { addPerson, type Person } from '../../test/scoreboardKit'
 import { game as fixture, TEAMS } from '../../test/scoringGames'
+import { lockPlayerEdits } from '../admin/people'
 import { createSession } from '../auth/sessions'
+import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import {
   FORFEIT_KEEPS_PLAYS,
@@ -38,6 +40,7 @@ import {
 } from '../events/postPlays'
 import { resolvedRulesForGame } from '../gameRules/loadGameRules'
 import { FORFEIT_HELD, SCORED_ELSEWHERE } from '../games/resetSwap'
+import { swapGameSides } from '../games/swapSides'
 import { scheduleGames } from '../schedule/scheduleGames'
 import { GAME_CHANGES_CHANNEL } from '../socket/gameChanges'
 import {
@@ -568,7 +571,7 @@ describe('forfeiting a game', function () {
     }
   })
 
-  it('undoes a forfeit to the status the plays make, releasing the lock only of a game that stores nothing scored', async function () {
+  it('undoes a forfeit to the status the game held, releasing the lock only of a game that stores nothing scored', async function () {
     const unplayed = await makeGame()
     await answerOf(await forfeit(unplayed, { forfeitingTeamId: f.teamA }))
     expect(await answerOf(await undo(unplayed))).deep.equals({
@@ -1071,6 +1074,108 @@ describe('forfeiting a game', function () {
       ...NONE
     })
     expect(await eventsOf(id)).length(4)
+  })
+
+  it('undoes a forfeit to the status the game held when it was entered, whatever wrote its lineups digest', async function () {
+    const swap = async (gameId: string): Promise<void> => {
+      await atomic(f.h.db, async trx => {
+        await lockPlayerEdits(trx)
+        await swapGameSides(trx, gameId)
+      })
+    }
+    const replace = async (
+      gameId: string,
+      plays: Array<Record<string, unknown>>
+    ): Promise<void> => {
+      await postGamePlays(
+        f.h.db,
+        gameId,
+        asPostEventsBody({
+          mode: 'replace',
+          plays,
+          source: { system: 'outsideScorer' }
+        })
+      )
+    }
+    const roundTrip = async (gameId: string): Promise<string> => {
+      const before = await row(gameId)
+      await answerOf(
+        await forfeit(gameId, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+      )
+      const held = await row(gameId)
+      expect(held.status).equals('final')
+      expect(held.status_before_forfeit).equals(before.status)
+      const { status } = await answerOf(await undo(gameId, LEAGUE_ADMIN))
+      expect(await officialOf(gameId)).deep.equals({ status, ...NONE })
+      expect((await row(gameId)).status_before_forfeit).equals(null)
+      return status
+    }
+
+    // An outside game live-posted, then finished by a whole replace post
+    // with no final_score play: its digest stays, and it is final.
+    const { id: posted, plays } = await outsideLiveGame(3)
+    await replace(posted, plays)
+    const finished = await row(posted)
+    expect([finished.status, finished.lineups_digest == null]).deep.equals([
+      'final',
+      false
+    ])
+    expect(await roundTrip(posted)).equals('final')
+
+    // Its sides swapped before the first pitch (a digest no post wrote),
+    // then given whole by a replace post.
+    const swapped = await makeGame({
+      home: TEAMS.away.id,
+      away: TEAMS.home.id,
+      divisionId: f.playoffs
+    })
+    await swap(swapped)
+    expect((await row(swapped)).lineups_digest).not.equals(null)
+    await replace(swapped, plays)
+    expect((await row(swapped)).status).equals('final')
+    expect(await roundTrip(swapped)).equals('final')
+
+    // A live outside game, under way.
+    const { id: live } = await outsideLiveGame(3)
+    expect(await roundTrip(live)).equals('inProgress')
+
+    // Before the first pitch, its sides swapped.
+    const unplayed = await makeGame({
+      home: TEAMS.away.id,
+      away: TEAMS.home.id,
+      divisionId: f.playoffs
+    })
+    await swap(unplayed)
+    expect(await roundTrip(unplayed)).equals('scheduled')
+  })
+
+  it('keeps the status a post to a forfeited game makes for its undo, as the post would have left the game', async function () {
+    // Forfeited while under way, then played to both scores by a replace
+    // post: still final under its result, and final once it is undone.
+    const { id, plays } = await outsideLiveGame(3)
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    expect((await row(id)).status_before_forfeit).equals('inProgress')
+    await postGamePlays(
+      f.h.db,
+      id,
+      asPostEventsBody({
+        mode: 'replace',
+        plays,
+        source: { system: 'outsideScorer' }
+      })
+    )
+    const played = await row(id)
+    expect([
+      played.status,
+      played.official_result,
+      played.status_before_forfeit
+    ]).deep.equals(['final', 'forfeit', 'final'])
+    expect(await answerOf(await undo(id, LEAGUE_ADMIN))).deep.equals({
+      status: 'final',
+      officialResult: null
+    })
   })
 
   it('tells only the game, not its teams or division, of a post to a forfeited game that moves its played score', async function () {

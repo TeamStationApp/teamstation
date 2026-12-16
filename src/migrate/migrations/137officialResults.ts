@@ -14,6 +14,11 @@ import type { Migration } from '../runner'
  * opponent) takes the forfeit. A game that leaves final storing nothing
  * scored also drops the rules lock its forfeit took. It fires only on a row
  * that holds a result, so every other write is untouched.
+ *
+ * `status_before_forfeit` is the status the game's plays give it under its
+ * result, which `DELETE /forfeit` restores: the game's status when the
+ * forfeit was entered, moved by every post made to the game since. It is
+ * server-internal, held only beside a result, and dropped with it.
  */
 export const migration137OfficialResults: Migration = {
   name: '137officialResults',
@@ -22,7 +27,8 @@ alter table games
   add column official_result text null,
   add column forfeiting_team_id text null references teams(id) on delete restrict,
   add column official_home_score integer null,
-  add column official_away_score integer null;
+  add column official_away_score integer null,
+  add column status_before_forfeit text null;
 alter table games add constraint games_official_result_kind
   check (official_result is null or official_result in ('forfeit', 'doubleForfeit'));
 alter table games add constraint games_official_result_shape check (coalesce(
@@ -35,6 +41,9 @@ alter table games add constraint games_official_result_shape check (coalesce(
     and official_home_score is not null and official_away_score is not null
     and official_home_score = 0 and official_away_score = 0),
   false));
+alter table games add constraint games_status_before_forfeit
+  check (status_before_forfeit is null or (official_result is not null
+    and status_before_forfeit in ('scheduled', 'inProgress', 'final')));
 alter table games add constraint games_official_result_final
   check (official_result is null or status = 'final');
 alter table games add constraint games_forfeit_opponent
@@ -47,6 +56,7 @@ begin
     new.forfeiting_team_id := null;
     new.official_home_score := null;
     new.official_away_score := null;
+    new.status_before_forfeit := null;
     -- The forfeit's rules lock goes with it from a game that stores nothing
     -- scored (\`storesScoring\`), as \`DELETE /forfeit\` releases it.
     if not exists (select 1 from events where events."gameId" = new.id)
@@ -81,8 +91,10 @@ drop trigger if exists games_official_result_follows on games;
 drop function if exists games_official_result_follows();
 alter table games drop constraint if exists games_forfeit_opponent;
 alter table games drop constraint if exists games_official_result_final;
+alter table games drop constraint if exists games_status_before_forfeit;
 alter table games drop constraint if exists games_official_result_shape;
 alter table games drop constraint if exists games_official_result_kind;
+alter table games drop column if exists status_before_forfeit;
 alter table games drop column if exists official_away_score;
 alter table games drop column if exists official_home_score;
 alter table games drop column if exists forfeiting_team_id;

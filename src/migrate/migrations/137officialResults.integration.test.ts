@@ -26,13 +26,15 @@ const COLUMNS = [
   ['forfeiting_team_id', 'text'],
   ['official_away_score', 'integer'],
   ['official_home_score', 'integer'],
-  ['official_result', 'text']
+  ['official_result', 'text'],
+  ['status_before_forfeit', 'text']
 ]
 const CONSTRAINTS = [
   'games_forfeit_opponent',
   'games_official_result_final',
   'games_official_result_kind',
-  'games_official_result_shape'
+  'games_official_result_shape',
+  'games_status_before_forfeit'
 ]
 const TRIGGER = 'games_official_result_follows'
 
@@ -44,6 +46,7 @@ interface Official {
   forfeiting_team_id: string | null
   official_home_score: number | null
   official_away_score: number | null
+  status_before_forfeit: string | null
 }
 
 describe('137: a final game holds an official result, whole, on its own sides', function () {
@@ -65,7 +68,8 @@ describe('137: a final game holds an official result, whole, on its own sides', 
         `select column_name, data_type from information_schema.columns
         where table_schema = 'public' and table_name = 'games'
           and column_name in ('official_result', 'forfeiting_team_id',
-            'official_home_score', 'official_away_score')
+            'official_home_score', 'official_away_score',
+            'status_before_forfeit')
         order by column_name`
       )
     ).map(row => [row.column_name, row.data_type])
@@ -128,7 +132,8 @@ describe('137: a final game holds an official result, whole, on its own sides', 
     (
       await rows<Official>(
         `select status, home_team_id, away_team_id, official_result,
-          forfeiting_team_id, official_home_score, official_away_score
+          forfeiting_team_id, official_home_score, official_away_score,
+          status_before_forfeit
         from games where id = $1`,
         [id]
       )
@@ -144,7 +149,8 @@ describe('137: a final game holds an official result, whole, on its own sides', 
     official_result: null,
     forfeiting_team_id: null,
     official_home_score: null,
-    official_away_score: null
+    official_away_score: null,
+    status_before_forfeit: null
   }
 
   before(async function () {
@@ -185,7 +191,7 @@ describe('137: a final game holds an official result, whole, on its own sides', 
     expect((await migrateUp(live(), through137)).applied).deep.equals([])
   })
 
-  it('adds the four official columns, the four constraints and the trigger', async function () {
+  it('adds the five official columns, the five constraints and the trigger', async function () {
     expect(await columns()).deep.equals(COLUMNS)
     expect(await constraints()).deep.equals(CONSTRAINTS)
     expect(await triggers()).deep.equals([TRIGGER])
@@ -276,9 +282,35 @@ describe('137: a final game holds an official result, whole, on its own sides', 
     })
   })
 
+  it('holds the status before a forfeit only beside a result, and only a status a forfeit is entered on', async function () {
+    const rule = 'games_status_before_forfeit'
+    expect(
+      await broken(
+        insertGame({ status: 'final', status_before_forfeit: 'inProgress' })
+      ),
+      'a status before a forfeit with no result'
+    ).equals(rule)
+    expect(
+      await broken(
+        insertGame({ ...forfeit, status_before_forfeit: 'cancelled' })
+      ),
+      'a cancelled status before a forfeit'
+    ).equals(rule)
+    for (const before of ['scheduled', 'inProgress', 'final', null]) {
+      const id = await insertGame({ ...forfeit, status_before_forfeit: before })
+      expect((await official(id)).status_before_forfeit).equals(before)
+    }
+  })
+
   it('drops the result of a game that leaves final, in the same statement', async function () {
-    const cancelled = await insertGame(forfeit)
-    const scheduled = await insertGame(forfeit)
+    const cancelled = await insertGame({
+      ...forfeit,
+      status_before_forfeit: 'inProgress'
+    })
+    const scheduled = await insertGame({
+      ...forfeit,
+      status_before_forfeit: 'scheduled'
+    })
     await live().query(`update games set status = 'cancelled' where id = $1`, [
       cancelled
     ])
@@ -350,6 +382,10 @@ describe('137: a final game holds an official result, whole, on its own sides', 
       official_home_score: 0,
       official_away_score: 7
     })
+    await live().query(
+      `update games set status_before_forfeit = 'inProgress' where id = $1`,
+      [forfeiterReplaced]
+    )
     await live().query('update games set home_team_id = $2 where id = $1', [
       forfeiterReplaced,
       THIRD
@@ -360,7 +396,8 @@ describe('137: a final game holds an official result, whole, on its own sides', 
       official_result: 'forfeit',
       forfeiting_team_id: THIRD,
       official_home_score: 0,
-      official_away_score: 7
+      official_away_score: 7,
+      status_before_forfeit: 'inProgress'
     })
 
     const otherReplaced = await insertGame({

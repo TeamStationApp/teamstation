@@ -475,6 +475,7 @@ const GameCardRow = memo(function GameCardRow(props: {
             pendingApproval={game.pendingApproval}
             cancellationReason={game.cancellationReason}
             withdrawnByTeamName={game.withdrawnByTeamName}
+            officialResult={game.officialResult}
             onPress={
               options == null
                 ? undefined

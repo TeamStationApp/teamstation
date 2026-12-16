@@ -42,12 +42,13 @@ export const OFFICIAL_COLUMNS = [
   'games.status'
 ] as const
 
-/** The four official columns, cleared: what a reset and an undo write. */
+/** The official columns, cleared: what a reset and an undo write. */
 export const OFFICIAL_CLEARED = Object.freeze({
   official_result: null,
   forfeiting_team_id: null,
   official_home_score: null,
-  official_away_score: null
+  official_away_score: null,
+  status_before_forfeit: null
 })
 
 export interface OfficialColumns {

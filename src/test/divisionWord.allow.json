@@ -2315,7 +2315,7 @@
   "src/server/admin/mergeTeams.ts:577",
   "src/server/admin/mergeTeams.ts:587",
   "src/server/db/database.ts:1989",
-  "src/server/db/database.ts:2012",
+  "src/server/db/database.ts:2018",
   "src/server/groups/publicSummary.integration.test.ts:560",
   "src/server/groups/publicSummary.integration.test.ts:569",
   "src/server/groups/publicSummary.integration.test.ts:577",
@@ -2427,7 +2427,7 @@
   "src/server/stats/divisionTeams.integration.test.ts:113",
   "src/server/stats/divisionTeams.integration.test.ts:129",
   "src/server/stats/divisionTeams.integration.test.ts:157",
-  "src/server/admin/mergeTeams.ts:447",
-  "src/server/admin/mergeTeams.ts:529",
-  "src/server/admin/mergeTeams.ts:627"
+  "src/server/admin/mergeTeams.ts:450",
+  "src/server/admin/mergeTeams.ts:532",
+  "src/server/admin/mergeTeams.ts:630"
 ]

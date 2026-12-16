@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { type Kysely, sql, type Transaction } from 'kysely'
+import type { Kysely, Transaction } from 'kysely'
 
 import {
   badRequest,
@@ -29,7 +29,6 @@ import {
   OFFICIAL_CLEARED,
   officialResultOf
 } from '../games/officialResult'
-import { scoringActivitySql } from '../games/scoringActivity'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { mayScheduleIn, scheduleRights } from '../schedule/scheduleGames'
@@ -43,8 +42,10 @@ import { noteGameFigures } from '../socket/syncRevision'
  * `forfeitScore`, a double forfeit 0–0; the plays and played scores stay as
  * they were, and the game's rules are locked (an unlocked game locks what it
  * resolves to), so a double forfeit counts by the rules it was entered
- * under. The undo clears the result, gives the game the status its plays
- * make it, and releases the lock of a game that stores nothing scored.
+ * under. The undo clears the result, gives the game back the status it held
+ * under it (`status_before_forfeit`: its status when the forfeit was
+ * entered, as every post made to it since moved it), and releases the lock
+ * of a game that stores nothing scored.
  *
  * Who may: a site admin, or an admin of the game's division or of that
  * division's league, either side or both. In a game with no division, a
@@ -70,10 +71,7 @@ interface LockedGame {
   locked_rules: unknown
   locked_at: Date | null
   currentPlay: unknown
-  scoringOwner: string | null
-  home_score: number | null
-  away_score: number | null
-  lineups_digest: string | null
+  status_before_forfeit: 'scheduled' | 'inProgress' | 'final' | null
 }
 
 /** What is being forfeited or undone: one team's forfeit, both, or nothing held. */
@@ -163,42 +161,6 @@ export async function mayForfeit(
 }
 
 /**
- * The status a game's plays make it once its forfeit is undone, as its
- * posts would leave it: final when a stored play ends it (a live post's
- * `final_score`), or when an outside scorer's or a typed-in game that no
- * live post wrote (none kept its `lineups_digest`) holds both scores, as a
- * replace post makes it; under way when something is scored; else
- * scheduled. A live scorer's game holds its running score, and stays under
- * way until its `final_score`.
- */
-async function statusWithoutForfeit(
-  trx: Transaction<Database>,
-  gameId: string,
-  game: LockedGame
-): Promise<'scheduled' | 'inProgress' | 'final'> {
-  const ended = await trx
-    .selectFrom('events')
-    .select('id')
-    .where('gameId', '=', gameId)
-    .where('eventType', '=', 'final_score')
-    .executeTakeFirst()
-  if (ended != null) return 'final'
-  if (
-    game.scoringOwner !== 'teamstation' &&
-    game.home_score != null &&
-    game.away_score != null &&
-    game.lineups_digest == null
-  )
-    return 'final'
-  const { started } = await trx
-    .selectFrom('games')
-    .select(scoringActivitySql(sql.ref('games.currentPlay')).as('started'))
-    .where('games.id', '=', gameId)
-    .executeTakeFirstOrThrow()
-  return started ? 'inProgress' : 'scheduled'
-}
-
-/**
  * Runs a forfeit write: the keys a withdrawal takes, the caller, the game
  * row locked, then `write`. Notes the game, its teams and its division, and
  * tells the game's readers, in the same transaction.
@@ -228,10 +190,7 @@ async function forfeitWrite(
         'locked_rules',
         'locked_at',
         'currentPlay',
-        'scoringOwner',
-        'home_score',
-        'away_score',
-        'lineups_digest'
+        'status_before_forfeit'
       ])
       .where('id', '=', gameId)
       .forUpdate()
@@ -320,6 +279,12 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
                   : forfeiter === game.away_team_id
                     ? loser
                     : winner,
+              // The status the undo restores: a replaced result keeps the
+              // one its game held before the first.
+              status_before_forfeit:
+                game.official_result == null
+                  ? (game.status as 'scheduled' | 'inProgress' | 'final')
+                  : game.status_before_forfeit,
               updated_at: eb.fn('now')
             }))
             .where('id', '=', gameId)
@@ -349,7 +314,9 @@ export function forfeitRoutes(db: Kysely<Database>): Router {
           if (!rights.may) throw forbidden(rights.reason)
           if (game.official_result == null)
             throw conflict('This game has no forfeit')
-          const status = await statusWithoutForfeit(trx, gameId, game)
+          // A result written by no forfeit (none kept the status before
+          // it) was held by a game that was final.
+          const status = game.status_before_forfeit ?? 'final'
           await trx
             .updateTable('games')
             .set(eb => ({

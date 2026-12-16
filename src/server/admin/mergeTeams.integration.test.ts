@@ -1408,6 +1408,7 @@ describe('merging two rows that are one team', function () {
     forfeiting_team_id: string | null
     official_home_score: number | null
     official_away_score: number | null
+    status_before_forfeit: string | null
     locked_rules: unknown
   }
   const officialOf = async (gameId: string): Promise<Official> =>
@@ -1421,6 +1422,7 @@ describe('merging two rows that are one team', function () {
         'forfeiting_team_id',
         'official_home_score',
         'official_away_score',
+        'status_before_forfeit',
         'locked_rules'
       ])
       .where('id', '=', gameId)
@@ -1512,7 +1514,9 @@ describe('merging two rows that are one team', function () {
       official_result: 'forfeit',
       forfeiting_team_id: opponent,
       official_home_score: 0,
-      official_away_score: 7
+      official_away_score: 7,
+      // Undoing the carried forfeit gives the kept game back its own status.
+      status_before_forfeit: 'inProgress'
     })
     // The opponent is at home on the kept game: its limit and division are
     // the home ones there.

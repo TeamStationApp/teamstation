@@ -361,6 +361,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         'locked_rules',
         'locked_at',
         'official_result',
+        'status_before_forfeit',
         // The rest of what a list shows of the game (`listFieldsChanged`).
         'linescore',
         'start_at',
@@ -411,6 +412,12 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // outside scorer's game. Only a live TeamStation scorer's Undo deletes
     // a stored play of it (`FORFEIT_KEEPS_PLAYS`).
     const forfeited = game.status === 'final' && game.official_result != null
+    // The status the game's plays give it, which its posts move: under a
+    // forfeit, the one undoing it restores (`status_before_forfeit`; a
+    // result no forfeit entered was held by a final game).
+    const playedBefore = forfeited
+      ? (game.status_before_forfeit ?? 'final')
+      : game.status
     const takesTeamStation = forfeited
       ? correctable || (!hadPlays && game.scoringOwner == null)
       : live && correctable
@@ -942,13 +949,13 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // that finishes the game converts it as final, so its last record ends
     // it: the status this post leaves, as worked out below, is final when
     // its plays carry the final score. A forfeited game's records follow
-    // its plays, not the forfeit's final status.
+    // its plays, not the forfeit's final status (`playedBefore`).
     const finalAfter = async (): Promise<boolean> => {
       if (game.status === 'cancelled') return false
       const written = await readPlays(trx, gameId)
       return live
         ? written.some(row => row.eventType === 'final_score')
-        : (game.status === 'final' && !forfeited) ||
+        : playedBefore === 'final' ||
             Object.values(scoresOf(written)).every(score => score != null)
     }
     const imported =
@@ -1054,11 +1061,12 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       )
       .where('games.id', '=', gameId)
       .executeTakeFirstOrThrow()
-    const status = forfeited
-      ? 'final'
-      : live
-        ? statusAfterLivePost(game.status, stored, hasStarted)
-        : statusAfterPost(game.status, posted, hasStarted)
+    // As the post would leave the game without its forfeit: a forfeited
+    // game stays final, and keeps this as the status its undo restores.
+    const played = live
+      ? statusAfterLivePost(playedBefore, stored, hasStarted)
+      : statusAfterPost(playedBefore, posted, hasStarted)
+    const status = forfeited ? 'final' : played
     // Who added each stored action, kept beside the records with every write.
     const recordsByAtBat = (
       plays: readonly unknown[]
@@ -1115,6 +1123,9 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         linescore: lineScore(documents, halves, posted.away, posted.home),
         status:
           game.cancellation_reason === 'withdrawal' ? 'cancelled' : status,
+        ...(forfeited && played !== 'cancelled'
+          ? { status_before_forfeit: played }
+          : {}),
         // A game's first plays fix its fence, so a later division or league
         // change leaves their distances be: the fence the scorer's
         // documents were sized by, when the post says, else the one the

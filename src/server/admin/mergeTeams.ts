@@ -342,7 +342,8 @@ function mirroredRules(rules: GameRulesForGame): GameRulesForGame {
  * A kept game with no lock takes the rules the result was entered under,
  * turned to its own sides; a locked one keeps the rules its plays were
  * folded with and takes only the double forfeit's switch, which folds no
- * play. The kept game's own result wins when both hold one.
+ * play. The kept game's own result wins when both hold one. Its own status
+ * until now is the one undoing the result gives back.
  */
 async function carryOfficialResult(
   trx: Kysely<Database>,
@@ -383,6 +384,8 @@ async function carryOfficialResult(
     .updateTable('games')
     .set({
       status: 'final',
+      status_before_forfeit: kept.status as
+        'scheduled' | 'inProgress' | 'final',
       official_result: retired.official_result,
       forfeiting_team_id: retired.forfeiting_team_id,
       official_home_score: flipped
