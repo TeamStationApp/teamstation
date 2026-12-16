@@ -25,6 +25,7 @@ describe('the scoring notice bar', function () {
   let host: HTMLDivElement
   let root: Root
   let reduced: boolean
+  const done: string[] = []
   const draw = async (
     notice: ScoringNotice | null,
     bottom = 0,
@@ -53,6 +54,9 @@ describe('the scoring notice bar', function () {
                 : undefined
             }
             onSettled={() => undefined}
+            onRuleDone={id => {
+              done.push(id)
+            }}
           />
         </ThemeProvider>
       )
@@ -261,5 +265,37 @@ describe('the scoring notice bar', function () {
       if (slot != null)
         expect(slot.parentElement?.lastElementChild).equals(slot)
     }
+  })
+  it('holds a rule notice with its Done pill at the right, its text clear of the pill, until Done', async () => {
+    done.splice(0)
+    await draw({
+      kind: 'rule',
+      id: '7',
+      text: 'Run limit reached — 5 runs. Side retired.'
+    })
+    const pill = host.querySelector<HTMLElement>(
+      '[data-testid="scoring-rule-notice-done"]'
+    )!
+    expect(pill.textContent).equals('Done')
+    const text = host.querySelector<HTMLElement>(
+      '[data-testid="scoringRuleNoticeText"]'
+    )!
+    // 320 less the 72-point pill and an 8-point gap each side of it.
+    expect(text.style.width).equals('232px')
+    expect(text.textContent).includes('Run limit reached')
+    // The strip passes touches through only around its button (box-none).
+    const strip = text.parentElement!.parentElement!
+    expect(strip.className).not.equals('')
+    expect(getComputedStyle(pill).pointerEvents).not.equals('none')
+    await act(async () => {
+      pill.click()
+    })
+    expect(done).deep.equals(['7'])
+    // A report has no button and takes no touch.
+    await draw(report('Saving…'))
+    expect(
+      host.querySelector('[data-testid="scoring-rule-notice-done"]')
+    ).equals(null)
+    expect(getComputedStyle(bar()!).pointerEvents).equals('none')
   })
 })

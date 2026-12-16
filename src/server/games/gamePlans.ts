@@ -14,6 +14,7 @@ import type { PlayingTimeRules } from '../../common/playingTimeRules'
 import { atomic } from '../db/atomic'
 import type { Database, GamePlansTable, GamesTable } from '../db/database'
 import { atBatInProgress } from '../events/atBatInProgress'
+import { loadGameRules } from '../gameRules/loadGameRules'
 import {
   managingDivisionRules,
   storedPlayingTimeRules
@@ -281,8 +282,8 @@ function inningChanged(
 
 /**
  * Stores a team's plan in a game in place of any it had, as `userId` saved
- * it. It is stored on when any cell holds a position (`planHasPositions`),
- * whatever `enabled` says. An all-blank plan is stored, off, like any
+ * it. It is stored on when any cell holds a position the game's rules
+ * field (`planHasPositions`), whatever `enabled` says. An all-blank plan is stored, off, like any
  * other: there is no delete.
  *
  * The save is announced, when it commits, only when it changes the inning in
@@ -297,8 +298,9 @@ export async function saveGamePlan(
   plan: GamePlan,
   userId: string
 ): Promise<void> {
+  const { rules } = await loadGameRules(db, game.id)
   const values = {
-    enabled: planHasPositions(plan),
+    enabled: planHasPositions(plan, rules),
     innings: plan.innings,
     // jsonb from text: an array would be sent as a Postgres array.
     rows: JSON.stringify(plan.rows),

@@ -225,4 +225,34 @@ describe('scoring instruction and completion toast', function () {
     expect(z(toast)).equals(1)
     expect(z(hint)).at.least(z(toast))
   })
+
+  it('draws a setup toast’s own action label on its filled button, and Set Lineup without one', async function () {
+    const taps: string[] = []
+    await render(
+      <InstructionToast
+        instruction="Answer the game's rule choices"
+        setup={{
+          onSetLineup: () => taps.push('answer'),
+          actionLabel: 'Answer'
+        }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')).equals(null)
+    const answer = host.querySelector<HTMLElement>('[aria-label="Answer"]')!
+    expect(answer.textContent).equals('Answer')
+    expect(answer.style.backgroundColor).not.equals('')
+    await act(async () => {
+      answer.click()
+    })
+    expect(taps).deep.equals(['answer'])
+    await render(
+      <InstructionToast
+        instruction="Insufficient batting lineup."
+        setup={{ onSetLineup: () => taps.push('lineup') }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')?.textContent).equals(
+      'Set Lineup'
+    )
+  })
 })

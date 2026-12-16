@@ -31,6 +31,8 @@ import type { TagTarget } from '../../common/eventTags'
 import { gamePlayerNames } from '../../common/replay/replayNames'
 import { managesRoster } from '../../common/roles'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { rulesOf } from '../../common/scoring/gameRules'
+import { begun } from '../../common/scoring/lineup'
 import {
   type PlaysLost,
   playsLost,
@@ -47,6 +49,8 @@ import {
   completesHitOffer,
   forcedFrom,
   groundOfferAt,
+  homeRunLimitOf,
+  homeRunsOverFence,
   runnerDecisionError as baseOccupiedError,
   undoesHitOffer
 } from '../../common/scoring/rules'
@@ -58,6 +62,7 @@ import {
 import type { DefaultLineups } from '../../common/scoring/startingSetup'
 import { type GameState, setupOf } from '../../common/scoring/state'
 import type { SwapDocumentsEffect } from '../../common/scoring/swapDocuments'
+import type { GameRulesAnswer } from '../../common/servedGameRules'
 import type { WalkUpSong } from '../../common/walkUpSong'
 import { useMotionPreference } from '../components/useMotionPreference'
 import type { BallArcState } from '../field/ballArcModel'
@@ -69,6 +74,8 @@ import type { BaseProjection } from '../field/fieldTypes'
 import { scoringFrame } from '../field/scoringFrame'
 import { homeRunKind, homeRunLabel } from '../field/stadiumBoundary'
 import { useFieldInsets, useFieldSurface } from '../field/useFieldSurface'
+import { useNoticedRead } from '../hooks/useNoticedRead'
+import { useScreenScope } from '../hooks/useScreenScope'
 import { lstrings } from '../locales/strings'
 import type { Route } from '../navigation/routes'
 import { scoringRotation } from '../player/multiCam/orientationLock'
@@ -96,7 +103,7 @@ import {
   useWalkUpReadiness
 } from '../walkup/walkUpReadiness'
 import { WalkUpReadinessModals } from '../walkup/WalkUpReadinessModals'
-import { startingAngle, trajectoryLabel } from './battedBall'
+import { homeRunQuestion, startingAngle, trajectoryLabel } from './battedBall'
 import {
   battedBallField,
   fieldStageInstruction,
@@ -128,6 +135,7 @@ import { EndGameConfirmation, EndGameContext } from './EndGameConfirmation'
 import { ErrorCreditSheet } from './ErrorCreditSheet'
 import { EventTagEditor } from './EventTagEditor'
 import { guestRenames, sendGuestRenames } from './guestRenames'
+import { HomeRunKindSheet, OverLimitConfirmation } from './HomeRunSheets'
 import { MoreMenu } from './MoreMenu'
 import { OutcomeControls } from './OutcomeControls'
 import { OverridesEditor } from './OverridesEditor'
@@ -155,6 +163,9 @@ import {
 } from './RosterEditor'
 import { type GameChanges, listen, useRosterLive } from './rosterLive'
 import { RotateToPortrait } from './RotateToPortrait'
+import { RuleChips, ruleChips } from './RuleChips'
+import { RuleChoicesSheet } from './RuleChoicesSheet'
+import { RulesCard } from './RulesCard'
 import { chainAllowed, chainDropError } from './runnerChain'
 import { RunnerControls } from './RunnerControls'
 import type { RunnerDragView } from './runnerDrag'
@@ -179,6 +190,7 @@ import {
 import { SCORING_MENU, ScoringMenuButton } from './ScoringMenuAppearance'
 import { scoringFieldPlayers } from './scoringMotion'
 import {
+  ruleNoticeOf,
   type SaveStatus,
   scoringNotice,
   useReconnectSaving
@@ -1591,6 +1603,15 @@ function ScoringPanel(props: {
   // and a count that asks the screen to look again whether it can be.
   const stale = useRef(false)
   const [staleCheck, setStaleCheck] = useState(0)
+  // The rule choices sheet opens with the screen while a choice is pending;
+  // Cancel puts it away until the setup toast's Answer asks for it again.
+  const [choicesOpen, setChoicesOpen] = useState(true)
+  // The rules card shows once per opening, until Dismiss.
+  const [rulesCardDismissed, setRulesCardDismissed] = useState(false)
+  // The play whose rule notice was put away with Done, and the one the game
+  // opened on, whose notice belongs to an earlier opening.
+  const [ruleNoticeDone, setRuleNoticeDone] = useState<string>()
+  const openedRuleNotice = useRef(ruleNoticeOf(state.session)?.id)
   useEffect(() => {
     if (
       model.resumeObservation != null &&
@@ -2603,9 +2624,15 @@ function ScoringPanel(props: {
     // the screen to it, keeping its history: otherwise the screen saves its
     // own form back, and every later read differs from the session's log and
     // is taken up again, losing the times a correction keeps.
+    // A read whose only news is the game's rules (written before the first
+    // pitch, or re-applied) resets the screen to them too.
+    const rulesMoved =
+      JSON.stringify(rulesOf(props.game.state)) !==
+      JSON.stringify(rulesOf(scoringNow.current.session))
     if (
       changed &&
-      !sameActions(shownLog.current, props.game.actions, 'exact') &&
+      (rulesMoved ||
+        !sameActions(shownLog.current, props.game.actions, 'exact')) &&
       canAdopt() &&
       // Following nobody, the screen stays the scorer's.
       (keepHistory || follow.current.adopt(generation))
@@ -2763,6 +2790,40 @@ function ScoringPanel(props: {
       setStaleCheck(value => value + 1)
     })
   }, [socket, persistent, gameId])
+  // The game's rules, read again before the first pitch: once as the screen
+  // opens (and each time it is shown again), then only on a screen-scope
+  // notice that is not a post's own (a rules write, or a league, division or
+  // team change above the game). A read that fails or is refused changes
+  // nothing. Answered rules that differ from the session's are taken up the
+  // way another device's change is: the session reads the game again.
+  const pitched = begun(state.session)
+  const [rulesAnswer, setRulesAnswer] = useState<GameRulesAnswer>()
+  const takeRules = useCallback((answer: GameRulesAnswer): void => {
+    setRulesAnswer(answer)
+    if (
+      JSON.stringify(answer.rules) ===
+      JSON.stringify(rulesOf(scoringNow.current.session))
+    )
+      return
+    echoes.current = null
+    stale.current = true
+    setStaleCheck(value => value + 1)
+  }, [])
+  const loadRules = useCallback(async (): Promise<void> => {
+    if (!persistent || pitched) return
+    let answer: GameRulesAnswer
+    try {
+      answer = await client.gameRules(gameId)
+    } catch {
+      return
+    }
+    if (begun(scoringNow.current.session)) return
+    takeRules(answer)
+  }, [client, gameId, persistent, pitched, takeRules])
+  const readRules = useScreenScope(loadRules, client, undefined, {
+    passes: notice => notice.byPost === true
+  })
+  useNoticedRead(readRules)
   const settled =
     (follow.current.observing ||
       // A committed third out or automatic award has no unfinished user
@@ -3374,6 +3435,10 @@ function ScoringPanel(props: {
         ? undefined
         : { ...state.celebration, paused: celebrationPaused }
   }
+  const chipTeams = {
+    away: fieldScoreboard.awayTeam,
+    home: fieldScoreboard.homeTeam
+  }
   const summary =
     instruction == null
       ? state.phase === 'awaitingBatter'
@@ -3393,7 +3458,19 @@ function ScoringPanel(props: {
       })
     } else dispatch(event)
   }
+  // One card at a time at the top of the field: the rule choices sheet,
+  // then a plan-sync card, then the rules card; the setup toast waits for
+  // the rules card to be put away.
+  const gameRules = rulesOf(session)
+  const choicesPending = gameRules.pending.length > 0 && !pitched
+  const choicesShown = choicesOpen && choicesPending && !status.readOnly
+  const rulesCardUp =
+    !rulesCardDismissed &&
+    gameRules.presetId !== 'baseball' &&
+    planCards.length === 0 &&
+    !choicesShown
   const setupWarning =
+    !rulesCardUp &&
     !status.readOnly &&
     setupEditable(state) &&
     !menu &&
@@ -3406,11 +3483,13 @@ function ScoringPanel(props: {
     openRosters(true)
   }
   const setupInstruction = setupWarning
-    ? missing.length > 0
-      ? 'Assign a pitcher'
-      : !lineupAccepted
-        ? 'Insufficient batting lineup.'
-        : undefined
+    ? choicesPending
+      ? lstrings.scoring_rule_choices_needed
+      : missing.length > 0
+        ? 'Assign a pitcher'
+        : !lineupAccepted
+          ? 'Insufficient batting lineup.'
+          : undefined
     : undefined
   const defensiveIds = canEditDefense
     ? players
@@ -3454,8 +3533,19 @@ function ScoringPanel(props: {
     ),
     [endGameSession, endGameDisabled]
   )
+  // A home run's kind, or its out past the limit, still to be said.
+  const hrQuestion = homeRunQuestion(state)
+  // A rule's notice, for a play filed since the screen opened, until Done.
+  const ruleNotice = ruleNoticeOf(state.session)
+  const shownRule =
+    ruleNotice != null &&
+    ruleNotice.id !== openedRuleNotice.current &&
+    ruleNotice.id !== ruleNoticeDone
+      ? ruleNotice
+      : undefined
   const notice = scoringNotice({
     held,
+    rule: shownRule,
     status,
     rosterConflict: sheet === 'rosters' && rosterChanged && rosterLive.conflict,
     event: props.eventNotice?.text,
@@ -3474,11 +3564,17 @@ function ScoringPanel(props: {
       }
       held={heldGame}
       onSettled={props.onReopen}
+      onRuleDone={setRuleNoticeDone}
     />
   )
   const field = (
     <BaseballScreen
       boxState={session}
+      ruleChips={
+        ruleChips(session, chipTeams).length === 0 ? undefined : (
+          <RuleChips state={session} teams={chipTeams} />
+        )
+      }
       frame={frame}
       onRootSize={setRootSize}
       remoteUpdates={
@@ -3492,18 +3588,25 @@ function ScoringPanel(props: {
       }
       suspended={!props.active}
       setupToast={
-        setupInstruction === 'Insufficient batting lineup.'
+        setupInstruction === lstrings.scoring_rule_choices_needed
           ? {
-              message: lineupCountMessage(battingCount),
-              onSetLineup: openLineup,
-              onAcceptLineup:
-                battingCount > 0
-                  ? () => {
-                      setAcceptedLineup(lineupKey)
-                    }
-                  : undefined
+              onSetLineup: () => {
+                setChoicesOpen(true)
+              },
+              actionLabel: lstrings.scoring_rule_choices_answer
             }
-          : undefined
+          : setupInstruction === 'Insufficient batting lineup.'
+            ? {
+                message: lineupCountMessage(battingCount),
+                onSetLineup: openLineup,
+                onAcceptLineup:
+                  battingCount > 0
+                    ? () => {
+                        setAcceptedLineup(lineupKey)
+                      }
+                    : undefined
+              }
+            : undefined
       }
       field={{
         teams: session.gameData.teams,
@@ -3818,6 +3921,7 @@ function ScoringPanel(props: {
       controlsAbove={outcomeMenu || moreOpen}
       ballInPlayControl={
         <OutcomeControls
+          bunting={rulesOf(session).rules.bunting}
           hasRunners={baseIds(session).some(id => id != null)}
           disabled={
             !actionsAllowed ||
@@ -4475,6 +4579,77 @@ function ScoringPanel(props: {
         onRetry={retryPlan}
         onAccept={acceptPlan}
       />
+      {rulesCardUp && (
+        <RulesCard
+          rules={gameRules}
+          teams={{
+            home: session.gameData.teams.home.name,
+            away: session.gameData.teams.away.name
+          }}
+          editable={
+            rulesAnswer?.mayEdit === true &&
+            !pitched &&
+            props.persistent &&
+            !status.readOnly
+          }
+          own={rulesAnswer?.own ?? null}
+          client={client}
+          gameId={props.gameId}
+          onDismiss={() => {
+            setRulesCardDismissed(true)
+          }}
+          onAnswered={takeRules}
+        />
+      )}
+      {hrQuestion === 'kind' && (
+        <HomeRunKindSheet
+          kind={state.pendingPlay?.homeRunKind ?? 'in-park'}
+          onConfirm={kind => {
+            dispatch({
+              type: 'HOME_RUN_KIND',
+              kind,
+              generation: state.generation
+            })
+          }}
+          onCancel={() => {
+            dispatch({ type: 'HOME_RUN_CANCEL', generation: state.generation })
+          }}
+        />
+      )}
+      {hrQuestion === 'overLimit' && (
+        <OverLimitConfirmation
+          homeRuns={homeRunsOverFence(session, battingSide(session))}
+          limit={homeRunLimitOf(session, battingSide(session)) ?? 0}
+          overLimit={rulesOf(session).rules.overLimit}
+          onConfirm={() => {
+            dispatch({
+              type: 'HOME_RUN_OVER_LIMIT',
+              generation: state.generation
+            })
+          }}
+          onCancel={() => {
+            dispatch({ type: 'HOME_RUN_CANCEL', generation: state.generation })
+          }}
+        />
+      )}
+      {choicesShown && (
+        <RuleChoicesSheet
+          rules={gameRules}
+          teams={{
+            home: session.gameData.teams.home.name,
+            away: session.gameData.teams.away.name
+          }}
+          client={client}
+          gameId={props.gameId}
+          onClose={() => {
+            setChoicesOpen(false)
+          }}
+          onAnswered={answer => {
+            setChoicesOpen(false)
+            takeRules(answer)
+          }}
+        />
+      )}
       {state.session.final && (
         <View
           pointerEvents="none"

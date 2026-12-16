@@ -36,7 +36,8 @@ export function OutcomePicker({
   doublePlays = [],
   onChoose,
   onDoublePlay,
-  onActive
+  onActive,
+  fill = false
 }: OutcomePickerProps): React.ReactElement {
   const label = contactKind === 'bunt' ? 'Bunt in Play' : 'Swing in Play'
   const available = (value: string): boolean =>
@@ -89,6 +90,7 @@ export function OutcomePicker({
       dismissLabel="Dismiss outcomes"
       triggerStyle={{
         ...controlFrame,
+        ...(fill ? { flex: 1 } : {}),
         borderColor: CONTROL_COLORS.contact.border,
         backgroundColor: CONTROL_COLORS.contact.bottom,
         opacity: disabled ? 0.5 : 1

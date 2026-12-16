@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 
-import { lstrings } from '../locales/strings'
+import { rulesOf } from '../../common/scoring/gameRules'
+import type { GameState } from '../../common/scoring/state'
+import { lstrings, sprintf } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
 
 /** What the save is doing, as the scoring screen reads it from the session. */
@@ -13,11 +15,18 @@ export interface SaveStatus {
 
 export interface ScoringNotice {
   text: string
-  kind: 'held' | 'report'
+  /**
+   * `rule`: a half or a batter a game's rule ended, held until its Done is
+   * tapped; `id` names the play it is about.
+   */
+  kind: 'held' | 'rule' | 'report'
+  id?: string
 }
 
 export function scoringNotice(input: {
   held?: string
+  /** What a game's rule did in the last play, until its Done is tapped. */
+  rule?: { id: string; text: string }
   status: SaveStatus
   rosterConflict?: boolean
   event?: string
@@ -27,6 +36,8 @@ export function scoringNotice(input: {
   const { held, status } = input
   if (status.readOnly) return null
   if (held != null) return { text: held, kind: 'held' }
+  if (input.rule != null)
+    return { text: input.rule.text, kind: 'rule', id: input.rule.id }
   let text: string
   if (status.problem != null) text = `Not saved: ${status.problem}`
   else if (input.rosterConflict === true)
@@ -38,6 +49,35 @@ export function scoringNotice(input: {
   else if (input.reconnecting) text = 'Saving…'
   else return null
   return { text, kind: 'report' }
+}
+
+/**
+ * What a game's rule did in the last filed play, as the notice strip says
+ * it: a half the run limit or an inning-ending home run over the limit
+ * ended, or a home run over the limit that put the batter out. Keyed by the
+ * play, so an Undo that takes the play back takes the notice with it.
+ */
+export function ruleNoticeOf(
+  state: GameState
+): { id: string; text: string } | undefined {
+  const play = state.liveData.plays.allPlays.at(-1)
+  if (play == null) return undefined
+  const id = String(play.about.atBatIndex)
+  const details = play.source?.teamstation as
+    { halfEndedBy?: 'runLimit' | 'homeRunLimit' } | undefined
+  if (details?.halfEndedBy === 'runLimit')
+    return {
+      id,
+      text: sprintf(
+        lstrings.scoring_rule_notice_run_limit,
+        rulesOf(state).runsPerHalfInning?.runs ?? ''
+      )
+    }
+  if (details?.halfEndedBy === 'homeRunLimit')
+    return { id, text: lstrings.scoring_rule_notice_hr_inning }
+  if (play.result.eventType === 'ts_hr_over_limit')
+    return { id, text: lstrings.scoring_rule_notice_hr_out }
+  return undefined
 }
 
 /**

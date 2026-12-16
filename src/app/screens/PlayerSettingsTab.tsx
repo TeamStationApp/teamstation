@@ -8,11 +8,12 @@ import {
   parseBirthMonth
 } from '../../common/age'
 import type { Guardian, RosterEntry, TeamStationClient } from '../../common/api'
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { rosterFullName } from '../../common/names'
 import { playerFormError, type PlayerFormValue } from '../../common/playerForm'
 import {
-  PLAYER_POSITIONS,
   type PlayerPosition,
+  playerPositionsFor,
   type PlayerSettings,
   STORED_PLAYER_POSITIONS
 } from '../../common/playerSettings'
@@ -45,6 +46,9 @@ export interface PlayerSettingsTabProps {
     entry?: RosterEntry
   ) => void
 }
+
+/** What a team with no rules read offers: the nine and DH. */
+const BASEBALL_POSITIONS = playerPositionsFor(BASEBALL_GAME_RULES.rules)
 
 /** What the form starts from: a roster entry, or the person away from one. */
 type Saved = Pick<
@@ -92,6 +96,27 @@ export function PlayerSettingsTab(
   const [error, setError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  // The positions the team fields: Baseball's until its rules are read, and
+  // with no team or on a failed read.
+  const [offered, setOffered] = useState(BASEBALL_POSITIONS)
+
+  // The team's own rules, read beside the roster once per opening: its
+  // positions are what a coach may give here.
+  useEffect(() => {
+    setOffered(BASEBALL_POSITIONS)
+    if (teamId == null) return
+    let cancelled = false
+    // Any failure, thrown or refused, leaves Baseball's.
+    Promise.resolve()
+      .then(async () => await client.teamRules(teamId))
+      .then(({ rules }) => {
+        if (!cancelled) setOffered(playerPositionsFor(rules))
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [client, teamId])
 
   useEffect(() => {
     let cancelled = false
@@ -146,7 +171,7 @@ export function PlayerSettingsTab(
     )
   }
 
-  const changes = changesOf(saved, draft)
+  const changes = changesOf(saved, draft, offered)
   const changed = Object.keys(changes).length > 0
   const edit = (next: Partial<Draft>): void => {
     if (busy) return
@@ -215,6 +240,7 @@ export function PlayerSettingsTab(
           value={value}
           fields={fields}
           disabled={busy}
+          offeredPositions={offered}
           onChange={next => {
             edit({
               ...(draft.name == null
@@ -223,8 +249,9 @@ export function PlayerSettingsTab(
                     name: { firstName: next.firstName, lastName: next.lastName }
                   }),
               jersey: next.jersey,
-              // In the roster's own order, so positions compare as a set.
-              positions: PLAYER_POSITIONS.filter(position =>
+              // In the stored order, so positions compare as a set and a
+              // picked SF stays.
+              positions: STORED_PLAYER_POSITIONS.filter(position =>
                 next.positions.includes(position)
               ),
               bats: next.bats,
@@ -558,7 +585,7 @@ function draftOf(entry: Saved): Draft {
   return {
     name,
     jersey: entry.jersey ?? '',
-    positions: PLAYER_POSITIONS.filter(position =>
+    positions: STORED_PLAYER_POSITIONS.filter(position =>
       entry.positions.includes(position)
     ),
     bats: entry.bats,
@@ -568,9 +595,14 @@ function draftOf(entry: Saved): Draft {
 
 /**
  * The fields that differ from the roster entry, and nothing else. An emptied
- * jersey field is no number; positions compare as a set.
+ * jersey field is no number; positions compare as a set. `offered` is what
+ * the team fields (`playerPositionsFor` of its rules).
  */
-export function changesOf(saved: Saved, draft: Draft): PlayerSettings {
+export function changesOf(
+  saved: Saved,
+  draft: Draft,
+  offered: readonly PlayerPosition[]
+): PlayerSettings {
   const changes: PlayerSettings = {}
   const previousName = draftOf(saved).name
   if (draft.name != null && previousName != null) {
@@ -586,18 +618,16 @@ export function changesOf(saved: Saved, draft: Draft): PlayerSettings {
   }
   const jersey = draft.jersey.trim() === '' ? null : draft.jersey.trim()
   if (jersey !== saved.jersey) changes.jersey = jersey
-  const before = draftOf(saved).positions
-  if (before.join(' ') !== draft.positions.join(' ')) {
-    // The request replaces every position, so a stored one this editor does
-    // not offer (SF or EF, for a team that fields more than nine) goes back
-    // as it was.
-    const offered: readonly string[] = PLAYER_POSITIONS
-    changes.positions = STORED_PLAYER_POSITIONS.filter(position =>
-      offered.includes(position)
-        ? draft.positions.includes(position)
-        : saved.positions.includes(position)
-    )
-  }
+  // The request replaces every position, so a stored one this editor does
+  // not offer (SF on a Baseball team, EF) goes back as it was; only an
+  // offered one can change.
+  const positions = STORED_PLAYER_POSITIONS.filter(position =>
+    offered.includes(position)
+      ? draft.positions.includes(position)
+      : saved.positions.includes(position)
+  )
+  if (draftOf(saved).positions.join(' ') !== positions.join(' '))
+    changes.positions = positions
   if (draft.bats !== saved.bats) changes.bats = draft.bats
   if (draft.throws !== saved.throws) changes.throws = draft.throws
   return changes

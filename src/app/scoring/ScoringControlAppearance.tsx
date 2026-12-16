@@ -18,24 +18,29 @@ export {
 
 export function ControlFace({
   kind,
-  contact
+  contact,
+  face
 }: {
   kind: Exclude<ControlKind, 'undo'>
   contact?: 'bunt' | 'swing'
+  /** Words a game's rules give the button, drawn in place of its kind's. */
+  face?: string
 }): React.ReactElement {
   const theme = useTheme()
-  const label = {
-    more: lstrings.scoring_control_more,
-    ball: lstrings.scoring_control_ball,
-    called: lstrings.scoring_control_called_strike,
-    swing: lstrings.scoring_control_swing_miss,
-    foul: lstrings.scoring_control_foul,
-    contact:
-      contact === 'bunt'
-        ? lstrings.scoring_control_bunt
-        : lstrings.scoring_control_swing,
-    music: lstrings.scoring_control_song
-  }[kind]
+  const label =
+    face ??
+    {
+      more: lstrings.scoring_control_more,
+      ball: lstrings.scoring_control_ball,
+      called: lstrings.scoring_control_called_strike,
+      swing: lstrings.scoring_control_swing_miss,
+      foul: lstrings.scoring_control_foul,
+      contact:
+        contact === 'bunt'
+          ? lstrings.scoring_control_bunt
+          : lstrings.scoring_control_swing,
+      music: lstrings.scoring_control_song
+    }[kind]
   // The face and its label span the button. A label that only hugs its
   // widest line wraps again on Android, where that width is rounded down:
   // "SWING\n& MISS" broke "& MISS" in two and lost MISS below the button.

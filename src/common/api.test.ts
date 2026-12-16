@@ -5933,7 +5933,9 @@ describe('a game’s rules', function () {
     locked: true,
     rules: ipride,
     summary: 'Count starts 1-1',
-    divisions: ipride.divisions
+    divisions: ipride.divisions,
+    mayEdit: true,
+    own: { preset: 'ipride.C' }
   }
 
   it('reads a game detail’s rules, and leaves them out when absent or not valid', function () {
@@ -6002,6 +6004,27 @@ describe('a game’s rules', function () {
     let failure: unknown
     try {
       await client.gameRules('gam_1')
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).to.be.instanceOf(Error)
+  })
+
+  it('reads a team’s rules at its path, and refuses an answer that does not clean', async function () {
+    const team = { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    const { fetch, calls } = stubFetch(200, team)
+    const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
+    expect(await client.teamRules('tea 1')).deep.equals(team)
+    expect(calls.map(call => [call.method, call.url])).deep.equals([
+      ['GET', 'http://x/api/v1/teams/tea%201/rules']
+    ])
+    const refusing = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: stubFetch(200, { ...team, presetId: 'cricket' }).fetch
+    })
+    let failure: unknown
+    try {
+      await refusing.teamRules('tea_1')
     } catch (error) {
       failure = error
     }

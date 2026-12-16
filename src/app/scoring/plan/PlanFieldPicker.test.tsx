@@ -6,8 +6,9 @@ import type { GestureResponderEvent } from 'react-native'
 
 import type { PlanCell } from '../../../common/gamePlan'
 import { ThemeProvider } from '../../theme/ThemeContext'
-import { DEFENSE_LOCATIONS } from '../DefensiveField'
-import { POSITIONS } from '../scoringTypes'
+import { DEFENSE_LOCATIONS, TEN_FIELDER_LOCATIONS } from '../DefensiveField'
+import type { Position } from '../scoringTypes'
+import { ALL_POSITIONS, POSITIONS } from '../scoringTypes'
 import {
   CHIP_HEIGHT,
   CHIP_SLIDE,
@@ -17,7 +18,8 @@ import {
   PICKER_LOCATIONS,
   pickerFieldWidth,
   pickerLocations,
-  PlanFieldPicker
+  PlanFieldPicker,
+  targetRect
 } from './PlanFieldPicker'
 import { ENLARGED_LIFT, ENLARGED_SCALE, type PlanPoint } from './planGesture'
 import { PLAN_PICKER_WIDTH } from './planLayout'
@@ -40,7 +42,8 @@ interface Calls {
 }
 async function mount(
   over: PlanCell | null = null,
-  width?: number
+  width?: number,
+  positions: readonly Position[] = POSITIONS
 ): Promise<Calls> {
   const calls: Calls = { picked: [], held: [], ended: 0 }
   host = document.createElement('div')
@@ -51,7 +54,7 @@ async function mount(
       <ThemeProvider>
         <PlanFieldPicker
           title="Assign: Babe Ruth #3 (Inn 2)"
-          positions={POSITIONS}
+          positions={positions}
           value="C"
           over={over}
           {...(width == null ? {} : { width })}
@@ -227,5 +230,54 @@ describe('the game plan picker', function () {
     })
     expect(calls.held).deep.equals([['', { x: 12, y: 34 }]])
     expect(calls.ended).equals(1)
+  })
+
+  describe('with a short fielder', function () {
+    const TEN = ALL_POSITIONS.slice(0, 10)
+
+    it('keeps every outfield chip apart from every other chip on the 272- and 240-point cards', function () {
+      for (const cardWidth of [PLAN_PICKER_WIDTH, 240]) {
+        const fieldWidth = pickerFieldWidth(cardWidth)
+        const locations = pickerLocations(
+          fieldWidth,
+          PICKER_FIELD_HEIGHT,
+          TEN_FIELDER_LOCATIONS
+        )
+        const rects = TEN.map(position => ({
+          position,
+          ...targetRect(position, fieldWidth, locations)
+        }))
+        // The ten move only the outfield; the infield's chips are the nine's
+        // (SS and 2B already touch on the narrow card).
+        const outfield = new Set(['SF', 'CF', 'LF', 'RF'])
+        for (const a of rects.filter(rect => outfield.has(rect.position)))
+          for (const b of rects)
+            if (a !== b)
+              expect(
+                a.x + a.width <= b.x ||
+                  b.x + b.width <= a.x ||
+                  a.y + a.height <= b.y ||
+                  b.y + b.height <= a.y,
+                `${a.position} and ${b.position} on ${cardWidth}`
+              ).equals(true)
+      }
+    })
+
+    it('draws SF and CF on the ten-fielder places, and the nine on PICKER_LOCATIONS as before', async function () {
+      expect(
+        pickerLocations(
+          pickerFieldWidth(PLAN_PICKER_WIDTH),
+          PICKER_FIELD_HEIGHT
+        )
+      ).deep.equals(PICKER_LOCATIONS)
+      await mount(null, undefined, TEN)
+      for (const position of ['SF', 'CF'] as const) {
+        const [x, y] = points(TEN_FIELDER_LOCATIONS[position])
+        expect(chipAt(position)).deep.equals({
+          x: x - CHIP_WIDTH / 2,
+          y: y - CHIP_HEIGHT / 2
+        })
+      }
+    })
   })
 })

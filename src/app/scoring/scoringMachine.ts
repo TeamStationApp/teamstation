@@ -21,6 +21,9 @@ import { copyGame, setupOf } from '../../common/scoring/state'
 import {
   acceptTrajectory,
   chooseOutcome,
+  confirmHomeRunKind,
+  confirmOverLimit,
+  homeRunQuestion,
   placeFielder,
   placeLanding
 } from './battedBall'
@@ -992,6 +995,27 @@ function reduce(state: ScoringState, event: ScoringEvent): ScoringState {
   if (runnerResult != null) return runnerResult
   if (event.type === 'OUTCOME')
     return chooseOutcome(state, event.outcome, event.contactKind)
+  if (event.type === 'HOME_RUN_KIND')
+    return confirmHomeRunKind(state, event.kind, event.generation)
+  if (event.type === 'HOME_RUN_OVER_LIMIT')
+    return confirmOverLimit(state, event.generation)
+  if (event.type === 'HOME_RUN_CANCEL') {
+    // Back to the screen as it was before Home Run was chosen: the In Play
+    // menu, with nothing of the home run in the log.
+    const before = state.past.findLastIndex(
+      entry => entry.screen.phase === 'ready'
+    )
+    if (
+      homeRunQuestion(state) == null ||
+      event.generation !== state.generation ||
+      before < 0
+    )
+      return state
+    return {
+      ...restoreTo(state, state.past[before], before),
+      generation: state.generation + 1
+    }
+  }
   if (event.type === 'LANDING')
     return placeLanding(
       state,
@@ -1498,7 +1522,7 @@ function dictated(
       if (
         index > 0 &&
         problem.code === 'notNow' &&
-        /^(Missing pitcher|No players in lineup|Accept the current batting lineup)/.test(
+        /^(Missing pitcher|No players in lineup|Accept the current batting lineup|Answer the game's rule choices)/.test(
           problem.message
         )
       ) {

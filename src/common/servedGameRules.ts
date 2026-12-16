@@ -9,6 +9,7 @@ import { isPresetId, type PresetId } from './gameRules/presets'
 import type { ResolvedGameRules, RuleSource } from './gameRules/resolve'
 import {
   asGameChoices,
+  asStoredGameRules,
   type GameChoices,
   type StoredGameRules
 } from './gameRules/stored'
@@ -106,6 +107,10 @@ export interface GameRulesAnswer {
   rules: GameRulesForGame
   summary: string
   divisions: GameRulesForGame['divisions']
+  /** True when the caller may change the game's own rules (a schedule admin of either side). */
+  mayEdit: boolean
+  /** The game's own stored preset, overrides and choices; null when it stores none. */
+  own: StoredGameRules | null
 }
 
 const divisionOf = (raw: unknown, path: string): GameDivision | null => {
@@ -136,7 +141,43 @@ export function asGameRulesAnswer(raw: unknown): GameRulesAnswer {
         away: divisionOf(raw.divisions.away, 'divisions.away')
       }
     : rules.divisions
-  return { locked: raw.locked, rules, summary: raw.summary, divisions }
+  // An older server's answer has neither: it is read as not editable, owning nothing.
+  if (raw.mayEdit !== undefined && typeof raw.mayEdit !== 'boolean')
+    throw new TypeError('mayEdit is not valid')
+  return {
+    locked: raw.locked,
+    rules,
+    summary: raw.summary,
+    divisions,
+    mayEdit: raw.mayEdit === true,
+    own: ownOf(raw.own)
+  }
+}
+
+/** The game's own stored rules, as the answer's `own` holds them: null when empty. */
+export function ownGameRules(raw: unknown): StoredGameRules | null {
+  const stored = asStoredGameRules(raw)
+  return Object.keys(stored).length === 0 ? null : stored
+}
+
+const ownOf = (raw: unknown): StoredGameRules | null => {
+  if (raw === undefined || raw === null) return null
+  if (!isPlainObject(raw)) throw new TypeError('own is not valid')
+  return ownGameRules(raw)
+}
+
+/** `GET /teams/:teamId/rules`: the rules the team plays under by default. */
+export interface TeamRulesAnswer {
+  presetId: PresetId
+  rules: GameRules
+}
+
+/** A team's rules answer, strictly: a bad preset or bad rules throw a `TypeError`. */
+export function asTeamRulesAnswer(raw: unknown): TeamRulesAnswer {
+  if (!isPlainObject(raw))
+    throw new TypeError('Team rules answer must be an object')
+  if (!isPresetId(raw.presetId)) throw new TypeError('presetId is not valid')
+  return { presetId: raw.presetId, rules: asGameRules(raw.rules) }
 }
 
 /** What of a game's rules folds its plays; the rest (preset id, exhibition, choices, divisions) folds nothing. */

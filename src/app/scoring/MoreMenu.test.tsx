@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { scoringSession } from '../../test/scoringSession'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -401,4 +403,62 @@ describe('More drag boundary', () => {
       document.elementsFromPoint = saved
     }
   })
+})
+
+describe('More under a game’s rules', () => {
+  const iPride = (state: ScoringState): void => {
+    state.session.gameData.rules = rulesForGame({
+      homeRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9 }
+      },
+      awayRules: {
+        presetId: 'ipride.C',
+        rules: { ...PRESETS['ipride.C'].rules, fielders: 9 }
+      }
+    })
+  }
+  for (const native of [false, true]) {
+    it(`hides what the rules turn off, names Pitch Hit Batter and opens its Ball / Strike on ${native ? 'native' : 'web'}`, async () => {
+      await mount(native, true, true, iPride)
+      await click('More')
+      for (const off of ['Balk', 'Wild Pitch', 'Passed Ball', 'Hit by Pitch'])
+        expect(document.querySelector(`[aria-label="${off}"]`), off).equals(
+          null
+        )
+      expect(button('Illegal Pitch').textContent).includes('IP')
+      expect(button('Batter Hit by Own Ball').textContent).includes('OUT')
+      expect(button('Pitch Hit Batter').textContent).includes('HBP')
+      await click('Pitch Hit Batter')
+      expect(inputs).has.length(0)
+      expect(button('Ball').textContent).includes('B')
+      expect(button('Strike (in zone)').textContent).includes('K')
+      await click('Strike (in zone)')
+      expect(inputs.pop()).deep.equals({
+        action: 'Hit by Pitch',
+        inZone: true
+      })
+      await click('More')
+      await click('Illegal Pitch')
+      expect(inputs.pop()).deep.equals({ action: 'Illegal Pitch' })
+      await click('More')
+      await click('Batter Hit by Own Ball')
+      expect(inputs.pop()).deep.equals({ action: 'Batter Hit by Own Ball' })
+    })
+    it(`keeps Baseball’s rows: no Illegal Pitch, no own ball, Hit by Pitch chosen at once on ${native ? 'native' : 'web'}`, async () => {
+      await mount(native, true, true)
+      await click('More')
+      expect(button('Balk')).not.equals(null)
+      for (const off of [
+        'Illegal Pitch',
+        'Batter Hit by Own Ball',
+        'Pitch Hit Batter'
+      ])
+        expect(document.querySelector(`[aria-label="${off}"]`), off).equals(
+          null
+        )
+      await click('Hit by Pitch')
+      expect(inputs.pop()).deep.equals({ action: 'Hit by Pitch' })
+    })
+  }
 })

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { writeFileSync } from 'node:fs'
 
 import { expect } from 'chai'
 import { after, describe, it } from 'mocha'
@@ -20,6 +20,7 @@ import {
 import { fieldInfoOf } from '../../common/scoring/state'
 import { Interpretation, type Turn } from '../../server/dictation/interpreter'
 import { placePhrases } from '../../test/dictationPlacePhrases'
+import { modelApiKey } from '../../test/modelKey'
 import { scoringSession } from '../../test/scoringSession'
 import { OUTFIELD_RADIUS } from '../field/stadiumBoundary'
 import * as geometry from './dictatedGeometry'
@@ -29,11 +30,11 @@ import { initialScoringState, scoringReducer } from './scoringMachine'
 /**
  * Where a ball or a pitch went, said to the real interpreter and scored
  * through the screen: the stored distance in feet at a 200 ft fence, the
- * foul's spot, and the pitch event Gumbo gets. Run explicitly:
+ * foul's spot, and the pitch event Gumbo gets. A model test, run with the
+ * key the end-to-end runner hands over (src/test/modelKey.ts):
  *
- *   TS_DICTATION_CONFIG=… mocha --exit -r sucrase/register \
- *     -r ./src/test/scoringDomSetup.cjs --extension ts --timeout 180000 \
- *     src/app/scoring/dictatedDistance.integration.ts
+ *   npm run -s e2e -- exec --secret-names anthropic -- npm run test.models -- \
+ *     src/app/scoring/dictatedDistance.models.ts
  *
  * TS_SAVE_INTERPRETED=<file> writes each sentence's actions there, for the
  * simulator acceptance. TS_DISTANCE_LOG_ONLY=1 logs what each sentence came
@@ -65,23 +66,14 @@ describe('where a dictated ball or pitch went, through the real interpreter', fu
 
   for (const example of placePhrases)
     it(example.said, async function () {
-      const config = JSON.parse(
-        readFileSync(
-          process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json',
-          'utf8'
-        )
-      ).dictation?.anthropic
-      if (typeof config?.apiKey !== 'string' || config.apiKey === '')
-        throw new Error(
-          'Configure dictation.anthropic before running interpreter integration tests'
-        )
+      const apiKey = modelApiKey()
       const before = initialScoringState(scoringSession(gameFixture), false)
       before.session.gameData.venue = { fieldInfo: fieldInfoOf(200) }
       const ask = async (): Promise<Turn> =>
         await new Interpretation(
           {
-            apiKey: config.apiKey,
-            baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
+            apiKey,
+            baseUrl: 'https://api.anthropic.com/v1',
             model: 'claude-haiku-5-5',
             api: 'messages',
             tools: toolSchema(BASEBALL_GAME_RULES).filter(
@@ -207,23 +199,14 @@ describe('a named fielder places the ball, through the real interpreter', functi
     { said: 'Fly out to left center', fielder: 17, bearing: -15 }
   ])
     it(`#223 ${example.said}`, async function () {
-      const config = JSON.parse(
-        readFileSync(
-          process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json',
-          'utf8'
-        )
-      ).dictation?.anthropic
-      if (typeof config?.apiKey !== 'string' || config.apiKey === '')
-        throw new Error(
-          'Configure dictation.anthropic before running interpreter integration tests'
-        )
+      const apiKey = modelApiKey()
       const before = initialScoringState(scoringSession(gameFixture), false)
       before.session.gameData.venue = { fieldInfo: fieldInfoOf(200) }
       const ask = async (): Promise<Turn> =>
         await new Interpretation(
           {
-            apiKey: config.apiKey,
-            baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
+            apiKey,
+            baseUrl: 'https://api.anthropic.com/v1',
             model: 'claude-haiku-5-5',
             api: 'messages',
             tools: toolSchema(BASEBALL_GAME_RULES).filter(
