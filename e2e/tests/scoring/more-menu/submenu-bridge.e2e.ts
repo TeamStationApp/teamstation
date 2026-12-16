@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
+import { menuSettled } from '../../../rigs/scoring/menuMotion'
 import { withField } from '../../../rigs/scoring/port/controls-and-layout-a'
 
 /**
@@ -23,9 +24,12 @@ async function bridge(
     try {
       await pointer.move({ x: trigger.x, y: trigger.y - 20 })
       await f.shown('[aria-label="Put Batter on Base"]')
+      // Each read once its panel has grown in.
+      await menuSettled(f.page, '[aria-label="Put Batter on Base"]')
       const parent = await f.centre('Put Batter on Base')
       await pointer.move(parent)
       await f.shown('[aria-label="First"]')
+      await menuSettled(f.page, '[aria-label="First"]')
       const first = await f.centre('First')
       // Across the bridge, between the parent and its submenu.
       await pointer.move({ x: 195, y: first.y })

@@ -2,6 +2,7 @@ import React, { useRef } from 'react'
 import { Pressable, Text, type TextInput, View } from 'react-native'
 
 import type { PlayerFormValue } from '../../common/playerForm'
+import type { PlayerPosition } from '../../common/playerSettings'
 import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import { PositionFieldPicker } from './PositionFieldPicker'
@@ -39,12 +40,15 @@ export function PlayerForm({
   onChange,
   fields,
   disabled = false,
-  firstRef
+  firstRef,
+  offeredPositions
 }: {
   value: PlayerFormValue
   onChange: (value: PlayerFormValue) => void
   fields: PlayerFormFields
   disabled?: boolean
+  /** The positions the team fields; the picker's own ten when left out. */
+  offeredPositions?: readonly PlayerPosition[]
   /** First Name, for a screen that returns focus to it. */
   firstRef?: React.RefObject<React.ComponentRef<typeof TextInput> | null>
 }): React.ReactElement {
@@ -262,6 +266,7 @@ export function PlayerForm({
           </Text>
           <PositionFieldPicker
             positions={value.positions}
+            offered={offeredPositions}
             disabled={disabled}
             onToggle={position => {
               set({

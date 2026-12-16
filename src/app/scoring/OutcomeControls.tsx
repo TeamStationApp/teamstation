@@ -12,11 +12,14 @@ export function OutcomeControls({
   onActive,
   onChoose,
   onDoublePlay,
+  bunting = true,
   ...props
 }: Omit<OutcomePickerProps, 'onChoose' | 'onDoublePlay' | 'contactKind'> & {
   onChoose: (outcome: Outcome, contactKind: ContactKind) => void
   /** A double play from Swing in Play's or Bunt in Play's menu, as that contact. */
   onDoublePlay?: (kind: DoublePlayKind, contactKind: ContactKind) => void
+  /** The game's rules allow bunts; without, Swing in Play fills the column. */
+  bunting?: boolean
 }): React.ReactElement {
   const [active, setActive] = useState<ContactKind>()
   useEffect(() => {
@@ -24,29 +27,32 @@ export function OutcomeControls({
   }, [active, onActive])
   return (
     <View style={{ gap: CONTROL_GAP, height: CONTROL_DECK_HEIGHT }}>
-      {(['bunt', 'swing'] as const).map(kind => (
-        <OutcomePicker
-          {...props}
-          key={kind}
-          contactKind={kind}
-          disabled={props.disabled || (active != null && active !== kind)}
-          onActive={value => {
-            setActive(current =>
-              value ? kind : current === kind ? undefined : current
-            )
-          }}
-          onChoose={outcome => {
-            onChoose(outcome, kind)
-          }}
-          onDoublePlay={
-            onDoublePlay == null
-              ? undefined
-              : doublePlay => {
-                  onDoublePlay(doublePlay, kind)
-                }
-          }
-        />
-      ))}
+      {(bunting ? (['bunt', 'swing'] as const) : (['swing'] as const)).map(
+        kind => (
+          <OutcomePicker
+            {...props}
+            key={kind}
+            contactKind={kind}
+            fill={!bunting}
+            disabled={props.disabled || (active != null && active !== kind)}
+            onActive={value => {
+              setActive(current =>
+                value ? kind : current === kind ? undefined : current
+              )
+            }}
+            onChoose={outcome => {
+              onChoose(outcome, kind)
+            }}
+            onDoublePlay={
+              onDoublePlay == null
+                ? undefined
+                : doublePlay => {
+                    onDoublePlay(doublePlay, kind)
+                  }
+            }
+          />
+        )
+      )}
     </View>
   )
 }

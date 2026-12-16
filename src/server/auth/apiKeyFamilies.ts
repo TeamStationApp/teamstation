@@ -102,6 +102,7 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'GET /divisions/{divisionId}/games',
     'GET /games/{gameId}',
     'GET /games/{gameId}/rules',
+    'GET /teams/{teamId}/rules',
     'GET /games/{gameId}/scheduling',
     'GET /game-requests',
     'GET /events',

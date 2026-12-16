@@ -11,7 +11,7 @@ import { playEach, serveFixture } from '../../../rigs/scoring/fixturePage'
  * Where dictated balls and pitches went, on the production field, in Safari
  * on an iPhone. Each scenario's sentences are first put to the real
  * interpreter (Claude Haiku 5.5, through Anthropic's messages, with the
- * caller's `anthropic` key), as `dictatedDistance.integration.ts` puts them;
+ * caller's `anthropic` key), as `dictatedDistance.models.ts` puts them;
  * what it said is played by `src/test/dictatedDistance.fixture.tsx`, served
  * on the stack's pages site (`rigs/scoring/fixturePage.ts`), while
  * maestro-d records the screen. The fixture reports where each ball came

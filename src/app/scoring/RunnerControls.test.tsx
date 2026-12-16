@@ -16,6 +16,7 @@ import type { BaseProjection } from '../field/fieldTypes'
 import { gameFixture } from './isUnscoredGame.test'
 import { homeDecisionFrame } from './runnerControlLayout'
 import { RunnerControls } from './RunnerControls'
+import { runnerReasons } from './scoringFlow'
 import { initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { ScoringEvent, ScoringState } from './scoringTypes'
@@ -715,6 +716,15 @@ describe('runner decisions', function () {
     )
     for (const reason of ['Throwing Error', 'Fielding Error', 'Other'])
       expect(shown(reason), reason).equals(true)
+    // An advance has exactly these: no steal plays under iPride.
+    expect(
+      runnerReasons(
+        scoringReducer(proposed(2), {
+          type: 'RUNNER_DECIDE',
+          decision: 'safe'
+        })
+      )
+    ).deep.equals(['Throwing Error', 'Fielding Error', 'Other'])
     for (const reason of [
       'Steal',
       'Wild Pitch',

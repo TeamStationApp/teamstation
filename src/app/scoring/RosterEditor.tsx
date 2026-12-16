@@ -25,7 +25,7 @@ import type { GamePlan } from '../../common/gamePlan'
 import { playerAddToldWords } from '../../common/notifications'
 import {
   type ExistingRosterPlayer,
-  PLAYER_POSITIONS as STORED_POSITIONS
+  STORED_PLAYER_POSITIONS as STORED_POSITIONS
 } from '../../common/playerSettings'
 import { rulesOf } from '../../common/scoring/gameRules'
 import { pitchThrown } from '../../common/scoring/lineup'
@@ -984,6 +984,8 @@ export function RosterEditor({
       ? importNote.text
       : undefined
   const gap = dense && defense ? 2 : dense ? 4 : 8
+  /** The game's positions: the field's cards and what the entry sheets offer. */
+  const fielding = positionsFor(rulesOf(state.session).rules)
   return (
     <View
       pointerEvents={spoken.busy ? 'none' : 'auto'}
@@ -1235,7 +1237,7 @@ export function RosterEditor({
             {defense && (
               <DefensiveField
                 defense={team.defense}
-                positions={positionsFor(rulesOf(state.session).rules)}
+                positions={fielding}
                 compact={height < 500}
                 display={fieldName}
                 // Short on the card, in full to a screen reader.
@@ -1530,6 +1532,7 @@ export function RosterEditor({
                 )
               }}
               onAddPlaceholders={addPlaceholders}
+              offeredPositions={fielding}
               onCancel={() => {
                 setChosen(undefined)
               }}
@@ -1555,6 +1558,7 @@ export function RosterEditor({
             setAdding(false)
           }}
           onAddPlaceholders={addPlaceholders}
+          offeredPositions={fielding}
           onAdd={async player => {
             if (onCreatePlayer == null) {
               throw new Error('Unable to create the player.')
@@ -1586,6 +1590,7 @@ export function RosterEditor({
             null
           }
           initialDraft={editingLocal.opened}
+          offeredPositions={fielding}
           onClose={() => {
             setEditingLocal(undefined)
           }}
