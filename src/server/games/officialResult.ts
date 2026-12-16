@@ -79,5 +79,13 @@ export function officialResultOf(row: OfficialColumns): OfficialResult | null {
  */
 export const exhibitionSql = sql<boolean>`coalesce(games.exhibition or (games.locked_rules->>'exhibition') = 'true', false)`
 
+/**
+ * Whether the game has been played as standings and records count it: a
+ * forfeit or double forfeit entered ahead of its game's start is not played
+ * (and so not counted) until that start passes; every other game is. Never
+ * null.
+ */
+export const playedSql = sql<boolean>`(games.official_result is null or games.start_at is null or games.start_at <= now())`
+
 /** Whether the game is a double forfeit that counts for nobody. Never null. */
 export const countsNothingSql = sql<boolean>`coalesce(games.official_result = 'doubleForfeit' and coalesce(games.locked_rules->'rules'->>'doubleForfeit', 'lossForBoth') = 'noResult', false)`

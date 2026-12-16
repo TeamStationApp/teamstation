@@ -125,15 +125,16 @@ async function renderGame(
 }
 
 describe("a forfeited game's header", () => {
-  it('reads the played score beside the forfeit, over the official score, the home side the winner', async () => {
+  it('reads the forfeit alone in capitals, without the played score, over the official score, the home side the winner', async () => {
     const hero = await renderGame({
       awayScore: 4,
       homeScore: 9,
       officialResult: AWAY_FORFEITS
     })
     const words = hero.textContent ?? ''
-    const status = 'Final 4–9 · Forfeit: 7–0'
+    const status = 'FORFEIT 7–0'
     expect(words).includes(status)
+    expect(words).not.includes('Final')
     // Below the status, the sides: the official 7 and 0, not the played 4 and 9.
     const sides = words.slice(words.indexOf(status) + status.length)
     expect(sides).includes('Owls ★')
@@ -147,7 +148,7 @@ describe("a forfeited game's header", () => {
   it('reads the forfeit alone when the game was never played', async () => {
     const hero = await renderGame({ officialResult: AWAY_FORFEITS })
     const words = hero.textContent ?? ''
-    expect(words).includes('Forfeit: 7–0')
+    expect(words).includes('FORFEIT 7–0')
     expect(words).not.includes('Final')
     expect(words).includes('Owls ★')
   })
@@ -156,6 +157,7 @@ describe("a forfeited game's header", () => {
     const hero = await renderGame({ awayScore: 4, homeScore: 9 })
     const words = hero.textContent ?? ''
     expect(words).includes('FINAL')
+    expect(words).not.includes('FORFEIT')
     expect(words).not.includes('Forfeit')
     expect(words).matches(/Eagles[^0-9]*4/)
     expect(words).matches(/Owls ★[^0-9]*9/)

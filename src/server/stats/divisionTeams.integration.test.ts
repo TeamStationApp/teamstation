@@ -271,7 +271,7 @@ describe('division teams and standings without the division game rows', function
           home_team_id: home,
           away_team_id: away,
           division_id: division,
-          start_at: new Date(Date.UTC(2027, 3, day, 18)),
+          start_at: new Date(Date.UTC(2026, 3, day, 18)),
           ...values
         })
         .execute()

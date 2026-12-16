@@ -20,15 +20,16 @@ import {
 /**
  * A division admin's forfeit and double forfeit, on the
  * `division-refinements` world in a browser. Forfeits are entered through
- * the API alone (no screen enters one): Demo Eagles forfeit the Hawks' next
- * game, Demo Comets forfeit the final they won 6–1 at home, and both sides
- * of the Hawks' game against the Comets forfeit. The standings count them,
- * the played game's header reads "Final 1–6 · Forfeit: 7–0" over the
- * official score with the box score's forfeit line, the unplayed one reads
- * "Forfeit: 7–0", the Hawks' result pills read the forfeits, Game Settings'
- * swap hint does not call the forfeit "scored outside TeamStation", and
- * Home's Recent game stays the game played, not the ones forfeited ahead of
- * their start.
+ * the API alone (no screen enters one): Demo Eagles forfeit the Hawks' game
+ * of yesterday, which nobody scored, Demo Comets forfeit the final they won
+ * 6–1 at home, and both sides of the Hawks' game against the Comets two days
+ * ahead forfeit. The standings count the two forfeits whose games have
+ * started and not the double forfeit still ahead, the played game's header
+ * reads "FORFEIT 7–0" over the official score with the box score's
+ * "Forfeit: 7–0" line, the unplayed one reads "FORFEIT 7–0", the Hawks'
+ * result pills read the forfeits, Game Settings' swap hint does not call the
+ * forfeit "scored outside TeamStation", and Home's Recent game stays the
+ * game played, not the one forfeited ahead of its start.
  *
  * The league plays `usaSoftball.slowpitch.mens.C`, whose forfeit is 7–0.
  * The world's names carry its nonce and its dates move with the day it was
@@ -72,6 +73,7 @@ interface Standing {
   w: number
   l: number
   t: number
+  played: number
   runsFor: number
   runsAgainst: number
 }
@@ -151,9 +153,9 @@ export default defineHarness({
       )
       expect(preset.status, 'the league preset').equals(200)
       // The played game is the admin's newest, inside Home's three days; the
-      // other two are forfeited ahead of their start, the Eagles' an hour
-      // after the double forfeit, so the Hawks' streak (by start, then by
-      // id, which the seed draws) always ends on the win.
+      // Eagles' game started yesterday, and the double forfeit is entered
+      // ahead of its start, so it is not played (nor counted) yet and the
+      // Hawks' streak (by start) always ends on the win.
       await rows(
         ctx,
         "update games set start_at = now() - interval '2 hours' where id = $1",
@@ -166,7 +168,7 @@ export default defineHarness({
       )
       await rows(
         ctx,
-        "update games set start_at = now() + interval '2 days 1 hour' where id = $1",
+        "update games set start_at = now() - interval '1 day' where id = $1",
         [s.ids.game]
       )
       const before = await standings(s)
@@ -223,16 +225,19 @@ export default defineHarness({
               w: a.w - b.w,
               l: a.l - b.l,
               t: a.t - b.t,
+              played: a.played - b.played,
               runsFor: a.runsFor - b.runsFor,
               runsAgainst: a.runsAgainst - b.runsAgainst
             }
           }
-          // Hawks: a forfeit win over the Eagles (7–0), the 1–6 loss now a
-          // 7–0 win, and a loss from the double forfeit.
+          // Hawks: a forfeit win over the Eagles (7–0) and the 1–6 loss now
+          // a 7–0 win: one more played. The double forfeit two days ahead is
+          // not played yet, so it is no loss and no game played.
           expect(moved(Hawks)).deep.equals({
             w: 2,
-            l: 0,
+            l: -1,
             t: 0,
+            played: 1,
             runsFor: 13,
             runsAgainst: -6
           })
@@ -240,13 +245,15 @@ export default defineHarness({
             w: 0,
             l: 1,
             t: 0,
+            played: 1,
             runsFor: 0,
             runsAgainst: 7
           })
           expect(moved(Comets)).deep.equals({
             w: -1,
-            l: 2,
+            l: 1,
             t: 0,
+            played: 0,
             runsFor: -6,
             runsAgainst: 6
           })
@@ -256,13 +263,13 @@ export default defineHarness({
       await keep(s, admin, 'forfeit-standings-after.png')
 
       await visit(ctx, admin, `/games/${s.ids.cometsHawks}`)
-      await contains(admin, 'Final 1–6 · Forfeit: 7–0')
+      await contains(admin, 'FORFEIT 7–0')
       await contains(admin, 'Forfeit: 7–0')
       await settle(admin)
       await markNames(admin, s.world.nonce)
       await ctx.checkpoint('game-header', {
         expect: [
-          { text: holding('Final 1–6 · Forfeit: 7–0') },
+          { text: holding('FORFEIT 7–0') },
           { id: 'box-official-result' }
         ],
         golden: {
@@ -278,7 +285,7 @@ export default defineHarness({
 
       await visit(ctx, admin, `/games/${s.ids.game}`)
       await ctx.checkpoint('unplayed-header', {
-        expect: [{ text: holding('Forfeit: 7–0'), timeout: 30000 }]
+        expect: [{ text: holding('FORFEIT 7–0'), timeout: 30000 }]
       })
 
       await visit(ctx, admin, `/teams/${Hawks}?tab=schedule`)
@@ -309,10 +316,10 @@ export default defineHarness({
       await keep(s, admin, 'swap-hint-after.png')
 
       await visit(ctx, admin, '/')
-      await contains(admin, 'Forfeit: 7–0')
+      await contains(admin, 'FORFEIT 7–0')
       await settle(admin)
       await ctx.checkpoint('home-card', {
-        expect: [{ text: holding('Forfeit: 7–0') }],
+        expect: [{ text: holding('FORFEIT 7–0') }],
         readBack: async () => {
           const recent = await apiAs(
             ctx,

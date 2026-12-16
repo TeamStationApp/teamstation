@@ -9,7 +9,8 @@ import {
   exhibitionSql,
   OFFICIAL_COLUMNS,
   officialResultOf,
-  officialScoreSql
+  officialScoreSql,
+  playedSql
 } from '../games/officialResult'
 
 /**
@@ -124,8 +125,9 @@ export async function divisionParticipants(
  * The division's games standings count: final, with both scores, oldest
  * first. A final game's scores are its official ones when it holds an
  * official result, so a forfeit with no plays is a result too; its
- * `officialResult` says how it counts. A game is an exhibition when it is
- * flagged so or its locked rules say so (a division pair's).
+ * `officialResult` says how it counts, from its game's start: one entered
+ * ahead of the start is not played until then. A game is an exhibition when
+ * it is flagged so or its locked rules say so (a division pair's).
  */
 export async function divisionResults(
   db: Kysely<Database>,
@@ -147,6 +149,7 @@ export async function divisionResults(
     .where('games.status', '=', 'final')
     .where(officialScoreSql('home'), 'is not', null)
     .where(officialScoreSql('away'), 'is not', null)
+    .where(playedSql)
     .orderBy('games.start_at')
     .orderBy('games.id')
     .execute()

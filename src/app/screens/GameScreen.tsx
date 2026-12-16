@@ -135,7 +135,7 @@ import type { Theme } from '../theme/types'
 import { BoxScore } from './BoxScore'
 import { EventInfoTab } from './EventInfoTab'
 import { defaultEventTab, eventEndTime } from './eventTabPolicy'
-import { headerStatusLine, winnerOf } from './format'
+import { gameStatusLine, winnerOf } from './format'
 import { gameActions, gameTabs, heroCoachSides } from './gameTabs'
 import { GameWatchLayout } from './GameWatchLayout'
 import { watchHandoff } from './gameWatchLayoutProps'
@@ -2242,7 +2242,7 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeName={game.homeTeamName}
         awayScore={official?.awayScore ?? game.awayScore}
         homeScore={official?.homeScore ?? game.homeScore}
-        status={game.status === 'scheduled' ? '' : headerStatusLine(game)}
+        status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
         live={game.isGameLive === true}
         winner={winnerOf(game)}
         compact

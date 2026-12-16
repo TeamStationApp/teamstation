@@ -5233,8 +5233,9 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary: "A team's games, newest first",
           description:
             'Answers 404 rather than 403 for a team the caller may not see, ' +
+            'so that probing cannot reveal which teams exist. ' +
             'A final game holding an official result (a forfeit or a double forfeit, `POST /games/{gameId}/forfeit`) serves its official scores as `homeScore` and `awayScore`, and `officialResult` says how it counts; `officialResult` is null for every other game. ' +
-            'so that probing cannot reveal which teams exist. Anybody signed ' +
+            'Anybody signed ' +
             'in who is not a member of the team (the non-member view) reads ' +
             'its games too, with their video counts, posters and logos. ' +
             'Only `public` admits anybody who is not signed in, and it reads ' +
@@ -6222,7 +6223,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Make a game final as a forfeit or a double forfeit',
           description:
-            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team gets the game's `forfeitScore.winner` and the forfeiter its `forfeitScore.loser`, on their sides. `{both: true}` is a double forfeit, 0–0, which counts by the game's `doubleForfeit`: a loss for both (`lossForBoth`) or nothing (`noResult`). The game becomes final with that official result; its plays and played scores stay, and its rules are locked (an unlocked game locks what it resolves to). Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
+            "`{forfeitingTeamId}` (one of the game's teams; 400 otherwise) forfeits that team: the other team gets the game's `forfeitScore.winner` and the forfeiter its `forfeitScore.loser`, on their sides. `{both: true}` is a double forfeit, 0–0, which counts by the game's `doubleForfeit`: a loss for both (`lossForBoth`) or nothing (`noResult`). The game becomes final with that official result; its plays and played scores stay, and its rules are locked (an unlocked game locks what it resolves to). Plays posted afterwards are stored and the game stays final. A forfeit of a forfeited game replaces its result when the caller may also undo the one it holds (`DELETE`); otherwise it is 409. A cancelled game is 409. **Who may call:** a site admin, or an admin of the game's division or of that division's league, for either side or both; in a game with no division, a team's schedule admin for their own team only, and a double forfeit there is 403 for everybody else; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers, its teams and its division are told, and its `updated_at` moves.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -13173,7 +13174,10 @@ export function openApiDocument(version: string): OpenApiDocument {
             'For anybody in the division or a division or league that opened ' +
             'itself to them, and for anybody else signed in once a team is ' +
             'active in it (each team page shows its place); a division with ' +
-            'no active team answers them 404.',
+            'no active team answers them 404. A final game holding an ' +
+            'official result (a forfeit or a double forfeit) counts by its ' +
+            'kind with its official scores once its game has started; one ' +
+            'entered ahead of its start is not played until then.',
           security: [{ bearer: [] }],
           parameters: [
             {

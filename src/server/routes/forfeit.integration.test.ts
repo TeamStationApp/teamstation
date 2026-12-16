@@ -627,7 +627,11 @@ describe('forfeiting a game', function () {
     expect(await officialOf(game)).deep.equals({ status: 'scheduled', ...NONE })
     await answerOf(await forfeit(game, { forfeitingTeamId: robins }))
     for (const user of [MEMBER, HOME_ADMIN]) {
-      expect((await undo(game, user)).status, `DELETE by ${user}`).equals(403)
+      const refused = await undo(game, user)
+      expect(refused.status, `DELETE by ${user}`).equals(403)
+      expect(await messageOf(refused)).equals(
+        'Only an admin of its division or league may undo this forfeit'
+      )
     }
     expect((await officialOf(game)).official_result).equals('forfeit')
     const bySite = await makeGame()
@@ -662,8 +666,37 @@ describe('forfeiting a game', function () {
     await answerOf(
       await forfeit(undivided, { forfeitingTeamId: f.teamA }, HOME_ADMIN)
     )
-    expect((await undo(undivided, AWAY_ADMIN)).status).equals(403)
+    const awayUndo = await undo(undivided, AWAY_ADMIN)
+    expect(awayUndo.status).equals(403)
+    expect(await messageOf(awayUndo)).equals(
+      'Only an admin of the forfeiting team may undo this forfeit'
+    )
+    // Nor may the away admin overwrite it with their own team's forfeit.
+    const overwrite = await forfeit(
+      undivided,
+      { forfeitingTeamId: robins },
+      AWAY_ADMIN
+    )
+    expect(overwrite.status).equals(409)
+    expect(await messageOf(overwrite)).equals(
+      'This game already has a forfeit you may not undo'
+    )
     expect((await officialOf(undivided)).forfeiting_team_id).equals(f.teamA)
+    // The home admin, who may undo it, may enter it again and still undo it.
+    await answerOf(
+      await forfeit(undivided, { forfeitingTeamId: f.teamA }, HOME_ADMIN)
+    )
+    expect((await undo(undivided, HOME_ADMIN)).status).equals(200)
+    // Once it is undone the away admin may forfeit their own team, and the
+    // home admin may not replace that one either.
+    await answerOf(
+      await forfeit(undivided, { forfeitingTeamId: robins }, AWAY_ADMIN)
+    )
+    expect(
+      (await forfeit(undivided, { forfeitingTeamId: f.teamA }, HOME_ADMIN))
+        .status
+    ).equals(409)
+    expect((await officialOf(undivided)).forfeiting_team_id).equals(robins)
 
     expect(
       (await forfeit(game, { forfeitingTeamId: robins }, OUTSIDER)).status
@@ -1145,6 +1178,13 @@ describe('forfeiting a game', function () {
       official_away_score: 0
     })
     expect((await row(game)).away_team_id).equals(real)
+    // Entered ahead of its 2028 start, it is not played, nor counted, yet.
+    expect(await teamRecords(f.h.db, { teamIds: [real] })).deep.equals([])
+    await f.h.db
+      .updateTable('games')
+      .set({ start_at: new Date('2026-04-02T18:00:00.000Z') })
+      .where('id', '=', game)
+      .execute()
     const [record] = await teamRecords(f.h.db, { teamIds: [real] })
     expect(record).deep.include({
       w: 0,

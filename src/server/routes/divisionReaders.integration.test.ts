@@ -950,7 +950,7 @@ describe('division standings with official results', function () {
       home_team_id: home,
       away_team_id: away,
       division_id: f.playoffs,
-      start_at: new Date(`2027-04-0${day}T19:00:00Z`),
+      start_at: new Date(`2026-04-0${day}T19:00:00Z`),
       status: 'final',
       ...values
     })
@@ -1047,6 +1047,73 @@ describe('division standings with official results', function () {
         gamesBehind: 0.5
       }
     ])
+  })
+  it('counts a forfeit entered ahead of its start only once that start has passed', async () => {
+    const counted = await standings()
+    // The Wrens forfeit to the Robins two days ahead: not played yet.
+    const ahead = makeId('game')
+    const aheadRow: Record<string, unknown> = {
+      id: ahead,
+      home_team_id: robins,
+      away_team_id: wrens,
+      division_id: f.playoffs,
+      start_at: new Date(Date.now() + 2 * 86_400_000),
+      status: 'final',
+      official_result: 'forfeit',
+      forfeiting_team_id: wrens,
+      official_home_score: 9,
+      official_away_score: 0,
+      locked_rules: JSON.stringify(BASEBALL_GAME_RULES)
+    }
+    await f.h.db
+      .insertInto('games')
+      .values(aheadRow as never)
+      .execute()
+    try {
+      expect(await standings()).deep.equals(counted)
+      expect(
+        (await teamRecords(f.h.db, { teamIds: [robins, wrens] })).map(row => [
+          row.teamId,
+          row.w + row.l + row.t
+        ])
+      ).to.have.deep.members([
+        [robins, 3],
+        [wrens, 3]
+      ])
+      // Its start passes: now it is a win for the Robins and a loss for the
+      // Wrens, one more game played for each.
+      await f.h.db
+        .updateTable('games')
+        .set({ start_at: new Date(Date.now() - 60_000) })
+        .where('id', '=', ahead)
+        .execute()
+      const after = await standings()
+      const of = (rows: any[], teamId: string): any =>
+        rows.find(row => row.teamId === teamId)
+      expect(of(after, robins)).deep.include({
+        w: of(counted, robins).w + 1,
+        l: of(counted, robins).l,
+        played: of(counted, robins).played + 1,
+        runsFor: of(counted, robins).runsFor + 9
+      })
+      expect(of(after, wrens)).deep.include({
+        w: of(counted, wrens).w,
+        l: of(counted, wrens).l + 1,
+        played: of(counted, wrens).played + 1,
+        runsAgainst: of(counted, wrens).runsAgainst + 9
+      })
+      expect(
+        (await teamRecords(f.h.db, { teamIds: [robins, wrens] })).map(row => [
+          row.teamId,
+          row.w + row.l + row.t
+        ])
+      ).to.have.deep.members([
+        [robins, 4],
+        [wrens, 4]
+      ])
+    } finally {
+      await f.h.db.deleteFrom('games').where('id', '=', ahead).execute()
+    }
   })
   it('leaves out a pair-exhibition game with includeExhibitions=false', async () => {
     expect(await standings('?includeExhibitions=false')).deep.equals([

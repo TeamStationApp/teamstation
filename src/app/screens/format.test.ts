@@ -4,10 +4,10 @@ import { describe, it } from 'mocha'
 import {
   calendarDate,
   gameStatusLine,
-  headerStatusLine,
   matchupLines,
   matchupTitle,
   officialLine,
+  officialStatus,
   resultFor,
   scheduleDate,
   winnerOf
@@ -164,13 +164,19 @@ describe('an official result', function () {
     expect(officialLine(noResult)).equals('Double forfeit')
   })
 
-  it('is the status line of a final game that holds one', function () {
-    expect(gameStatusLine({ ...forfeited, awayScore: 0, homeScore: 7 })).equals(
-      'Forfeit: 7\u20130'
-    )
+  it('writes it as a status in capitals, like every other status', function () {
+    expect(officialStatus(awayForfeits)).equals('FORFEIT 7\u20130')
+    expect(officialStatus(homeForfeits)).equals('FORFEIT 7\u20130')
+    expect(officialStatus(lossForBoth)).equals('DOUBLE FORFEIT')
+    expect(officialStatus(noResult)).equals('DOUBLE FORFEIT')
+  })
+
+  it('is the status line of a final game that holds one, without its played score', function () {
+    expect(gameStatusLine(forfeited)).equals('FORFEIT 7\u20130')
+    expect(gameStatusLine(unplayed)).equals('FORFEIT 7\u20130')
     expect(
       gameStatusLine({ ...forfeited, officialResult: lossForBoth })
-    ).equals('Double forfeit')
+    ).equals('DOUBLE FORFEIT')
     expect(gameStatusLine({ ...forfeited, officialResult: null })).equals(
       'FINAL'
     )
@@ -182,22 +188,8 @@ describe('an official result', function () {
   it('counts only while the game is final', function () {
     const reopened = { ...forfeited, status: 'inProgress' }
     expect(gameStatusLine(reopened)).equals('IN PROGRESS')
-    expect(headerStatusLine(reopened)).equals('IN PROGRESS')
     expect(winnerOf(reopened)).equals(undefined)
     expect(resultFor(reopened, 'tem_home')).equals(undefined)
-  })
-
-  it('heads the game page with the played score beside it', function () {
-    expect(headerStatusLine(forfeited)).equals(
-      'Final 4\u20139 \u00b7 Forfeit: 7\u20130'
-    )
-    expect(headerStatusLine(unplayed)).equals('Forfeit: 7\u20130')
-    expect(headerStatusLine({ ...unplayed, officialResult: noResult })).equals(
-      'Double forfeit'
-    )
-    expect(headerStatusLine({ ...forfeited, officialResult: null })).equals(
-      'FINAL'
-    )
   })
 
   it('gives the win to the side that did not forfeit, and none for a double forfeit', function () {

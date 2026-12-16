@@ -4,7 +4,8 @@ import type { Database } from '../db/database'
 import {
   countsNothingSql,
   exhibitionSql,
-  officialScoreSql
+  officialScoreSql,
+  playedSql
 } from '../games/officialResult'
 
 /**
@@ -59,9 +60,10 @@ export async function teamRecords(
   const away = officialScoreSql('away')
   // A final game's official result counts by its kind: the forfeiter loses
   // and the other team wins, and a double forfeit is a loss for both, with
-  // the official runs; one that counts for nobody is left out.
+  // the official runs; one that counts for nobody is left out, and one
+  // entered ahead of its game's start counts only once that start passes.
   const counted = sql`status = 'final' and ${home} is not null and ${away} is not null
-      and not (${countsNothingSql}) ${divisionClause} ${exhibitionClause}`
+      and not (${countsNothingSql}) and ${playedSql} ${divisionClause} ${exhibitionClause}`
   const outcome = (
     team: 'home_team_id' | 'away_team_id'
   ): RawBuilder<unknown> => sql`case

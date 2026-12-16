@@ -38,6 +38,16 @@ export function officialLine(result: OfficialResult): string {
   return `Forfeit: ${high}\u2013${low}`
 }
 
+/**
+ * `FORFEIT 7–0` or `DOUBLE FORFEIT`: an official result as a status, in
+ * capitals like every other status `gameStatusLine` writes. The official
+ * result alone, short enough that a phone's hero keeps its date on one line;
+ * the box score's forfeit line sits over the played innings.
+ */
+export function officialStatus(result: OfficialResult): string {
+  return officialLine(result).replace(':', '').toUpperCase()
+}
+
 /** `Wed, May 20` — a date a parent recognises, in their own time zone. */
 export function shortDate(iso: string | null): string {
   if (iso == null) return 'Date to be confirmed'
@@ -136,7 +146,7 @@ export function scheduleDate(iso: string | null): {
  */
 export function gameStatusLine(game: ScoredGame): string {
   const official = countedResult(game)
-  if (official != null) return officialLine(official)
+  if (official != null) return officialStatus(official)
   if (game.isGameLive === true) return 'LIVE'
   if (game.status === 'inProgress') return 'IN PROGRESS'
   if (game.awayScore == null || game.homeScore == null) {
@@ -144,19 +154,6 @@ export function gameStatusLine(game: ScoredGame): string {
     return time === '' ? game.status.toUpperCase() : time.toUpperCase()
   }
   return 'FINAL'
-}
-
-/**
- * The game page's header: `Final 4–9 · Forfeit: 7–0` when a forfeited game
- * was also played (its played runs, away–home), else the official line alone.
- * A game with no official result reads as `gameStatusLine` says.
- */
-export function headerStatusLine(game: ScoredGame): string {
-  const official = countedResult(game)
-  if (official == null) return gameStatusLine(game)
-  const { awayScore, homeScore } = game
-  if (awayScore == null || homeScore == null) return officialLine(official)
-  return `Final ${awayScore}\u2013${homeScore} \u00b7 ${officialLine(official)}`
 }
 
 /**
