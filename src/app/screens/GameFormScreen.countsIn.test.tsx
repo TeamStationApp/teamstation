@@ -270,7 +270,7 @@ describe('Counts in on Game Settings', () => {
     expect(text()).not.includes(UNSAVED)
   })
 
-  it('shows two long division names whole, one choice a row', async () => {
+  it('lists two long division names as rows, whole, the chosen one marked', async () => {
     const longNorth = `Demo North ${'Spring Recreational Coed Softball '.repeat(3)}Twelve and Under`
     const longSouth = `Demo South ${'Spring Recreational Coed Softball '.repeat(3)}Fourteen and Under`
     const f = fixture([
@@ -290,20 +290,41 @@ describe('Counts in on Game Settings', () => {
       const style = getComputedStyle(text ?? label)
       expect(style.whiteSpace).not.equals('nowrap')
       expect(style.textOverflow).not.equals('ellipsis')
+      // A picker's row: a line of its own and no filled pill.
+      expect(getComputedStyle(label).flexDirection).equals('row')
+      expect(getComputedStyle(label).minHeight).equals('48px')
+      expect(getComputedStyle(label).backgroundColor).oneOf([
+        '',
+        'rgba(0, 0, 0, 0)',
+        'transparent'
+      ])
     }
     const group = document.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="Counts in"]'
     )
     expect(getComputedStyle(group!).flexDirection).equals('column')
+    // A RadioMark on each row, on for the one the game counts in.
+    const marks = (testID: string): HTMLElement[] => [
+      ...group!.querySelectorAll<HTMLElement>(`[data-testid="${testID}"]`)
+    ]
+    expect(marks('counts-mark-on')).length(1)
+    expect(choice(longNorth).contains(marks('counts-mark-on')[0])).equals(true)
+    expect(marks('counts-mark')).length(1)
+    expect(choice(longSouth).contains(marks('counts-mark')[0])).equals(true)
     expect(checked(longNorth)).equals(true)
+    // A row moves the game as a pill does.
+    await press(`Counts in ${longSouth}`)
+    await settle()
+    expect(f.moves).deep.equals([['game_demo', south.divisionId]])
   })
 
-  it('keeps two short division names side by side', async () => {
+  it('keeps two short division names as pills side by side, with no marks', async () => {
     await mount(fixture())
     const group = document.querySelector<HTMLElement>(
       '[role="radiogroup"][aria-label="Counts in"]'
     )
     expect(getComputedStyle(group!).flexDirection).equals('row')
+    expect(group!.querySelectorAll('[data-testid^="counts-mark"]')).length(0)
   })
 
   for (const [what, read] of [

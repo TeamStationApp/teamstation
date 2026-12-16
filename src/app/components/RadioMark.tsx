@@ -6,6 +6,7 @@ import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 export interface RadioMarkProps {
   /** Whether this is the chosen one. */
   on: boolean
+  testID?: string
 }
 
 /**
@@ -26,10 +27,10 @@ export interface RadioMarkProps {
  * optical sizes in most faces.
  */
 export function RadioMark(props: RadioMarkProps): React.ReactElement {
-  const { on } = props
+  const { on, testID } = props
   const styles = getStyles(useTheme())
   return (
-    <View style={[styles.ring, on && styles.ringOn]}>
+    <View testID={testID} style={[styles.ring, on && styles.ringOn]}>
       {on && <View style={styles.dot} />}
     </View>
   )
