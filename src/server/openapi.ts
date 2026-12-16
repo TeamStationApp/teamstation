@@ -5106,8 +5106,15 @@ export function openApiDocument(version: string): OpenApiDocument {
             'between two regular teams, keeps its sides, and the row is ' +
             'answered by its other fields. The division never changes, and a ' +
             'game matched by time rather than by id keeps its sides. ' +
-            'Without a match, a game in the same division ' +
-            'between the same two teams at the same time takes the id. ' +
+            'Without a match, a game between the same two teams at the same ' +
+            "time, in the row's division or else in the opponent's, is the " +
+            "row's game, never made twice. It takes the id when it is in the " +
+            "row's division or the caller administers its division. A row " +
+            'naming its division that would change a game counting in another ' +
+            'is a `conflict`. For a caller who does not administer that ' +
+            'division, a row that changes nothing in it is `unchanged` and ' +
+            'records no id, and one naming no division that would change it ' +
+            'needs that division’s consent (`forbidden`). ' +
             'Otherwise the row creates a game. A row without `externalId` ' +
             'always creates one. An opponent named by `name` is a team of the ' +
             'division with that name, else the oldest placeholder team of that ' +
@@ -10183,7 +10190,9 @@ export function openApiDocument(version: string): OpenApiDocument {
             '404. Naming the division the game counts in already changes ' +
             'nothing. A move tells both divisions’ and both teams’ screens, ' +
             'and the game’s, drops its umpire assignments in positions the ' +
-            'new division does not have, and rebuilds its stats. Answers as ' +
+            'new division does not have, files an Auto-Scheduler game under ' +
+            'the new division on the rescheduling list, and rebuilds its ' +
+            'stats. Answers as ' +
             '`GET` does, after the move, in the same transaction.',
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
