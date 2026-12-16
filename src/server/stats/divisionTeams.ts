@@ -7,6 +7,13 @@ import type {
 import { crossDivisionScope } from '../access'
 import type { Database } from '../db/database'
 import { isRealVideo } from '../db/realVideos'
+import {
+  exhibitionSql,
+  OFFICIAL_COLUMNS,
+  officialResultOf,
+  officialScoreSql,
+  playedSql
+} from '../games/officialResult'
 import { visibleScheduleGame } from '../schedule/visibleGames'
 
 type Participant = DivisionTeam & {
@@ -219,6 +226,9 @@ export async function divisionResults(
       'cross_division_id as crossDivisionId',
       'counts_in_both as countsInBoth'
     ])
+    .select(officialScoreSql('home').as('homeScore'))
+    .select(officialScoreSql('away').as('awayScore'))
+    .select(exhibitionSql.as('exhibition'))
     .where(eb =>
       eb.or([
         eb('division_id', '=', divisionId),
@@ -228,11 +238,12 @@ export async function divisionResults(
         ])
       ])
     )
-    .where('status', '=', 'final')
-    .where('home_score', 'is not', null)
-    .where('away_score', 'is not', null)
-    .orderBy('start_at')
-    .orderBy('id')
+    .where('games.status', '=', 'final')
+    .where(officialScoreSql('home'), 'is not', null)
+    .where(officialScoreSql('away'), 'is not', null)
+    .where(playedSql)
+    .orderBy('games.start_at')
+    .orderBy('games.id')
     .execute()
   return games.map(({ filedIn, crossDivisionId, countsInBoth, ...game }) => ({
     ...game,

@@ -202,6 +202,7 @@ The following table groups the published API contract by path and method. A cell
 | `/games/{gameId}/division` | GET, PUT | — | — |
 | `/games/{gameId}/events` | — | GET, POST, PATCH | — |
 | `/games/{gameId}/field` | PUT | — | — |
+| `/games/{gameId}/forfeit` | POST, DELETE | — | — |
 | `/games/{gameId}/guest-players` | POST | — | — |
 | `/games/{gameId}/guest-players/{userId}` | PUT | — | — |
 | `/games/{gameId}/guests/external` | POST | — | — |

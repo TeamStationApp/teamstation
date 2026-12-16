@@ -29,7 +29,10 @@ describe('teams’ records', () => {
             expect(away).includes(
               'or (cross_division_id = $3 and counts_in_both)'
             )
-            expect(query.sql).includes('and exhibition = false')
+            // An exhibition is one flagged so or locked under rules that say so.
+            expect(query.sql).includes(
+              "and not (coalesce(games.exhibition or (games.locked_rules->>'exhibition') = 'true', false))"
+            )
             expect(query.parameters).deep.equals(['east', 'east', 'east'])
           }
         ]

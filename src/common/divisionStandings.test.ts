@@ -6,6 +6,7 @@ import {
   divisionStandings,
   type DivisionTeam
 } from './divisionStandings'
+import type { OfficialResult } from './officialResult'
 
 const teams: DivisionTeam[] = ['A', 'B', 'C', 'Idle'].map(id => ({
   id,
@@ -138,5 +139,71 @@ describe('division standings arithmetic', () => {
     expect(
       divisionStandings(teams, games).find(row => row.teamId === 'A')?.streak
     ).equals('L3')
+  })
+  it('counts a forfeit as a win and a loss with its official runs, whatever they compare as', () => {
+    const rows = divisionStandings(teams, [
+      official('1', 'A', 'B', {
+        kind: 'forfeit',
+        forfeitingTeamId: 'B',
+        homeScore: 7,
+        awayScore: 0,
+        doubleForfeit: null
+      }),
+      official('2', 'A', 'B', {
+        kind: 'forfeit',
+        forfeitingTeamId: 'A',
+        homeScore: 0,
+        awayScore: 0,
+        doubleForfeit: null
+      })
+    ])
+    const a = rows.find(row => row.teamId === 'A')
+    const b = rows.find(row => row.teamId === 'B')
+    expect(a).deep.include({ w: 1, l: 1, t: 0, runsFor: 7, runsAgainst: 0 })
+    expect(a?.home).deep.equals({ w: 1, l: 1, t: 0 })
+    expect(b).deep.include({ w: 1, l: 1, t: 0, runsFor: 0, runsAgainst: 7 })
+    expect(b?.streak).equals('W1')
+  })
+  it('counts a double forfeit as a loss for both, or for nobody, by its doubleForfeit', () => {
+    const lossForBoth = divisionStandings(teams, [
+      game('1', 'A', 'B', 3, 3),
+      official('2', 'A', 'B', {
+        kind: 'doubleForfeit',
+        forfeitingTeamId: null,
+        homeScore: 0,
+        awayScore: 0,
+        doubleForfeit: 'lossForBoth'
+      })
+    ])
+    for (const id of ['A', 'B'])
+      expect(lossForBoth.find(row => row.teamId === id)).deep.include({
+        w: 0,
+        l: 1,
+        t: 1,
+        played: 2,
+        runsFor: 3,
+        runsAgainst: 3,
+        winningPct: 0.25,
+        streak: 'L1'
+      })
+    const noResult = divisionStandings(teams, [
+      game('1', 'A', 'B', 3, 3),
+      official('2', 'A', 'B', {
+        kind: 'doubleForfeit',
+        forfeitingTeamId: null,
+        homeScore: 0,
+        awayScore: 0,
+        doubleForfeit: 'noResult'
+      })
+    ])
+    for (const id of ['A', 'B'])
+      expect(noResult.find(row => row.teamId === id)).deep.include({
+        w: 0,
+        l: 0,
+        t: 1,
+        played: 1,
+        winningPct: 0.5,
+        streak: 'T1'
+      })
   })
 })

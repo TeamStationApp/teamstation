@@ -79,7 +79,7 @@ export type SwapEffect = 'swap' | 'reset' | 'scoredElsewhere' | 'withdrawn'
 
 /** What the screens say of a swap a game scored elsewhere refuses. */
 export const SWAP_SCORED_ELSEWHERE =
-  'This game was scored outside TeamStation, so home and away cannot be swapped here.'
+  "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
 /** What the server and the screens say of a withdrawn game. */
 export const WITHDRAWN_GAME = 'This canceled game cannot be changed.'
 
