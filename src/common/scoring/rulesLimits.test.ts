@@ -577,6 +577,32 @@ describe('the home-run limit', function () {
         homeRunsOverFence(derived(BASEBALL_GAME_RULES, plays), 'away')
       ).equals(0)
     })
+
+    it('in a document is read by the kind its detail says', function () {
+      const [home] = documents([
+        { batter: 1, eventType: 'home_run', outs: 0, away: 1 }
+      ])
+      const said = (kind: string): GumboPlay =>
+        asGumboPlay({ ...home, teamStation: { detail: { homeRunKind: kind } } })
+      const inParkDoc = derived(IPRIDE_C, [said('in-park')])
+      expect(inParkDoc.liveData.plays.allPlays[0].appeared).not.equals(
+        undefined
+      )
+      expect(homeRunsOverFence(inParkDoc, 'away')).equals(0)
+      expect(atHomeRunLimit(inParkDoc, 'away')).equals(false)
+      const next = after(inParkDoc, ...overFence)
+      expect(currentPlay(next).result.eventType).equals('home_run')
+      expect(atHomeRunLimit(next, 'away')).equals(true)
+      const overDoc = derived(IPRIDE_C, [said('out-of-park')])
+      expect(homeRunsOverFence(overDoc, 'away')).equals(1)
+      // With no limit the kind it says still counts.
+      expect(
+        homeRunsOverFence(
+          derived(BASEBALL_GAME_RULES, [said('out-of-park')]),
+          'away'
+        )
+      ).equals(1)
+    })
   })
 
   it('does not count a home run returned to a triple', function () {
@@ -1430,6 +1456,50 @@ describe('the run limit', function () {
       expect(ended.liveData.linescore.isTopInning).equals(false)
     })
 
+    it('refuses a run that would reach it before the ball in play has its result, which then scores it as baseball does', function () {
+      const hit: ScoringAction[] = [
+        ...FOUR_IN,
+        ...K,
+        ...triple,
+        { type: 'ballInPlay', contact: 'swing', fielder: 16 }
+      ]
+      const home: ScoringAction = {
+        type: 'runnerMovement',
+        runner: 6,
+        to: 'home'
+      }
+      const single: ScoringAction = { type: 'result', eventType: 'single' }
+      const inPlay = after(gameUnder(RUN_LIMIT), ...hit)
+      expect(bases(inPlay)).deep.equals([null, null, 6])
+      expect(refused(inPlay, home)).deep.equals([
+        { code: 'notNow', message: 'A ball in play needs its result' }
+      ])
+      const start = gameUnder(RUN_LIMIT)
+      const scored = score(start, [...hit, single, home, close])
+      const ended = scored.state
+      const play = lastFiled(ended)
+      expect(play.matchup.batter.id).equals(7)
+      expect(play.result.eventType).equals('single')
+      expect(rows(play)).deep.equals([
+        [7, 0, 1, false, false],
+        [6, 3, 4, false, true]
+      ])
+      expect(play.source.teamstation.halfEndedBy).equals('runLimit')
+      expect(runs(ended)).equals(5)
+      expect(ended.liveData.linescore.isTopInning).equals(false)
+      expect(currentPlay(ended).matchup.batter.id).equals(10)
+      replayed(start, RUN_LIMIT, scored)
+
+      // With no limit the run between the ball and its result is taken.
+      const baseball = after(gameUnder(BASEBALL_GAME_RULES), ...hit, home)
+      expect(runs(baseball)).equals(5)
+      const singled = after(baseball, single, close)
+      expect(lastFiled(singled).matchup.batter.id).equals(7)
+      expect(lastFiled(singled).result.eventType).equals('single')
+      expect(runs(singled)).equals(5)
+      expect(singled.liveData.linescore.isTopInning).equals(true)
+    })
+
     describe('on an illegal pitch’s award', function () {
       const rules = rulesFor('ipride.C', {
         illegalPitchPenalty: 'ballAndAdvance',
@@ -1449,9 +1519,16 @@ describe('the run limit', function () {
           ...triple
         )
         expect(bases(onThird)).deep.equals([null, null, 6])
+        expect(onThird.liveData.boxscore.teams.home.pitchCounts).deep.equals({
+          10: 7
+        })
         const applied = applyAction(onThird, illegalPitch)
         expect(applied.problems).deep.equals([])
         const ended = applied.state
+        // The illegal pitch counts for the pitcher, though no ball follows.
+        expect(ended.liveData.boxscore.teams.home.pitchCounts).deep.equals({
+          10: 8
+        })
         const play = lastFiled(ended)
         expect(play.matchup.batter.id).equals(7)
         expect(play.result.eventType).equals('illegal_pitch')
@@ -1744,6 +1821,95 @@ describe('the run limit', function () {
           expect(again.problems).deep.equals([])
           expect(again.state).deep.equals(ended)
         })
+
+      /** The half ended by `actions` after `fiveIn`, checked as stored and replayed. */
+      function takenBack(actions: ScoringAction[]): {
+        ended: GameState
+        stored: GumboPlay
+      } {
+        const read = derived(RUN_LIMIT, fiveIn)
+        const scored = score(read, actions)
+        const ended = scored.state
+        expect(runs(ended)).equals(5)
+        expect(ended.liveData.linescore.isTopInning).equals(false)
+        const stored = scored.plays.at(-1)!
+        expect(gumboViolations(stored)).deep.equals([])
+        const again = replayPlays(
+          { plays: [...fiveIn, ...scored.plays], currentPlay: scored.current },
+          {
+            gamePk: 'g1',
+            teams: TEAMS,
+            setup: setupOf(gameUnder(RUN_LIMIT)),
+            rules: RUN_LIMIT
+          }
+        )
+        expect(again.problems).deep.equals([])
+        expect(again.state).deep.equals(ended)
+        return { ended, stored }
+      }
+      const throwingError = {
+        reason: 'Throwing Error',
+        error: 10
+      } as const
+
+      it('charges no error with the run it takes back', function () {
+        const { ended, stored } = takenBack([
+          ...placed,
+          {
+            type: 'runnerMovement',
+            runner: 3,
+            to: 'home',
+            ...throwingError
+          }
+        ])
+        const play = lastFiled(ended)
+        expect(rows(play)).deep.equals([placedRow])
+        expect(play.runners.flatMap(runner => runner.credits)).deep.equals([])
+        expect(ended.liveData.linescore.teams.home.errors).equals(0)
+        expect(runnersOf(stored)).length(1)
+      })
+
+      it('drops the reserved advance the run past it took, and its error', function () {
+        const reserved: ScoringAction = {
+          type: 'pitch',
+          call: 'B',
+          beforeAdvances: [{ ...throwingError, runners: [3] }]
+        }
+        const on = after(derived(RUN_LIMIT, fiveIn), ...placed, reserved)
+        const reservation = currentPlay(on).playEvents.findIndex(
+          event => event.details.code === 'runner_action'
+        )
+        expect(reservation).equals(2)
+        const { ended, stored } = takenBack([
+          ...placed,
+          reserved,
+          {
+            type: 'runnerMovement',
+            runner: 3,
+            to: 'home',
+            ...throwingError,
+            advanceEvent: reservation
+          }
+        ])
+        const play = lastFiled(ended)
+        expect(rows(play)).deep.equals([placedRow])
+        expect(
+          play.playEvents.map(event => [
+            event.index,
+            event.details.code ?? event.type,
+            event.details.runnerEntry
+          ])
+        ).deep.equals([
+          [0, 'placed_runner', undefined],
+          [1, 'B', undefined],
+          [2, 'B', undefined]
+        ])
+        expect(ended.liveData.linescore.teams.home.errors).equals(0)
+        // The stored play keeps the placement and both pitches, no advance.
+        expect(
+          (stored.playEvents as Json[]).map(event => event.isPitch === true)
+        ).deep.equals([false, true, true])
+      })
     })
   })
 
