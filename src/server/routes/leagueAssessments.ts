@@ -8,6 +8,7 @@ import type {
 } from '../../common/leagueAssessments'
 import { commitEnrollment, previewEnrollment } from '../assessments/enrollment'
 import { assessmentCsv } from '../assessments/export'
+import { readAssessmentPeople } from '../assessments/people'
 import { leaguePlayerRegistration } from '../assessments/playerRegistrations'
 import {
   listAssessments,
@@ -26,6 +27,7 @@ import {
 } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 
@@ -57,7 +59,8 @@ function exportOptions(req: Request): ResultQuery {
 
 export function registerLeagueAssessmentRoutes(
   router: Router,
-  db: Kysely<Database>
+  db: Kysely<Database>,
+  space: SpaceSettings
 ): void {
   const registration = '/leagues/:leagueId/player-registrations/:userId'
   for (const method of ['get', 'put'] as const) {
@@ -221,6 +224,17 @@ export function registerLeagueAssessmentRoutes(
           requestBody(req.body)
         )
       )
+    })
+  )
+  router.get(
+    record + '/people',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      const { role } = req.query
+      if (role !== 'player' && role !== 'assessor')
+        throw badRequest('Choose player or assessor')
+      res.json(await readAssessmentPeople(db, actor, space, leagueId, id, role))
     })
   )
   router.get(
