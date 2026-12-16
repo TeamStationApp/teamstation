@@ -4,6 +4,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 
 import { season } from '../../common/autoScheduler/fixtures.test'
+import { openAllDay } from '../../common/fieldAvailability'
 import { boundedSeasonWindows } from '../../common/seasonScheduling'
 import type { FieldChanges, VenueChanges } from '../../common/venues'
 import { weeklyWindow } from '../../common/windowPeriods'
@@ -84,8 +85,8 @@ describe('device scheduling persistence boundaries', () => {
       '121deviceResultHash'
     ])
   })
-  it('retains dated windows in field facts and distinguishes inheritance from closure', async () => {
-    for (const own of [null, [], windows]) {
+  it('retains dated windows in field facts, opens a field with none all day and keeps one that closes every day', async () => {
+    for (const own of [null, [], windows, weeklyWindow([])]) {
       await withQueryReplies(
         [
           [
@@ -108,7 +109,9 @@ describe('device scheduling persistence boundaries', () => {
         ],
         async db => {
           const facts = (await fieldFacts(db, [field.id])).get(field.id)!
-          expect(facts.availability.windows).deep.equals(own ?? windows)
+          expect(facts.availability.windows).deep.equals(
+            own == null ? windows : own.length === 0 ? openAllDay() : own
+          )
         }
       )
     }

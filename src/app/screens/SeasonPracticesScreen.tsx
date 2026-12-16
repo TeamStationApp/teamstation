@@ -391,6 +391,7 @@ export function SeasonPracticesScreen({
               label="Date window"
               today={season.start}
               value={settings.blocks}
+              empty="No date windows. No practices can be scheduled."
               requireEnd
               minuteStep={30}
               make={makeBlock}

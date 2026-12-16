@@ -438,7 +438,7 @@ export function VenueScreen({
             <DateWindowsEditor
               label="Default hours"
               value={defaultWindows}
-              empty="No time windows. No games can be scheduled."
+              empty="No date windows: open every day, all day."
               disabled={busy}
               saving={
                 venue.pending != null && 'defaultWindows' in venue.pending

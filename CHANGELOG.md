@@ -28,6 +28,7 @@
 - changed: When Google's map cannot load, an event shows its address with no map instead of an OpenStreetMap map; OpenStreetMap is used only on the web and on iPhone and iPad where no Google Maps key is set.
 - changed: Choosing a venue with one field to offer in a field picker chooses that field, and a field shown with its venue reads Venue/Field, or the venue's name alone for a venue's only Main field.
 - changed: The practice settings screen is titled Schedule Practices, and its switch reads Prefer same day each week.
+- changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 
 ## 1.6.0 (2026-12-11)

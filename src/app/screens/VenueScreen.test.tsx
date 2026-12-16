@@ -1289,6 +1289,40 @@ describe('the venue screen', () => {
     ])
   })
 
+  it('says a venue with no date windows is open every day, all day, in the blackout step’s empty style', async () => {
+    const empty = 'No date windows: open every day, all day.'
+    const show = async (
+      defaultWindows: VenueDetail['defaultWindows']
+    ): Promise<void> => {
+      await mount(
+        <VenueScreen
+          client={
+            fakeClient(venueDetail({ rights: owner(), defaultWindows })).client
+          }
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+    }
+    await show([])
+    expect(showsLine(empty)).equals(true)
+    expect(
+      before(lineOf('Step 2: Date windows'), lineOf(empty)) &&
+        before(lineOf(empty), lineOf('Step 3: Blackout dates'))
+    ).equals(true)
+    // Drawn as the Blackout dates step's empty line beneath it.
+    const line = getComputedStyle(lineOf(empty))
+    const blackouts = getComputedStyle(lineOf('No blackout days.'))
+    for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+      expect(line[property], property).equals(blackouts[property])
+    await unmount()
+    // A window with every day off is a window: it shows, closing every day.
+    await show(existing([]))
+    expect(showsLine(empty)).equals(false)
+    expect(hasLabel(`Remove ${HOURS}`)).equals(true)
+  })
+
   it('numbers an owner’s steps, each date step with its sentence under its one header', async () => {
     // An owner who also runs a league with no claim on the venue.
     const venue = venueDetail({

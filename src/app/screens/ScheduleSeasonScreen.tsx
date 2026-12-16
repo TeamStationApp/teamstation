@@ -429,7 +429,7 @@ export function ScheduleSeasonScreen({
           key={copied}
           label="Windows"
           value={windows}
-          empty="No time windows. No games can be scheduled."
+          empty="No date windows. No games can be scheduled."
           today={settings.startsOn}
           // The season's own last day: its settings' dates are its windows'.
           endDate={season.seasonDates?.endsOn ?? settings.endsOn}

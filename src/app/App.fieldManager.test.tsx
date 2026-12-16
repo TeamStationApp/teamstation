@@ -243,7 +243,7 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
       '/groups/league/lea_a/scheduler/seasons/sea_a'
     )
     expect(document.body.textContent).includes(
-      'No time windows. No games can be scheduled.'
+      'No date windows. No games can be scheduled.'
     )
     await press('Schedule practices')
     await settle(250)

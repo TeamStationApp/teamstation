@@ -8,7 +8,7 @@ import {
   unavailable,
   unsupportedMedia
 } from '../../common/errors'
-import { periodOn } from '../../common/fieldAvailability'
+import { periodOn, weekWindows } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
@@ -27,7 +27,6 @@ import {
 import {
   asWindowPeriods,
   LEGACY_WINDOW_START,
-  weeklyWindow,
   type WindowPeriod
 } from '../../common/windowPeriods'
 import { adminScopes } from '../access'
@@ -724,9 +723,8 @@ export async function updateVenue(
           ? {}
           : {
               default_hours: JSON.stringify(changes.defaultHours),
-              default_windows: JSON.stringify(
-                weeklyWindow(changes.defaultHours)
-              )
+              // An empty week, from an older client too, means open.
+              default_windows: JSON.stringify(weekWindows(changes.defaultHours))
             }),
         ...(changes.defaultTimedBlackouts === undefined
           ? {}
@@ -835,7 +833,7 @@ function fieldValues(
           windows:
             changes.hours == null
               ? null
-              : JSON.stringify(weeklyWindow(changes.hours))
+              : JSON.stringify(weekWindows(changes.hours))
         }),
     ...(changes.timedBlackouts === undefined
       ? {}

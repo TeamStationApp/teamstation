@@ -56,7 +56,7 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
     type: 'array',
     maxItems: 20,
     description:
-      'Dated weekly hours, ordered by start. An omitted end lasts until the next start; gaps are closed.',
+      'Dated weekly hours, ordered by start. An omitted end lasts until the next start; gaps are closed, and a window with every day off closes its dates. An empty list is open 00:00–24:00 every day.',
     items: {
       type: 'object',
       required: ['from', 'hours'],
@@ -106,12 +106,14 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
       windows: {
         ...windows,
         type: ['array', 'null'],
-        description: 'Null inherits venue windows; an empty list is closed.'
+        description:
+          'Null inherits the venue’s windows; an empty list is open 00:00–24:00 every day.'
       },
       hours: {
         ...weeklyHours,
         type: ['array', 'null'],
-        description: 'Null uses the venue’s default hours.'
+        description:
+          'Null uses the venue’s default hours; an empty week is open 00:00–24:00 every day.'
       },
       blackouts: dates,
       timedBlackouts: timedBlackoutsSchema,
@@ -200,7 +202,10 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
           properties: {
             name: { type: 'string', maxLength: 200 },
             sizeSwitchMinutes: { type: 'integer', minimum: 0, maximum: 240 },
-            defaultHours: weeklyHours,
+            defaultHours: {
+              ...weeklyHours,
+              description: `${weeklyHours.description} An empty week is open 00:00–24:00 every day.`
+            },
             defaultWindows: windows,
             defaultBlackouts: dates,
             defaultTimedBlackouts: timedBlackoutsSchema,

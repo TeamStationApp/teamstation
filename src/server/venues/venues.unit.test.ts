@@ -215,6 +215,81 @@ describe('timed blackouts on venue and field writes', () => {
   }
 })
 
+describe('a week of hours saved on a venue or field', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  /** The value an update sets `column` to. */
+  const assigned = (
+    query: { sql: string; parameters: readonly unknown[] },
+    column: string
+  ): unknown => {
+    const found = new RegExp(`"${column}" = \\$(\\d+)`).exec(query.sql)
+    if (found == null) throw new Error(`${column} is not set: ${query.sql}`)
+    return query.parameters[Number(found[1]) - 1]
+  }
+
+  it('stores no date windows for an empty week, which is open, and a week with hours as its one window', async () => {
+    mock.method(ownership, 'requireVenueEditor', async () => undefined)
+    mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'liveClaims', async () => [])
+    mock.method(ownership, 'describeClaims', async () => ({
+      owners: [],
+      claims: []
+    }))
+    mock.method(ownership, 'venueRights', async () => ({ canEdit: true }))
+    for (const week of [[], hours]) {
+      const written: Record<string, unknown[]> = {}
+      await withQueryReplies(
+        query => {
+          if (query.sql.includes('pg_advisory_xact_lock')) return []
+          if (query.sql.startsWith('update "venues"')) {
+            written.venue = [
+              assigned(query, 'default_hours'),
+              assigned(query, 'default_windows')
+            ]
+            return []
+          }
+          if (query.sql.startsWith('update "venue_fields"')) {
+            written.field = [
+              assigned(query, 'hours'),
+              assigned(query, 'windows')
+            ]
+            return []
+          }
+          if (query.sql.includes('from "venues"')) return [venue]
+          if (query.sql.includes('from "venue_fields"')) return [field]
+          throw new Error(query.sql)
+        },
+        async db => {
+          await updateVenue(
+            db,
+            actor,
+            venue.id,
+            { defaultHours: week },
+            services
+          )
+          await updateField(
+            db,
+            actor,
+            venue.id,
+            field.id,
+            { hours: week },
+            services
+          )
+        }
+      )
+      const label = JSON.stringify(week)
+      const stored =
+        week.length === 0
+          ? '[]'
+          : JSON.stringify([{ from: '0001-01-01', hours: week }])
+      expect(written.venue, label).deep.equals([JSON.stringify(week), stored])
+      expect(written.field, label).deep.equals([JSON.stringify(week), stored])
+    }
+  })
+})
+
 describe('a venue’s Main field', () => {
   const main = { ...field, id: 'fld_main', name: 'Main field', sizes: [] }
   const now = new Date('2027-03-01T12:00:00Z')

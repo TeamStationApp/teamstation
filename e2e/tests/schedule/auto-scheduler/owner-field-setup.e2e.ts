@@ -80,6 +80,13 @@ export default defineHarness({
       const photo = ctx.artifact('field-photo.png')
       writeFileSync(photo, solidPng(1280, 720, [0x3f, 0x7f, 0x2f]))
       const admin = await signedIn(ctx, 'parkAdmin')
+      // The park is made with no date windows, which is open all day. Field 1
+      // takes its own hours from the venue's one undated window, so that
+      // window is given, every day off, as a venue saved with no hours held
+      // one.
+      await pageApiOk(admin.m, 'PUT', `/venues/${venueId}`, {
+        defaultWindows: [{ from: '0001-01-01', hours: [] }]
+      })
       // The notice is the toast over the page, which fades: the venue's
       // `Photo saved.` is waited out before the field's photo, so the one
       // read is the field's own.

@@ -38,7 +38,7 @@ import {
  * one modal at a time.
  */
 
-const NO_WINDOWS = 'No time windows. No games can be scheduled.'
+const NO_WINDOWS = 'No date windows. No games can be scheduled.'
 const REPLACE = 'Replace this season’s game windows?'
 
 /** The playoffs' stored periods, as their settings answer them. */

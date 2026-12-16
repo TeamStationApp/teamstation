@@ -19,6 +19,7 @@ import {
   text,
   unmount
 } from '../../test/gameFormDom'
+import { lineOf } from '../../test/sectionHeadersDom'
 import {
   addDateWindow,
   chooseDateRange,
@@ -519,14 +520,22 @@ describe('a season of the next schedule', () => {
   it('adds window periods with end dates, sets their hours, and removes one', async () => {
     const fake = fakeClient(SEASON)
     await show(fake.client)
-    expect(text()).includes('No time windows. No games can be scheduled.')
+    const empty = 'No date windows. No games can be scheduled.'
+    expect(text()).includes(empty)
+    // Drawn as the Blackout dates step's empty line beneath it.
+    const line = getComputedStyle(lineOf(empty))
+    const blackouts = getComputedStyle(
+      lineOf('No blackout days. Games may be played any day of the season.')
+    )
+    for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+      expect(line[property], property).equals(blackouts[property])
     await addDateWindow('2027-03-01', '2027-07-31')
     await settle(20)
     // Every day is on, all day, until its hours are set.
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-07-31', hours: ALL_DAY }
     ])
-    expect(text()).not.includes('No time windows.')
+    expect(text()).not.includes(empty)
     expect(day('Saturday')).equals('12:00 AM to 12:00 AM')
     // A day turned off is saved after the idle.
     await toggleDay(WEEK, 'Saturday')

@@ -98,6 +98,7 @@ const tsSuites = [
   // M1: the venue registry, availability and ownership.
   'src/migrate/migrations/077venues.integration.test.ts',
   'src/migrate/migrations/141venueMainFields.integration.test.ts',
+  'src/migrate/migrations/142openByDefault.integration.test.ts',
   'src/server/venues/mainFields.unit.test.ts',
   'src/app/web/mapFrame.test.ts',
   'src/common/fieldAvailability.test.ts',

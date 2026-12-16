@@ -2,7 +2,11 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { addDays } from '../calendarDates'
-import { type Availability, weekdayOf } from '../fieldAvailability'
+import {
+  type Availability,
+  effectiveAvailability,
+  weekdayOf
+} from '../fieldAvailability'
 import { gameCalendarDay } from '../gameTime'
 import type { PracticeBlock } from '../practiceSettings'
 import { wallInstant, type WeekdayHours } from '../weeklyHours'
@@ -754,6 +758,61 @@ describe('building weekly team practices', () => {
         targetMilliseconds: 1000
       }) + '\n'
     )
+  })
+})
+
+describe('practice fields with no date windows', () => {
+  // A venue and field with no windows and no hours are open all day, every
+  // day, so practices go at any of the practice hours, early or late.
+  const venue = { defaultHours: [], defaultBlackouts: [], timezone: utc }
+  const noWindows = {
+    startsOn: null,
+    endsOn: null,
+    hours: null,
+    blackouts: []
+  }
+
+  it('places practices at any practice hour on a field with no windows or hours', () => {
+    const input = setup({
+      hours: hours([1], '05:30', '07:00'),
+      weekdayPractices: 1
+    })
+    input.fields = [
+      {
+        id: 'east',
+        name: 'east',
+        availability: effectiveAvailability(venue, noWindows)
+      }
+    ]
+    expect(spans(input)).deep.equals([
+      ['A', 'east', '2027-03-01T05:30', '2027-03-01T07:00']
+    ])
+    input.seasons[0].settings.blocks[0].hours = hours([1], '22:30', '24:00')
+    expect(spans(input)).deep.equals([
+      ['A', 'east', '2027-03-01T22:30', '2027-03-02T00:00']
+    ])
+  })
+
+  it('places none on a field whose one window has every day off', () => {
+    const input = setup({
+      hours: hours([1], '05:30', '07:00'),
+      weekdayPractices: 1
+    })
+    input.fields = [
+      {
+        id: 'east',
+        name: 'east',
+        availability: effectiveAvailability(
+          { ...venue, defaultWindows: [{ from: '0001-01-01', hours: [] }] },
+          noWindows
+        )
+      }
+    ]
+    const built = buildPractices(input)
+    expect(built.practices).deep.equals([])
+    expect(built.shortfalls.map(s => s.weekOf + ' ' + s.part)).deep.equals([
+      '2027-03-01 weekdays'
+    ])
   })
 })
 

@@ -103,6 +103,12 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const venuePath = `/venues/${encodeURIComponent(venueId)}`
+  // The park is made with no date windows, which is open all day. The new
+  // period keeps the hours before it, so the venue is given its one undated
+  // window, every day off, as a venue saved with no hours held one.
+  await api(web, 'PUT', venuePath, {
+    defaultWindows: [{ from: '0001-01-01', hours: [] }]
+  })
   await visit(paths.venue)
   await pageHolds(web, 'Step 2: Date windows')
   await tapText(web, 'Add date window')

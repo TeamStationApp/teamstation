@@ -50966,7 +50966,8 @@
         "src/app/screens/ScheduleClearSheet.tsx",
         "src/app/screens/ScheduleSeasonScreen.tsx",
         "src/app/screens/SeasonPracticesScreen.tsx",
-        "src/app/screens/VenueScreen.tsx"
+        "src/app/screens/VenueScreen.tsx",
+        "src/common/fieldAvailability.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -50986,7 +50987,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -51011,7 +51012,8 @@
         "src/app/screens/ScheduleClearSheet.tsx",
         "src/app/screens/ScheduleSeasonScreen.tsx",
         "src/app/screens/SeasonPracticesScreen.tsx",
-        "src/app/screens/VenueScreen.tsx"
+        "src/app/screens/VenueScreen.tsx",
+        "src/common/fieldAvailability.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -51031,7 +51033,53 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 12,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/date-windows",
+      "file": "e2e/tests/schedule/auto-scheduler/date-windows.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/date-windows#open-by-default",
+      "title": "Date windows, blackout dates and date ranges, the same on every screen",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/DateWindowsEditor.tsx",
+        "src/app/components/BlackoutDatesEditor.tsx",
+        "src/app/components/BluePillButton.tsx",
+        "src/app/components/DateRangeRow.tsx",
+        "src/app/components/DateRangePicker.tsx",
+        "src/app/components/EventScheduleFields.tsx",
+        "src/app/components/ListRow.tsx",
+        "src/app/screens/CreateGroupScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/GroupSettingsScreen.tsx",
+        "src/app/screens/ScheduleClearSheet.tsx",
+        "src/app/screens/ScheduleSeasonScreen.tsx",
+        "src/app/screens/SeasonPracticesScreen.tsx",
+        "src/app/screens/VenueScreen.tsx",
+        "src/common/fieldAvailability.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,
@@ -51056,7 +51104,8 @@
         "src/app/screens/ScheduleClearSheet.tsx",
         "src/app/screens/ScheduleSeasonScreen.tsx",
         "src/app/screens/SeasonPracticesScreen.tsx",
-        "src/app/screens/VenueScreen.tsx"
+        "src/app/screens/VenueScreen.tsx",
+        "src/common/fieldAvailability.ts"
       ],
       "stack": "isolated",
       "fixtures": [
@@ -51076,7 +51125,7 @@
       "apps": [],
       "secrets": [],
       "costUsd": 0,
-      "minutes": 8,
+      "minutes": 12,
       "guards": [],
       "faults": [],
       "manual": false,

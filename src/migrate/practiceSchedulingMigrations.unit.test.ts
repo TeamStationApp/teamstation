@@ -16,7 +16,8 @@ it('applies and rolls back the practice scheduling migrations from an existing d
     '138practiceRuns',
     '139scheduleSends',
     '140scheduleSummaryTeams',
-    '141venueMainFields'
+    '141venueMainFields',
+    '142openByDefault'
   ]
   const start = migrations.findIndex(step => step.name === expected[0])
   expect(start).greaterThan(0)
@@ -86,6 +87,14 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   )
   expect(appliedSql).includes(
     'select 1 from season_practice_settings s where f.id = any(s.field_ids)'
+  )
+  // No date windows is an empty list, which a new venue starts with, and
+  // the rollback puts the window with every day off back.
+  expect(appliedSql).includes(
+    "alter table venues alter column default_windows set default '[]'"
+  )
+  expect(appliedSql).includes(
+    `alter table venues alter column default_windows set default '[{"from":"0001-01-01","hours":[]}]'`
   )
   for (const table of ['venues', 'venue_fields', 'season_schedule_settings']) {
     const column =

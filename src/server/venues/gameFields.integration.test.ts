@@ -341,6 +341,75 @@ describe('games on registry fields', function () {
     )
   })
 
+  it('opens a field with no windows or hours at a venue made with none all day, so a 7:00 AM game has no hours warning', async () => {
+    // Made as a claim on a Google place makes a venue: no hours, no windows.
+    await f.h.db
+      .insertInto('venues')
+      .values({
+        id: 'ven_open',
+        google_place_id: 'place-open',
+        name: 'Demo Meadow',
+        address: '2 Example Way, Demo City',
+        latitude: 40.03,
+        longitude: -75.23,
+        timezone: 'America/New_York'
+      })
+      .execute()
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({
+        id: 'fld_open',
+        venue_id: 'ven_open',
+        name: 'Field 1',
+        sizes: ['50/70']
+      })
+      .execute()
+    await f.h.db
+      .insertInto('venue_claims')
+      .values({
+        id: 'vcl_open',
+        venue_id: 'ven_open',
+        league_id: f.leagueA,
+        kind: 'claim',
+        requested_by: (
+          await f.h.db
+            .selectFrom('users')
+            .select('id')
+            .where('is_admin', '=', true)
+            .executeTakeFirstOrThrow()
+        ).id,
+        status: 'approved',
+        requested_at: new Date(),
+        approves_at: new Date(Date.now() + 1000),
+        decided_at: new Date()
+      })
+      .execute()
+    expect(
+      await f.h.db
+        .selectFrom('venues')
+        .select(['default_windows', 'default_hours'])
+        .where('id', '=', 'ven_open')
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ default_windows: [], default_hours: [] })
+    const game = (
+      await propose({
+        fieldId: 'fld_open',
+        fieldSize: '50/70',
+        startAt: AT(7),
+        endAt: AT(9)
+      })
+    ).gameId as string
+    expect(await warningKinds(game)).deep.equals([])
+    // A window with every day off closes it.
+    await request('PUT', '/venues/ven_open', {
+      defaultWindows: [{ from: '0001-01-01', hours: [] }]
+    })
+    expect(await warningKinds(game)).deep.equals(['outsideAvailability'])
+    // An empty week, as an older app saves one, opens it again.
+    await request('PUT', '/venues/ven_open', { defaultHours: [] })
+    expect(await warningKinds(game)).deep.equals([])
+  })
+
   it('warns when the field can no longer be set up in the game’s size, and tells both teams', async () => {
     const id = (await propose({ fieldId: FIELD, fieldSize: '50/70' }))
       .gameId as string

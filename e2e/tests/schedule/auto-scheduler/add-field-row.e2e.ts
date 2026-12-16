@@ -45,6 +45,12 @@ async function webVenue(ctx: HarnessContext): Promise<void> {
   const { web, ids, visit } = await openStageWeb(ctx, 'park')
   const venueId = must(ids.venue, 'venue')
   const venuePath = stagePaths(ids).venue
+  // The park is made with no date windows, which is open all day. Monday is
+  // turned on in its one undated window, so that window is given, every day
+  // off, as a venue saved with no hours held one.
+  await api(web, 'PUT', `/venues/${encodeURIComponent(venueId)}`, {
+    defaultWindows: [{ from: '0001-01-01', hours: [] }]
+  })
   await visit(venuePath)
   await pageHolds(web, 'Step 2: Date windows')
   // The row: its plus tile (the web draws the icon from its name), its title

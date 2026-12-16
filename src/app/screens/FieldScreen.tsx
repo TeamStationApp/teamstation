@@ -4,6 +4,7 @@ import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
 import type { TimedBlackout } from '../../common/blackouts'
+import { openAllDay } from '../../common/fieldAvailability'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
   FIELD_SIZES,
@@ -424,7 +425,7 @@ export function FieldScreen({
           <DateWindowsEditor
             label="Field hours"
             value={fieldWindows}
-            empty="No time windows. No games can be scheduled."
+            empty="No date windows: open every day, all day."
             disabled={!editable || !ownHours}
             readOnly={!editable || !ownHours}
             saving={queue.pending != null && 'windows' in queue.pending}
@@ -572,14 +573,24 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
               detail="Limit when this league can schedule on the field."
               checked={hours.windows != null}
               onToggle={() => {
-                save({ windows: hours.windows == null ? fieldWindows : null })
+                // The league starts from when the field is open. A field
+                // with no date windows is open all day, which the league's
+                // own empty list would close, so it gets that window.
+                save({
+                  windows:
+                    hours.windows != null
+                      ? null
+                      : fieldWindows.length === 0
+                        ? openAllDay()
+                        : fieldWindows
+                })
               }}
             />
             {hours.windows != null && (
               <DateWindowsEditor
                 label="League hours"
                 value={hours.windows}
-                empty="No time windows. No games can be scheduled."
+                empty="No date windows. No games or practices can be scheduled."
                 saving={league.pending != null && 'windows' in league.pending}
                 scrollToKeyboard={scrollToKeyboard}
                 onChange={windows => {

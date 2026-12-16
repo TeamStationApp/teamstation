@@ -6,7 +6,7 @@ import {
 } from './blackouts'
 import { addDays } from './calendarDates'
 import { gameCalendarDay } from './gameTime'
-import { wallInstant, type WeekdayHours } from './weeklyHours'
+import { wallInstant, type WeekdayHours, WEEKDAYS } from './weeklyHours'
 import { weeklyWindow, type WindowPeriod } from './windowPeriods'
 import { wallTimeIntervals } from './zoneOffsets'
 export type { WindowPeriod } from './windowPeriods'
@@ -34,9 +34,28 @@ export interface Interval {
 }
 
 /**
+ * What no date windows means: one undated window, open 00:00–24:00 every
+ * day.
+ */
+export function openAllDay(): WindowPeriod[] {
+  return weeklyWindow(
+    WEEKDAYS.map((_, weekday) => ({ weekday, start: '00:00', end: '24:00' }))
+  )
+}
+
+/**
+ * A week of hours as the windows that keep it: none for an empty week, so
+ * it reads as open all day rather than as every day closed.
+ */
+export function weekWindows(hours: WeekdayHours[]): WindowPeriod[] {
+  return hours.length === 0 ? [] : weeklyWindow(hours)
+}
+
+/**
  * A field's availability: its own hours when it has them, otherwise the
- * venue's. Blackouts add up, since a day the venue is closed closes every
- * field.
+ * venue's. With no date windows and no hours it is open all day, every day,
+ * though a window with every day off still closes its dates. Blackouts add
+ * up, since a day the venue is closed closes every field.
  */
 export function effectiveAvailability(
   venue: {
@@ -55,18 +74,19 @@ export function effectiveAvailability(
     blackouts: string[]
   }
 ): Availability {
+  const windows =
+    field.windows !== undefined
+      ? (field.windows ??
+        venue.defaultWindows ??
+        weekWindows(venue.defaultHours))
+      : field.hours == null
+        ? (venue.defaultWindows ?? weekWindows(venue.defaultHours))
+        : weekWindows(field.hours)
   return {
     startsOn: field.startsOn,
     endsOn: field.endsOn,
     hours: field.hours ?? venue.defaultHours,
-    windows:
-      field.windows !== undefined
-        ? (field.windows ??
-          venue.defaultWindows ??
-          weeklyWindow(venue.defaultHours))
-        : field.hours == null
-          ? (venue.defaultWindows ?? weeklyWindow(venue.defaultHours))
-          : weeklyWindow(field.hours),
+    windows: windows.length === 0 ? openAllDay() : windows,
     blackouts: [
       ...new Set([...venue.defaultBlackouts, ...field.blackouts])
     ].sort(),

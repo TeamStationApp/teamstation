@@ -5,6 +5,11 @@ import { Kysely, PostgresDialect, sql } from 'kysely'
 import { after, afterEach, before, beforeEach, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import {
+  openAllDay,
+  wallInstant,
+  weekdayOf
+} from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { makeId } from '../../common/ids'
 import {
@@ -25,6 +30,7 @@ import {
 import {
   G1,
   SEASON_A_SETTINGS,
+  SEASON_STARTS_ON,
   SEASON_TIMEZONE,
   seedHarborField
 } from '../../test/autoSchedulerFixture'
@@ -39,6 +45,7 @@ import { runPackedLeague } from '../dev/fixtures/packedLeague'
 import { decideGameRequest } from '../schedule/gameApprovals'
 import { createTeam } from '../teams/createTeam'
 import { insertUser } from '../users/insertUser'
+import { gameFieldWarnings } from '../venues/fieldWarnings'
 import { occupancy } from '../venues/occupancy'
 import { completePreview, preparePreview } from './previews'
 import { publishPreview } from './publish'
@@ -138,6 +145,77 @@ describe('publishing a schedule preview', function () {
     expect(recalculated.status).equals(201)
     for (const option of recalculated.body.options)
       expect(option.games.some(game => game.fieldId === harbor)).equals(false)
+  })
+
+  it('builds on a field with no date windows open all day, and its games keep no hours warning once published', async () => {
+    const { f } = w.fx
+    // Field 1 on the venue's hours: the venue, made with none, has no
+    // date windows.
+    expect(
+      (
+        await w.call(101, 'PUT', `/venues/${w.venueId}/fields/${w.fieldId}`, {
+          windows: null
+        })
+      ).status
+    ).equals(200)
+    // Games on Sunday mornings alone, which Field 1's own hours never opened.
+    const settingsPath = `/seasons/${f.seasonA}/schedule-settings`
+    const current = await w.call<{ settings: Record<string, unknown> }>(
+      101,
+      'GET',
+      settingsPath
+    )
+    expect(
+      (
+        await w.call(101, 'PUT', settingsPath, {
+          ...current.body.settings,
+          windows: [
+            {
+              from: SEASON_STARTS_ON,
+              hours: [{ weekday: 0, start: '06:00', end: '12:00' }]
+            }
+          ]
+        })
+      ).status
+    ).equals(200)
+    const built = await build({ mode: 'full', existing: 'workAround' })
+    expect(built.status, JSON.stringify(built.body)).equals(201)
+    const stored = await f.h.db
+      .selectFrom('schedule_previews')
+      .select('input')
+      .where('id', '=', built.body.id)
+      .executeTakeFirstOrThrow()
+    const snapshot = stored.input as {
+      engine: {
+        fields: Array<{ id: string; availability: { windows?: unknown } }>
+      }
+    }
+    expect(
+      snapshot.engine.fields.find(field => field.id === w.fieldId)?.availability
+        .windows
+    ).deep.equals(openAllDay())
+    const placed = built.body.options[0].games
+    expect(placed.length).greaterThan(0)
+    for (const game of placed) {
+      const day = gameCalendarDay(game.startAt, SEASON_TIMEZONE)
+      expect(game.fieldId, game.key).equals(w.fieldId)
+      expect(weekdayOf(day), game.key).equals(0)
+      expect(Date.parse(game.endAt), game.key).most(
+        wallInstant(day, '12:00', SEASON_TIMEZONE)
+      )
+    }
+    expect((await publish(built.body.id)).status).equals(200)
+    const published = await f.h.db
+      .selectFrom('games')
+      .select('id')
+      .where('schedule_preview_id', '=', built.body.id)
+      .execute()
+    expect(published).length(placed.length)
+    for (const game of published)
+      expect(
+        await gameFieldWarnings(f.h.db, game.id, f.clock),
+        game.id
+      ).deep.equals([])
   })
 
   it('rechecks whole-day season closures when editing and publishing an open preview', async () => {

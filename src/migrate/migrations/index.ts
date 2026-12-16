@@ -160,6 +160,7 @@ import { migration138PracticeRuns } from './138practiceRuns'
 import { migration139ScheduleSends } from './139scheduleSends'
 import { migration140ScheduleSummaryTeams } from './140scheduleSummaryTeams'
 import { migration141VenueMainFields } from './141venueMainFields'
+import { migration142OpenByDefault } from './142openByDefault'
 
 /** Every migration, in the order they were written. */
 export const migrations: Migration[] = [
@@ -323,5 +324,6 @@ export const migrations: Migration[] = [
   migration138PracticeRuns,
   migration139ScheduleSends,
   migration140ScheduleSummaryTeams,
-  migration141VenueMainFields
+  migration141VenueMainFields,
+  migration142OpenByDefault
 ]

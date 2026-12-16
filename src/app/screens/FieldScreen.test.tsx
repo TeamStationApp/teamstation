@@ -387,6 +387,100 @@ describe('the field screen', () => {
     expect(text()).not.includes('Only the venue’s owners')
   })
 
+  it('reads no date windows as open on the field and as no time in the league’s hours, which start from when the field is open', async () => {
+    const open = 'No date windows: open every day, all day.'
+    const none = 'No date windows. No games or practices can be scheduled.'
+    const show = async (
+      field: Parameters<typeof venueField>[0]
+    ): Promise<Array<Omit<LeagueFieldWindows, 'fieldId'>>> => {
+      const record = fakeClient(
+        venueDetail({
+          defaultWindows: [],
+          defaultHours: [],
+          fields: [venueField(field)]
+        })
+      )
+      record.client.group = async () => leagueDetail(true)
+      let saved: LeagueFieldWindows = {
+        fieldId: 'fld_one',
+        windows: null,
+        blackouts: [],
+        timedBlackouts: []
+      }
+      record.client.leagueFieldHours = async () => saved
+      const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
+      record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
+        writes.push(body)
+        saved = { fieldId, ...body }
+        return saved
+      }
+      await mount(
+        <FieldScreen
+          client={record.client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+          leagueId="lea_a"
+        />
+      )
+      return writes
+    }
+    // On the venue's hours, of a venue with no date windows.
+    let writes = await show({})
+    expect(showsLine(open)).equals(true)
+    expect(showsLine(none)).equals(false)
+    await tapLabel('Use league hours')
+    await settle()
+    // The league starts open all day, as the field is, not from the empty
+    // list, which would leave it no time.
+    expect(writes).deep.equals([
+      {
+        windows: [
+          {
+            from: '0001-01-01',
+            hours: [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+              weekday,
+              start: '00:00',
+              end: '24:00'
+            }))
+          }
+        ],
+        blackouts: [],
+        timedBlackouts: []
+      }
+    ])
+    expect(dayHours(LEAGUE, 'Wednesday')).equals('12:00 AM to 12:00 AM')
+    // The field's own section still says it is open.
+    expect(showsLine(open)).equals(true)
+    await press(`Remove ${LEAGUE}`)
+    await settle()
+    expect(writes.at(-1)?.windows).deep.equals([])
+    expect(showsLine(none)).equals(true)
+    // Each in the blackout steps' empty style beneath them.
+    for (const [line, blackouts] of [
+      [open, 'No blackout days for this field.'],
+      [none, 'No blackout days for this league.']
+    ]) {
+      const drawn = getComputedStyle(lineOf(line))
+      const beneath = getComputedStyle(lineOf(blackouts))
+      for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+        expect(drawn[property], `${line} ${property}`).equals(beneath[property])
+    }
+    await unmount()
+    // A field's own empty list is open too.
+    writes = await show({ windows: [] })
+    expect(showsLine(open)).equals(true)
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[0].windows?.[0].hours).length(7)
+    await unmount()
+    // A field with windows: the league starts from a copy of them.
+    writes = await show({ windows: existing([SATURDAY]) })
+    expect(showsLine(open)).equals(false)
+    await tapLabel('Use league hours')
+    await settle()
+    expect(writes[0].windows).deep.equals(existing([SATURDAY]))
+  })
+
   it('saves its name, sizes, photo and pin for an owner', async () => {
     const record = fakeClient(owned(), changes =>
       owned(

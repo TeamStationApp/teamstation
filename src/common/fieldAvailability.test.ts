@@ -8,11 +8,15 @@ import {
   effectiveAvailability,
   fieldWindows,
   intersect,
+  openAllDay,
   periodOn,
   seasonWindows,
   wallInstant,
-  weekdayOf
+  weekdayOf,
+  weekWindows
 } from './fieldAvailability'
+import { narrowAvailability } from './leagueFieldWindows'
+import { weeklyWindow } from './windowPeriods'
 
 const ZONE = 'America/New_York'
 const iso = (ms: number): string => new Date(ms).toISOString()
@@ -219,4 +223,183 @@ it('subtracts the union of venue and field blackout spans from each local day', 
   expect(coversGame(a, '2027-04-10T13:30:00Z', '2027-04-10T14:30:00Z')).equals(
     false
   )
+})
+
+describe('a venue or field with no date windows', () => {
+  const bare = { defaultHours: [], defaultBlackouts: [], timezone: ZONE }
+  const free = { startsOn: null, endsOn: null, hours: null, blackouts: [] }
+  const spans = (a: Availability, date: string): string[][] =>
+    fieldWindows(a, date).map(w => [iso(w.start), iso(w.end)])
+  // 2027-04-10 is a Saturday in daylight time (UTC-4), 2027-03-14 springs
+  // forward to a 23-hour day, and 2027-12-01 is in standard time (UTC-5).
+  const allDay: Record<string, string[][]> = {
+    '2027-04-10': [['2027-04-10T04:00:00.000Z', '2027-04-11T04:00:00.000Z']],
+    '2027-03-14': [['2027-03-14T05:00:00.000Z', '2027-03-15T04:00:00.000Z']],
+    '2027-12-01': [['2027-12-01T05:00:00.000Z', '2027-12-02T05:00:00.000Z']]
+  }
+  const openOnEveryDate = (a: Availability, label: string): void => {
+    for (const [date, expected] of Object.entries(allDay))
+      expect(spans(a, date), `${label} on ${date}`).deep.equals(expected)
+  }
+
+  it('builds one undated window open all day, every day', () => {
+    expect(openAllDay()).deep.equals([
+      {
+        from: '0001-01-01',
+        hours: [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+          weekday,
+          start: '00:00',
+          end: '24:00'
+        }))
+      }
+    ])
+    // A new list each time, so no reader changes another's.
+    expect(openAllDay()).not.equals(openAllDay())
+    expect(weekWindows([])).deep.equals([])
+    expect(weekWindows(venue.defaultHours)).deep.equals(
+      weeklyWindow(venue.defaultHours)
+    )
+  })
+
+  it('opens a venue and field with no windows or hours all day on any date', () => {
+    const a = effectiveAvailability(bare, free)
+    expect(a.windows).deep.equals(openAllDay())
+    openOnEveryDate(a, 'no windows or hours')
+    expect(
+      coversGame(a, '2027-04-10T11:00:00.000Z', '2027-04-10T12:30:00.000Z'),
+      'a game at 7:00 AM'
+    ).equals(true)
+    openOnEveryDate(
+      effectiveAvailability(bare, { ...free, windows: null }),
+      'on the venue’s hours'
+    )
+    // An empty week of the field's own, as an older input holds it.
+    openOnEveryDate(
+      effectiveAvailability(bare, { ...free, hours: [] }),
+      'an empty week of its own'
+    )
+  })
+
+  it('opens a venue stored with no date windows, its fields on its hours, and a field whose own list is empty', () => {
+    const none = { ...bare, defaultWindows: [] }
+    openOnEveryDate(
+      effectiveAvailability(none, { ...free, windows: null }),
+      'on the venue’s hours'
+    )
+    openOnEveryDate(
+      effectiveAvailability(none, free),
+      'an input from before windows'
+    )
+    openOnEveryDate(
+      effectiveAvailability(
+        { ...venue, defaultWindows: weeklyWindow(venue.defaultHours) },
+        { ...free, windows: [] }
+      ),
+      'its own empty list, beside a venue with hours'
+    )
+  })
+
+  it('still closes the dates of a window with every day off', () => {
+    const closed = [
+      [{ from: '0001-01-01', hours: [] }],
+      [{ from: '2027-01-01', hours: [] }],
+      [{ from: '2027-03-01', until: '2027-12-31', hours: [] }]
+    ]
+    for (const windows of closed)
+      for (const a of [
+        effectiveAvailability(
+          { ...bare, defaultWindows: windows },
+          { ...free, windows: null }
+        ),
+        effectiveAvailability(bare, { ...free, windows })
+      ])
+        for (const date of Object.keys(allDay))
+          expect(
+            spans(a, date),
+            `${JSON.stringify(windows)} on ${date}`
+          ).deep.equals([])
+  })
+
+  it('keeps its dates, blackouts and timed blackouts closing it', () => {
+    const a = effectiveAvailability(
+      {
+        ...bare,
+        defaultWindows: [],
+        defaultBlackouts: ['2027-04-10'],
+        defaultTimedBlackouts: [
+          { date: '2027-12-01', start: '09:00', end: '12:00' }
+        ]
+      },
+      {
+        ...free,
+        windows: null,
+        startsOn: '2027-03-01',
+        endsOn: '2027-12-31',
+        blackouts: ['2027-03-14']
+      }
+    )
+    expect(spans(a, '2027-04-10'), 'a venue blackout').deep.equals([])
+    expect(spans(a, '2027-03-14'), 'a field blackout').deep.equals([])
+    expect(spans(a, '2027-12-01'), 'around a timed blackout').deep.equals([
+      ['2027-12-01T05:00:00.000Z', '2027-12-01T14:00:00.000Z'],
+      ['2027-12-01T17:00:00.000Z', '2027-12-02T05:00:00.000Z']
+    ])
+    expect(spans(a, '2027-02-27'), 'before its dates').deep.equals([])
+    expect(spans(a, '2028-01-05'), 'after its dates').deep.equals([])
+    expect(spans(a, '2027-04-11'), 'any other date').deep.equals([
+      ['2027-04-11T04:00:00.000Z', '2027-04-12T04:00:00.000Z']
+    ])
+  })
+
+  it('lets a field’s own windows or hours override a venue with none', () => {
+    const saturday = [{ weekday: 6, start: '08:00', end: '12:00' }]
+    const none = { ...bare, defaultWindows: [] }
+    for (const a of [
+      effectiveAvailability(none, {
+        ...free,
+        windows: weeklyWindow(saturday)
+      }),
+      effectiveAvailability(none, { ...free, hours: saturday })
+    ]) {
+      expect(spans(a, '2027-04-10')).deep.equals([
+        ['2027-04-10T12:00:00.000Z', '2027-04-10T16:00:00.000Z']
+      ])
+      expect(spans(a, '2027-04-11'), 'a Sunday').deep.equals([])
+    }
+  })
+
+  it('narrows the all-day window to a league’s times, which close it when there are none', () => {
+    const a = effectiveAvailability(
+      { ...bare, defaultWindows: [] },
+      { ...free, windows: null }
+    )
+    const league = {
+      fieldId: 'fld_one',
+      blackouts: [],
+      timedBlackouts: []
+    }
+    const times = [
+      {
+        from: '2027-03-01',
+        hours: [
+          { weekday: 0, start: '13:00', end: '24:00' },
+          { weekday: 6, start: '08:00', end: '12:00' }
+        ]
+      }
+    ]
+    const narrowed = narrowAvailability(a, { ...league, windows: times })
+    expect(narrowed.windows).deep.equals(times)
+    expect(spans(narrowed, '2027-04-10'), 'a Saturday').deep.equals([
+      ['2027-04-10T12:00:00.000Z', '2027-04-10T16:00:00.000Z']
+    ])
+    expect(spans(narrowed, '2027-04-07'), 'a Wednesday').deep.equals([])
+    expect(spans(narrowed, '2027-02-27'), 'before the league’s').deep.equals([])
+    const shut = narrowAvailability(a, { ...league, windows: [] })
+    expect(shut.windows).deep.equals([])
+    expect(spans(shut, '2027-04-10')).deep.equals([])
+    expect(
+      narrowAvailability(a, { ...league, windows: null }).windows,
+      'with league hours off'
+    ).deep.equals(openAllDay())
+  })
 })

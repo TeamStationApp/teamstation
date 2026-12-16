@@ -395,6 +395,26 @@ describe('season practice settings', () => {
     expect(read().timedBlackouts).deep.equals([])
     expect(text()).includes('No blackout days.')
   })
+  it('says a season with no practice date windows can have no practices, in the blackout step’s empty style', async () => {
+    const empty = 'No date windows. No practices can be scheduled.'
+    const { client, read } = fixture()
+    await show(client)
+    expect(text()).includes(empty)
+    // Drawn as the Blackout dates step's empty line beneath it.
+    const line = lineOf(empty)
+    const blackouts = lineOf('No blackout days.')
+    expect(
+      line.compareDocumentPosition(blackouts) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).greaterThan(0)
+    for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+      expect(getComputedStyle(line)[property], property).equals(
+        getComputedStyle(blackouts)[property]
+      )
+    // A window takes its place.
+    await addDateWindow('2027-02-03', '2027-02-09')
+    expect(read().blocks).length(1)
+    expect(text()).not.includes(empty)
+  })
   it('lists previously selected fields and adds a practice-only registry field outside the league', async () => {
     const { client, read } = fixture(
       asPracticeSettings({ fieldIds: ['gone', 'gone2', 'missing', 'field'] })
