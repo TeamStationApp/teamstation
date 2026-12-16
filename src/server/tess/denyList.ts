@@ -104,6 +104,8 @@ const WRITES: readonly RegExp[] = [
   // Re-locks the rules of a game in progress and refuses its scorer's next
   // save: an administrator's, from the game.
   /^\/games\/[^/]+\/rules\/reapply$/,
+  // A game's official result: an administrator's, from the schedule.
+  /^\/games\/[^/]+\/forfeit$/,
   /^\/games\/[^/]+\/live-streams(\/|$)/,
   /^\/director(\/|$)/
 ]

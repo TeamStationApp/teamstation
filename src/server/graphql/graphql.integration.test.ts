@@ -352,6 +352,81 @@ describe('the GraphQL API', function () {
       for (const game of answer.body.data.team.games)
         expect(game).deep.include({ nonMemberView: true, notes: null })
     })
+
+    it('answers a forfeited game’s official scores by game(id) and by a team’s games alike, and an ordinary game’s played ones', async function () {
+      const [forfeited, other] = f.games
+      // Played 6–3 with the Hawks at home, then forfeited by the Hawks: 0–7.
+      await f.h.db
+        .updateTable('games')
+        .set({
+          official_result: 'forfeit',
+          forfeiting_team_id: f.teamA,
+          official_home_score: 0,
+          official_away_score: 7
+        })
+        .where('id', '=', forfeited.id)
+        .execute()
+      try {
+        for (const who of [207, 104]) {
+          const scoresOf = async (
+            gameId: string
+          ): Promise<Record<string, unknown>> =>
+            (
+              await ask(
+                who,
+                `query ($game: ID!) { game(id: $game) { status homeScore awayScore } }`,
+                { game: gameId }
+              )
+            ).body.data.game
+          expect(await scoresOf(forfeited.id), String(who)).deep.equals({
+            status: 'final',
+            homeScore: 0,
+            awayScore: 7
+          })
+          expect(await scoresOf(other.id), String(who)).deep.equals({
+            status: 'final',
+            homeScore: 2,
+            awayScore: 5
+          })
+          const listed = await ask(
+            who,
+            `query ($team: ID!) { team(id: $team) { games { id status homeScore awayScore } } }`,
+            { team: f.teamA }
+          )
+          expect(listed.body.errors, String(who)).equals(undefined)
+          const games = listed.body.data.team.games as Array<{ id: string }>
+          expect(
+            games.find(game => game.id === forfeited.id),
+            String(who)
+          ).deep.equals({
+            id: forfeited.id,
+            status: 'final',
+            homeScore: 0,
+            awayScore: 7
+          })
+          expect(
+            games.find(game => game.id === other.id),
+            String(who)
+          ).deep.equals({
+            id: other.id,
+            status: 'final',
+            homeScore: 2,
+            awayScore: 5
+          })
+        }
+      } finally {
+        await f.h.db
+          .updateTable('games')
+          .set({
+            official_result: null,
+            forfeiting_team_id: null,
+            official_home_score: null,
+            official_away_score: null
+          })
+          .where('id', '=', forfeited.id)
+          .execute()
+      }
+    })
   })
 
   describe('divisions', function () {

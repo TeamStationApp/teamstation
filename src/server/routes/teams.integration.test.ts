@@ -1546,4 +1546,60 @@ describe('GET /games/:gameId with its rules', function () {
     // A game with nothing scored follows its league.
     expect((await rulesOf(unscored)).presetId).equals('ipride.A')
   })
+
+  it('carries a forfeited game’s played scores and its official result, and counts the forfeit in both records', async function () {
+    const wrens = await addTeam(db, 'Wrens')
+    const finches = await addTeam(db, 'Finches')
+    const fan = await addPerson(db, 'forfeit-reader', { owns: wrens })
+    const at = new Date('2026-05-02T18:00:00Z')
+    // Played 9–4 by the Wrens at home, then forfeited by them: 0–7.
+    const forfeited = await addGame(db, {
+      homeTeamId: wrens,
+      awayTeamId: finches,
+      startAt: at,
+      status: 'final',
+      homeScore: 9
+    })
+    await db
+      .updateTable('games')
+      .set({
+        away_score: 4,
+        official_result: 'forfeit',
+        forfeiting_team_id: wrens,
+        official_home_score: 0,
+        official_away_score: 7
+      })
+      .where('id', '=', forfeited)
+      .execute()
+    const ordinary = await addGame(db, {
+      homeTeamId: wrens,
+      awayTeamId: finches,
+      startAt: at
+    })
+    const detailOf = async (
+      gameId: string
+    ): Promise<Record<string, unknown>> => {
+      const response = await fetch(`${base}/games/${gameId}`, {
+        headers: { authorization: `Bearer ${fan.token}` }
+      })
+      const detail = (await response.json()) as Record<string, unknown>
+      expect(response.status, JSON.stringify(detail)).equals(200)
+      return detail
+    }
+    expect(await detailOf(forfeited)).deep.include({
+      status: 'final',
+      homeScore: 9,
+      awayScore: 4,
+      officialResult: {
+        kind: 'forfeit',
+        forfeitingTeamId: wrens,
+        homeScore: 0,
+        awayScore: 7,
+        doubleForfeit: null
+      },
+      homeRecord: '0–1',
+      awayRecord: '1–0'
+    })
+    expect((await detailOf(ordinary)).officialResult).equals(null)
+  })
 })

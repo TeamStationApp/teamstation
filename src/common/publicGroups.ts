@@ -15,6 +15,7 @@ import { asLiteral } from './asLiteral'
 import { withEventMetadata } from './eventInfo'
 import { asStoredGameRules, type StoredGameRules } from './gameRules/stored'
 import { asLocality } from './locality'
+import { asOfficialResult } from './officialResult'
 import {
   asPlayerNamePrivacy,
   DEFAULT_PLAYER_NAME_PRIVACY
@@ -99,6 +100,8 @@ export const asPublicGame = withEventMetadata(
     status: asString,
     homeScore: nullable(asNumber),
     awayScore: nullable(asNumber),
+    /** A final game's official result; its official scores are the scores above. */
+    officialResult: asOptional(asOfficialResult, null),
     cancellationReason: nullable(asString),
     withdrawnByTeamId: nullable(asString),
     withdrawnByTeamName: asOptional(nullable(asString), null)

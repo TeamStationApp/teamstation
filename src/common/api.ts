@@ -114,6 +114,12 @@ import {
   type RelationshipRequestInput
 } from './notifications'
 import { type AnalyticsSink, observeApi } from './observability/apiEvents'
+import {
+  asForfeitAnswer,
+  asOfficialResult,
+  type ForfeitAnswer,
+  type ForfeitBody
+} from './officialResult'
 import { asOnboarding, type Onboarding } from './onboarding'
 import { calibratePasswordCosts } from './passwordCalibration'
 import {
@@ -1133,6 +1139,12 @@ export const asGameSummary = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
     ingestStatus: asString,
     videoCount: asNumber,
     /** The longest video of the game, for the length on a thumbnail. */
@@ -1258,6 +1270,12 @@ const asGameDetailFields = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
     ingestStatus: asString,
     ingestMessage: asNullable(asString),
     /** `teamstation` once TeamStation scores the game, and nothing else may. */
@@ -2262,6 +2280,12 @@ export const asDivisionGame = withEventMetadata(
     status: asString,
     homeScore: asNullable(asNumber),
     awayScore: asNullable(asNumber),
+    /**
+     * A final game's official result, a forfeit or a double forfeit. In a
+     * list its official scores are already the scores above; a game's own
+     * detail carries the played ones there. Older servers send none.
+     */
+    officialResult: asOptional(asOfficialResult, null),
     ingestStatus: asString,
     videoCount: asNumber,
     /** The longest video of the game, for the length on a thumbnail. */
@@ -7059,6 +7083,25 @@ export class TeamStationClient {
       'POST',
       `/games/${encodeURIComponent(gameId)}/rules/reapply`,
       asGameRulesAnswer
+    )
+  }
+
+  /** Makes a game final as a forfeit by one team or both: a division or league admin's. */
+  async forfeitGame(gameId: string, body: ForfeitBody): Promise<ForfeitAnswer> {
+    return await this.request(
+      'POST',
+      `/games/${encodeURIComponent(gameId)}/forfeit`,
+      asForfeitAnswer,
+      body
+    )
+  }
+
+  /** Takes a game's forfeit back. */
+  async undoForfeit(gameId: string): Promise<ForfeitAnswer> {
+    return await this.request(
+      'DELETE',
+      `/games/${encodeURIComponent(gameId)}/forfeit`,
+      asForfeitAnswer
     )
   }
 

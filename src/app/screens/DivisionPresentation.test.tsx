@@ -295,6 +295,30 @@ describe('U34 a division’s sponsored rows', function () {
     expect([...places].sort((a, b) => a - b)).deep.equals(places)
   })
 
+  it('badges a final forfeit among its rows as one, not as its official scores alone', async function () {
+    const kept = games[1]
+    games[1] = {
+      ...kept,
+      status: 'final',
+      homeScore: 7,
+      awayScore: 0,
+      officialResult: {
+        kind: 'forfeit',
+        forfeitingTeamId: kept.awayTeamId,
+        homeScore: 7,
+        awayScore: 0,
+        doubleForfeit: null
+      }
+    }
+    try {
+      await schedule('all')
+      expect(document.body.textContent).includes('FORFEIT 7\u20130')
+      expect(document.body.textContent).not.includes('0\u20137')
+    } finally {
+      games[1] = kept
+    }
+  })
+
   it('spaces its cards a gap apart, with nothing after the last', async function () {
     await schedule('all')
     expectSpacedRows(

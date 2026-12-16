@@ -16,6 +16,7 @@ import { divisionRoutes } from '../server/routes/divisions'
 import { eventInfoRoutes } from '../server/routes/eventInfo'
 import { eventListRoutes } from '../server/routes/eventList'
 import { eventRoutes } from '../server/routes/events'
+import { forfeitRoutes } from '../server/routes/forfeit'
 import { gameApprovalRoutes } from '../server/routes/gameApprovals'
 import { gamePlanRoutes } from '../server/routes/gamePlans'
 import { gameRulesRoutes } from '../server/routes/gameRules'
@@ -132,6 +133,7 @@ export function apiRoutes(): string[] {
     ...routesOf(divisionRoutes(db, media)),
     ...routesOf(seasonRoutes(db, media)),
     ...routesOf(gameRulesRoutes(db)),
+    ...routesOf(forfeitRoutes(db)),
     ...routesOf(eventInfoRoutes(db, media)),
     ...routesOf(eventListRoutes(db, media)),
     ...routesOf(teamRoutes(db, media)),

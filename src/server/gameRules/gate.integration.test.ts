@@ -294,6 +294,52 @@ describe('the rules gate for an app that does not know the rules', function () {
     ).equals(200)
   })
 
+  it('serves an app below 8 the plays of a game whose division overrides only tiesAllowed, or only forfeitScore, as a Baseball game, and still answers updateRequired for ballsForWalk', async () => {
+    const at = new Date('2026-05-03T18:00:00Z')
+    const gameIn = async (
+      overrides: Record<string, unknown>
+    ): Promise<string> => {
+      const divisionId = makeId('division')
+      await db
+        .insertInto('divisions')
+        .values({
+          id: divisionId,
+          name: `Override ${Object.keys(overrides).join(' ')}`,
+          year: 2026,
+          starts_on: '2026-03-01',
+          ends_on: '2026-09-30',
+          game_rules: JSON.stringify({ overrides })
+        })
+        .execute()
+      const gameId = await addGame(db, {
+        homeTeamId: context.teams.home.id,
+        awayTeamId: context.teams.away.id,
+        startAt: at
+      })
+      await db
+        .updateTable('games')
+        .set({ division_id: divisionId })
+        .where('id', '=', gameId)
+        .execute()
+      return gameId
+    }
+    const noTies = await gameIn({ tiesAllowed: false })
+    expect((await loadGameRules(db, noTies)).rules.tiesAllowed).equals(false)
+    const sevenNothing = await gameIn({
+      forfeitScore: { winner: 7, loser: 0 }
+    })
+    expect(
+      (await loadGameRules(db, sevenNothing)).rules.forfeitScore
+    ).deep.equals({ winner: 7, loser: 0 })
+    for (const gameId of [noTies, sevenNothing]) {
+      const response = await read(`/games/${gameId}/events`, 7)
+      expect(response.status, gameId).equals(200)
+    }
+    const threeBalls = await gameIn({ ballsForWalk: 3 })
+    expect((await loadGameRules(db, threeBalls)).rules.ballsForWalk).equals(3)
+    await updateRequired(await read(`/games/${threeBalls}/events`, 7))
+  })
+
   it('decides by the locked rules once locked, and by the live resolution before', async () => {
     const home = leagueContext.teams.home.id
     const away = leagueContext.teams.away.id

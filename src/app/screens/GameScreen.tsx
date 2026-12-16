@@ -346,6 +346,14 @@ function PillStripInset(props: {
 }
 
 /**
+ * A final game's official result, whose scores the hero and the pinned
+ * header show in place of the played ones.
+ */
+function officialOf(game: GameDetail): GameDetail['officialResult'] {
+  return game.status === 'final' ? game.officialResult : null
+}
+
+/**
  * One side of the score, as the header draws it: the name, cut with an
  * ellipsis, and the number hard against the right.
  *
@@ -928,12 +936,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         <HandoffView progress={progress} style={styles.headerScore}>
           <ScoreRow
             name={game.awayTeamName}
-            score={game.awayScore}
+            score={officialOf(game)?.awayScore ?? game.awayScore}
             theme={theme}
           />
           <ScoreRow
             name={game.homeTeamName}
-            score={game.homeScore}
+            score={officialOf(game)?.homeScore ?? game.homeScore}
             theme={theme}
           />
         </HandoffView>
@@ -2196,6 +2204,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
+  // A forfeit's official scores head the page; its played runs are in the
+  // box score's line score.
+  const official = officialOf(game)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>
@@ -2238,8 +2249,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         homeTeamId={game.homeTeamId}
         awayName={game.awayTeamName}
         homeName={game.homeTeamName}
-        awayScore={game.awayScore}
-        homeScore={game.homeScore}
+        awayScore={official?.awayScore ?? game.awayScore}
+        homeScore={official?.homeScore ?? game.homeScore}
         status={game.status === 'scheduled' ? '' : gameStatusLine(game)}
         live={game.isGameLive === true}
         winner={winnerOf(game)}
