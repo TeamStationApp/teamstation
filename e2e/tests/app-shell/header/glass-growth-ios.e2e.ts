@@ -6,6 +6,7 @@ import {
   glassFrameOf,
   grownOf,
   pinned,
+  readHierarchy,
   stepOnPhone,
   tabPoint
 } from '../../../rigs/app/glassGrowth'
@@ -97,13 +98,13 @@ export default defineHarness({
         })
         await m.tapOn({ text: player })
         await prove(ctx, m, 'ios-push-while-pinned-player.png')
-        const over = glassFrameOf(await m.hierarchy(), screen.height)
+        const over = glassFrameOf(await readHierarchy(m), screen.height)
         expect(
           over == null || !pinned(over) || grownOf(over) === 0,
           'over the player, no band carries the glass'
         ).equals(true)
         await m.tapOn({ text: 'Back' })
-        const back = glassFrameOf(await m.hierarchy(), screen.height)
+        const back = glassFrameOf(await readHierarchy(m), screen.height)
         await prove(ctx, m, 'ios-push-while-pinned-back.png')
         expect(back, 'the team’s band after Back').not.equals(undefined)
         expect(pinned(back!), 'still pinned after Back').equals(true)

@@ -98,7 +98,7 @@ interface Box {
   width: number
   height: number
 }
-interface Node {
+export interface Node {
   id?: string
   text?: string
   accessibilityText?: string
@@ -232,6 +232,24 @@ export interface StepDevice {
   }) => Promise<unknown>
 }
 
+/**
+ * The phone's view hierarchy, read again when a read fails: on a long
+ * screen (the umpire schedule's table) WebDriverAgent's source read times
+ * out or drops now and then, as `rigs/app-shell/longListsPhone` `all` finds.
+ */
+export async function readHierarchy<T = Node>(
+  m: Pick<StepDevice, 'hierarchy'>,
+  reads = 8
+): Promise<T> {
+  for (let read = 1; ; read++) {
+    try {
+      return (await m.hierarchy()) as T
+    } catch (error) {
+      if (read >= reads) throw error
+    }
+  }
+}
+
 /** A phone frame, read now. */
 export async function phoneFrame(
   m: StepDevice,
@@ -242,11 +260,7 @@ export async function phoneFrame(
   // A screen just opened may not have drawn its band yet.
   const end = Date.now() + 15000
   for (;;) {
-    const frame = glassFrameOf(
-      (await m.hierarchy()) as Node,
-      screen.height,
-      kind
-    )
+    const frame = glassFrameOf(await readHierarchy(m), screen.height, kind)
     if (frame != null) return frame
     if (Date.now() > end) throw new Error(`${name}: no band on screen`)
     await new Promise(resolve => setTimeout(resolve, 500))
@@ -353,7 +367,7 @@ export async function tabPoint(
   screen: { height: number },
   label: string
 ): Promise<string> {
-  const root = (await m.hierarchy()) as Node
+  const root = await readHierarchy(m)
   const frame = glassFrameOf(root, screen.height)
   if (frame == null) throw new Error('no band on screen')
   const all: Node[] = []

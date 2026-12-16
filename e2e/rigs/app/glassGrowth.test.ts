@@ -6,7 +6,8 @@ import {
   expectedPaneBottom,
   type GlassFrame,
   grownOf,
-  pinAtOf
+  pinAtOf,
+  readHierarchy
 } from './glassGrowth'
 
 describe('glassGrowth', () => {
@@ -35,5 +36,31 @@ describe('glassGrowth', () => {
     expect(expectedPaneBottom(at(120), pinAt)).equals(120)
     expect(expectedPaneBottom(at(100), pinAt)).equals(140)
     expect(grownOf({ ...at(100), paneBottom: 140 })).equals(1)
+  })
+
+  it('reads the hierarchy again when a read fails, up to its limit', async () => {
+    let calls = 0
+    const flaky = {
+      hierarchy: async (): Promise<unknown> => {
+        calls++
+        if (calls < 3) throw new Error('source timed out')
+        return { id: 'root' }
+      }
+    }
+    expect(await readHierarchy(flaky)).deep.equals({ id: 'root' })
+    expect(calls).equals(3)
+    calls = 0
+    const dead = {
+      hierarchy: async (): Promise<unknown> => {
+        calls++
+        throw new Error('gone')
+      }
+    }
+    let failed = ''
+    await readHierarchy(dead, 2).catch((error: unknown) => {
+      failed = (error as Error).message
+    })
+    expect(failed).equals('gone')
+    expect(calls).equals(2)
   })
 })

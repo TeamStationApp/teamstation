@@ -9,6 +9,7 @@ import {
   glassFrameOf,
   linesInColumn,
   phoneToTop,
+  readHierarchy,
   stepOnPhone
 } from '../../../rigs/app/glassGrowth'
 import { prove } from '../../../rigs/app/keyboardDock'
@@ -36,7 +37,9 @@ import { unitsPerPoint } from '../../../rigs/people/pinnedHeadLogic'
 async function screenOf(
   phone: Phone
 ): Promise<{ width: number; height: number }> {
-  const root = await phone.m.hierarchy()
+  const root = await readHierarchy<{
+    bounds: { width: number; height: number }
+  }>(phone.m)
   return { width: root.bounds.width, height: root.bounds.height }
 }
 
@@ -81,7 +84,7 @@ async function stickyOnAndroid(
   const frame = async (): Promise<
     NonNullable<ReturnType<typeof bandFrameOf>>
   > => {
-    const read = bandFrameOf(await m.hierarchy(), 'sticky')
+    const read = bandFrameOf(await readHierarchy(m), 'sticky')
     if (read == null) throw new Error(`${name}: no sticky section on screen`)
     return read
   }
@@ -189,7 +192,7 @@ export default defineHarness({
         2,
         'sticky'
       )
-      const root = await m.hierarchy()
+      const root = await readHierarchy(m)
       const frame = glassFrameOf(root, screen.height, 'sticky')!
       const columns = boundsOf(root, 'umpire-table-header')!
       expect(Math.abs(frame.paneBottom - (columns.y + columns.height))).lte(2)
