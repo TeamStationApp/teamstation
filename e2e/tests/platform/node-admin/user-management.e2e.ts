@@ -56,6 +56,16 @@ const ACCOUNT_ROW = `Account, ${NODE_ADMIN}`
  */
 const ACCOUNT_ROWS = [ACCOUNT_ROW, `${ACCOUNT_ROW}, notifications waiting`]
 
+/**
+ * The dot on the account picture when notifications are waiting, which for
+ * the node administrator another world's request on the stack draws (see
+ * `ACCOUNT_ROWS`): masked wherever it is drawn, and nothing where it is not.
+ */
+const PENDING_DOT = {
+  css: '[data-testid="notification-pending-dot"]',
+  every: true
+}
+
 /** The account row's name as the page has it, whichever of `ACCOUNT_ROWS`. */
 async function accountRowName(web: WebSession): Promise<string> {
   const named = await web.page.evaluate(
@@ -566,9 +576,10 @@ export default defineHarness({
       // The menu is what this frames: Home's length under it, and so its
       // scrollbar's thumb, follows the whole node's recent games.
       const unmaskBar = await maskNodeWide(web, 'scrollbar')
+      const golden = await worldGolden(web, world)
       await ctx.checkpoint('menu-node-admin', {
         expect: [{ text: 'Node administration' }],
-        golden: await worldGolden(web, world)
+        golden: { ...golden, mask: [...(golden.mask ?? []), PENDING_DOT] }
       })
       await unmaskBar()
       await tapNamed(web, 'Node administration')
