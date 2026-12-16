@@ -88,6 +88,29 @@ describe('a pool with no role', () => {
   })
 })
 
+describe('destroying a database', () => {
+  it('lets a query whose connection is still on its way run, and then ends', async () => {
+    const db = makeDatabase(testDatabaseUrl)
+    const query = sql<{ one: number }>`select 1 as one`.execute(db)
+    // The pool is making the connection the query asked for.
+    while (db.pool.totalCount === 0)
+      await new Promise(resolve => setImmediate(resolve))
+    // Before, Kysely forgot its pool here, the query failed reading it, and
+    // its connection was never handed back: the pool's end waited for ever.
+    const destroyed = db.destroy()
+    expect((await query).rows).deep.equals([{ one: 1 }])
+    await destroyed
+    expect(db.pool.totalCount).equals(0)
+    let refused: unknown
+    try {
+      await sql`select 1`.execute(db)
+    } catch (error) {
+      refused = error
+    }
+    expect(String(refused)).includes('destroyed')
+  })
+})
+
 describe('a pool with a role', () => {
   it('names itself to the database', async () => {
     const db = makeDatabase(testDatabaseUrl, { role: 'ingest' })
