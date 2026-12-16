@@ -182,7 +182,15 @@ async function gameValue(
     name in game.listed
   )
     return game.listed[name]
-  return (await gameDetail(game, context))[name]
+  const detail = await gameDetail(game, context)
+  // The game route carries the played scores beside a final game's official
+  // result; a schedule row serves the official ones as its scores, and so
+  // does a game however it is reached.
+  if (name === 'homeScore' || name === 'awayScore') {
+    const official = detail.officialResult as Json | null | undefined
+    if (official != null) return official[name]
+  }
+  return detail[name]
 }
 interface DivisionSource {
   id: string
@@ -500,7 +508,7 @@ const gameField = (
 const GameType: GraphQLObjectType = new GraphQLObjectType({
   name: 'Game',
   description:
-    'A game as the game route gives it: in full to a member of either side or its division, and the non-member view to anyone else.',
+    "A game as the game route gives it: in full to a member of either side or its division, and the non-member view to anyone else. homeScore and awayScore are a final game's official scores where it holds an official result (a forfeit), as its schedule row gives them.",
   fields: () => ({
     id: { type: required(GraphQLID) },
     homeTeam: {

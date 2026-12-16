@@ -397,7 +397,7 @@ describe('game settings in the shared game scene', () => {
       await mount(f)
       expect(disabled('Swap home and away'), String(canPropose)).equals(true)
       expect(text()).includes(
-        'This game was scored outside TeamStation, so home and away cannot be swapped here.'
+        "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
       )
       expect(text()).not.includes("As this game's scorekeeper")
       // Beside the hint of what else this person may not change.

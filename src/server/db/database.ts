@@ -402,6 +402,21 @@ export interface GamesTable {
   away_division_id: string | null
   home_division_class: string | null
   away_division_class: string | null
+  /**
+   * The game's official result, a forfeit or a double forfeit, held only
+   * while it is final (150officialResults), with the team that forfeited
+   * (none for a double forfeit) and the official scores it counts for.
+   */
+  official_result: Generated<'forfeit' | 'doubleForfeit' | null>
+  forfeiting_team_id: Generated<string | null>
+  official_home_score: Generated<number | null>
+  official_away_score: Generated<number | null>
+  /**
+   * The status the game's plays give it under its result, which undoing the
+   * forfeit restores; held only beside a result. Server-internal: no API
+   * shape serves it.
+   */
+  status_before_forfeit: Generated<'scheduled' | 'inProgress' | 'final' | null>
   /** When the starting lineup was taken as the teams' defaults. */
   lineup_started_at: Timestamp | null
   /** A sha256 of both sides' lineups after the last live post. */

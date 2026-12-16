@@ -12,8 +12,10 @@ import {
   asAccountAffiliations,
   asChatBlock,
   asChatKind,
+  asDivisionGame,
   asDivisionSummary,
   asGameDetail,
+  asGameSummary,
   asHighlight,
   asLiveNow,
   asLiveStream,
@@ -6156,6 +6158,100 @@ describe('a game’s rules', function () {
     let failure: unknown
     try {
       await client.gameRules('gam_1')
+    } catch (error) {
+      failure = error
+    }
+    expect(failure).to.be.instanceOf(Error)
+  })
+})
+
+describe('a game’s official result', function () {
+  const forfeit = {
+    kind: 'forfeit',
+    forfeitingTeamId: 'tem_owls',
+    homeScore: 7,
+    awayScore: 0,
+    doubleForfeit: null
+  }
+  const game = {
+    id: 'gam_1',
+    nonMemberView: false,
+    awayTeamId: 'tem_owls',
+    homeTeamId: 'tem_hawks',
+    awayTeamName: 'Demo Owls',
+    homeTeamName: 'Demo Hawks',
+    homeTeamExternal: false,
+    awayTeamExternal: false,
+    divisionId: null,
+    startAt: '2026-05-10T18:00:00Z',
+    venue: null,
+    status: 'final',
+    homeScore: 4,
+    awayScore: 9,
+    videos: [],
+    videoCount: 0,
+    ingestStatus: 'none',
+    ingestMessage: null
+  }
+  const cleaners = { asGameDetail, asGameSummary, asDivisionGame }
+
+  it('is read by the game detail, a game summary and a division game, and is null when absent or invalid', function () {
+    for (const [name, clean] of Object.entries(cleaners)) {
+      expect(
+        clean({ ...game, officialResult: forfeit }).officialResult,
+        name
+      ).deep.equals(forfeit)
+      expect(clean(game).officialResult, name).equals(null)
+      expect(
+        clean({ ...game, officialResult: { ...forfeit, kind: 'walkover' } })
+          .officialResult,
+        name
+      ).equals(null)
+    }
+  })
+
+  it('is entered and taken back at the forfeit path, and each answer is cleaned', async function () {
+    const answer = { status: 'final', officialResult: forfeit }
+    const { fetch, calls } = stubFetch(200, answer)
+    const client = new TeamStationClient({ baseUrl: 'http://x/api/v1', fetch })
+    expect(
+      await client.forfeitGame('gam 1', { forfeitingTeamId: 'tem_owls' })
+    ).deep.equals(answer)
+    expect(await client.forfeitGame('gam 1', { both: true })).deep.equals(
+      answer
+    )
+    const undone = stubFetch(200, { status: 'scheduled', officialResult: null })
+    const undoing = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: undone.fetch
+    })
+    expect(await undoing.undoForfeit('gam 1')).deep.equals({
+      status: 'scheduled',
+      officialResult: null
+    })
+    expect(
+      [...calls, ...undone.calls].map(call => [
+        call.method,
+        call.url,
+        call.body === undefined ? undefined : JSON.parse(call.body)
+      ])
+    ).deep.equals([
+      [
+        'POST',
+        'http://x/api/v1/games/gam%201/forfeit',
+        { forfeitingTeamId: 'tem_owls' }
+      ],
+      ['POST', 'http://x/api/v1/games/gam%201/forfeit', { both: true }],
+      ['DELETE', 'http://x/api/v1/games/gam%201/forfeit', undefined]
+    ])
+    const refused = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: stubFetch(200, { status: 'final', officialResult: { kind: 1 } })
+        .fetch
+    })
+    let failure: unknown
+    try {
+      await refused.forfeitGame('gam_1', { both: true })
     } catch (error) {
       failure = error
     }

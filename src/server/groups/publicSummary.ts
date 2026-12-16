@@ -37,6 +37,11 @@ import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { groupGameRules } from '../gameRules/chain'
 import { gameIsLive } from '../games/gameLive'
+import {
+  doubleForfeitSql,
+  officialResultOf,
+  officialScoreSql
+} from '../games/officialResult'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -269,12 +274,18 @@ export async function publicGames(
       'home.kind as homeKind',
       'away.kind as awayKind',
       'games.status',
-      'games.home_score',
-      'games.away_score',
+      'games.official_result',
+      'games.forfeiting_team_id',
+      'games.official_home_score',
+      'games.official_away_score',
+      doubleForfeitSql.as('double_forfeit'),
       'games.cancellation_reason',
       'games.withdrawn_by_team_id',
       'withdrawn.name as withdrawnName'
     ])
+    // A final game's official scores are its scores here.
+    .select(officialScoreSql('home').as('home_score'))
+    .select(officialScoreSql('away').as('away_score'))
     .select(hasScoringEventsSql.as('hasScoringEvents'))
     // Games the Auto-Scheduler took away leave the schedules.
     .where(visibleScheduleGame())
@@ -343,6 +354,7 @@ export async function publicGames(
     status: row.status,
     homeScore: row.home_score,
     awayScore: row.away_score,
+    officialResult: officialResultOf(row),
     cancellationReason: row.cancellation_reason,
     withdrawnByTeamId: row.withdrawn_by_team_id,
     withdrawnByTeamName: row.withdrawnName
@@ -389,6 +401,7 @@ export async function publicGames(
       status: 'scheduled',
       homeScore: null,
       awayScore: null,
+      officialResult: null,
       cancellationReason: null,
       withdrawnByTeamId: null,
       withdrawnByTeamName: null,

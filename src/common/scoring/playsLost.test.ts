@@ -12,6 +12,7 @@ import {
   playsLostText,
   resetsPlays,
   resetWarning,
+  SWAP_SCORED_ELSEWHERE,
   swapEffect
 } from './playsLost'
 import {
@@ -260,6 +261,19 @@ describe('the plays a reset loses', function () {
     expect(swapEffect(ended, { status: 'final', withdrawn: true })).equals(
       'withdrawn'
     )
+  })
+
+  it('refuses a forfeit with no plays without saying it was scored outside TeamStation', function () {
+    expect(
+      swapEffect(
+        { plays: [], currentPlay: null },
+        { status: 'final', withdrawn: false }
+      )
+    ).equals('scoredElsewhere')
+    expect(SWAP_SCORED_ELSEWHERE).equals(
+      "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
+    )
+    expect(SWAP_SCORED_ELSEWHERE).does.not.contain('scored outside')
   })
 
   it('reads a swap effect a server sent, and none it does not know', function () {

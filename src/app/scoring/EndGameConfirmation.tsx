@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useMemo, useState } from 'react'
 import { Text, View } from 'react-native'
 
+import { rulesOf } from '../../common/scoring/gameRules'
 import { applyAction, endGameFiling } from '../../common/scoring/session'
 import { copyGame, type GameState } from '../../common/scoring/state'
 import { useTheme } from '../theme/ThemeContext'
@@ -36,6 +37,9 @@ export function EndGameConfirmation({
     detail = 'The open at-bat is saved with its pitches.'
   if (filing.kind === 'partial')
     detail = `The play is saved as ${filing.result}. What is still undecided is left undecided.`
+  // A league that plays to a winner is asked first; the umpire still decides.
+  const tiedUnderNoTies =
+    runs.away.runs === runs.home.runs && !rulesOf(session).rules.tiesAllowed
   const style = {
     color: theme.primaryTextColor,
     fontFamily: theme.regularTextFont
@@ -47,6 +51,11 @@ export function EndGameConfirmation({
         {runs.home.runs}? Undo takes it back.
       </Text>
       {detail != null && <Text style={style}>{detail}</Text>}
+      {tiedUnderNoTies && (
+        <Text style={style}>
+          This league plays until there's a winner. End it tied anyway?
+        </Text>
+      )}
       <ScoringButton
         label="Confirm End Game"
         disabled={disabled}

@@ -962,7 +962,12 @@ function useLiveGame(
       await chain
     }
   }, [client, gameId, context, dispatch, onStatistics])
+  // The replay ends once: a forfeited game stays final while its scorer
+  // scores on, and each post's `game` frame would read it again.
+  const ended = useRef(gameOver)
+  ended.current = gameOver
   const over = useCallback(async (): Promise<void> => {
+    if (ended.current) return
     await read()
     dispatch({ type: 'GAME_OVER' })
   }, [read, dispatch])
