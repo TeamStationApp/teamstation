@@ -42,6 +42,12 @@ export interface StatRowFilter {
   playedBy?: Date
   /** Any game either of these teams played, for a one-off with no division. */
   teamIds?: string[]
+  /**
+   * The caller reads no row's division (a sum by person): each row then names
+   * its game's division, and the divisions lines count in are not read. Not
+   * with `divisionId`, which filters by them.
+   */
+  noCountedDivision?: boolean
 }
 
 /** What a player's page narrows its figures and highlights to. */
@@ -105,29 +111,32 @@ export async function statRows(
   // teams.
   const teamIds = filter.teamIds
   const gameId = filter.gameId
-  const elsewhere = await elsewhereDivisions(db, {
-    divisionId: filter.divisionId,
-    gameId,
-    teamId: filter.teamId,
-    teamsOf:
-      people != null
-        ? sql`select distinct person_line.team_id from game_player_stats person_line
+  const elsewhere =
+    filter.noCountedDivision === true
+      ? []
+      : await elsewhereDivisions(db, {
+          divisionId: filter.divisionId,
+          gameId,
+          teamId: filter.teamId,
+          teamsOf:
+            people != null
+              ? sql`select distinct person_line.team_id from game_player_stats person_line
             join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_line.gumbo_id
            where person_gumbo.user_id = any(${people}::text[])
              and person_line.team_id is not null`
-        : teamIds != null
-          ? sql`select team_game.home_team_id from games team_game
+              : teamIds != null
+                ? sql`select team_game.home_team_id from games team_game
                where team_game.home_team_id = any(${teamIds}::text[])
                   or team_game.away_team_id = any(${teamIds}::text[])
               union
               select team_game.away_team_id from games team_game
                where team_game.home_team_id = any(${teamIds}::text[])
                   or team_game.away_team_id = any(${teamIds}::text[])`
-          : gameId != null
-            ? sql`select unnest(array[one_game.home_team_id, one_game.away_team_id])
+                : gameId != null
+                  ? sql`select unnest(array[one_game.home_team_id, one_game.away_team_id])
                 from games one_game where one_game.id = ${gameId}`
-            : null
-  })
+                  : null
+        })
   let query = db
     .selectFrom('game_player_stats')
     .innerJoin('games', 'games.id', 'game_player_stats.game_id')

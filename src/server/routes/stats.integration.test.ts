@@ -924,10 +924,9 @@ describe('one player’s figures', function () {
       )
       expect(body.games).equals(1)
       expect(body.batting.ab).equals(4)
-      // The asked division is among the choices, so the filter shows it.
       expect(
         body.options.divisions.map((division: any) => division.divisionId)
-      ).to.have.members([world.b, world.c, world.d])
+      ).to.have.members([world.c, world.d])
     })
 
     it('shows his line to a member of the division the game is filed in', async function () {

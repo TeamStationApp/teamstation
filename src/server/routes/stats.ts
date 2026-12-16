@@ -147,23 +147,6 @@ export function statsRoutes(
         const played = yearOf(row.startAt)
         if (played != null) years.add(played)
       }
-      // A team and a division keep that team's lines from games filed in the
-      // division, which count in another (the box score's Player link): the
-      // asked division is then among the choices, so the filter shows it.
-      if (
-        divisionId != null &&
-        teamId != null &&
-        !divisions.has(divisionId) &&
-        chosen.some(row => row.gameDivisionId === divisionId)
-      ) {
-        const asked = await db
-          .selectFrom('divisions')
-          .select(['name', 'year'])
-          .where('id', '=', divisionId)
-          .executeTakeFirst()
-        if (asked != null)
-          divisions.set(divisionId, { name: asked.name, year: asked.year })
-      }
 
       res.json({
         // The open row, so a page opened on a closed id says who it really is.

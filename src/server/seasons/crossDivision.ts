@@ -144,9 +144,20 @@ export function elsewhereQuery(
   scope: ElsewhereScope = {}
 ): RawBuilder<CountingDivision> {
   const { divisionId, gameId, teamId, teamIds, teamsOf } = scope
+  // The scope's teams are read once, then both the set and its seasons read
+  // that one list.
+  const scoped =
+    teamsOf == null
+      ? null
+      : sql`(select scoped_teams.ids from scoped_teams)::text[]`
   // A team's division in a season is its first active one by id, as
   // `statDivision` takes it.
   return sql<CountingDivision>`
+    ${
+      teamsOf == null
+        ? sql``
+        : sql`with scoped_teams as materialized (select array(${teamsOf}) as ids)`
+    }
     select elsewhere.team_id, elsewhere.game_division_id, elsewhere.id,
            counted_division.name, counted_division.year
       from (select counted_member.team_id,
@@ -167,7 +178,7 @@ export function elsewhereQuery(
                ${
                  teamsOf == null
                    ? sql``
-                   : sql`and counted_member.team_id = any(array(${teamsOf}))`
+                   : sql`and counted_member.team_id = any(${scoped})`
                }
                -- A list worked out before the rest, so the seasons of two
                -- divisions or more are looked up by index.
@@ -179,7 +190,7 @@ export function elsewhereQuery(
                    : teamIds != null
                      ? sql`${[...teamIds]}::text[]`
                      : teamsOf != null
-                       ? sql`array(${teamsOf})`
+                       ? scoped
                        : null
                )})
              group by counted_member.team_id, counted_game.id

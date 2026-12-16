@@ -1389,7 +1389,8 @@ async function averagesToDate(
       await statRows(db, {
         visibleGames: scopes,
         teamIds: [game.home_team_id, game.away_team_id],
-        playedBy
+        playedBy,
+        noCountedDivision: true
       })
     )
 
