@@ -18,16 +18,25 @@ import * as policy from '../groups/noticePolicy'
 import * as rights from '../groups/rights'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import { registerLeagueDraftRoutes } from '../routes/leagueDrafts'
+import { PERSON_ASSOCIATIONS_MAX } from '../search/engine'
 import * as rosters from '../teams/addExistingPlayer'
 import * as identities from '../teams/addPlayers'
 import * as coaches from '../teams/teamHeadCoach'
 import * as names from '../users/nameBook'
+import * as affiliations from '../users/personAffiliations'
 import * as candidates from '../users/rosterCandidates'
 import { draftTeamSearch } from './board'
 import { draftPaths } from './openApi'
 import type { PlacementReview } from './publication'
 
 const admin: Actor = { userId: 'manager', isAdmin: false, scopes: [] }
+const space = {
+  endpoint: 'https://media.example.test',
+  region: 'test',
+  bucket: 'media',
+  accessKeyId: 'key',
+  secretAccessKey: 'secret'
+}
 const collection = '/leagues/league/drafts'
 const one = collection + '/spring'
 const draft = {
@@ -56,14 +65,15 @@ async function request(
   db: Kysely<Database>,
   method: string,
   url: string,
-  body?: unknown
+  body?: unknown,
+  query: Record<string, unknown> = {}
 ): Promise<unknown> {
   return await new Promise((resolve, reject) => {
     const router = Router()
-    registerLeagueDraftRoutes(router, db)
+    registerLeagueDraftRoutes(router, db, space)
     const res = { json: resolve, status: () => res }
     router(
-      { method, url, actor: admin, body, query: {} } as unknown as Request,
+      { method, url, actor: admin, body, query } as unknown as Request,
       res as unknown as Response,
       reject
     )
@@ -256,13 +266,6 @@ describe('league draft API decisions at the database boundary', () => {
     }
   it('gives each draft team to add the picture, city line and associations the search engine reads', async () => {
     const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
-    const space = {
-      endpoint: 'https://media.example.test',
-      region: 'test',
-      bucket: 'media',
-      accessKeyId: 'key',
-      secretAccessKey: 'secret'
-    }
     mock.method(matching, 'draftTeamCandidates', async () => ({
       items: [
         { id: 'comets', name: 'Comets', sources: [] },
@@ -334,6 +337,121 @@ describe('league draft API decisions at the database boundary', () => {
       }
     )
     expect(statements.filter(q => q.includes('from "teams"'))).deep.eq([])
+  })
+  it('CH1: answers the draft teams’ and pool players’ pictures and lines to the administrator or a participating head coach', async () => {
+    const logo = 'images/team/' + '0123456789abcdef'.repeat(2)
+    const avatar = 'images/user/' + 'fedcba9876543210'.repeat(2)
+    const visible = { teamIds: new Set(['comets']) }
+    const grants = { reader: 'manager' }
+    mock.method(access, 'visibleScopes', async () => visible)
+    mock.method(access, 'fullNameGrants', async () => grants)
+    const lines = mock.method(
+      affiliations,
+      'personAffiliations',
+      async (_db: unknown, ids: string[]) =>
+        new Map(ids.map(id => [id, 'Family of ' + id]))
+    )
+    let coach = true
+    const statements: string[] = []
+    const replies = ({ sql: statement }: { sql: string }): unknown[] => {
+      statements.push(statement)
+      if (statement.includes('from "league_drafts"')) {
+        expect(statement).not.includes('for share')
+        return existing ? [{ id: 'spring', season_id: 'season' }] : []
+      }
+      if (statement.includes('with recursive closed'))
+        return [{ id: 'manager' }, { id: 'old-manager' }]
+      if (statement.startsWith('select exists')) {
+        expect(statement)
+          .includes('"draft_teams"')
+          .and.includes('"is_head_coach"')
+          .and.includes('st.active')
+        return [{ coach }]
+      }
+      if (statement.includes('from "draft_teams"'))
+        return [{ team_id: 'comets' }, { team_id: 'merged' }]
+      if (statement.includes('from "draft_players" as "p" inner join "users"'))
+        return [{ userId: 'player', avatarPath: avatar }]
+      if (statement.includes('from "teams"'))
+        return [
+          {
+            id: 'comets',
+            name: 'Comets',
+            logo_path: logo,
+            league_id: 'league',
+            city: 'Demo City',
+            region: 'Demo Region',
+            country: 'US'
+          }
+        ]
+      if (statement.includes('"follows"')) return []
+      if (statement.includes('"leagues"'))
+        return [{ id: 'league', name: 'Demo League' }]
+      if (statement.includes('season_team_parents'))
+        return [{ team_id: 'comets', name: 'Spring', league: 'Demo League' }]
+      throw Error('Unexpected SQL: ' + statement)
+    }
+    const choices = async (kind: unknown): Promise<unknown> => {
+      let answer: unknown
+      await withQueryReplies(replies, async db => {
+        answer = await request(db, 'GET', one + '/choices', undefined, {
+          kind
+        })
+      })
+      return answer
+    }
+    const teams = {
+      teams: [
+        {
+          teamId: 'comets',
+          imageUrl: imageUrl(space, logo, PROFILE_SIZE),
+          cityLine: 'Demo City, Demo Region',
+          associations: 'Spring · Demo League'
+        },
+        // Gone from the teams table: drawn by name alone.
+        { teamId: 'merged', imageUrl: null, cityLine: null, associations: '' }
+      ]
+    }
+    expect(await choices('team')).deep.eq(teams)
+    // One read of the teams, after the draft's own: no read per team.
+    expect(statements.filter(q => q.includes('from "teams"'))).length(1)
+    expect(statements.some(q => q.includes('scope_roles'))).eq(false)
+    statements.length = 0
+    expect(await choices('player')).deep.eq({
+      players: [
+        {
+          userId: 'player',
+          avatarUrl: imageUrl(space, avatar),
+          associations: 'Family of player'
+        }
+      ]
+    })
+    const [, ids, options] = lines.mock.calls[0].arguments
+    expect(ids).deep.eq(['player'])
+    expect(options).deep.eq({
+      reader: { userId: admin.userId, isAdmin: false },
+      scopes: visible,
+      grants,
+      budget: PERSON_ASSOCIATIONS_MAX
+    })
+    expect(statements).length(2)
+    // A head coach of one of its eligible teams reads them too, through one
+    // `exists` over the draft's teams, never a read per team.
+    canAdminister = false
+    statements.length = 0
+    expect(await choices('team')).deep.eq(teams)
+    expect(
+      statements.filter(q => q.includes('scope_roles')).map(q => q.slice(0, 13))
+    ).deep.eq(['select exists'])
+    coach = false
+    for (const kind of ['team', 'player'])
+      await assert.rejects(choices(kind), error('notFound'))
+    canAdminister = true
+    existing = false
+    await assert.rejects(choices('team'), error('notFound'))
+    for (const kind of [undefined, 'coach', ['team']])
+      await assert.rejects(choices(kind), error('badRequest'))
+    expect(lines.mock.callCount()).eq(1)
   })
   it('projects manager-visible summaries in one filtered draft query regardless of history size', async () => {
     canAdminister = false
@@ -705,7 +823,7 @@ describe('league draft API decisions at the database boundary', () => {
   })
   it('documents both explicit review/confirmation workflows', () => {
     const contract = draftPaths({})
-    expect(Object.keys(contract)).length(9)
+    expect(Object.keys(contract)).length(10)
     expect(contract).to.have.property(
       '/leagues/{leagueId}/drafts/{draftId}/announcements/send'
     )

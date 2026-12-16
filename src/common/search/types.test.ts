@@ -18,7 +18,8 @@ import {
   SEARCH_RESULTS_MAX,
   SEARCH_SOCKET_PATH,
   SEARCH_TEXT_MAX,
-  searchServerFrameOf
+  searchServerFrameOf,
+  searchShowsKinds
 } from './types'
 
 const city: Location = {
@@ -51,6 +52,13 @@ describe('search socket constants', function () {
     expect(SEARCH_SOCKET_PATH).equals('/api/v1/search')
     expect(SEARCH_FRAME_MAX_BYTES).equals(4096)
     expect(SEARCH_TEXT_MAX).equals(200)
+  })
+})
+
+describe('searchShowsKinds', function () {
+  it('draws kind pills for the general search only', function () {
+    expect(searchShowsKinds('all')).equals(true)
+    expect(searchShowsKinds('people')).equals(false)
   })
 })
 

@@ -14,6 +14,7 @@ import { asLiteral } from './asLiteral'
 import { asLeagueAgeCutoff } from './leagueAge'
 import type {
   DraftBoard,
+  DraftChoices,
   DraftPickOrder,
   DraftSummary,
   DraftTeamPage,
@@ -211,6 +212,27 @@ const teamPage = asObject({
   ),
   nextCursor: nullableText
 })
+const choices: Cleaner<DraftChoices> = asEither(
+  asObject({
+    teams: asArray(
+      asObject({
+        teamId: asString,
+        imageUrl: nullableText,
+        cityLine: nullableText,
+        associations: asString
+      })
+    )
+  }),
+  asObject({
+    players: asArray(
+      asObject({
+        userId: asString,
+        avatarUrl: nullableText,
+        associations: asString
+      })
+    )
+  })
+)
 const root = (leagueId: string): string =>
   '/leagues/' + encodeURIComponent(leagueId) + '/drafts'
 const one = (leagueId: string, id: string): string =>
@@ -245,6 +267,15 @@ interface LeagueDraftClient {
     seasonId: string,
     query: URLSearchParams
   ) => Promise<DraftTeamPage>
+  /**
+   * The draft's teams, or its pool's players, each with the picture and
+   * lines Search draws it with, for draft setup's added rows.
+   */
+  choices: (
+    leagueId: string,
+    draftId: string,
+    kind: 'team' | 'player'
+  ) => Promise<DraftChoices>
   setup: (
     leagueId: string,
     id: string,
@@ -307,6 +338,12 @@ export function leagueDraftClient(request: Request): LeagueDraftClient {
       q.set('season', seasonId)
       return await request('GET', '/teams?' + q.toString(), teamPage)
     },
+    choices: async (leagueId, draftId, kind) =>
+      await request(
+        'GET',
+        one(leagueId, draftId) + '/choices?kind=' + encodeURIComponent(kind),
+        choices
+      ),
     setup: async (leagueId, id, version, action, data) =>
       await request('PATCH', one(leagueId, id), changed, {
         action,

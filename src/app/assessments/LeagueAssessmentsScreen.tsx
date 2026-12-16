@@ -544,6 +544,19 @@ export function LeagueAssessmentsScreen({
           id: p.userId,
           name: p.name
         }))}
+        details={async () => {
+          const { people } = await api.people(
+            leagueId,
+            recordId,
+            isPlayer ? 'player' : 'assessor'
+          )
+          return new Map(
+            people.map(p => [
+              p.userId,
+              { avatarUrl: p.avatarUrl, associations: p.associations }
+            ])
+          )
+        }}
         onBack={onBack}
         onDone={async ({ added, removed, confirmed }) => {
           // Each write moves the assessment on a version.

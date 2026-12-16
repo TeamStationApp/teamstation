@@ -100,6 +100,64 @@ export function draftPaths(errorResponse: unknown): Record<string, unknown> {
     'get',
     'Read turn, order, pick history, participants, current source observations and editable-source warnings'
   )
+  const choices = one + '/choices'
+  route(
+    choices,
+    'get',
+    'Read the emblem, city line and associations of each draft team, or the picture and associations of each pool player, as Search draws them'
+  )
+  const nullableText = { type: ['string', 'null'] }
+  const listOf = (
+    properties: Record<string, unknown>
+  ): Record<string, unknown> => ({
+    type: 'array',
+    items: { type: 'object', required: Object.keys(properties), properties }
+  })
+  const read = paths[choices].get as {
+    parameters: unknown[]
+    responses: Record<number, unknown>
+  }
+  read.parameters.push({
+    name: 'kind',
+    in: 'query',
+    required: true,
+    schema: { type: 'string', enum: ['team', 'player'] },
+    description: 'The draft’s teams, or its pool’s players.'
+  })
+  read.responses[200] = {
+    description: 'Each draft team’s or pool player’s picture and lines',
+    content: {
+      'application/json': {
+        schema: {
+          oneOf: [
+            {
+              type: 'object',
+              required: ['teams'],
+              properties: {
+                teams: listOf({
+                  teamId: text,
+                  imageUrl: nullableText,
+                  cityLine: nullableText,
+                  associations: text
+                })
+              }
+            },
+            {
+              type: 'object',
+              required: ['players'],
+              properties: {
+                players: listOf({
+                  userId: text,
+                  avatarUrl: nullableText,
+                  associations: text
+                })
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
   route(
     one,
     'patch',

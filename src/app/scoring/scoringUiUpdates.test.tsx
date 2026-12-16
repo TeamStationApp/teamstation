@@ -8,6 +8,7 @@ import { AccessibilityInfo, Animated } from 'react-native'
 
 import { stubFieldInsets } from '../../test/fieldInsetsStub'
 import { type HeldClock, holdClock } from '../../test/heldClock'
+import { windowSize } from '../../test/tessTestKit'
 import { PillButton } from '../components/PillTabs'
 import {
   BaseballScreen,
@@ -230,6 +231,7 @@ describe('the Undo strip, between its states', () => {
   let undos = 0
   /** How often a view has begun to follow Reduce Motion. */
   let followed = 0
+  let restoreWindow: (() => Promise<void>) | undefined
 
   /** Undo names the play told in these lines, or nothing at all. */
   const told = (
@@ -255,9 +257,11 @@ describe('the Undo strip, between its states', () => {
     root = createRoot(host)
   }
 
-  afterEach(() => {
+  afterEach(async () => {
     clock?.release()
     clock = undefined
+    await restoreWindow?.()
+    restoreWindow = undefined
     AccessibilityInfo.isReduceMotionEnabled = query
     AccessibilityInfo.addEventListener = subscribe
   })
@@ -371,6 +375,9 @@ describe('the Undo strip, between its states', () => {
   ): Promise<void> {
     const viewport = named(`${testID}-viewport`)[0]
     const inner = named(`${testID}-motion`)[0].parentElement!
+    // On screen, or the words would wait where they are.
+    restoreWindow ??= (await windowSize(390, 800)).restore
+    viewport.getBoundingClientRect = () => new window.DOMRect(0, 0, width, 12)
     for (const [view, size] of [
       [viewport, width],
       [inner, content]
@@ -384,6 +391,12 @@ describe('the Undo strip, between its states', () => {
           nativeEvent: { layout: { x: 0, y: 0, width: size, height: 12 } }
         })
       })
+  }
+  /** Lets the line look where it is, which it does before it moves. */
+  async function looks(): Promise<void> {
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    })
   }
   const falling = (values: number[]): number[] =>
     [...values].sort((a, b) => b - a)
@@ -610,6 +623,7 @@ describe('the Undo strip, between its states', () => {
       expect(line(SECONDARY)).equals(words)
       expect(travelled(long)).equals(at)
     })
+    await looks()
     await frame(500)
     expect(travelled(long)).equals(at)
     expect(strength(long)).equals(1)
@@ -637,6 +651,7 @@ describe('the Undo strip, between its states', () => {
     await draw(told('Bregman walks', long), () => {
       expect(travelled(long), 'let go').equals(at)
     })
+    await looks()
     await frame(1000)
     await frame(500)
     expect(travelled(long)).within(at - 30, at - 5)

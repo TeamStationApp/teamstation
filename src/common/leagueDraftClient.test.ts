@@ -237,4 +237,49 @@ describe('typed draft requests', () => {
       nextCursor: 'foxes'
     })
   })
+  it('reads a draft’s team or player choices with the picture and lines Search draws them with', async () => {
+    const calls: Array<[string, string]> = []
+    let response: unknown
+    const api = leagueDraftClient(
+      async <T>(method: string, path: string, read: Cleaner<T>): Promise<T> => {
+        calls.push([method, path])
+        return read(response)
+      }
+    )
+    const comets = {
+      teamId: 'comets',
+      imageUrl: 'https://example.test/comets.png',
+      cityLine: 'Demo City',
+      associations: 'Spring · Demo League'
+    }
+    const foxes = {
+      teamId: 'foxes',
+      imageUrl: null,
+      cityLine: null,
+      associations: ''
+    }
+    response = { teams: [{ ...comets, extra: true }, foxes] }
+    expect(await api.choices('A/B', 'Draft #9', 'team')).deep.eq({
+      teams: [comets, foxes]
+    })
+    const ted = {
+      userId: 'ted',
+      avatarUrl: null,
+      associations: 'Family of Ted'
+    }
+    response = { players: [ted] }
+    expect(await api.choices('A/B', 'Draft #9', 'player')).deep.eq({
+      players: [ted]
+    })
+    expect(calls).deep.eq([
+      ['GET', '/leagues/A%2FB/drafts/Draft%20%239/choices?kind=team'],
+      ['GET', '/leagues/A%2FB/drafts/Draft%20%239/choices?kind=player']
+    ])
+    response = { players: [{ userId: 'ted', avatarUrl: 1, associations: '' }] }
+    let refused = false
+    await api.choices('A/B', 'Draft #9', 'player').catch(() => {
+      refused = true
+    })
+    expect(refused).eq(true)
+  })
 })

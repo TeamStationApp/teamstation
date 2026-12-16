@@ -194,7 +194,8 @@ describe('assessment exports', function () {
       'sort',
       'descending',
       'mine',
-      'column'
+      'column',
+      'player'
     ])
     expect(endpoint.get.responses['200'].content).has.property('text/csv')
   })

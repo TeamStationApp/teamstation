@@ -85,6 +85,24 @@ export interface DraftTeamPage {
   nextCursor: string | null
 }
 
+/** A draft team's emblem and lines, as the Search screen draws a team. */
+export interface DraftTeamChoice {
+  teamId: string
+  imageUrl: string | null
+  /** Its city as the Search screen reads it, `City, AB`; null with none. */
+  cityLine: string | null
+  associations: string
+}
+/** A pool player's picture and associations line, as Search draws them. */
+export interface DraftPersonChoice {
+  userId: string
+  avatarUrl: string | null
+  associations: string
+}
+/** What draft setup's Add teams and Add player manually draw added rows with. */
+export type DraftChoices =
+  { teams: DraftTeamChoice[] } | { players: DraftPersonChoice[] }
+
 export interface ImportPreview {
   sources: Array<{ id: string; name: string; version: number; state: string }>
   players: Array<{

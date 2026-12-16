@@ -18,6 +18,7 @@ import type {
 import type { RatingDefinition } from './assessmentRubric'
 import type {
   AssessmentDetail,
+  AssessmentPersonDetail,
   AssessmentResults,
   AssessmentSummary
 } from './leagueAssessments'
@@ -126,6 +127,15 @@ const page = asObject({
   ),
   nextCursor: nullableString
 })
+const people: Cleaner<{ people: AssessmentPersonDetail[] }> = asObject({
+  people: asArray(
+    asObject({
+      userId: asString,
+      avatarUrl: nullableString,
+      associations: asString
+    })
+  )
+})
 const version = asObject({ version: asNumber })
 const enc = encodeURIComponent
 const collection = (league: string): string =>
@@ -160,8 +170,31 @@ export function leagueAssessmentClient(request: Request) {
       ),
     detail: async (league: string, id: string) =>
       await request('GET', record(league, id), asDetail),
-    results: async (league: string, id: string) =>
-      await request('GET', record(league, id) + '/results', result),
+    /**
+     * The assessment's results; with `players`, only those players' rows
+     * (each sent as a repeated `player` filter).
+     */
+    results: async (league: string, id: string, players?: readonly string[]) =>
+      await request(
+        'GET',
+        record(league, id) +
+          '/results' +
+          (players == null
+            ? ''
+            : '?' + players.map(player => 'player=' + enc(player)).join('&')),
+        result
+      ),
+    /** Each added player's or assessor's picture and associations line. */
+    people: async (
+      league: string,
+      id: string,
+      role: 'player' | 'assessor'
+    ): Promise<{ people: AssessmentPersonDetail[] }> =>
+      await request(
+        'GET',
+        record(league, id) + '/people?role=' + enc(role),
+        people
+      ),
     update: async (
       league: string,
       id: string,
@@ -185,7 +218,7 @@ export function leagueAssessmentClient(request: Request) {
       data: {
         version: number
         number?: number | null
-        /** Removing a player: also delete his saved readings and notes. */
+        /** Removing a player: also delete their saved readings and notes. */
         discardEntries?: boolean
       }
     ) =>
