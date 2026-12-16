@@ -12,6 +12,7 @@ import {
   type TeamStationClient
 } from '../../common/api'
 import { HttpError } from '../../common/errors'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -46,8 +47,14 @@ function client(over: Record<string, unknown> = {}): TeamStationClient {
     teamGamesPage: async (_id: string, query?: GamesPageQuery) =>
       pageOfGames([], query),
     roster: async () => [],
-    teamStats: async () => [battingFixture],
-    teamPitchingStats: async () => [pitchingFixture],
+    teamStatsTable: async () => ({
+      lines: [battingFixture],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
+    teamPitchingStatsTable: async () => ({
+      lines: [pitchingFixture],
+      statFlags: BASEBALL_STAT_FLAGS
+    }),
     player: async () =>
       asPlayerDetail({ userId: userIdOfGumbo(101), name: 'Alex L', teams: [] }),
     playerHighlights: async () => ({
@@ -162,13 +169,19 @@ describe('expanded statistics screens', function () {
     await render(
       <TeamScreen
         client={client({
-          teamStats: async () => [
-            battingFixture,
-            { ...battingFixture, userId: null, shortName: 'RFlcns A' }
-          ],
-          teamPitchingStats: async () => [
-            { ...pitchingFixture, userId: null, shortName: 'RFlcns B' }
-          ]
+          teamStatsTable: async () => ({
+            lines: [
+              battingFixture,
+              { ...battingFixture, userId: null, shortName: 'RFlcns A' }
+            ],
+            statFlags: BASEBALL_STAT_FLAGS
+          }),
+          teamPitchingStatsTable: async () => ({
+            lines: [
+              { ...pitchingFixture, userId: null, shortName: 'RFlcns B' }
+            ],
+            statFlags: BASEBALL_STAT_FLAGS
+          })
         })}
         team={team}
         initialTab="stats"
@@ -181,7 +194,10 @@ describe('expanded statistics screens', function () {
     await render(
       <TeamScreen
         client={client({
-          teamStats: async () => [{ ...battingFixture, pa: 12345 }]
+          teamStatsTable: async () => ({
+            lines: [{ ...battingFixture, pa: 12345 }],
+            statFlags: BASEBALL_STAT_FLAGS
+          })
         })}
         team={team}
         initialTab="stats"
@@ -237,8 +253,14 @@ describe('expanded statistics screens', function () {
     await render(
       <TeamScreen
         client={client({
-          teamStats: async () => [],
-          teamPitchingStats: async () => []
+          teamStatsTable: async () => ({
+            lines: [],
+            statFlags: BASEBALL_STAT_FLAGS
+          }),
+          teamPitchingStatsTable: async () => ({
+            lines: [],
+            statFlags: BASEBALL_STAT_FLAGS
+          })
         })}
         team={team}
         initialTab="stats"

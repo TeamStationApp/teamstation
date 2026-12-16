@@ -59,6 +59,7 @@
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
 - added: A game between teams of two divisions of a season counts in either team's division. Schedule admins choose it in Game Settings until the first pitch, a home/away swap offers to move it to the new home team's division, and a new away game goes in the home team's division.
+- added: Stats follow each game's rules: at-bats, strikeouts, illegal pitches (ILP), over-limit home runs (HRX), sacrifice slaps, MBA and the ERA basis count by the game's locked rules; stat columns and the stats key follow the rule set; a player's stats split by opponent division; the box score shows the Team line. Baseball games count as before.
 
 ## 1.6.2 (2026-12-18)
 

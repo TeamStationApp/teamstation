@@ -917,7 +917,12 @@ describe('the Search tab', () => {
         avatarUrl: null
       })
     ]
-    for (const method of ['teamStats', 'teamPitchingStats'] as const)
+    for (const method of [
+      'teamStats',
+      'teamPitchingStats',
+      'teamStatsTable',
+      'teamPitchingStatsTable'
+    ] as const)
       proto[method] = async () => {
         asked.push(method)
         throw new Error('Kept for members')

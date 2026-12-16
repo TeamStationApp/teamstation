@@ -1,4 +1,5 @@
 import type { BattingRow, PitchingRow } from '../../common/api'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 
 export interface StatColumn<T> {
   label: string
@@ -11,21 +12,22 @@ export interface StatColumn<T> {
   strong?: boolean
 }
 
-const count = (value: number | null | undefined): string =>
+export const count = (value: number | null | undefined): string =>
   value == null ? '—' : String(value)
-const average = (value: number | undefined): string =>
+export const average = (value: number | null | undefined): string =>
   value == null ? '—' : value.toFixed(3).replace(/^0/, '')
 const decimal = (value: number | undefined): string =>
   value == null ? '—' : value.toFixed(2)
 const percentage = (value: number | undefined): string =>
   value == null ? '—' : `${(value * 100).toFixed(1)}%`
 
-/** One order and one format for the team tables and the player's cards. */
-export const battingColumns: Array<StatColumn<BattingRow>> = [
+/** Every batting column in its order; `battingColumnsFor` drops and adds. */
+const allBattingColumns: Array<StatColumn<BattingRow>> = [
   { label: 'GP', value: row => count(row.g) },
   { label: 'PA', value: row => count(row.pa) },
   { label: 'AB', value: row => count(row.ab) },
   { label: 'AVG', sample: '.999', value: row => average(row.rates.avg) },
+  { label: 'MBA', sample: '.999', value: row => average(row.rates.mba) },
   { label: 'OBP', sample: '.999', value: row => average(row.rates.obp) },
   { label: 'OPS', sample: '1.999', value: row => average(row.rates.ops) },
   { label: 'SLG', sample: '1.999', value: row => average(row.rates.slg) },
@@ -34,6 +36,7 @@ export const battingColumns: Array<StatColumn<BattingRow>> = [
   { label: '2B', value: row => count(row.doubles) },
   { label: '3B', value: row => count(row.triples) },
   { label: 'HR', value: row => count(row.hr) },
+  { label: 'HRX', value: row => count(row.hrx) },
   { label: 'RBI', value: row => count(row.rbi) },
   { label: 'R', value: row => count(row.r) },
   { label: 'BB', value: row => count(row.bb) },
@@ -42,6 +45,7 @@ export const battingColumns: Array<StatColumn<BattingRow>> = [
   { label: 'HBP', value: row => count(row.hbp) },
   { label: 'SAC', value: row => count(row.sh) },
   { label: 'SF', value: row => count(row.sf) },
+  { label: 'SAC-SL', value: row => count(row.sacSlap) },
   { label: 'ROE', value: row => count(row.roe) },
   { label: 'FC', value: row => count(row.fc) },
   { label: 'SB', value: row => count(row.sb) },
@@ -50,7 +54,8 @@ export const battingColumns: Array<StatColumn<BattingRow>> = [
   { label: 'PIK', value: row => count(row.pik) }
 ]
 
-export const pitchingColumns: Array<StatColumn<PitchingRow>> = [
+/** Every pitching column in its order; `pitchingColumnsFor` drops and adds. */
+const allPitchingColumns: Array<StatColumn<PitchingRow>> = [
   { label: 'IP', sample: '99.2', value: row => row.ip },
   { label: 'GP', value: row => count(row.g) },
   { label: 'GS', value: row => count(row.gs) },
@@ -74,6 +79,7 @@ export const pitchingColumns: Array<StatColumn<PitchingRow>> = [
   { label: 'WHIP', sample: '9.99', value: row => decimal(row.rates.whip) },
   { label: 'LOB', value: row => count(row.lob) },
   { label: 'BK', value: row => count(row.bk) },
+  { label: 'ILP', value: row => count(row.ilp) },
   { label: 'PIK', value: row => count(row.pik) },
   { label: 'CS', value: row => count(row.cs) },
   { label: 'SB', value: row => count(row.sb) },
@@ -81,6 +87,62 @@ export const pitchingColumns: Array<StatColumn<PitchingRow>> = [
   { label: 'WP', value: row => count(row.wp) },
   { label: 'BAA', sample: '.999', value: row => average(row.rates.baa) }
 ]
+
+/** Whether a column's label is drawn under these flags. */
+function shown(label: string, flags: StatFlags): boolean {
+  switch (label) {
+    case 'MBA':
+      return flags.mba
+    case 'HRX':
+      return flags.homeRunLimit
+    case 'SAC-SL':
+      return flags.sacrificeSlap
+    case 'ILP':
+      return flags.illegalPitch
+    case 'SAC':
+      return flags.bunting
+    case 'HBP':
+      return flags.hitBatter
+    case 'BK':
+      return flags.balk
+    case 'WP':
+      return flags.wildPitch
+    case 'SB':
+    case 'SB%':
+    case 'CS':
+    case 'PIK':
+      return flags.stealing
+    default:
+      return true
+  }
+}
+
+/**
+ * The batting columns a table draws for games played under these flags:
+ * MBA after AVG, HRX after HR and SAC-SL after SF where the rules count
+ * them, and no SAC, HBP or stealing column where they have none.
+ */
+export function battingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<BattingRow>> {
+  return allBattingColumns.filter(column => shown(column.label, flags))
+}
+
+/**
+ * The pitching columns for these flags: ILP in BK's place where the
+ * infraction is an illegal pitch, and no HBP, WP or stealing column where
+ * the rules have none.
+ */
+export function pitchingColumnsFor(
+  flags: StatFlags
+): Array<StatColumn<PitchingRow>> {
+  return allPitchingColumns.filter(column => shown(column.label, flags))
+}
+
+/** One order and one format for the team tables and the player's cards. */
+export const battingColumns = battingColumnsFor(BASEBALL_STAT_FLAGS)
+
+export const pitchingColumns = pitchingColumnsFor(BASEBALL_STAT_FLAGS)
 
 /** A quarter rem separates adjacent figures; the first column has no gutter. */
 export const STAT_COLUMN_GAP_REM = 0.25

@@ -15,6 +15,7 @@ import {
   asPublicGroup,
   type PublicGroup
 } from '../../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { pageOfGames } from '../../test/pageOf'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -325,8 +326,14 @@ describe('a division’s People tab, and a team’s roster, through the group pa
     api.group = async () => hawks
     api.teamGamesPage = async (_id, query) => pageOfGames([], query)
     api.roster = async () => people
-    api.teamStats = async () => []
-    api.teamPitchingStats = async () => []
+    api.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    api.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     const persons: unknown[] = []
     await mount(
       <GroupScreen

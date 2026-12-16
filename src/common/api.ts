@@ -249,6 +249,7 @@ import {
   asSponsorState,
   asUploadedSponsorMedia
 } from './sponsors/wire'
+import { asStatFlags, BASEBALL_STAT_FLAGS, type StatFlags } from './statFlags'
 import {
   asTvLoginPreview,
   asTvLoginRequest,
@@ -1428,8 +1429,27 @@ const asRates = asObject({
   obp: asOptional(asNumber),
   slg: asOptional(asNumber),
   ops: asOptional(asNumber),
-  sbPct: asOptional(asNumber)
+  sbPct: asOptional(asNumber),
+  /** Modified batting average, where the games' rules count it. */
+  mba: asOptional(asNumber)
 })
+
+/**
+ * A player's batting against one opponent division, by its class as the
+ * game was locked: only where his games span more than one class.
+ */
+const asOpponentDivisionSplit = asObject({
+  class: asString,
+  divisionId: asNullable(asString),
+  divisionName: asNullable(asString),
+  /** The latest game's start. */
+  startAt: asNullable(asString),
+  ab: asNumber,
+  h: asNumber,
+  roe: asNullable(asNumber),
+  mba: asNullable(asNumber)
+})
+export type OpponentDivisionSplit = ReturnType<typeof asOpponentDivisionSplit>
 
 const asPitchingRates = asObject({
   /** Earned runs per game; absent for a pitcher with no outs. */
@@ -1439,7 +1459,7 @@ const asPitchingRates = asObject({
   sbPct: asOptional(asNumber)
 })
 
-export const asBattingRow = asObject({
+const asBattingRowFields = asObject({
   /** The ids this line goes by in the game's plays, on a box score. */
   gumboIds: asOptional(asArray(asNumber), () => []),
   /** Null on a withdrawn line: a placeholder in the game, nobody to open. */
@@ -1484,6 +1504,12 @@ export const asBattingRow = asObject({
   roe: asOptional(asNullable(asNumber), null),
   fc: asOptional(asNullable(asNumber), null),
   pik: asOptional(asNullable(asNumber), null),
+  /** Home runs over the limit, each an at-bat and an out. */
+  hrx: asOptional(asNumber, 0),
+  /** Sacrifice slaps. */
+  sacSlap: asOptional(asNumber, 0),
+  /** The split by opponent division class, on the division and team tables. */
+  byOpponentDivision: asOptional(asArray(asOpponentDivisionSplit)),
   rates: asRates,
   /**
    * This player's average for the division so far, up to and including this
@@ -1493,7 +1519,20 @@ export const asBattingRow = asObject({
   /** A withdrawn line's: the gumbo id of the batter it stands in for. */
   standsFor: asOptional(asNullable(asNumber), null)
 })
-export type BattingRow = ReturnType<typeof asBattingRow>
+type CleanBattingRow = ReturnType<typeof asBattingRowFields>
+/**
+ * A batting line. The counts and the split the rules added are optional
+ * here, though a cleaned line always has them, so a line written by hand
+ * (an empty line, a total, a test's) need not name them.
+ */
+export type BattingRow = Omit<
+  CleanBattingRow,
+  'hrx' | 'sacSlap' | 'byOpponentDivision' | 'rates'
+> &
+  Partial<Pick<CleanBattingRow, 'hrx' | 'sacSlap' | 'byOpponentDivision'>> & {
+    rates: Omit<CleanBattingRow['rates'], 'mba'> & { mba?: number }
+  }
+export const asBattingRow: Cleaner<BattingRow> = asBattingRowFields
 
 /**
  * One pitcher's line, earned runs and all.
@@ -1504,7 +1543,7 @@ export type BattingRow = ReturnType<typeof asBattingRow>
  * per game, a game being the division's or its league's ERA innings, six where
  * neither sets one.
  */
-export const asPitchingRow = asObject({
+const asPitchingRowFields = asObject({
   /** The ids this line goes by in the game's plays, on a box score. */
   gumboIds: asOptional(asArray(asNumber), () => []),
   /** Null on a withdrawn line: a placeholder in the game, nobody to open. */
@@ -1541,9 +1580,15 @@ export const asPitchingRow = asObject({
   cs: asOptional(asNullable(asNumber), null),
   sb: asOptional(asNullable(asNumber), null),
   wp: asOptional(asNullable(asNumber), null),
+  /** Illegal pitches. */
+  ilp: asOptional(asNullable(asNumber), null),
   rates: asPitchingRates
 })
-export type PitchingRow = ReturnType<typeof asPitchingRow>
+type CleanPitchingRow = ReturnType<typeof asPitchingRowFields>
+/** A pitching line; `ilp` is optional here, as `BattingRow`'s counts are. */
+export type PitchingRow = Omit<CleanPitchingRow, 'ilp'> &
+  Partial<Pick<CleanPitchingRow, 'ilp'>>
+export const asPitchingRow: Cleaner<PitchingRow> = asPitchingRowFields
 
 /**
  * One player's figures, and what there is to narrow them to.
@@ -1575,6 +1620,10 @@ export const asPlayerStats = asObject({
     teams: asArray(asObject({ teamId: asString, name: asString })),
     years: asArray(asNumber)
   }),
+  /** The columns the chosen games' rules call for. */
+  statFlags: asStatFlags,
+  /** The batting split by opponent division class, when it spans two. */
+  byOpponentDivision: asOptional(asArray(asOpponentDivisionSplit)),
   /**
    * The rows the totals are the sum of, newest first: a team each for a
    * career, a game each under a division, a team or a year. Absent from a
@@ -1588,15 +1637,28 @@ export const asPlayerStats = asObject({
     })
   )
 })
-export type PlayerStats = Omit<ReturnType<typeof asPlayerStats>, 'splits'> &
-  Partial<Pick<ReturnType<typeof asPlayerStats>, 'splits'>>
+export type PlayerStats = Omit<
+  ReturnType<typeof asPlayerStats>,
+  'splits' | 'statFlags' | 'byOpponentDivision'
+> &
+  Partial<
+    Pick<
+      ReturnType<typeof asPlayerStats>,
+      'splits' | 'statFlags' | 'byOpponentDivision'
+    >
+  >
 
 export const asDivisionStats = asObject({
   divisionId: asString,
+  statFlags: asStatFlags,
   batting: asArray(asBattingRow),
   pitching: asArray(asPitchingRow)
 })
-export type DivisionStats = ReturnType<typeof asDivisionStats>
+export type DivisionStats = Omit<
+  ReturnType<typeof asDivisionStats>,
+  'statFlags'
+> &
+  Partial<Pick<ReturnType<typeof asDivisionStats>, 'statFlags'>>
 
 export const asGameStatsStatus = asEither(
   asObject({ status: asLiteral('none') }),
@@ -1617,9 +1679,49 @@ export const asBoxScore = asObject({
   batting: asArray(asBattingRow),
   pitching: asArray(asPitchingRow),
   // Optional so older servers without the stats builder still clean.
-  stats: asOptional(asGameStatsStatus)
+  stats: asOptional(asGameStatsStatus),
+  /** The columns the game's rules call for. */
+  statFlags: asStatFlags,
+  /** Each team's own line: runs charged to it, and its automatic outs. */
+  teamLines: asOptional(
+    asArray(
+      asObject({
+        teamId: asString,
+        r: asNumber,
+        er: asNumber,
+        autoOuts: asNumber
+      })
+    ),
+    () => []
+  )
 })
-export type BoxScore = ReturnType<typeof asBoxScore>
+type CleanBoxScore = ReturnType<typeof asBoxScore>
+/** A box score; the flags and Team lines are optional here, as `BattingRow`'s counts are. */
+export type BoxScore = Omit<CleanBoxScore, 'statFlags' | 'teamLines'> &
+  Partial<Pick<CleanBoxScore, 'statFlags' | 'teamLines'>>
+export type TeamLine = CleanBoxScore['teamLines'][number]
+
+/**
+ * A team's table and the columns its games call for. A server older than
+ * the flags ignores `withFlags` and answers the bare array, which reads as
+ * Baseball's columns.
+ */
+function asStatsTable<T>(
+  asRow: Cleaner<T>
+): Cleaner<{ lines: T[]; statFlags: StatFlags }> {
+  const asLines = asArray(asRow)
+  const asTable = asObject({ lines: asLines, statFlags: asStatFlags })
+  return raw =>
+    Array.isArray(raw)
+      ? { lines: asLines(raw), statFlags: { ...BASEBALL_STAT_FLAGS } }
+      : asTable(raw)
+}
+export const asBattingStatsTable = asStatsTable(asBattingRow)
+export const asPitchingStatsTable = asStatsTable(asPitchingRow)
+export interface StatsTable<T> {
+  lines: T[]
+  statFlags: StatFlags
+}
 
 /** How a player bats and throws. Null is `nobody has said`, not `neither`. */
 export const asBats = asEither(
@@ -8889,6 +8991,37 @@ export class TeamStationClient {
       'GET',
       `/teams/${encodeURIComponent(teamId)}/stats${query}`,
       asArray(asBattingRow)
+    )
+  }
+
+  /**
+   * A team's batting table with the columns its games call for: the lines
+   * and their `statFlags`.
+   */
+  async teamStatsTable(
+    teamId: string,
+    divisionId?: string
+  ): Promise<StatsTable<BattingRow>> {
+    const query = new URLSearchParams({ withFlags: 'true' })
+    if (divisionId != null) query.set('divisionId', divisionId)
+    return await this.request(
+      'GET',
+      `/teams/${encodeURIComponent(teamId)}/stats?${query.toString()}`,
+      asBattingStatsTable
+    )
+  }
+
+  /** A team's pitching table with the columns its games call for. */
+  async teamPitchingStatsTable(
+    teamId: string,
+    divisionId?: string
+  ): Promise<StatsTable<PitchingRow>> {
+    const query = new URLSearchParams({ kind: 'pitching', withFlags: 'true' })
+    if (divisionId != null) query.set('divisionId', divisionId)
+    return await this.request(
+      'GET',
+      `/teams/${encodeURIComponent(teamId)}/stats?${query.toString()}`,
+      asPitchingStatsTable
     )
   }
 

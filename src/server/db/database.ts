@@ -1031,6 +1031,30 @@ export interface GamePlayerStatsTable {
   computed_at: Timestamp
 }
 
+/**
+ * A team's own line in a game, beside its players' (`game_player_stats`):
+ * the runs charged to the fielding team rather than a pitcher, and in
+ * `extra` the automatic outs its batting side took. Written by the stats
+ * builder in the same build as the players' rows, and as derived.
+ */
+export interface GameTeamStatsTable {
+  game_id: string
+  team_id: string
+  pitch_r: Generated<number>
+  pitch_er: Generated<number>
+  extra: Json
+  computed_at: Timestamp
+}
+
+/**
+ * The games migration 147 found locked with rules that do not fold like
+ * Baseball, which an older builder counted as Baseball. The stats builder
+ * asks for each one's build and removes it once built.
+ */
+export interface GameStatsRecountTable {
+  game_id: string
+}
+
 export interface EventTagsTable {
   game_id: string
   target_id: string
@@ -2048,7 +2072,9 @@ export interface Database {
   practice_previews: PracticePreviewsTable
   schedule_previews: SchedulePreviewsTable
   game_player_stats: GamePlayerStatsTable
+  game_stats_recount: GameStatsRecountTable
   game_stats_state: GameStatsStateTable
+  game_team_stats: GameTeamStatsTable
   invite_redemptions: InviteRedemptionsTable
   invites: InvitesTable
   league_members: LeagueMembersTable

@@ -14,9 +14,11 @@ import type {
   BoxScore as BoxScoreData,
   GameDetail,
   LineScoreSide,
-  PitchingRow
+  PitchingRow,
+  TeamLine
 } from '../../common/api'
 import type { Side } from '../../common/scoring/state'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { FrozenNameTable } from '../components/FrozenNameTable'
 import { TickerText } from '../components/TickerText'
 import { usePaneWidth } from '../components/useBreakpoint'
@@ -132,6 +134,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
     )
   }
 
+  const flags = box.statFlags ?? BASEBALL_STAT_FLAGS
   const sides = [
     { key: 'away', teamId: game.awayTeamId, name: game.awayTeamName },
     { key: 'home', teamId: game.homeTeamId, name: game.homeTeamName }
@@ -153,6 +156,10 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
       )
       return named?.countedDivisionId ?? game.divisionId
     }
+    // The runs charged to this side's fielding team rather than a pitcher.
+    const teamLine = box.teamLines?.find(
+      line => line.teamId === side.teamId && line.r > 0
+    )
     const open =
       onOpenPlayer == null
         ? undefined
@@ -173,12 +180,15 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
         <BattingTable
           name={side.name}
           rows={batting}
+          flags={flags}
           theme={theme}
           onOpenPlayer={open}
         />
         <PitchingTable
           name={side.name}
           rows={pitching}
+          teamLine={teamLine}
+          flags={flags}
           theme={theme}
           onOpenPlayer={open}
         />
@@ -223,9 +233,10 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
       {(box.batting.length > 0 || box.pitching.length > 0 || first != null) && (
         <StatsKey
           kind="box"
+          flags={flags}
           columns={[
-            ...battingColumns.map(column => column.label),
-            ...pitchingColumns.map(column => column.label),
+            ...boxBattingColumns(flags).map(column => column.label),
+            ...boxPitchingColumns(flags).map(column => column.label),
             'E'
           ]}
         />
@@ -306,6 +317,8 @@ function emptyLine(batter: LineupBatter, teamId: string | null): BattingLine {
     cs: 0,
     sf: 0,
     sh: 0,
+    hrx: 0,
+    sacSlap: 0,
     kl: null,
     roe: null,
     fc: null,
@@ -467,10 +480,11 @@ function TotalsCell(props: { theme: Theme }): React.ReactElement {
 function BattingTable(props: {
   name: string
   rows: BattingLine[]
+  flags: StatFlags
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
-  const { name, rows, theme, onOpenPlayer } = props
+  const { name, rows, flags, theme, onOpenPlayer } = props
   if (rows.length === 0) return null
   const styles = getStyles(theme)
   // The server preserves each side’s first plate-appearance order.
@@ -482,7 +496,7 @@ function BattingTable(props: {
       <FrozenNameTable
         heading={lstrings.stats_player}
         rows={rows}
-        columns={battingColumns}
+        columns={boxBattingColumns(flags)}
         rowKey={(line, index) => line.userId ?? `made-up-${index}`}
         rowLabel={line => line.shortName ?? ''}
         compact
@@ -516,32 +530,86 @@ function BattingTable(props: {
   )
 }
 
+/**
+ * A pitching table's row: a pitcher's line, or the side's Team line, whose
+ * runs are charged to the team and which has no other figure.
+ */
+type PitchingTableRow = PitchingRow & { teamLine?: boolean }
+
+/** The Team line as a pitching table draws it: nobody's, opening nothing. */
+function teamLineRow(
+  line: Pick<TeamLine, 'teamId' | 'r' | 'er'>
+): PitchingTableRow {
+  return {
+    teamLine: true,
+    userId: null,
+    openable: false,
+    shortName: lstrings.box_score_team_line,
+    gumboIds: [],
+    teamId: line.teamId,
+    // Nobody's line: it counts in no division.
+    countedDivisionId: null,
+    ip: '—',
+    g: 0,
+    outs: 0,
+    bf: 0,
+    h: 0,
+    hr: 0,
+    hbp: 0,
+    r: line.r,
+    er: line.er,
+    bb: 0,
+    k: 0,
+    gs: null,
+    pitches: null,
+    strikes: null,
+    kl: null,
+    lob: null,
+    bk: null,
+    pik: null,
+    cs: null,
+    sb: null,
+    wp: null,
+    ilp: null,
+    rates: { era: undefined, whip: undefined, baa: undefined, sbPct: undefined }
+  }
+}
+
 function PitchingTable(props: {
   name: string
   rows: PitchingRow[]
+  /** The side's Team line, drawn after its pitchers. */
+  teamLine?: TeamLine
+  flags: StatFlags
   theme: Theme
   onOpenPlayer?: (userId: string, name: string) => void
 }): React.ReactElement | null {
-  const { name, rows, theme, onOpenPlayer } = props
-  if (rows.length === 0) return null
+  const { name, rows: pitchers, teamLine, flags, theme, onOpenPlayer } = props
+  if (pitchers.length === 0 && teamLine == null) return null
   const styles = getStyles(theme)
+  const rows: PitchingTableRow[] =
+    teamLine == null ? pitchers : [...pitchers, teamLineRow(teamLine)]
   return (
     <View style={styles.table}>
       <Text style={styles.heading}>
         {lstrings.game_pitching} — {name}
       </Text>
-      <FrozenNameTable
+      <FrozenNameTable<PitchingTableRow>
         heading={lstrings.stats_player}
         rows={rows}
-        columns={pitchingColumns}
-        rowKey={(line, index) => line.userId ?? `withdrawn-${index}`}
+        columns={boxPitchingColumns(flags)}
+        rowKey={(line, index) =>
+          line.teamLine === true
+            ? 'team-line'
+            : (line.userId ?? `withdrawn-${index}`)
+        }
         rowLabel={line => line.shortName ?? ''}
         compact
         nameWidth={PLAYER_NAME_REM}
         headBackground={theme.backgroundColor}
         nameBackground={theme.backgroundColor}
         total={{
-          row: pitchingTotals(rows),
+          row: pitchingTotals(pitchers, teamLine),
           label: lstrings.box_score_totals,
           name: <TotalsCell theme={theme} />
         }}
@@ -567,29 +635,74 @@ function PitchingTable(props: {
   )
 }
 
-const pitchingColumns: Array<StatColumn<PitchingRow>> = [
-  { label: lstrings.stats_innings, sample: '9.2', value: row => row.ip },
-  { label: 'BF', value: row => String(row.bf) },
-  { label: lstrings.stats_hits, value: row => String(row.h) },
+/** A pitcher's figure, or "—" on the Team line, which has only R and ER. */
+const pitcherFigure =
+  (value: (row: PitchingRow) => string) =>
+  (row: PitchingTableRow): string =>
+    row.teamLine === true ? '—' : value(row)
+
+const allPitchingColumns: Array<StatColumn<PitchingTableRow>> = [
+  {
+    label: lstrings.stats_innings,
+    sample: '9.2',
+    value: pitcherFigure(row => row.ip)
+  },
+  { label: 'BF', value: pitcherFigure(row => String(row.bf)) },
+  { label: lstrings.stats_hits, value: pitcherFigure(row => String(row.h)) },
   { label: lstrings.stats_runs, value: row => String(row.r) },
   // Earned runs, worked out by replaying the inning the way a scorebook
   // does — the one figure on this line that a play-by-play cannot produce.
   { label: lstrings.stats_earned_runs, value: row => String(row.er) },
-  { label: lstrings.stats_walks, value: row => String(row.bb) },
-  { label: lstrings.stats_strikeouts, value: row => String(row.k) },
-  { label: 'HR', value: row => String(row.hr) },
-  { label: 'HBP', value: row => String(row.hbp) },
+  { label: lstrings.stats_walks, value: pitcherFigure(row => String(row.bb)) },
+  {
+    label: lstrings.stats_strikeouts,
+    value: pitcherFigure(row => String(row.k))
+  },
+  { label: 'HR', value: pitcherFigure(row => String(row.hr)) },
+  { label: 'HBP', value: pitcherFigure(row => String(row.hbp)) },
+  {
+    label: 'ILP',
+    value: pitcherFigure(row => (row.ilp == null ? '—' : String(row.ilp)))
+  },
   {
     label: '#P',
-    value: row => (row.pitches == null ? '—' : String(row.pitches))
+    value: pitcherFigure(row =>
+      row.pitches == null ? '—' : String(row.pitches)
+    )
   },
   {
     label: 'S',
-    value: row => (row.strikes == null ? '—' : String(row.strikes))
+    value: pitcherFigure(row =>
+      row.strikes == null ? '—' : String(row.strikes)
+    )
   }
 ]
 
-const battingColumns: Array<StatColumn<BattingLine>> = [
+/**
+ * A box score's pitching columns under the game's flags: no HBP where a hit
+ * batter is a ball or a strike, and ILP after it where the infraction is an
+ * illegal pitch. A box score has no BK column to swap.
+ */
+export function boxPitchingColumns(
+  flags: StatFlags = BASEBALL_STAT_FLAGS
+): Array<StatColumn<PitchingTableRow>> {
+  return allPitchingColumns.filter(
+    column =>
+      (column.label !== 'HBP' || flags.hitBatter) &&
+      (column.label !== 'ILP' || flags.illegalPitch)
+  )
+}
+
+/** A box score's batting columns under the game's flags: HBP only where it is one. */
+export function boxBattingColumns(
+  flags: StatFlags = BASEBALL_STAT_FLAGS
+): Array<StatColumn<BattingLine>> {
+  return allBattingColumns.filter(
+    column => column.label !== 'HBP' || flags.hitBatter
+  )
+}
+
+const allBattingColumns: Array<StatColumn<BattingLine>> = [
   { label: lstrings.stats_at_bats, value: row => String(row.ab) },
   { label: lstrings.stats_hits, value: row => String(row.h) },
   { label: lstrings.stats_runs, value: row => String(row.r) },

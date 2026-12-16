@@ -1712,7 +1712,10 @@ export const enUs = {
   tess_step_running: '%s, in progress',
   tess_step_done: '%s, done',
   tess_step_failed: '%s, failed',
-  remote_log_pitch_own_ball: 'Hit by own ball'
+  remote_log_pitch_own_ball: 'Hit by own ball',
+  player_stats_opponent_division: 'Opponent division',
+  player_stats_vs_class: 'vs %s',
+  box_score_team_line: 'Team'
 }
 
 export type StringKey = keyof typeof enUs
