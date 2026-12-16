@@ -14,10 +14,7 @@ export function OutcomeControls({
   onDoublePlay,
   bunting = true,
   ...props
-}: Omit<
-  OutcomePickerProps,
-  'onChoose' | 'onDoublePlay' | 'contactKind' | 'fill'
-> & {
+}: Omit<OutcomePickerProps, 'onChoose' | 'onDoublePlay' | 'contactKind'> & {
   onChoose: (outcome: Outcome, contactKind: ContactKind) => void
   /** A double play from Swing in Play's or Bunt in Play's menu, as that contact. */
   onDoublePlay?: (kind: DoublePlayKind, contactKind: ContactKind) => void

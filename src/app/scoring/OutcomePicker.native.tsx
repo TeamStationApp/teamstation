@@ -38,7 +38,10 @@ export function OutcomePicker({
   onDoublePlay,
   onActive,
   fill = false
-}: OutcomePickerProps): React.ReactElement {
+}: OutcomePickerProps & {
+  /** The picker is the deck's only contact control: it fills the column. */
+  fill?: boolean
+}): React.ReactElement {
   const label = contactKind === 'bunt' ? 'Bunt in Play' : 'Swing in Play'
   const available = (value: string): boolean =>
     (contactKind !== 'bunt' || value !== 'Home Run') &&

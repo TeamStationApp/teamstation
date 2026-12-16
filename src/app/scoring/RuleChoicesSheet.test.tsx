@@ -376,4 +376,62 @@ describe('the rule choices on the scoring screen', function () {
       "Answer the game's rule choices"
     )
   })
+
+  it('stays closed on a game already begun', async function () {
+    const asked = pending(5, 3)
+    const begun = pending(5, 3)
+    begun.pending = []
+    begun.choices = { homeRuns: 'own' }
+    const store = memoryStore()
+    let served = begun
+    const setup = startingSetup(
+      gameFixture,
+      scoringRoster(1),
+      scoringRoster(10)
+    )
+    const context = (): SessionContext => ({
+      gamePk: 'g1',
+      teams: teamsOf(gameFixture),
+      setup,
+      rules: served
+    })
+    const reading = {
+      ...store,
+      load: async (gameId: string) => ({
+        ...(await store.load(gameId)),
+        context: context()
+      })
+    }
+    // A pitch thrown under the rules as they were.
+    const first = await GameSession.open(reading, 'g1', context())
+    first.apply({ type: 'pitch', call: 'B' })
+    await first.flush()
+    expect(first.actions).has.length(1)
+    served = asked
+    const client = testCachingClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: async () => json(404, { code: 'notFound', message: 'Not found' })
+    })
+    client.game = async () => gameFixture
+    client.roster = async teamId =>
+      scoringRoster(teamId === gameFixture.awayTeamId ? 1 : 10)
+    client.gameLineups = async () =>
+      ({ digest: 'd1' }) as unknown as GameLineupsResponse
+    await mount(
+      <ScoringScreen
+        client={client}
+        gameId="g1"
+        userId="scorer"
+        onExit={() => undefined}
+        source={{
+          persistent: true,
+          open: async () => await GameSession.open(reading, 'g1', context())
+        }}
+      />
+    )
+    expect(byLabel('Start with these rules')).equals(null)
+    expect(document.body.textContent).not.includes(
+      "Answer the game's rule choices"
+    )
+  })
 })

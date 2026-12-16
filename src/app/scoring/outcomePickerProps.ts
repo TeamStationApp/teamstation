@@ -13,6 +13,4 @@ export interface OutcomePickerProps {
   /** A Double Play submenu row was chosen. */
   onDoublePlay?: (kind: DoublePlayKind) => void
   onActive: (active: boolean) => void
-  /** The picker is the deck's only contact control: it fills the column. */
-  fill?: boolean
 }
