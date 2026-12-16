@@ -73,6 +73,7 @@ interface LockedGame {
   scoringOwner: string | null
   home_score: number | null
   away_score: number | null
+  lineups_digest: string | null
 }
 
 /** What is being forfeited or undone: one team's forfeit, both, or nothing held. */
@@ -162,9 +163,13 @@ export async function mayForfeit(
 }
 
 /**
- * The status a game's plays make it once its forfeit is undone: final when a
- * stored play ends it, or when an outside scorer's or a typed-in game holds
- * both scores; under way when something is scored; else scheduled.
+ * The status a game's plays make it once its forfeit is undone, as its
+ * posts would leave it: final when a stored play ends it (a live post's
+ * `final_score`), or when an outside scorer's or a typed-in game that no
+ * live post wrote (none kept its `lineups_digest`) holds both scores, as a
+ * replace post makes it; under way when something is scored; else
+ * scheduled. A live scorer's game holds its running score, and stays under
+ * way until its `final_score`.
  */
 async function statusWithoutForfeit(
   trx: Transaction<Database>,
@@ -181,7 +186,8 @@ async function statusWithoutForfeit(
   if (
     game.scoringOwner !== 'teamstation' &&
     game.home_score != null &&
-    game.away_score != null
+    game.away_score != null &&
+    game.lineups_digest == null
   )
     return 'final'
   const { started } = await trx
@@ -224,7 +230,8 @@ async function forfeitWrite(
         'currentPlay',
         'scoringOwner',
         'home_score',
-        'away_score'
+        'away_score',
+        'lineups_digest'
       ])
       .where('id', '=', gameId)
       .forUpdate()

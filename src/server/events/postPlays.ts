@@ -941,13 +941,14 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // (`writeImportedRecords`); a TeamStation post's carry their own. A post
     // that finishes the game converts it as final, so its last record ends
     // it: the status this post leaves, as worked out below, is final when
-    // its plays carry the final score.
+    // its plays carry the final score. A forfeited game's records follow
+    // its plays, not the forfeit's final status.
     const finalAfter = async (): Promise<boolean> => {
       if (game.status === 'cancelled') return false
       const written = await readPlays(trx, gameId)
       return live
         ? written.some(row => row.eventType === 'final_score')
-        : game.status === 'final' ||
+        : (game.status === 'final' && !forfeited) ||
             Object.values(scoresOf(written)).every(score => score != null)
     }
     const imported =
@@ -958,7 +959,11 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
               id: gameId,
               home_team_id: game.home_team_id,
               away_team_id: game.away_team_id,
-              status: (await finalAfter()) ? 'final' : game.status,
+              status: (await finalAfter())
+                ? 'final'
+                : forfeited
+                  ? 'inProgress'
+                  : game.status,
               scoringOwner: game.scoringOwner
             },
             {

@@ -35,7 +35,8 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
     players.push({
       ...template,
       id: `defense-${ref.id}`,
-      playerId: ref.id,
+      // The stand-in is no fielder a tap may choose.
+      playerId: ref.id === SELF_PITCH_ID ? undefined : ref.id,
       name: label(ref.id),
       displayName: label(ref.id),
       uniformSide:

@@ -11,8 +11,9 @@ import type { Migration } from '../runner'
  * whoever writes the row: a game that leaves final (a withdrawal, a Game
  * Settings cancellation, a reset) drops its result, and a team that takes
  * the forfeiting side's place (a schedule's placeholder given its real
- * opponent) takes the forfeit. It fires only on a row that holds a result,
- * so every other write is untouched.
+ * opponent) takes the forfeit. A game that leaves final storing nothing
+ * scored also drops the rules lock its forfeit took. It fires only on a row
+ * that holds a result, so every other write is untouched.
  */
 export const migration137OfficialResults: Migration = {
   name: '137officialResults',
@@ -46,6 +47,23 @@ begin
     new.forfeiting_team_id := null;
     new.official_home_score := null;
     new.official_away_score := null;
+    -- The forfeit's rules lock goes with it from a game that stores nothing
+    -- scored (\`storesScoring\`), as \`DELETE /forfeit\` releases it.
+    if not exists (select 1 from events where events."gameId" = new.id)
+      and (new."currentPlay" is null or (
+        jsonb_typeof(new."currentPlay"->'teamStation') = 'object'
+        and coalesce(jsonb_array_length(case
+          when jsonb_typeof(new."currentPlay"->'playEvents') = 'array'
+          then new."currentPlay"->'playEvents' end), 0) = 0
+        and not new."currentPlay" @? '$.teamStation.actions[*] ? (@.type != "lineup")'))
+    then
+      new.locked_rules := null;
+      new.locked_at := null;
+      new.home_division_id := null;
+      new.away_division_id := null;
+      new.home_division_class := null;
+      new.away_division_class := null;
+    end if;
   elsif new.forfeiting_team_id is not distinct from old.forfeiting_team_id
     and new.forfeiting_team_id not in (new.home_team_id, new.away_team_id) then
     new.forfeiting_team_id := case

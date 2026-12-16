@@ -97,7 +97,7 @@ describe('137: a final game holds an official result, whole, on its own sides', 
 
   /** Inserts a game with these columns, answering its id. */
   const insertGame = async (
-    values: Partial<Official> = {}
+    values: Partial<Official> & Record<string, unknown> = {}
   ): Promise<string> => {
     serial += 1
     const id = `gam_official_${serial}`
@@ -110,7 +110,7 @@ describe('137: a final game holds an official result, whole, on its own sides', 
     }
     const keys = Object.keys(row)
     await live().query(
-      `insert into games (${keys.join(', ')})
+      `insert into games (${keys.map(key => `"${key}"`).join(', ')})
       values (${keys.map((_, index) => `$${index + 1}`).join(', ')})`,
       keys.map(key => row[key])
     )
@@ -293,6 +293,54 @@ describe('137: a final game holds an official result, whole, on its own sides', 
       status: 'scheduled',
       ...cleared
     })
+  })
+
+  it('drops the forfeit’s rules lock with the result only from a game that stores nothing scored', async function () {
+    const lock = {
+      locked_rules: JSON.stringify({ presetId: 'demo' }),
+      locked_at: '2027-04-01T18:00:00Z',
+      home_division_class: 'demo'
+    }
+    const locks = async (id: string): Promise<unknown[]> => {
+      const [row] = await rows<Record<string, unknown>>(
+        `select locked_rules, locked_at, home_division_class from games
+        where id = $1`,
+        [id]
+      )
+      return [row.locked_rules, row.locked_at, row.home_division_class]
+    }
+    const unplayed = await insertGame({ ...forfeit, ...lock })
+    const lineupOnly = await insertGame({
+      ...forfeit,
+      ...lock,
+      currentPlay: JSON.stringify({
+        teamStation: { version: 2, actions: [{ type: 'lineup' }] }
+      })
+    })
+    const pitched = await insertGame({
+      ...forfeit,
+      ...lock,
+      currentPlay: JSON.stringify({ playEvents: [{ isPitch: true }] })
+    })
+    const played = await insertGame({ ...forfeit, ...lock })
+    await live().query(
+      `insert into events (id, "gameId", gumbo) values ($1, $2, $3)`,
+      [
+        'evt_official_played',
+        played,
+        JSON.stringify({ about: { atBatIndex: 0 } })
+      ]
+    )
+    await live().query(
+      `update games set status = 'cancelled' where id = any($1::text[])`,
+      [[unplayed, lineupOnly, pitched, played]]
+    )
+    for (const id of [unplayed, lineupOnly, pitched, played])
+      expect(await official(id)).to.include({ status: 'cancelled', ...cleared })
+    expect(await locks(unplayed)).deep.equals([null, null, null])
+    expect(await locks(lineupOnly)).deep.equals([null, null, null])
+    for (const id of [pitched, played])
+      expect((await locks(id))[0]).deep.equals({ presetId: 'demo' })
   })
 
   it('moves the forfeit to a team that takes the forfeiting side, and leaves it when the other side changes', async function () {

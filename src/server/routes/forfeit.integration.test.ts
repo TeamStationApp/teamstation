@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+
 import { expect } from 'chai'
 import { type Selectable, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
@@ -18,12 +20,14 @@ import {
   type OfficialResult
 } from '../../common/officialResult'
 import type { ScoringAction } from '../../common/scoring/actions'
+import { storedRecordOf } from '../../common/scoring/gumbo'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrlOf } from '../../migrate/testDatabase'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { addPerson, type Person } from '../../test/scoreboardKit'
 import { game as fixture, TEAMS } from '../../test/scoringGames'
 import { createSession } from '../auth/sessions'
 import type { Database } from '../db/database'
@@ -958,6 +962,117 @@ describe('forfeiting a game', function () {
     expect(after.official_result).equals(held.game.official_result)
   })
 
+  /**
+   * The importer's invented game, its people made accounts of this
+   * database, live-posted by an outside scorer through its first `count`
+   * plays: a game under way, 2–0 after the first play.
+   */
+  const outsideLiveGame = async (
+    count: number
+  ): Promise<{ id: string; plays: Array<Record<string, unknown>> }> => {
+    const people: Person[] = []
+    for (let i = 0; i < 11; i++)
+      people.push(await addPerson(f.h.db, `forfeit-outside-${hour}-${i}`))
+    const plays = JSON.parse(
+      readFileSync(
+        'src/common/scoring/fixtures/imported/inventedGame.json',
+        'utf8'
+      ).replace(
+        /"id": (10\d\d)\b/g,
+        (_, id: string) => `"id": ${people[Number(id) - 1000].gumboId}`
+      )
+    ) as Array<Record<string, unknown>>
+    const id = await makeGame({
+      home: TEAMS.home.id,
+      away: TEAMS.away.id,
+      divisionId: f.playoffs
+    })
+    for (const play of plays.slice(0, count))
+      await postGamePlays(
+        f.h.db,
+        id,
+        asPostEventsBody({
+          mode: 'live',
+          plays: [play],
+          source: { system: 'outsideScorer' }
+        })
+      )
+    return { id, plays }
+  }
+  /** The stored plays' records: each one's actions, or null for none. */
+  const recordsOf = async (gameId: string): Promise<unknown[]> =>
+    (
+      await f.h.db
+        .selectFrom('events')
+        .select('gumbo')
+        .where('gameId', '=', gameId)
+        .orderBy('atBatIndex')
+        .execute()
+    ).map(row => storedRecordOf(row.gumbo)?.actions ?? null)
+  const endsGame = (actions: unknown): boolean =>
+    Array.isArray(actions) &&
+    actions.some(
+      action => (action as { type?: string; kind?: string }).kind === 'endGame'
+    )
+
+  it('keeps the records of a game forfeited mid-game while an outside scorer goes on live-posting to it', async function () {
+    const { id, plays } = await outsideLiveGame(3)
+    expect((await row(id)).status).equals('inProgress')
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    for (const play of plays.slice(3, 6)) {
+      const posted = await postGamePlays(
+        f.h.db,
+        id,
+        asPostEventsBody({
+          mode: 'live',
+          plays: [play],
+          source: { system: 'outsideScorer' }
+        })
+      )
+      expect(posted.imported?.records).equals(posted.imported?.plays)
+    }
+    const records = await recordsOf(id)
+    expect(records).length(6)
+    expect(records.every(actions => actions != null)).equals(true)
+    // The plays end no game: only the forfeit does.
+    expect(records.some(endsGame)).equals(false)
+    const game = await row(id)
+    expect([game.status, game.official_result]).deep.equals([
+      'final',
+      'forfeit'
+    ])
+  })
+
+  it('undoes the forfeit of a game an outside scorer is live-scoring to under way, and takes its next post', async function () {
+    const { id, plays } = await outsideLiveGame(3)
+    const played = await row(id)
+    expect([played.away_score, played.home_score]).deep.equals([2, 0])
+    expect(played.lineups_digest).not.equals(null)
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    expect(await answerOf(await undo(id, LEAGUE_ADMIN))).deep.equals({
+      status: 'inProgress',
+      officialResult: null
+    })
+    await postGamePlays(
+      f.h.db,
+      id,
+      asPostEventsBody({
+        mode: 'live',
+        plays: [plays[3]],
+        source: { system: 'outsideScorer' }
+      })
+    )
+    expect(await officialOf(id)).deep.equals({
+      status: 'inProgress',
+      ...NONE
+    })
+    expect(await eventsOf(id)).length(4)
+  })
+
   it('tells only the game, not its teams or division, of a post to a forfeited game that moves its played score', async function () {
     const { id, session } = await scoredGame()
     await answerOf(
@@ -1225,6 +1340,12 @@ describe('forfeiting a game', function () {
       status: 'cancelled',
       ...NONE
     })
+    // The forfeit's lock went with it: the game stores nothing scored.
+    const unlocked = await row(forfeited)
+    expect([unlocked.locked_rules, unlocked.locked_at]).deep.equals([
+      null,
+      null
+    ])
     // The forfeiting team replaced while the game is cancelled.
     const finches = await teamIn(f.divisionA, 'Demo Finches')
     const game = await propose(
@@ -1241,11 +1362,11 @@ describe('forfeiting a game', function () {
     expect(await officialOf(game)).deep.equals({ status: 'scheduled', ...NONE })
     expect((await detailOf(game)).officialResult).equals(null)
 
-    const rules = await f.h.db
-      .selectFrom('games')
-      .select('locked_rules')
-      .where('id', '=', game)
-      .executeTakeFirstOrThrow()
+    const restored = await row(game)
+    expect([restored.locked_rules, restored.locked_at]).deep.equals([
+      null,
+      null
+    ])
     await postGamePlays(
       f.h.db,
       game,
@@ -1253,7 +1374,6 @@ describe('forfeiting a game', function () {
         mode: 'live',
         source: { system: 'teamstation' },
         plays: [],
-        ...(rules.locked_rules == null ? {} : { rules: rules.locked_rules }),
         currentPlay: {
           about: {
             atBatIndex: 0,
