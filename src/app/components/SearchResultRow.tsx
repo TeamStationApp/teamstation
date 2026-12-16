@@ -1,11 +1,5 @@
 import React, { useState } from 'react'
-import {
-  type LayoutChangeEvent,
-  Pressable,
-  Switch,
-  Text,
-  View
-} from 'react-native'
+import { type LayoutChangeEvent, Pressable, Text, View } from 'react-native'
 
 import type { SearchResult } from '../../common/search/types'
 import {
@@ -19,7 +13,9 @@ import { Button } from './Button'
 import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
 import { GroupEmblem } from './GroupEmblem'
+import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
+import { RemoveBadge } from './RemoveBadge'
 
 const KIND_LABELS = {
   league: 'League',
@@ -89,15 +85,24 @@ export function nameLines(
  * full width up to the chevron, broken between words where the measured
  * words fit (`nameLines`); until they are measured, or when no word break
  * fits, the name is two lines in the first line's width. The lines beneath
- * run the full width up to the chevron.
+ * run the full width up to the chevron: a group's city on one line, cut
+ * off at its end, then the associations on one line that pans, as a ticker,
+ * when it overflows (`PersonAffiliationLine`). So a row is never taller than
+ * its name and one line each for the city and the associations.
+ *
+ * The kind pill shows only where the search can answer more than one kind
+ * (`kindPill`, `searchShowsKinds`); without it the name's first line takes
+ * the pill's width.
  *
  * Opening the row and following are separate targets. The open target
  * covers the whole card beneath the content; the drawn tile, name, lines and
  * chevron let touches through to it and are hidden from assistive tech,
  * which reads the target's label instead, as a `ListRow` row does.
  *
- * With `toggle`, where a screen chooses results rather than opening them,
- * the app's switch takes the chevron's place, and pressing the row flips it.
+ * Where a screen chooses results rather than opening them, the row has no
+ * chevron: a press on it calls `onAdd`, and one already chosen draws
+ * `remove`'s red X in the chevron's place, which only removes. `selected`
+ * marks the row a keyboard has picked.
  */
 export function SearchResultRow({
   result,
@@ -106,27 +111,44 @@ export function SearchResultRow({
   follow,
   followBusy = false,
   onToggleFollow,
-  toggle
+  kindPill = true,
+  onAdd,
+  remove,
+  selected = false,
+  disabled = false
 }: {
   result: SearchResult
   accessibilityLabel: string
-  /** Opens the result; with `toggle`, the row flips the switch instead. */
+  /** Opens the result; with `onAdd`, the row adds it instead. */
   onPress?: () => void
   /** The Follow pill's state; null or absent draws none. */
   follow?: 'follow' | 'following' | null
   followBusy?: boolean
   onToggleFollow?: () => void
-  /** A switch in the chevron's place, which the whole row flips. */
-  toggle?: {
-    value: boolean
-    onValueChange: (value: boolean) => void
+  /** Whether the kind pill shows: false for a search of one kind. */
+  kindPill?: boolean
+  /** Chooses the result: what a press on the row does, with no chevron. */
+  onAdd?: () => void
+  /** A red X in the chevron's place, for one already chosen. */
+  remove?: {
     accessibilityLabel: string
+    onPress: () => void
     disabled?: boolean
   }
+  /** Picked by the keyboard: drawn in the pressed fill. */
+  selected?: boolean
+  /** The row's own target takes no press. */
+  disabled?: boolean
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const lines = resultLines(result)
+  const cityLine =
+    result.kind === 'person' ||
+    result.cityLine == null ||
+    result.cityLine === ''
+      ? null
+      : result.cityLine
+  const choosing = onAdd != null || remove != null
   const following = follow === 'following'
   // The name's first line's width, and each run of its first words on one
   // line, measured by hidden copies.
@@ -158,15 +180,13 @@ export function SearchResultRow({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        disabled={toggle?.disabled}
-        onPress={
-          toggle == null
-            ? onPress
-            : () => {
-                toggle.onValueChange(!toggle.value)
-              }
-        }
-        style={({ pressed }) => [styles.target, pressed && styles.pressed]}
+        aria-selected={selected ? true : undefined}
+        disabled={disabled}
+        onPress={onAdd ?? onPress}
+        style={({ pressed }) => [
+          styles.target,
+          (pressed || selected) && styles.pressed
+        ]}
       />
       <View style={[styles.row, styles.through]}>
         <View {...drawn} style={styles.inert}>
@@ -200,31 +220,35 @@ export function SearchResultRow({
                 {split == null ? result.name : split[0]}
               </Text>
             </View>
-            <View
-              style={[styles.pills, styles.through]}
-              testID="search-result-pills"
-            >
-              {/* Badge sits at its parent's start; held here, it centres on
-                  Follow, and a tap on it opens the row. */}
-              <View style={styles.inert}>
-                <Badge label={kindLabel(result)} compact raised />
+            {(kindPill || (follow != null && result.kind !== 'person')) && (
+              <View
+                style={[styles.pills, styles.through]}
+                testID="search-result-pills"
+              >
+                {/* Badge sits at its parent's start; held here, it centres
+                    on Follow, and a tap on it opens the row. */}
+                {kindPill && (
+                  <View style={styles.inert}>
+                    <Badge label={kindLabel(result)} compact raised />
+                  </View>
+                )}
+                {follow != null && result.kind !== 'person' && (
+                  <Button
+                    label={following ? 'Following' : 'Follow'}
+                    accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${result.name}`}
+                    compact
+                    kind={following ? 'secondary' : 'primary'}
+                    busy={followBusy}
+                    style={styles.followPill}
+                    labelStyle={styles.followLabel}
+                    hitSlop={FOLLOW_SLOP}
+                    onPress={() => {
+                      onToggleFollow?.()
+                    }}
+                  />
+                )}
               </View>
-              {follow != null && result.kind !== 'person' && (
-                <Button
-                  label={following ? 'Following' : 'Follow'}
-                  accessibilityLabel={`${following ? 'Unfollow' : 'Follow'} ${result.name}`}
-                  compact
-                  kind={following ? 'secondary' : 'primary'}
-                  busy={followBusy}
-                  style={styles.followPill}
-                  labelStyle={styles.followLabel}
-                  hitSlop={FOLLOW_SLOP}
-                  onPress={() => {
-                    onToggleFollow?.()
-                  }}
-                />
-              )}
-            </View>
+            )}
           </View>
           {words.length > 1 && (
             <View
@@ -255,33 +279,44 @@ export function SearchResultRow({
               </Text>
             </View>
           )}
-          {lines.length > 0 && (
+          {(cityLine != null || result.associations !== '') && (
             <View
               {...drawn}
               style={[styles.lines, styles.inert]}
               testID="search-result-lines"
             >
-              {lines.map((line, index) => (
-                <Text key={index} style={styles.line}>
-                  {line}
+              {cityLine != null && (
+                <Text style={styles.line} numberOfLines={1}>
+                  {cityLine}
                 </Text>
-              ))}
+              )}
+              <PersonAffiliationLine
+                affiliations={result.associations}
+                testID="search-result-associations"
+              />
             </View>
           )}
         </View>
-        {toggle == null ? (
-          <View {...drawn} style={styles.inert}>
-            <ButtonIcon name="chevron_right" color={theme.secondaryTextColor} />
+        {remove != null ? (
+          <View style={styles.remove}>
+            <RemoveBadge
+              accessibilityLabel={remove.accessibilityLabel}
+              disabled={remove.disabled}
+              onPress={() => {
+                remove.onPress()
+              }}
+              testID="search-result-remove"
+            />
           </View>
         ) : (
-          <Switch
-            accessibilityLabel={toggle.accessibilityLabel}
-            value={toggle.value}
-            disabled={toggle.disabled}
-            onValueChange={value => {
-              toggle.onValueChange(value)
-            }}
-          />
+          !choosing && (
+            <View {...drawn} style={styles.inert}>
+              <ButtonIcon
+                name="chevron_right"
+                color={theme.secondaryTextColor}
+              />
+            </View>
+          )
         )}
       </View>
     </Card>
@@ -339,6 +374,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   probe: { alignSelf: 'flex-start' as const },
   lines: { gap: theme.rem(0.125) },
+  // The X's 44-point target reaches past the row's padding without making
+  // it taller, its circle's right edge where the chevron's ends.
+  remove: { marginVertical: -10, marginRight: -10 },
   pills: {
     flexShrink: 0,
     flexDirection: 'row' as const,
