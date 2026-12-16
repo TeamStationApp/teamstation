@@ -438,7 +438,13 @@ export function Reveal({
       // slides it (it is given in the render that reorders, when its height
       // stands).
       entering={!moving && coming ? FADE_IN : undefined}
-      exiting={moving ? undefined : FADE_OUT}
+      // On the web Reanimated plays a view's exit as it is taken away, even
+      // with whatever held it (a card that faded out): there it fades out
+      // only in the render that draws it going, never as a copy of children
+      // left on show over the page.
+      exiting={
+        moving || (shown && Platform.OS === 'web') ? undefined : FADE_OUT
+      }
       layout={layout}
       aria-hidden={!shown}
       style={[

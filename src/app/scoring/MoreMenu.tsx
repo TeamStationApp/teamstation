@@ -1,13 +1,17 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import {
+  HIT_BATTER,
   MORE_GROUPS,
-  type MoreAction,
   moreEligibility,
-  type MoreInput
+  moreInputOf,
+  moreShown
 } from './moreActions'
 import type { MoreMenuProps } from './moreMenuProps'
+import { moreLabel } from './ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_HEIGHT,
@@ -16,19 +20,17 @@ import {
 } from './ScoringControlAppearance'
 import { MENU_GAP, useMenuAnchor } from './scoringMenuAnchor'
 import { SCORING_MENU, ScoringMenuLabel } from './ScoringMenuAppearance'
+import {
+  settledHeight,
+  settledTop,
+  useMenuPanel,
+  useMenuPanels
+} from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
-/** The rows that open a submenu to their right. */
-const SUBMENUS: readonly string[] = [BASE]
-
-/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
-function inputOf(key: string): MoreInput {
-  const base = Number(key)
-  if ([1, 2, 3].includes(base)) return { action: BASE, base }
-  return { action: key as MoreAction }
-}
+const inputOf = moreInputOf
 
 export function MoreMenu({
   state,
@@ -37,6 +39,11 @@ export function MoreMenu({
   onChoose
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
+  const rules = rulesOf(state.session).rules
+  // The rows that open a submenu to their right: a hit batter's too, where
+  // the rules count him a ball or a strike.
+  const SUBMENUS: readonly string[] =
+    rules.hitBatter === 'ballOrStrike' ? [BASE, HIT_BATTER] : [BASE]
   const [open, setOpen] = useState(false)
   /** The row whose submenu is open, if one is. */
   const [child, setChild] = useState<string>()
@@ -53,9 +60,15 @@ export function MoreMenu({
   const primaryPanel = useRef<HTMLDivElement>(null)
   const childPanel = useRef<HTMLDivElement>(null)
   const [childTop, setChildTop] = useState(8)
+  // The menu grows from this button as it opens, and its submenu from its
+  // row; each shrinks back as it closes, drawn as it last was. A submenu
+  // another takes the place of shrinks back to its own row as that one grows.
+  const menuDrawn = useMenuPanel(open || undefined, primaryPanel, 'left bottom')
+  const childPanels = useMenuPanels(child, childTop, childPanel, 'left top')
   // Over the deck, as the native menu is: left-aligned with this button, its
   // child to its right, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(open, trigger)
+  // Kept as the menu goes, so it shrinks back where it stood.
+  const anchor = useMenuAnchor(menuDrawn === true, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const center =
     anchor == null ? undefined : (anchor.deckLeft + anchor.deckRight) / 2
@@ -73,13 +86,22 @@ export function MoreMenu({
   useLayoutEffect(() => {
     if (child == null) return
     const measure = (): void => {
-      const parent = primaryPanel.current
-        ?.querySelector(`[data-more="${child}"]`)
-        ?.getBoundingClientRect()
-      const height = childPanel.current?.getBoundingClientRect().height ?? 132
-      if (parent != null)
+      // Where its row and it will stand, not as drawn: either may still be
+      // growing in.
+      const row = primaryPanel.current?.querySelector<HTMLElement>(
+        `[data-more="${child}"]`
+      )
+      const height =
+        childPanel.current == null ? 132 : settledHeight(childPanel.current)
+      if (row != null)
         setChildTop(
-          Math.max(8, Math.min(parent.top, window.innerHeight - height - 8))
+          Math.max(
+            8,
+            Math.min(
+              settledTop(row, primaryPanel.current),
+              window.innerHeight - height - 8
+            )
+          )
         )
     }
     measure()
@@ -314,25 +336,29 @@ export function MoreMenu({
         <ControlBackdrop kind="more" />
         <ControlFace kind="more" />
       </button>
-      {open && (
+      {menuDrawn === true && (
         <>
-          <button
-            aria-label="Dismiss More"
-            onClick={close}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              border: 0,
-              background: 'transparent',
-              zIndex: 19
-            }}
-          />
+          {open && (
+            <button
+              aria-label="Dismiss More"
+              onClick={close}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                border: 0,
+                background: 'transparent',
+                zIndex: 19
+              }}
+            />
+          )}
           <div
             role="menu"
             aria-label="More scoring actions"
+            aria-hidden={!open}
             ref={primaryPanel}
             style={{
               ...scoringMenuPanel,
+              pointerEvents: open ? undefined : 'none',
               position: 'fixed',
               left:
                 anchor?.triggerLeft ?? 'max(8px, env(safe-area-inset-left))',
@@ -353,36 +379,47 @@ export function MoreMenu({
                   {group.actions
                     .filter(
                       action =>
-                        !['Dropped Third Strike', BASE, 'Balk'].includes(
+                        moreShown(state, action) &&
+                        (!['Dropped Third Strike', BASE, 'Balk'].includes(
                           action
-                        ) || moreEligibility(state, action) == null
+                        ) ||
+                          moreEligibility(state, action) == null)
                     )
-                    .map(action => row(action, action))}
+                    .map(action => row(moreLabel(action, rules), action))}
                 </React.Fragment>
               ))}
             </div>
           </div>
-          {child != null && (
+          {childPanels.map(drawn => (
             <div
-              key={child}
+              key={drawn.value}
               role="menu"
-              aria-label="Batter base"
-              ref={childPanel}
+              aria-label={
+                drawn.value === BASE ? 'Batter base' : 'Pitch hit batter'
+              }
+              aria-hidden={drawn.going}
+              ref={drawn.ref}
               style={{
                 ...scoringMenuPanel,
+                pointerEvents: drawn.going ? 'none' : undefined,
                 position: 'fixed',
                 left: childLeft,
                 maxWidth: 300,
-                top: childTop,
+                top: drawn.place,
                 zIndex: 20,
                 width: panelWidth ?? 'calc(50vw - 16px)'
               }}
             >
-              {['First', 'Second', 'Third'].map((label, index) =>
-                row(label, String(index + 1))
-              )}
+              {drawn.value === BASE
+                ? ['First', 'Second', 'Third'].map((label, index) =>
+                    row(label, String(index + 1))
+                  )
+                : [
+                    row(lstrings.scoring_more_hit_ball, 'hit-ball'),
+                    row(lstrings.scoring_more_hit_strike, 'hit-strike')
+                  ]}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>

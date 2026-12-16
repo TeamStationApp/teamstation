@@ -1,7 +1,7 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import type { Position } from '../../common/scoring/state'
+import { type Position, SELF_PITCH } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { fieldingLocation } from '../field/fieldingLocation'
@@ -468,6 +468,19 @@ describe('a ground double play from the menu', function () {
         [at(before, route[1]), at(before, route[2])]
       ])
     }
+  })
+  it('offers no row the pitcher starts while the self-pitch stand-in pitches, and plays the others', function () {
+    const before = initial(1)
+    before.session.liveData.linescore.defense.P = SELF_PITCH
+    before.session.liveData.plays.currentPlay!.matchup.pitcher = SELF_PITCH
+    expect(doublePlayChoices(before)).deep.equals(
+      DOUBLE_PLAYS.filter(kind => !kind.startsWith('1-'))
+    )
+    expect(doublePlayRows(before).map(row => row.key)).not.includes('1-6-3')
+    for (const kind of ['1-6-3', '1-4-3'] as const)
+      expect(startDoublePlay(before, kind)).equals(before)
+    for (const kind of ['6-4-3', '3-6-3'] as const)
+      expect(menuPlay(before, kind).session.liveData.linescore.outs).equals(2)
   })
   it('ends the inning at the force with one out, asking about nobody', function () {
     const before = initial(5, 1)

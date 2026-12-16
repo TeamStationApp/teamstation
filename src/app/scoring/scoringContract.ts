@@ -26,6 +26,7 @@ export const moreEvents = {
   'Wild Pitch': 'wild_pitch',
   'Passed Ball': 'passed_ball',
   Balk: 'balk',
+  'Illegal Pitch': 'illegal_pitch',
   'Put Batter on Base': 'manual_placement',
   'Batter Out — Other': 'other_out',
   'Place a Runner (Tiebreaker)': 'placed_runner',

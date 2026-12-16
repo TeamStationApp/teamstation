@@ -16,7 +16,9 @@ import {
   DefensiveField,
   FIELD_NAME_SCALE,
   fieldCardMetrics,
-  fieldRows
+  fieldLocations,
+  fieldRows,
+  TEN_FIELDER_LOCATIONS
 } from './DefensiveField'
 import { DefensiveFieldArt as NativeDefensiveFieldArt } from './DefensiveFieldArt.native'
 import { gameFixture } from './isUnscoredGame.test'
@@ -659,10 +661,10 @@ describe('compact defensive field', function () {
     }
   })
   it('puts Help and Clear in the field’s top corners from 160 points, clear of every card', function () {
-    expect(defenseControlsPlacement(160)).equals('corners')
-    expect(defenseControlsPlacement(400)).equals('corners')
-    expect(defenseControlsPlacement(159.5)).equals('row')
-    expect(defenseControlsPlacement(60)).equals('row')
+    expect(defenseControlsPlacement(160, POSITIONS)).equals('corners')
+    expect(defenseControlsPlacement(400, POSITIONS)).equals('corners')
+    expect(defenseControlsPlacement(159.5, POSITIONS)).equals('row')
+    expect(defenseControlsPlacement(60, POSITIONS)).equals('row')
     // The widest a control's word draws, and the narrowest field (a
     // 320-point screen less its margins).
     const controlWidth = 60
@@ -701,6 +703,119 @@ describe('compact defensive field', function () {
             ).equals(true)
         }
       }
+  })
+  describe('the ten-fielder field', function () {
+    const TEN = ALL_POSITIONS.slice(0, 10)
+    const heights = Array.from({ length: 35 }, (_, index) => 60 + index * 10)
+
+    it('places the ten on TEN_FIELDER_LOCATIONS and the nine on DEFENSE_LOCATIONS', function () {
+      expect(TEN).includes('SF')
+      expect(fieldLocations(TEN)).equals(TEN_FIELDER_LOCATIONS)
+      expect(fieldLocations(POSITIONS)).equals(DEFENSE_LOCATIONS)
+      expect(TEN_FIELDER_LOCATIONS.SF).deep.equals([33, 8])
+      expect(TEN_FIELDER_LOCATIONS.CF).deep.equals([67, 8])
+      for (const position of ['LF', 'RF', 'SS', '2B', '3B', '1B', 'P', 'C'])
+        expect(TEN_FIELDER_LOCATIONS[position as 'P']).equals(
+          DEFENSE_LOCATIONS[position as 'P']
+        )
+    })
+    it('keeps every two cards apart and lays six rows, none of three, at every viewport height', function () {
+      for (const height of heights) {
+        const { cardHeight } = fieldCardMetrics(height, false)
+        const percent = (cardHeight / height) * 100
+        const cards = TEN.map(position => {
+          const [x, y] = TEN_FIELDER_LOCATIONS[position]
+          return {
+            position,
+            left: x - 15,
+            right: x + 15,
+            top: y - CARD_TOP_OFFSET,
+            bottom: y - CARD_TOP_OFFSET + percent
+          }
+        })
+        for (const a of cards)
+          for (const b of cards)
+            if (a !== b)
+              expect(
+                a.right <= b.left ||
+                  b.right <= a.left ||
+                  a.bottom <= b.top ||
+                  b.bottom <= a.top,
+                `${a.position} and ${b.position} at ${height}`
+              ).equals(true)
+        const rows = fieldRows(TEN_FIELDER_LOCATIONS, percent, TEN)
+        expect(rows, `viewport ${height}`).deep.equals([
+          ['SF', 'CF'],
+          ['LF', 'RF'],
+          ['SS', '2B'],
+          ['3B', '1B'],
+          ['P'],
+          ['C']
+        ])
+      }
+    })
+    it('puts Help and Clear in the row above the field at every height', function () {
+      for (let height = 60; height <= 400; height += 5)
+        expect(defenseControlsPlacement(height, TEN), `${height}`).equals('row')
+    })
+    it('draws the Defense controls row above the field at 330 points, and SF’s card on its place', async function () {
+      const host = document.createElement('div')
+      document.body.appendChild(host)
+      const root = createRoot(host)
+      try {
+        await act(async () => {
+          root.render(
+            <ThemeProvider>
+              <RosterDragGroup>
+                <DefensiveField
+                  positions={TEN}
+                  defense={{ SF: 1 }}
+                  display={() => '#7 Mookie Betts'}
+                  onPlace={() => undefined}
+                  onClear={() => undefined}
+                  onHelp={() => undefined}
+                  onClearAll={() => undefined}
+                />
+              </RosterDragGroup>
+            </ThemeProvider>
+          )
+        })
+        const field = host.querySelector('[data-testid="Defensive field"]')!
+        const viewport = host.querySelector(
+          '[data-testid="Defensive field viewport"]'
+        ) as unknown as { __reactLayoutHandler: (event: object) => void }
+        for (const height of [0, 330]) {
+          if (height > 0)
+            await act(async () => {
+              viewport.__reactLayoutHandler({
+                nativeEvent: { layout: { x: 0, y: 0, width: 360, height } }
+              })
+            })
+          const row = host.querySelector<HTMLElement>(
+            '[data-testid="Defense controls row"]'
+          )!
+          expect(row, `${height}`).not.equals(null)
+          for (const label of ['Defense help', 'Clear Defense']) {
+            const control = host.querySelector(`[aria-label="${label}"]`)!
+            expect(row.contains(control), label).equals(true)
+            expect(field.contains(control), label).equals(false)
+          }
+          expect(
+            row.compareDocumentPosition(field) &
+              Node.DOCUMENT_POSITION_FOLLOWING
+          ).not.equals(0)
+        }
+        const sf = host
+          .querySelector('[data-roster-target="defense-SF"]')!
+          .closest<HTMLElement>('[style*="left"]')!
+        expect([sf.style.left, sf.style.top]).deep.equals(['18%', '1%'])
+      } finally {
+        await act(async () => {
+          root.unmount()
+        })
+        host.remove()
+      }
+    })
   })
   it('draws Help and Clear on the field’s corners, or in a row above a field under 160 points, and Clear clears', async function () {
     const host = document.createElement('div')

@@ -2,6 +2,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asRosterEntry } from '../../common/api'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { lineupOf } from '../../common/scoring/lineupHistory'
 import { nextDecision } from '../../common/scoring/rules'
 import { applyAction } from '../../common/scoring/session'
@@ -14,7 +16,7 @@ import {
 } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { completeMotions, singleCorrection } from '../../test/scoringHelpers'
-import { scoringRoster } from '../../test/scoringSession'
+import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { advancePlayer } from '../field/fieldModel'
 import {
   addDevelopmentPlayer,
@@ -1164,5 +1166,47 @@ describe('a scorekeeper and a side left unseen', function () {
     expect(
       pitched.log.slice(stored.log.length).map(action => action.type)
     ).deep.equals(['pitch'])
+  })
+})
+
+describe('a dictated sentence before the rule choices are answered', function () {
+  it('keeps its prefix and reports "Answer the game\'s rule choices before scoring"', function () {
+    const initial = scoringSession(gameFixture)
+    initial.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+      awayRules: { presetId: 'ipride.A', rules: PRESETS['ipride.A'].rules },
+      pair: {
+        a: 'C',
+        b: 'A',
+        homeRuns: 'choose',
+        runLimit: 'off',
+        exhibition: false
+      }
+    })
+    expect(initial.gameData.rules.pending).deep.equals(['homeRuns'])
+    const roster = {
+      type: 'lineup' as const,
+      kind: 'roster' as const,
+      setup: setupOf(initial)
+    }
+    const next = completeMotions(
+      scoringReducer(
+        { ...initialScoringState(initial), presentationEnabled: false },
+        {
+          type: 'DICTATED',
+          transcript: 'Same lineup, then ball',
+          acceptedLineup: null,
+          actions: [roster, { type: 'pitch', call: 'B' }]
+        }
+      )
+    )
+    expect(next.dictation?.problem?.message).equals(
+      "Answer the game's rule choices before scoring"
+    )
+    expect(next.log.some(action => action.type === 'lineup')).equals(true)
+    expect(next.log.some(action => action.type === 'pitch')).equals(false)
+    expect(next.session.liveData.linescore.balls).equals(
+      initial.liveData.linescore.balls
+    )
   })
 })

@@ -182,13 +182,14 @@ describe('responsive field readability', function () {
       )
       expect(labels.length).equals(0)
       const named = createPlayers().filter(hasPlayerLabel)
-      expect(named.length).equals(11)
+      // Every template but the pitcher: the nine's, the runners and SF.
+      expect(named.length).equals(12)
       expect(named.some(player => player.id === 'P')).equals(false)
-      for (const id of ['R1', 'R2', 'R3', 'SS'])
+      for (const id of ['R1', 'R2', 'R3', 'SS', 'SF'])
         expect(named.some(player => player.id === id)).equals(true)
       expect(
         renderer.scene.findAllByProps({ name: 'jersey-number' }).length
-      ).equals(24)
+      ).equals(26)
     } finally {
       await renderer.unmount()
     }

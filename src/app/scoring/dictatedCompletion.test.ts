@@ -5212,3 +5212,128 @@ describe('a base an infielder took for the out', function () {
     expect(runs(done)).equals(0)
   })
 })
+
+describe('a sentence counted by the game’s rules', function () {
+  /** The kit's game under iPride C, with `change` over its switches, at `count`. */
+  function iprideGame(
+    count: [number, number] = [1, 1],
+    courtesyFoulsUsed = 0,
+    change: Partial<(typeof PRESETS)['ipride.C']['rules']> = {}
+  ): ScoringState {
+    const state = game()
+    const chain = {
+      presetId: 'ipride.C' as const,
+      rules: { ...PRESETS['ipride.C'].rules, ...change }
+    }
+    state.session.gameData.rules = rulesForGame({
+      homeRules: chain,
+      awayRules: chain
+    })
+    const line = state.session.liveData.linescore
+    line.balls = count[0]
+    line.strikes = count[1]
+    line.courtesyFoulsUsed = courtesyFoulsUsed
+    return state
+  }
+  const pitch = (call: 'F' | 'S' | 'U'): ScoringAction => ({
+    type: 'pitch',
+    call
+  })
+  const invented: ScoringAction = {
+    type: 'result',
+    eventType: 'field_out',
+    outBy: 'catch',
+    foulCaught: true
+  }
+  const filed = (state: ScoringState): string[] =>
+    state.session.liveData.plays.allPlays.map(p => p.result.eventType)
+
+  it('under iPride C, a foul-out sentence: “foul ball, he’s out” keeps no invented field_out for the next batter', function () {
+    const start = iprideGame([1, 2], 1)
+    const transcript = "Foul ball, he's out."
+    expect(
+      sentenceDefaults(start.session, [pitch('F'), invented], transcript)
+        .actions
+    ).deep.equals([pitch('F')])
+    const state = settle(sayAs(transcript, start, pitch('F'), invented))
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+    expect(state.session.liveData.linescore.strikes).equals(1)
+  })
+
+  it('under iPride C, a strikeout after the courtesy foul: “foul ball, foul ball, strike three”', function () {
+    const start = iprideGame([1, 2])
+    const said: ScoringAction[] = [
+      pitch('F'),
+      pitch('F'),
+      { type: 'result', eventType: 'strikeout' }
+    ]
+    expect(
+      sentenceDefaults(
+        start.session,
+        said,
+        'Foul ball. Foul ball, strike three.'
+      ).actions
+    ).deep.equals([pitch('F'), pitch('F')])
+    const state = settle(
+      sayAs('Foul ball. Foul ball, strike three.', start, ...said)
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+  })
+
+  it('under iPride C, a two-strike U: “he hits himself with the ball” is the strikeout, and the out sent after it is dropped', function () {
+    const start = iprideGame([1, 2])
+    const state = settle(
+      sayAs('He hits himself with the ball.', start, pitch('U'), invented)
+    )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.outs).equals(1)
+    expect(filed(state)).deep.equals(['strikeout'])
+  })
+
+  it('under iPride C, a sentence crossing a 5-run limit: “single, both runners score” is trimmed at the half', function () {
+    let state = iprideGame([1, 1], 0, {
+      homeRunLimit: null,
+      runsPerHalfInning: { runs: 5, innings: 'all', exemptLastAndExtra: false }
+    })
+    for (let run = 0; run < 4; run++)
+      state = settle(
+        say(
+          state,
+          { type: 'ballInPlay', contact: 'swing', homeRunKind: 'out-of-park' },
+          { type: 'result', eventType: 'home_run' }
+        )
+      )
+    expect(state.dictation?.problem).equals(undefined)
+    expect(state.session.liveData.linescore.teams.away.runs).equals(4)
+    const offense = state.session.liveData.linescore.offense
+    offense.second = playerRef(state.session, 6)
+    offense.third = playerRef(state.session, 7)
+    const said: ScoringAction[] = [
+      {
+        type: 'ballInPlay',
+        contact: 'swing',
+        trajectory: 'line_drive',
+        fielder: LF
+      },
+      { type: 'result', eventType: 'single' },
+      { type: 'runnerMovement', runner: 7, to: 'home' },
+      { type: 'runnerMovement', runner: 6, to: 'home' }
+    ]
+    const transcript = 'Single to left, both runners score.'
+    const done = sentenceDefaults(state.session, said, transcript)
+    expect(done.actions.at(-1)).deep.equals({
+      type: 'runnerMovement',
+      runner: 7,
+      to: 'home'
+    })
+    expect(done.leftOut).length(1)
+    expect(done.leftOut[0]).match(/ scoring$/)
+    const after = settle(sayAs(transcript, state, ...said))
+    expect(after.dictation?.problem).equals(undefined)
+    expect(after.session.liveData.linescore.teams.away.runs).equals(5)
+  })
+})

@@ -30,7 +30,7 @@ import {
   type Turn
 } from './interpreter'
 import { endpointFor, type ProviderKeys } from './models'
-import { type Scope, SCOPES } from './scopes'
+import { type Scope, SCOPES, type ScopeTools } from './scopes'
 import { type SttHandlers, SttSession } from './stt'
 
 /**
@@ -100,6 +100,8 @@ interface InFlight {
   /** The LLM this utterance goes to. */
   model: string
   scope: Scope
+  /** What the scope's `authorise` answered for this `start`: the game's own tools and rules. */
+  granted?: ScopeTools
   phase: Phase
   /** Audio that arrived while the `start` was being authorised. */
   held: Buffer[]
@@ -305,8 +307,9 @@ function serve(ws: WebSocket, actor: Actor, options: DictationOptions): void {
         {
           ...endpointFor(flight.model, config)!,
           model: flight.model,
-          tools: flight.scope.tools,
-          rosterTools: flight.scope.rosterTools,
+          tools: flight.granted?.tools ?? flight.scope.tools,
+          rosterTools: flight.granted?.rosterTools ?? flight.scope.rosterTools,
+          rules: flight.granted?.rules,
           cacheKey,
           log: exchange => {
             for (const line of dictationExchangeLines(
@@ -433,7 +436,7 @@ function serve(ws: WebSocket, actor: Actor, options: DictationOptions): void {
     }
     current = flight
     try {
-      await scope.authorise(options.db, actor, start.target)
+      flight.granted = await scope.authorise(options.db, actor, start.target)
     } catch (error) {
       const message =
         error instanceof HttpError && error.status === 404

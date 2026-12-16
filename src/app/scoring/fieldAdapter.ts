@@ -25,7 +25,7 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
   const label = (id: number): string =>
     id === SELF_PITCH_ID ? SELF_PITCH.fullName : (labels.get(id) ?? '')
   const players: FieldPlayer[] = []
-  // A position with no field template (softball's SF and EF) is not drawn.
+  // A position with no field template (EF, until M18) is not drawn.
   for (const position of positionsFor(rulesOf(session).rules)) {
     const ref = line.defense[position]
     if (ref == null) continue

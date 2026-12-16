@@ -20,6 +20,12 @@ import {
   SCORING_MENU,
   ScoringMenuLabel
 } from './ScoringMenuAppearance'
+import {
+  settledHeight,
+  settledTop,
+  useMenuPanel,
+  useMenuPanels
+} from './scoringMenuMotion'
 import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 
 export { PRIMARY_OUTCOMES }
@@ -44,8 +50,12 @@ export function OutcomePicker({
   doublePlays = [],
   onChoose,
   onDoublePlay,
-  onActive
-}: OutcomePickerProps): React.ReactElement {
+  onActive,
+  fill = false
+}: OutcomePickerProps & {
+  /** The picker is the deck's only contact control: it fills the column. */
+  fill?: boolean
+}): React.ReactElement {
   const theme = useTheme()
   const label = contactKind === 'bunt' ? 'Bunt in Play' : 'Swing in Play'
   const available = (value: string): boolean =>
@@ -78,9 +88,15 @@ export function OutcomePicker({
   useEffect(() => grace.clear, [grace])
   const main = useRef<HTMLDivElement>(null)
   const outPanel = useRef<HTMLDivElement>(null)
+  // The menu grows from this button as it opens, and its submenu from its
+  // row; each shrinks back as it closes, drawn as it last was. A submenu
+  // another takes the place of shrinks back to its own row as that one grows.
+  const modeDrawn = useMenuPanel(mode, main, 'right bottom')
+  const submenus = useMenuPanels(submenu, submenuTop, outPanel, 'right top')
   // Over the deck, as the native menu is: right-aligned with this button, its
   // submenu to its left, both inside the deck's width and so the field column.
-  const anchor = useMenuAnchor(mode != null, trigger)
+  // Kept as the menu goes, so it shrinks back where it stood.
+  const anchor = useMenuAnchor(modeDrawn != null, trigger)
   const menuBottom = anchor?.bottom ?? SCORING_MENU.bottom
   const panelWidth =
     anchor == null
@@ -101,9 +117,11 @@ export function OutcomePicker({
   useLayoutEffect(() => {
     if (submenu == null) return
     const measure = (): void => {
+      // Its height once grown, not as drawn: it is still growing in.
       const height =
-        outPanel.current?.getBoundingClientRect().height ??
-        SCORING_MENU.outPanelHeight
+        outPanel.current == null
+          ? SCORING_MENU.outPanelHeight
+          : settledHeight(outPanel.current)
       setSubmenuTop(top =>
         Math.max(12, Math.min(top, window.innerHeight - menuBottom - height))
       )
@@ -190,7 +208,7 @@ export function OutcomePicker({
           12,
           Math.min(
             window.innerHeight - menuBottom - SCORING_MENU.outPanelHeight,
-            item.getBoundingClientRect().top
+            settledTop(item, main.current)
           )
         )
       )
@@ -284,9 +302,11 @@ export function OutcomePicker({
   }
   return (
     <div
+      data-fill={fill ? 'true' : undefined}
       style={{
         flex: 1,
         minWidth: 0,
+        ...(fill ? { display: 'flex', flexDirection: 'column' } : {}),
         userSelect: 'none',
         WebkitUserSelect: 'none',
         WebkitTouchCallout: 'none'
@@ -324,7 +344,7 @@ export function OutcomePicker({
           position: 'relative',
           padding: '0 3px',
           width: '100%',
-          height: CONTROL_HEIGHT,
+          height: fill ? '100%' : CONTROL_HEIGHT,
           opacity: disabled ? 0.5 : 1,
           display: 'flex',
           flexDirection: 'column',
@@ -361,19 +381,23 @@ export function OutcomePicker({
         <ControlBackdrop kind="contact" />
         <ControlFace kind="contact" contact={contactKind} />
       </button>
-      {mode != null && (
+      {modeDrawn != null && (
         <>
-          <div
-            aria-label="Dismiss outcomes"
-            onClick={close}
-            style={{ position: 'fixed', inset: 0, zIndex: 19 }}
-          />
+          {mode != null && (
+            <div
+              aria-label="Dismiss outcomes"
+              onClick={close}
+              style={{ position: 'fixed', inset: 0, zIndex: 19 }}
+            />
+          )}
           <div
             ref={main}
             role="menu"
             aria-label={`${label} outcomes`}
+            aria-hidden={mode == null}
             style={{
               ...scoringMenuPanel,
+              pointerEvents: mode == null ? 'none' : undefined,
               position: 'fixed',
               zIndex: 20,
               right:
@@ -387,7 +411,7 @@ export function OutcomePicker({
               overflowY: 'auto'
             }}
           >
-            {(mode === 'drag' ? [...outcomes].reverse() : outcomes).map(
+            {(modeDrawn === 'drag' ? [...outcomes].reverse() : outcomes).map(
               value => (
                 <button
                   role="menuitem"
@@ -418,7 +442,7 @@ export function OutcomePicker({
                             window.innerHeight -
                               menuBottom -
                               SCORING_MENU.outPanelHeight,
-                            event.currentTarget.getBoundingClientRect().top
+                            settledTop(event.currentTarget, main.current)
                           )
                         )
                       )
@@ -438,22 +462,24 @@ export function OutcomePicker({
               )
             )}
           </div>
-          {submenu != null && (
+          {submenus.map(drawn => (
             <div
-              key={submenu}
+              key={drawn.value}
               role="menu"
               aria-label={
-                submenu === DOUBLE_PLAY
+                drawn.value === DOUBLE_PLAY
                   ? lstrings.scoring_double_play_menu
                   : 'Batter Out options'
               }
-              ref={outPanel}
+              aria-hidden={drawn.going}
+              ref={drawn.ref}
               style={{
                 ...scoringMenuPanel,
+                pointerEvents: drawn.going ? 'none' : undefined,
                 position: 'fixed',
                 zIndex: 20,
                 left: outLeft,
-                top: submenuTop,
+                top: drawn.place,
                 maxHeight: `calc(100dvh - ${menuBottom + 12}px)`,
                 overflowY: 'auto',
                 width: panelWidth ?? 'min(230px, 46vw)',
@@ -462,8 +488,8 @@ export function OutcomePicker({
                 gap: 0
               }}
             >
-              {submenu === DOUBLE_PLAY ? null : <OutTypeHeader />}
-              {(submenu === DOUBLE_PLAY
+              {drawn.value === DOUBLE_PLAY ? null : <OutTypeHeader />}
+              {(drawn.value === DOUBLE_PLAY
                 ? doublePlays
                 : OUT_TYPES.map(value => ({
                     key: value,
@@ -506,7 +532,7 @@ export function OutcomePicker({
                 </button>
               ))}
             </div>
-          )}
+          ))}
         </>
       )}
     </div>

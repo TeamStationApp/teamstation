@@ -1,5 +1,8 @@
 import { MAX_ASK_OPTIONS } from '../../common/api'
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame
+} from '../../common/gameRules/forGame'
 import {
   type BallInPlayAction,
   cleanAction,
@@ -30,6 +33,7 @@ import {
   type RosterTool,
   type SaidRosterCommand
 } from '../../common/scoring/rosterCommands'
+import { ruledOut, type RuledOutPlay } from '../../common/scoring/rules'
 import { DICTATION_VOCABULARY, heardAs } from '../../common/scoring/vocabulary'
 import { placesCalled, placeSections, placeTools } from './placeInstructions'
 
@@ -157,6 +161,12 @@ export interface InterpreterConfig {
   tools?: readonly Tool[]
   /** The scope's roster tools, offered beside its scoring tools. Absent means none. */
   rosterTools?: readonly RosterTool[]
+  /**
+   * The game's rules, which the scope read for this utterance. The tools
+   * fall back to these rules' schema, and a call naming a play they turn off
+   * is dropped. Absent means Baseball's.
+   */
+  rules?: GameRulesForGame
   fetch?: typeof fetch
   /**
    * One model round: the prompt it was shown and the tool calls it returned.
@@ -1456,7 +1466,10 @@ export class Interpretation {
     const options = args?.options
     const roster =
       args?.about === 'roster' ||
-      (this.config.tools ?? toolSchema(BASEBALL_GAME_RULES)).length === 0 ||
+      (
+        this.config.tools ??
+        toolSchema(this.config.rules ?? BASEBALL_GAME_RULES)
+      ).length === 0 ||
       (Array.isArray(options) &&
         options.some(
           (option: { actions?: unknown } | null) =>
@@ -1582,6 +1595,12 @@ export class Interpretation {
       }
       if ('command' in cleaned) {
         this.roster.push(cleaned.command)
+        kept++
+        continue
+      }
+      const off = offPlay(cleaned.action, this.config.rules)
+      if (off != null) {
+        this.dropped.push({ code: 'illegal', message: off })
         kept++
         continue
       }
@@ -1784,9 +1803,10 @@ export class Interpretation {
   /** Every tool this conversation offers, by name. */
   private toolNames(): ReadonlySet<string> {
     return new Set([
-      ...(this.config.tools ?? toolSchema(BASEBALL_GAME_RULES)).map(
-        tool => tool.name
-      ),
+      ...(
+        this.config.tools ??
+        toolSchema(this.config.rules ?? BASEBALL_GAME_RULES)
+      ).map(tool => tool.name),
       ...this.rosterNames(),
       ASK_SCORER.function.name,
       UNDO.function.name
@@ -1960,7 +1980,8 @@ export class Interpretation {
         tools: [
           ...asOpenAiTools(
             placeTools(
-              this.config.tools ?? toolSchema(BASEBALL_GAME_RULES),
+              this.config.tools ??
+                toolSchema(this.config.rules ?? BASEBALL_GAME_RULES),
               this.transcript
             )
           ),
@@ -2018,7 +2039,8 @@ export class Interpretation {
         tool_choice: this.required ? { type: 'any' } : { type: 'auto' },
         tools: [
           ...placeTools(
-            this.config.tools ?? toolSchema(BASEBALL_GAME_RULES),
+            this.config.tools ??
+              toolSchema(this.config.rules ?? BASEBALL_GAME_RULES),
             this.transcript
           ),
           ...(this.config.rosterTools ?? []),
@@ -2057,6 +2079,56 @@ export class Interpretation {
 }
 
 /** A runner's move as a key: who, what kind, to where, out or not. */
+/** The play an action is, by `ruledOut`'s names, when the rules can turn it off. */
+function playOf(action: ScoringAction): RuledOutPlay | undefined {
+  if (action.type === 'baseRunning') return BASE_RUNNING_PLAY[action.kind]
+  if (action.type === 'batteryEvent') return BATTERY_PLAY[action.kind]
+  if (action.type === 'result' && action.eventType === 'strikeout')
+    return 'Dropped Third Strike'
+  return undefined
+}
+
+const BASE_RUNNING_PLAY: Record<string, RuledOutPlay> = {
+  steal: 'Steal',
+  caught_stealing: 'Caught Stealing',
+  defensive_indifference: 'Defensive Indifference',
+  pickoff: 'Picked Off',
+  pickoff_safe: 'Safe from Pickoff'
+}
+
+const BATTERY_PLAY: Record<string, RuledOutPlay> = {
+  wild_pitch: 'Wild Pitch',
+  passed_ball: 'Passed Ball',
+  balk: 'Balk'
+}
+
+/** How a play the rules turn off is named to the scorer. */
+const OFF_WORDS: Record<RuledOutPlay, string> = {
+  Steal: 'Stealing',
+  'Caught Stealing': 'Stealing',
+  'Defensive Indifference': 'Stealing',
+  'Picked Off': 'A pickoff',
+  'Safe from Pickoff': 'A pickoff',
+  'Wild Pitch': 'A wild pitch',
+  'Passed Ball': 'A passed ball',
+  Balk: 'A balk',
+  'Dropped Third Strike': 'A dropped third strike'
+}
+
+/**
+ * Why an action is dropped: "<Play> is off in this game." when it is a play
+ * the game's rules turn off, else undefined. Baseball's rules turn none off.
+ */
+export function offPlay(
+  action: ScoringAction,
+  rules: GameRulesForGame | undefined
+): string | undefined {
+  if (rules == null) return undefined
+  const play = playOf(action)
+  if (play == null || !ruledOut(rules.rules).includes(play)) return undefined
+  return `${OFF_WORDS[play]} is off in this game.`
+}
+
 function moveOf(action: ScoringAction): string | undefined {
   if (action.type === 'runnerMovement')
     return `move ${action.runner} ${action.to} ${action.out === true}`

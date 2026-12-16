@@ -7,6 +7,8 @@ import {
   View
 } from 'react-native'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { positionsFor } from '../../common/scoring/state'
 import { defensiveRosterLabel, defensiveRosterName } from './currentSetup'
 import type { PlayerDraft } from './playerDraft'
 import { PlayerEntrySheet } from './PlayerEntrySheet'
@@ -14,12 +16,7 @@ import { byJersey } from './rosterOrder'
 import { scoringPlayerCardStyle } from './ScoringPlayerCard'
 import { ScoringButton, ScoringSheet } from './ScoringSheet'
 import { useScoringSheetTheme } from './scoringSheetTheme'
-import {
-  ALL_POSITIONS,
-  type Position,
-  type ScoringSessionState,
-  type Side
-} from './scoringTypes'
+import type { Position, ScoringSessionState, Side } from './scoringTypes'
 
 export const DEFENSIVE_POSITION_NAMES: Record<Position, string> = {
   P: 'pitcher',
@@ -68,8 +65,9 @@ export function DefensiveRosterSheet({
   const shown = useRef(false)
   const team = session.liveData.boxscore.teams[side]
   const names = session.gameData.players
+  const fielding = positionsFor(rulesOf(session).rules)
   const fieldPosition = (id: number): Position | undefined =>
-    ALL_POSITIONS.find(slot => team.defense[slot] === id)
+    fielding.find(slot => team.defense[slot] === id)
   const ordered = byJersey(team.players, names)
   const groups = [
     { title: 'Bench', ids: ordered.filter(id => fieldPosition(id) == null) },
@@ -212,6 +210,7 @@ export function DefensiveRosterSheet({
           onAdd={async draft => {
             await onAddPlayer(draft)
           }}
+          offeredPositions={fielding}
           onAddPlaceholders={onAddPlaceholders}
         />
       )}

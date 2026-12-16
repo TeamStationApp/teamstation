@@ -858,4 +858,23 @@ describe('game plans (GET and PUT /games/:gameId/plans)', function () {
       })
     ).throws()
   })
+
+  it('stores a Baseball game’s plan holding only SF off, and reads it off', async function () {
+    const side = await saved(game, {
+      enabled: true,
+      innings: 3,
+      rows: [{ player: SORIANO, cells: ['SF', '', 'SF'] }]
+    })
+    expect(side.plan?.enabled).equals(false)
+    expect(
+      (
+        await f.h.db
+          .selectFrom('game_plans')
+          .select('enabled')
+          .where('game_id', '=', game)
+          .executeTakeFirstOrThrow()
+      ).enabled
+    ).equals(false)
+    expect((await plans(game)).home?.plan?.enabled).equals(false)
+  })
 })

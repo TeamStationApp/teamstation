@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
+import {
+  BASEBALL_GAME_RULES,
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { ACTION_TYPES, toolSchema } from '../../common/scoring/actions'
 import { unplacedCaughtFoul } from '../../common/scoring/caughtFoul'
 import { PITCH_TYPE_NAMES } from '../../common/scoring/pitchType'
@@ -24,6 +29,7 @@ import {
   Interpretation,
   type InterpreterConfig,
   MAX_FOLLOW_UPS,
+  offPlay,
   RESULT_MISSING,
   ROSTER_NOT_ASKED,
   sentenceRules,
@@ -3211,5 +3217,133 @@ describe('where the ball went and the pitch, in the prompt', function () {
       expect(PLACE_INSTRUCTIONS, word).includes(word)
     // No two-letter pitch code, which reads like a player tag.
     expect(PLACE_INSTRUCTIONS).not.match(/pitchType\s+[A-Z]{2}\b/)
+  })
+})
+
+describe("the plays a game's rules turn off", function () {
+  const iPride: GameRulesForGame = rulesForGame({
+    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+  })
+  const runner = `On second: Ian K. #9 ${writtenTag(3)}.`
+
+  it('drops a steal in an iPride game with "Stealing is off in this game." and keeps the rest', async function () {
+    const { fetch } = provider([
+      call('c1', 'pitch', { call: 'B' }),
+      call('c2', 'baseRunning', {
+        kind: 'steal',
+        runner: tagOf(3),
+        to: '3B'
+      })
+    ])
+    const turn = await new Interpretation(
+      config(fetch, { rules: iPride }),
+      runner,
+      'Ball, and he steals third.'
+    ).start()
+    expect(turn).deep.equals({
+      kind: 'actions',
+      actions: [{ type: 'pitch', call: 'B' }],
+      dropped: [{ code: 'illegal', message: 'Stealing is off in this game.' }]
+    })
+  })
+
+  it('keeps the same steal in a Baseball game, and with no rules given', async function () {
+    for (const rules of [BASEBALL_GAME_RULES, undefined]) {
+      const { fetch } = provider([
+        call('c1', 'baseRunning', {
+          kind: 'steal',
+          runner: tagOf(3),
+          to: '3B'
+        })
+      ])
+      const turn = await new Interpretation(
+        config(fetch, { rules }),
+        runner,
+        'He steals third.'
+      ).start()
+      expect(turn).deep.equals({
+        kind: 'actions',
+        actions: [{ type: 'baseRunning', kind: 'steal', runner: 3, to: '3B' }],
+        dropped: []
+      })
+    }
+  })
+
+  it('names each play the rules turn off', function () {
+    const off = (action: object): string | undefined =>
+      offPlay(action as Parameters<typeof offPlay>[0], iPride)
+    for (const kind of ['steal', 'caught_stealing', 'defensive_indifference'])
+      expect(off({ type: 'baseRunning', kind, runner: 3 })).equals(
+        'Stealing is off in this game.'
+      )
+    for (const kind of ['pickoff', 'pickoff_safe'])
+      expect(off({ type: 'baseRunning', kind, runner: 3 })).equals(
+        'A pickoff is off in this game.'
+      )
+    expect(off({ type: 'batteryEvent', kind: 'wild_pitch' })).equals(
+      'A wild pitch is off in this game.'
+    )
+    expect(off({ type: 'batteryEvent', kind: 'passed_ball' })).equals(
+      'A passed ball is off in this game.'
+    )
+    expect(off({ type: 'batteryEvent', kind: 'balk' })).equals(
+      'A balk is off in this game.'
+    )
+    expect(off({ type: 'result', eventType: 'strikeout' })).equals(
+      'A dropped third strike is off in this game.'
+    )
+    // What the rules keep: the illegal pitch, a pitch, a hit.
+    expect(off({ type: 'batteryEvent', kind: 'illegal_pitch' })).equals(
+      undefined
+    )
+    expect(off({ type: 'pitch', call: 'F' })).equals(undefined)
+    expect(off({ type: 'result', eventType: 'single' })).equals(undefined)
+    // Baseball turns none off.
+    expect(
+      offPlay(
+        { type: 'baseRunning', kind: 'steal', runner: 3 },
+        BASEBALL_GAME_RULES
+      )
+    ).equals(undefined)
+  })
+
+  it("offers the model the game's own tools when the scope gave none", async function () {
+    const { fetch, sent } = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(
+      config(fetch, { rules: iPride }),
+      'ctx',
+      'Ball.'
+    ).start()
+    const names = sent[0].body.tools.map(tool => tool.function.name)
+    expect(names).not.includes('baseRunning')
+    expect(names).includes('pitch')
+    const pitch = toolSchema(iPride).find(tool => tool.name === 'pitch')!
+    expect(JSON.stringify(sent[0].body.tools)).includes(
+      JSON.stringify(pitch.description)
+    )
+    // Baseball's, with no rules.
+    const baseball = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(config(baseball.fetch), 'ctx', 'Ball.').start()
+    expect(
+      baseball.sent[0].body.tools.map(tool => tool.function.name)
+    ).includes('baseRunning')
+  })
+
+  it('does not repeat the rules line the context already sends', async function () {
+    const context =
+      'Rules: iPride C.\nNot in this game: Steal.\nTop of the 1st.'
+    expect(gamePrompt(context)).equals(`GAME\n${context}`)
+    const { fetch, sent } = provider([call('c1', 'pitch', { call: 'B' })])
+    await new Interpretation(
+      config(fetch, { rules: iPride }),
+      context,
+      'Ball.'
+    ).start()
+    const prompt = sent[0].body.messages
+      .map(message => message.content ?? '')
+      .join('\n')
+    expect(prompt.split('Rules: iPride C.')).to.have.length(2)
+    expect(prompt.split('Not in this game:')).to.have.length(2)
   })
 })
