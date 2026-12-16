@@ -1227,7 +1227,8 @@ export function teamRoutes(
         db,
         gameId,
         game.division_id,
-        scopes
+        scopes,
+        rows
       )
       // Whose page a line may open: nobody's for a withdrawn line or a pool
       // player the viewer could not already see.
@@ -1360,7 +1361,9 @@ async function averagesToDate(
   db: Kysely<Database>,
   gameId: string,
   divisionId: string | null,
-  scopes: VisibleScopes
+  scopes: VisibleScopes,
+  /** The game's own lines, as the box score read them. */
+  lines: readonly StatRowWithGame[]
 ): Promise<Map<string, number>> {
   const game = await db
     .selectFrom('games')
@@ -1416,11 +1419,7 @@ async function averagesToDate(
   // counts in, so a batter who changed teams between two divisions is not
   // given the sum of both.
   const out = new Map<string, number>()
-  const [, , lines] = await Promise.all([
-    read(home),
-    read(away),
-    statRows(db, { gameId })
-  ])
+  await Promise.all([read(home), read(away)])
   for (const line of lines) {
     if (out.has(line.userId)) continue
     const average = (

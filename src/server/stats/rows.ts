@@ -99,16 +99,34 @@ export async function statRows(
   const lineDivision = countedDivision('line_member')
   const people =
     filter.userIds ?? (filter.userId == null ? null : [filter.userId])
-  // A person's read meets only the teams they have lines for.
+  // The set is narrowed to the teams the read can meet: a person's read the
+  // teams they have lines for; a read of some teams' games (`teamIds`, any
+  // game either played) every team of those games; one game's read its two
+  // teams.
+  const teamIds = filter.teamIds
+  const gameId = filter.gameId
   const elsewhere = await elsewhereDivisions(db, {
-    ...filter,
+    divisionId: filter.divisionId,
+    gameId,
+    teamId: filter.teamId,
     teamsOf:
-      people == null
-        ? null
-        : sql`select distinct person_line.team_id from game_player_stats person_line
+      people != null
+        ? sql`select distinct person_line.team_id from game_player_stats person_line
             join gumbo_ids person_gumbo on person_gumbo.gumbo_id = person_line.gumbo_id
            where person_gumbo.user_id = any(${people}::text[])
              and person_line.team_id is not null`
+        : teamIds != null
+          ? sql`select team_game.home_team_id from games team_game
+               where team_game.home_team_id = any(${teamIds}::text[])
+                  or team_game.away_team_id = any(${teamIds}::text[])
+              union
+              select team_game.away_team_id from games team_game
+               where team_game.home_team_id = any(${teamIds}::text[])
+                  or team_game.away_team_id = any(${teamIds}::text[])`
+          : gameId != null
+            ? sql`select unnest(array[one_game.home_team_id, one_game.away_team_id])
+                from games one_game where one_game.id = ${gameId}`
+            : null
   })
   let query = db
     .selectFrom('game_player_stats')

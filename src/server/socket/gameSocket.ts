@@ -1071,19 +1071,25 @@ export function attachGameSocket(
       )
     }
     // With the division each team counts the game in, which may be another
-    // than the one it is filed in (`statDivision`).
+    // than the one it is filed in (`statDivision`): only group screens read
+    // it, and none hears a game-only post notice.
+    const forGroups =
+      !(gameOnly && payload.byPost === true) &&
+      asked.some(({ screen }) => screen.scope === 'group')
     const row =
       gameId == null
         ? undefined
         : await db
             .selectFrom('games')
-            .select([
-              'home_team_id',
-              'away_team_id',
-              'division_id',
-              statDivision(sql.ref('games.home_team_id')).as('homeDivisionId'),
-              statDivision(sql.ref('games.away_team_id')).as('awayDivisionId')
-            ])
+            .select(['home_team_id', 'away_team_id', 'division_id'])
+            .$if(forGroups, query =>
+              query.select([
+                statDivision(sql.ref('games.home_team_id')).as(
+                  'homeDivisionId'
+                ),
+                statDivision(sql.ref('games.away_team_id')).as('awayDivisionId')
+              ])
+            )
             .where('id', '=', gameId)
             .executeTakeFirst()
     const game: GameScope | undefined =

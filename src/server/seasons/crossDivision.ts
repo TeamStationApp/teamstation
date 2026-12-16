@@ -80,11 +80,13 @@ export interface ElsewhereScope {
  * The seasons of two divisions or more, as an `array(...)` worked out before
  * the statement that reads it, so those seasons are looked up by index: with
  * `divisionId` or `gameId`, only that division's or game's season, read by
- * key; otherwise every one.
+ * key; with `teams` (an array of team ids), the seasons those teams play in;
+ * otherwise every one.
  */
 function seasonsOfTwo(
   divisionId: string | null | undefined,
-  gameId: string | null | undefined
+  gameId: string | null | undefined,
+  teams: RawBuilder<unknown> | null
 ): RawBuilder<string[]> {
   const own =
     divisionId != null
@@ -95,6 +97,15 @@ function seasonsOfTwo(
                join divisions counted_own on counted_own.id = counted_played.division_id
               where counted_played.id = ${gameId}`
         : null
+  // A season of one division sends no line elsewhere: the set's `having`
+  // drops it, so the teams' seasons need no count.
+  if (own == null && teams != null)
+    return sql<
+      string[]
+    >`array(select distinct team_division.season_id from division_teams team_member
+      join divisions team_division on team_division.id = team_member.division_id
+     where team_member.active and team_division.season_id is not null
+       and team_member.team_id = any(${teams}))`
   if (own == null)
     return sql<
       string[]
@@ -160,7 +171,17 @@ export function elsewhereQuery(
                }
                -- A list worked out before the rest, so the seasons of two
                -- divisions or more are looked up by index.
-               and counted_game.season_id = any(${seasonsOfTwo(divisionId, gameId)})
+               and counted_game.season_id = any(${seasonsOfTwo(
+                 divisionId,
+                 gameId,
+                 teamId != null
+                   ? sql`array[${teamId}]::text[]`
+                   : teamIds != null
+                     ? sql`${[...teamIds]}::text[]`
+                     : teamsOf != null
+                       ? sql`array(${teamsOf})`
+                       : null
+               )})
              group by counted_member.team_id, counted_game.id
             having min(counted_member.division_id) <> counted_game.id) elsewhere
       join divisions counted_division on counted_division.id = elsewhere.id`
@@ -203,12 +224,16 @@ export function statDivisionOn(
 
 /**
  * The division a line counts in, read from `statDivisionJoin` under `alias`:
- * its team's, else the game's (`statDivision`).
+ * its team's, else the game's (`statDivision`). Pass the same `gameDivision`
+ * as to `statDivisionOn`.
  */
-export function countedDivision(alias: string): RawBuilder<string | null> {
+export function countedDivision(
+  alias: string,
+  gameDivision: Expression<unknown> = sql.ref('games.division_id')
+): RawBuilder<string | null> {
   return sql<
     string | null
-  >`coalesce(${sql.ref(`${alias}.id`)}, games.division_id)`
+  >`coalesce(${sql.ref(`${alias}.id`)}, ${gameDivision})`
 }
 
 /**
@@ -217,15 +242,21 @@ export function countedDivision(alias: string): RawBuilder<string | null> {
  * the same season. A division with no season lists only its own games, and
  * an empty list lists none.
  *
- * Each arm compares an indexed column of `games` with a fixed list, so only
- * the divisions' own teams' games are checked for their season.
+ * Each arm compares an indexed column of `games` with a fixed list: the
+ * second only games filed in the divisions' seasons, of their own teams, so
+ * only those are checked for their season.
  */
 export function listedIn(divisionIds: readonly string[]): RawBuilder<SqlBool> {
   const ids = [...divisionIds]
   const teams = sql`array(select team_id from division_teams
     where division_id = any(${ids}::text[]) and active)`
+  const seasonDivisions = sql`array(select listed_sibling.id
+      from divisions listed_own
+      join divisions listed_sibling on listed_sibling.season_id = listed_own.season_id
+     where listed_own.id = any(${ids}::text[]))`
   return sql<SqlBool>`(games.division_id = any(${ids}::text[])
-    or ((games.home_team_id = any(${teams}) or games.away_team_id = any(${teams}))
+    or (games.division_id = any(${seasonDivisions})
+      and (games.home_team_id = any(${teams}) or games.away_team_id = any(${teams}))
       and exists (select 1 from division_teams listed_member
         join divisions listed_division on listed_division.id = listed_member.division_id
         join divisions listed_game on listed_game.id = games.division_id

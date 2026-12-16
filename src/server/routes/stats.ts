@@ -40,9 +40,11 @@ import { readerOf } from '../users/readerNames'
  * A player's stats by division and for their career, a division's standings, and
  * the plays behind any of it.
  *
- * Every figure can be opened: `/players/:userId/plays` returns the plays a
- * number was worked out from, so a total is never something a viewer has to
- * take on trust.
+ * A figure can be opened: `/players/:userId/plays` returns the plays a number
+ * was worked out from, so a total is never something a viewer has to take on
+ * trust. The plays route takes no team, so a figure read with both a team and
+ * a division (that team's lines from games filed in the division, the box
+ * score's Player link) is the one it does not reproduce.
  */
 export function statsRoutes(
   db: Kysely<Database>,
@@ -144,6 +146,23 @@ export function statsRoutes(
         if (row.teamId != null) teams.set(row.teamId, row.teamName ?? 'Team')
         const played = yearOf(row.startAt)
         if (played != null) years.add(played)
+      }
+      // A team and a division keep that team's lines from games filed in the
+      // division, which count in another (the box score's Player link): the
+      // asked division is then among the choices, so the filter shows it.
+      if (
+        divisionId != null &&
+        teamId != null &&
+        !divisions.has(divisionId) &&
+        chosen.some(row => row.gameDivisionId === divisionId)
+      ) {
+        const asked = await db
+          .selectFrom('divisions')
+          .select(['name', 'year'])
+          .where('id', '=', divisionId)
+          .executeTakeFirst()
+        if (asked != null)
+          divisions.set(divisionId, { name: asked.name, year: asked.year })
       }
 
       res.json({

@@ -7718,7 +7718,10 @@ export function openApiDocument(version: string): OpenApiDocument {
               description:
                 "Only plays that count in this division: a play counts where its team's " +
                 `line does, and ${COUNTED_IN}. Each play's \`divisionId\` is the ` +
-                'division it counts in'
+                'division it counts in. This route takes no team, so a stats figure ' +
+                'read with a team as well as a division, which also keeps that ' +
+                "team's lines from games filed in the division, has no plays here " +
+                'for those games'
             },
             {
               name: 'eventType',

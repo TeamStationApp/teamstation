@@ -319,7 +319,9 @@ export async function statSplits(
                   opponentId
                 )
             )
-          : allowed != null
+          : // A division's read is bounded by the division already, a smaller
+            // set than the teams of every game the reader sees.
+            allowed != null && filter.divisionId == null
             ? gameTeams(() => allowed)
             : null
   const scope = {

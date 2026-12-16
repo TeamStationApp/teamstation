@@ -154,6 +154,7 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
       expect(await listed(b, gameId)).equals(true)
     }
   })
+  await web.m.takeScreenshot(ctx.artifact('cross-division-schedule-after.png'))
 
   // The child's line in it counts in C's stats.
   await tap(web, 'Stats', 'tab')
