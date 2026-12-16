@@ -11,8 +11,8 @@ import { settingRowStyles } from './settingRowStyles'
  * What a rule says under its row: where its value comes from (a compact
  * badge) and its rulebook reference on the first line, with Reset at the
  * end of it when the level overrides the rule; then a line explaining the
- * rule, and for a rule that cannot be changed here, why. The first line
- * wraps: the reference, then Reset, move under the badge when it is full.
+ * rule, and for a rule that cannot be changed here, why. Reset keeps the
+ * line's right end; the reference moves under the badge when it is full.
  */
 export function SettingRuleMeta({
   badge,
@@ -36,8 +36,10 @@ export function SettingRuleMeta({
   return (
     <View style={styles.meta}>
       <View style={styles.line}>
-        <Badge compact label={badge.label} tone={badge.tone} />
-        {reference != null && <Text style={styles.hint}>{reference}</Text>}
+        <View style={styles.source}>
+          <Badge compact label={badge.label} tone={badge.tone} />
+          {reference != null && <Text style={styles.hint}>{reference}</Text>}
+        </View>
         {onReset != null && (
           <Button
             label={lstrings.game_rules_reset}
@@ -47,6 +49,7 @@ export function SettingRuleMeta({
                 : sprintf(lstrings.game_rules_reset_named, resetLabel)
             }
             kind="text"
+            compact
             textColor={theme.linkTextColor}
             style={styles.reset}
             onPress={onReset}
@@ -67,11 +70,19 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   line: {
     flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: theme.rem(0.5)
+  },
+  source: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row' as const,
     flexWrap: 'wrap' as const,
     alignItems: 'center' as const,
     gap: theme.rem(0.5)
   },
-  reset: { marginLeft: 'auto' as const },
+  /** The text button's label sits at the row's right edge, as a value does. */
+  reset: { paddingHorizontal: 0 },
   hint: {
     color: theme.secondaryTextColor,
     fontFamily: theme.regularTextFont,

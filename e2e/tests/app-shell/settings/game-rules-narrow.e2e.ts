@@ -44,7 +44,9 @@ async function fits(page: RulesPage, titles: string[]): Promise<void> {
         ...document.querySelectorAll('[role="button"][aria-label^="Increase "]')
       ].map(node => node.parentElement!)
     ].map(node => ({
-      name: node.getAttribute('aria-label') ?? node.textContent ?? '',
+      name: node.hasAttribute('aria-label')
+        ? String(node.getAttribute('aria-label'))
+        : String(node.textContent),
       inside: inside(node, node.parentElement!)
     }))
     const leaves = [...document.querySelectorAll<HTMLElement>('div, span')]
@@ -100,13 +102,16 @@ async function narrowScreens(ctx: HarnessContext): Promise<void> {
         const pills = await phone.web!.page.evaluate(() => ({
           hide: document.querySelectorAll('[aria-label^="Hide "]').length,
           show: document.querySelectorAll('[aria-label^="Show "]').length,
-          reset: document
-            .querySelector('[aria-label="Reset Home run limit"]')
-            ?.getBoundingClientRect().bottom
+          reset: (() => {
+            const node = document.querySelector(
+              '[aria-label="Reset Home run limit"]'
+            )
+            return node == null ? 875 : node.getBoundingClientRect().bottom
+          })()
         }))
         expect(pills.hide).equals(SECTIONS.length)
         expect(pills.show).equals(0)
-        expect(pills.reset ?? Infinity).lessThanOrEqual(874)
+        expect(pills.reset).lessThanOrEqual(874)
       }
     },
     phone.m

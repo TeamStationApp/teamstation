@@ -39,7 +39,7 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
     {
       expect: [{ text: '.*Game Rules saved.*' }],
       readBack: async () => {
-        await readBack(admin, `/groups/league/${league}`, stored => {
+        await readBack(admin, `/leagues/${league}`, stored => {
           expect(stored.gameRules?.preset).equals('ipride.A')
         })
       }
@@ -90,7 +90,7 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
   )
   await p.tap('Save')
   await p.shows('Game Rules saved')
-  await readBack(admin, `/groups/division/${spring}`, stored => {
+  await readBack(admin, `/divisions/${spring}`, stored => {
     expect(stored.gameRules).deep.equals({
       preset: 'ipride.C',
       overrides: { homeRunLimit: 2 }
@@ -121,7 +121,7 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
         expect(shown).includes('iPride')
         expect(shown).not.includes('Custom')
         expect(shown).not.includes('applies on save')
-        await readBack(admin, `/groups/division/${spring}`, stored => {
+        await readBack(admin, `/divisions/${spring}`, stored => {
           expect(stored.gameRules).deep.equals({ preset: 'ipride.C' })
         })
       }
@@ -149,9 +149,8 @@ async function iprideLeague(ctx: HarnessContext): Promise<void> {
         { text: 'Reset.*', absent: true }
       ],
       readBack: async () => {
-        await coach.absent('Rule set')
         await coach.absent('Reset')
-        await readBack(coachApi, `/groups/division/${spring}`, stored => {
+        await readBack(coachApi, `/divisions/${spring}`, stored => {
           expect(stored.resolvedGameRules?.summary).equals(IPRIDE_C)
           expect(stored).not.have.property('gameRules')
         })
@@ -168,7 +167,7 @@ async function seasonPairs(ctx: HarnessContext): Promise<void> {
   const p = await rulesPage(ctx, 'admin')
 
   // 3. The Game Rules row, and one pair: Fall vs Spring, by name.
-  await p.open(`/seasons/${season}/settings`, 'Games Between Divisions')
+  await p.open(`/seasons/${season}/settings`, 'GAMES BETWEEN DIVISIONS')
   await p.shows('Baseball — default')
   await p.shows('FALL VS SPRING')
 

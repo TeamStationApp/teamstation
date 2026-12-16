@@ -141,11 +141,10 @@ export async function rulesPage(
   const rule = async (key: string): Promise<string> => {
     const id = `game-rule-${key}`
     if (page != null)
-      return await page.evaluate(
-        (css: string) =>
-          document.querySelector<HTMLElement>(css)?.innerText ?? '',
-        `[data-testid="${id}"]`
-      )
+      return await page.evaluate((css: string) => {
+        const node = document.querySelector<HTMLElement>(css)
+        return node == null ? '' : node.innerText
+      }, `[data-testid="${id}"]`)
     await m.scrollUntilVisible({ element: { id }, timeout: 20000 })
     const node = flat((await m.hierarchy()) as Flat).find(one => one.id === id)
     return node == null ? '' : words(node)
