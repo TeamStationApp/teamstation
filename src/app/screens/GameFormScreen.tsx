@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Pressable, Switch, Text, View } from 'react-native'
+import {
+  ActivityIndicator,
+  Pressable,
+  StyleSheet,
+  Switch,
+  Text,
+  View
+} from 'react-native'
 
 import type { GameDivision, TeamStationClient } from '../../common/api'
 import type { EventType } from '../../common/eventInfo'
@@ -17,6 +24,7 @@ import { EventTypeRow } from '../components/EventTypeRow'
 import { EventVenueFields } from '../components/EventVenueFields'
 import { useBackOverride } from '../components/headerSlot'
 import { ListRow } from '../components/ListRow'
+import { RadioMark } from '../components/RadioMark'
 import { useTitleHandoff } from '../components/useTitleHandoff'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { offlineCreateFailure } from '../sync/useOffline'
@@ -614,9 +622,9 @@ export function GameFormScreen({
   const countsShown =
     counts?.options.length === 2 &&
     counts.options[0].divisionId !== counts.options[1].divisionId
-  // Two names too long to share the capsule's line stack, one choice a row,
-  // so neither is cut short; a name longer than a row wraps.
-  const countsStacked =
+  // Two names too long to share the capsule's line are a list of rows, one
+  // choice a row, so neither is cut short; a name longer than a row wraps.
+  const countsRows =
     countsShown &&
     counts.options.some(option => option.name.length > COUNTS_SHARED_NAME)
   const countsMovable = counts?.canMove === true && counts.movable
@@ -766,17 +774,18 @@ export function GameFormScreen({
                 <View testID="counts-in" style={styles.counts}>
                   <Text style={styles.countsLabel}>COUNTS IN</Text>
                   <View style={styles.choicesRow}>
-                    {/* PlayerForm's radio pill: one filled capsule. */}
+                    {/* PlayerForm's radio pill, one filled capsule, for two
+                        names that share its line; rows, the chosen one
+                        marked, for names too long to. */}
                     <View
                       accessibilityRole="radiogroup"
                       accessibilityLabel="Counts in"
                       style={[
-                        styles.choices,
-                        countsStacked && styles.choicesStacked,
+                        countsRows ? styles.choiceRows : styles.choices,
                         !countsEditable && styles.inert
                       ]}
                     >
-                      {counts.options.map(option => {
+                      {counts.options.map((option, index) => {
                         const chosen = option.divisionId === counts.divisionId
                         // The one it counts in, or one the caller may move
                         // it to.
@@ -799,22 +808,43 @@ export function GameFormScreen({
                               if (!chosen)
                                 moveDivision(option).catch(() => undefined)
                             }}
-                            style={({ pressed }) => [
-                              styles.choice,
-                              countsStacked && styles.choiceStacked,
-                              chosen
-                                ? styles.chosen
-                                : pressed && styles.choicePressed
-                            ]}
+                            style={({ pressed }) =>
+                              countsRows
+                                ? [
+                                    styles.choiceRow,
+                                    index > 0 && styles.choiceRowDivider,
+                                    pressed && styles.pressed
+                                  ]
+                                : [
+                                    styles.choice,
+                                    chosen
+                                      ? styles.chosen
+                                      : pressed && styles.choicePressed
+                                  ]
+                            }
                           >
-                            <Text
-                              style={[
-                                styles.choiceLabel,
-                                chosen && styles.chosenLabel
-                              ]}
-                            >
-                              {option.name}
-                            </Text>
+                            {countsRows ? (
+                              <>
+                                <Text style={styles.choiceRowLabel}>
+                                  {option.name}
+                                </Text>
+                                <RadioMark
+                                  testID={
+                                    chosen ? 'counts-mark-on' : 'counts-mark'
+                                  }
+                                  on={chosen}
+                                />
+                              </>
+                            ) : (
+                              <Text
+                                style={[
+                                  styles.choiceLabel,
+                                  chosen && styles.chosenLabel
+                                ]}
+                              >
+                                {option.name}
+                              </Text>
+                            )}
                           </Pressable>
                         )
                       })}
@@ -1249,8 +1279,27 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.rem(1.25),
     backgroundColor: theme.pillBackground
   },
-  choicesStacked: { flexDirection: 'column' },
-  choiceStacked: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
+  // A picker's rows (ui-rules, Pickers): at least 48 points, a hairline
+  // between them, a mark on the chosen one and no filled background.
+  choiceRows: { flexGrow: 1, flexShrink: 1 },
+  choiceRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: theme.rem(0.75),
+    paddingVertical: theme.rem(0.5)
+  },
+  choiceRowDivider: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.defaultBorderColor
+  },
+  choiceRowLabel: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: theme.rem(1),
+    color: theme.primaryTextColor,
+    fontFamily: theme.semiBoldTextFont
+  },
   choice: {
     flex: 1,
     minWidth: 0,
