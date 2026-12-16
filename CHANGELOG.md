@@ -10,6 +10,7 @@
 - fixed: Tests: the search query-count test counts round trips instead of timing them, so a busy test machine no longer fails it
 - fixed: Server: closing the database while a query waits for a new connection no longer hangs the close for ever; the query runs first
 - fixed: Tests: the dictation route tests wait for the server to take each hold and release instead of pausing a fixed 30 ms, and fail with what arrived rather than hang
+- fixed: Tests: the screen notice tests wait for each expected frame, and for earlier writes' notices to be sent before they subscribe, instead of pausing a fixed 400 ms
 
 ## 1.6.0 (2026-12-11)
 
