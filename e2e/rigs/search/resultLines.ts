@@ -281,6 +281,29 @@ export function repeatedFrames(diffs: number[]): {
 /** Below this mean luma difference a frame repeats the one before it. */
 export const STILL = 0.5
 
+/**
+ * The frames a recording holds between `from` and `to` (seconds into it),
+ * and the frames it missed there at 60 fps: each gap between two frames
+ * longer than one and a half frame periods counts the periods it skipped.
+ * A phone's screen recording writes a frame only when the screen changes,
+ * so while a list moves every skipped period is a frame the phone did not
+ * draw in time.
+ */
+export function missedFrames(
+  times: number[],
+  from: number,
+  to: number
+): { frames: number; missed: number } {
+  const period = 1 / 60
+  const inside = times.filter(time => time >= from && time <= to)
+  let missed = 0
+  for (let at = 1; at < inside.length; at++) {
+    const gap = inside[at] - inside[at - 1]
+    if (gap > period * 1.5) missed += Math.round(gap / period) - 1
+  }
+  return { frames: inside.length, missed }
+}
+
 /** The median of `values`. */
 export function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)

@@ -232,9 +232,13 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
       const target = card.querySelector('[role="button"][aria-label]')
       const name = card.querySelector('[data-testid="search-result-name"]')
       // The row's content: the emblem, the text column, and the trailing slot.
-      const text = name?.parentElement?.parentElement ?? null
-      const content = text?.parentElement ?? null
-      const emblem = content?.firstElementChild?.getBoundingClientRect() ?? null
+      // Run in the page: no `?.` or `??`, which the spec's compiler turns
+      // into helpers the page lacks.
+      const top = name === null ? null : name.parentElement
+      const text = top === null ? null : top.parentElement
+      const content = text === null ? null : text.parentElement
+      const first = content === null ? null : content.firstElementChild
+      const emblem = first === null ? null : first.getBoundingClientRect()
       const lines = card.querySelector('[data-testid="search-result-lines"]')
       const clip = card.querySelector(
         '[data-testid="search-result-associations-viewport"]'
@@ -242,22 +246,19 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
       const line = card.querySelector(
         '[data-testid="search-result-associations"]'
       )
-      const label = target?.getAttribute('aria-label') ?? ''
+      const pills = card.querySelector('[data-testid="search-result-pills"]')
+      const label =
+        target === null ? '' : String(target.getAttribute('aria-label'))
       return {
         label,
         height: card.getBoundingClientRect().height,
         emblem: {
-          width: emblem?.width ?? 0,
-          height: emblem?.height ?? 0
+          width: emblem === null ? 0 : emblem.width,
+          height: emblem === null ? 0 : emblem.height
         },
         kindPill:
-          card.querySelector('[data-testid="search-result-pills"]') !== null &&
-          /^(Person|Team|Season|League)/.test(
-            String(
-              card.querySelector('[data-testid="search-result-pills"]')
-                ?.textContent
-            )
-          ),
+          pills !== null &&
+          /^(Person|Team|Season|League)/.test(String(pills.textContent)),
         toggle: card.querySelector('input[role="switch"]') !== null,
         remove:
           card.querySelector('[role="button"][aria-label^="Remove "]') !== null,
@@ -283,7 +284,8 @@ export async function poolRows(web: Web): Promise<PoolRow[]> {
 /**
  * Checks every pool row draws as Search's, one kind only: an avatar or
  * emblem, its associations on one ticker line, no kind pill and no switch,
- * and all of one height. Returns the rows.
+ * and those with as many lines (a city line, the associations) all of one
+ * height. Returns the rows.
  */
 export async function oneLineRows(web: Web): Promise<PoolRow[]> {
   const rows = await poolRows(web)
@@ -300,12 +302,17 @@ export async function oneLineRows(web: Web): Promise<PoolRow[]> {
         26
       )
   }
-  const heights = rows.map(row => row.height)
-  expect(
-    Math.max(...heights) - Math.min(...heights),
-    'every row one height, however long its associations: ' +
-      JSON.stringify(rows.map(row => [row.label, row.height]))
-  ).lte(1)
+  // A row with a city line as well as its associations is one line taller;
+  // rows with as many lines are one height, however long their lines.
+  for (const count of new Set(rows.map(row => row.lines.length))) {
+    const alike = rows.filter(row => row.lines.length === count)
+    const heights = alike.map(row => row.height)
+    expect(
+      Math.max(...heights) - Math.min(...heights),
+      `every row of ${count} line(s) one height, however long its associations: ` +
+        JSON.stringify(alike.map(row => [row.label, row.height]))
+    ).lte(1)
+  }
   return rows
 }
 
@@ -323,12 +330,13 @@ export async function createBesideField(web: Web): Promise<{
   fill: string
 }> {
   const box = await web.page.evaluate(() => {
-    const scene = document.querySelector('[data-scene-role="top"]')
-    const create = scene?.querySelector(
-      '[role="button"][aria-label="Create player"]'
+    const create = document.querySelector(
+      '[data-scene-role="top"] [role="button"][aria-label="Create player"]'
     )
-    const field = scene?.querySelector('[data-testid="pool-search"]')
-    if (create == null || field == null) return null
+    const field = document.querySelector(
+      '[data-scene-role="top"] [data-testid="pool-search"]'
+    )
+    if (create === null || field === null) return null
     const a = field.getBoundingClientRect()
     const b = create.getBoundingClientRect()
     return {

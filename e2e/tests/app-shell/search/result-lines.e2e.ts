@@ -19,7 +19,6 @@ import {
 import { seedResultLines, TERM } from '../../../rigs/search/resultLines'
 import { byLabel, SEARCH_FIELD } from '../../../rigs/search/searchRig'
 import { NARROW, signedIn, WIDE } from '../../../rigs/umpires/session'
-import { until } from '../../../rigs/umpires/web'
 
 /** One Search result row, as the page lays it out. */
 interface Row {
@@ -30,8 +29,13 @@ interface Row {
   ticker: { height: number; textWidth: number; clipWidth: number } | null
 }
 
-/** The Search screen's result rows, top to bottom. */
+/**
+ * The Search screen's result rows, top to bottom, each labelled by what its
+ * open target names ("Open <name>, …" read without its "Open ").
+ */
 async function rows(web: WebSession): Promise<Row[]> {
+  // Run in the page: no `?.` or `??`, which the spec's compiler turns into
+  // helpers the page lacks.
   return await web.page.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLElement>(
@@ -40,6 +44,8 @@ async function rows(web: WebSession): Promise<Row[]> {
     ]
       .filter(card => card.getBoundingClientRect().height > 0)
       .map(card => {
+        const open = card.querySelector('[aria-label^="Open "]')
+        const pills = card.querySelector('[data-testid="search-result-pills"]')
         const clip = card.querySelector(
           '[data-testid="search-result-associations-viewport"]'
         )
@@ -48,14 +54,11 @@ async function rows(web: WebSession): Promise<Row[]> {
         )
         return {
           label:
-            card
-              .querySelector('[role="button"][aria-label]')
-              ?.getAttribute('aria-label') ?? '',
+            open === null
+              ? ''
+              : String(open.getAttribute('aria-label')).replace(/^Open /, ''),
           height: card.getBoundingClientRect().height,
-          pill: String(
-            card.querySelector('[data-testid="search-result-pills"]')
-              ?.textContent ?? ''
-          ).trim(),
+          pill: pills === null ? '' : String(pills.textContent).trim(),
           ticker:
             clip === null || line === null
               ? null
@@ -81,44 +84,36 @@ function rowOf(list: Row[], name: string): Row {
   return row
 }
 
+/** The page script that finds `wanted`'s Search row, as `card`, or null. */
+const CARD = `const card = [...document.querySelectorAll('[data-testid="search-result-row"]')].find(row => {
+  const open = row.querySelector('[aria-label^="Open "]')
+  if (open === null) return false
+  const label = String(open.getAttribute('aria-label')).replace(/^Open /, '')
+  return label === wanted || label.startsWith(wanted + ', ')
+})`
+
 /**
  * Brings `name`'s row to the middle of the window, then reads its
  * associations line's `transform` every half second for four seconds.
  */
 async function transforms(web: WebSession, name: string): Promise<string[]> {
-  await web.page.evaluate((wanted: string) => {
-    const target = [
-      ...document.querySelectorAll(
-        '[data-testid="search-result-row"] [role="button"][aria-label]'
-      )
-    ].find(node => {
-      const label = String(node.getAttribute('aria-label'))
-      return label === wanted || label.startsWith(wanted + ', ')
-    })
-    target?.closest('[data-testid="search-result-row"]')?.scrollIntoView({
-      block: 'center'
-    })
-  }, name)
+  const wanted = `const wanted = ${JSON.stringify(name)}\n`
+  await web.page.evaluate(
+    `(() => { ${wanted}${CARD}
+    if (card !== undefined) card.scrollIntoView({ block: 'center' }) })()`
+  )
   const reads: string[] = []
   for (let at = 0; at < 9; at++) {
     if (at > 0) await new Promise(resolve => setTimeout(resolve, 500))
     reads.push(
-      await web.page.evaluate((wanted: string) => {
-        const card = [
-          ...document.querySelectorAll('[data-testid="search-result-row"]')
-        ].find(node => {
-          const label = String(
-            node
-              .querySelector('[role="button"][aria-label]')
-              ?.getAttribute('aria-label')
-          )
-          return label === wanted || label.startsWith(wanted + ', ')
-        })
-        const motion = card?.querySelector(
-          '[data-testid="search-result-associations-motion"]'
+      String(
+        await web.page.evaluate(
+          `(() => { ${wanted}${CARD}
+          if (card === undefined) return 'missing'
+          const motion = card.querySelector('[data-testid="search-result-associations-motion"]')
+          return motion === null ? 'missing' : getComputedStyle(motion).transform })()`
         )
-        return motion == null ? 'missing' : getComputedStyle(motion).transform
-      }, name)
+      )
     )
   }
   return reads
@@ -130,15 +125,12 @@ async function searchTerm(ctx: HarnessContext, web: WebSession): Promise<void> {
   await web.m.assertVisible({ css: byLabel(SEARCH_FIELD), timeout: 60000 })
   await web.m.tapOn({ css: byLabel(SEARCH_FIELD), timeout: 15000 })
   await web.m.inputText({ text: TERM })
-  await until(web, () =>
-    [
-      ...document.querySelectorAll(
-        '[data-testid="search-result-row"] [role="button"][aria-label]'
-      )
-    ].some(node =>
-      String(node.getAttribute('aria-label')).startsWith('Quorra Shortline')
-    )
-  )
+  // The first answer, then the rest settling under it.
+  await web.m.assertVisible({
+    css: '[aria-label="Open Quorra Comets"]',
+    timeout: 30000
+  })
+  await new Promise(resolve => setTimeout(resolve, 2000))
 }
 
 /**

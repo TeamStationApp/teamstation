@@ -4,12 +4,7 @@ import { expect } from 'chai'
 
 import { launchAppFresh } from '../../../core/cloudPhone'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import {
-  lumaDiffs,
-  streamScreen,
-  videoSize,
-  whileStreaming
-} from '../../../core/video'
+import { frameTimes, recordScreen } from '../../../core/video'
 import {
   appLink,
   openInApp,
@@ -20,9 +15,9 @@ import {
   guarding,
   insertRows,
   longWards,
+  missedFrames,
   onTeam,
   people,
-  repeatedFrames,
   type ScreenBox,
   screenOf
 } from '../../../rigs/search/resultLines'
@@ -34,7 +29,7 @@ const POOL = 300
 const SAMPLES = 3
 /** League players not in the assessment: one added a sample. */
 const NEWCOMERS = ['Yuri Pooladda', 'Yuri Pooladdb', 'Yuri Pooladdc']
-/** Swipes each way while a scroll is streamed. */
+/** Swipes each way while a scroll is recorded. */
 const SWIPES = 14
 
 type Phone = Awaited<ReturnType<HarnessContext['attach']>>
@@ -119,51 +114,47 @@ async function seedLargePool(ctx: HarnessContext): Promise<{ path: string }> {
 }
 
 /**
- * Streams the screen while the added list is scrolled to its bottom and
- * back, and counts the repeated frames while it moved.
+ * Records the screen while the added list is scrolled to its bottom and
+ * back, and counts the frames missed at 60 fps while it moved.
  */
 async function scrolled(
   ctx: HarnessContext,
   m: Phone,
   screen: ScreenBox,
   sample: number
-): Promise<{ frames: number; repeated: number }> {
-  const device = ctx.device('phone')
-  const file = ctx.artifact(`large-pool-scroll-${sample}.mp4`)
+): Promise<{ frames: number; missed: number }> {
   const x = Math.round(screen.x + screen.width / 2)
   const low = Math.round(screen.y + screen.height * 0.8)
   const high = Math.round(screen.y + screen.height * 0.35)
-  const stream = streamScreen(device, file, { fps: 60 })
-  await whileStreaming(stream, async () => {
-    await sleep(800)
-    for (const up of [true, false])
-      for (let swipe = 0; swipe < SWIPES; swipe++) {
-        stream.alive()
-        await m.swipe({
-          start: `${x}, ${up ? low : high}`,
-          end: `${x}, ${up ? high : low}`,
-          duration: 200
-        })
-      }
-    await sleep(800)
-  })
-  const size = videoSize(file)
-  const scale = size.width / screen.width
-  return repeatedFrames(
-    lumaDiffs(
-      { video: file },
-      {
-        x: 0,
-        y: screen.height * 0.3 * scale,
-        w: size.width,
-        h: screen.height * 0.55 * scale
-      }
-    )
+  let began = 0
+  let ended = 0
+  const { file, startedAtMs } = await recordScreen(
+    m,
+    ctx.runDir,
+    `large-pool-scroll-${sample}`,
+    async () => {
+      await sleep(800)
+      began = Date.now()
+      for (const up of [true, false])
+        for (let swipe = 0; swipe < SWIPES; swipe++)
+          await m.swipe({
+            start: `${x}, ${up ? low : high}`,
+            end: `${x}, ${up ? high : low}`,
+            duration: 200
+          })
+      ended = Date.now()
+      await sleep(800)
+    }
+  )
+  return missedFrames(
+    frameTimes(file),
+    (began - startedAtMs) / 1000,
+    (ended - startedAtMs) / 1000
   )
 }
 
 /**
- * One sample: opens Add players afresh, streams a scroll of the added list,
+ * One sample: opens Add players afresh, records a scroll of the added list,
  * then adds `newcomer` and times the empty field's list coming back, and
  * checks the newcomer is the list's last row.
  */
@@ -238,7 +229,7 @@ async function sample(
     last === newcomer || last.startsWith(newcomer + ','),
     `${newcomer} is the last row, not ${last}`
   ).eq(true)
-  return `sample ${at}: ${save ? 'Save' : 'Done'} build, list shown ${shownMs} ms after the field emptied, scroll frames ${scroll.frames}, repeated ${scroll.repeated}`
+  return `sample ${at}: ${save ? 'Save' : 'Done'} build, list shown ${shownMs} ms after the field emptied, scroll frames ${scroll.frames}, missed ${scroll.missed}`
 }
 
 async function addedList(ctx: HarnessContext): Promise<void> {
@@ -261,7 +252,7 @@ async function addedList(ctx: HarnessContext): Promise<void> {
 /**
  * An assessment of 300 added players, each with a long associations line,
  * on the phone app (E11): Add players' empty-field list scrolled top to
- * bottom and back while streamed, then an add timed from the field reading
+ * bottom and back while recorded, then an add timed from the field reading
  * empty to the list's first row drawn again, three times. It runs on a build
  * with one-tap adds and on one with switches, and the two are compared on
  * one phone.

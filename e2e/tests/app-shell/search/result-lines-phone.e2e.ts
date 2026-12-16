@@ -113,7 +113,7 @@ async function flingTickers(ctx: HarnessContext): Promise<void> {
   await openSearch(ctx, m)
   await m.tapOn({ text: PLACEHOLDER })
   await typeKeys(m, false, TERM)
-  await m.assertVisible({ text: '.*Quorra Shortline.*', timeout: 30000 })
+  await m.assertVisible({ text: '.*Quorra Comets.*', timeout: 30000 })
   await m.hideKeyboard()
   await sleep(1500)
   await flings(ctx, m, 'fling-search-samples.log', 'search-tickers-android.mp4')

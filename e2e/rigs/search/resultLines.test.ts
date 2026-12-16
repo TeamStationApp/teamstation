@@ -1,7 +1,13 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
-import { insertRows, median, repeatedFrames, STILL } from './resultLines'
+import {
+  insertRows,
+  median,
+  missedFrames,
+  repeatedFrames,
+  STILL
+} from './resultLines'
 
 describe('resultLines', () => {
   it('counts the repeated frames only while the list moves', () => {
@@ -13,6 +19,14 @@ describe('resultLines', () => {
     })
     expect(repeatedFrames([still, still])).deep.eq({ frames: 0, repeated: 0 })
     expect(repeatedFrames([])).deep.eq({ frames: 0, repeated: 0 })
+  })
+
+  it('counts the frames a recording missed inside its window', () => {
+    const p = 1 / 60
+    // Frames every period, one gap of three periods, and frames outside.
+    const times = [0, 1, 1 + p, 1 + 2 * p, 1 + 5 * p, 1 + 6 * p, 3]
+    expect(missedFrames(times, 1, 2)).deep.eq({ frames: 5, missed: 2 })
+    expect(missedFrames([], 0, 1)).deep.eq({ frames: 0, missed: 0 })
   })
 
   it('takes the median of odd and even counts', () => {

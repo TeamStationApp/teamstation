@@ -238,7 +238,22 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   // The plus opens Create player; closing it changes nothing.
   await ada.m.tapOn({ css: CREATE, timeout: 15000 })
   await ada.m.assertVisible({ id: 'registration-birth-date', timeout: 15000 })
-  await ada.m.tapOn({ text: '^Cancel$' })
+  // The dialog's own Cancel, at its place: the header's, under the dialog,
+  // reads the same.
+  const dialogCancel = await ada.page.evaluate(() => {
+    const leaves = [...document.querySelectorAll('div, span')].filter(
+      node =>
+        node.children.length === 0 &&
+        String(node.textContent).trim() === 'Cancel' &&
+        node.getBoundingClientRect().width > 0
+    )
+    const last = leaves[leaves.length - 1]
+    if (last === undefined) return null
+    const box = last.getBoundingClientRect()
+    return `${Math.round(box.x + box.width / 2)},${Math.round(box.y + box.height / 2)}`
+  })
+  expect(dialogCancel, "the dialog's Cancel").not.eq(null)
+  await ada.m.tapOn({ point: dialogCancel! })
   await until(
     ada,
     () =>
@@ -584,24 +599,23 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
 
 /** The row the arrow keys picked, by its label, or null. */
 async function pickedRow(web: WebSession): Promise<string | null> {
-  return await web.page.evaluate(
-    () =>
-      document
-        .querySelector(
-          '[data-scene-role="top"] [data-testid="search-result-row"] [role="button"][aria-selected="true"]'
-        )
-        ?.getAttribute('aria-label') ?? null
-  )
+  // Run in the page: no `?.` or `??`.
+  return await web.page.evaluate(() => {
+    const picked = document.querySelector(
+      '[data-scene-role="top"] [data-testid="search-result-row"] [role="button"][aria-selected="true"]'
+    )
+    return picked === null ? null : picked.getAttribute('aria-label')
+  })
 }
 
 /** The Add players field's text. */
 async function fieldText(web: WebSession): Promise<string> {
-  return await web.page.evaluate(
-    () =>
-      document.querySelector<HTMLInputElement>(
-        '[data-scene-role="top"] input[aria-label="Search players"]'
-      )?.value ?? ''
-  )
+  return await web.page.evaluate(() => {
+    const input = document.querySelector<HTMLInputElement>(
+      '[data-scene-role="top"] input[aria-label="Search players"]'
+    )
+    return input === null ? '' : input.value
+  })
 }
 
 /**
@@ -620,10 +634,12 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
   const field = async (wanted: string): Promise<void> => {
     await until(
       ada,
-      (text: string) =>
-        document.querySelector<HTMLInputElement>(
+      (text: string) => {
+        const input = document.querySelector<HTMLInputElement>(
           '[data-scene-role="top"] input[aria-label="Search players"]'
-        )?.value === text,
+        )
+        return input !== null && input.value === text
+      },
       wanted
     )
   }
