@@ -38,6 +38,7 @@ import {
 import { appearedIn, reconcileRoster } from '../../common/scoring/startingSetup'
 import type { Side } from '../../common/scoring/state'
 import { withNames } from '../../common/scoring/storedNames'
+import { foldsLikeBaseball } from '../../common/servedGameRules'
 import { deviceStorage } from '../platform/deviceStorage'
 import {
   type DefaultLineups,
@@ -288,6 +289,8 @@ export interface OlderSaveReads {
   held: () => Promise<StoredGame | undefined>
   /** Its plays as the server holds them now. */
   server: () => Promise<StoredGame>
+  /** The game as the phone holds it, with the rules the server served. */
+  game?: () => Promise<GameDetail | undefined>
 }
 
 /**
@@ -339,8 +342,9 @@ function endsHalfOnChoice(play: unknown): boolean {
  * Whether a stored game uses semantics that the queued save could not read.
  * A build below fold 9 is held where the game holds an action only fold 9
  * reads (an own-ball `U` pitch, a hit batter's `inZone`, an illegal pitch, a
- * rule reason). A softball game with only ordinary actions is not told apart
- * until the game's rules reach `StoredGame`.
+ * rule reason). A game whose rules fold otherwise than Baseball's is held as a
+ * whole (`olderSaveFoldsAlike`), since such a build folds every game as
+ * Baseball.
  */
 function foldsDiffer(stored: StoredGame, version: number): boolean {
   return [...stored.plays, stored.currentPlay].some(play => {
@@ -380,6 +384,8 @@ function foldsDiffer(stored: StoredGame, version: number): boolean {
  * made the third out, so a save it queued in a game that ends a half on one
  * is held too. A build below 8 clears the bases on an override that keeps the
  * runners (`keepBases`), so a save it queued in a game that holds one is held.
+ * A build below 9 folds every game as Baseball, so its save is held in a game
+ * whose rules, as the phone holds them, fold otherwise.
  * In other games the folds agree. A failed
  * read of the server throws.
  */
@@ -389,6 +395,10 @@ export async function olderSaveFoldsAlike(
 ): Promise<boolean> {
   const version = foldVersion ?? 0
   if (version >= FOLD_VERSION) return true
+  if (version < GAME_RULES_SINCE) {
+    const rules = (await reads.game?.())?.rules
+    if (rules != null && !foldsLikeBaseball(rules)) return false
+  }
   const held = await reads.held()
   if (held != null && foldsDiffer(held, version)) return false
   return !foldsDiffer(await reads.server(), version)
