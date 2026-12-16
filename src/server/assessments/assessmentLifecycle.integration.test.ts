@@ -8,16 +8,32 @@ import { afterEach, beforeEach, describe, it } from 'mocha'
 
 import type {
   AssessmentDetail,
+  AssessmentPersonDetail,
   AssessmentResult,
   AssessmentResults
 } from '../../common/leagueAssessments'
+import type { SearchPersonResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
 import { testDatabaseUrl } from '../../migrate/testDatabase'
-import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
+import {
+  actor,
+  type GroupFixture,
+  groupFixture
+} from '../../test/groupFixtures'
+import { insertFixtureUsers } from '../../test/insertFixtureUsers'
+import { atomic } from '../db/atomic'
 import { makeDatabase } from '../db/database'
+import { imageUrl } from '../media/imageUrls'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
 import { registerLeagueAssessmentRoutes } from '../routes/leagueAssessments'
+import { searchOnce } from '../search/engine'
+import { readAssessmentPeople } from './people'
+import {
+  readAssessment,
+  readAssessmentResults,
+  readDraftSource
+} from './results'
 
 const ratings = [
   {
@@ -525,7 +541,7 @@ describe('league player assessment HTTP lifecycle', function () {
       const app = express()
       app.use(express.json(), withActor(db))
       const router = express.Router()
-      registerLeagueAssessmentRoutes(router, db)
+      registerLeagueAssessmentRoutes(router, db, f.h.space)
       app.use('/api/v1', router, errorHandler)
       const api = app.listen(0, '127.0.0.1')
       try {
@@ -598,5 +614,150 @@ describe('league player assessment HTTP lifecycle', function () {
       writer.status === 200 ? 2 : null
     )
     await entry(103, 'infield', 3, writer.status === 200 ? 1 : 0, 409)
+  })
+
+  it('S1: answers the added people’s pictures and Search’s lines in a fixed number of statements, and nowhere else', async () => {
+    const { db } = f.h
+    const admin = actor(101)
+    const avatar = 'images/user/' + '0123456789abcdef'.repeat(2)
+    await db
+      .updateTable('users')
+      .set({ avatar_path: avatar })
+      .where('id', '=', player)
+      .execute()
+    await write('PUT', '/rubric', { ratings })
+    await write('PUT', `/players/${player}`, { number: 7 })
+    await write('PUT', `/players/${second}`, { number: 8 })
+    await write('PUT', `/assessors/${first}`, {})
+    const people = async (
+      role: string,
+      user = 101,
+      status = 200
+    ): Promise<AssessmentPersonDetail[]> => {
+      const text = await send(
+        'GET',
+        '/people?role=' + role,
+        undefined,
+        user,
+        status
+      )
+      return status === 200
+        ? (JSON.parse(text) as { people: AssessmentPersonDetail[] }).people
+        : []
+    }
+    const players = await people('player')
+    expect(players.map(row => row.userId).sort()).deep.eq(
+      [player, second].sort()
+    )
+    const raines = players.find(row => row.userId === player)!
+    expect(raines.avatarUrl).eq(imageUrl(f.h.space, avatar))
+    expect(players.find(row => row.userId === second)?.avatarUrl).eq(null)
+    // The same picture and associations line the Search screen draws.
+    const searched = await searchOnce(
+      db,
+      admin,
+      { text: 'Tim Raines', location: null, mode: 'all' },
+      { space: f.h.space, jevBaseUrl: '', log: () => undefined }
+    )
+    const shown = searched.results.find(
+      (r): r is SearchPersonResult => r.kind === 'person' && r.userId === player
+    )
+    expect(shown, 'Search finds the player').not.eq(undefined)
+    expect(raines).deep.eq({
+      userId: player,
+      avatarUrl: shown?.avatarUrl,
+      associations: shown?.associations
+    })
+    expect(raines.associations).includes('Demo Hawks')
+    const assessors = await people('assessor')
+    expect(assessors.map(row => row.userId)).deep.eq([first])
+    expect(assessors[0]).to.have.all.keys('userId', 'avatarUrl', 'associations')
+    await people('player', 102, 404)
+    await people('player', 106, 404)
+    await people('coach', 101, 400)
+
+    // One assessment of 2 players and one of 12: the same statements.
+    const extra = Array.from({ length: 10 }, (_, i) => 301 + i)
+    await insertFixtureUsers(
+      db,
+      extra.map(id => ({
+        id,
+        legacyId: 'usr_people_' + id,
+        display_name: 'Demo Player ' + id,
+        first_name: 'Demo',
+        last_name: 'Player ' + id
+      }))
+    )
+    await db
+      .insertInto('league_assessments')
+      .values({
+        id: 'day-big',
+        league_id: f.leagueA,
+        name: 'Big day',
+        state: 'open',
+        rubric: JSON.stringify(ratings)
+      })
+      .execute()
+    await db
+      .insertInto('assessment_players')
+      .values(
+        [player, second, ...extra.map(id => userIdOfGumbo(id))].map(
+          (userId, i) => ({
+            assessment_id: 'day-big',
+            user_id: userId,
+            number: i
+          })
+        )
+      )
+      .execute()
+    const counted = async (
+      id: string
+    ): Promise<{ statements: string[]; people: number }> => {
+      const statements: string[] = []
+      const watched = db.withPlugin({
+        transformQuery: args => {
+          statements.push(JSON.stringify(args.node))
+          return args.node
+        },
+        transformResult: async args => await Promise.resolve(args.result)
+      })
+      const answer = await readAssessmentPeople(
+        watched,
+        admin,
+        f.h.space,
+        f.leagueA,
+        id,
+        'player'
+      )
+      return { statements, people: answer.people.length }
+    }
+    await counted('day-one')
+    const few = await counted('day-one')
+    const many = await counted('day-big')
+    expect([few.people, many.people]).deep.eq([2, 12])
+    expect(many.statements.length).eq(few.statements.length)
+    const linkReads = (statements: string[]): number =>
+      statements.filter(q => q.includes('"name":"user_links"')).length
+    expect(linkReads(many.statements)).eq(linkReads(few.statements))
+    expect(linkReads(few.statements)).greaterThan(0)
+    // The assessment row is read without a row lock.
+    const rows = few.statements.filter(q =>
+      q.includes('"name":"league_assessments"')
+    )
+    expect(rows).length.greaterThan(0)
+    for (const q of rows) expect(q).not.match(/ForShare|ForUpdate/)
+
+    // The detail, the results and a draft's source read no picture or line.
+    const unchanged = [
+      await readAssessment(db, admin, f.leagueA, 'day-one'),
+      await readAssessmentResults(db, admin, f.leagueA, 'day-one'),
+      await atomic(
+        db,
+        async trx =>
+          await readDraftSource(trx, admin, f.leagueA, 'day-one', [player])
+      )
+    ]
+    for (const answer of unchanged)
+      expect(JSON.stringify(answer)).not.match(/avatarUrl|associations/)
   })
 })

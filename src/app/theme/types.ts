@@ -71,6 +71,8 @@ export interface Theme {
    * and finalize assessment, the create-player plus.
    */
   addActionColor: string
+  /** The grey fill of an action that has nothing to do yet, such as Save with no change. */
+  idleActionColor: string
   /** The blue pill of the Videos tab's camera setup. */
   streamActionColor: string
   streamActionTextColor: string

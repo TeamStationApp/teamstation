@@ -176,7 +176,9 @@ describe('league assessment and draft navigation', () => {
       )
       const shown = document.body.textContent
       expect(shown).contains(shows)
-      expect(shown?.includes('Done')).eq(page.endsWith('/add'))
+      // An Add page saves with Save; none of them has Done.
+      if (page.endsWith('/add')) expect(shown).contains('Save')
+      expect(shown?.includes('Done')).eq(false)
       await press('Back')
       await settle(250)
       expect(window.location.pathname).eq(
