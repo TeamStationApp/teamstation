@@ -63,6 +63,8 @@ const palette = {
   amberInk: '#8A6100',
   winPale: '#E6F4E2',
   winInk: '#385E26',
+  /** A scoring play's side that scored: a green that reads apart from the ink. */
+  scoredGreen: '#16A34A',
   crimson: '#BA1A1A',
   scoreBlue: '#1D4ED8',
   djPurple: '#5B21B6',
@@ -222,6 +224,10 @@ export const tsBallpark: Theme = {
   scoreboardTextColor: palette.white,
   scoreboardMutedTextColor: palette.mint,
   scoreboardAccentColor: palette.mint,
+  playsHalfBackground: palette.forest,
+  playsHalfTextColor: palette.white,
+  playsScoredColor: palette.scoredGreen,
+  playsOutcomeColor: palette.blue,
 
   // The watch path's own names
   highlightRowBackground: palette.white,

@@ -39,6 +39,8 @@ interface HarnessProps {
   /** Asks where the page is, into `positions`. */
   track?: boolean
   followEnd?: boolean
+  /** Whether the page follows its end this moment, read live. */
+  followsEnd?: () => boolean
 }
 
 let head: PinnedHead | undefined
@@ -70,6 +72,7 @@ function Harness(props: HarnessProps): React.ReactElement {
   const { tab, ready, anchorOnRow, late = false, track = false } = props
   head = usePinnedHead({
     followEnd: props.followEnd,
+    followsEnd: props.followsEnd,
     onPosition: track
       ? at => {
           positions.push(at)
@@ -658,13 +661,18 @@ describe('the pinned head in a browser', function () {
           .scrollHeight
     }
   }
-  /** A ResizeObserver the test fires by hand. */
-  function watchResizes(): { fire: () => Promise<void>; restore: () => void } {
-    const watchers: Array<() => void> = []
+  /** What a resize reports: the elements that changed size. */
+  type Resized = Array<{ target: Element }>
+  /** A ResizeObserver the test fires by hand, with the entries it is given. */
+  function watchResizes(): {
+    fire: (entries?: Resized) => Promise<void>
+    restore: () => void
+  } {
+    const watchers: Array<(entries?: Resized) => void> = []
     const globals = globalThis as { ResizeObserver?: unknown }
     const before = globals.ResizeObserver
     globals.ResizeObserver = class {
-      constructor(callback: () => void) {
+      constructor(callback: (entries?: Resized) => void) {
         watchers.push(callback)
       }
 
@@ -673,15 +681,31 @@ describe('the pinned head in a browser', function () {
       disconnect(): void {}
     }
     return {
-      fire: async () => {
+      fire: async (entries?: Resized) => {
         await act(async () => {
-          for (const watcher of watchers) watcher()
+          for (const watcher of watchers) watcher(entries)
         })
       },
       restore: () => {
         globals.ResizeObserver = before
       }
     }
+  }
+  /** The bands whose rectangles are read while `during` runs, in order. */
+  async function readsDuring(during: () => Promise<void>): Promise<string[]> {
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- called on the node it is put back on
+    const measure = HTMLElement.prototype.getBoundingClientRect
+    const reads: string[] = []
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      reads.push(this.dataset.name ?? '')
+      return measure.call(this)
+    }
+    try {
+      await during()
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = measure
+    }
+    return reads
   }
   /** Where the page ends with no room kept: the tab and the tail, less a screen. */
   const contentEnd = (): number =>
@@ -862,6 +886,140 @@ describe('the pinned head in a browser', function () {
       // Reported against the content, not the room: the page is past it.
       await setScroll(end)
       expect(positions.at(-1)).deep.equals({ y: end, end: contentEnd() })
+    } finally {
+      LAYOUT.content.height = height
+      resizes.restore()
+      unlay()
+    }
+  })
+  it('keeps the room when a page that followed its end was scrolled up since the last render', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const height = LAYOUT.content.height
+    let following = true
+    try {
+      // Rendered following its end; the screen's live read says otherwise
+      // once somebody scrolls up, before it renders again.
+      await mount({ track: true, followEnd: true, followsEnd: () => following })
+      await act(async () => {
+        head!.scrollToEnd(false)
+      })
+      const end = contentEnd()
+      expect(named('scroller').scrollTop).equals(end)
+      following = false
+      // A line removed, measured before the browser pulls the page: the room
+      // is kept for where the page is, not let go to the new end.
+      LAYOUT.content.height -= 100
+      await resizes.fire()
+      expect(named('spacer').style.height).equals('100px')
+      expect(named('scroller').scrollTop).equals(end)
+    } finally {
+      LAYOUT.content.height = height
+      resizes.restore()
+      unlay()
+    }
+  })
+
+  it('puts a page back that was scrolled up from its end since the last render when the browser pulls it', async function () {
+    const unlay = layOutPage()
+    const height = LAYOUT.content.height
+    let following = true
+    try {
+      await mount({ track: true, followEnd: true, followsEnd: () => following })
+      await act(async () => {
+        head!.scrollToEnd(false)
+      })
+      const end = contentEnd()
+      following = false
+      // A line collapses and the browser's pull reaches the page first.
+      LAYOUT.content.height -= 300
+      await setScroll(contentEnd())
+      expect(named('scroller').scrollTop).equals(end)
+      expect(named('spacer').style.height).equals('300px')
+    } finally {
+      LAYOUT.content.height = height
+      unlay()
+    }
+  })
+
+  it('keeps where the pills pin, and lifts nothing, when only the content resized', async function () {
+    const resizes = watchResizes()
+    const saved = {
+      pills: LAYOUT.pills.top,
+      content: LAYOUT.content.top,
+      row: LAYOUT.row.top
+    }
+    try {
+      await mount()
+      await select('schedule', true)
+      // Somebody scrolls: the row is let go of, and the card stays held.
+      await setScroll(named('scroller').scrollTop - 200)
+      expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+      // The pills would measure 40 lower, but only the content reported a
+      // resize: where they pin is kept, and neither band is read.
+      LAYOUT.pills.top += 40
+      LAYOUT.content.top += 40
+      LAYOUT.row.top += 40
+      const light = await readsDuring(async () => {
+        await resizes.fire([{ target: named('content') }])
+      })
+      expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+      expect([...new Set(light)].sort()).deep.equals(['content', 'scroller'])
+      // The card among them: everything is read again, with sticky lifted.
+      const full = await readsDuring(async () => {
+        await resizes.fire([
+          { target: named('content') },
+          { target: named('card') }
+        ])
+      })
+      expect(named('pills').style.top).equals(`${HEADER + PIN_AT + 40}px`)
+      expect(full).includes('pills')
+      expect(full).includes('column')
+      // A resize that names nothing is read in full too.
+      LAYOUT.pills.top = saved.pills
+      LAYOUT.content.top = saved.content
+      LAYOUT.row.top = saved.row
+      await resizes.fire([])
+      expect(named('pills').style.top).equals(`${HEADER + PIN_AT}px`)
+    } finally {
+      LAYOUT.pills.top = saved.pills
+      LAYOUT.content.top = saved.content
+      LAYOUT.row.top = saved.row
+      resizes.restore()
+    }
+  })
+
+  it('takes a page that follows its end to the new end from the content alone as a line grows', async function () {
+    const unlay = layOutPage()
+    const resizes = watchResizes()
+    const height = LAYOUT.content.height
+    try {
+      await mount({ track: true, followEnd: true })
+      await act(async () => {
+        head!.scrollToEnd(false)
+      })
+      LAYOUT.content.height += 200
+      const light = await readsDuring(async () => {
+        await resizes.fire([{ target: named('content') }])
+      })
+      expect([...new Set(light)].sort()).deep.equals(['content', 'scroller'])
+      expect(named('scroller').scrollTop).equals(contentEnd())
+      expect(named('spacer').style.height).equals('0px')
+      expect(positions.at(-1)).deep.equals({
+        y: contentEnd(),
+        end: contentEnd()
+      })
+      expect(named('pills').style.top).equals(`${HEADER}px`)
+      // The page among them: the pills are measured again.
+      LAYOUT.content.height += 100
+      const full = await readsDuring(async () => {
+        await resizes.fire([
+          { target: named('content') },
+          { target: named('scroller') }
+        ])
+      })
+      expect(full).includes('pills')
+      expect(named('scroller').scrollTop).equals(contentEnd())
     } finally {
       LAYOUT.content.height = height
       resizes.restore()

@@ -48,6 +48,9 @@ const NO_STYLE = {}
 export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const latest = useRef(options)
   latest.current = options
+  /** Whether the page follows its end this moment, not at the last render. */
+  const followingEnd = (): boolean =>
+    latest.current.followsEnd?.() ?? latest.current.followEnd === true
   const { headerHeight } = options
 
   const state = useRef<HeadState>(AT_REST)
@@ -115,34 +118,54 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     }
   }, [])
 
-  /** Every distance the anchor needs, read with sticky lifted. */
-  const measure = useCallback(() => {
-    const bands = [card.current, pills.current].filter(
-      (node): node is HTMLElement => node != null
-    )
-    for (const node of bands) {
-      node.style.position = ''
-      node.style.top = ''
-    }
-    const page = scroller()
-    const column = pills.current?.parentElement
-    const top = (node: Node): number => node?.getBoundingClientRect().top ?? 0
-    const columnTop = top(column ?? null)
-    const pageTop = page?.getBoundingClientRect().top ?? 0
-    const scrollTop = page?.scrollTop ?? 0
-    const measured = {
-      pinAt: top(pills.current) - columnTop,
-      rowOffset:
-        row.current == null ? 0 : top(row.current) - top(content.current),
-      contentBottom:
-        (content.current?.getBoundingClientRect().bottom ?? 0) -
-        pageTop +
-        scrollTop,
-      viewport: page?.clientHeight ?? 0
-    }
-    paint()
-    return measured
-  }, [paint, scroller])
+  /**
+   * Every distance the anchor needs, read with sticky lifted. `light` is for
+   * a resize of the content alone (a line below the pills growing, frame by
+   * frame as it eases): the pills cannot have moved, so where they pin is
+   * kept and nothing is lifted, and the reads cost no layout of their own.
+   */
+  const measure = useCallback(
+    (light = false) => {
+      const page = scroller()
+      if (light && pills.current != null) {
+        const pageTop = page?.getBoundingClientRect().top ?? 0
+        return {
+          pinAt: pinAt.current,
+          rowOffset: 0,
+          contentBottom:
+            (content.current?.getBoundingClientRect().bottom ?? 0) -
+            pageTop +
+            (page?.scrollTop ?? 0),
+          viewport: page?.clientHeight ?? 0
+        }
+      }
+      const bands = [card.current, pills.current].filter(
+        (node): node is HTMLElement => node != null
+      )
+      for (const node of bands) {
+        node.style.position = ''
+        node.style.top = ''
+      }
+      const column = pills.current?.parentElement
+      const top = (node: Node): number => node?.getBoundingClientRect().top ?? 0
+      const columnTop = top(column ?? null)
+      const pageTop = page?.getBoundingClientRect().top ?? 0
+      const scrollTop = page?.scrollTop ?? 0
+      const measured = {
+        pinAt: top(pills.current) - columnTop,
+        rowOffset:
+          row.current == null ? 0 : top(row.current) - top(content.current),
+        contentBottom:
+          (content.current?.getBoundingClientRect().bottom ?? 0) -
+          pageTop +
+          scrollTop,
+        viewport: page?.clientHeight ?? 0
+      }
+      paint()
+      return measured
+    },
+    [paint, scroller]
+  )
 
   /** Scrolls the selected tab to where it starts, holding the head still. */
   const anchor = useCallback((): void => {
@@ -214,10 +237,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    * taken for a shrink to undo.
    */
   const release = useCallback(
-    (animated: boolean): void => {
+    (animated: boolean, light = false): void => {
       const page = scroller()
       if (page == null || lastOffset.current == null) return
-      const { pinAt: pin, contentBottom, viewport } = measure()
+      const { pinAt: pin, contentBottom, viewport } = measure(light)
       pinAt.current = pin
       const bottom = contentBottom + latest.current.tail
       const reach = lastOffset.current + pin
@@ -275,41 +298,44 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   // browser, which would take the head down with it. The room is kept for
   // where the page is, too, and the page put back: the browser runs this
   // before the scroll its pull would send, which then finds nothing moved.
-  const remeasure = useCallback((): void => {
-    // The page a tab waited for has been drawn, in a commit of its own.
-    if (pending.current != null && latest.current.ready) {
-      anchorRef.current()
-      return
-    }
-    if (pending.current != null || lastOffset.current == null) return
-    // Still held on its row (nobody has scrolled since it landed; a page the
-    // browser pulled back is not somebody scrolling): anchor on it again.
-    const hold = rowHold.current
-    const page = scroller()
-    if (hold != null && page != null) {
-      pending.current = hold.from
-      anchorRef.current()
-      return
-    }
-    // Following its end: the page goes to the new end, with no room kept.
-    if (latest.current.followEnd === true) {
-      releaseRef.current(false)
-      return
-    }
-    const { pinAt: pin, contentBottom, viewport } = measure()
-    pinAt.current = pin
-    const at = state.current.y
-    const bottom = contentBottom + latest.current.tail
-    contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)
-    if (spacer.current != null) {
-      spacer.current.style.height = `${Math.max(
-        spacerFor(lastOffset.current + pin, bottom, viewport),
-        spacerFor(at, bottom, viewport)
-      )}px`
-    }
-    if (page != null && page.scrollTop < at - 1) page.scrollTop = at
-    paint()
-  }, [measure, paint, scroller])
+  const remeasure = useCallback(
+    (light = false): void => {
+      // The page a tab waited for has been drawn, in a commit of its own.
+      if (pending.current != null && latest.current.ready) {
+        anchorRef.current()
+        return
+      }
+      if (pending.current != null || lastOffset.current == null) return
+      // Still held on its row (nobody has scrolled since it landed; a page the
+      // browser pulled back is not somebody scrolling): anchor on it again.
+      const hold = rowHold.current
+      const page = scroller()
+      if (hold != null && page != null) {
+        pending.current = hold.from
+        anchorRef.current()
+        return
+      }
+      // Following its end: the page goes to the new end, with no room kept.
+      if (followingEnd()) {
+        releaseRef.current(false, light)
+        return
+      }
+      const { pinAt: pin, contentBottom, viewport } = measure(light)
+      pinAt.current = pin
+      const at = state.current.y
+      const bottom = contentBottom + latest.current.tail
+      contentEnd.current = Math.max(lastOffset.current + pin, bottom - viewport)
+      if (spacer.current != null) {
+        spacer.current.style.height = `${Math.max(
+          spacerFor(lastOffset.current + pin, bottom, viewport),
+          spacerFor(at, bottom, viewport)
+        )}px`
+      }
+      if (page != null && page.scrollTop < at - 1) page.scrollTop = at
+      paint()
+    },
+    [measure, paint, scroller]
+  )
   const remeasureRef = useRef(remeasure)
   remeasureRef.current = remeasure
   // Made on the first commit that can use it, so the card, the tab and the
@@ -319,9 +345,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const watched = useRef<Set<Element>>(new Set())
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return
-    observer.current ??= new ResizeObserver(() => {
-      remeasureRef.current()
-    })
+    observer.current ??= new ResizeObserver(
+      (entries: readonly ResizeObserverEntry[] | undefined) => {
+        // Only the content resized (not the card, the page or the window):
+        // the light read, with nothing lifted.
+        const resized = entries ?? []
+        remeasureRef.current(
+          resized.length > 0 &&
+            resized.every(entry => entry.target === content.current)
+        )
+      }
+    )
     const watch = observer.current
     const now = new Set<Element>(
       [card.current, content.current, scroller()].filter(
@@ -377,7 +411,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         return
       }
       // Following its end: left at the new end, with no room under it.
-      if (latest.current.followEnd === true) {
+      if (followingEnd()) {
         releaseRef.current(false)
         return
       }

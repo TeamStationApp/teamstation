@@ -309,6 +309,23 @@ describe('tail follow', function () {
     expect(ends).deep.equals([])
   })
 
+  it('tells the head it stopped following the moment the page moves up, before it draws again', async function () {
+    const { tail } = await mountPage({ enabled: true })
+    await call(() => {
+      tail().onPosition({ y: 900, end: 900 })
+    })
+    const { followsEnd, onPosition } = tail()
+    expect(followsEnd()).equals(true)
+    // No act: the head asks again while content still grows under the page.
+    onPosition({ y: 700, end: 950 })
+    expect(followsEnd()).equals(false)
+    onPosition({ y: 949, end: 950 })
+    expect(followsEnd()).equals(true)
+    await call(() => {
+      tail().onPosition({ y: 950, end: 950 })
+    })
+  })
+
   it('does nothing while disabled', async function () {
     const { tail, ends, render } = await mountPage({ enabled: false })
     expect(tail().followEnd).equals(false)

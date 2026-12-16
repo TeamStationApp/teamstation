@@ -52,6 +52,19 @@ async function lineText(app: PlaysApp, atBatIndex: number): Promise<string> {
   }, atBatIndex)
 }
 
+/** The line's result pill, or null while it has none (an at-bat in progress). */
+async function pillOf(
+  app: PlaysApp,
+  atBatIndex: number
+): Promise<string | null> {
+  return await app.web.page.evaluate((index: number) => {
+    const pill = document.querySelector(
+      `[data-testid="plays-line-${index}"] [data-testid="plays-outcome"]`
+    )
+    return pill == null ? null : String(pill.textContent)
+  }, atBatIndex)
+}
+
 /**
  * The scorer's screen as its labels read: every labelled element, the
  * game's summary ("… · 1 balls 0 strikes 0 outs · Pitches 7 …") and the
@@ -164,6 +177,10 @@ export default defineHarness({
               expect: [{ text: 'batting, ' }],
               readBack: async () => {
                 expect(await pitchCount(viewer, muncy)).equals(1)
+                // In progress: no result pill, and its pitch keeps its count.
+                expect(await pillOf(viewer, muncy)).equals(null)
+                for (const row of await viewer.pitchRows(muncy))
+                  expect(row).match(/\d-\d/)
                 expect(await latestShown(viewer)).equals(false)
                 expect(await atEnd(viewer)).equals(true)
               }
@@ -228,6 +245,7 @@ export default defineHarness({
                 // Stored, Muncy's line is shut; the next batter's is last, at
                 // the bottom margin, with no room left under it.
                 expect(await pitchCount(viewer, muncy)).equals(0)
+                expect(await pillOf(viewer, muncy)).match(/^single$/i)
                 expect(settled.lastLine).equals(next)
                 expect(settled.spacer).lessThanOrEqual(1)
                 expect(settled.y).greaterThanOrEqual(settled.end - AT_END)
@@ -392,6 +410,7 @@ export default defineHarness({
               expect: [{ text: 'double' }],
               readBack: async () => {
                 expect(doubled).not.includes('singles')
+                expect(await pillOf(viewer, muncy)).match(/^double$/i)
               }
             },
             viewer.m

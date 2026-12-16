@@ -44,6 +44,7 @@ const EMBLEM_DRAWERS = new Set([
 
 /** Files whose `<Emblem` is a Material Symbol with no letters. */
 const ICON_TILES = new Set([
+  'plays/PlaysTab.tsx',
   'stream/CameraRow.tsx',
   'screens/VenueScreen.tsx',
   'screens/InvitationsWaiting.tsx',

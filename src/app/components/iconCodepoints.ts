@@ -57,5 +57,6 @@ export const iconCodepoints: Record<IconName, number> = {
   mood: 0xe24e,
   lock: 0xe88d,
   key: 0xe73c,
-  group: 0xe7ef
+  group: 0xe7ef,
+  swap_horiz: 0xe8d4
 }

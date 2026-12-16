@@ -2,6 +2,7 @@ import type React from 'react'
 import type { LayoutChangeEvent, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
 
+import type { EaseContent } from './contentEase'
 import type { ScreenProps } from './Screen'
 
 type ViewStyleProp = React.ComponentProps<typeof View>['style']
@@ -164,6 +165,13 @@ export interface PinnedHeadOptions {
    * for where the page was, and the page goes to the new end instead.
    */
   followEnd?: boolean
+  /**
+   * Whether the page follows its end right now, read each time the head
+   * needs to know. A scroll up stops the following before the screen draws
+   * again: content still growing under the page (an at-bat's pitches
+   * opening) must not take it back down. Read in place of `followEnd`.
+   */
+  followsEnd?: () => boolean
 }
 
 interface Part {
@@ -186,7 +194,14 @@ export interface PinnedHead {
    * The selected tab's content, and on the schedule its next game and the
    * section holding it (the phone measures the row from its section).
    */
-  content: Part
+  content: Part & {
+    /**
+     * Told as a box in the content starts to ease its height, so the head
+     * sizes the page for the change once, not on every frame of it. The
+     * phone's; the browser reads layout it has just made and needs none.
+     */
+    ease?: EaseContent
+  }
   nextRow: Part
   rowSection: Part
   /** The space after the content. */

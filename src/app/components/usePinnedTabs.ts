@@ -54,8 +54,11 @@ export function usePinnedTabs(options: {
   onPosition?: PinnedHeadOptions['onPosition']
   /** The page follows its end, keeping no room for where it was. */
   followEnd?: boolean
+  /** Whether it follows its end right now: `PinnedHeadOptions['followsEnd']`. */
+  followsEnd?: PinnedHeadOptions['followsEnd']
 }): { pinned: PinnedHead; selectTab: (tab: string) => void } {
-  const { head, ready, tab, anchorOnRow, onPosition, followEnd } = options
+  const { head, ready, tab, anchorOnRow, onPosition, followEnd, followsEnd } =
+    options
   const { headerHeight, handoff } = head
   const pinned = usePinnedHead({
     headerHeight,
@@ -68,7 +71,8 @@ export function usePinnedTabs(options: {
     onScroll: handoff.handleScroll,
     cardRef: handoff.ref,
     onPosition,
-    followEnd
+    followEnd,
+    followsEnd
   })
   const { select } = pinned
 

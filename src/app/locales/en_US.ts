@@ -256,8 +256,6 @@ export const enUs = {
   plays_exit_velocity: 'Exit velocity %s mph',
   /** Marks a scoring play's line, for a screen reader. */
   plays_scoring: 'Scoring play',
-  /** Under an at-bat line: who pitched it. */
-  plays_pitcher: 'Pitcher: %s',
   /** The outs after a play on the Plays tab. */
   plays_outs_one: '%s out',
   plays_outs_other: '%s outs',

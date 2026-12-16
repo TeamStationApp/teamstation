@@ -35,6 +35,8 @@ const palette = {
   coralRed: '#ef4444',
   crimson: '#BA1A1A',
   deepGreen: '#24713D',
+  /** A scoring play's side that scored: a green that reads apart from the ink. */
+  scoredGreen: '#15803D',
   amber: '#ffa500',
   gold: '#DAA520',
   scoreBlue: '#1D4ED8',
@@ -187,6 +189,10 @@ export const tsDark: Theme = {
   scoreboardTextColor: palette.tsBeige,
   scoreboardMutedTextColor: palette.tsAccentGreen,
   scoreboardAccentColor: palette.tsAccentGreen,
+  playsHalfBackground: palette.deepGreen,
+  playsHalfTextColor: palette.white,
+  playsScoredColor: palette.scoredGreen,
+  playsOutcomeColor: palette.scoreBlue,
 
   // The watch path
   highlightRowBackground: palette.tsDarkOlive,

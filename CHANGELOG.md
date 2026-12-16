@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- added: A game's Plays tab lists its at-bats half-inning by half-inning, closing each half with its runs, hits, errors and runners left; tap an at-bat to see its pitches. Members of either team can read it
+- added: A game's Plays tab lists its at-bats half-inning by half-inning under a green heading for each half, closing each half with its runs, hits, errors and runners left. Each at-bat says what the batter did first, in bold, then what the runners did, with the result in a blue pill, the fielders who made the play, the outs it added in red and the score it made with the side that scored in green; lineup changes and notes have lines of their own. Tap an at-bat to open its pitches; a finished at-bat's last pitch shows no count. Members of either team can read it
+- added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 

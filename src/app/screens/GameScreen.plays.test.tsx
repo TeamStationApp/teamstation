@@ -14,6 +14,7 @@ import type { StoredGame } from '../../common/scoring/session'
 import { editsBetween, liveGames } from '../../test/playsLive'
 import { finalGame, inProgressGame } from '../../test/replayGameFixture'
 import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
+import { SHUT_MS } from '../plays/PlaysTab'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
 
@@ -686,6 +687,7 @@ describe('the Plays tab of a game being scored', function () {
     await layOut()
     const before = streamHeight()
     await send(playEdits(editsBetween(games.pitched, games.stored)))
+    await settle(SHUT_MS + 150)
     await layOut()
     // Two pitch rows went with the line that shut; the next batter's came.
     expect(streamHeight()).lessThan(before)

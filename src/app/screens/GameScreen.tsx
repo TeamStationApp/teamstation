@@ -963,7 +963,8 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
     anchorOnRow: false,
     // Asked only while it is followed: every other tab scrolls untold.
     onPosition: followPlays ? playsTail.onPosition : undefined,
-    followEnd: playsTail.followEnd
+    followEnd: playsTail.followEnd,
+    followsEnd: playsTail.followsEnd
   })
   pinnedRef.current = pinned
   // Opening Plays on a live game starts at its end, following, once its

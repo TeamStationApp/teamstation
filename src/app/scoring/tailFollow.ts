@@ -124,6 +124,11 @@ export interface PageTailFollow {
   onPosition: (at: { y: number; end: number }) => void
   /** For the pinned head's options: no room kept below a page at its end. */
   followEnd: boolean
+  /**
+   * For the pinned head's options: `followEnd` as it is this moment, so a
+   * scroll up stops the following before the screen draws again.
+   */
+  followsEnd: () => boolean
 }
 
 /**
@@ -202,12 +207,17 @@ export function usePageTailFollow(options: {
     },
     [set]
   )
+  const followsEnd = useCallback(
+    (): boolean => enabledNow.current && followingNow.current,
+    []
+  )
   return {
     following,
     resume,
     pause,
     stop,
     onPosition,
-    followEnd: enabled && following
+    followEnd: enabled && following,
+    followsEnd
   }
 }

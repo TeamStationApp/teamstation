@@ -5,16 +5,21 @@ import React, { act } from 'react'
 import { type RosterEntry, TeamStationClient } from '../../common/api'
 import { HttpError } from '../../common/errors'
 import type { GameSocket, GameSocketEvent } from '../../common/gameSocket'
+import type { ScoringAction } from '../../common/scoring/actions'
 import type { StoredGame } from '../../common/scoring/session'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
-import { editsBetween, liveGames } from '../../test/playsLive'
+import { editsBetween, LIVE_READ, liveGames } from '../../test/playsLive'
 import {
   finalGame,
   importedThenScoredGame,
+  inProgressCut,
   inProgressGame,
-  REPLAY_TEAMS
+  REPLAY_TEAMS,
+  replayActions,
+  scored
 } from '../../test/replayGameFixture'
-import { PlaysTab, summaryText } from './PlaysTab'
+import { tsBallpark } from '../theme/tsBallpark'
+import { PlaysTab, samePlain, SHUT_MS, summaryText } from './PlaysTab'
 import { REREAD_FIRST_MS } from './usePlays'
 
 const game = {
@@ -85,11 +90,42 @@ function playsOf(game: StoredGame): Loose[] {
   return game.plays
 }
 
+/** A colour as the page computes it, to compare with what was drawn. */
+function colorFor(value: string): string {
+  const probe = document.createElement('span')
+  probe.style.color = value
+  document.body.appendChild(probe)
+  const computed = getComputedStyle(probe).color
+  probe.remove()
+  return computed
+}
+
+function colorOf(node: HTMLElement): string {
+  return getComputedStyle(node).color
+}
+
 function testIds(prefix: string): string[] {
   return [...document.querySelectorAll('[data-testid]')]
     .map(node => node.getAttribute('data-testid')!)
     .filter(id => id.startsWith(prefix))
 }
+
+describe('samePlain', () => {
+  it('compares plain data by value', () => {
+    expect(
+      samePlain(
+        { a: [1, { b: 'x' }], c: null },
+        { a: [1, { b: 'x' }], c: null }
+      )
+    ).equals(true)
+    expect(samePlain({ a: [1, { b: 'x' }] }, { a: [1, { b: 'y' }] })).equals(
+      false
+    )
+    expect(samePlain({ a: 1 }, { a: 1, b: undefined })).equals(false)
+    expect(samePlain([1, 2], { 0: 1, 1: 2 })).equals(false)
+    expect(samePlain(null, {})).equals(false)
+  })
+})
 
 describe('the Plays tab stream', function () {
   this.timeout(20000)
@@ -125,9 +161,17 @@ describe('the Plays tab stream', function () {
     expect(text()).includes('Left on base: ')
     const indexes = testIds('plays-line-').map(id => Number(id.slice(11)))
     expect(indexes).deep.equals([...indexes].sort((a, b) => a - b))
-    // A line: the outs and the pitcher; a scoring play its marker and score.
-    expect(text()).match(/\d outs?/)
-    expect(text()).includes('Pitcher: ')
+    // A line: its result pill, the outs in red only where an out was made,
+    // the fielders; a scoring play its score.
+    expect(testIds('plays-outcome').length).greaterThan(0)
+    expect(text()).includes('Juan Soto walks.')
+    expect(text()).not.includes('Juan Soto walks. 0 outs')
+    // The outs are a line of their own, after the play.
+    const outs = document.querySelectorAll('[data-testid="plays-outs"]')
+    expect(outs[0].textContent).equals('1 out')
+    expect(outs[0].previousElementSibling?.textContent).match(/strikes out\.$/)
+    expect(text()).includes('(P)')
+    expect(text()).not.includes('Pitcher: ')
     const scoring = document.querySelectorAll('[data-testid="plays-scoring"]')
     expect(scoring.length).greaterThan(0)
     expect(scoring[0].textContent).match(
@@ -135,9 +179,145 @@ describe('the Plays tab stream', function () {
         `${REPLAY_TEAMS.away.name} \\d+, ${REPLAY_TEAMS.home.name} \\d+`
       )
     )
-    expect(scoring[0].querySelector('[aria-label="Scoring play"]')).not.equals(
-      null
+    // No marker: the score says it, the side that scored set apart.
+    expect(scoring[0].getAttribute('aria-label')).match(/^Scoring play: /)
+    expect(scoring[0].children.length).equals(2)
+  })
+
+  it('draws a lineup change as a line of its own, the lead in bold, and the side that scored in green', async () => {
+    const { client } = clientFor(async () => final)
+    await mount(
+      <PlaysTab
+        client={client}
+        game={game}
+        signedIn
+        onSignIn={() => undefined}
+      />
     )
+    // A stored change: its icon tile, its grey label, then its sentence.
+    const changes = testIds('plays-change-')
+    expect(changes.length).greaterThan(0)
+    const change = document.querySelector<HTMLElement>(
+      `[data-testid="${changes[0]}"]`
+    )!
+    expect(change.querySelector('[data-testid="emblem"]')).not.equals(null)
+    expect(change.querySelector('[data-testid="plays-pitch"]')).equals(null)
+    const label = [...change.querySelectorAll<HTMLElement>('div, span')].find(
+      node =>
+        node.childElementCount === 0 &&
+        node.textContent !== '' &&
+        node.closest('[data-testid="emblem"]') == null
+    )!
+    expect(colorOf(label)).equals(colorFor(tsBallpark.secondaryTextColor))
+    expect(
+      changes.some(id =>
+        document
+          .querySelector(`[data-testid="${id}"]`)!
+          .textContent!.includes('Stanton')
+      )
+    ).equals(true)
+    // The lead: the batter's sentence in bold, the runners after it regular.
+    const leads = [...document.querySelectorAll<HTMLElement>('span')].filter(
+      span =>
+        getComputedStyle(span).fontWeight === '700' &&
+        span.parentElement != null &&
+        span.parentElement.textContent!.startsWith(span.textContent!) &&
+        span.parentElement.textContent!.length > span.textContent!.length &&
+        span.parentElement.closest('[data-testid^="plays-line-"]') != null
+    )
+    expect(leads.length).greaterThan(0)
+    expect(leads[0].textContent).match(/\.$/)
+    expect(getComputedStyle(leads[0].parentElement!).fontWeight).not.equals(
+      '700'
+    )
+    // The side that scored is green: the away side in a top half, the home
+    // side in a bottom half.
+    const green = colorFor(tsBallpark.playsScoredColor)
+    for (const [half, side] of [
+      ['top', 0],
+      ['bottom', 1]
+    ] as const) {
+      const scoring = [
+        ...document.querySelectorAll<HTMLElement>(
+          `[data-testid^="plays-half-${half}-"] [data-testid="plays-scoring"]`
+        )
+      ]
+      expect(scoring.length, half).greaterThan(0)
+      const sides = [...scoring[0].children] as HTMLElement[]
+      expect(colorOf(sides[side]), half).equals(green)
+      expect(colorOf(sides[1 - side]), half).not.equals(green)
+    }
+  })
+
+  it('draws a lineup change made during an at-bat above it, as a line of its own', async () => {
+    const { client } = clientFor(async () => live)
+    await mount(
+      <PlaysTab
+        client={client}
+        game={{ ...game, status: 'inProgress' }}
+        signedIn
+        onSignIn={() => undefined}
+      />
+    )
+    const ids = [...document.querySelectorAll('[data-testid]')]
+      .map(node => node.getAttribute('data-testid')!)
+      .filter(
+        id => id.startsWith('plays-change-') || id.startsWith('plays-line-')
+      )
+    const last = ids[ids.length - 1]
+    expect(last.startsWith('plays-line-'), last).equals(true)
+    // The move to center is lifted above the at-bat it came in.
+    expect(ids[ids.length - 2].startsWith('plays-change-')).equals(true)
+    const change = document.querySelector<HTMLElement>(
+      `[data-testid="${ids[ids.length - 2]}"]`
+    )!
+    expect(change.textContent).includes('Stanton')
+    expect(change.querySelector('[data-testid="emblem"]')).not.equals(null)
+    expect(line(Number(last.slice(11))).textContent).not.includes('Stanton')
+  })
+
+  it('draws the stream afresh after a sign out and back in, with nothing opening into place', async () => {
+    const { client } = clientFor(async () => live)
+    let sign: (signedIn: boolean) => void = () => undefined
+    function Host(): React.ReactElement {
+      const [signedIn, setSignedIn] = React.useState(true)
+      sign = setSignedIn
+      return (
+        <PlaysTab
+          client={client}
+          game={{ ...game, status: 'inProgress' }}
+          signedIn={signedIn}
+          onSignIn={() => undefined}
+        />
+      )
+    }
+    const hidden = (): HTMLElement[] =>
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[data-testid="plays-stream"] *'
+        )
+      ].filter(
+        node =>
+          node.style.opacity === '0' ||
+          // jsdom lays nothing out, so a pitch list never measures its
+          // height; any other box at none is one opening into place.
+          (node.style.height === '0px' &&
+            node.querySelector('[data-testid^="plays-rows-"]') == null)
+      )
+    await mount(<Host />)
+    expect(testIds('plays-line-').length).greaterThan(0)
+    expect(hidden()).length(0)
+    await act(async () => {
+      sign(false)
+    })
+    await settle()
+    expect(testIds('plays-line-')).length(0)
+    await act(async () => {
+      sign(true)
+    })
+    await settle()
+    expect(testIds('plays-line-').length).greaterThan(0)
+    expect(hidden()).length(0)
   })
 
   it('opens a line into its pitches and closes it again', async () => {
@@ -159,8 +339,14 @@ describe('the Plays tab stream', function () {
     expect(pitches.length).greaterThan(0)
     expect(pitches[0].textContent).match(/^1/)
     expect(pitches[0].textContent).match(/\d-\d/)
+    expect(pitches.at(-1)!.textContent).not.match(/\d-\d/)
     expect(lineButton(index)!.getAttribute('aria-expanded')).equals('true')
     await tap(index)
+    expect(lineButton(index)!.getAttribute('aria-expanded')).equals('false')
+    // The pitches stay drawn while they shut, then go.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, SHUT_MS + 150))
+    })
     expect(pitchesOf(index)).length(0)
   })
 
@@ -213,7 +399,11 @@ describe('the Plays tab stream', function () {
     )!
     expect(imported, 'an imported play').not.equals(undefined)
     expect(lineButton(imported.about.atBatIndex)).equals(null)
-    expect(line(imported.about.atBatIndex).textContent).match(/\d outs?/)
+    expect(
+      line(imported.about.atBatIndex).querySelector(
+        '[data-testid="plays-outcome"]'
+      )
+    ).not.equals(null)
     const scored = playsOf(mixed).find(
       play => play.about.inning === 3 && (play.playEvents ?? []).length > 0
     )!
@@ -398,6 +588,59 @@ function fakeSocket(): {
   }
 }
 
+/**
+ * What is fading in: Reanimated on the web draws a piece with `entering`
+ * hidden, then names its animation; jsdom never starts it, so it stays so.
+ */
+function fading(): HTMLElement[] {
+  return [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="plays-stream"] *')
+  ].filter(
+    node =>
+      node.style.visibility === 'hidden' || node.style.animationName !== ''
+  )
+}
+
+/** The box `Smooth` eases a line's height in: the line's first child. */
+function smoothBox(atBatIndex: number): HTMLElement {
+  return line(atBatIndex).firstElementChild as HTMLElement
+}
+
+/** Tells a line's content how tall it laid out, as a browser would. */
+async function layOut(atBatIndex: number, height: number): Promise<void> {
+  const measured = smoothBox(atBatIndex).firstElementChild as
+    (HTMLElement & { __reactLayoutHandler?: (event: unknown) => void }) | null
+  const handler = measured?.__reactLayoutHandler
+  expect(typeof handler, `line ${atBatIndex} measures`).equals('function')
+  await act(async () => {
+    handler!({ nativeEvent: { layout: { x: 0, y: 0, width: 320, height } } })
+  })
+  await settle(400)
+}
+
+/**
+ * `stored` played on until the half it is in ends: the bottom of the 2nd
+ * is over and the top of the 3rd is up.
+ */
+async function halfEnded(stored: StoredGame): Promise<StoredGame> {
+  const actions = replayActions()
+  const cut = inProgressCut(actions)
+  const strike: ScoringAction = { type: 'pitch', call: 'C' }
+  for (let close = cut + 1; close < actions.length; close++) {
+    const action = actions[close]
+    if (action.type !== 'gameFlow' || action.kind !== 'closePlay') continue
+    const played = await scored([
+      ...actions.slice(0, cut + 1),
+      strike,
+      ...actions.slice(cut + 1, close + 1)
+    ])
+    const about = played.currentPlay?.about
+    if (about?.inning === 2 && about.halfInning === 'bottom') continue
+    return { ...played, ...LIVE_READ, playsDigest: 'd3' }
+  }
+  throw new Error('the bottom of the 2nd never ends')
+}
+
 function change(data: ReturnType<typeof editsBetween>): GameSocketEvent {
   return {
     type: 'change',
@@ -442,6 +685,11 @@ describe('the Plays tab stream, live', function () {
     expect(pitchesOf(shown())).length(2)
     await send(change(editsBetween(games.pitched, games.stored)))
     expect(reads).deep.equals(['gam_plays'])
+    // Its pitches, the last now stored with it, shut as any line's do, then go.
+    expect(pitchesOf(shown())).length(3)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, SHUT_MS + 150))
+    })
     // Stored, it is an ordinary line, shut, and the next batter is up, open.
     expect(line(shown())).equals(before)
     expect(lineButton(shown())).not.equals(null)
@@ -453,6 +701,85 @@ describe('the Plays tab stream, live', function () {
     // Opened by the viewer, it opens like any other.
     await tap(shown())
     expect(pitchesOf(shown()).length).greaterThan(1)
+  })
+
+  it('draws a game in progress with nothing fading in, then fades in only what comes after', async () => {
+    // The test page prefers reduced motion, so an open line's pitches do not
+    // grow: one added fades in.
+    const { client: storedClient } = clientFor(async () => games.stored)
+    await mount(
+      <PlaysTab
+        client={storedClient}
+        game={liveGame}
+        signedIn
+        onSignIn={() => undefined}
+      />
+    )
+    // The half being played, drawn with the stream: Muncy's single, its pill
+    // and all, is simply there, as is the next batter.
+    expect(
+      line(shown()).querySelector('[data-testid="plays-outcome"]')
+    ).not.equals(null)
+    expect(fading()).length(0)
+    await unmount()
+
+    const { client } = clientFor(async () => games.start)
+    const { socket, send } = fakeSocket()
+    await mount(
+      <PlaysTab
+        client={client}
+        game={liveGame}
+        signedIn
+        onSignIn={() => undefined}
+        socket={socket}
+      />
+    )
+    // The at-bat in progress opens with its pitch, which is simply there.
+    expect(pitchesOf(shown())).length(1)
+    expect(fading()).length(0)
+    // A pitch added to it fades in; the one it had does not.
+    await send(change(editsBetween(games.start, games.pitched)))
+    const added = pitchesOf(shown())[1]
+    expect(fading()).deep.equals([added])
+    // Stored, its result pill comes after its line was drawn: it fades in.
+    await send(change(editsBetween(games.pitched, games.stored)))
+    const pill = line(shown()).querySelector<HTMLElement>(
+      '[data-testid="plays-outcome"]'
+    )
+    expect(pill).not.equals(null)
+    expect(fading()).includes(pill)
+  })
+
+  it('lets a line go to its own height once its half has ended', async () => {
+    const ended = await halfEnded(games.stored)
+    const { client } = clientFor(async () => games.start)
+    const { socket, send } = fakeSocket()
+    await mount(
+      <PlaysTab
+        client={client}
+        game={liveGame}
+        signedIn
+        onSignIn={() => undefined}
+        socket={socket}
+      />
+    )
+    // Muncy's at-bat, drawn with the stream, and the next batter's, which
+    // arrives live.
+    await send(change(editsBetween(games.start, games.stored)))
+    for (const atBat of [shown(), next()]) {
+      await layOut(atBat, 56)
+      // In the half being played, each holds the height it eases.
+      expect(smoothBox(atBat).style.height, `${atBat}`).equals('56px')
+      expect(smoothBox(atBat).style.overflowY, `${atBat}`).equals('hidden')
+    }
+    await send(change(editsBetween(games.stored, ended)))
+    await settle(400)
+    expect(testIds('plays-summary-')).includes('plays-summary-bottom-2')
+    for (const atBat of [shown(), next()]) {
+      // Over, the half's lines hold no height of their own and clip nothing.
+      expect(smoothBox(atBat).style.height, `${atBat}`).equals('auto')
+      expect(smoothBox(atBat).style.overflowY, `${atBat}`).not.equals('hidden')
+    }
   })
 
   it('reads again on a change it cannot apply, a resync, and after a refusal is lifted', async () => {

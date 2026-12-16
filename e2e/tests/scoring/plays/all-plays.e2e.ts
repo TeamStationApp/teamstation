@@ -45,18 +45,88 @@ async function lineIndexes(app: PlaysApp): Promise<number[]> {
   )
 }
 
-/** The index of the first line whose words include `words`. */
-async function lineReading(app: PlaysApp, words: string): Promise<number> {
+/**
+ * The index of the first line whose result pill reads `outcome`, in any
+ * case: the play's own name for its result (`Home run`) or its type's
+ * (`Home Run`).
+ */
+async function lineOfOutcome(app: PlaysApp, outcome: string): Promise<number> {
   const index = await app.web.page.evaluate((wanted: string) => {
     const line = Array.from(
       document.querySelectorAll('[data-testid^="plays-line-"]')
-    ).find(node => String(node.textContent).includes(wanted))
+    ).find(node => {
+      const pill = node.querySelector('[data-testid="plays-outcome"]')
+      return (
+        pill != null &&
+        String(pill.textContent).toLowerCase() === wanted.toLowerCase()
+      )
+    })
     return line == null
       ? null
       : Number(String(line.getAttribute('data-testid')).slice(11))
-  }, words)
-  if (index == null) throw new Error(`no line reads "${words}"`)
+  }, outcome)
+  if (index == null) throw new Error(`no line's pill reads "${outcome}"`)
   return index
+}
+
+/** What each at-bat line shows, in page order. */
+interface LineParts {
+  index: number
+  /** The line's half, by its key: `top-1`. */
+  half: string
+  /** The result pill's words, or null with no pill. */
+  outcome: string | null
+  /** The red outs line, or null when the play adds no out. */
+  outs: string | null
+  /** The fielder line, or null. */
+  detail: string | null
+}
+
+async function lineParts(app: PlaysApp): Promise<LineParts[]> {
+  return await app.web.page.evaluate(() => {
+    const words = (line: Element, id: string): string | null => {
+      const node = line.querySelector(`[data-testid="${id}"]`)
+      return node == null ? null : String(node.textContent)
+    }
+    return Array.from(document.querySelectorAll('[data-testid]'))
+      .filter(node =>
+        /^plays-line-\d+$/.test(String(node.getAttribute('data-testid')))
+      )
+      .map(line => {
+        const half = line.closest('[data-testid^="plays-half-"]')
+        return {
+          index: Number(String(line.getAttribute('data-testid')).slice(11)),
+          half:
+            half == null
+              ? ''
+              : String(half.getAttribute('data-testid')).slice(11),
+          outcome: words(line, 'plays-outcome'),
+          outs: words(line, 'plays-outs'),
+          detail: words(line, 'plays-detail')
+        }
+      })
+  })
+}
+
+/**
+ * The redesigned line's parts, read off the finished lines of the halves
+ * `among` keeps (every half by default): a result pill on every one, the
+ * outs only on the lines that add one, and no pitcher named on every line.
+ */
+async function finishedLines(
+  app: PlaysApp,
+  among: (half: string) => boolean = () => true
+): Promise<LineParts[]> {
+  const parts = (await lineParts(app)).filter(line => among(line.half))
+  expect(parts.length).greaterThan(0)
+  for (const line of parts)
+    expect(line.outcome, `line ${line.index}'s result pill`).match(/\S/)
+  const outs = parts.filter(line => line.outs != null)
+  expect(outs.length, 'lines that add an out').greaterThan(0)
+  expect(outs.length, 'lines that add an out').lessThan(parts.length)
+  for (const line of outs) expect(line.outs).match(/^[123] outs?$/)
+  expect(await app.text()).not.includes('Pitcher: ')
+  return parts
 }
 
 /** Whether the line can be opened: it has a button. */
@@ -96,9 +166,11 @@ async function finalStream(app: PlaysApp): Promise<void> {
   const text = await app.text()
   expect(text).includes('Top 1st')
   expect(text).includes('Bottom 1st')
-  expect(text).includes('Pitcher: ')
   expect(text).match(/Runs: \d+, Hits: \d+/)
   expect(await app.testIds(/^plays-scoring$/)).not.deep.equals([])
+  const parts = await finishedLines(app)
+  // A scored game names its fielders.
+  expect(parts.some(line => line.detail != null)).equals(true)
   // One line per at-bat, each with a picture or its letters.
   const emblems = await app.web.page.evaluate(
     () =>
@@ -205,14 +277,14 @@ export default defineHarness({
         {
           compare: 'ai',
           prompt:
-            'A row of section pills is near the top, with the Plays pill selected. Below it is a list of baseball plays, one per row: each row starts with a coloured circle holding two initials, then a sentence about the play with the outs and the pitcher under it. A heading reading Top 3rd starts a group of rows, and a group ends with a line reading Runs, Hits, Errors and Left on base.'
+            'A row of section pills is near the top, with the Plays pill selected. Below it is a list of baseball plays, one per row: each row starts with a coloured circle holding two initials, then a small pill with a blue outline naming the result (such as Single or Groundout) above a sentence about what the batter did; under some sentences is a short red line of outs, or a small line naming fielders, or a bold score. A heading reading Top 3rd, white on a dark green band, starts a group of rows, and a group ends with a line reading Runs, Hits, Errors and Left on base.'
         },
         app.m
       )
       await app.screenshot('plays-final-phone.png')
 
       // The first home run opens into its pitches, clocked by the radar.
-      const homer = await lineReading(app, 'hits a home run')
+      const homer = await lineOfOutcome(app, 'Home Run')
       await app.tapLine(homer)
       const rows = await app.until('the home run’s pitches', async () => {
         const found = await app.pitchRows(homer)
@@ -223,10 +295,10 @@ export default defineHarness({
         {
           readBack: async () => {
             expect(rows[0]).match(/^1/)
-            for (const row of rows) {
-              expect(row).match(/\d-\d/)
-              expect(row).match(/\d+ mph/)
-            }
+            for (const row of rows) expect(row).match(/\d+ mph/)
+            // The count on every pitch but the last: the at-bat is over.
+            for (const row of rows.slice(0, -1)) expect(row).match(/\d-\d/)
+            expect(rows.at(-1)).not.match(/\d-\d/)
             expect(rows.at(-1)).match(/Exit velocity \d+ mph/)
           },
           golden: { mask: MASKS }
@@ -283,9 +355,9 @@ export default defineHarness({
       const first = indexes[0]
       expect(await halfOf(app, first)).equals('top-1')
       expect(await opens(app, first)).equals(false)
-      const text = await app.text()
-      expect(text).includes('Pitcher: ')
-      expect(text).match(/\d outs?/)
+      // The imported 1st and 2nd: each line has its result pill, and the
+      // plays keep their outs, so the lines that add one say so.
+      await finishedLines(app, half => /-[12]$/.test(half))
       // A tap on a line with no pitches opens nothing.
       await app.m.tapOn({ css: `[data-testid="plays-line-${first}"]` })
       await app.m.waitForAnimationToEnd()
