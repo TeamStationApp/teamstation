@@ -205,7 +205,12 @@ export default defineHarness({
       try {
         for (const [name, path, expected] of [
           ['member-staff', `/teams/${ids.wolves}?tab=team`, 'ADMINS'],
-          ['relationship-cards', `/leagues/${ids.league}`, 'Winter Weekends'],
+          // A league's divisions, each a relationship row, have a tab of their own.
+          [
+            'relationship-cards',
+            `/groups/league/${ids.league}?tab=divisions`,
+            'Winter Weekends'
+          ],
           [
             'division-teams-card',
             `/divisions/${ids.division}?tab=teams`,
