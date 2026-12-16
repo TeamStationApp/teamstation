@@ -6,13 +6,16 @@ import type { Request, Response, Router } from 'express'
 import type { CompiledQuery } from 'kysely'
 import { afterEach, describe, it } from 'mocha'
 
-import { forbidden } from '../../common/errors'
+import { conflict, forbidden } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
+import { type StoredRow, venueClaimsStore } from '../../test/venueClaimsStore'
 import * as rights from '../groups/rights'
 import * as practice from '../scheduler/practiceSettings'
 import * as setup from '../scheduler/setup'
 import * as warnings from '../venues/fieldWarnings'
 import * as windows from '../venues/leagueFieldWindows'
+import type { ClaimRow } from '../venues/ownership'
+import * as venueNotices from '../venues/venueNotices'
 import { schedulingSetupRoutes } from './schedulingSetup'
 
 const admin = { userId: 'owner', isAdmin: false, scopes: [] }
@@ -134,6 +137,223 @@ describe('league field hours HTTP routes', () => {
         code: 'unauthorized'
       })
     })
+  })
+})
+
+describe('opening a league’s times for a field', () => {
+  const now = new Date('2027-03-01T12:00:00Z')
+  const clock = { now: () => now }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  /** `league`'s claim, filed `days` ago, approved or still pending. */
+  const claim = (
+    league: string,
+    status: 'approved' | 'pending',
+    days: number,
+    kind: 'claim' | 'coOwner' = 'claim'
+  ): ClaimRow => {
+    const requested = new Date(+now - days * 86400000)
+    return {
+      id: `vcl_${league}`,
+      venue_id: 'venue',
+      league_id: league,
+      kind,
+      requested_by: 'usr',
+      status,
+      requested_at: requested,
+      approves_at: new Date(+requested + 7 * 86400000),
+      decided_by: null,
+      decided_at: null
+    }
+  }
+  /** The opening POST's answers to `league`'s admin, and what it stored. */
+  async function open(
+    claims: ClaimRow[],
+    rows: Record<string, StoredRow> = {},
+    times = 1
+  ): Promise<{
+    answers: Array<Record<string, unknown>>
+    store: ReturnType<typeof venueClaimsStore>
+    refreshed: number
+  }> {
+    // A mock of a mocked method restores to the first mock: start clean.
+    mock.restoreAll()
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const refreshed = mock.method(
+      warnings,
+      'refreshFieldWarnings',
+      async () => undefined
+    )
+    mock.method(venueNotices, 'noticeClaimDecided', async () => undefined)
+    const store = venueClaimsStore(now, claims, rows)
+    const answers: Array<Record<string, unknown>> = []
+    await withQueryReplies(store.reply, async db => {
+      const router = schedulingSetupRoutes(db, { clock })
+      for (let i = 0; i < times; i++)
+        answers.push(
+          (await request(router, 'POST', undefined, true, url)) as Record<
+            string,
+            unknown
+          >
+        )
+    })
+    return { answers, store, refreshed: refreshed.mock.callCount() }
+  }
+  /** The owners' times, from the day the field opens to the day it closes. */
+  const copied = [
+    {
+      from: '2027-03-01',
+      until: '2027-06-30',
+      hours: [{ weekday: 6, start: '08:00', end: '19:00' }]
+    }
+  ]
+
+  it('stores a copy of the owners’ times once for a league that does not own the venue, and answers it to both openings', async () => {
+    const { answers, store, refreshed } = await open(
+      [claim('lea_own', 'approved', 30)],
+      {},
+      2
+    )
+    expect(answers[0]).deep.equals({
+      fieldId: 'field',
+      windows: copied,
+      blackouts: ['2027-04-03'],
+      timedBlackouts: [],
+      stored: true,
+      usesFieldTimes: false
+    })
+    expect(answers[1]).deep.equals({ ...answers[0], stored: false })
+    expect(store.log.filter(line => line.startsWith('copied'))).deep.equals([
+      'copied league'
+    ])
+    // The field's warnings follow the league's new times once.
+    expect(refreshed).equals(1)
+    // The venue's key, then the league's, before anything is read.
+    expect(store.log.slice(0, 2)).deep.equals([
+      'lock venue:venue',
+      'lock schedule-league:league schedule-setup:league'
+    ])
+  })
+
+  it('settles a matured claim that ends the caller’s keeping, freezing its row before it reads the role', async () => {
+    const narrowing = {
+      windows: [
+        {
+          from: '0001-01-01',
+          hours: [{ weekday: 6, start: '10:00', end: '12:00' }]
+        }
+      ],
+      blackouts: [],
+      timed_blackouts: []
+    }
+    const { answers, store } = await open(
+      [claim('league', 'pending', 2), claim('lea_co', 'pending', 8, 'coOwner')],
+      { league: narrowing }
+    )
+    expect(store.log).deep.equals([
+      'lock venue:venue',
+      'lock schedule-league:league schedule-setup:league',
+      'lock venue:venue',
+      'settle',
+      'claims read',
+      'froze league',
+      'claims read'
+    ])
+    expect(answers[0]).deep.includes({
+      stored: false,
+      usesFieldTimes: false,
+      windows: [
+        {
+          from: '2027-03-01',
+          until: '2027-06-30',
+          hours: [{ weekday: 6, start: '10:00', end: '12:00' }]
+        }
+      ],
+      blackouts: ['2027-04-03']
+    })
+  })
+
+  it('fills a league’s row of null windows with the owners’ times whole, its own blackouts with theirs, for a league that does not keep the field’s times, and leaves the first claimant’s', async () => {
+    const blank = {
+      windows: null,
+      blackouts: ['2027-05-01'],
+      timed_blackouts: []
+    }
+    const filled = await open([claim('lea_own', 'approved', 30)], {
+      league: blank
+    })
+    expect(filled.answers[0]).deep.includes({
+      windows: copied,
+      blackouts: ['2027-04-03', '2027-05-01'],
+      stored: true,
+      usesFieldTimes: false
+    })
+    const kept = await open([claim('league', 'pending', 2)], { league: blank })
+    expect(kept.answers[0]).deep.includes({
+      windows: null,
+      blackouts: ['2027-05-01'],
+      stored: false,
+      usesFieldTimes: true
+    })
+    expect(kept.refreshed).equals(0)
+  })
+
+  it('stores nothing for a league that keeps the field’s times or has windows, and says which leagues keep them', async () => {
+    const own = { windows: [], blackouts: [], timed_blackouts: [] }
+    const cases: Array<[ClaimRow[], Record<string, StoredRow>, boolean]> = [
+      // An owner, with no row and with one.
+      [[claim('league', 'approved', 30)], {}, true],
+      [[claim('league', 'approved', 30)], { league: own }, true],
+      // The first pending claimant while no claim counts.
+      [[claim('league', 'pending', 2)], {}, true],
+      // A later claimant, and a league with windows of its own.
+      [
+        [claim('lea_own', 'pending', 3), claim('league', 'pending', 2)],
+        { league: own },
+        false
+      ],
+      [[claim('lea_own', 'approved', 30)], { league: own }, false]
+    ]
+    for (const [claims, rows, keeps] of cases) {
+      const { answers, store } = await open(claims, rows)
+      expect(answers[0]).deep.includes({ stored: false, usesFieldTimes: keeps })
+      expect(store.log.some(line => /copied|filled/.test(line))).equals(false)
+    }
+    const { answers } = await open([claim('league', 'pending', 2)])
+    expect(answers[0]).deep.equals({
+      fieldId: 'field',
+      windows: null,
+      blackouts: [],
+      timedBlackouts: [],
+      stored: false,
+      usesFieldTimes: true
+    })
+  })
+
+  it('refuses a caller who does not run the league', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => {
+      throw forbidden()
+    })
+    await withQueryReplies([], async db => {
+      await assert.rejects(
+        request(schedulingSetupRoutes(db), 'POST', undefined, true, url),
+        { code: 'forbidden' }
+      )
+    })
+  })
+
+  it('passes the role a save was opened with through, and answers the conflict when it changed', async () => {
+    const body = { ...empty, usesFieldTimes: false }
+    const save = mock.method(windows, 'saveLeagueFieldWindows', async () => {
+      throw conflict('Open them again')
+    })
+    await withQueryReplies([], async db => {
+      await assert.rejects(request(schedulingSetupRoutes(db), 'PUT', body), {
+        code: 'conflict'
+      })
+    })
+    expect(save.mock.calls[0].arguments[4]).deep.equals(body)
   })
 })
 

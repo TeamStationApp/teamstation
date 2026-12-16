@@ -3,6 +3,7 @@ import { describe, it } from 'mocha'
 
 import { TeamStationClient } from './api'
 import { input, season } from './autoScheduler/fixtures.test'
+import { HttpError } from './errors'
 import type {
   BuildEvent,
   GameToReschedule,
@@ -206,6 +207,56 @@ describe('api client scheduling setup', () => {
     expect(calls).deep.equals([
       ['GET', path, undefined],
       ['PUT', path, changes]
+    ])
+  })
+
+  it('opens a league’s times with a POST to their path, sends what the page read, and surfaces a changed role as a conflict', async () => {
+    const times = {
+      fieldId: 'field/a',
+      windows: SETTINGS.windows,
+      blackouts: [],
+      timedBlackouts: []
+    }
+    const copied = { ...times, stored: true, usesFieldTimes: false }
+    const { api, calls } = client([
+      { ...copied, extra: 'dropped' },
+      times,
+      times,
+      new Response(
+        JSON.stringify({
+          code: 'conflict',
+          message: 'This league’s times changed. Open them again.'
+        }),
+        { status: 409 }
+      )
+    ])
+    expect(await api.copyLeagueFieldHours('league/a', 'field/a')).deep.equals(
+      copied
+    )
+    const changes = {
+      windows: SETTINGS.windows,
+      blackouts: [],
+      timedBlackouts: []
+    }
+    await api.saveLeagueFieldHours('league/a', 'field/a', {
+      ...changes,
+      usesFieldTimes: false
+    })
+    await api.saveLeagueFieldHours('league/a', 'field/a', changes)
+    const refused = await api
+      .saveLeagueFieldHours('league/a', 'field/a', {
+        ...changes,
+        usesFieldTimes: true
+      })
+      .catch((caught: unknown) => caught)
+    expect(refused).instanceOf(HttpError)
+    expect(refused).include({ code: 'conflict', status: 409 })
+    const path = '/api/v1/leagues/league%2Fa/fields/field%2Fa/league-hours'
+    expect(calls).deep.equals([
+      ['POST', path, undefined],
+      ['PUT', path, { ...changes, usesFieldTimes: false }],
+      ['PUT', path, changes],
+      ['PUT', path, { ...changes, usesFieldTimes: true }]
     ])
   })
 

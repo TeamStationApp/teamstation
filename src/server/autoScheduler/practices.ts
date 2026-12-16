@@ -6,6 +6,7 @@ import { badRequest, conflict, notFound } from '../../common/errors'
 import { makeId } from '../../common/ids'
 import {
   asPracticeResult,
+  type PracticeBookedOver,
   type PracticePreparation,
   type PracticePreview,
   type PracticeResult
@@ -89,6 +90,58 @@ function joinedTeamIds(
   return joined
 }
 
+/**
+ * For each placed practice that overlaps another league's booking on its
+ * field, that league and what it booked, from the stored snapshot. Soft
+ * busy times on a field overlap one another (leagues book over each other),
+ * so each field's are sorted by start with a running maximum end, and a
+ * practice bisects for the last one starting before it ends: that prefix's
+ * longest reaches past its start exactly when one of them overlaps it.
+ */
+function bookedOver(
+  snapshot: PracticeSnapshot,
+  result: PracticeResult
+): Record<string, PracticeBookedOver> {
+  const named = snapshot.softBookings ?? {}
+  const byField = new Map<
+    string,
+    Array<{ start: number; reach: number; ref: string }>
+  >()
+  for (const busy of snapshot.input.softFieldBusy ?? []) {
+    const list = byField.get(busy.fieldId) ?? []
+    list.push({ start: busy.start, reach: busy.end, ref: busy.ref })
+    byField.set(busy.fieldId, list)
+  }
+  for (const list of byField.values()) {
+    list.sort((a, b) => a.start - b.start)
+    // Each entry keeps the furthest end of its prefix and the time holding it.
+    for (let index = 1; index < list.length; index++)
+      if (list[index - 1].reach > list[index].reach) {
+        list[index].reach = list[index - 1].reach
+        list[index].ref = list[index - 1].ref
+      }
+  }
+  const over: Record<string, PracticeBookedOver> = {}
+  for (const practice of result.practices) {
+    const list = byField.get(practice.fieldId)
+    if (list == null) continue
+    const start = Date.parse(practice.startAt)
+    const end = Date.parse(practice.endAt)
+    let low = 0
+    let high = list.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (list[middle].start < end) low = middle + 1
+      else high = middle
+    }
+    const last = list[low - 1]
+    const booking = last == null ? undefined : named[last.ref]
+    if (last != null && last.reach > start && booking != null)
+      over[practice.key] = booking
+  }
+  return over
+}
+
 function view(row: Row): PracticePreview {
   if (row.status === 'building')
     throw conflict('The device has not finished building practices')
@@ -107,7 +160,8 @@ function view(row: Row): PracticePreview {
     timezones: Object.fromEntries(
       snapshot.input.seasons.map(s => [s.id, s.timezone])
     ),
-    joinedTeamIds: joinedTeamIds(snapshot.input, result)
+    joinedTeamIds: joinedTeamIds(snapshot.input, result),
+    bookedOver: bookedOver(snapshot, result)
   }
 }
 
@@ -151,7 +205,9 @@ export async function preparePracticePreview(
         created_by: actor.userId,
         created_at: clock.now(),
         season_ids: seasonIds,
-        input: JSON.stringify({ ...snapshot, input }),
+        // The server's own snapshot, with every team's real id: the preview
+        // reads which teams a practice joins from it.
+        input: JSON.stringify(snapshot),
         status: 'building'
       })
       .execute()
@@ -333,7 +389,14 @@ export async function publishPracticePreview(
         .execute()
     for (const teamId of new Set(result.practices.map(p => p.teamId)))
       noteScopeChange(trx, { teamId })
-    await refreshFieldWarnings(trx, fieldIds, clock, [], 'record')
+    await refreshFieldWarnings(
+      trx,
+      fieldIds,
+      clock,
+      [],
+      'record',
+      row.league_id
+    )
     await markSchedulesChanged(
       trx,
       values.map(p => p.season_id),

@@ -19,6 +19,10 @@
 //   alike (the same home, away and type) share their columns, at most as
 //   many as there are of them, so the solve has no symmetric copies to
 //   search; each chosen game then goes to the next of them in order.
+// - A slot over another league's soft booking has its columns like any other,
+//   at the same value. Only a placement with games there is solved once
+//   more, its counts held, for the fewest of them (`offSoftTime`), for at most
+//   kSoftTimeMaximumMs and never past the deadline.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -1105,30 +1109,8 @@ void settlementOf(const RunContext& context, const std::vector<Spec>& specs,
   }
 }
 
-// At the floors, as many games as fit: what the search did when even the
-// floors could not all be reached.
-Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
-                        const Solver& solve, double until, const Clock& clock,
-                        int64_t maxColumns, Session* session) {
-  std::vector<Bound> bounds;
-  for (const Spec& spec : specs)
-    bounds.push_back({spec.floor, spec.floor, spec.floor, spec.floorE, spec.floorE});
-  BuildArgs args;
-  args.bounds = &bounds;
-  args.mode = Mode::MostAtFloor;
-  const Built built = mustBuild(context, specs, args, maxColumns);
-  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
-  if (result.status != SolveStatus::Optimal) broken(result, "floor");
-  Settlement settlement;
-  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor, spec.floorE});
-  settlementOf(context, specs, built, result, settlement);
-  settlement.lowered = true;
-  settlement.provenOptimal = result.proven;
-  return settlement;
-}
-
-// When the `k`th of `n` cause solves must stop. With a session, causes get
-// what is left before its deadline, shared evenly and at least
+// When the `k`th of `n` solves after the placement must stop. With a session,
+// they get what is left before its deadline, shared evenly and at least
 // kCauseMinimumMs each; without one, an even share of what is left of
 // `budgetEnd`.
 double causeUntil(const Clock& clock, const Session* session, double budgetEnd, size_t k,
@@ -1137,6 +1119,102 @@ double causeUntil(const Clock& clock, const Session* session, double budgetEnd, 
   if (session != nullptr)
     return clock.now() + std::max(kCauseMinimumMs, session->remainingMs() / share);
   return clock.now() + (budgetEnd - clock.now()) / share;
+}
+
+// When the solve for fewer games on soft time must stop: one share of what is
+// left beside the `causes` still to solve, never more than kSoftTimeMaximumMs,
+// and, unlike a cause, with no least, so it never runs past the deadline.
+double softTimeUntil(const Clock& clock, const Session* session, double budgetEnd,
+                     size_t causes) {
+  const double left =
+      session != nullptr ? session->remainingMs() : budgetEnd - clock.now();
+  return clock.now() + std::min(kSoftTimeMaximumMs, left / static_cast<double>(causes + 1));
+}
+
+// A proven placement again, with as few of its games on soft time as can be:
+// the same model with every season's regular and exhibition games held at
+// the counts `placed` has, started from it. Nullopt when `placed` stands: it
+// has no game on soft time, no time is left, or none of its games can come
+// off it. It takes one share of the time beside the `causes` still to solve,
+// at most kSoftTimeMaximumMs, and never pauses; stopped there, it answers the
+// best it found.
+std::optional<SolveResult> offSoftTime(const RunContext& context, const std::vector<Spec>& specs,
+                                       const Built& built, const SolveResult& placed,
+                                       const Solver& solve, double budgetEnd, size_t causes,
+                                       const Clock& clock, Session* session) {
+  std::vector<size_t> soft;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    if (specs[game.spec].season->fieldSoft[game.slot] == 1) soft.push_back(col);
+  }
+  auto bookedOver = [&soft](const SolveResult& result) {
+    return std::count_if(soft.begin(), soft.end(),
+                         [&result](size_t col) { return chosen(result, col); });
+  };
+  const auto over = bookedOver(placed);
+  if (over == 0 || (session != nullptr && session->remainingMs() <= 0)) return std::nullopt;
+  Built fewest = built;
+  Model& model = fewest.model;
+  std::fill(model.colCost.begin(), model.colCost.end(), 0);
+  for (const size_t col : soft) model.colCost[col] = -1;
+  for (const auto* counts : {&built.targetCol, &built.exhibitionCol})
+    for (const int col : *counts)
+      if (col >= 0) model.colLower[col] = model.colUpper[col] = value(placed, col);
+  // Each season's regular games, and its exhibitions, required ones alike.
+  std::map<std::pair<int, bool>, std::vector<int>> held;
+  for (size_t col = 0; col < built.games.size(); ++col) {
+    const Column& game = built.games[col];
+    const bool exhibition =
+        game.kind == ColumnKind::Required
+            ? context.required[specs[game.spec].classes[game.item].front()].exhibition
+            : game.kind == ColumnKind::Exhibition;
+    held[{game.spec, exhibition}].push_back(static_cast<int>(col));
+  }
+  for (const auto& [key, cols] : held) {
+    const auto games = std::count_if(cols.begin(), cols.end(), [&placed](int col) {
+      return chosen(placed, static_cast<size_t>(col));
+    });
+    model.rowIndex.insert(model.rowIndex.end(), cols.begin(), cols.end());
+    model.rowValue.insert(model.rowValue.end(), cols.size(), 1);
+    model.rowStart.push_back(static_cast<int>(model.rowIndex.size()));
+    model.rowLower.push_back(static_cast<double>(games));
+    model.rowUpper.push_back(static_cast<double>(games));
+  }
+  model.start = placed.colValue;
+  for (size_t col = 0; col < model.start.size(); ++col)
+    if (model.integer[col] == 1) model.start[col] = std::round(model.start[col]);
+  SolveResult result = run(solve, fewest, softTimeUntil(clock, session, budgetEnd, causes), clock,
+                           Stage::Cause, session);
+  if (result.status != SolveStatus::Optimal || bookedOver(result) >= over) return std::nullopt;
+  return result;
+}
+
+// At the floors, as many games as fit: what the search did when even the
+// floors could not all be reached. `used`: an earlier solve was taken at the
+// time limit, so nothing is solved after this one.
+Settlement mostAtFloors(const RunContext& context, const std::vector<Spec>& specs,
+                        const Solver& solve, double until, const Clock& clock,
+                        const ExactOptions& options, bool used) {
+  Session* session = options.session;
+  std::vector<Bound> bounds;
+  for (const Spec& spec : specs)
+    bounds.push_back({spec.floor, spec.floor, spec.floor, spec.floorE, spec.floorE});
+  BuildArgs args;
+  args.bounds = &bounds;
+  args.mode = Mode::MostAtFloor;
+  const Built built = mustBuild(context, specs, args, options.maxColumns);
+  const SolveResult result = run(solve, built, until, clock, Stage::Targets, session);
+  if (result.status != SolveStatus::Optimal) broken(result, "floor");
+  Settlement settlement;
+  for (const Spec& spec : specs) settlement.targets.push_back({spec.floor, spec.floorE});
+  std::optional<SolveResult> fewest;
+  if (result.proven && !used)
+    fewest = offSoftTime(context, specs, built, result, solve,
+                         clock.now() + options.causeBudgetMs, 0, clock, session);
+  settlementOf(context, specs, built, fewest ? *fewest : result, settlement);
+  settlement.lowered = true;
+  settlement.provenOptimal = result.proven;
+  return settlement;
 }
 
 // The phases a settlement goes through, one at a time, each reported to the
@@ -1210,25 +1288,35 @@ Settlement settleRequired(const RunContext& context, const Solver& solve,
   const SolveResult result = run(solve, built, deadline, clock, Stage::Placement, session);
   if (result.status != SolveStatus::Optimal) broken(result, "placement");
   settlement.provenOptimal = result.proven;
-  std::vector<int> placed(specs.size(), 0);
-  std::vector<std::vector<size_t>> used(specs.size());
-  for (size_t s = 0; s < specs.size(); ++s) used[s].assign(specs[s].classes.size(), 0);
-  for (size_t col = 0; col < built.games.size(); ++col) {
-    if (!chosen(result, col)) continue;
-    const Column& game = built.games[col];
-    const std::vector<int>& members = specs[game.spec].classes[game.item];
-    size_t& next = used[game.spec][game.item];
-    if (next >= members.size()) continue;
-    settlement.slots[members[next++]] = &specs[game.spec].season->slots[game.slot];
-    placed[game.spec]++;
-  }
-  phases.end("placement");
-  // The causes: one more placed, with one rule left out at a time; for a
-  // placement not proven the best, the time limit.
+  std::vector<int> placed;
+  // Each chosen game goes to the next matchup of its class.
+  auto take = [&](const SolveResult& answer) {
+    placed.assign(specs.size(), 0);
+    settlement.slots.assign(context.required.size(), nullptr);
+    std::vector<std::vector<size_t>> used(specs.size());
+    for (size_t s = 0; s < specs.size(); ++s) used[s].assign(specs[s].classes.size(), 0);
+    for (size_t col = 0; col < built.games.size(); ++col) {
+      if (!chosen(answer, col)) continue;
+      const Column& game = built.games[col];
+      const std::vector<int>& members = specs[game.spec].classes[game.item];
+      size_t& next = used[game.spec][game.item];
+      if (next >= members.size()) continue;
+      settlement.slots[members[next++]] = &specs[game.spec].season->slots[game.slot];
+      placed[game.spec]++;
+    }
+  };
+  take(result);
   std::vector<size_t> shortSpecs;
   for (size_t s = 0; s < specs.size(); ++s)
     if (placed[s] < static_cast<int>(specs[s].required.size())) shortSpecs.push_back(s);
   const double budgetEnd = clock.now() + options.causeBudgetMs;
+  if (result.proven)
+    if (const auto fewest = offSoftTime(context, specs, built, result, solve, budgetEnd,
+                                        shortSpecs.size(), clock, session))
+      take(*fewest);
+  phases.end("placement");
+  // The causes: one more placed, with one rule left out at a time; for a
+  // placement not proven the best, the time limit.
   for (size_t k = 0; k < shortSpecs.size(); ++k) {
     const size_t s = shortSpecs[k];
     const int count = static_cast<int>(specs[s].required.size());
@@ -1423,6 +1511,11 @@ Solver highsSolver(double seed, Session* session) {
       highs.setOptionValue("mip_rel_gap", 0.0);
       highs.setOptionValue("time_limit", pausable ? kHighsInf : std::max(0.001, limits.seconds));
       if (highs.passModel(lp) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
+      if (!model.start.empty()) {
+        HighsSolution start;
+        start.col_value = model.start;
+        if (highs.setSolution(start) == HighsStatus::kError) return {SolveStatus::Error, 0, {}};
+      }
       if (pausable) session->startSolve();
       // Cancel reaches the solve wherever it is: branch and bound, or an LP
       // by either method. Read on this thread, which runs the solve.
@@ -1437,8 +1530,9 @@ Solver highsSolver(double seed, Session* session) {
         return {SolveStatus::Optimal, highs.getInfo().objective_function_value,
                 highs.getSolution().col_value};
       // Stopped at the time limit with its incumbent: a schedule, not
-      // proven the best.
-      if (watch.used && highs.getSolution().value_valid) {
+      // proven the best. A solve with a start has one from its first moment.
+      const bool started = !model.start.empty() && status == HighsModelStatus::kTimeLimit;
+      if ((watch.used || started) && highs.getSolution().value_valid) {
         SolveResult result{SolveStatus::Optimal, highs.getInfo().objective_function_value,
                            highs.getSolution().col_value};
         result.proven = false;
@@ -1483,12 +1577,14 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   Phases phases(session, "model");
   const std::vector<Spec> specs = targetSpecs(context);
   const double deadline = clock.now() + options.deadlineMs;
+  // Whether every target and placement solve was proven, not stopped at the
+  // time limit with its incumbent.
+  bool proven = true;
   // The most games at every season's floor settles the targets and places
   // them in one solve, which ends the step it is reached from: the targets,
   // or the placement when no lowering lets it through.
   auto floors = [&] {
-    Settlement settled =
-        mostAtFloors(context, specs, solve, deadline, clock, options.maxColumns, session);
+    Settlement settled = mostAtFloors(context, specs, solve, deadline, clock, options, !proven);
     phases.endRunning();
     return settled;
   };
@@ -1508,9 +1604,6 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   bool exhibitions = false;
   for (const Spec& spec : specs)
     if (spec.requestedE > 0) exhibitions = true;
-  // Whether every target and placement solve was proven, not stopped at the
-  // time limit with its incumbent.
-  bool proven = true;
   if (exhibitions) {
     std::vector<Spec> regularOnly = specs;
     for (Spec& spec : regularOnly) {
@@ -1620,15 +1713,10 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
   settlement.provenOptimal = proven;
 
   for (size_t s = 0; s < specs.size(); ++s) settlement.targets.push_back({targets[s], exhibition[s]});
-  settlementOf(context, specs, *placedModel, placed, settlement);
   for (size_t s = 0; s < specs.size(); ++s)
     if (targets[s] < specs[s].starting || exhibition[s] < specs[s].startingE)
       settlement.lowered = true;
-  phases.end("placement");
 
-  // The causes: one count higher, with one rule left out at a time. Each
-  // short count gets an even share of the time still left; a count not
-  // proven the best is short by the time limit, and is not solved.
   struct Short {
     size_t s;
     GameKind kind;
@@ -1645,6 +1733,16 @@ Settlement exactSettle(const RunContext& context, const Solver& solve,
       shortCounts.push_back({s, GameKind::Exhibition, exhibition[s] + 1});
   }
   const double budgetEnd = clock.now() + options.causeBudgetMs;
+  std::optional<SolveResult> fewest;
+  if (proven)
+    fewest = offSoftTime(context, specs, *placedModel, placed, solve, budgetEnd,
+                         shortCounts.size(), clock, session);
+  settlementOf(context, specs, *placedModel, fewest ? *fewest : placed, settlement);
+  phases.end("placement");
+
+  // The causes: one count higher, with one rule left out at a time. Each
+  // short count gets an even share of the time still left; a count not
+  // proven the best is short by the time limit, and is not solved.
   for (size_t k = 0; k < shortCounts.size(); ++k) {
     const Short& entry = shortCounts[k];
     const Targets requested = requestedTargets(*specs[entry.s].season);

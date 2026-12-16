@@ -507,13 +507,35 @@ async function placeOnField(
   }
 }
 
-/** Refreshes the warnings around a game: its field's, and its own. */
+/**
+ * The league a held proposal publishes for: its season's, or the league
+ * sending it; none for a team's.
+ */
+async function senderLeague(
+  trx: Transaction<Database>,
+  sender: { kind: string; id: string } | null
+): Promise<string | null> {
+  if (sender?.kind === 'league') return sender.id
+  if (sender?.kind !== 'season') return null
+  const season = await trx
+    .selectFrom('seasons')
+    .select('league_id')
+    .where('id', '=', sender.id)
+    .executeTakeFirst()
+  return season?.league_id ?? null
+}
+
+/**
+ * Refreshes the warnings around a game: its field's, and its own. A held
+ * game (`publishing` names its sender) is recorded for its own league's
+ * staff and told to any other league's whose game it lands on.
+ */
 async function refreshAroundGame(
   trx: Transaction<Database>,
   gameId: string,
   clock: Clock,
   otherFieldIds: Array<string | null | undefined> = [],
-  notifyNew = true
+  publishing: { kind: string; id: string } | null = null
 ): Promise<void> {
   const game = await trx
     .selectFrom('games')
@@ -525,7 +547,8 @@ async function refreshAroundGame(
     [game?.field_id, ...otherFieldIds],
     clock,
     game == null ? [] : [gameId],
-    notifyNew ? 'notify' : 'record'
+    publishing == null ? 'notify' : 'record',
+    publishing == null ? null : await senderLeague(trx, publishing)
   )
 }
 
@@ -932,7 +955,18 @@ export async function finishGameRequest(
     .set({ game_id: gameId })
     .where('request_id', '=', id)
     .execute()
-  await refreshAroundGame(trx, gameId, clock, [previousFieldId], !request.held)
+  await refreshAroundGame(
+    trx,
+    gameId,
+    clock,
+    [previousFieldId],
+    request.held
+      ? {
+          kind: request.sender_scope_type ?? '',
+          id: request.sender_scope_id ?? ''
+        }
+      : null
+  )
   await notifyGameChange(trx, { game: gameId, kind: 'game' })
   // Published or changed: its season's row and its teams' lists.
   await noteGameFigures(trx, gameId, before)
@@ -1416,13 +1450,15 @@ export async function proposeGame(
       .execute()
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
-    // A proposal left pending holds its field too.
+    // A proposal left pending holds its field too. The game it places or
+    // moves is named, so a game it lands on was there first.
     await refreshFieldWarnings(
       trx,
       [game.fieldId, old?.field_id],
       clock,
-      [],
-      options.hold === true ? 'record' : 'notify'
+      [(terms.gameId ?? terms.proposedGameId)!],
+      options.hold === true ? 'record' : 'notify',
+      options.hold === true ? await senderLeague(trx, body.sender) : null
     )
     await notifyGameChange(trx, { game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
@@ -1655,13 +1691,15 @@ async function sendAll(
       .execute())
       byId.get(row.id)!.request = row
   }
-  // A proposal left pending holds its field too.
+  // A proposal left pending holds its field too. Every game sent is named,
+  // pending ones included, so a game one lands on was there first.
   await refreshFieldWarnings(
     trx,
     sending.map(each => each.proposal.game.fieldId),
     clock,
-    published.map(each => each.gameId!),
-    hold ? 'record' : 'notify'
+    sending.map(each => each.proposal.terms.proposedGameId!),
+    hold ? 'record' : 'notify',
+    hold ? await senderLeague(trx, sending[0].body.sender) : null
   )
   // Each published game's umpire recheck, as `finishGameRequest` makes it,
   // from one read of the assignments and the games they could touch.

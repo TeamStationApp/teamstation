@@ -23,10 +23,12 @@ create index team_events_season_start on team_events(season_id,start_at) where s
 create index team_events_field_start on team_events(field_id,start_at) where field_id is not null;
 alter table game_field_warnings drop constraint game_field_warnings_kind_check;
 alter table game_field_warnings add constraint game_field_warnings_kind_check
-  check(kind in ('conflict','outsideAvailability','fieldDeleted','sizeRemoved','practiceConflict'));
+  check(kind in ('conflict','outsideAvailability','fieldDeleted','sizeRemoved','practiceConflict','bookedOver','outsideOwnerTimes'));
+alter table game_field_warnings add column other_later boolean not null default false;
 `,
   down: `
-delete from game_field_warnings where kind='practiceConflict';
+delete from game_field_warnings where kind in ('practiceConflict','bookedOver','outsideOwnerTimes');
+alter table game_field_warnings drop column other_later;
 alter table game_field_warnings drop constraint game_field_warnings_kind_check;
 alter table game_field_warnings add constraint game_field_warnings_kind_check
   check(kind in ('conflict','outsideAvailability','fieldDeleted','sizeRemoved'));

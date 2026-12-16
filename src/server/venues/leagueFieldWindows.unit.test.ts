@@ -5,11 +5,15 @@ import { afterEach, describe, it } from 'mocha'
 
 import { forbidden } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
+import { venueClaimsStore } from '../../test/venueClaimsStore'
 import * as rights from '../groups/rights'
 import {
   leagueFieldWindowsOf,
+  leagueRowsOf,
+  rowKey,
   saveLeagueFieldWindows
 } from './leagueFieldWindows'
+import type { ClaimRow } from './ownership'
 
 const actor = { userId: 'owner', isAdmin: false, scopes: [] }
 const clock = { now: () => new Date('2027-01-03T10:00:00Z') }
@@ -104,8 +108,14 @@ describe('league field hours storage', () => {
     })
     await withQueryReplies(
       [
-        ['pg_advisory_xact_lock', []],
-        ['from "venue_fields"', []]
+        [
+          'select "venue_id" from "venue_fields"',
+          [],
+          q => {
+            // The venue is read before any lock, with no row lock.
+            expect(q.sql).not.includes('for share')
+          }
+        ]
       ],
       async db => {
         const refused = await saveLeagueFieldWindows(
@@ -129,6 +139,16 @@ describe('league field hours storage', () => {
       let refreshed = false
       await withQueryReplies(
         [
+          ['select "venue_id" from "venue_fields"', [{ venue_id: 'venue' }]],
+          [
+            'pg_advisory_xact_lock',
+            [],
+            q => {
+              // The venue's key first, as endClaim takes it before the
+              // league's setup key.
+              expect(q.parameters[0]).deep.equals(['venue:venue'])
+            }
+          ],
           [
             'pg_advisory_xact_lock',
             [],
@@ -144,8 +164,11 @@ describe('league field hours storage', () => {
             [{ id: 'field' }],
             q => {
               expect(q.sql).includes('"deleted_at" is null')
+              expect(q.sql).includes('for share')
             }
           ],
+          // Nothing matured to settle: no claim is read beyond that.
+          ['from "venue_claims"', []],
           [
             'insert into "league_field_windows"',
             [],
@@ -182,5 +205,102 @@ describe('league field hours storage', () => {
         }
       )
     }
+  })
+
+  it('refuses a save opened before the league’s role changed, storing nothing, and saves one that matches or says nothing', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const now = clock.now()
+    const owner: ClaimRow = {
+      id: 'vcl_league',
+      venue_id: 'venue',
+      league_id: 'league',
+      kind: 'claim',
+      requested_by: 'usr',
+      status: 'approved',
+      requested_at: new Date('2026-12-01'),
+      approves_at: new Date('2026-12-08'),
+      decided_by: null,
+      decided_at: null
+    }
+    for (const [claims, usesFieldTimes, saved] of [
+      // Its claim ended: it no longer keeps the field's times.
+      [[], true, false],
+      [[owner], false, false],
+      [[owner], true, true],
+      [[], false, true],
+      [[], undefined, true]
+    ] as Array<[ClaimRow[], boolean | undefined, boolean]>) {
+      const store = venueClaimsStore(now, claims)
+      let refreshed = false
+      await withQueryReplies(store.reply, async db => {
+        const save = saveLeagueFieldWindows(
+          db,
+          actor,
+          'league',
+          'field',
+          { ...edits, ...(usesFieldTimes != null && { usesFieldTimes }) },
+          clock,
+          async () => {
+            refreshed = true
+          }
+        )
+        if (saved)
+          expect(await save).deep.equals({ fieldId: 'field', ...edits })
+        else
+          expect(await save.catch((error: unknown) => error)).property(
+            'code',
+            'conflict'
+          )
+      })
+      expect(store.rows.has('league')).equals(saved)
+      expect(refreshed).equals(saved)
+      // The role is read only to check what the save says.
+      expect(store.log.includes('claims read')).equals(usesFieldTimes != null)
+    }
+    await withQueryReplies([], async db => {
+      const refused = await saveLeagueFieldWindows(
+        db,
+        actor,
+        'league',
+        'field',
+        {
+          ...edits,
+          usesFieldTimes: 'yes'
+        }
+      ).catch((error: unknown) => error)
+      expect(refused).property('code', 'badRequest')
+    })
+  })
+
+  it('reads each league’s row on each field asked for in one read, by the pairs', async () => {
+    await withQueryReplies(
+      [
+        [
+          '("league_id", "field_id") in (($1, $2), ($3, $4))',
+          [
+            {
+              league_id: 'a',
+              field_id: 'first',
+              windows,
+              blackouts: [],
+              timed_blackouts: []
+            }
+          ],
+          query => {
+            expect(query.parameters).deep.equals(['a', 'first', 'b', 'first'])
+          }
+        ]
+      ],
+      async db => {
+        expect((await leagueRowsOf(db, [])).size).equals(0)
+        const rows = await leagueRowsOf(db, [
+          { leagueId: 'a', fieldId: 'first' },
+          { leagueId: 'b', fieldId: 'first' },
+          { leagueId: 'a', fieldId: 'first' }
+        ])
+        expect(rows.get(rowKey('a', 'first'))?.windows).deep.equals(windows)
+        expect(rows.has(rowKey('b', 'first'))).equals(false)
+      }
+    )
   })
 })

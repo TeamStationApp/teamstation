@@ -95,6 +95,22 @@ export function practicePreviewPaths(
           ['seasonId', 'teamId']
         )
       ),
+      softFieldBusy: {
+        ...array(
+          object({
+            fieldId: string,
+            start: integer,
+            end: integer,
+            ref: {
+              ...string,
+              description:
+                'A token that holds only within this preview, naming no other league’s booking.'
+            }
+          })
+        ),
+        description:
+          'Other leagues’ bookings a practice may be placed over where no free or shared time is left, ranked after every free and shared slot.'
+      },
       practiceDayHolds: array(
         object({ teamId: string, start: integer, end: integer })
       ),
@@ -116,7 +132,7 @@ export function practicePreviewPaths(
       headCoaches: dictionary(string),
       notBefore: integer
     },
-    ['gameDaysByTimezone', 'practiceDayHolds']
+    ['softFieldBusy', 'gameDaysByTimezone', 'practiceDayHolds']
   )
   const practice = {
     type: 'object',
@@ -187,6 +203,15 @@ export function practicePreviewPaths(
         description:
           'For each placed practice, by its key, that joins a published practice of its season at the same field and start: the teams of those practices.',
         additionalProperties: array(string)
+      },
+      bookedOver: {
+        type: 'object',
+        description:
+          'For each placed practice, by its key, booked over another league’s game or practice because no free or shared time was left: that league’s name and what it booked.',
+        additionalProperties: object({
+          league: string,
+          kind: { enum: ['game', 'practice'] }
+        })
       }
     }
   }

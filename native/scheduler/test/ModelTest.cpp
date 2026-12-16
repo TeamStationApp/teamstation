@@ -1,6 +1,8 @@
 // The exact model: its rows, the settle, placement and cause solves,
 // lowering, required matchups and exhibition games, with HiGHS and with
 // stand-in solvers.
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <map>
 #include <set>
@@ -191,6 +193,365 @@ Stepped stepped(const Run& run, const Solver& inner) {
 }
 
 }  // namespace
+
+namespace {
+
+// HiGHS under a session of 40 s on a clock that stands still, settling on
+// the earliest slots: games on an early soft booking stay there unless the
+// solve for the fewest takes them off. That solve is the cause-stage one
+// whose model has a start.
+struct Booked {
+  double clock = 0;
+  Session session{nullptr, 40'000, [this] { return clock; }};
+  // Each solve in turn: `s` a settling one, `f` the fewest, `c` a cause's,
+  // and its time limit in seconds.
+  std::string solves;
+  std::vector<double> seconds;
+  // Answers the solve for the fewest in HiGHS's place.
+  std::function<std::optional<SolveResult>(const Model&)> fewest;
+  // Runs after each settling solve.
+  std::function<void(SolveResult&)> settled;
+
+  Solver solver() {
+    return [this](const Model& model, const Limits& limits) {
+      const bool second = !model.start.empty();
+      solves += limits.stage != Stage::Cause ? 's' : second ? 'f' : 'c';
+      seconds.push_back(limits.seconds);
+      if (limits.stage == Stage::Cause) {
+        if (second && fewest)
+          if (const auto answer = fewest(model)) return *answer;
+        return highsSolver(7, &session)(model, limits);
+      }
+      Model early = model;
+      for (int col = 0; col < limits.gameColumns; ++col)
+        early.colCost[col] += 1e-2 * (limits.gameColumns - col) / limits.gameColumns;
+      SolveResult result = highsSolver(7, &session)(early, limits);
+      if (settled) settled(result);
+      return result;
+    };
+  }
+
+  Settled settle(const Run& run) {
+    ExactOptions options;
+    options.session = &session;
+    Settled out;
+    out.context = fixtures::context(run);
+    out.settlement = exactSettle(*out.context, solver(), options);
+    out.teams = replay(*out.context, out.settlement);
+    return out;
+  }
+};
+
+int64_t saturday(int hour, int minute) {
+  return fixtures::at("2027-03-06T00:00:00Z") + (hour * 60 + minute) * 60'000;
+}
+
+// Two games on one Saturday from 08:00 (14:00Z) in slots 100 minutes apart,
+// the first `soft` of them another league's.
+Run oneSaturday(const std::string& until, int soft, int games = 1) {
+  Run run = small(kFour, games);
+  run.seasons[0].startsOn = run.seasons[0].endsOn = "2027-03-06";
+  run.seasons[0].windows = {{"2027-03-06", "2027-03-06", {{{6}, "08:00", until}}}};
+  const int64_t start = saturday(14, 0);
+  if (soft > 0) run.bookings = {fixtures::softly(start, start + (soft * 100 - 10) * 60'000)};
+  return run;
+}
+
+int overOf(const Settled& settled) {
+  int over = 0;
+  for (size_t i = 0; i < settled.settlement.slots.size(); ++i) {
+    const Slot* slot = settled.settlement.slots[i];
+    if (slot == nullptr) continue;
+    over += settled.context->seasonOf(settled.settlement.matchups[i].seasonId)
+                ->fieldSoft[slot->index];
+  }
+  return over;
+}
+
+int placedOf(const Settled& settled) {
+  int placed = 0;
+  for (const Slot* slot : settled.settlement.slots)
+    if (slot != nullptr) ++placed;
+  return placed;
+}
+
+}  // namespace
+
+TEST_CASE("soft time: one more solve, only for a placement with games there, for the fewest of them") {
+  // Three slots, the first soft: both games fit in the free ones.
+  Booked free;
+  const Settled off = free.settle(oneSaturday("13:00", 1));
+  CHECK(placedOf(off) == 2);
+  CHECK(overOf(off) == 0);
+  CHECK(free.solves == "sf");
+  CHECK(off.settlement.provenOptimal);
+
+  // Two of the three soft: one game has to book over.
+  Booked choice;
+  const Settled fewest = choice.settle(oneSaturday("13:00", 2));
+  CHECK(placedOf(fewest) == 2);
+  CHECK(overOf(fewest) == 1);
+  CHECK(choice.solves == "sf");
+
+  // Both slots soft: the full count is placed all the same.
+  Booked full;
+  const Settled over = full.settle(oneSaturday("11:10", 2));
+  CHECK(over.settlement.targets[0].regular == 1);
+  CHECK(placedOf(over) == 2);
+  CHECK(overOf(over) == 2);
+  CHECK(full.solves == "sf");
+
+  // No game on soft time, or none booked: no second solve.
+  Booked late;
+  Run last = oneSaturday("13:00", 1);
+  last.bookings = {fixtures::softly(saturday(17, 20), saturday(18, 50))};
+  CHECK(overOf(late.settle(last)) == 0);
+  CHECK(late.solves == "s");
+  Booked none;
+  none.settle(oneSaturday("13:00", 0));
+  CHECK(none.solves == "s");
+}
+
+TEST_CASE("soft time: the second solve stopped by its limit keeps its best answer and the proof") {
+  // Nothing found in time: the placement's answer stands.
+  Booked out;
+  out.fewest = [](const Model&) { return answer(SolveStatus::TimeLimit); };
+  const Settled kept = out.settle(oneSaturday("13:00", 1));
+  CHECK(out.solves == "sf");
+  CHECK(placedOf(kept) == 2);
+  CHECK(overOf(kept) == 1);
+  CHECK(kept.settlement.provenOptimal);
+
+  // Stopped at its start, no better than the placement: the same.
+  Booked stuck;
+  stuck.fewest = [](const Model& model) {
+    SolveResult result{SolveStatus::Optimal, 0, model.start};
+    result.proven = false;
+    return result;
+  };
+  CHECK(overOf(stuck.settle(oneSaturday("13:00", 1))) == 1);
+
+  // Stopped with a better answer, not proven the fewest: that one, and the
+  // build is as proven as its placement.
+  Booked better;
+  better.fewest = [](const Model& model) {
+    SolveResult result = highsSolver(7)(model, 30);
+    result.proven = false;
+    return result;
+  };
+  const Settled improved = better.settle(oneSaturday("13:00", 1));
+  CHECK(overOf(improved) == 0);
+  CHECK(improved.settlement.provenOptimal);
+}
+
+TEST_CASE("soft time: the second solve takes a share of at most 5 s beside the causes, which keep theirs") {
+  // Three slots for four teams asked two games each: one game each, short
+  // by field time, with the first slot soft. Half of the 40 s left would be
+  // 20 s: the second solve takes its most, and the cause what is left.
+  Booked run;
+  const Settled shared = run.settle(oneSaturday("13:00", 1, 2));
+  CHECK(shared.settlement.targets[0].regular == 1);
+  CHECK(overOf(shared) == 0);
+  CHECK(cause(shared.settlement) == "fieldTime");
+  REQUIRE(run.solves.rfind("sfc", 0) == 0);
+  CHECK(run.seconds[1] == kSoftTimeMaximumMs / 1000);
+  CHECK(run.seconds[2] == 40);
+
+  // 6 s left: half of it, and the cause the rest.
+  Booked near;
+  near.settled = [&near](SolveResult&) { near.clock += 34'000; };
+  near.settle(oneSaturday("13:00", 1, 2));
+  REQUIRE(near.solves.rfind("sfc", 0) == 0);
+  CHECK(near.seconds[1] == 3);
+  CHECK(near.seconds[2] == 6);
+
+  // No cause after it and 2 s left: those 2 s, never the cause's least, so
+  // it ends by the deadline.
+  Booked last;
+  last.settled = [&last](SolveResult&) { last.clock += 38'000; };
+  last.settle(oneSaturday("13:00", 1));
+  REQUIRE(last.solves == "sf");
+  CHECK(last.seconds[1] == 2);
+
+  // No time left: no second solve, and the cause still has its least.
+  Booked late;
+  late.settled = [&late](SolveResult&) { late.clock += 50'000; };
+  const Settled spent = late.settle(oneSaturday("13:00", 1, 2));
+  CHECK(overOf(spent) == 1);
+  CHECK(late.solves.find('f') == std::string::npos);
+  CHECK(cause(spent.settlement) == "fieldTime");
+  CHECK(late.seconds.back() == kCauseMinimumMs / 1000);
+
+  // A placement taken at the time limit stands as it is.
+  Booked used;
+  used.settled = [](SolveResult& result) { result.proven = false; };
+  const Settled taken = used.settle(oneSaturday("13:00", 1, 2));
+  CHECK(used.solves.find_first_not_of('s') == std::string::npos);
+  CHECK(overOf(taken) == 1);
+  CHECK(!taken.settlement.provenOptimal);
+}
+
+TEST_CASE("soft time: a cancel reaches the second solve") {
+  std::atomic<bool> stop{false};
+  const CancelScope scope(&stop);
+  Booked run;
+  run.fewest = [&stop](const Model&) -> std::optional<SolveResult> {
+    stop.store(true);
+    return std::nullopt;
+  };
+  CHECK_THROWS_WITH_AS(run.settle(oneSaturday("13:00", 1)), "The build was canceled", Failure);
+  CHECK(run.solves == "sf");
+}
+
+TEST_CASE("soft time without a session: the second solve has the causes' budget, at most 5 s of it") {
+  const auto secondSolve = [](double budgetMs) {
+    Booked asked;
+    ExactOptions options;
+    options.causeBudgetMs = budgetMs;
+    double clock = 0;
+    options.now = [&clock] { return clock; };
+    const auto context = fixtures::context(oneSaturday("13:00", 1));
+    const Settlement settlement = exactSettle(*context, asked.solver(), options);
+    CHECK(settlement.matchups.size() == 2);
+    REQUIRE(asked.solves == "sf");
+    return asked.seconds[1];
+  };
+  CHECK(secondSolve(12'000) == kSoftTimeMaximumMs / 1000);
+  CHECK(secondSolve(3'000) == 3);
+}
+
+TEST_CASE("soft time: every season's regular and exhibition counts stay where they settled") {
+  // Two seasons on one field, with an exhibition game each: six slots on
+  // each of two Saturdays, the whole first one soft.
+  Run run = small({"tem_hawks", "tem_owls"}, 1);
+  fixtures::Season& a = run.seasons[0];
+  a.exhibitionTeams = {"tem_otters"};
+  a.exhibitionGames = 1;
+  a.startsOn = "2027-03-06";
+  a.endsOn = "2027-03-13";
+  a.windows = {{"2027-03-06", "2027-03-13", {{{6}, "08:00", "18:00"}}}};
+  fixtures::Season b = a;
+  b.id = "sea_other";
+  b.participants = {"tem_foxes", "tem_bears", "tem_wolves"};
+  b.exhibitionTeams = {"tem_lynx"};
+  run.seasons.push_back(b);
+  const Settled before = Booked{}.settle(run);
+  run.bookings = {fixtures::softly(saturday(14, 0), saturday(24, 0))};
+  Booked booked;
+  const Settled after = booked.settle(run);
+  CHECK(booked.solves.back() == 'f');
+  REQUIRE(after.settlement.targets.size() == 2);
+  for (size_t s = 0; s < 2; ++s) {
+    CHECK(after.settlement.targets[s].regular == before.settlement.targets[s].regular);
+    CHECK(after.settlement.targets[s].exhibition == before.settlement.targets[s].exhibition);
+  }
+  const auto counts = [](const Settled& settled) {
+    std::map<std::pair<std::string, bool>, int> out;
+    for (const Matchup& matchup : settled.settlement.matchups)
+      out[{matchup.seasonId, matchup.exhibition}]++;
+    return out;
+  };
+  CHECK(counts(after) == counts(before));
+  // The second Saturday holds six of the seven or so games.
+  CHECK(overOf(after) == std::max(0, placedOf(after) - 6));
+}
+
+TEST_CASE("soft time: a recalculation and the floors take the fewest too") {
+  Run run = oneSaturday("13:00", 1);
+  run.required = true;
+  run.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"},
+                  {"row_2", "sea_demo", "tem_bears", "tem_foxes"}};
+  Booked placing;
+  const Settled placed = placing.settle(run);
+  CHECK(placing.solves == "sf");
+  CHECK(placedOf(placed) == 2);
+  CHECK(overOf(placed) == 0);
+
+  // Two slots for three matchups, the first soft: two placed, one over it,
+  // and the one left out has its cause, with the time the solve left it.
+  Run tight = oneSaturday("11:10", 1);
+  tight.required = true;
+  tight.matchups = run.matchups;
+  tight.matchups.push_back({"row_3", "sea_demo", "tem_hawks", "tem_bears"});
+  Booked shorter;
+  const Settled two = shorter.settle(tight);
+  CHECK(placedOf(two) == 2);
+  CHECK(overOf(two) == 1);
+  CHECK(cause(two.settlement, 0, GameKind::Required) == "requiredUnplaced");
+  REQUIRE(shorter.solves.rfind("sfc", 0) == 0);
+  CHECK(shorter.seconds[1] == kSoftTimeMaximumMs / 1000);
+  CHECK(shorter.seconds[2] == 40);
+
+  // The most games at the floors: the fixed games set them past the field's
+  // time, which has the first of its three slots soft.
+  Run floors = oneSaturday("13:00", 1, 9);
+  for (int day = 1; day <= 5; ++day) {
+    fixtures::Game played;
+    played.key = "g" + std::to_string(day);
+    played.home = "tem_hawks";
+    played.away = "tem_owls";
+    played.field = "";
+    played.start = fixtures::at("2027-02-0" + std::to_string(day) + "T15:00:00Z");
+    floors.fixed.push_back(played);
+  }
+  Booked most;
+  const Settled atFloors = most.settle(floors);
+  CHECK(atFloors.settlement.lowered);
+  CHECK(atFloors.settlement.targets[0].regular == 5);
+  CHECK(placedOf(atFloors) == 3);
+  CHECK(overOf(atFloors) == 1);
+  CHECK(most.solves.back() == 'f');
+}
+
+TEST_CASE("soft time: the floors come off it where there is free time, but not after a use") {
+  // One played game sets every floor at one, so one new game is due, with
+  // the first of three slots soft. The exhibitions do not fit the regular
+  // counts, as the stand-in has it, so the floors are what is settled.
+  Run run = oneSaturday("13:00", 1);
+  run.seasons[0].exhibitionTeams = {"tem_otters"};
+  run.seasons[0].exhibitionGames = 1;
+  fixtures::Game played;
+  played.key = "g1";
+  played.home = "tem_hawks";
+  played.away = "tem_owls";
+  played.field = "";
+  played.start = fixtures::at("2027-02-01T15:00:00Z");
+  run.fixed = {played};
+  for (const bool use : {false, true}) {
+    CAPTURE(use);
+    Booked booked;
+    int settling = 0;
+    booked.settled = [&settling, use](SolveResult& result) {
+      ++settling;
+      if (settling == 1) result.proven = !use;
+      if (settling == 2) result = answer(SolveStatus::Infeasible);
+    };
+    const Settled floors = booked.settle(run);
+    CHECK(floors.settlement.lowered);
+    CHECK(placedOf(floors) == 1);
+    CHECK(booked.solves == (use ? "sss" : "sssf"));
+    CHECK(overOf(floors) == (use ? 1 : 0));
+  }
+}
+
+TEST_CASE("soft time: a recalculation keeps its count of each type of game") {
+  // Hawks play once that day: their regular game, which fits only the soft
+  // first slot, or their exhibition, which would fit a free one.
+  Run run = oneSaturday("13:00", 1);
+  run.seasons[0].doubleheaders = "never";
+  run.seasons[0].exhibitionTeams = {"tem_otters"};
+  run.required = true;
+  run.matchups = {{"row_1", "sea_demo", "tem_hawks", "tem_owls"},
+                  {"row_2", "sea_demo", "tem_hawks", "tem_otters", true}};
+  run.bookings.push_back({"", {"tem_owls"}, false, saturday(15, 40), saturday(23, 0)});
+  Booked booked;
+  const Settled kept = booked.settle(run);
+  REQUIRE(booked.solves.rfind("sf", 0) == 0);
+  REQUIRE(kept.settlement.slots.size() == 2);
+  CHECK(kept.settlement.slots[0] != nullptr);
+  CHECK(kept.settlement.slots[1] == nullptr);
+  CHECK(overOf(kept) == 1);
+}
 
 TEST_CASE("the first model: a target per season, the parity column, short columns for an odd ask") {
   const auto context = fixtures::context(small(kFour));

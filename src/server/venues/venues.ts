@@ -59,6 +59,7 @@ import {
   describeClaims,
   endClaim,
   fileClaim,
+  hasMaturedClaim,
   leagueNames,
   liveClaims,
   ownershipOf,
@@ -185,15 +186,23 @@ export function venueDefaults(
 
 /**
  * Settles the venue's matured claims and tells their leagues, before
- * anything reads or changes the venue.
+ * anything reads or changes the venue. Writing a claim down can end a
+ * league's keeping of the fields' times, which `settleClaims` freezes, and
+ * changes who owns the venue, which its fields' warnings follow, so it all
+ * runs in one transaction under the venue's key. A plain read first, so a
+ * venue with nothing to settle takes no lock.
  */
-async function settle(
+export async function settle(
   db: Kysely<Database>,
   venueId: string,
   clock: Clock
 ): Promise<void> {
-  for (const claim of await settleClaims(db, venueId, clock))
-    await noticeClaimDecided(db, claim, false)
+  if (!(await hasMaturedClaim(db, venueId, clock))) return
+  await atomic(db, async trx => {
+    await lockKeys(trx, [`venue:${venueId}`])
+    for (const claim of await settleClaims(trx, venueId, clock))
+      await noticeClaimDecided(trx, claim, false)
+  })
 }
 
 async function venueRow(
@@ -217,9 +226,7 @@ export async function venueDetail(
   services: VenueServices
 ): Promise<VenueDetail> {
   const clock = services.clock ?? realClock
-  await atomic(db, async trx => {
-    await settle(trx, venueId, clock)
-  })
+  await settle(db, venueId, clock)
   const venue = await venueRow(db, venueId)
   const today = venueToday(venue, clock)
   const fields = await db

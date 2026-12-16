@@ -3,14 +3,17 @@ import { type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { addDays } from '../../common/calendarDates'
 import { buildPractices } from '../../common/practiceScheduler/buildPractices'
 import type { PracticeResult } from '../../common/practiceScheduler/types'
+import { wallInstant } from '../../common/weeklyHours'
 import { migrations } from '../../migrate/migrations'
 import {
   createMigratedDatabase,
   dropScratchDatabase,
   testDatabaseUrl
 } from '../../migrate/testDatabase'
+import { SEASON_TIMEZONE } from '../../test/autoSchedulerFixture'
 import { type Database, makeDatabase } from '../db/database'
 import { type FixtureManifest, makeNonce } from '../dev/fixtures/accounts'
 import { runAutoSchedulerSeason } from '../dev/fixtures/autoSchedulerSeason'
@@ -228,5 +231,148 @@ describe('practices shared by the teams of a season', function () {
     expect(sent.get(kestrels)).includes(
       `3 practices (shared with ${others(kestrels)})`
     )
+  })
+
+  it('places a practice over another league’s game, an owner’s with nothing to say of it and another league’s naming it, and publishes both', async () => {
+    const { ids } = world
+    const db = the()
+    const season = ids.practiceSeason
+    const field = ids.practiceSouth
+    const actor = {
+      userId: world.accounts.practiceAdmin.userId,
+      isAdmin: false,
+      scopes: []
+    }
+    const on = practiceCalendar(practiceStartsOn(new Date()))
+    // Two teams of the neighbouring league's, playing nobody else.
+    const neighbours = ['tem_practiceNeighbourA', 'tem_practiceNeighbourB']
+    for (const id of neighbours) {
+      await db
+        .insertInto('teams')
+        .values({ id, name: `Demo Neighbour ${id.slice(-1)}` })
+        .execute()
+      await db
+        .insertInto('season_teams')
+        .values({
+          season_id: ids.practiceNeighbourSeason,
+          team_id: id,
+          active: true
+        })
+        .execute()
+    }
+    const neighbourName = (
+      await db
+        .selectFrom('leagues')
+        .select('name')
+        .where('id', '=', ids.neighbourLeague)
+        .executeTakeFirstOrThrow()
+    ).name
+    /**
+     * The week from `monday`, whose only practice hour on the South area,
+     * Tuesday 4:00 to 5:30 PM, the neighbouring league's game holds; the
+     * practices built for it, and its preview once completed and published.
+     */
+    const week = async (
+      monday: string,
+      gameId: string
+    ): Promise<{
+      start: number
+      result: PracticeResult
+      bookedOver: Record<string, unknown> | undefined
+    }> => {
+      const start = wallInstant(
+        addDays(on(monday), 1),
+        '16:00',
+        SEASON_TIMEZONE
+      )
+      await db
+        .insertInto('games')
+        .values({
+          id: gameId,
+          home_team_id: neighbours[0],
+          away_team_id: neighbours[1],
+          season_id: ids.practiceNeighbourSeason,
+          start_at: new Date(start),
+          end_at: new Date(start + 90 * 60000),
+          timezone: SEASON_TIMEZONE,
+          status: 'scheduled',
+          field_id: field,
+          field_size: '50/70'
+        })
+        .execute()
+      await db
+        .updateTable('season_practice_settings')
+        .set({
+          field_ids: [field],
+          blocks: JSON.stringify([
+            {
+              from: on(monday),
+              until: addDays(on(monday), 6),
+              hours: [{ weekday: 2, start: '16:00', end: '17:30' }],
+              weekdayPractices: 1,
+              weekendPractices: 0
+            }
+          ]),
+          blackouts: []
+        })
+        .where('season_id', '=', season)
+        .execute()
+      const preview = await preparePracticePreview(
+        db,
+        actor,
+        ids.practiceLeague,
+        [season]
+      )
+      const result = buildPractices(preview.input)
+      const completed = await completePracticePreview(
+        db,
+        actor,
+        preview.id,
+        result
+      )
+      await publishPracticePreview(db, actor, preview.id)
+      return { start, result, bookedOver: completed.bookedOver }
+    }
+    const over = (built: {
+      start: number
+      result: PracticeResult
+    }): PracticeResult['practices'] =>
+      built.result.practices.filter(
+        practice =>
+          practice.fieldId === field &&
+          Date.parse(practice.startAt) === built.start
+      )
+    // The league owns the venue: the neighbour's game leaves the hour free.
+    const owner = await week('2027-03-15', 'gam_practiceNeighbourFirst')
+    expect(over(owner)).length.greaterThan(0)
+    expect(owner.bookedOver ?? {}).deep.equals({})
+    // The neighbouring league owns it now: the hour is its game's, and no
+    // other is left, so the practice is booked over it and says so.
+    await db
+      .updateTable('venue_claims')
+      .set({ league_id: ids.neighbourLeague })
+      .where('venue_id', '=', ids.practiceVenue)
+      .where('league_id', '=', ids.practiceLeague)
+      .execute()
+    try {
+      const visitor = await week('2027-03-22', 'gam_practiceNeighbourSecond')
+      const placed = over(visitor)
+      expect(placed).length.greaterThan(0)
+      expect(visitor.bookedOver).deep.equals(
+        Object.fromEntries(
+          placed.map(practice => [
+            practice.key,
+            { league: neighbourName, kind: 'game' }
+          ])
+        )
+      )
+    } finally {
+      await db
+        .updateTable('venue_claims')
+        .set({ league_id: ids.practiceLeague })
+        .where('venue_id', '=', ids.practiceVenue)
+        .where('league_id', '=', ids.neighbourLeague)
+        .execute()
+    }
   })
 })

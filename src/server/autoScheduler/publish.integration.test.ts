@@ -289,7 +289,7 @@ describe('publishing a schedule preview', function () {
   })
 
   it('stores games under its own keys, so a device key naming a later booking collides with nothing, and the booking’s time still blocks', async () => {
-    const { f, teams } = w.fx
+    const { f } = w.fx
     const response = await f.h.request(
       'POST',
       `/leagues/${f.leagueA}/schedule-previews/preparations`,
@@ -301,12 +301,15 @@ describe('publishing a schedule preview', function () {
     const result = engineResult(await buildSchedule({ input: prepared.input }))
     const game = result.options[0].games[0]
     game.key = 'live_after_prepare'
+    // Another league's booking, with the game's home team: its time on the
+    // field of a venue the league owns leaves the field free, but the team
+    // stays busy.
     await f.h.db
       .insertInto('games')
       .values({
         id: game.key,
         season_id: f.seasonB,
-        home_team_id: teams.Owls,
+        home_team_id: game.homeTeamId,
         away_team_id: 'tem_account',
         field_id: game.fieldId,
         field_size: game.size,
@@ -1043,16 +1046,18 @@ describe('publishing a schedule preview', function () {
         bookings: Array<{
           key: string
           managerOnly?: boolean
-          fieldId: string
+          fieldId: string | null
           start: number
         }>
       }
     }
+    // League A owns the field, so league B's booking holds only its manager
+    // there, not the field.
     expect(
       snapshot.engine.bookings.find(
         b => b.key === moved && b.managerOnly === true
       )
-    ).includes({ fieldId: game.fieldId })
+    ).includes({ fieldId: null })
     expect(
       snapshot.engine.bookings.filter(b => b.key === moved).map(b => b.start)
     ).to.have.members([

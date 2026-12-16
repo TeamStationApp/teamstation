@@ -434,6 +434,26 @@ describe('the event info cleaner’s field', () => {
       })
     ).throws()
   })
+  it('reads a game booked over another league’s and outside the owners’ times as the kinds an installed app knows, each message kept', () => {
+    // As the Info route sends them: each newer kind as the one it refines.
+    const fieldWarnings = [
+      {
+        kind: 'conflict',
+        message: 'Booked over Demo League A’s game: no free time was left.'
+      },
+      {
+        kind: 'outsideAvailability',
+        message: 'Outside Demo League A’s times for Diamond at Example Park.'
+      }
+    ]
+    expect(asEventInfo({ ...answer, fieldWarnings }).fieldWarnings).deep.equals(
+      fieldWarnings
+    )
+    for (const kind of ['bookedOver', 'outsideOwnerTimes'])
+      expect(() =>
+        asEventInfo({ ...answer, fieldWarnings: [{ kind, message: 'New' }] })
+      ).throws()
+  })
   it('leaves the field absent when the answer has none', () => {
     const info = asEventInfo(answer)
     expect(info).not.property('field')

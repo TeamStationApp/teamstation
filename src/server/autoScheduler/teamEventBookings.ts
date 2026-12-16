@@ -1,22 +1,44 @@
 import type { EngineBooking } from '../../common/autoScheduler/types'
 import { addDays, wallInstant } from '../../common/fieldAvailability'
 import type { EventHolds } from '../venues/occupancy'
+import { bookingHold } from '../venues/ownership'
 
-/** Shares the exact game-build and publish interpretation of the team's calendar. */
+/** Whose run reads the calendar, and who owns each of its fields' venues. */
+export interface RunRole {
+  leagueId: string
+  /** Each field's owners, oldest claim first. */
+  owners: ReadonlyMap<string, readonly string[]>
+}
+
+/**
+ * Shares the exact game-build and publish interpretation of the team's
+ * calendar. With the run's role, another league's practice on a field is
+ * left out of an owner's run and is soft for any other league's, as the
+ * snapshot reads every booking.
+ */
 export function teamEventBookings(
   holds: EventHolds,
-  participants: ReadonlySet<string>
+  participants: ReadonlySet<string>,
+  role?: RunRole
 ): EngineBooking[] {
   const bookings: EngineBooking[] = []
-  for (const { key, fieldId, start, end } of holds.fieldHolds)
+  for (const { key, fieldId, start, end, leagueId } of holds.fieldHolds) {
+    const hold =
+      role == null
+        ? 'hard'
+        : bookingHold(role.owners.get(fieldId) ?? [], role.leagueId, leagueId)
+    if (hold === 'none') continue
     bookings.push({
       key: 'practice-field:' + key,
       fieldId,
       size: null,
       teamIds: [],
+      ...(leagueId != null && { leagueId }),
+      ...(hold === 'soft' && { soft: true }),
       start,
       end
     })
+  }
   for (const { key, teamId, start, end } of holds.teamHolds)
     bookings.push({
       key: 'team-event:' + key,

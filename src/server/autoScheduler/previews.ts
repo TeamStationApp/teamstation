@@ -55,7 +55,7 @@ import {
   snapshot,
   upcoming
 } from './snapshot'
-import { teamEventBookings } from './teamEventBookings'
+import { type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { holdingOf, requireKeepsRules }
 
@@ -606,7 +606,11 @@ export async function currentHoldings(
   snap: Snapshot,
   clock: Clock,
   leaveOut: string[]
-): Promise<{ holdings: Holding[]; headCoaches: Record<string, string> }> {
+): Promise<{
+  holdings: Holding[]
+  headCoaches: Record<string, string>
+  role: RunRole
+}> {
   const settings = await db
     .selectFrom('season_schedule_settings')
     .select([
@@ -632,7 +636,11 @@ export async function currentHoldings(
       maxGamesOnWeekend: current?.max_games_on_weekend ?? 1
     }
   }
-  await refreshPlacementFields(db, leagueId, snap)
+  // Who owns each field now: a claim decided since the build counts here.
+  const role: RunRole = {
+    leagueId,
+    owners: await refreshPlacementFields(db, leagueId, snap, clock)
+  }
   snap.engine.bookings = [
     ...snap.engine.bookings.filter(
       booking =>
@@ -675,6 +683,7 @@ export async function currentHoldings(
       size: booking.size,
       teamIds: [booking.homeTeamId, booking.awayTeamId],
       seasonId: booking.seasonId,
+      leagueId: booking.leagueId ?? null,
       start: booking.start,
       end: booking.end
     }))
@@ -686,11 +695,12 @@ export async function currentHoldings(
   )
   const liveEvents = teamEventBookings(
     await teamEventHolds(db, query),
-    participants
+    participants,
+    role
   )
   snap.engine.bookings.push(...liveEvents)
   holdings.push(...liveEvents.map(booking => ({ ...booking, seasonId: null })))
-  return { headCoaches, holdings }
+  return { headCoaches, holdings, role }
 }
 
 /**
@@ -796,7 +806,8 @@ export async function editPreview(
           ],
           clock.now(),
           undefined,
-          [...(live?.holdings ?? []), ...optionHoldings]
+          [...(live?.holdings ?? []), ...optionHoldings],
+          live?.role
         )
         added = [...added, next]
       }
@@ -823,7 +834,7 @@ export async function editPreview(
       const games: PlannedGame[] = []
       const live =
         body.addedGames.length === 0
-          ? { holdings: [], headCoaches: {} }
+          ? { holdings: [], headCoaches: {}, role: undefined }
           : await currentHoldings(trx, row.league_id, snap, clock, [])
       for (const game of body.addedGames) {
         const next = planned(game, `added:${makeId('game')}`)
@@ -832,7 +843,9 @@ export async function editPreview(
           next,
           [...live.holdings, ...games.map(holdingOf)],
           clock.now(),
-          live.headCoaches
+          live.headCoaches,
+          undefined,
+          live.role
         )
         games.push(next)
       }

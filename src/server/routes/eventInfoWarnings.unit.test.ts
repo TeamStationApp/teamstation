@@ -85,6 +85,32 @@ describe('Event Info practice warning compatibility', () => {
       })
     })
   })
+  it('sends a game booked over another league’s, or outside the owners’ times, as the kinds an installed app reads, with their own messages', async () => {
+    mock.method(events, 'readEventInfo', async () => ({
+      id: 'game',
+      eventKind: 'game'
+    }))
+    const bookedOver = {
+      kind: 'bookedOver',
+      otherRef: 'otherGame',
+      message: 'Booked over Demo League A’s game: no free time was left.'
+    }
+    const outside = {
+      kind: 'outsideOwnerTimes',
+      otherRef: '',
+      message: 'Outside Demo League A’s times for Diamond at Example Park.'
+    }
+    mock.method(fields, 'gameFieldWarnings', async () => [bookedOver, outside])
+    await withQueryReplies([], async db => {
+      expect(await info(eventInfoRoutes(db, media))).deep.includes({
+        fieldWarnings: [
+          { kind: 'conflict', message: bookedOver.message },
+          { kind: 'outsideAvailability', message: outside.message }
+        ],
+        practiceWarnings: []
+      })
+    })
+  })
   it('preserves team event info without querying game warnings', async () => {
     mock.method(events, 'readEventInfo', async () => ({
       id: 'event',

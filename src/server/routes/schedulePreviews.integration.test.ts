@@ -84,12 +84,19 @@ describe('schedule preview routes', function () {
         ).body.status
       ).equals('open')
     }
+    // A practice of the league's own, by a team the game leaves out: another
+    // league's would leave the field of a venue the league owns free.
+    const practising = Object.entries(w.fx.teams).find(
+      ([name, team]) =>
+        name !== 'Visitors' &&
+        ![game.homeTeamId, game.awayTeamId].includes(team)
+    )![1]
     const id = makeId('teamEvent')
     await f.h.db
       .insertInto('team_events')
       .values({
         id,
-        team_id: f.teamB,
+        team_id: practising,
         title: 'Practice',
         event_type: 'practice',
         field_id: game.fieldId,

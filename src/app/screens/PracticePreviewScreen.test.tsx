@@ -136,6 +136,41 @@ describe('practice preview screen', () => {
       ' · Shared with Bears, Hawks'
     ])
   })
+  it('says a practice booked over another league’s game or practice, after its field and any shared teams', async () => {
+    const at = (
+      key: string,
+      teamId: string,
+      day: string
+    ): PracticePreview['practices'][number] => ({
+      key,
+      seasonId: 's',
+      teamId,
+      fieldId: 'f',
+      startAt: `2027-03-${day}T21:00:00.000Z`,
+      endAt: `2027-03-${day}T22:30:00.000Z`
+    })
+    await show({
+      practicePreview: async () => ({
+        ...open,
+        practices: [
+          at('a1', 'a', '08'),
+          at('b1', 'b', '08'),
+          at('a2', 'a', '09')
+        ],
+        shortfalls: [],
+        bookedOver: {
+          a1: { league: 'Demo League A', kind: 'game' },
+          a2: { league: 'Demo League B', kind: 'practice' }
+        }
+      })
+    })
+    // Bears, then Hawks, each by time.
+    expect(afterField()).deep.equals([
+      ' · Shared with Hawks',
+      ' · Shared with Bears · Booked over Demo League A’s game: no free time was left',
+      ' · Booked over Demo League B’s practice: no free time was left'
+    ])
+  })
   it('publishes and displays the saved status without offering to publish it again', async () => {
     const writes: string[] = []
     await show({

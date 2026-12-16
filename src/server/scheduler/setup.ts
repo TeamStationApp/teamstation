@@ -984,8 +984,9 @@ export async function saveVenueUse(
  * counts. While the venue was the league's, its fields joined neither list,
  * so its use switches would read off while its seasons still schedule on
  * them. Every id already listed stays. Under the league's setup lock, taken
- * after the venue lock its caller holds: no scheduler path takes a venue
- * lock, so the two cannot deadlock. A fixed handful of statements, whatever
+ * after the venue lock its caller holds: every path that holds both takes
+ * the venue's first (a save of a league's times for a field too), so the two
+ * cannot deadlock. A fixed handful of statements, whatever
  * the league's history, and no write when no season chooses one.
  */
 export async function listChosenVenueFields(

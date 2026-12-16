@@ -152,6 +152,9 @@ function memory(): Memory {
         return byId('games', 'id', p[0])
       if (sql.startsWith('select "id" from "seasons" where "id" = $1'))
         return [{ id: p[0] }]
+      // A held proposal's league, which its warnings are recorded for.
+      if (sql.startsWith('select "league_id" from "seasons" where "id" = $1'))
+        return [{ league_id: 'lea_a' }]
       if (sql.startsWith('select "name" from "teams" where "id" = $1'))
         return [{ name: `Team ${String(p[0])}` }]
       if (sql.startsWith('select "name" from "seasons" where "id" = $1'))
@@ -472,7 +475,8 @@ describe('proposing new games together', () => {
     expect(both.together.answer).includes('"status":"accepted"')
     expect(both.together.rows.tables.games).lengthOf(3)
     expect(both.together.statements).below(both.oneByOne.statements / 2)
-    // One refresh of every field and published game, not two for each.
+    // One refresh of every field and game sent, pending ones included, so
+    // a game one lands on was there first; not two for each.
     expect(both.together.warned).lengthOf(1)
     expect(both.together.warned[0].fields).deep.equals([
       'fld_a',
@@ -480,7 +484,7 @@ describe('proposing new games together', () => {
       'fld_a',
       'fld_a'
     ])
-    expect(both.together.warned[0].games).lengthOf(3)
+    expect(both.together.warned[0].games).lengthOf(4)
     expect(both.oneByOne.warned).lengthOf(4 + 3)
   })
 

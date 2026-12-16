@@ -81,6 +81,7 @@ describe('timed blackouts on venue and field writes', () => {
     const spans = [{ date: '2027-03-06', start: '09:00', end: '12:00' }]
     mock.method(ownership, 'requireVenueEditor', async () => undefined)
     mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'hasMaturedClaim', async () => false)
     mock.method(ownership, 'liveClaims', async () => [])
     mock.method(ownership, 'describeClaims', async () => ({
       owners: [],
@@ -235,6 +236,7 @@ describe('a week of hours saved on a venue or field', () => {
   it('stores no date windows for an empty week, which is open, and a week with hours as its one window', async () => {
     mock.method(ownership, 'requireVenueEditor', async () => undefined)
     mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'hasMaturedClaim', async () => false)
     mock.method(ownership, 'liveClaims', async () => [])
     mock.method(ownership, 'describeClaims', async () => ({
       owners: [],
@@ -300,6 +302,7 @@ describe('a venue’s Main field', () => {
   /** What the venue's detail reads besides its rows. */
   const detailReads = (): void => {
     mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'hasMaturedClaim', async () => false)
     mock.method(ownership, 'liveClaims', async () => [])
     mock.method(ownership, 'describeClaims', async () => ({
       owners: [],
@@ -531,6 +534,7 @@ describe('the leagues that use a venue they do not own', () => {
     // Each read stands in for these afresh, so none wraps an earlier one.
     mock.restoreAll()
     mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(ownership, 'hasMaturedClaim', async () => false)
     mock.method(rights, 'currentActor', async () => who)
     mock.method(access, 'adminScopes', async () => ({
       leagueIds: new Set(leagueIds),

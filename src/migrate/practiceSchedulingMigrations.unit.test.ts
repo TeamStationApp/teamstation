@@ -57,8 +57,19 @@ it('applies and rolls back the practice scheduling migrations from an existing d
   expect(appliedSql).includes('add column held boolean not null default false')
   expect(appliedSql).includes('drop table season_schedule_sends')
   expect(appliedSql).includes('create table practice_previews')
+  // The kinds owners' priority adds go with practice conflicts, and the
+  // order two games came in with them.
   expect(appliedSql).includes(
-    "delete from game_field_warnings where kind='practiceConflict'"
+    "check(kind in ('conflict','outsideAvailability','fieldDeleted','sizeRemoved','practiceConflict','bookedOver','outsideOwnerTimes'))"
+  )
+  expect(appliedSql).includes(
+    'add column other_later boolean not null default false'
+  )
+  expect(appliedSql).includes(
+    "delete from game_field_warnings where kind in ('practiceConflict','bookedOver','outsideOwnerTimes')"
+  )
+  expect(appliedSql).includes(
+    'alter table game_field_warnings drop column other_later'
   )
   expect(appliedSql).includes('drop table practice_previews')
   // A season's practice blackouts are its own, beside its date windows.

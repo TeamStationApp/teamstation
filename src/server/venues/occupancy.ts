@@ -26,6 +26,12 @@ export interface Booking {
   homeTeamId: string
   awayTeamId: string
   seasonId: string | null
+  /**
+   * The league whose booking it is: its season's league, or with none the
+   * league both its teams belong to. Absent, it belongs to no league and
+   * holds the field for everyone.
+   */
+  leagueId?: string
   start: number
   end: number
 }
@@ -40,6 +46,19 @@ export interface OccupancyQuery {
   teamIds?: string[]
   /** Leave out bookings that end before this instant. */
   from?: Date
+}
+
+/**
+ * A booking's league from its season's league and its two teams' leagues,
+ * read beside it: the season's, else the one league both teams are in.
+ */
+function bookingLeague(
+  season: string | null,
+  home: string | null,
+  away: string | null
+): { leagueId?: string } {
+  const league = season ?? (home != null && home === away ? home : null)
+  return league == null ? {} : { leagueId: league }
 }
 
 function endOf(start: Date, end: Date | null): number {
@@ -67,35 +86,47 @@ export async function occupancy(
   // the default length.
   const rows = await db
     .selectFrom('games')
+    .leftJoin('seasons', 'seasons.id', 'games.season_id')
+    .leftJoin('teams as home', 'home.id', 'games.home_team_id')
+    .leftJoin('teams as away', 'away.id', 'games.away_team_id')
     .select([
-      'id',
-      'field_id',
-      'field_size',
-      'home_team_id',
-      'away_team_id',
-      'season_id',
-      'start_at',
-      'end_at'
+      'games.id',
+      'games.field_id',
+      'games.field_size',
+      'games.home_team_id',
+      'games.away_team_id',
+      'games.season_id',
+      'games.start_at',
+      'games.end_at',
+      'seasons.league_id as season_league',
+      'home.league_id as home_league',
+      'away.league_id as away_league'
     ])
-    .where('status', '!=', 'cancelled')
+    .where('games.status', '!=', 'cancelled')
     .where(eb =>
       eb.or([
-        ...(fieldIds.length === 0 ? [] : [eb('field_id', 'in', fieldIds)]),
+        ...(fieldIds.length === 0
+          ? []
+          : [eb('games.field_id', 'in', fieldIds)]),
         ...(teamIds.length === 0
           ? []
           : [
-              eb('home_team_id', 'in', teamIds),
-              eb('away_team_id', 'in', teamIds)
+              eb('games.home_team_id', 'in', teamIds),
+              eb('games.away_team_id', 'in', teamIds)
             ])
       ])
     )
     .$if(query.from != null, qb =>
       qb.where(eb =>
         eb.or([
-          eb('end_at', '>=', query.from!),
+          eb('games.end_at', '>=', query.from!),
           eb.and([
-            eb('end_at', 'is', null),
-            eb('start_at', '>=', new Date(from - DEFAULT_EVENT_DURATION_MS))
+            eb('games.end_at', 'is', null),
+            eb(
+              'games.start_at',
+              '>=',
+              new Date(from - DEFAULT_EVENT_DURATION_MS)
+            )
           ])
         ])
       )
@@ -112,6 +143,7 @@ export async function occupancy(
       homeTeamId: row.home_team_id,
       awayTeamId: row.away_team_id,
       seasonId: row.season_id,
+      ...bookingLeague(row.season_league, row.home_league, row.away_league),
       start: row.start_at.getTime(),
       end
     })
@@ -126,26 +158,61 @@ export async function occupancy(
       keepTeams.has(booking.homeTeamId) ||
       keepTeams.has(booking.awayTeamId)
   )
+  // A proposal's league comes from the season and teams its terms name.
   const requests = await db
     .selectFrom('group_requests')
-    .select(['terms'])
-    .where('kind', '=', 'game')
-    .where('status', '=', 'pending')
-    .where('expires_at', '>', clock.now())
+    .leftJoin('seasons', join =>
+      join.on(
+        sql<boolean>`seasons.id = group_requests.terms->'game'->>'seasonId'`
+      )
+    )
+    .leftJoin('teams as home', join =>
+      join.on(
+        sql<boolean>`home.id = group_requests.terms->'game'->>'homeTeamId'`
+      )
+    )
+    .leftJoin('teams as away', join =>
+      join.on(
+        sql<boolean>`away.id = group_requests.terms->'game'->>'awayTeamId'`
+      )
+    )
+    .select([
+      'group_requests.terms',
+      'seasons.league_id as season_league',
+      'home.league_id as home_league',
+      'away.league_id as away_league'
+    ])
+    .where('group_requests.kind', '=', 'game')
+    .where('group_requests.status', '=', 'pending')
+    .where('group_requests.expires_at', '>', clock.now())
     .where(eb =>
       eb.or([
         ...(fieldIds.length === 0
           ? []
-          : [eb(sql<string>`terms->'game'->>'fieldId'`, 'in', fieldIds)]),
+          : [
+              eb(
+                sql<string>`group_requests.terms->'game'->>'fieldId'`,
+                'in',
+                fieldIds
+              )
+            ]),
         ...(teamIds.length === 0
           ? []
           : [
-              eb(sql<string>`terms->'game'->>'homeTeamId'`, 'in', teamIds),
-              eb(sql<string>`terms->'game'->>'awayTeamId'`, 'in', teamIds)
+              eb(
+                sql<string>`group_requests.terms->'game'->>'homeTeamId'`,
+                'in',
+                teamIds
+              ),
+              eb(
+                sql<string>`group_requests.terms->'game'->>'awayTeamId'`,
+                'in',
+                teamIds
+              )
             ]),
         ...(gameIds.length === 0
           ? []
-          : [eb(sql<string>`terms->>'gameId'`, 'in', gameIds)])
+          : [eb(sql<string>`group_requests.terms->>'gameId'`, 'in', gameIds)])
       ])
     )
     .execute()
@@ -174,6 +241,11 @@ export async function occupancy(
       homeTeamId: game.homeTeamId,
       awayTeamId: game.awayTeamId,
       seasonId: game.seasonId,
+      ...bookingLeague(
+        request.season_league,
+        request.home_league,
+        request.away_league
+      ),
       start: start.getTime(),
       end
     }
@@ -227,6 +299,8 @@ export interface EventHolds {
     practice: boolean
     seasonId?: string
     teamId?: string
+    /** Its season's league, else its team's. */
+    leagueId?: string
   }>
   teamHolds: Array<{
     key: string
@@ -259,33 +333,33 @@ export async function teamEventHolds(
   const from = query.from
   const rows = await db
     .selectFrom('team_events')
+    .leftJoin('seasons', 'seasons.id', 'team_events.season_id')
+    .leftJoin('teams', 'teams.id', 'team_events.team_id')
     .select([
-      'id',
-      'field_id',
-      'team_id',
-      'event_type',
-      'season_id',
-      'start_at',
-      'end_at',
-      'timezone'
+      'team_events.id',
+      'team_events.field_id',
+      'team_events.team_id',
+      'team_events.event_type',
+      'team_events.season_id',
+      'team_events.start_at',
+      'team_events.end_at',
+      'team_events.timezone',
+      'seasons.timezone as season_timezone',
+      'seasons.league_id as season_league',
+      'teams.league_id as team_league'
     ])
-    .select(eb =>
-      eb
-        .selectFrom('seasons')
-        .select('timezone')
-        .whereRef('seasons.id', '=', 'team_events.season_id')
-        .as('season_timezone')
-    )
-    .where('status', '=', 'scheduled')
+    .where('team_events.status', '=', 'scheduled')
     .where(eb =>
       eb.or([
-        ...(teamIds.length === 0 ? [] : [eb('team_id', 'in', teamIds)]),
+        ...(teamIds.length === 0
+          ? []
+          : [eb('team_events.team_id', 'in', teamIds)]),
         ...(fieldIds.length === 0
           ? []
           : [
               eb.and([
-                eb('event_type', '=', 'practice'),
-                eb('field_id', 'in', fieldIds)
+                eb('team_events.event_type', '=', 'practice'),
+                eb('team_events.field_id', 'in', fieldIds)
               ])
             ])
       ])
@@ -293,11 +367,11 @@ export async function teamEventHolds(
     .$if(from !== undefined, qb =>
       qb.where(eb =>
         eb.or([
-          eb('end_at', '>=', from!),
+          eb('team_events.end_at', '>=', from!),
           eb.and([
-            eb('end_at', 'is', null),
+            eb('team_events.end_at', 'is', null),
             eb(
-              'start_at',
+              'team_events.start_at',
               '>=',
               new Date(from!.getTime() - EVENT_HOLD_MINUTES * 60_000)
             )
@@ -305,8 +379,8 @@ export async function teamEventHolds(
         ])
       )
     )
-    .orderBy('start_at')
-    .orderBy('id')
+    .orderBy('team_events.start_at')
+    .orderBy('team_events.id')
     .execute()
   for (const row of rows) {
     const start = row.start_at.getTime()
@@ -341,7 +415,10 @@ export async function teamEventHolds(
         end,
         practice: true,
         ...(row.season_id != null && { seasonId: row.season_id }),
-        teamId: row.team_id
+        teamId: row.team_id,
+        ...((row.season_league ?? row.team_league) != null && {
+          leagueId: (row.season_league ?? row.team_league)!
+        })
       })
   }
   return holds

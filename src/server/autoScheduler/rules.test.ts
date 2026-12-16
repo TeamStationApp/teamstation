@@ -435,4 +435,66 @@ describe('the scheduler’s hard rules', () => {
       'This season has no doubleheaders, and a team already plays that day.'
     )
   })
+
+  describe('another league’s holding on the field', () => {
+    const checked = game('candidate', 'sea_a', '14:00', '15:00', [
+      'home',
+      'away'
+    ])
+    const other = (leagueId: string | null, teamIds = ['a', 'b']): Holding => ({
+      ...game('other', 'sea_b', '14:00', '15:00', teamIds),
+      seasonId: null,
+      leagueId
+    })
+    const asRun = (
+      leagueId: string,
+      owners: string[],
+      holding: Holding
+    ): string | null =>
+      ruleProblem(checked, {
+        ...context([holding]),
+        leagueId,
+        owners: new Map([['fld_one', owners]])
+      })
+    const busy =
+      'Another game on Field 1 at Demo Park is too close to this one.'
+
+    it('passes over a holding of a league that does not own the venue for an owner, and refuses a co-owner’s', () => {
+      expect(asRun('lea_own', ['lea_own', 'lea_co'], other('lea_x'))).equals(
+        null
+      )
+      expect(asRun('lea_own', ['lea_own', 'lea_co'], other('lea_co'))).equals(
+        busy
+      )
+      expect(asRun('lea_own', ['lea_own'], other(null))).equals(busy)
+    })
+
+    it('lets a league that does not own the venue book over another league’s holding, never its own league’s or one of no league', () => {
+      for (const league of ['lea_own', 'lea_y'])
+        expect(asRun('lea_x', ['lea_own'], other(league))).equals(null)
+      expect(asRun('lea_x', ['lea_own'], other('lea_x'))).equals(busy)
+      expect(asRun('lea_x', ['lea_own'], other(null))).equals(busy)
+      // With no role read, every holding holds the field, as before.
+      expect(ruleProblem(checked, context([other('lea_y')]))).equals(busy)
+    })
+
+    it('keeps a team or head coach in both leagues held either way', () => {
+      const team = 'A team already plays at this time.'
+      expect(asRun('lea_own', ['lea_own'], other('lea_x', ['home']))).equals(
+        team
+      )
+      expect(asRun('lea_x', ['lea_own'], other('lea_own', ['away']))).equals(
+        team
+      )
+      const coached = {
+        ...context([other('lea_own')]),
+        leagueId: 'lea_x',
+        owners: new Map([['fld_one', ['lea_own']]]),
+        headCoaches: { home: 'usr_coach', a: 'usr_coach' }
+      }
+      expect(ruleProblem(checked, coached)).equals(
+        'A Manager/Head Coach already has a game at this time.'
+      )
+    })
+  })
 })

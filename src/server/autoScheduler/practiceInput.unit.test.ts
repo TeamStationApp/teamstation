@@ -11,7 +11,12 @@ import * as setup from '../scheduler/setup'
 import * as facts from '../venues/fieldWarnings'
 import * as hours from '../venues/leagueFieldWindows'
 import * as calendar from '../venues/occupancy'
-import { practiceDeviceInput, practiceInput } from './practiceInput'
+import * as ownership from '../venues/ownership'
+import {
+  practiceDeviceInput,
+  practiceInput,
+  type PracticeSnapshot
+} from './practiceInput'
 import * as snapshots from './snapshot'
 
 const actor = { userId: 'admin', scopes: [], isAdmin: true }
@@ -173,6 +178,8 @@ describe('practice preparation calendar', () => {
           'from "season_teams"',
           [{ id: 'mine', name: 'Hawks', season_id: 's' }]
         ],
+        // No venue is claimed: every booking holds its field.
+        ['from "venue_claims"', []],
         [
           'from "league_schedule_setups"',
           [{ avoid_head_coach_conflicts: true }]
@@ -458,8 +465,20 @@ describe('practice preparation calendar', () => {
         // The joined practice's team is named, though the build does not
         // schedule it.
         expect(teamNames).deep.equals({ mine: 'Hawks', joined: 'Owls' })
-        const safe = JSON.stringify(practiceDeviceInput(input))
-        for (const outside of ['visitor', 'other'])
+        const device = practiceDeviceInput(input)
+        // The device reads the joined practice's team by a token; the
+        // server's input keeps its id, which the preview names it by.
+        expect(device.fieldBusy[0]).deep.equals({
+          fieldId: 'f',
+          start: 10,
+          end: 20,
+          seasonId: 's',
+          teamId: 'team:1'
+        })
+        expect(device.fieldBusy.slice(1)).deep.equals(input.fieldBusy.slice(1))
+        expect(input.fieldBusy[0].teamId).equals('joined')
+        const safe = JSON.stringify(device)
+        for (const outside of ['visitor', 'other', 'joined'])
           expect(safe).not.includes(outside)
       }
     )
@@ -530,6 +549,203 @@ describe('practice preparation calendar', () => {
       await assert.rejects(practiceInput(db, actor, 'other', ['s'], clock), {
         code: 'badRequest'
       })
+    })
+  })
+
+  describe('another league’s bookings on a field', () => {
+    const shared = {
+      timezone: 'UTC',
+      startsOn: null,
+      endsOn: null,
+      hours: [{ weekday: 1, start: '16:00', end: '19:00' }],
+      blackouts: []
+    }
+    const game = (key: string, leagueId?: string): calendar.Booking => ({
+      key,
+      pending: false,
+      seasonId: null,
+      fieldId: 'f',
+      size: '50/70',
+      homeTeamId: `${key}-home`,
+      awayTeamId: `${key}-away`,
+      ...(leagueId != null && { leagueId }),
+      start,
+      end
+    })
+    const practice = (
+      key: string,
+      leagueId?: string
+    ): calendar.EventHolds['fieldHolds'][number] => ({
+      key,
+      fieldId: 'f',
+      start: start + 1,
+      end: end + 1,
+      practice: true as const,
+      ...(leagueId != null && { leagueId })
+    })
+    /** League L's practice input, with the field's venue owned by `owners`. */
+    async function build(owners: string[]): Promise<PracticeSnapshot> {
+      mock.method(setup, 'seasonRows', async () => [ownSeason])
+      mock.method(settings, 'practiceSettingsOf', async () => ({
+        fieldIds: ['f'],
+        practiceMinutes: 90,
+        sameSlot: true,
+        shareTeams: 0,
+        blocks: [],
+        blackouts: [],
+        timedBlackouts: []
+      }))
+      mock.method(
+        facts,
+        'fieldFacts',
+        async () =>
+          new Map([
+            [
+              'f',
+              {
+                id: 'f',
+                venueId: 'v',
+                name: 'North',
+                venueName: 'Example Park',
+                byVenue: false,
+                availability: shared,
+                deleted: false
+              }
+            ]
+          ])
+      )
+      mock.method(
+        hours,
+        'leagueFieldWindowsOf',
+        async () =>
+          new Map([
+            [
+              'f',
+              {
+                fieldId: 'f',
+                windows: [
+                  {
+                    from: '2027-01-01',
+                    hours: [{ weekday: 1, start: '15:00', end: '17:00' }]
+                  }
+                ],
+                blackouts: [],
+                timedBlackouts: []
+              }
+            ]
+          ])
+      )
+      mock.method(
+        ownership,
+        'venueRoles',
+        async () => new Map([['v', { owners, keepers: new Set(owners) }]])
+      )
+      const names = mock.method(
+        ownership,
+        'leagueNames',
+        async (_db: unknown, ids: string[]) =>
+          ids.map(id => ({ id, name: `Demo League ${id}` }))
+      )
+      mock.method(calendar, 'occupancy', async () => [
+        game('own', 'L'),
+        game('owners', 'O'),
+        game('co', 'C'),
+        game('visitors', 'X'),
+        game('loose')
+      ])
+      mock.method(calendar, 'teamEventHolds', async () => ({
+        fieldHolds: [
+          practice('owners-practice', 'O'),
+          practice('visitors-practice', 'X'),
+          practice('hand-made')
+        ],
+        teamHolds: [],
+        practiceDays: []
+      }))
+      let snap: PracticeSnapshot | undefined
+      await withQueryReplies(
+        q =>
+          q.sql.includes('from "season_teams"')
+            ? [{ id: 'mine', name: 'Hawks', season_id: 's' }]
+            : q.sql.includes('from "league_schedule_setups"')
+              ? [{ avoid_head_coach_conflicts: false }]
+              : [],
+        async db => {
+          snap = await practiceInput(db, actor, 'L', ['s'], clock)
+        }
+      )
+      // The names are read once, for the leagues booked over.
+      expect(names.mock.callCount()).equals(1)
+      return snap!
+    }
+    const hard = (
+      from: number,
+      to: number
+    ): { fieldId: string; start: number; end: number } => ({
+      fieldId: 'f',
+      start: from,
+      end: to
+    })
+
+    it('passes another league’s games and practices as soft time for a league that does not own the venue, naming each beside the input', async () => {
+      const snap = await build(['O', 'C'])
+      // Its own league's game, and the ones with no league, hold the field.
+      expect(snap.input.fieldBusy).deep.equals([
+        hard(start + 1, end + 1),
+        hard(start, end),
+        hard(start, end)
+      ])
+      expect(snap.input.softFieldBusy).deep.equals([
+        { fieldId: 'f', start: start + 1, end: end + 1, ref: 'soft:1' },
+        { fieldId: 'f', start: start + 1, end: end + 1, ref: 'soft:2' },
+        { fieldId: 'f', start, end, ref: 'soft:3' },
+        { fieldId: 'f', start, end, ref: 'soft:4' },
+        { fieldId: 'f', start, end, ref: 'soft:5' }
+      ])
+      expect(snap.softBookings).deep.equals({
+        'soft:1': { league: 'Demo League O', kind: 'practice' },
+        'soft:2': { league: 'Demo League X', kind: 'practice' },
+        'soft:3': { league: 'Demo League O', kind: 'game' },
+        'soft:4': { league: 'Demo League C', kind: 'game' },
+        'soft:5': { league: 'Demo League X', kind: 'game' }
+      })
+      // They never hold a team or a coach of the build.
+      expect(snap.input.teamBusy).deep.equals([])
+      // Its own times replace the owners', an hour before they open
+      // included.
+      expect(snap.input.fields[0].availability.windows).deep.equals([
+        {
+          from: '2027-01-01',
+          hours: [{ weekday: 1, start: '15:00', end: '17:00' }]
+        }
+      ])
+      // The device gets the tokens, and no other league's name or booking.
+      const sent = JSON.stringify(practiceDeviceInput(snap.input))
+      expect(sent).includes('soft:5')
+      expect(sent).not.includes('Demo League')
+      for (const key of ['owners', 'visitors', '"co"', 'hand-made'])
+        expect(sent).not.includes(key)
+    })
+
+    it('leaves out the field holds of leagues that do not own the venue for an owner, and keeps its own and its co-owners’ hard', async () => {
+      const snap = await build(['L', 'C', 'O'])
+      expect(snap.input.fieldBusy).deep.equals([
+        hard(start + 1, end + 1),
+        hard(start + 1, end + 1),
+        hard(start, end),
+        hard(start, end),
+        hard(start, end),
+        hard(start, end)
+      ])
+      expect(snap.input).not.have.property('softFieldBusy')
+      expect(snap).not.have.property('softBookings')
+      // An owner narrows the field's times.
+      expect(snap.input.fields[0].availability.windows).deep.equals([
+        {
+          from: '2027-01-01',
+          hours: [{ weekday: 1, start: '16:00', end: '17:00' }]
+        }
+      ])
     })
   })
 })

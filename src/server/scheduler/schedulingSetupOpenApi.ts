@@ -392,14 +392,55 @@ export function schedulingSetupPaths(
       put: {
         summary: 'Set a league’s hours and closures on a field',
         description:
-          'A league administrator can narrow availability for that league’s games and practices.',
+          'For an admin of the league. A league that keeps the field’s own times (it owns the venue, or holds its first pending claim while no claim counts) narrows them for its games and practices; any other league’s windows are its own times on the field, in place of the owners’, and null windows read as the owners’. With usesFieldTimes, a save is refused with 409 when the league’s role on the field has changed since it was opened: open the times again with a POST to this path.',
         security: [{ bearer: [] }],
         parameters: [pathId('leagueId'), pathId('fieldId')],
         requestBody: jsonBody({
           type: 'object',
-          properties: leagueHourProperties
+          properties: {
+            ...leagueHourProperties,
+            usesFieldTimes: {
+              type: 'boolean',
+              description:
+                'Whether the league kept the field’s times when its times were opened, as the POST to this path answered. Left out, no check is made.'
+            }
+          }
         }),
         responses: leagueHoursResponse
+      },
+      post: {
+        summary: 'Open a league’s times for a field',
+        description:
+          'For an admin of the league. A league that does not keep the field’s own times (it neither owns the venue nor holds its first pending claim while no claim counts) and has no windows of its own for the field gets a frozen copy of the owners’ times stored first: its windows, with the field’s dates folded in, and with no row also the field’s blackouts; a row’s own blackouts are kept. A league that keeps the field’s times stores nothing, and with no row is answered null windows and no blackouts. Answers the league’s times with stored, true when this call stored them, and usesFieldTimes, true when the league keeps the field’s times.',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        responses: {
+          200: {
+            description: 'The league’s hours and closures on this field.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'fieldId',
+                    'windows',
+                    'blackouts',
+                    'timedBlackouts',
+                    'stored',
+                    'usesFieldTimes'
+                  ],
+                  properties: {
+                    fieldId: { type: 'string' },
+                    ...leagueHourProperties,
+                    stored: { type: 'boolean' },
+                    usesFieldTimes: { type: 'boolean' }
+                  }
+                }
+              }
+            }
+          },
+          ...errors
+        }
       }
     },
     '/leagues/{leagueId}/schedule-setup': {

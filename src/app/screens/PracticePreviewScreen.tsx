@@ -6,7 +6,10 @@ import { addDays, monthDay } from '../../common/calendarDates'
 import { eventLocalRange, zoneName } from '../../common/eventTime'
 import { weekdayOf } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
-import type { PracticePreview } from '../../common/practicePreviews'
+import type {
+  PracticeBookedOver,
+  PracticePreview
+} from '../../common/practicePreviews'
 import { Button, ListCard, ListRow, Screen, SectionHeader } from '../components'
 import { usePaneWidth } from '../components/useBreakpoint'
 import { useTitleHandoff } from '../components/useTitleHandoff'
@@ -56,6 +59,16 @@ function sharedNames(preview: PracticePreview): Map<string, string[]> {
     )
   }
   return names
+}
+
+/**
+ * Why a practice sits on another league's booking: none was free or shared
+ * then. Empty for a practice on free or shared time.
+ */
+function bookedOverText(booking: PracticeBookedOver | undefined): string {
+  return booking == null
+    ? ''
+    : ` · Booked over ${booking.league}’s ${booking.kind}: no free time was left`
 }
 
 function practicesByWeek(
@@ -269,7 +282,8 @@ export function PracticePreviewScreen({
                             preview.fieldNames[p.fieldId] +
                             (p.sharedWith.length === 0
                               ? ''
-                              : ' · Shared with ' + p.sharedWith.join(', '))
+                              : ' · Shared with ' + p.sharedWith.join(', ')) +
+                            bookedOverText(preview.bookedOver?.[p.key])
                           }
                           subtitleNumberOfLines={0}
                           detail={preview.seasonNames[p.seasonId]}

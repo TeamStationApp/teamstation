@@ -2,7 +2,7 @@ import { type Kysely, sql } from 'kysely'
 
 import { badRequest } from '../../common/errors'
 import { gameCalendarDay } from '../../common/gameTime'
-import { narrowAvailability } from '../../common/leagueFieldWindows'
+import { leagueAvailability } from '../../common/leagueFieldWindows'
 import type { PracticeInput } from '../../common/practiceScheduler/buildPractices'
 import { checkPracticeHorizon } from '../../common/practiceSettings'
 import { placeLabel } from '../../common/venues'
@@ -17,14 +17,28 @@ import { seasonRows } from '../scheduler/setup'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
+import { bookingHold, leagueNames, venueRoles } from '../venues/ownership'
 import { headCoachesOf } from './snapshot'
 
 type Db = Kysely<Database>
+
+/** Whose booking a practice may be placed over, as its preview names it. */
+export interface SoftBooking {
+  league: string
+  kind: 'game' | 'practice'
+}
+
 /** Calendar inputs and the participant names the admin's preview may display. */
 export interface PracticeSnapshot {
   input: PracticeInput
   teamNames: Record<string, string>
   seasonNames: Record<string, string>
+  /**
+   * Each of the input's soft busy times, by its `ref`: the league whose
+   * booking it is and what kind. Kept here, beside the input, so the device
+   * gets no other league's name. Absent from a preview before them.
+   */
+  softBookings?: Record<string, SoftBooking>
 }
 
 /** Published starts in these blocks guide recurring and rotating schedules, even after their dates pass. */
@@ -137,6 +151,13 @@ export async function practiceInput(
   ]
   const facts = await fieldFacts(db, fields)
   const leagueHours = await leagueFieldWindowsOf(db, leagueId, fields)
+  const roles = await venueRoles(
+    db,
+    [...facts.values()].map(field => field.venueId),
+    clock
+  )
+  const roleOf = (fieldId: string): ReturnType<typeof roles.get> =>
+    roles.get(facts.get(fieldId)?.venueId ?? '')
   const selected = fields.flatMap(id => {
     const f = facts.get(id)
     return f == null || f.deleted
@@ -146,13 +167,35 @@ export async function practiceInput(
             id,
             // The preview names each practice's place with its venue.
             name: placeLabel(f),
-            availability: narrowAvailability(
+            availability: leagueAvailability(
               f.availability,
-              leagueHours.get(id) ?? null
+              leagueHours.get(id) ?? null,
+              { owner: roleOf(id)?.keepers.has(leagueId) === true }
             )
           }
         ]
   })
+  // How this league's build treats another booking on a field: an owner
+  // passes over the bookings of leagues that do not own the venue, and any
+  // other league may place a practice over another league's booking.
+  const holdOf = (
+    fieldId: string,
+    other: string | undefined
+  ): ReturnType<typeof bookingHold> =>
+    bookingHold(roleOf(fieldId)?.owners ?? [], leagueId, other)
+  const softFieldBusy: NonNullable<PracticeInput['softFieldBusy']> = []
+  const softLeagues: Array<{ ref: string; leagueId: string } & SoftBooking> = []
+  function soft(
+    fieldId: string,
+    start: number,
+    end: number,
+    other: string,
+    kind: SoftBooking['kind']
+  ): void {
+    const ref = `soft:${softFieldBusy.length + 1}`
+    softFieldBusy.push({ fieldId, start, end, ref })
+    softLeagues.push({ ref, leagueId: other, league: '', kind })
+  }
   const setup = await db
     .selectFrom('league_schedule_setups')
     .select('avoid_head_coach_conflicts')
@@ -227,18 +270,31 @@ export async function practiceInput(
   // Only those name their season, team and field: the teams are this
   // league's own, and no other season's id reaches the device.
   const building = new Set(seasonIds)
-  const fieldBusy: PracticeInput['fieldBusy'] = events.fieldHolds.map(
-    ({ fieldId, start, end, seasonId, teamId }) =>
-      seasonId !== undefined && building.has(seasonId)
-        ? {
-            fieldId,
-            start,
-            end,
-            seasonId,
-            ...(teamId !== undefined && { teamId })
-          }
-        : { fieldId, start, end }
-  )
+  const fieldBusy: PracticeInput['fieldBusy'] = []
+  for (const {
+    fieldId,
+    start,
+    end,
+    seasonId,
+    teamId,
+    leagueId: other
+  } of events.fieldHolds) {
+    const hold = holdOf(fieldId, other)
+    if (hold === 'none') continue
+    if (hold === 'soft') soft(fieldId, start, end, other!, 'practice')
+    else
+      fieldBusy.push(
+        seasonId !== undefined && building.has(seasonId)
+          ? {
+              fieldId,
+              start,
+              end,
+              seasonId,
+              ...(teamId !== undefined && { teamId })
+            }
+          : { fieldId, start, end }
+      )
+  }
   const teamBusy: PracticeInput['teamBusy'] = events.teamHolds.map(hold => ({
     teamIds: [hold.teamId],
     start: hold.start,
@@ -279,11 +335,21 @@ export async function practiceInput(
     ) {
       const minutes =
         game.seasonId === null ? 0 : (buffers.get(game.seasonId) ?? 15)
-      fieldBusy.push({
-        fieldId: game.fieldId,
-        start: game.start - minutes * 60_000,
-        end: game.end
-      })
+      const hold = holdOf(game.fieldId, game.leagueId)
+      if (hold === 'soft')
+        soft(
+          game.fieldId,
+          game.start - minutes * 60_000,
+          game.end,
+          game.leagueId!,
+          'game'
+        )
+      else if (hold === 'hard')
+        fieldBusy.push({
+          fieldId: game.fieldId,
+          start: game.start - minutes * 60_000,
+          end: game.end
+        })
     }
     const affected = [game.homeTeamId, game.awayTeamId].filter(id =>
       teamIds.includes(id)
@@ -297,6 +363,13 @@ export async function practiceInput(
     })
     for (const id of affected) addDay(id, game.start)
   }
+  const softNames = new Map(
+    (
+      await leagueNames(db, [
+        ...new Set(softLeagues.map(booking => booking.leagueId))
+      ])
+    ).map(league => [league.id, league.name])
+  )
   return {
     input: {
       seasons:
@@ -310,6 +383,7 @@ export async function practiceInput(
           : seasons,
       fields: selected,
       fieldBusy,
+      ...(softFieldBusy.length > 0 && { softFieldBusy }),
       practiceDayHolds,
       teamBusy,
       gameDays: zones.length === 1 ? datesOf(daysByZone.get(zones[0])!) : {},
@@ -322,11 +396,22 @@ export async function practiceInput(
       notBefore: now.getTime()
     },
     teamNames,
-    seasonNames: Object.fromEntries(rows.map(row => [row.id, row.name]))
+    seasonNames: Object.fromEntries(rows.map(row => [row.id, row.name])),
+    ...(softLeagues.length > 0 && {
+      softBookings: Object.fromEntries(
+        softLeagues.map(({ ref, leagueId: other, kind }) => [
+          ref,
+          { league: softNames.get(other) ?? 'League', kind }
+        ])
+      )
+    })
   }
 }
 
-/** IDs for coaches and participants of other leagues stay on the server. */
+/**
+ * IDs for coaches, and for teams this build does not schedule, stay on the
+ * server.
+ */
 export function practiceDeviceInput(input: PracticeInput): PracticeInput {
   const participants = new Set(input.seasons.flatMap(s => s.teamIds))
   const outside = new Map<string, string>()
@@ -365,6 +450,10 @@ export function practiceDeviceInput(input: PracticeInput): PracticeInput {
         team(id),
         token(coaches, 'coach:', coach)
       ])
+    ),
+    // A published practice's team, which this build need not schedule.
+    fieldBusy: input.fieldBusy.map(hold =>
+      hold.teamId === undefined ? hold : { ...hold, teamId: team(hold.teamId) }
     )
   }
 }

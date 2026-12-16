@@ -11,6 +11,8 @@ import type { Database, VenueClaimsTable } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { currentActor } from '../groups/rights'
 import { listChosenVenueFields } from '../scheduler/setup'
+import { refreshFieldWarnings } from './fieldWarnings'
+import { freezeLeagueRows } from './leagueFieldWindows'
 
 /** How long a claim or co-owner request waits before it is approved. */
 export const CLAIM_WAIT_MS = 7 * 24 * 60 * 60 * 1000
@@ -72,6 +74,80 @@ export function ownershipOf(claims: ClaimRow[], clock: Clock): Ownership {
   }
 }
 
+/** A venue's owners, and the leagues that keep its fields' times. */
+export interface VenueRoles {
+  /** The leagues whose claims count, oldest claim first. */
+  owners: string[]
+  /**
+   * The leagues whose own times for a field only narrow the field's, read
+   * from the claims as written: those approved, or while none is, the league
+   * of the oldest pending first claim. A claim that has matured but is not
+   * yet written down counts as an owner, but not here, so a league's row
+   * reads the same until the write that freezes it.
+   */
+  keepers: Set<string>
+}
+
+export function rolesOf(claims: ClaimRow[], clock: Clock): VenueRoles {
+  const approved = claims.filter(claim => claim.status === 'approved')
+  const keeping =
+    approved.length > 0
+      ? approved
+      : claims
+          .filter(claim => claim.status === 'pending' && claim.kind === 'claim')
+          .slice(0, 1)
+  return {
+    owners: [
+      ...new Set(
+        ownershipOf(claims, clock).owners.map(claim => claim.league_id)
+      )
+    ],
+    keepers: new Set(keeping.map(claim => claim.league_id))
+  }
+}
+
+/**
+ * The roles on each venue asked for, from one read of their claims; a venue
+ * with no claim has no owner and nobody keeping its times.
+ */
+export async function venueRoles(
+  db: Kysely<Database>,
+  venueIds: string[],
+  clock: Clock = realClock
+): Promise<Map<string, VenueRoles>> {
+  const ids = [...new Set(venueIds)]
+  const claims = await liveClaims(db, ids)
+  return new Map(
+    ids.map(id => [
+      id,
+      rolesOf(
+        claims.filter(claim => claim.venue_id === id),
+        clock
+      )
+    ])
+  )
+}
+
+/**
+ * How a league's scheduling on a field treats another booking there, by
+ * the field's owners: `hard` when it holds the field, `soft` when it may be
+ * booked over where no free time is left, and `none` when an owner passes
+ * over it. An owner passes over the bookings of leagues that do not own the
+ * venue; any other league may book over another league's bookings, the
+ * owners' included. Its own league's bookings, a co-owner's against an
+ * owner, and those of no league hold the field, as does every booking for
+ * a game of no league.
+ */
+export function bookingHold(
+  owners: readonly string[],
+  league: string | null | undefined,
+  other: string | null | undefined
+): 'hard' | 'soft' | 'none' {
+  if (league == null || other == null || other === league) return 'hard'
+  if (!owners.includes(league)) return 'soft'
+  return owners.includes(other) ? 'hard' : 'none'
+}
+
 export async function venueOwnership(
   db: Kysely<Database>,
   venueId: string,
@@ -81,15 +157,38 @@ export async function venueOwnership(
 }
 
 /**
+ * Whether a pending claim on the venue has matured and waits to be written
+ * down: a plain read, so a venue with nothing to settle takes no lock.
+ */
+export async function hasMaturedClaim(
+  db: Kysely<Database>,
+  venueId: string,
+  clock: Clock = realClock
+): Promise<boolean> {
+  const matured = await db
+    .selectFrom('venue_claims')
+    .select('id')
+    .where('venue_id', '=', venueId)
+    .where('status', '=', 'pending')
+    .where('approves_at', '<=', clock.now())
+    .limit(1)
+    .executeTakeFirst()
+  return matured != null
+}
+
+/**
  * Writes down the claims whose seven days have passed: approved, by nobody.
- * Returns them, so they can be announced.
+ * Returns them, so they can be announced. A claim written down can end
+ * another league's keeping of the venue's fields' times (a co-owner request
+ * maturing while another league holds the first claim), whose rows are then
+ * frozen, and the fields' warnings follow the venue's owners as written.
  */
 export async function settleClaims(
   db: Kysely<Database>,
   venueId: string,
   clock: Clock = realClock
 ): Promise<ClaimRow[]> {
-  return await db
+  const settled = await db
     .updateTable('venue_claims')
     .set(eb => ({
       status: 'approved',
@@ -100,6 +199,49 @@ export async function settleClaims(
     .where('approves_at', '<=', clock.now())
     .returningAll()
     .execute()
+  if (settled.length === 0) return settled
+  const after = await liveClaims(db, [venueId])
+  const ids = new Set(settled.map(claim => claim.id))
+  const before = after.map(claim =>
+    ids.has(claim.id) ? { ...claim, status: 'pending' as const } : claim
+  )
+  await atomic(db, async trx => {
+    await followOwners(trx, venueId, before, after, clock)
+  })
+  return settled
+}
+
+/**
+ * After a claim write: freezes the rows of the leagues that stopped keeping
+ * the venue's fields' times, so each schedules where it did, then brings
+ * the fields' warnings up to date with the venue's owners. A league that
+ * comes to keep them keeps its rows as they stand.
+ */
+async function followOwners(
+  trx: Transaction<Database>,
+  venueId: string,
+  before: ClaimRow[],
+  after: ClaimRow[],
+  clock: Clock
+): Promise<void> {
+  const kept = rolesOf(after, clock).keepers
+  await freezeLeagueRows(
+    trx,
+    venueId,
+    [...rolesOf(before, clock).keepers].filter(league => !kept.has(league)),
+    clock
+  )
+  const fields = await trx
+    .selectFrom('venue_fields')
+    .select('id')
+    .where('venue_id', '=', venueId)
+    .where('deleted_at', 'is', null)
+    .execute()
+  await refreshFieldWarnings(
+    trx,
+    fields.map(field => field.id),
+    clock
+  )
 }
 
 /** The leagues the person administers, every league for a site admin. */
@@ -300,7 +442,7 @@ export async function fileClaim(
     if (ownership.firstClaim != null)
       throw conflict('A claim for this venue is pending')
     const now = clock.now()
-    return await trx
+    const claim = await trx
       .insertInto('venue_claims')
       .values({
         id: makeId('venueClaim'),
@@ -313,6 +455,19 @@ export async function fileClaim(
       })
       .returningAll()
       .executeTakeFirstOrThrow()
+    // A venue's first claim: from now its league keeps the fields' times,
+    // and its games there are judged on them.
+    if (claim.kind === 'claim') {
+      const claims = await liveClaims(trx, [venueId])
+      await followOwners(
+        trx,
+        venueId,
+        claims.filter(each => each.id !== claim.id),
+        claims,
+        clock
+      )
+    }
+    return claim
   })
 }
 
@@ -363,7 +518,8 @@ export async function decideClaim(
           ? 'Only a site administrator decides a first claim'
           : 'Only a site administrator or an owner decides this request'
       )
-    return await trx
+    const before = await liveClaims(trx, [venueId])
+    const decided = await trx
       .updateTable('venue_claims')
       .set({
         status: decision === 'approve' ? 'approved' : 'rejected',
@@ -373,6 +529,14 @@ export async function decideClaim(
       .where('id', '=', claim.id)
       .returningAll()
       .executeTakeFirstOrThrow()
+    await followOwners(
+      trx,
+      venueId,
+      before,
+      await liveClaims(trx, [venueId]),
+      clock
+    )
+    return decided
   })
 }
 
@@ -399,6 +563,7 @@ export async function endClaim(
     const own = leagues.ids.has(claim.league_id)
     if (!own && !fresh.isAdmin)
       throw forbidden('Only an admin of the league, or a site administrator')
+    const before = await liveClaims(trx, [venueId])
     const ended = await trx
       .updateTable('venue_claims')
       .set({
@@ -421,6 +586,13 @@ export async function endClaim(
       .execute()
     if (!kept.some(other => claimCounts(other, clock)))
       await listChosenVenueFields(trx, claim.league_id, venueId, clock)
+    await followOwners(
+      trx,
+      venueId,
+      before,
+      await liveClaims(trx, [venueId]),
+      clock
+    )
     return ended
   })
 }

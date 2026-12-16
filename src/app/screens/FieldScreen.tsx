@@ -4,6 +4,7 @@ import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
 import type { TimedBlackout } from '../../common/blackouts'
+import { HttpError } from '../../common/errors'
 import { openAllDay } from '../../common/fieldAvailability'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
@@ -606,6 +607,14 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
   const named = leagueName != null
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
+  // Whether the league keeps the field's own times, as the copy route
+  // answered on opening: only such a league may turn its hours off, and
+  // each save says what it read, so a save after a claim changed it is
+  // refused and the times open again.
+  const [usesFieldTimes, setUsesFieldTimes] = useState<boolean>()
+  const readUses = useRef<boolean | undefined>(undefined)
+  /** A save was refused as read before the league's role changed. */
+  const reopened = useRef(false)
   // Every write, each the whole record built from the last answer as it
   // goes, so a blackout save and a week save never undo each other.
   const league = useLatestSave<
@@ -618,12 +627,20 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
         windows: record.windows,
         blackouts: record.blackouts,
         timedBlackouts: record.timedBlackouts,
-        ...change
+        ...change,
+        ...(readUses.current != null && {
+          usesFieldTimes: readUses.current
+        })
       }),
     onSend: () => {
       setError('')
     },
-    onFailure: () => {
+    onFailure: failure => {
+      if (failure instanceof HttpError && failure.code === 'conflict') {
+        reopened.current = true
+        setRevision(value => value + 1)
+        return
+      }
       setError('The league’s changes could not be saved. Try again.')
     }
   })
@@ -641,8 +658,23 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
         setName(league.group.name)
       }
       const since = mark()
-      const result = await client.leagueFieldHours(leagueId, fieldId)
-      if (current()) outside(result, since)
+      // Opening the league's times stores its copy of the owners' first,
+      // when it does not keep the field's own.
+      const {
+        stored: _stored,
+        usesFieldTimes: uses,
+        ...result
+      } = await client.copyLeagueFieldHours(leagueId, fieldId)
+      if (!current()) return
+      readUses.current = uses
+      setUsesFieldTimes(uses)
+      outside(result, since)
+      if (reopened.current) {
+        reopened.current = false
+        setError(
+          'The league’s times for this field changed. Check them and try again.'
+        )
+      }
     }
     setError('')
     load().catch(() => {
@@ -675,24 +707,26 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
           )
         ) : (
           <>
-            <CheckRow
-              label="Use league hours"
-              detail="Limit when this league can schedule on the field."
-              checked={hours.windows != null}
-              onToggle={() => {
-                // The league starts from when the field is open. A field
-                // with no date windows is open all day, which the league's
-                // own empty list would close, so it gets that window.
-                save({
-                  windows:
-                    hours.windows != null
-                      ? null
-                      : fieldWindows.length === 0
-                        ? openAllDay()
-                        : fieldWindows
-                })
-              }}
-            />
+            {usesFieldTimes === true && (
+              <CheckRow
+                label="Use league hours"
+                detail="Limit when this league can schedule on the field."
+                checked={hours.windows != null}
+                onToggle={() => {
+                  // The league starts from when the field is open. A field
+                  // with no date windows is open all day, which the league's
+                  // own empty list would close, so it gets that window.
+                  save({
+                    windows:
+                      hours.windows != null
+                        ? null
+                        : fieldWindows.length === 0
+                          ? openAllDay()
+                          : fieldWindows
+                  })
+                }}
+              />
+            )}
             {hours.windows != null && (
               <DateWindowsEditor
                 label="League hours"

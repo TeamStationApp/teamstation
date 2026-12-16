@@ -7,12 +7,21 @@
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --recalculate
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --exhibitions
 //   node -r sucrase/register scripts/packedLeagueCounts.ts --exhibitions --light
+//   node -r sucrase/register scripts/packedLeagueCounts.ts --soft-bookings
+//   node -r sucrase/register scripts/packedLeagueCounts.ts --short-count
+//   node -r sucrase/register scripts/packedLeagueCounts.ts --soft-bookings --limit-ms 120000
 //
 // The C++ engine (src/common/scheduler/engine.ts) builds it. With no flag it
 // builds the league; `--recalculate` builds it, then recalculates every game
 // of its option as required matchups; `--exhibitions` gives each season two
 // exhibition teams and each participant two exhibition games, and `--light`
 // with it asks half the regular games, which leaves field time for them.
+// With any of them, `--soft-bookings` adds another league's bookings on two
+// of the fields, which the build books over only where it must, and counts
+// the games it put there; `--short-count` asks one more game of a season than
+// its field time holds, so the build has one more cause to find.
+// `--limit-ms <ms>` gives every build that time limit, as the app sends one
+// (`SOLVER_LIMIT_MS`); without it the engine takes its own default.
 import { buildContext } from '../src/common/autoScheduler/context'
 import { Occupancy } from '../src/common/autoScheduler/feasibility'
 import type {
@@ -21,7 +30,13 @@ import type {
   PlannedGame
 } from '../src/common/autoScheduler/types'
 import { buildSchedule } from '../src/common/scheduler/engine'
-import { packedLeagueRun } from '../src/test/packedLeagueRun'
+import { gamesBookedOver, packedLeagueRun } from '../src/test/packedLeagueRun'
+
+/** What `--soft-bookings` and `--short-count` add to the league. */
+interface Added {
+  softBookings: boolean
+  shortCount: boolean
+}
 
 /** Replays games through `Occupancy`, printing each that breaks a rule. */
 function replay(input: EngineInput, games: PlannedGame[]): number {
@@ -59,6 +74,10 @@ function report(input: EngineInput, result: EngineResult): void {
   if (best == null) return
   const names = new Map(input.seasons.map(season => [season.id, season.name]))
   console.log(`games: ${best.games.length}`)
+  if (input.bookings.some(booking => booking.soft === true))
+    console.log(
+      `booked over: ${gamesBookedOver(input, best.games).length} games on another league's time`
+    )
   for (const season of input.seasons) {
     const rows = best.fairness.filter(
       row => row.seasonId === season.id && !row.exhibitionTeam
@@ -77,13 +96,18 @@ function report(input: EngineInput, result: EngineResult): void {
     console.log(`${names.get(line.seasonId)}: ${line.message} — ${line.cause}`)
 }
 
+/** `--limit-ms`' time limit for every build, or none for the engine's own. */
+let limitMs: number | undefined
+
 /** A build by the C++ engine, timed; a failure ends the script. */
 async function engineBuild(
   what: string,
   input: EngineInput
 ): Promise<EngineResult> {
   const started = Date.now()
-  const result = await buildSchedule({ input })
+  const result = await buildSchedule(
+    limitMs === undefined ? { input } : { input, limitMs }
+  )
   const seconds = ((Date.now() - started) / 1000).toFixed(1)
   if (result.kind === 'failure')
     throw new Error(`${what}: ${result.failure}: ${result.message}`)
@@ -92,8 +116,8 @@ async function engineBuild(
 }
 
 /** The league, then every game of its option recalculated as required matchups. */
-async function recalculate(): Promise<number> {
-  const input = packedLeagueRun()
+async function recalculate(added: Added): Promise<number> {
+  const input = packedLeagueRun(added)
   const built = await engineBuild('build', input)
   report(input, built)
   const [best] = built.options
@@ -127,8 +151,9 @@ async function recalculate(): Promise<number> {
 }
 
 /** The league with two exhibition teams a season and two exhibition games a participant. */
-async function exhibitions(light: boolean): Promise<number> {
+async function exhibitions(light: boolean, added: Added): Promise<number> {
   const input = packedLeagueRun({
+    ...added,
     seasons: season => ({
       ...season,
       exhibitionTeams: ['A', 'B'].map(
@@ -157,8 +182,8 @@ async function exhibitions(light: boolean): Promise<number> {
 }
 
 /** The league, built once. */
-async function league(): Promise<number> {
-  const input = packedLeagueRun()
+async function league(added: Added): Promise<number> {
+  const input = packedLeagueRun(added)
   const result = await engineBuild('build', input)
   report(input, result)
   return replay(input, result.options[0]?.games ?? [])
@@ -166,11 +191,21 @@ async function league(): Promise<number> {
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
+  const limit = args.indexOf('--limit-ms')
+  if (limit >= 0) {
+    limitMs = Number(args[limit + 1])
+    if (!Number.isFinite(limitMs) || limitMs <= 0)
+      throw new Error('--limit-ms takes a time limit in milliseconds')
+  }
+  const added = {
+    softBookings: args.includes('--soft-bookings'),
+    shortCount: args.includes('--short-count')
+  }
   const problems = args.includes('--recalculate')
-    ? await recalculate()
+    ? await recalculate(added)
     : args.includes('--exhibitions')
-      ? await exhibitions(args.includes('--light'))
-      : await league()
+      ? await exhibitions(args.includes('--light'), added)
+      : await league(added)
   if (problems > 0) process.exitCode = 1
 }
 

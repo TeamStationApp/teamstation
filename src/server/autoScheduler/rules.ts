@@ -5,6 +5,7 @@ import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
 import type { Doubleheaders } from '../../common/seasonScheduling'
 import { type FieldSize, fieldSizeLabel, placeWhere } from '../../common/venues'
+import { bookingHold } from '../venues/ownership'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
@@ -18,12 +19,20 @@ export interface Holding {
   size: string | null
   teamIds: string[]
   seasonId: string | null
+  /** The league whose booking it is; absent for the run's own and for none. */
+  leagueId?: string | null
   start: number
   end: number
 }
 
 export interface RuleContext {
   headCoaches?: Record<string, string>
+  /**
+   * The run's league: with each field's `owners`, which holdings on a field
+   * hold it against the run. Absent, every holding does.
+   */
+  leagueId?: string
+  owners?: ReadonlyMap<string, readonly string[]>
   fields: Map<
     string,
     {
@@ -89,8 +98,9 @@ export function managerConflict(
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; nothing else on the field is closer than the later game's season's
- * time between games, plus the size switch time when the sizes differ;
+ * it; nothing else holding the field against the run is closer than the
+ * later game's season's time between games, plus the size switch time when
+ * the sizes differ;
  * neither team is busy then; and in a season with no doubleheaders, neither
  * team already plays that day.
  */
@@ -152,7 +162,17 @@ export function ruleProblem(
     if (managerConflict(game, other, context.headCoaches))
       return 'A Manager/Head Coach already has a game at this time.'
     if (other.managerOnly === true) continue
-    if (other.fieldId === game.fieldId) {
+    // An owner passes over the bookings of leagues that do not own the
+    // venue, and any other league may book over another league's, which
+    // the game then carries as a warning; their teams still hold them.
+    if (
+      other.fieldId === game.fieldId &&
+      bookingHold(
+        context.owners?.get(game.fieldId) ?? [],
+        context.leagueId,
+        other.leagueId
+      ) === 'hard'
+    ) {
       const switching =
         other.size != null && other.size !== game.size ? field.switchMs : 0
       // The later game's season sets the time between them, as the engine

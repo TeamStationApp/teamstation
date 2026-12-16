@@ -18,7 +18,8 @@ import {
   requireGroupAdmin,
   requireScheduler,
   schedulesFor,
-  schedulingRecipients
+  schedulingRecipients,
+  schedulingRecipientsEach
 } from './rights'
 
 /** A person's roles: `admin` and `coach` over the groups named. */
@@ -235,6 +236,16 @@ describe('recipients and roles read once', () => {
           await oneByOne(canScheduleFor)
         )
       }
+      // Many lists at once: each gets what it gets alone, in that order.
+      const lists = [
+        groups.slice(0, 2),
+        [groups[2], groups[0]],
+        groups.slice(-2),
+        []
+      ]
+      const alone: string[][] = []
+      for (const list of lists) alone.push(await schedulingRecipients(db, list))
+      expect(await schedulingRecipientsEach(db, lists)).deep.equals(alone)
       // The orphaned placeholder is its coach's to schedule, and nobody's
       // to administer, with a site admin present.
       expect(

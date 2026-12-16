@@ -47,14 +47,15 @@ describe('practice run and warning migration', function () {
       await admin.end()
     }
   })
-  it('preserves existing events, links new practices and removes only the new warning kind on rollback', async () => {
+  it('preserves existing events, links new practices and removes only the new warning kinds on rollback', async () => {
     const warning = async (kind: string): Promise<void> => {
       await pool.query(
         "insert into game_field_warnings(game_id,kind,other_ref) values ('game',$1,'event')",
         [kind]
       )
     }
-    await assert.rejects(warning('practiceConflict'), { code: '23514' })
+    for (const kind of ['practiceConflict', 'bookedOver', 'outsideOwnerTimes'])
+      await assert.rejects(warning(kind), { code: '23514' })
     expect((await migrateUp(pool, catalog)).applied).deep.equals([
       migration.name
     ])
@@ -87,6 +88,24 @@ describe('practice run and warning migration', function () {
     )
     await warning('practiceConflict')
     await warning('conflict')
+    await warning('bookedOver')
+    await warning('outsideOwnerTimes')
+    // Which game came later is unknown for a row stored without saying.
+    expect(
+      (
+        await pool.query(
+          "select kind,other_later from game_field_warnings where game_id='game' order by kind"
+        )
+      ).rows
+    ).deep.equals([
+      { kind: 'bookedOver', other_later: false },
+      { kind: 'conflict', other_later: false },
+      { kind: 'outsideOwnerTimes', other_later: false },
+      { kind: 'practiceConflict', other_later: false }
+    ])
+    await pool.query(
+      "update game_field_warnings set other_later=true where kind='bookedOver'"
+    )
     expect(await migrateDown(pool, catalog)).deep.equals([migration.name])
     expect(
       (
@@ -102,6 +121,14 @@ describe('practice run and warning migration', function () {
       (await pool.query("select to_regclass('practice_previews') as removed"))
         .rows
     ).deep.equals([{ removed: null }])
-    await assert.rejects(warning('practiceConflict'), { code: '23514' })
+    for (const kind of ['practiceConflict', 'bookedOver', 'outsideOwnerTimes'])
+      await assert.rejects(warning(kind), { code: '23514' })
+    expect(
+      (
+        await pool.query(
+          "select column_name from information_schema.columns where table_name='game_field_warnings' and column_name='other_later'"
+        )
+      ).rows
+    ).deep.equals([])
   })
 })

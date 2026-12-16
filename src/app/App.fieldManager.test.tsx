@@ -80,6 +80,16 @@ function signedIn(canManage = true): void {
     blackouts: [],
     timedBlackouts: []
   })
+  // Opening a league's times goes through their POST: a league that
+  // keeps the field's times, with none of its own yet.
+  proto.copyLeagueFieldHours = async (_leagueId, fieldId) => ({
+    fieldId,
+    windows: null,
+    blackouts: [],
+    timedBlackouts: [],
+    stored: false,
+    usesFieldTimes: true
+  })
   proto.gamesToReschedule = async () => []
   proto.scheduleSetup = async leagueId => ({
     leagueId,

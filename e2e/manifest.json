@@ -52736,6 +52736,51 @@
       "covers": [
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/venue-use#owner-priority",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
         "src/server/routes/schedulingSetup.ts",
         "src/server/scheduler/setup.ts",
         "src/server/scheduler/practiceSettings.ts",
@@ -52773,6 +52818,10 @@
       "covers": [
         "src/app/screens/VenueScreen.tsx",
         "src/app/screens/FieldScreen.tsx",
+        "src/app/screens/EventInfoTab.tsx",
+        "src/app/screens/PracticePreviewScreen.tsx",
+        "src/server/venues/fieldWarnings.ts",
+        "src/server/venues/leagueFieldWindows.ts",
         "src/server/routes/schedulingSetup.ts",
         "src/server/scheduler/setup.ts",
         "src/server/scheduler/practiceSettings.ts",

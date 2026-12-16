@@ -1391,8 +1391,15 @@ export interface GameFieldWarningsTable {
     | 'fieldDeleted'
     | 'sizeRemoved'
     | 'practiceConflict'
+    | 'bookedOver'
+    | 'outsideOwnerTimes'
   other_ref: Generated<string>
   notified_at: Generated<Date>
+  /**
+   * For `bookedOver`: the other game was placed after this one, as the
+   * refresh that first stored the warning saw it (138practiceRuns).
+   */
+  other_later: Generated<boolean>
 }
 
 /**

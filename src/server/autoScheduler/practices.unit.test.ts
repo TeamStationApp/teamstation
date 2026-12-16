@@ -104,8 +104,19 @@ describe('practice previews and publication', () => {
   afterEach(() => {
     mock.restoreAll()
   })
-  it('stores a building row and returns a device input without outside team or coach identifiers', async () => {
-    mock.method(calendars, 'practiceInput', async () => snapshot)
+  it('stores the server’s snapshot in a building row and returns a device input without outside team or coach identifiers', async () => {
+    // A published practice of the season's Owls, which the build does not
+    // schedule, holds the field.
+    const joining: calendars.PracticeSnapshot = {
+      ...snapshot,
+      input: {
+        ...snapshot.input,
+        fieldBusy: [
+          { fieldId: 'f', start: 1, end: 2, seasonId: 's', teamId: 'owls' }
+        ]
+      }
+    }
+    mock.method(calendars, 'practiceInput', async () => joining)
     const used: string[] = []
     await withQueryReplies(
       q => {
@@ -120,11 +131,9 @@ describe('practice previews and publication', () => {
           const stored = q.parameters.find(
             x => typeof x === 'string' && x.startsWith('{"teamNames"')
           )
-          const value = JSON.parse(String(stored)) as calendars.PracticeSnapshot
-          expect(value.input.headCoaches.t).equals(
-            value.input.headCoaches['team:1']
-          )
-          expect(value.input.headCoaches).not.have.property('outside')
+          // The row keeps every real id: the preview names a joined
+          // practice's team from it.
+          expect(JSON.parse(String(stored))).deep.equals(joining)
           used.push('prepare')
           return []
         }
@@ -140,7 +149,16 @@ describe('practice previews and publication', () => {
         )
         expect(prepared.id).matches(/^ppv_/)
         expect(prepared.input.teamBusy).deep.equals([])
-        expect(prepared.input.headCoaches.t).equals('coach:1')
+        expect(prepared.input.headCoaches).deep.equals({
+          t: 'coach:1',
+          'team:1': 'coach:1'
+        })
+        expect(prepared.input.fieldBusy).deep.equals([
+          { fieldId: 'f', start: 1, end: 2, seasonId: 's', teamId: 'team:2' }
+        ])
+        const sent = JSON.stringify(prepared.input)
+        for (const id of ['outside', 'owls', '"coach"'])
+          expect(sent).not.includes(id)
       }
     )
     expect(used).deep.equals(['sweep', 'prepare'])
@@ -468,6 +486,151 @@ describe('practice previews and publication', () => {
         )
         expect(changed).equals(1)
         expect(writes).length(1)
+      }
+    )
+  })
+
+  // Another league's game over the whole of the first practice, as the
+  // build passed it: a token, its league's name kept beside the input.
+  const over = Date.parse(p.startAt)
+  const softSnapshot: calendars.PracticeSnapshot = {
+    ...snapshot,
+    input: {
+      ...snapshot.input,
+      softFieldBusy: [
+        { fieldId: 'f', start: over, end: over + 5_400_000, ref: 'soft:1' }
+      ]
+    },
+    softBookings: { 'soft:1': { league: 'Demo League A', kind: 'game' } }
+  }
+  it('stores a practice placed over another league’s booking as the device sent it, names that league for it alone, and publishes it', async () => {
+    let stage: unknown = { ...building, input: softSnapshot }
+    let saved: unknown
+    mock.method(calendars, 'practiceInput', async () => softSnapshot)
+    const fields = mock.method(
+      warnings,
+      'refreshFieldWarnings',
+      async () => undefined
+    )
+    mock.method(sync, 'noteScopeChange', () => undefined)
+    await withQueryReplies(
+      q => {
+        if (q.sql.includes('pg_advisory_xact_lock')) return []
+        if (q.sql.startsWith('update "practice_previews"')) {
+          if (q.parameters.includes('discarded')) return []
+          saved = q.parameters[0]
+          stage = {
+            ...(stage as object),
+            status: q.parameters.includes('open') ? 'open' : 'published',
+            result
+          }
+          return [stage]
+        }
+        if (q.sql.includes('from "practice_previews"')) return [stage]
+        if (q.sql.includes('from "venue_fields"'))
+          return [
+            {
+              id: 'f',
+              name: 'Park',
+              address: '1 Ball Lane',
+              timezone: 'UTC',
+              latitude: 40,
+              longitude: -73,
+              field_lat: null,
+              field_lng: null
+            }
+          ]
+        if (
+          q.sql.startsWith('insert into "team_events"') ||
+          q.sql.startsWith('insert into "season_schedule_sends"')
+        )
+          return []
+        throw new Error(q.sql)
+      },
+      async db => {
+        const done = await completePracticePreview(
+          db,
+          actor,
+          'p',
+          result,
+          clock
+        )
+        expect(JSON.parse(saved as string)).deep.equals(result)
+        expect(done.bookedOver).deep.equals({
+          one: { league: 'Demo League A', kind: 'game' }
+        })
+        // Its league's name is the preview's, never the input's.
+        expect(JSON.stringify(done)).not.includes('soft:1')
+        const published = await publishPracticePreview(db, actor, 'p', clock)
+        expect(published.status).equals('published')
+        // Its own league's practices are recorded; other leagues are told.
+        expect(fields.mock.calls[0].arguments.slice(4)).deep.equals([
+          'record',
+          'l'
+        ])
+      }
+    )
+  })
+
+  it('names each practice over another league’s booking, as overlapping bookings on one field leave it', async () => {
+    const at = (time: string): number => Date.parse(`2027-03-01T${time}:00Z`)
+    const placed = (
+      key: string,
+      fieldId: string,
+      from: string,
+      to: string
+    ): typeof p => ({
+      ...p,
+      key,
+      fieldId,
+      startAt: new Date(at(from)).toISOString(),
+      endAt: new Date(at(to)).toISOString()
+    })
+    const row = {
+      ...open,
+      result: {
+        practices: [
+          placed('late', 'f', '11:00', '12:00'),
+          placed('after', 'f', '12:00', '13:00'),
+          placed('elsewhere', 'g', '11:00', '12:00'),
+          placed('inside', 'f', '09:45', '10:15')
+        ],
+        shortfalls: []
+      },
+      input: {
+        ...snapshot,
+        input: {
+          ...snapshot.input,
+          softFieldBusy: [
+            { fieldId: 'f', start: at('09:30'), end: at('10:30'), ref: 's2' },
+            { fieldId: 'f', start: at('09:00'), end: at('12:00'), ref: 's1' }
+          ]
+        },
+        softBookings: {
+          s1: { league: 'Demo League A', kind: 'game' },
+          s2: { league: 'Demo League B', kind: 'practice' }
+        }
+      }
+    }
+    await withQueryReplies(
+      () => [row],
+      async db => {
+        // The later, shorter booking does not hide the longer one before it.
+        expect(
+          (await practicePreviewFor(db, actor, 'p')).bookedOver
+        ).deep.equals({
+          late: { league: 'Demo League A', kind: 'game' },
+          inside: { league: 'Demo League A', kind: 'game' }
+        })
+      }
+    )
+    // A preview from before other leagues' bookings names none.
+    await withQueryReplies(
+      () => [open],
+      async db => {
+        expect(
+          (await practicePreviewFor(db, actor, 'p')).bookedOver
+        ).deep.equals({})
       }
     )
   })

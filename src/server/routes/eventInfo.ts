@@ -95,9 +95,19 @@ export function eventInfoRoutes(
       const warnings = await gameFieldWarnings(db, info.id)
       res.set('Cache-Control', 'no-store').json({
         ...info,
+        // An installed app reads the four kinds it knows: the two newer
+        // ones go as the kind they refine, each with its own message.
         fieldWarnings: warnings
           .filter(w => w.kind !== 'practiceConflict')
-          .map(({ kind, message }) => ({ kind, message })),
+          .map(({ kind, message }) => ({
+            kind:
+              kind === 'bookedOver'
+                ? 'conflict'
+                : kind === 'outsideOwnerTimes'
+                  ? 'outsideAvailability'
+                  : kind,
+            message
+          })),
         practiceWarnings: warnings
           .filter(w => w.kind === 'practiceConflict')
           .map(({ otherRef: eventId, message }) => ({ eventId, message }))

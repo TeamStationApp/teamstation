@@ -4448,6 +4448,24 @@ function leagueHoursResponse(raw: unknown): LeagueFieldWindows {
   }
 }
 
+/**
+ * A league's times for a field as its admins open them: `stored` when that
+ * opening stored the league's copy of the owners' times, and `usesFieldTimes`
+ * when the league keeps the field's own times (an owner, or the first pending
+ * claimant) rather than times of its own.
+ */
+export interface LeagueFieldHoursCopy extends LeagueFieldWindows {
+  stored: boolean
+  usesFieldTimes: boolean
+}
+
+function leagueHoursCopyResponse(raw: unknown): LeagueFieldHoursCopy {
+  return {
+    ...leagueHoursResponse(raw),
+    ...asObject({ stored: asBoolean, usesFieldTimes: asBoolean })(raw)
+  }
+}
+
 function leagueHoursPath(leagueId: string, fieldId: string): string {
   return `/leagues/${encodeURIComponent(leagueId)}/fields/${encodeURIComponent(fieldId)}/league-hours`
 }
@@ -6675,16 +6693,38 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Saves a league's times for a field. `usesFieldTimes` is what the page read
+   * from `copyLeagueFieldHours`: when the league's keeping of the field's times has
+   * changed since, the save is refused with a conflict (409) and stores
+   * nothing, so the page reloads before it saves again.
+   */
   async saveLeagueFieldHours(
     leagueId: string,
     fieldId: string,
-    changes: Omit<LeagueFieldWindows, 'fieldId'>
+    changes: Omit<LeagueFieldWindows, 'fieldId'> & { usesFieldTimes?: boolean }
   ): Promise<LeagueFieldWindows> {
     return await this.request(
       'PUT',
       leagueHoursPath(leagueId, fieldId),
       leagueHoursResponse,
       changes
+    )
+  }
+
+  /**
+   * A league's times for a field as one of its admins opens them, storing the
+   * league's frozen copy of the owners' times first when the league does not
+   * keep the field's times and has none.
+   */
+  async copyLeagueFieldHours(
+    leagueId: string,
+    fieldId: string
+  ): Promise<LeagueFieldHoursCopy> {
+    return await this.request(
+      'POST',
+      leagueHoursPath(leagueId, fieldId),
+      leagueHoursCopyResponse
     )
   }
 

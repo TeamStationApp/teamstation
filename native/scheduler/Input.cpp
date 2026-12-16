@@ -197,6 +197,8 @@ void readInput(Input& input, const Value& value) {
       booking.holdsManager = flag(*holds, "holdsManager");
     if (const Value* only = optional(entry, "managerOnly"))
       booking.managerOnly = flag(*only, "managerOnly");
+    if (const Value* soft = optional(entry, "soft"))
+      booking.soft = flag(*soft, "soft");
     booking.field = readField(input, optional(entry, "fieldId"));
     booking.size = readSize(input, optional(entry, "size"));
     booking.teams = readTeams(input, member(entry, "teamIds"));

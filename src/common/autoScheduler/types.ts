@@ -53,6 +53,17 @@ export interface EngineBooking {
   holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
+  /**
+   * The run may place a game over this booking's field hold, where no free
+   * time is left for it. Its teams and head coaches stay held. Left out, the
+   * field hold is as hard as a game of the run.
+   */
+  soft?: boolean
+  /**
+   * The league the booking belongs to, when it belongs to one: the server's
+   * own record of whose time it is, never sent to a device.
+   */
+  leagueId?: string | null
   key: string
   /** The field it holds, if it is on a chosen field. */
   fieldId: string | null

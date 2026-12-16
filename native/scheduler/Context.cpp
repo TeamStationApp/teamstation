@@ -321,6 +321,11 @@ std::shared_ptr<RunContext> buildContext(std::shared_ptr<Input> input) {
     season.fieldFree.resize(season.slots.size());
     for (size_t i = 0; i < season.slots.size(); ++i)
       season.fieldFree[i] = occupancy.fieldFits(season, season.slots[i]) ? 1 : 0;
+    season.fieldSoft.resize(season.slots.size());
+    for (size_t i = 0; i < season.slots.size(); ++i) {
+      season.fieldSoft[i] = occupancy.fieldSoft(season, season.slots[i]) ? 1 : 0;
+      if (season.fieldSoft[i] == 1) season.hasSoft = true;
+    }
     // A required matchup may name a team outside the season's lists.
     std::vector<int> teams = season.teams;
     for (const Matchup& matchup : context->required)
@@ -403,7 +408,8 @@ Occupancy::Occupancy(const RunContext& context) : context_(context) {
                     booking.fieldTimezone};
     if (booking.holdsManager) managerHolds(booking.teams, hold, true);
     if (booking.managerOnly) continue;
-    if (booking.field >= 0) bucketsOf(fields_, booking.field).add(hold);
+    if (booking.field >= 0)
+      bucketsOf(booking.soft ? softFields_ : fields_, booking.field).add(hold);
     for (const int team : booking.teams) bucketsOf(teams_, team).add(hold);
   }
   for (const FixedGame& game : input.fixed) {
@@ -463,17 +469,26 @@ int Occupancy::gamesOn(const SeasonContext& season, int team, int day) const {
 }
 
 bool Occupancy::fieldFits(const SeasonContext& season, const Slot& slot) const {
-  const auto buckets = fields_.find(slot.field);
-  if (buckets == fields_.end()) return true;
+  return !runsInto(fields_, season, slot);
+}
+
+bool Occupancy::fieldSoft(const SeasonContext& season, const Slot& slot) const {
+  return runsInto(softFields_, season, slot);
+}
+
+bool Occupancy::runsInto(const std::unordered_map<int, DayBuckets>& holds,
+                         const SeasonContext& season, const Slot& slot) const {
+  const auto buckets = holds.find(slot.field);
+  if (buckets == holds.end()) return false;
   const Field* field = context_.fieldById(slot.field);
   const Instant switchMs = field == nullptr ? 0 : field->switchMinutes * kMinute;
   for (const Hold& hold : buckets->second.near(slot.start)) {
     const Instant switching = hold.size >= 0 && hold.size != slot.size ? switchMs : 0;
     const Instant before = season.bufferMs + switching;
     const Instant after = (hold.bufferMs >= 0 ? hold.bufferMs : season.bufferMs) + switching;
-    if (hold.start < slot.end + after && slot.start < hold.end + before) return false;
+    if (hold.start < slot.end + after && slot.start < hold.end + before) return true;
   }
-  return true;
+  return false;
 }
 
 uint8_t Occupancy::teamAvailability(const SeasonContext& season, int team,

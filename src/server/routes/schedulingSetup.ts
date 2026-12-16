@@ -30,6 +30,7 @@ import {
 } from '../scheduler/setup'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
 import {
+  copyLeagueFieldWindows,
   leagueFieldWindowsOf,
   saveLeagueFieldWindows
 } from '../venues/leagueFieldWindows'
@@ -211,6 +212,25 @@ export function schedulingSetupRoutes(
         param(req.params.leagueId),
         param(req.params.fieldId),
         req.body,
+        clock,
+        async (trx, fieldIds) => {
+          await refreshFieldWarnings(trx, fieldIds, clock)
+        }
+      )
+      res.json(result)
+    })
+  )
+  // Opens the league's times: a league that does not keep the field's own
+  // has the owners' copied in first.
+  router.post(
+    leagueHoursPath,
+    requireActor,
+    withAsync(async (req, res) => {
+      const result = await copyLeagueFieldWindows(
+        db,
+        actor(req),
+        param(req.params.leagueId),
+        param(req.params.fieldId),
         clock,
         async (trx, fieldIds) => {
           await refreshFieldWarnings(trx, fieldIds, clock)

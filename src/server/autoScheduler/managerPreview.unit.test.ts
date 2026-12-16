@@ -212,6 +212,7 @@ describe('manager-aware preview decisions without a database', () => {
           }
       await withQueryReplies(
         [
+          ['from "venue_claims"', []],
           ['from "teams"', [{ id: home }, { id: away }]],
           ['from "season_team_parents"', []],
           ['from "games"', [scheduled]],
@@ -327,7 +328,8 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "teams"', []],
         ['from "season_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
-        ['from "league_field_windows"', []]
+        ['from "league_field_windows"', []],
+        ['from "venue_claims"', []]
       ],
       async db => {
         await assert.rejects(
@@ -391,7 +393,8 @@ describe('manager-aware preview decisions without a database', () => {
             query => {
               expect(query.parameters).deep.equals([row.league_id, venue.id])
             }
-          ]
+          ],
+          ['from "venue_claims"', []]
         ],
         async db => {
           await assert.rejects(
@@ -450,7 +453,8 @@ describe('manager-aware preview decisions without a database', () => {
       const availability: Array<[string, unknown[]]> = [
         ['from "season_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
-        ['from "league_field_windows"', []]
+        ['from "league_field_windows"', []],
+        ['from "venue_claims"', []]
       ]
       await withQueryReplies(
         [
@@ -514,7 +518,8 @@ describe('manager-aware preview decisions without a database', () => {
         ['from "teams"', []],
         ['from "season_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
-        ['from "league_field_windows"', []]
+        ['from "league_field_windows"', []],
+        ['from "venue_claims"', []]
       ],
       async db => {
         await assert.rejects(
@@ -565,6 +570,7 @@ describe('manager-aware preview decisions without a database', () => {
             [{ ...sharedFieldRow, default_blackouts: ['2027-03-06'] }]
           ],
           ['from "league_field_windows"', []],
+          ['from "venue_claims"', []],
           ...(!overlap
             ? ([
                 ['update "schedule_previews"', []],
@@ -654,7 +660,8 @@ describe('manager-aware preview decisions without a database', () => {
         if (q.sql.includes('pg_advisory_xact_lock')) return []
         if (
           q.sql.includes('from "season_schedule_settings"') ||
-          q.sql.includes('from "league_field_windows"')
+          q.sql.includes('from "league_field_windows"') ||
+          q.sql.includes('from "venue_claims"')
         )
           return []
         if (q.sql.includes('from "venue_fields"')) return [sharedFieldRow]
@@ -727,7 +734,8 @@ describe('manager-aware preview decisions without a database', () => {
         ...closureLocks,
         ['from "season_schedule_settings"', []],
         ['from "venue_fields"', [sharedFieldRow]],
-        ['from "league_field_windows"', []]
+        ['from "league_field_windows"', []],
+        ['from "venue_claims"', []]
       ],
       async db => {
         await assert.rejects(

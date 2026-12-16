@@ -1129,3 +1129,47 @@ describe('validating a practice preview on the current calendar', () => {
     expect(practiceConflicts(input, practices)).deep.equals([])
   })
 })
+
+describe('placing a practice over another league’s booking', () => {
+  /** Monday 4:00 to 7:00 PM: two slots that do not overlap, 4:00 and 5:30. */
+  const evening = { hours: hours([1], '16:00', '19:00') }
+  /** Another league's booking over the 4:00 PM slot. */
+  const soft = {
+    fieldId: 'east',
+    start: ms(monday, '16:00'),
+    end: ms(monday, '17:30'),
+    ref: 'soft:1'
+  }
+  it('takes a free slot, then one shared within the season’s share, and only then one on another league’s time', () => {
+    const free = share(setup(evening, ['A']), 1)
+    free.softFieldBusy = [soft]
+    expect(slotCounts(free)).deep.equals({ 'east 2027-03-01T17:30': 1 })
+    // The second team joins the free slot before it books over.
+    const shared = share(setup(evening, ['A', 'B']), 1)
+    shared.softFieldBusy = [soft]
+    expect(slotCounts(shared)).deep.equals({ 'east 2027-03-01T17:30': 2 })
+    // With the share full, the third books over the other league.
+    const full = share(setup(evening, ['A', 'B', 'C']), 1)
+    full.softFieldBusy = [soft]
+    expect(slotCounts(full)).deep.equals({
+      'east 2027-03-01T16:00': 1,
+      'east 2027-03-01T17:30': 2
+    })
+    expect(buildPractices(full).shortfalls).deep.equals([])
+    // A booking that holds the field is never booked over.
+    const held = share(setup(evening, ['A', 'B', 'C']), 1)
+    held.fieldBusy = [soft]
+    expect(slotCounts(held)).deep.equals({ 'east 2027-03-01T17:30': 2 })
+  })
+  it('passes a practice on another league’s time at the recheck, and refuses one on time that holds the field', () => {
+    const input = setup({ hours: hours([1], '16:00', '17:30') })
+    input.softFieldBusy = [soft]
+    const placed = practiceAt('A', '16:00')
+    expect(buildPractices(input).practices.map(p => p.startAt)).deep.equals([
+      placed.startAt
+    ])
+    expect(practiceConflicts(input, [placed])).deep.equals([])
+    input.fieldBusy = [{ fieldId: 'east', start: soft.start, end: soft.end }]
+    expect(practiceConflicts(input, [placed])).deep.equals([placed.key])
+  })
+})

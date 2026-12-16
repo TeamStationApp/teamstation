@@ -81,6 +81,18 @@ export interface PracticePreview extends PracticeResult {
    * A server from before shared slots leaves it out.
    */
   joinedTeamIds?: Record<string, string[]>
+  /**
+   * For each placed practice, by its key, booked over another league's game
+   * or practice because no free or shared time was left: that league's name
+   * and what it booked. A server from before owners' priority leaves it out.
+   */
+  bookedOver?: Record<string, PracticeBookedOver>
+}
+
+/** Another league's booking a practice was placed over. */
+export interface PracticeBookedOver {
+  league: string
+  kind: 'game' | 'practice'
 }
 
 /** The input comes from this league's authorized calendar, as for a game preparation. */
@@ -96,7 +108,13 @@ const previewInfo = asObject({
   seasonNames: asObject(asString),
   fieldNames: asObject(asString),
   timezones: asObject(asString),
-  joinedTeamIds: asOptional(asObject(asArray(asString)), {})
+  joinedTeamIds: asOptional(asObject(asArray(asString)), {}),
+  bookedOver: asOptional(
+    asObject(
+      asObject({ league: asString, kind: asLiteral('game', 'practice') })
+    ),
+    {}
+  )
 })
 export function asPracticePreview(raw: unknown): PracticePreview {
   return { ...previewInfo(raw), ...asPracticeResult(raw) }

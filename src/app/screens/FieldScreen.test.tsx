@@ -2,7 +2,8 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import type { TeamStationClient } from '../../common/api'
+import type { LeagueFieldHoursCopy, TeamStationClient } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import { asGroupDetail } from '../../common/publicGroups'
 import {
@@ -74,6 +75,23 @@ const SECTIONS = [
   'Date windows',
   'Blackout dates'
 ]
+
+/**
+ * The copy route's answer for a league that keeps the field's own times:
+ * nothing stored, its times as they stand.
+ */
+function keeps(hours: LeagueFieldWindows): LeagueFieldHoursCopy {
+  return { ...hours, stored: false, usesFieldTimes: true }
+}
+
+/** A save's times, once it says the league keeps the field's times. */
+function sent(
+  body: Omit<LeagueFieldWindows, 'fieldId'> & { usesFieldTimes?: boolean }
+): Omit<LeagueFieldWindows, 'fieldId'> {
+  const { usesFieldTimes, ...times } = body
+  expect(usesFieldTimes).equals(true)
+  return times
+}
 
 function fakeClient(
   venue: VenueDetail | Error,
@@ -324,15 +342,15 @@ describe('the field screen', () => {
       timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
     }
     let attempts = 0
-    record.client.leagueFieldHours = async (leagueId, fieldId) => {
+    record.client.copyLeagueFieldHours = async (leagueId, fieldId) => {
       expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
       if (++attempts === 1) throw new Error('offline')
-      return overrides
+      return keeps(overrides)
     }
     const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
     record.client.saveLeagueFieldHours = async (leagueId, fieldId, changes) => {
       expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
-      writes.push(changes)
+      writes.push(sent(changes))
       if (writes.length === 1) throw new Error('offline')
       return { fieldId, ...changes }
     }
@@ -411,11 +429,11 @@ describe('the field screen', () => {
         blackouts: [],
         timedBlackouts: []
       }
-      record.client.leagueFieldHours = async () => saved
+      record.client.copyLeagueFieldHours = async () => keeps(saved)
       const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
       record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-        writes.push(body)
-        saved = { fieldId, ...body }
+        writes.push(sent(body))
+        saved = { fieldId, ...sent(body) }
         return saved
       }
       await mount(
@@ -984,17 +1002,18 @@ describe('the field screen', () => {
   it('orders the league’s week and blackout saves, each the whole record built from the last answer', async () => {
     const record = fakeClient(venueDetail({ fields: [venueField()] }))
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: existing([SATURDAY]),
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: existing([SATURDAY]),
+        blackouts: [],
+        timedBlackouts: []
+      })
     const held: Array<
       Held<Omit<LeagueFieldWindows, 'fieldId'>, LeagueFieldWindows>
     > = []
     record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) =>
-      await hold(held, body)
+      await hold(held, sent(body))
     const answer = async (index: number): Promise<void> => {
       await held[index].answer({ fieldId: 'fld_one', ...held[index].body })
     }
@@ -1050,12 +1069,13 @@ describe('the field screen', () => {
   it('passes both weeks the screen’s scroll', async () => {
     const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: existing([SATURDAY]),
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: existing([SATURDAY]),
+        blackouts: [],
+        timedBlackouts: []
+      })
     await mount(
       <FieldScreen
         client={record.client}
@@ -1073,12 +1093,13 @@ describe('the field screen', () => {
   it('draws neither week again as the field’s name is typed', async () => {
     const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: existing([SATURDAY]),
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: existing([SATURDAY]),
+        blackouts: [],
+        timedBlackouts: []
+      })
     await mount(
       <FieldScreen
         client={record.client}
@@ -1099,15 +1120,16 @@ describe('the field screen', () => {
   it('saves a burst pending as the screen goes, in the field’s week and the league’s', async () => {
     const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: existing([SATURDAY]),
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: existing([SATURDAY]),
+        blackouts: [],
+        timedBlackouts: []
+      })
     const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
     record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-      league.push(body)
+      league.push(sent(body))
       return { fieldId, ...body }
     }
     const show = async (): Promise<void> => {
@@ -1188,15 +1210,16 @@ describe('the field screen', () => {
   it('drops the league week’s burst when Use league hours is turned off', async () => {
     const record = fakeClient(owned())
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: existing([SATURDAY]),
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: existing([SATURDAY]),
+        blackouts: [],
+        timedBlackouts: []
+      })
     const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
     record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-      league.push(body)
+      league.push(sent(body))
       return { fieldId, ...body }
     }
     await mount(
@@ -1292,12 +1315,13 @@ describe('the field screen', () => {
   it('heads its league’s hours and blackouts as written, unnumbered, after its steps', async () => {
     const record = fakeClient(owned())
     record.client.group = async () => leagueDetail(true)
-    record.client.leagueFieldHours = async () => ({
-      fieldId: 'fld_one',
-      windows: null,
-      blackouts: [],
-      timedBlackouts: []
-    })
+    record.client.copyLeagueFieldHours = async () =>
+      keeps({
+        fieldId: 'fld_one',
+        windows: null,
+        blackouts: [],
+        timedBlackouts: []
+      })
     await mount(
       <FieldScreen
         client={record.client}
@@ -1460,12 +1484,8 @@ function usingClient(venue: VenueDetail): {
       groups.push(id)
       return leagueDetail(true)
     },
-    leagueFieldHours: async (_leagueId: string, fieldId: string) => ({
-      fieldId,
-      windows: null,
-      blackouts: [],
-      timedBlackouts: []
-    })
+    copyLeagueFieldHours: async (_leagueId: string, fieldId: string) =>
+      keeps({ fieldId, windows: null, blackouts: [], timedBlackouts: [] })
   } as unknown as TeamStationClient
   return { client, writes, saves, groups }
 }
@@ -1636,5 +1656,112 @@ describe('a league’s use of a field it does not own', () => {
       expect(sized()).equals('true')
       await unmount()
     }
+  })
+})
+
+describe('a league’s times on a venue another league owns', () => {
+  afterEach(async () => {
+    await unmount()
+  })
+  const saturday: LeagueFieldWindows = {
+    fieldId: 'fld_one',
+    windows: existing([SATURDAY]),
+    blackouts: [],
+    timedBlackouts: []
+  }
+  /** The screen for an admin of the league, the copy route answering so. */
+  async function open(
+    answers: LeagueFieldHoursCopy[],
+    refuseFirst = false
+  ): Promise<{
+    copies: () => number
+    bodies: Array<Record<string, unknown>>
+  }> {
+    const record = fakeClient(owned())
+    record.client.group = async () => leagueDetail(true)
+    let copies = 0
+    record.client.copyLeagueFieldHours = async (leagueId, fieldId) => {
+      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
+      return answers[Math.min(copies++, answers.length - 1)]
+    }
+    const bodies: Array<Record<string, unknown>> = []
+    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
+      bodies.push(body)
+      if (refuseFirst && bodies.length === 1)
+        throw new HttpError(
+          'conflict',
+          'This league’s times for the field changed. Open them again.'
+        )
+      return { fieldId, ...body }
+    }
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    return { copies: () => copies, bodies }
+  }
+
+  it('edits a copy of the owners’ times with no Use league hours, saying so in each save', async () => {
+    const copied = { ...saturday, stored: true, usesFieldTimes: false }
+    const screen = await open([copied, copied])
+    expect(screen.copies()).equals(1)
+    expect(hasLabel('Use league hours')).equals(false)
+    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 6:00 PM')
+    await closeDay(LEAGUE, 'Saturday')
+    expect(screen.bodies).deep.equals([
+      {
+        windows: existing([]),
+        blackouts: [],
+        timedBlackouts: [],
+        usesFieldTimes: false
+      }
+    ])
+    // Its copy is stored once, on opening.
+    expect(screen.copies()).equals(1)
+  })
+
+  it('reloads its times through the copy route when a save is refused because its role changed, and says why', async () => {
+    const screen = await open(
+      [
+        keeps(saturday),
+        {
+          ...saturday,
+          windows: existing([{ weekday: 6, start: '10:00', end: '12:00' }]),
+          stored: false,
+          usesFieldTimes: false
+        }
+      ],
+      true
+    )
+    expect(hasLabel('Use league hours')).equals(true)
+    await closeDay(LEAGUE, 'Saturday')
+    await settle()
+    expect(screen.bodies[0]).deep.includes({ usesFieldTimes: true })
+    expect(screen.copies()).equals(2)
+    expect(text()).includes(
+      'The league’s times for this field changed. Check them and try again.'
+    )
+    expect(text()).not.includes('could not be saved')
+    expect(hasLabel('Use league hours')).equals(false)
+    expect(dayHours(LEAGUE, 'Saturday')).equals('10:00 AM to 12:00 PM')
+    // Its next save says what it read this time.
+    await closeDay(LEAGUE, 'Saturday')
+    await settle()
+    expect(screen.bodies.at(-1)).deep.includes({ usesFieldTimes: false })
+    expect(text()).not.includes('Check them and try again')
+  })
+
+  it('leaves Use league hours off for a league that keeps the field’s times with no windows of its own', async () => {
+    await open([keeps({ ...saturday, windows: null })])
+    expect(
+      document
+        .querySelector('[aria-label="Use league hours"]')!
+        .getAttribute('aria-checked')
+    ).equals('false')
+    expect(hasLabel('League hours from Existing hours')).equals(false)
   })
 })

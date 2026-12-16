@@ -213,7 +213,14 @@ const tsSuites = [
   // Practice Scheduling 6: practices that share a slot, built, published and
   // sent, and the practice settings' share_teams column.
   'src/server/autoScheduler/practices.integration.test.ts',
-  'src/migrate/migrations/137practiceSettings.integration.test.ts'
+  'src/migrate/migrations/137practiceSettings.integration.test.ts',
+  // Practice Scheduling 7: a venue's owners' bookings first on its fields,
+  // the warnings for a game booked over and the times other leagues keep.
+  'src/common/practicePreviews.test.ts',
+  'src/server/autoScheduler/snapshot.unit.test.ts',
+  'src/server/venues/occupancy.unit.test.ts',
+  'src/server/autoScheduler/publishBatched.integration.test.ts',
+  'src/migrate/migrations/138practiceRuns.integration.test.ts'
 ]
 
 if (unitOnly) {

@@ -94,7 +94,17 @@ struct Booking {
   int64_t end = 0;
   bool holdsManager = true;
   std::string fieldTimezone{};
+  bool soft = false;
+  std::string size{};  // empty: null
 };
+
+// Another league's booking of the field, holding no team: the run may book
+// over it.
+inline Booking softly(int64_t start, int64_t end, const std::string& field = "fld_one") {
+  Booking booking{field, {}, false, start, end};
+  booking.soft = true;
+  return booking;
+}
 
 struct Required {
   std::string key;
@@ -231,10 +241,12 @@ inline std::string request(const Run& run) {
     if (booking.managerOnly) out.key("managerOnly").boolean(true);
     if (!booking.fieldTimezone.empty()) out.key("fieldTimezone").string(booking.fieldTimezone);
     if (!booking.holdsManager) out.key("holdsManager").boolean(false);
+    if (booking.soft) out.key("soft").boolean(true);
     out.key("key").string("bkg");
     out.key("fieldId");
     nullable(out, booking.field);
-    out.key("size").null();
+    out.key("size");
+    nullable(out, booking.size);
     out.key("teamIds");
     strings(out, booking.teams);
     out.key("start").integer(booking.start);

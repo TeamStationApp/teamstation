@@ -31,6 +31,18 @@ describe('the input a device searches', () => {
           teamIds: ['tem_outside'],
           start: Date.parse('2027-03-06T13:00:00Z'),
           end: Date.parse('2027-03-06T15:00:00Z')
+        },
+        // Another league's game on the run's field, which the run may
+        // book over: the device learns that, and not whose it is.
+        {
+          key: 'gam_booked_over',
+          fieldId: field().id,
+          size: '50/70' as const,
+          teamIds: [],
+          leagueId: 'lea_other_league',
+          soft: true,
+          start: Date.parse('2027-03-07T13:00:00Z'),
+          end: Date.parse('2027-03-07T15:00:00Z')
         }
       ],
       weeklyGames: [
@@ -47,6 +59,9 @@ describe('the input a device searches', () => {
     const text = JSON.stringify(sent)
     for (const secret of [
       'gam_other_league',
+      'gam_booked_over',
+      'lea_other_league',
+      'leagueId',
       'tem_outside',
       'usr_coach',
       'sea_other_league',
@@ -58,6 +73,7 @@ describe('the input a device searches', () => {
       'team:1': 'coach:1'
     })
     expect(sent.bookings[0]).includes({ key: 'busy:1' })
+    expect(sent.bookings[1]).includes({ key: 'busy:2', soft: true })
     expect(sent.bookings[0].teamIds).deep.equals(['team:1'])
     expect(sent.weeklyGames?.[0]).deep.includes({
       seasonId: 'season:1',

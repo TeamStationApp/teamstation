@@ -79,6 +79,8 @@ double differentShare(const Placement& candidate, const Placement& other) {
   return games == 0 ? 0 : static_cast<double>(different) / games;
 }
 
+}  // namespace
+
 std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candidates) {
   std::vector<const Placement*> ranked;
   for (const Placement& placement : candidates) ranked.push_back(&placement);
@@ -93,6 +95,8 @@ std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candid
     if (chosen.size() >= kMaxOptions) break;
     const Placement* candidate = ranked[i];
     if (candidate->score[kUnplaced] > best->score[kUnplaced]) continue;
+    // No option books over another league where the best does not.
+    if (candidate->score[kBookedOver] > best->score[kBookedOver]) continue;
     bool differs = true;
     for (const Placement* option : chosen)
       if (differentShare(*candidate, *option) < kMinDifferent) differs = false;
@@ -100,6 +104,8 @@ std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candid
   }
   return chosen;
 }
+
+namespace {
 
 struct TeamView {
   int team;

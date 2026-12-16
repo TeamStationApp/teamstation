@@ -7,14 +7,14 @@
 
 namespace teamstation::scheduler {
 
-const Order kTrueOrder{kUnplaced, kDoubleheaders, kPreference, kTimeOfDay,
-                       kSpacing,  kWeekday,       kScarcity};
+const Order kTrueOrder{kUnplaced,  kBookedOver, kDoubleheaders, kPreference,
+                       kTimeOfDay, kSpacing,    kWeekday,       kScarcity};
 const std::vector<Order> kWeightings{
     kTrueOrder,
-    {kUnplaced, kDoubleheaders, kPreference, kTimeOfDay, kSpacing, kScarcity,
-     kWeekday},
-    {kUnplaced, kDoubleheaders, kPreference, kSpacing, kWeekday, kScarcity,
-     kTimeOfDay}};
+    {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kTimeOfDay, kSpacing,
+     kScarcity, kWeekday},
+    {kUnplaced, kBookedOver, kDoubleheaders, kPreference, kSpacing, kWeekday,
+     kScarcity, kTimeOfDay}};
 
 namespace {
 constexpr double kEpsilon = 1e-9;
@@ -154,18 +154,20 @@ TeamTally* SeasonLedger::tally(int team) {
   return found == at_.end() ? nullptr : &tallies[found->second].second;
 }
 
-void SeasonLedger::add(int home, int away, const GamePoint& point, int scarce) {
-  if (TeamTally* tally = this->tally(home)) tally->add(point);
-  if (TeamTally* tally = this->tally(away)) tally->add(point);
+void SeasonLedger::add(int home, int away, const Slot& slot) {
+  if (TeamTally* tally = this->tally(home)) tally->add(slot.point);
+  if (TeamTally* tally = this->tally(away)) tally->add(slot.point);
   ++placed;
-  scarcity += scarce;
+  scarcity += slot.scarcity;
+  bookedOver += season->fieldSoft[slot.index];
 }
 
-void SeasonLedger::remove(int home, int away, const GamePoint& point, int scarce) {
-  if (TeamTally* tally = this->tally(home)) tally->remove(point);
-  if (TeamTally* tally = this->tally(away)) tally->remove(point);
+void SeasonLedger::remove(int home, int away, const Slot& slot) {
+  if (TeamTally* tally = this->tally(home)) tally->remove(slot.point);
+  if (TeamTally* tally = this->tally(away)) tally->remove(slot.point);
   --placed;
-  scarcity -= scarce;
+  scarcity -= slot.scarcity;
+  bookedOver -= season->fieldSoft[slot.index];
 }
 
 Score SeasonLedger::score() {
@@ -186,7 +188,8 @@ Score SeasonLedger::score() {
     weekday += terms[3];
   }
   return {static_cast<double>(games - placed), doubleheaders, timeOfDay, spacing,
-          weekday, static_cast<double>(scarcity), nonpreferred};
+          weekday, static_cast<double>(scarcity), nonpreferred,
+          static_cast<double>(bookedOver)};
 }
 
 int searchBudget(int games) { return std::min(20'000, 400 * games); }
@@ -267,8 +270,7 @@ class Search {
   void put(int i, const Slot* slot) {
     Game& game = games[i];
     occupancy.place(i, *game.season, game.matchup->home, game.matchup->away, *slot);
-    ledgers[game.ledger].add(game.matchup->home, game.matchup->away, slot->point,
-                             slot->scarcity);
+    ledgers[game.ledger].add(game.matchup->home, game.matchup->away, *slot);
     game.slot = slot;
     unplaced.remove(i);
     pools[game.placed].add(i);
@@ -279,8 +281,7 @@ class Search {
     Game& game = games[i];
     const Slot* slot = game.slot;
     occupancy.unplace(i, *game.season, game.matchup->home, game.matchup->away, *slot);
-    ledgers[game.ledger].remove(game.matchup->home, game.matchup->away, slot->point,
-                                slot->scarcity);
+    ledgers[game.ledger].remove(game.matchup->home, game.matchup->away, *slot);
     game.slot = nullptr;
     pools[game.placed].remove(i);
     anyPlaced.remove(i);
@@ -293,13 +294,19 @@ class Search {
     return occupancy.fits(*game.season, game.matchup->home, game.matchup->away, slot);
   }
 
+  // The earliest slot of the group the game fits, on the grid when it can be,
+  // and on soft time only when the group has no free time for it.
   const Slot* earliestIn(int i, const SlotGroup& group) const {
     const SeasonContext& season = *games[i].season;
-    for (const bool onGrid : {true, false})
-      for (const int index : group.slots) {
-        const Slot& slot = season.slots[index];
-        if (slot.onGrid == onGrid && fits(i, slot)) return &slot;
-      }
+    for (const uint8_t soft : {0, 1}) {
+      if (soft == 1 && !season.hasSoft) break;
+      for (const bool onGrid : {true, false})
+        for (const int index : group.slots) {
+          const Slot& slot = season.slots[index];
+          if (slot.onGrid == onGrid && season.fieldSoft[index] == soft && fits(i, slot))
+            return &slot;
+        }
+    }
     return nullptr;
   }
 

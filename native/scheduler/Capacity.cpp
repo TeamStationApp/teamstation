@@ -18,11 +18,12 @@ struct Span {
   Instant end;
 };
 
-// The time on a field held by bookings and other games.
+// The time on a field held by bookings and other games. A soft booking's is
+// open: the run may place a game over it.
 std::vector<Span> fieldHolds(const RunContext& context, int field) {
   std::vector<Span> out;
   for (const Booking& booking : context.input->bookings)
-    if (!booking.managerOnly && booking.field == field)
+    if (!booking.managerOnly && !booking.soft && booking.field == field)
       out.push_back({booking.start, booking.end});
   for (const FixedGame& game : context.input->fixed)
     if (game.field == field) out.push_back({game.start, game.end});

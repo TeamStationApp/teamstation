@@ -25,8 +25,11 @@ export type { PlannedPractice, PracticeInput, PracticeShortfall } from './types'
 
 type Season = PracticeInput['seasons'][number]
 
-/** How a team may take a slot: on a free field, joining its season's teams there, or not at all. */
-type Taking = 'free' | 'join' | undefined
+/**
+ * How a team may take a slot: on a free field, joining its season's teams
+ * there, over another league's booking, or not at all.
+ */
+type Taking = 'free' | 'join' | 'soft' | undefined
 
 /**
  * Fields, team calendars, and the calendars shared by teams with the same
@@ -36,6 +39,8 @@ type Taking = 'free' | 'join' | undefined
  */
 class PracticeCalendar {
   readonly fields = new SlotHolds()
+  /** Other leagues' bookings, by field, which a practice takes only last. */
+  private readonly soft = new BusyTimes()
   private readonly practiceDays = new BusyTimes()
   private readonly teams = new BusyTimes()
   private readonly coaches = new SlotHolds()
@@ -63,6 +68,10 @@ class PracticeCalendar {
           hold.fieldId
         )
       else this.fields.close(hold.fieldId, hold.start, hold.end)
+    }
+    for (const hold of input.softFieldBusy ?? []) {
+      yield
+      this.soft.add(hold.fieldId, hold.start, hold.end)
     }
     for (const hold of input.practiceDayHolds ?? []) {
       yield
@@ -150,11 +159,18 @@ class PracticeCalendar {
     )
   }
 
-  /** How a team of `season` may take the slot, if it may. */
+  /**
+   * How a team of `season` may take the slot, if it may. Another league's
+   * booking leaves the field free, as the publish recheck reads it, but a
+   * slot on it is taken only after every free and shared one.
+   */
   taking(team: string, slot: Slot, season: Season): Taking {
     if (!this.teamFree(team, slot, season)) return undefined
     const held = this.fields.meets(slot.fieldId, slot.start, slot.end)
-    if (held === undefined) return 'free'
+    if (held === undefined)
+      return this.soft.free(slot.fieldId, slot.start, slot.end)
+        ? 'free'
+        : 'soft'
     return held !== null && joinable(held, season) ? 'join' : undefined
   }
 
@@ -332,6 +348,9 @@ function* chooseSlot(
   // no free one left: the anchor's first, then the earliest.
   let join: Slot | undefined
   let joinAnchor = Infinity
+  // A slot over another league's booking only when neither is left.
+  let soft: Slot | undefined
+  let softAnchor = Infinity
   for (const [index, slot] of week.slots.entries()) {
     if (index % 128 === 0) yield
     const taking = calendar.taking(team, slot, week.season)
@@ -343,6 +362,13 @@ function* chooseSlot(
       if (anchorRank < joinAnchor) {
         join = slot
         joinAnchor = anchorRank
+      }
+      continue
+    }
+    if (taking === 'soft') {
+      if (anchorRank < softAnchor) {
+        soft = slot
+        softAnchor = anchorRank
       }
       continue
     }
@@ -372,7 +398,7 @@ function* chooseSlot(
         break
     }
   }
-  return best ?? join
+  return best ?? join ?? soft
 }
 
 function* shortage(

@@ -11,7 +11,7 @@ import { DEFAULT_EVENT_DURATION_MS } from '../../common/eventTime'
 import type { Availability } from '../../common/fieldAvailability'
 import type { GameRequestTerms } from '../../common/gameApprovals'
 import { gameCalendarDay } from '../../common/gameTime'
-import { narrowAvailability } from '../../common/leagueFieldWindows'
+import { leagueAvailability } from '../../common/leagueFieldWindows'
 import type { ExistingGames } from '../../common/schedulePreviews'
 import { asFieldSize, type FieldSize } from '../../common/venues'
 import type { Database } from '../db/database'
@@ -21,10 +21,11 @@ import { rowsOfPeople, survivors } from '../teams/teamStaff'
 import { fieldFacts } from '../venues/fieldWarnings'
 import { leagueFieldWindowsOf } from '../venues/leagueFieldWindows'
 import { occupancy, teamEventHolds } from '../venues/occupancy'
+import { bookingHold, venueRoles } from '../venues/ownership'
 import { blackoutBookings } from './blackoutBookings'
 import { holdingOf, ruleContext } from './placementChecks'
 import { ruleProblem } from './rules'
-import { teamEventBookings } from './teamEventBookings'
+import { type RunRole, teamEventBookings } from './teamEventBookings'
 
 export { ruleContext } from './placementChecks'
 
@@ -295,6 +296,20 @@ export async function snapshot(
     )
   if (seasons.length === 0 || fields.length === 0)
     throw conflict('Choose the seasons and fields to schedule first')
+  // Who owns each field's venue: an owner's run passes over the bookings
+  // of leagues that do not own it, and any other league's run may book
+  // over another league's bookings where no free time is left.
+  const roles = await venueRoles(
+    db,
+    fields.map(field => field.venueId),
+    clock
+  )
+  const role: RunRole = {
+    leagueId: request.leagueId,
+    owners: new Map(
+      fields.map(field => [field.id, roles.get(field.venueId)?.owners ?? []])
+    )
+  }
   const seasonIds = seasons.map(season => season.id)
   const runTeams = new Set(
     seasons.flatMap(season => season.teams.map(team => team.id))
@@ -431,7 +446,9 @@ export async function snapshot(
       venueName: field.venueName,
       byVenue: field.byVenue,
       sizes: field.sizes.map(asFieldSize),
-      availability: narrowAvailability(field.availability, restriction),
+      availability: leagueAvailability(field.availability, restriction, {
+        owner: roles.get(field.venueId)?.keepers.has(request.leagueId) === true
+      }),
       switchMinutes: field.switchMs / 60000
     }
   })
@@ -444,22 +461,36 @@ export async function snapshot(
         (!fixedKeys.has(booking.key) ||
           (booking.pending && fixedGameIds.has(booking.key)))
     )
-    .map(booking => ({
-      managerOnly: booking.managerOnly,
-      key: fixedKeys.has(booking.key) ? `pending:${booking.key}` : booking.key,
-      fieldId:
+    .map(booking => {
+      const onField =
         booking.fieldId != null && fieldIds.includes(booking.fieldId)
-          ? booking.fieldId
-          : null,
-      size: sizeOf(booking.size),
-      teamIds: [booking.homeTeamId, booking.awayTeamId].filter(id =>
-        busyTeams.has(id)
-      ),
-      start: booking.start,
-      end: booking.end
-    }))
+      const hold = onField
+        ? bookingHold(
+            role.owners.get(booking.fieldId!) ?? [],
+            request.leagueId,
+            booking.leagueId
+          )
+        : 'hard'
+      return {
+        managerOnly: booking.managerOnly,
+        key: fixedKeys.has(booking.key)
+          ? `pending:${booking.key}`
+          : booking.key,
+        // An owner's run leaves another league's field hold out; its teams
+        // and head coach stay held.
+        fieldId: onField && hold !== 'none' ? booking.fieldId : null,
+        ...(hold === 'soft' && { soft: true }),
+        ...(booking.leagueId != null && { leagueId: booking.leagueId }),
+        size: sizeOf(booking.size),
+        teamIds: [booking.homeTeamId, booking.awayTeamId].filter(id =>
+          busyTeams.has(id)
+        ),
+        start: booking.start,
+        end: booking.end
+      }
+    })
     .filter(booking => booking.fieldId != null || booking.teamIds.length > 0)
-  const practiceBookings = teamEventBookings(teamCalendar, runTeams)
+  const practiceBookings = teamEventBookings(teamCalendar, runTeams, role)
   bookings.push(...practiceBookings)
   bookings.push(
     ...blackoutBookings(engineFields, engineSeasons),
@@ -519,12 +550,14 @@ export async function snapshot(
           .filter(b => !replaceGameIds.includes(b.key))
           .map(b => ({
             ...b,
+            leagueId: b.leagueId ?? null,
             teamIds: [b.homeTeamId, b.awayTeamId]
           })),
         ...practiceBookings.map(b => ({ ...b, seasonId: null })),
         ...request.keep.map(holdingOf)
       ],
-      headCoaches
+      headCoaches,
+      role
     )
     const stale: Array<{ gameKey: string; problem: string }> = []
     for (const kept of request.keep) {
@@ -570,8 +603,9 @@ export async function snapshot(
  * admins may not read swapped for tokens that hold only within this
  * snapshot. Those are other games' ids, teams outside the run's seasons and
  * games, other leagues' seasons, the user ids of Managers/Head Coaches, and
- * fields outside the run, which go. The search needs only to
- * tell them apart; validation and summaries use the server's copy.
+ * fields outside the run, which go, as does each booking's league. The
+ * search needs only to tell them apart, and which bookings it may place
+ * over (`soft`); validation and summaries use the server's copy.
  */
 export function deviceInput(engine: EngineInput): EngineInput {
   const own = new Set<string>([
@@ -627,7 +661,8 @@ export function deviceInput(engine: EngineInput): EngineInput {
             ])
           )
         }),
-    bookings: engine.bookings.map(booking => ({
+    // Whose booking it is stays here; the device needs only `soft`.
+    bookings: engine.bookings.map(({ leagueId: _league, ...booking }) => ({
       ...booking,
       key: busy(booking.key),
       teamIds: booking.teamIds.map(team)

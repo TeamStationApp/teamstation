@@ -18,7 +18,12 @@ import {
   testDatabaseUrl,
   testDatabaseUrlOf
 } from '../../migrate/testDatabase'
-import { G1, SEASON_TIMEZONE } from '../../test/autoSchedulerFixture'
+import {
+  G1,
+  SEASON_A_SETTINGS,
+  SEASON_STARTS_ON,
+  SEASON_TIMEZONE
+} from '../../test/autoSchedulerFixture'
 import { type SchedulerWorld, schedulerWorld } from '../../test/schedulerWorld'
 import type { Actor } from '../auth/sessions'
 import { atomic } from '../db/atomic'
@@ -575,6 +580,139 @@ describe('a batched publication against one game at a time', function () {
       for (const player of playing) expect(assigned).not.includes(player)
       expect(both.batched.rows.umpire_assignments).lengthOf(3)
       expect(assigned).includes(free)
+    })
+
+    it('writes the same when a league that does not own the field publishes outside the owners’ times, a game awaiting approval over another league’s', async () => {
+      w = await schedulerWorld()
+      const { f, teams } = w.fx
+      const db = f.h.db
+      // leagueB owns Example Park now; leagueA keeps its own copy of the
+      // owners' times, its Saturdays widened to 9:00 PM.
+      await db
+        .updateTable('venue_claims')
+        .set({ league_id: f.leagueB })
+        .where('venue_id', '=', w.venueId)
+        .where('league_id', '=', f.leagueA)
+        .execute()
+      const copy = await w.call<{
+        windows: Array<{
+          hours: Array<{ weekday: number; start: string; end: string }>
+        }>
+        blackouts: string[]
+        timedBlackouts: unknown[]
+      }>(101, 'POST', `/leagues/${f.leagueA}/fields/${w.fieldId}/league-hours`)
+      expect(copy.status, JSON.stringify(copy.body)).lessThan(300)
+      const widened = await w.call(
+        101,
+        'PUT',
+        `/leagues/${f.leagueA}/fields/${w.fieldId}/league-hours`,
+        {
+          windows: copy.body.windows.map(window => ({
+            ...window,
+            hours: window.hours.map(hours =>
+              hours.weekday === 6 ? { ...hours, end: '21:00' } : hours
+            )
+          })),
+          blackouts: copy.body.blackouts,
+          timedBlackouts: copy.body.timedBlackouts,
+          usesFieldTimes: false
+        }
+      )
+      expect(widened.status, JSON.stringify(widened.body)).lessThan(300)
+      // Its season plays Saturday evenings only, after the owners' times.
+      const settings = await w.call(
+        101,
+        'PUT',
+        `/seasons/${f.seasonA}/schedule-settings`,
+        {
+          ...SEASON_A_SETTINGS,
+          windows: [
+            {
+              from: SEASON_STARTS_ON,
+              hours: [{ weekday: 6, start: '18:00', end: '21:00' }]
+            }
+          ],
+          fieldIds: [w.fieldId]
+        }
+      )
+      expect(settings.status, JSON.stringify(settings.body)).lessThan(300)
+      const built = await build({ mode: 'full', existing: 'workAround' })
+      // The Visitors stop competing, so their games await their admin; one
+      // of them is over a game Demo League C booked since the build.
+      await db
+        .updateTable('season_teams')
+        .set({ active: false })
+        .where('season_id', '=', f.seasonA)
+        .where('team_id', '=', teams.Visitors)
+        .execute()
+      const awaiting = built.options[0].games.find(
+        game =>
+          game.homeTeamId === teams.Visitors ||
+          game.awayTeamId === teams.Visitors
+      )
+      expect(awaiting, 'a game of the Visitors').not.equals(undefined)
+      await sql`insert into leagues (id, name) values ('lea_differentialC', 'Demo League C')`.execute(
+        db
+      )
+      await sql`insert into seasons (id, league_id, name, year, starts_on, ends_on)
+        values ('sea_differentialC', 'lea_differentialC', 'Demo Spring', 2027, '2027-03-01', '2027-07-31')`.execute(
+        db
+      )
+      for (const id of ['tem_differentialC1', 'tem_differentialC2'])
+        await db
+          .insertInto('teams')
+          .values({ id, name: `Demo ${id.slice(-2)}` })
+          .execute()
+      await db
+        .insertInto('games')
+        .values({
+          id: 'gam_differentialC',
+          home_team_id: 'tem_differentialC1',
+          away_team_id: 'tem_differentialC2',
+          season_id: 'sea_differentialC',
+          start_at: new Date(awaiting!.startAt),
+          end_at: new Date(awaiting!.endAt),
+          timezone: SEASON_TIMEZONE,
+          status: 'scheduled',
+          field_id: w.fieldId,
+          field_size: '50/70'
+        })
+        .execute()
+      const at = new Date()
+      const both = await publishBoth(
+        await copied('not_owner'),
+        async (db, oneByOne) => {
+          const published = await publisher(built.id, { now: () => at })(
+            db,
+            oneByOne
+          )
+          expect(published.awaiting).greaterThan(0)
+          return published
+        }
+      )
+      expectAlike(both)
+      const warnings = both.batched.rows.game_field_warnings.map(
+        row =>
+          JSON.parse(row) as {
+            game_id: string
+            kind: string
+            other_later: boolean
+          }
+      )
+      expect(
+        warnings.filter(row => row.kind === 'outsideOwnerTimes')
+      ).length.greaterThan(0)
+      // C's game is booked over, by a game placed after it, and is in the
+      // evening hours the field does not open, C keeping no times of its own.
+      expect(
+        warnings
+          .filter(row => row.game_id === 'gam_differentialC')
+          .map(row => [row.kind, row.other_later])
+          .sort((a, b) => String(a[0]).localeCompare(String(b[0])))
+      ).deep.equals([
+        ['bookedOver', true],
+        ['outsideAvailability', false]
+      ])
     })
 
     it('writes the same when it replaces the league’s upcoming games', async () => {

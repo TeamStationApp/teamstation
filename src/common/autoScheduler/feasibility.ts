@@ -96,7 +96,10 @@ export class Occupancy {
       if (booking.holdsManager !== false)
         this.managerHolds(booking.teamIds, hold, true)
       if (booking.managerOnly === true) continue
-      if (booking.fieldId != null)
+      // Another league's booking a game may be placed over leaves the field
+      // free, as the native engine's soft holds do, so a placement on its
+      // time is no broken rule.
+      if (booking.fieldId != null && booking.soft !== true)
         this.bucketsOf(this.fields, booking.fieldId).add(hold)
       for (const team of booking.teamIds)
         this.bucketsOf(this.teams, team).add(hold)

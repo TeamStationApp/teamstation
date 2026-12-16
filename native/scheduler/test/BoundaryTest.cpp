@@ -128,7 +128,8 @@ TEST_CASE("a request that is not an EngineRequest is a broken failure") {
         R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": []})",
         R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {"Z": []}})",
         R"({"input": {"fields": [], "seasons": [], "bookings": [{"teamIds": [1]}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
+        R"({"input": {"fields": [], "seasons": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
+        R"({"input": {"fields": [], "seasons": [], "bookings": [{"soft": 1, "teamIds": [], "start": 0, "end": 1}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
     const json::Value answer = fixtures::result(buildSchedule(bad));
     CHECK(fixtures::text(answer.find("kind")) == "failure");
     CHECK(fixtures::text(answer.find("failure")) == "broken");
@@ -157,6 +158,19 @@ TEST_CASE("a request that is not an EngineRequest is a broken failure") {
     CHECK(fixtures::text(answer.find("failure")) == "broken");
     CHECK(fixtures::text(answer.find("message")).find("bufferMinutes") != std::string::npos);
   }
+}
+
+TEST_CASE("a booking is soft only where the request says so") {
+  fixtures::Run run;
+  run.bookings = {fixtures::softly(0, 1), {"fld_one", {}, false, 0, 1}};
+  std::string request = fixtures::request(run);
+  const auto read = [&request] { return readRequest(json::parse(request)).input->bookings; };
+  REQUIRE(read().size() == 2);
+  CHECK(read()[0].soft);
+  CHECK(!read()[1].soft);
+  const std::string flag = "\"soft\":true";
+  request.replace(request.find(flag), flag.size(), "\"soft\":false");
+  CHECK(!read()[0].soft);
 }
 
 TEST_CASE("the request's optional parts: weekly games, no head coaches, the UTC fallback") {

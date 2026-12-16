@@ -113,6 +113,28 @@ describe('Occupancy', () => {
     expect(fits('08:25')).equals(false)
   })
 
+  it('leaves the field free under another league’s booking a game may be placed over, and keeps its teams busy', () => {
+    const { occupancy, season, slot } = setUp({
+      bookings: [
+        booking('10:00', '11:30', { soft: true, teamIds: ['tem_hawks'] })
+      ]
+    })
+    expect(occupancy.fieldFits(season, slot('10:30'))).equals(true)
+    expect(
+      occupancy.fits(season, 'tem_owls', 'tem_bears', slot('10:30'))
+    ).equals(true)
+    expect(
+      occupancy.fits(season, 'tem_hawks', 'tem_owls', slot('10:30'))
+    ).equals(false)
+    // A booking it may not be placed over holds the field as before.
+    const held = setUp({
+      bookings: [booking('10:00', '11:30', { soft: false })]
+    })
+    expect(held.occupancy.fieldFits(held.season, held.slot('10:30'))).equals(
+      false
+    )
+  })
+
   it('keeps the next game’s season buffer before a game of another run season', () => {
     const {
       occupancy,

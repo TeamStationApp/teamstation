@@ -513,6 +513,8 @@ describe('device scheduling persistence boundaries', () => {
           if (query.sql.includes('from "venue_fields"')) return [field]
           if (query.sql.includes('from "venues"')) return [venue]
           if (query.sql.includes('pg_advisory_xact_lock')) return []
+          // No claim has matured, so none is settled.
+          if (query.sql.includes('from "venue_claims"')) return []
           throw new Error(query.sql)
         },
         async db => {

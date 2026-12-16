@@ -139,7 +139,7 @@ async function recheck(
       gameKey: team.id,
       problem: 'A team in this preview has since been merged into another.'
     })
-  const { holdings, headCoaches } = await currentHoldings(
+  const { holdings, headCoaches, role } = await currentHoldings(
     trx,
     row.league_id,
     snap,
@@ -149,7 +149,8 @@ async function recheck(
   const context = ruleContext(
     snap,
     [...holdings, ...games.map(holdingOf)],
-    headCoaches
+    headCoaches,
+    role
   )
   const liveKeys = new Set(holdings.map(holding => holding.key))
   for (const game of games) {

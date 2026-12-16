@@ -862,19 +862,17 @@ async function sameDayFlexible(ctx: HarnessContext): Promise<void> {
   // Monday to Friday: the second week's first free slot is nobody's.
   await api(web, 'PUT', path, settings(hours([1, 2, 3, 4, 5])))
   // A game of two teams from outside the season, with no season of its own,
-  // takes the moved team's usual time in the second week.
+  // takes the moved team's usual time in the second week. Its teams are the
+  // neighbour league's Visitors and a team of no league, so it is no one
+  // league's and holds the field for every league: this league owns the
+  // venue, so its builds pass over a booking of the neighbour league alone.
   const neighbour = makeId('team')
   const game = makeId('game')
   const thursday = calendarDate('2027-03-11')
-  await sqlRows(
-    ctx,
-    'insert into teams (id, name, league_id) values ($1, $2, $3)',
-    [
-      neighbour,
-      'Gulls ' + manifest.nonce,
-      must(manifest.ids.neighbourLeague, 'the neighbour league')
-    ]
-  )
+  await sqlRows(ctx, 'insert into teams (id, name) values ($1, $2)', [
+    neighbour,
+    'Gulls ' + manifest.nonce
+  ])
   // A game on a field must carry a size. This field lists no sizes, so it
   // takes any, and the world's own games play at 50/70.
   await sqlRows(

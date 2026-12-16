@@ -28,6 +28,13 @@ export interface PracticeInput {
   fieldBusy: Array<
     Interval & { fieldId: string; seasonId?: string; teamId?: string }
   >
+  /**
+   * Other leagues' bookings a practice may be placed over where no free or
+   * shared slot is left, each with its field and a `ref` that holds only
+   * within this build. They never hold a team or a coach. Absent from a
+   * build before them.
+   */
+  softFieldBusy?: Array<Interval & { fieldId: string; ref: string }>
   /** Combined season-local game and practice dates for earlier device builds. */
   gameDays: Record<string, string[]>
   /** Per-zone calendars when the selected seasons use different local dates. */
