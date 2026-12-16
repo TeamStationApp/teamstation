@@ -9,6 +9,7 @@
 - fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
 - fixed: Tests: the search query-count test counts round trips instead of timing them, so a busy test machine no longer fails it
 - fixed: Server: closing the database while a query waits for a new connection no longer hangs the close for ever; the query runs first
+- fixed: Tests: the dictation route tests wait for the server to take each hold and release instead of pausing a fixed 30 ms, and fail with what arrived rather than hang
 
 ## 1.6.0 (2026-12-11)
 

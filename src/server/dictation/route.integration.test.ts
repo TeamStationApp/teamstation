@@ -66,30 +66,71 @@ const CONFIG: DictationConfig = {
   model: 'grok-4.7'
 }
 
+/**
+ * How long a wait on the route may take before the test fails with what it
+ * saw: well inside the suite's timeout, so a lost frame fails, not hangs.
+ */
+const WAIT_MS = 20_000
+
 /** The recogniser a connection opened, driven by hand. */
 class FakeRecogniser implements Recogniser {
   calls: string[] = []
   audio: Buffer[] = []
   terms: string[][] = []
+  private readonly waiters = new Set<() => void>()
   constructor(readonly handlers: SttHandlers) {}
   retarget(terms: readonly string[]): void {
     this.terms.push([...terms])
   }
 
   begin(): void {
-    this.calls.push('begin')
+    this.called('begin')
   }
 
   write(pcm: Buffer): void {
     this.audio.push(pcm)
+    this.changed()
   }
 
   end(): void {
-    this.calls.push('end')
+    this.called('end')
   }
 
   close(): void {
-    this.calls.push('close')
+    this.called('close')
+  }
+
+  /** Resolves once the route has called `call` `count` times. */
+  async until(call: string, count: number): Promise<void> {
+    const reached = (): boolean =>
+      this.calls.filter(value => value === call).length >= count
+    if (reached()) return
+    await new Promise<void>((resolve, reject) => {
+      const check = (): void => {
+        if (!reached()) return
+        clearTimeout(timer)
+        this.waiters.delete(check)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        this.waiters.delete(check)
+        reject(
+          new Error(
+            `the route did not call ${call} ${count} times in ${WAIT_MS} ms: calls ${JSON.stringify(this.calls)}, ${this.audio.length} audio writes`
+          )
+        )
+      }, WAIT_MS)
+      this.waiters.add(check)
+    })
+  }
+
+  private called(call: string): void {
+    this.calls.push(call)
+    this.changed()
+  }
+
+  private changed(): void {
+    for (const waiter of [...this.waiters]) waiter()
   }
 }
 
@@ -370,16 +411,25 @@ describe('dictation route', function () {
       headers
     })
     const replies: DictationReply[] = []
-    const waiting: Array<(reply: DictationReply) => void> = []
+    const waiting: Array<{
+      resolve: (reply: DictationReply) => void
+      reject: (error: Error) => void
+    }> = []
     const queued: DictationReply[] = []
+    let closed: string | undefined
     ws.on('message', data => {
       const reply = asDictationReply(
         JSON.parse((data as Buffer).toString('utf8'))
       )
       replies.push(reply)
       const waiter = waiting.shift()
-      if (waiter != null) waiter(reply)
+      if (waiter != null) waiter.resolve(reply)
       else queued.push(reply)
+    })
+    ws.on('close', (code, reason) => {
+      closed = `the socket closed ${code} (${String(reason)})`
+      for (const waiter of waiting.splice(0))
+        waiter.reject(new Error(`${closed} after ${JSON.stringify(replies)}`))
     })
     await new Promise<void>((resolve, reject) => {
       ws.once('open', resolve)
@@ -391,7 +441,29 @@ describe('dictation route', function () {
       next: async () => {
         const ready = queued.shift()
         if (ready != null) return ready
-        return await new Promise(resolve => waiting.push(resolve))
+        if (closed != null)
+          throw new Error(`${closed} after ${JSON.stringify(replies)}`)
+        return await new Promise((resolve, reject) => {
+          const waiter = {
+            resolve: (reply: DictationReply) => {
+              clearTimeout(timer)
+              resolve(reply)
+            },
+            reject: (error: Error) => {
+              clearTimeout(timer)
+              reject(error)
+            }
+          }
+          const timer = setTimeout(() => {
+            waiting.splice(waiting.indexOf(waiter), 1)
+            reject(
+              new Error(
+                `no reply in ${WAIT_MS} ms after ${JSON.stringify(replies)}`
+              )
+            )
+          }, WAIT_MS)
+          waiting.push(waiter)
+        })
       },
       send: frame => {
         ws.send(JSON.stringify(frame))
@@ -417,13 +489,7 @@ describe('dictation route', function () {
     call: string,
     count = 1
   ): Promise<void> {
-    for (
-      let i = 0;
-      i < 100 &&
-      recogniser.calls.filter(value => value === call).length < count;
-      i++
-    )
-      await pause(10)
+    await recogniser.until(call, count)
     expect(
       recogniser.calls.filter(value => value === call)
     ).to.have.length.at.least(count)
@@ -758,18 +824,6 @@ describe('dictation route', function () {
   })
 
   it('gives one scorer’s sentences one cache key, and another scorer another', async function () {
-    const count = async (
-      recogniser: FakeRecogniser,
-      call: string,
-      times: number
-    ): Promise<void> => {
-      for (
-        let i = 0;
-        i < 100 && recogniser.calls.filter(c => c === call).length < times;
-        i++
-      )
-        await pause(10)
-    }
     const keyOf = async (
       client: Awaited<ReturnType<typeof connect>>,
       recogniser: FakeRecogniser,
@@ -777,11 +831,10 @@ describe('dictation route', function () {
       n: number
     ): Promise<string | undefined> => {
       client.send(start(id))
-      await count(recogniser, 'begin', n)
+      await settled(recogniser, 'begin', n)
       client.audio(4)
-      await pause()
       client.send({ kind: 'release', id })
-      await count(recogniser, 'end', n)
+      await settled(recogniser, 'end', n)
       script.push({ kind: 'actions', actions: [ball], dropped: [] })
       recogniser.handlers.onFinal('Ball.')
       await client.next()
@@ -942,10 +995,10 @@ describe('dictation route', function () {
     expect(recogniser.calls).deep.equals(['begin', 'end'])
 
     client.send(start('u2'))
-    await pause()
+    await settled(recogniser, 'begin', 2)
     client.audio(2)
     client.send({ kind: 'release', id: 'u2' })
-    await pause()
+    await settled(recogniser, 'end', 2)
     recogniser.handlers.onFinal('  ')
     expect(await client.next()).deep.equals({
       kind: 'transcript',
@@ -976,10 +1029,10 @@ describe('dictation route', function () {
     recogniser.handlers.onPartial('late')
 
     client.send(start('u2'))
-    await pause()
+    await settled(recogniser, 'begin', 2)
     client.audio(2)
     client.send({ kind: 'release', id: 'u2' })
-    await pause()
+    await settled(recogniser, 'end', 1)
     script.push(new Error('boom'))
     recogniser.handlers.onFinal('Ball.')
     await client.next()
@@ -990,10 +1043,10 @@ describe('dictation route', function () {
     })
 
     client.send(start('u3'))
-    await pause()
+    await settled(recogniser, 'begin', 3)
     client.audio(2)
     client.send({ kind: 'release', id: 'u3' })
-    await pause()
+    await settled(recogniser, 'end', 2)
     script.push({ kind: 'error', message: 'api.x.ai answered 503: down' })
     recogniser.handlers.onFinal('Ball.')
     await client.next()
@@ -1012,10 +1065,10 @@ describe('dictation route', function () {
       id: string
     ): Promise<void> {
       client.send(start(id))
-      await pause()
+      await settled(recogniser, 'begin')
       client.audio(2)
       client.send({ kind: 'release', id })
-      await pause()
+      await settled(recogniser, 'end')
       script.push({
         kind: 'ask',
         question: 'Which Chase?',
