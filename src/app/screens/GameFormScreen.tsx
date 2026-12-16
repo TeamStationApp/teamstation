@@ -64,6 +64,12 @@ function draftFields(value: GameDraft, loaded: LoadedGame): string | undefined {
   }
 }
 
+/**
+ * The longest division name two Counts in choices still show side by side,
+ * in characters: about half the capsule's 27rem on a narrow phone.
+ */
+const COUNTS_SHARED_NAME = 16
+
 const retryKey = (): string =>
   `game-${Date.now()}-${Math.random().toString(36).slice(2)}`
 
@@ -608,6 +614,11 @@ export function GameFormScreen({
   const countsShown =
     counts?.options.length === 2 &&
     counts.options[0].divisionId !== counts.options[1].divisionId
+  // Two names too long to share the capsule's line stack, one choice a row,
+  // so neither is cut short; a name longer than a row wraps.
+  const countsStacked =
+    countsShown &&
+    counts.options.some(option => option.name.length > COUNTS_SHARED_NAME)
   const countsMovable = counts?.canMove === true && counts.movable
   // Built once a render, and only where Counts in could act on it.
   const countsUntouched = countsShown && countsMovable && untouched(draft)
@@ -759,7 +770,11 @@ export function GameFormScreen({
                     <View
                       accessibilityRole="radiogroup"
                       accessibilityLabel="Counts in"
-                      style={[styles.choices, !countsEditable && styles.inert]}
+                      style={[
+                        styles.choices,
+                        countsStacked && styles.choicesStacked,
+                        !countsEditable && styles.inert
+                      ]}
                     >
                       {counts.options.map(option => {
                         const chosen = option.divisionId === counts.divisionId
@@ -786,13 +801,13 @@ export function GameFormScreen({
                             }}
                             style={({ pressed }) => [
                               styles.choice,
+                              countsStacked && styles.choiceStacked,
                               chosen
                                 ? styles.chosen
                                 : pressed && styles.choicePressed
                             ]}
                           >
                             <Text
-                              numberOfLines={1}
                               style={[
                                 styles.choiceLabel,
                                 chosen && styles.chosenLabel
@@ -1222,7 +1237,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(0.5)
   },
   // PlayerForm's Bats and Throws capsule: a 40-point track, 36-point
-  // choices sharing it, on one line.
+  // choices sharing it, on one line. Their ends are fixed arcs, half the
+  // one-line height, so a label that wraps stays clear of them.
   choices: {
     flexDirection: 'row',
     flexGrow: 1,
@@ -1230,22 +1246,26 @@ const getStyles = cacheStyles((theme: Theme) => ({
     maxWidth: theme.rem(27),
     minHeight: theme.rem(2.5),
     padding: 2,
-    borderRadius: theme.radiusPill,
+    borderRadius: theme.rem(1.25),
     backgroundColor: theme.pillBackground
   },
+  choicesStacked: { flexDirection: 'column' },
+  choiceStacked: { flexGrow: 0, flexShrink: 0, flexBasis: 'auto' },
   choice: {
     flex: 1,
     minWidth: 0,
     minHeight: theme.rem(2.25),
     paddingHorizontal: pillPadding(theme.rem(2.25)),
+    paddingVertical: theme.rem(0.375),
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: theme.radiusPill
+    borderRadius: theme.rem(1.125)
   },
   chosen: { backgroundColor: theme.pillActiveBackground },
   choicePressed: { backgroundColor: theme.pillPressedBackground },
   choiceLabel: {
     maxWidth: '100%',
+    textAlign: 'center',
     fontSize: theme.rem(0.875),
     color: theme.pillTextColor,
     fontFamily: theme.semiBoldTextFont

@@ -270,6 +270,42 @@ describe('Counts in on Game Settings', () => {
     expect(text()).not.includes(UNSAVED)
   })
 
+  it('shows two long division names whole, one choice a row', async () => {
+    const longNorth = `Demo North ${'Spring Recreational Coed Softball '.repeat(3)}Twelve and Under`
+    const longSouth = `Demo South ${'Spring Recreational Coed Softball '.repeat(3)}Fourteen and Under`
+    const f = fixture([
+      answer({
+        options: [
+          { ...north, name: longNorth, teamId: home.id },
+          { ...south, name: longSouth, teamId: away.id }
+        ]
+      })
+    ])
+    await mount(f)
+    for (const name of [longNorth, longSouth]) {
+      const label = choice(name)
+      // The whole name, never cut to an ellipsis or a single line.
+      expect(label.textContent).equals(name)
+      const text = label.querySelector<HTMLElement>('div[dir], span, div')
+      const style = getComputedStyle(text ?? label)
+      expect(style.whiteSpace).not.equals('nowrap')
+      expect(style.textOverflow).not.equals('ellipsis')
+    }
+    const group = document.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="Counts in"]'
+    )
+    expect(getComputedStyle(group!).flexDirection).equals('column')
+    expect(checked(longNorth)).equals(true)
+  })
+
+  it('keeps two short division names side by side', async () => {
+    await mount(fixture())
+    const group = document.querySelector<HTMLElement>(
+      '[role="radiogroup"][aria-label="Counts in"]'
+    )
+    expect(getComputedStyle(group!).flexDirection).equals('row')
+  })
+
   for (const [what, read] of [
     ['one option', answer({ options: [{ ...north, teamId: home.id }] })],
     [

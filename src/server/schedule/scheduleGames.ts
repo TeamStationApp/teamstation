@@ -481,18 +481,19 @@ async function applyRow(
     row.opponent == null
       ? undefined
       : await resolveRowOpponent(trx, context, resolved.id, row, known)
-  // The opponent's division in the same season. A row that names no division
-  // files an away game there when the caller administers it, and looks there
-  // for its twin whatever the caller's rights: Counts in may have moved the
-  // game there. A row that names its division keeps to it.
+  // The opponent's division in the same season. Every row with an id looks
+  // there for its twin whatever the caller's rights: Counts in may have moved
+  // the game there. A row that names no division also files a new away game
+  // there when the caller administers it; a row that names one files a new
+  // game in it.
   const found =
     opponentId == null ||
-    row.divisionId != null ||
-    (externalId == null && row.side !== 'away')
+    (externalId == null && (row.side !== 'away' || row.divisionId != null))
       ? null
       : await teamDivisionForGame(trx, resolved.id, opponentId)
   const otherDivision = found != null && found !== resolved.id ? found : null
   const divisionId =
+    row.divisionId == null &&
     row.side === 'away' &&
     otherDivision != null &&
     (context.rights.siteAdmin || context.rights.divisionIds.has(otherDivision))
@@ -536,20 +537,38 @@ async function applyRow(
       )
       .orderBy('created_at')
       .executeTakeFirst()
-    // A twin in a division the caller does not administer is their game
-    // already when the row would change nothing in it: it matches, unchanged,
-    // and keeps no id of theirs. A row that would change it goes on, and the
-    // hosting division's consent refuses it; neither makes a second game.
-    // The answer names only the game's id and status, which the caller sees
-    // already: whoever may schedule this team sees its games.
+    // A twin outside the row's division is the caller's game already when
+    // the row would change nothing in it: it matches, unchanged, and keeps no
+    // id of theirs. That holds for a row naming its division, and for one
+    // naming none whose caller does not administer the twin's division. A
+    // row naming its division that would change the twin is refused: the
+    // game counts elsewhere. Otherwise the row goes on, and the hosting
+    // division's consent decides; none makes a second game. The answer
+    // names only the game's id and status, which the caller sees already:
+    // whoever may schedule this team sees its games.
     if (
       twin != null &&
       twin.division_id !== resolved.id &&
-      !context.rights.siteAdmin &&
-      !context.rights.divisionIds.has(twin.division_id ?? '') &&
-      !rowChangesGame(twin, row)
+      (row.divisionId != null ||
+        (!context.rights.siteAdmin &&
+          !context.rights.divisionIds.has(twin.division_id ?? '')))
     ) {
-      return { result: 'unchanged', gameId: twin.id, status: twin.status }
+      if (!(await rowChangesGame(trx, twin, row)))
+        return { result: 'unchanged', gameId: twin.id, status: twin.status }
+      if (row.divisionId != null) {
+        const name =
+          (
+            await trx
+              .selectFrom('divisions')
+              .select('name')
+              .where('id', '=', twin.division_id ?? '')
+              .executeTakeFirst()
+          )?.name ?? 'another division'
+        throw new RowError(
+          'conflict',
+          `This game counts in ${name}: name ${name}, or leave the division out`
+        )
+      }
     }
     if (twin != null) {
       const original = await trx
@@ -606,9 +625,14 @@ async function applyRow(
   return { result: 'created', gameId, status }
 }
 
-/** Whether a row would change anything `updateHeld` writes on a twin. */
-function rowChangesGame(
+/**
+ * Whether a row would change anything `updateHeld` writes on a twin: nothing
+ * in a begun game, and no fence on a game with plays.
+ */
+async function rowChangesGame(
+  trx: Transaction<Database>,
   game: {
+    id: string
     venue: string | null
     status: string
     fence_distance_ft: number | null
@@ -616,14 +640,19 @@ function rowChangesGame(
     timezone: string | null
   },
   row: ScheduleGameRow
-): boolean {
-  return (
+): Promise<boolean> {
+  if (game.status === 'inProgress' || game.status === 'final') return false
+  if (
     (row.venue != null && row.venue !== game.venue) ||
     (row.exhibition != null && row.exhibition !== game.exhibition) ||
     (row.timezone != null && row.timezone !== game.timezone) ||
-    (row.status != null && row.status !== game.status) ||
-    (row.fenceDistanceFt != null &&
-      row.fenceDistanceFt !== game.fence_distance_ft)
+    (row.status != null && row.status !== game.status)
+  )
+    return true
+  return (
+    row.fenceDistanceFt != null &&
+    row.fenceDistanceFt !== game.fence_distance_ft &&
+    !(await gameHasPlays(trx, game.id))
   )
 }
 
