@@ -2785,6 +2785,75 @@ describe('scheduling a team’s games over HTTP', function () {
       }
     })
 
+    it('files a published game under its new division on the rescheduling list, and no other game', async function () {
+      const gameId = await newGame()
+      const otherGame = await newGame()
+      const { id: admin } = await db!
+        .selectFrom('users')
+        .select('id')
+        .where('display_name', '=', 'counts leagueAdmin')
+        .executeTakeFirstOrThrow()
+      const previewId = makeId('schedulePreview')
+      await db!
+        .insertInto('schedule_previews')
+        .values({
+          id: previewId,
+          league_id: leagueZ,
+          created_by: admin,
+          mode: 'full',
+          input: '{}',
+          status: 'published',
+          published_at: new Date()
+        })
+        .execute()
+      await db!
+        .insertInto('schedule_preview_games')
+        .values(
+          [gameId, otherGame].map((game, index) => ({
+            preview_id: previewId,
+            game_key: `counts-${index}`,
+            division_id: s2,
+            home_team_id: teamB,
+            away_team_id: teamA,
+            game_id: game
+          }))
+        )
+        .execute()
+      const listed = async (): Promise<Record<string, string>> =>
+        Object.fromEntries(
+          (
+            await db!
+              .selectFrom('schedule_preview_games')
+              .select(['game_id', 'division_id'])
+              .where('preview_id', '=', previewId)
+              .execute()
+          ).map(row => [row.game_id, row.division_id])
+        )
+      try {
+        expect(
+          (await move('leagueAdmin', gameId, { divisionId: s1 })).status
+        ).equals(200)
+        expect(await listed()).deep.equals({
+          [gameId]: s1,
+          [otherGame]: s2
+        })
+      } finally {
+        await db!
+          .deleteFrom('schedule_preview_games')
+          .where('preview_id', '=', previewId)
+          .execute()
+        await db!
+          .updateTable('games')
+          .set({ schedule_preview_id: null })
+          .where('schedule_preview_id', '=', previewId)
+          .execute()
+        await db!
+          .deleteFrom('schedule_previews')
+          .where('id', '=', previewId)
+          .execute()
+      }
+    })
+
     it('changes nothing for the division the game counts in already', async function () {
       const gameId = await newGame()
       const before = await stored(gameId)
@@ -3371,7 +3440,7 @@ describe('scheduling a team’s games over HTTP', function () {
       expect(await auditCount()).equals(audited)
     })
 
-    it('matches a row naming its division to a twin counting elsewhere, refuses a change to it, and never makes a second game', async function () {
+    it('lands a row naming its division on a twin counting elsewhere that the caller administers, refuses a change to it, and never makes a second game', async function () {
       const between = async (start: Date): Promise<string[]> =>
         (
           await db!
@@ -3386,14 +3455,28 @@ describe('scheduling a team’s games over HTTP', function () {
             )
             .execute()
         ).map(row => row.id)
+      const gamesOfA = async (): Promise<number> =>
+        (
+          await db!
+            .selectFrom('games')
+            .select('id')
+            .where(eb =>
+              eb.or([
+                eb('home_team_id', '=', teamA),
+                eb('away_team_id', '=', teamA)
+              ])
+            )
+            .execute()
+        ).length
       const importNamed = async (
         side: 'home' | 'away',
         start: Date,
         id: string,
-        fields: Record<string, unknown> = {}
+        fields: Record<string, unknown> = {},
+        who = 'leagueAdmin'
       ): Promise<any> =>
         (
-          await call('leagueAdmin', 'POST', `/teams/${teamA}/games`, {
+          await call(who, 'POST', `/teams/${teamA}/games`, {
             games: [
               {
                 opponent: { teamId: teamB },
@@ -3407,12 +3490,14 @@ describe('scheduling a team’s games over HTTP', function () {
           })
         ).body.results[0]
       const holder = async (id: string): Promise<unknown> =>
-        await db!
-          .selectFrom('external_ids')
-          .select('entity_id')
-          .where('system', '=', 'otherLeague')
-          .where('external_id', '=', id)
-          .executeTakeFirst()
+        (
+          await db!
+            .selectFrom('external_ids')
+            .select('entity_id')
+            .where('system', '=', 'otherLeague')
+            .where('external_id', '=', id)
+            .executeTakeFirst()
+        )?.entity_id
 
       // A at home to B, made in S1 and moved to S2: A's home row naming S1.
       const atA = await newGame({
@@ -3423,9 +3508,9 @@ describe('scheduling a team’s games over HTTP', function () {
       expect(
         (await move('leagueAdmin', atA, { divisionId: s2 })).status
       ).equals(200)
-      const { start_at: startA, updated_at: before } = await db!
+      const { start_at: startA } = await db!
         .selectFrom('games')
-        .select(['start_at', 'updated_at'])
+        .select('start_at')
         .where('id', '=', atA)
         .executeTakeFirstOrThrow()
       const refused = await importNamed('home', startA, 'counts-named-1', {
@@ -3437,23 +3522,47 @@ describe('scheduling a team’s games over HTTP', function () {
         message:
           'This game counts in Demo S2: name Demo S2, or leave the division out'
       })
-      expect(await importNamed('home', startA, 'counts-named-1')).deep.equals({
+      // S1 and B's admin, not S2's: the identical row matches, unchanged,
+      // and records no id of theirs.
+      expect(
+        await importNamed('home', startA, 'counts-named-0', {}, 's1AndB')
+      ).deep.equals({
         index: 0,
         result: 'unchanged',
         gameId: atA,
         status: 'scheduled'
       })
+      expect(await holder('counts-named-0')).equals(undefined)
+      // The league admin administers S2: the identical row records its id on
+      // the game, as a twin in its own division would, and changes nothing
+      // else.
+      expect(await importNamed('home', startA, 'counts-named-1')).deep.include({
+        result: 'updated',
+        gameId: atA,
+        status: 'scheduled'
+      })
+      expect(await holder('counts-named-1')).equals(atA)
       expect(await between(startA)).deep.equals([atA])
       expect(
         await db!
           .selectFrom('games')
-          .select(['division_id', 'venue', 'updated_at'])
+          .select(['division_id', 'venue'])
           .where('id', '=', atA)
           .executeTakeFirstOrThrow()
-      ).deep.equals({ division_id: s2, venue: null, updated_at: before })
-      expect(await holder('counts-named-1')).equals(undefined)
+      ).deep.equals({ division_id: s2, venue: null })
+      // Rained out: the feed sends the id at a new start, and it finds the
+      // game by it and moves it, in S2, with no second game.
+      const count = await gamesOfA()
+      const later = new Date(startA.getTime() + 86_400_000)
+      expect(await importNamed('home', later, 'counts-named-1')).deep.include({
+        result: 'updated',
+        gameId: atA
+      })
+      expect(await gamesOfA()).equals(count)
+      expect(await between(later)).deep.equals([atA])
+      expect((await stored(atA)).division_id).equals(s2)
 
-      // B at home to A in S2; A's away row naming S1 matches it too.
+      // B at home to A in S2; A's away row naming S1 lands on it too.
       const inS2 = await newGame()
       const { start_at: startB } = await db!
         .selectFrom('games')
@@ -3461,12 +3570,62 @@ describe('scheduling a team’s games over HTTP', function () {
         .where('id', '=', inS2)
         .executeTakeFirstOrThrow()
       expect(await importNamed('away', startB, 'counts-named-2')).deep.include({
-        result: 'unchanged',
+        result: 'updated',
         gameId: inS2
       })
       expect(await between(startB)).deep.equals([inS2])
       expect((await stored(inS2)).division_id).equals(s2)
-      expect(await holder('counts-named-2')).equals(undefined)
+      expect(await holder('counts-named-2')).equals(inS2)
+    })
+
+    it('lands a row on its own division’s copy of a game filed in both teams’ divisions', async function () {
+      // Before Counts in, an import filed a game between two divisions'
+      // teams once in each: here B's copy in S2 is the older one.
+      const start = new Date(nextStart())
+      const copyS2 = await newGame({
+        home_team_id: teamA,
+        away_team_id: teamB,
+        division_id: s2,
+        start_at: start,
+        created_at: new Date(start.getTime() - 2 * 86_400_000)
+      })
+      const copyS1 = await newGame({
+        home_team_id: teamA,
+        away_team_id: teamB,
+        division_id: s1,
+        start_at: start,
+        created_at: new Date(start.getTime() - 86_400_000)
+      })
+      for (const [who, id] of [
+        ['leagueAdmin', 'counts-copies-1'],
+        ['s1AndB', 'counts-copies-2']
+      ] as const) {
+        const result = (
+          await call(who, 'POST', `/teams/${teamA}/games`, {
+            games: [
+              {
+                opponent: { teamId: teamB },
+                side: 'home',
+                startAt: start.toISOString(),
+                externalId: { system: 'otherLeague', id }
+              }
+            ]
+          })
+        ).body.results[0]
+        expect(result, who).deep.include({ result: 'updated', gameId: copyS1 })
+        expect(
+          (
+            await db!
+              .selectFrom('external_ids')
+              .select('entity_id')
+              .where('system', '=', 'otherLeague')
+              .where('external_id', '=', id)
+              .executeTakeFirst()
+          )?.entity_id,
+          who
+        ).equals(copyS1)
+      }
+      expect((await stored(copyS2)).division_id).equals(s2)
     })
 
     it('drops a moved game’s umpire assignments in positions its new division lacks', async function () {

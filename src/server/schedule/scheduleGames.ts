@@ -535,27 +535,34 @@ async function applyRow(
           ])
         ])
       )
+      // The row's own division's game first: before Counts in, an import
+      // filed a game between two divisions' teams in each, and the row's own
+      // copy is the one its feed has kept.
+      .orderBy(sql`division_id = ${resolved.id}`, 'desc')
       .orderBy('created_at')
       .executeTakeFirst()
-    // A twin outside the row's division is the caller's game already when
-    // the row would change nothing in it: it matches, unchanged, and keeps no
-    // id of theirs. That holds for a row naming its division, and for one
-    // naming none whose caller does not administer the twin's division. A
-    // row naming its division that would change the twin is refused: the
-    // game counts elsewhere. Otherwise the row goes on, and the hosting
-    // division's consent decides; none makes a second game. The answer
-    // names only the game's id and status, which the caller sees already:
-    // whoever may schedule this team sees its games.
+    // A twin outside the row's division takes the row's id, as one in it
+    // does, when the caller administers the twin's division and the row
+    // changes nothing in it, so the game's next reschedule finds it by that
+    // id. For a caller who does not administer it, the game is theirs
+    // already when the row would change nothing: it matches, unchanged, and
+    // keeps no id of theirs. A row naming its division that would change the
+    // twin is refused: the game counts elsewhere. Otherwise the row goes on,
+    // and the hosting division's consent decides; none makes a second game.
+    // The answer names only the game's id and status, which the caller sees
+    // already: whoever may schedule this team sees its games.
+    const administersTwin =
+      context.rights.siteAdmin ||
+      context.rights.divisionIds.has(twin?.division_id ?? '')
     if (
       twin != null &&
       twin.division_id !== resolved.id &&
-      (row.divisionId != null ||
-        (!context.rights.siteAdmin &&
-          !context.rights.divisionIds.has(twin.division_id ?? '')))
+      (row.divisionId != null || !administersTwin)
     ) {
-      if (!(await rowChangesGame(trx, twin, row)))
+      const changes = await rowChangesGame(trx, twin, row)
+      if (!changes && !administersTwin)
         return { result: 'unchanged', gameId: twin.id, status: twin.status }
-      if (row.divisionId != null) {
+      if (changes && row.divisionId != null) {
         const name =
           (
             await trx
