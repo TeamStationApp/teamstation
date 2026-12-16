@@ -10,6 +10,8 @@ import {
   TeamStationClient
 } from '../../common/api'
 import { tagTargets } from '../../common/eventTags'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
 import { storedRecordOf } from '../../common/scoring/gumbo'
@@ -4126,5 +4128,107 @@ describe('a field kept under the screens that take it', function () {
       )
     })
     expect(canvases(host)).length(0)
+  })
+})
+
+describe('a home run under a home-run limit on the scoring screen', function () {
+  afterEach(async () => {
+    await act(async () => {
+      root?.unmount()
+    })
+    root = undefined
+    HTMLCanvasElement.prototype.getContext = getContext
+    container?.remove()
+    container = undefined
+  })
+  const press = async (label: string): Promise<void> => {
+    const control = Array.from(
+      document.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)
+    ).at(-1)
+    expect(control, label).not.equals(undefined)
+    await step(() => {
+      control!.click()
+    })
+  }
+  const text = (): string => document.body.textContent ?? ''
+  /** Home Run from Swing in Play, its landing dropped over the fence. */
+  const overTheFence = async (): Promise<void> => {
+    await press('Swing in Play')
+    await press('Home Run')
+    await step(() =>
+      field().onLandingAccepted?.(
+        { target: { x: 0, z: -129 }, angle: 45, landingHeight: 7.75 },
+        field().interaction!.generation
+      )
+    )
+  }
+
+  it('asks the kind, confirms the out past the limit, and holds the rule’s notice until Done', async function () {
+    const session = scoringSession(gameFixture)
+    const rules = {
+      ...PRESETS['ipride.C'].rules,
+      homeRunLimit: 0,
+      overLimit: 'out' as const
+    }
+    session.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules },
+      awayRules: { presetId: 'ipride.C', rules }
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    const render = await mount({ open: async () => live })
+    const checked = (label: string): string | null | undefined =>
+      document
+        .querySelector(`[role="radio"][aria-label="${label}"]`)
+        ?.getAttribute('aria-checked')
+
+    // The kind sheet's close goes back to the In Play menu with nothing filed.
+    await overTheFence()
+    expect(text()).includes('Home run type')
+    expect(checked('Over the fence')).equals('true')
+    await press('Cancel')
+    expect(document.querySelector('[role="radio"]')).equals(null)
+    expect(live.actions).deep.equals([])
+
+    // So does the confirmation's.
+    await overTheFence()
+    await press('Confirm')
+    expect(text()).includes('1st home run — over the limit of 0. Batter out.')
+    await press('Cancel')
+    expect(text()).not.includes('over the limit of 0')
+    expect(live.actions).deep.equals([])
+
+    await overTheFence()
+    await press('Confirm')
+    await press('Confirm Home Run')
+    await step(() =>
+      field().onTrajectoryAccepted?.(45, field().interaction!.generation)
+    )
+    await settle()
+    if (live.state.liveData.plays.allPlays.length === 0)
+      await press('Finish at-bat')
+    expect(live.state.liveData.plays.allPlays.at(-1)?.result.eventType).equals(
+      'ts_hr_over_limit'
+    )
+    expect(text()).includes('Over the home-run limit — batter out.')
+    await press('Done')
+    expect(text()).not.includes('Over the home-run limit')
+    // Put away, it stays away across a redraw.
+    await render({})
+    expect(text()).not.includes('Over the home-run limit')
+  })
+
+  it('leaves a rule notice from before the screen opened unsaid', async function () {
+    const session = scoringSession(gameFixture)
+    session.liveData.plays.allPlays.push({
+      ...session.liveData.plays.currentPlay!,
+      about: { ...session.liveData.plays.currentPlay!.about, atBatIndex: 99 },
+      result: {
+        ...session.liveData.plays.currentPlay!.result,
+        eventType: 'ts_hr_over_limit'
+      }
+    })
+    const live = ScoringSession.start(memoryStore(), 'g1', session)
+    await mount({ open: async () => live })
+    expect(text()).not.includes('Over the home-run limit')
   })
 })
