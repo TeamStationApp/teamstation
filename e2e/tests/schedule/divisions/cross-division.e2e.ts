@@ -55,8 +55,10 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
       line => line.userId === child
     )
   }
-  /** Demo Comets' row of C's standings. */
-  const cometsRow = async (): Promise<Record<string, any> | undefined> => {
+  /** A team's row of C's standings. */
+  const standingRow = async (
+    teamId: string
+  ): Promise<Record<string, any> | undefined> => {
     const standings = await apiAs(
       ctx,
       s.world,
@@ -66,7 +68,7 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
     )
     expect(standings.status).equals(200)
     return (standings.body as Array<Record<string, any>>).find(
-      row => row.teamId === ids.Comets
+      row => row.teamId === teamId
     )
   }
   /** Whether `division`'s schedule lists `gameId`. */
@@ -88,7 +90,7 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
   expect(first).includes({ pa: 4, ab: 3, h: 2 })
   // The name the Stats tab shows the admin for the child.
   const shortName = first!.shortName as string
-  const before = await cometsRow()
+  const before = await standingRow(ids.Comets)
   expect(before, "Demo Comets' standings row").not.equals(undefined)
   expect(before).includes({ w: 2, l: 0 })
 
@@ -110,6 +112,14 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
     `insert into division_teams (division_id, team_id, active)
      values ($1, $2, true)`,
     [b, ids.Wolves]
+  )
+  // C manages Demo Wolves in the world, which keeps a team in its standings:
+  // B manages it now.
+  await rows(
+    ctx,
+    `update division_team_parents set division_id = $1
+      where division_id = $2 and team_id = $3`,
+    [b, c, ids.Wolves]
   )
   // The C-vs-B game, filed in B, final three days before the world's
   // seeding day, with the child's line for Comets.
@@ -171,7 +181,8 @@ async function listedBothSides(ctx: HarnessContext): Promise<void> {
   await ctx.checkpoint('c-standings-leave-out-b-game', {
     expect: [{ text: holding(s.names.Comets) }],
     readBack: async () => {
-      expect(await cometsRow()).deep.equals(before)
+      expect(await standingRow(ids.Comets)).deep.equals(before)
+      expect(await standingRow(ids.Wolves)).equals(undefined)
       expect(await pageText(web)).not.includes(wolves)
     }
   })
