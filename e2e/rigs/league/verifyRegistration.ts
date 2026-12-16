@@ -60,7 +60,10 @@ export async function registerPlayer(
   }
   await openPath(ctx, admin, path)
   await admin.m.tapOn({ text: '^Add player manually$' })
-  await admin.m.tapOn({ text: '^Create player$' })
+  await admin.m.tapOn({
+    css: '[data-scene-role="top"] [role="button"][aria-label="Create player"]',
+    timeout: 15000
+  })
   await admin.m.assertVisible({ id: 'registration-birth-date', timeout: 15000 })
   await screenshot(ctx, admin, 'league-registration-birth-date-after.png')
   await fill(admin, 'First name', 'Ozzie')
@@ -154,7 +157,10 @@ export async function registerWithoutDate(
   })
   await admin.m.tapOn({ text: '^Players · 1$' })
   await admin.m.tapOn({ text: '^Add players$' })
-  await admin.m.tapOn({ text: '^Create player$' })
+  await admin.m.tapOn({
+    css: '[data-scene-role="top"] [role="button"][aria-label="Create player"]',
+    timeout: 15000
+  })
   await admin.m.assertVisible({ id: 'registration-birth-date' })
   await screenshot(ctx, admin, 'league-registration-birth-date-phone-after.png')
   await fill(admin, 'First name', 'Tony')
