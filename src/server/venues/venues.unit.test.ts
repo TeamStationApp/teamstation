@@ -7,6 +7,7 @@ import { afterEach, describe, it } from 'mocha'
 import type { HttpError } from '../../common/errors'
 import { weeklyWindow } from '../../common/windowPeriods'
 import { withQueryReplies } from '../../test/queryReplies'
+import * as access from '../access'
 import * as rights from '../groups/rights'
 import * as lookups from '../location/googleLookupLimits'
 import type { GooglePlaces } from '../location/googlePlaces'
@@ -16,8 +17,10 @@ import {
   claimPlace,
   createField,
   deleteField,
+  placeDetail,
   updateField,
   updateVenue,
+  venueDetail,
   type VenueServices
 } from './venues'
 
@@ -488,5 +491,164 @@ describe('a venue’s Main field', () => {
         expect(written, label).includes(changes.name)
       }
     }
+  })
+})
+
+describe('the leagues that use a venue they do not own', () => {
+  const now = new Date('2027-03-01T12:00:00Z')
+  const clock = { now: () => now }
+  const claim = (
+    leagueId: string,
+    status: string,
+    approvesAt: Date
+  ): Record<string, unknown> => ({
+    id: `vcl_${leagueId}`,
+    venue_id: venue.id,
+    league_id: leagueId,
+    kind: leagueId === 'lea_own' ? 'claim' : 'coOwner',
+    requested_by: 'usr_one',
+    status,
+    requested_at: new Date(approvesAt.getTime() - ownership.CLAIM_WAIT_MS),
+    approves_at: approvesAt,
+    decided_by: null,
+    decided_at: null
+  })
+  const names: Record<string, string> = {
+    lea_own: 'Demo League Own',
+    lea_a: 'Demo League A',
+    lea_b: 'Demo League B',
+    lea_c: 'Demo League C',
+    lea_site: 'Demo League Site'
+  }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  /** The venue read by someone who runs `leagueIds`, and its setup reads. */
+  const read = async (
+    who: { userId: string; scopes: never[]; isAdmin: boolean },
+    leagueIds: string[]
+  ): Promise<{ uses: unknown; setupReads: string[] }> => {
+    // Each read stands in for these afresh, so none wraps an earlier one.
+    mock.restoreAll()
+    mock.method(ownership, 'settleClaims', async () => [])
+    mock.method(rights, 'currentActor', async () => who)
+    mock.method(access, 'adminScopes', async () => ({
+      leagueIds: new Set(leagueIds),
+      seasonIds: new Set(),
+      teamIds: new Set(),
+      isAdmin: who.isAdmin
+    }))
+    const setupReads: string[] = []
+    let uses: unknown
+    await withQueryReplies(
+      query => {
+        if (query.sql.includes('from "league_schedule_setups"')) {
+          setupReads.push(query.sql)
+          return [
+            // A, by an added field; B, by its run's choice alone; C has no
+            // setup; the owner's lists are not read.
+            {
+              league_id: 'lea_a',
+              added_field_ids: ['fld_one', 'fld_gone'],
+              field_ids: []
+            },
+            {
+              league_id: 'lea_b',
+              added_field_ids: ['fld_other_venue'],
+              field_ids: ['fld_two']
+            }
+          ].filter(row => query.parameters.includes(row.league_id))
+        }
+        if (query.sql.includes('from "venue_claims"'))
+          return [
+            claim('lea_own', 'approved', new Date('2027-01-01')),
+            // A request still waiting does not make its league an owner.
+            claim('lea_b', 'pending', new Date('2027-03-05'))
+          ]
+        if (query.sql.includes('from "leagues"'))
+          return Object.entries(names)
+            .filter(([id]) => query.parameters.includes(id))
+            .map(([id, name]) => ({ id, name }))
+        if (query.sql.includes('from "venue_fields"'))
+          return [
+            field,
+            { ...field, id: 'fld_two', name: 'Field 2', sizes: [] }
+          ]
+        if (query.sql.includes('from "venues"')) return [venue]
+        throw new Error(query.sql)
+      },
+      async db => {
+        uses = (await venueDetail(db, who, venue.id, { ...services, clock }))
+          .uses
+      }
+    )
+    return { uses, setupReads }
+  }
+
+  it('answers each league the viewer runs that does not own it, by name, with its listed fields, from one read', async () => {
+    const leagueAdmin = { userId: 'usr_one', scopes: [], isAdmin: false }
+    const { uses, setupReads } = await read(leagueAdmin, [
+      'lea_c',
+      'lea_own',
+      'lea_b',
+      'lea_a'
+    ])
+    expect(uses).deep.equals([
+      { leagueId: 'lea_a', leagueName: 'Demo League A', fieldIds: ['fld_one'] },
+      { leagueId: 'lea_b', leagueName: 'Demo League B', fieldIds: ['fld_two'] },
+      { leagueId: 'lea_c', leagueName: 'Demo League C', fieldIds: [] }
+    ])
+    expect(setupReads).length(1)
+    expect(setupReads[0]).equals(
+      'select "league_id", "added_field_ids", "field_ids" from "league_schedule_setups" where "league_id" in ($1, $2, $3)'
+    )
+  })
+
+  it('answers a site administrator for their own leagues alone, and an owner nothing', async () => {
+    const site = await read({ userId: 'usr_site', scopes: [], isAdmin: true }, [
+      'lea_site'
+    ])
+    expect(site.uses).deep.equals([
+      { leagueId: 'lea_site', leagueName: 'Demo League Site', fieldIds: [] }
+    ])
+    const owner = await read(
+      { userId: 'usr_own', scopes: [], isAdmin: false },
+      ['lea_own']
+    )
+    expect(owner.uses).deep.equals([])
+    expect(owner.setupReads).deep.equals([])
+  })
+
+  it('answers no use for a place not yet in the registry, which has no field to use', async () => {
+    mock.method(rights, 'currentActor', async () => actor)
+    mock.method(lookups, 'limitGoogleLookup', async () => undefined)
+    const heard = mock.method(ownership, 'venueRights', async () => ({
+      canEdit: false
+    }))
+    const places = {
+      venueDetails: async (placeId: string) => ({
+        placeId,
+        name: venue.name,
+        address: venue.address,
+        latitude: venue.latitude,
+        longitude: venue.longitude,
+        timezone: venue.timezone
+      })
+    } as unknown as GooglePlaces
+    await withQueryReplies(
+      query => {
+        if (query.sql.startsWith('select "id" from "venues"')) return []
+        throw new Error(query.sql)
+      },
+      async db => {
+        const detail = await placeDetail(db, actor, 'google:demo', {
+          ...services,
+          places,
+          clock
+        })
+        expect(detail).deep.include({ id: null, fields: [], uses: [] })
+        expect(heard.mock.calls[0].arguments[2]).equals(null)
+      }
+    )
   })
 })

@@ -436,6 +436,84 @@ describe('season practice settings', () => {
     await tapLabel('Example Park/East field')
     expect(read().fieldIds).deep.equals([])
   })
+  it('names the fields it adds with each save, so a field turned off since it read leaves it, and one it adds stays', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({ fieldIds: ['field'] })
+    )
+    // As the server answers: another admin turned the practice area off
+    // since the screen read, so a save keeps it only when it names it added.
+    const off = new Set(['field'])
+    const named: Array<string[] | undefined> = []
+    const save = client.savePracticeSettings.bind(client)
+    client.savePracticeSettings = async (id, next, addedFieldIds) => {
+      named.push(addedFieldIds)
+      for (const added of addedFieldIds ?? []) off.delete(added)
+      return await save(id, {
+        ...next,
+        fieldIds: next.fieldIds.filter(field => !off.has(field))
+      })
+    }
+    await show(client)
+    expect(rowText('Example Park/Practice area')).equals(
+      '✓Example Park/Practice area'
+    )
+    await tapLabel('Prefer same day each week')
+    expect(read()).deep.includes({ fieldIds: [], sameSlot: false })
+    // The screen takes the answer: the field reads off.
+    expect(rowText('Example Park/Practice area')).equals(
+      'Example Park/Practice area'
+    )
+    await press('Add a practice field from the registry')
+    await settle()
+    const venue = venueDetail()
+    await press(`${venue.name}, ${venue.address}`)
+    await settle()
+    expect(read().fieldIds).deep.equals(['another'])
+    // Turned on again on the screen, it is named, and stays.
+    await tapLabel('Example Park/Practice area')
+    await tapLabel('Prefer same day each week')
+    expect(read().fieldIds).deep.equals(['another', 'field'])
+    expect(named).deep.equals([[], ['another'], ['field'], []])
+  })
+  it('does not name a field it held from before as added, when an answer leaving it out comes while a later edit waits', async () => {
+    const { client, read } = fixture(
+      asPracticeSettings({ fieldIds: ['field'] })
+    )
+    const named: Array<string[] | undefined> = []
+    const gates: Array<() => void> = []
+    const save = client.savePracticeSettings.bind(client)
+    client.savePracticeSettings = async (id, next, addedFieldIds) => {
+      named.push(addedFieldIds)
+      await new Promise<void>(resolve => gates.push(resolve))
+      // Turned off since the screen read, it is kept only when named.
+      return await save(id, {
+        ...next,
+        fieldIds: next.fieldIds.filter(
+          field => field !== 'field' || addedFieldIds?.includes(field) === true
+        )
+      })
+    }
+    const answer = async (index: number): Promise<void> => {
+      await act(async () => {
+        gates[index]()
+      })
+      await settle(0)
+    }
+    await show(client)
+    await tapLabel('Prefer same day each week')
+    await tapLabel('Prefer same day each week')
+    // The first answer leaves the field out while the second save waits;
+    // an edit then still does not name it.
+    await answer(0)
+    await tapLabel('Prefer same day each week')
+    await answer(1)
+    await answer(2)
+    expect(named).deep.equals([[], [], []])
+    expect(read().fieldIds).deep.equals([])
+    expect(rowText('Example Park/Practice area')).equals(
+      'Example Park/Practice area'
+    )
+  })
   it('names each field with its venue, or a venue’s only Main field by the venue alone', async () => {
     const { client, read } = fixture(
       asPracticeSettings({ fieldIds: ['gone', 'lot'] })

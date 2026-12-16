@@ -120,12 +120,15 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
       photo
     }
   }
+  // What a full venue answers, read or written.
+  const venueParts =
+    'The venue: fields, owners, claims, rights and map, and uses: for each league the caller administers whose claims do not count on it (their own leagues, never every league for a site administrator), by name, { leagueId, leagueName, fieldIds }, the venue’s live fields that league lists for scheduling, in its added fields or its run’s chosen fields'
   const detail = {
-    200: { description: 'The venue: fields, owners, claims, rights and map' },
+    200: { description: venueParts },
     ...errors
   }
   const created = {
-    201: { description: 'The venue: fields, owners, claims, rights and map' },
+    201: { description: venueParts },
     ...errors
   }
   return {

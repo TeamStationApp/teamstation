@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 
 import { badRequest } from '../../common/errors'
+import { isRecord } from '../../common/groupCreation'
 import {
   asPracticeSettings,
   checkPracticeHorizon,
@@ -12,6 +13,7 @@ import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
+import { claimCounts } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
 import { seasonLeagueId } from './setup'
 
@@ -49,6 +51,100 @@ export async function practiceSettingsOf(
   )
 }
 
+/**
+ * The fields a practices screen added since its last answer, when the save
+ * names them. A caller that leaves them out is answered as before.
+ */
+function addedFieldIdsOf(raw: unknown): string[] | undefined {
+  if (!isRecord(raw) || raw.addedFieldIds == null) return undefined
+  const { addedFieldIds } = raw
+  if (
+    !Array.isArray(addedFieldIds) ||
+    !addedFieldIds.every(
+      (id: unknown): id is string =>
+        typeof id === 'string' && id.trim().length > 0
+    )
+  )
+    throw new TypeError('Choose added practice fields')
+  return addedFieldIds
+}
+
+/**
+ * Adds the fields of venues the league does not own to its list of added
+ * fields, where they are not yet, so a field a season practises on is one
+ * the setup lists and its use switch reads on. Given the fields the save
+ * added, such a field the league lists nowhere, the season does not
+ * practise on and the save did not add is stale, from a screen that read
+ * before another admin turned it off: it is not listed, and is answered
+ * for the save to leave out. At most four reads by key and one write,
+ * whatever the league's history.
+ */
+async function listFields(
+  db: Db,
+  leagueId: string,
+  seasonId: string,
+  fields: Array<{ id: string; venue_id: string }>,
+  addedFieldIds: string[] | undefined,
+  clock: Clock
+): Promise<string[]> {
+  const claims = await db
+    .selectFrom('venue_claims')
+    .selectAll()
+    .where('venue_id', 'in', [...new Set(fields.map(field => field.venue_id))])
+    .where('league_id', '=', leagueId)
+    .where('status', 'in', ['pending', 'approved'])
+    .execute()
+  const owned = new Set(
+    claims
+      .filter(claim => claimCounts(claim, clock))
+      .map(claim => claim.venue_id)
+  )
+  const setup = await db
+    .selectFrom('league_schedule_setups')
+    .select(['added_field_ids', 'field_ids'])
+    .where('league_id', '=', leagueId)
+    .executeTakeFirst()
+  const listed = setup?.added_field_ids ?? []
+  const run = setup?.field_ids ?? []
+  const others = fields
+    .filter(field => !owned.has(field.venue_id))
+    .map(field => field.id)
+  const unknown =
+    addedFieldIds == null
+      ? []
+      : others.filter(
+          id =>
+            !listed.includes(id) &&
+            !run.includes(id) &&
+            !addedFieldIds.includes(id)
+        )
+  const practised =
+    unknown.length === 0
+      ? []
+      : ((
+          await db
+            .selectFrom('season_practice_settings')
+            .select('field_ids')
+            .where('season_id', '=', seasonId)
+            .executeTakeFirst()
+        )?.field_ids ?? [])
+  const stale = unknown.filter(id => !practised.includes(id))
+  const joining = others.filter(
+    id => !listed.includes(id) && !stale.includes(id)
+  )
+  if (joining.length === 0) return stale
+  const values = {
+    added_field_ids: [...listed, ...joining],
+    updated_at: clock.now()
+  }
+  await db
+    .insertInto('league_schedule_setups')
+    .values({ league_id: leagueId, ...values })
+    .onConflict(oc => oc.column('league_id').doUpdateSet(values))
+    .execute()
+  return stale
+}
+
 /** Store a whole practice configuration while sharing the league setup lock with other edits. */
 export async function savePracticeSettings(
   db: Db,
@@ -61,8 +157,10 @@ export async function savePracticeSettings(
     const leagueId = await seasonLeagueId(trx, seasonId)
     await requireGroupAdmin(trx, actor, { kind: 'league', id: leagueId })
     let settings: PracticeSettings
+    let addedFieldIds: string[] | undefined
     try {
       settings = asPracticeSettings(raw)
+      addedFieldIds = addedFieldIdsOf(raw)
       checkPracticeHorizon(settings.blocks)
     } catch (error) {
       if (error instanceof TypeError) throw badRequest(error.message)
@@ -72,7 +170,7 @@ export async function savePracticeSettings(
     if (settings.fieldIds.length > 0) {
       const fields = await trx
         .selectFrom('venue_fields')
-        .select('id')
+        .select(['id', 'venue_id'])
         .where('id', 'in', settings.fieldIds)
         .where('deleted_at', 'is', null)
         .orderBy('id')
@@ -80,6 +178,19 @@ export async function savePracticeSettings(
         .execute()
       if (fields.length !== settings.fieldIds.length)
         throw badRequest('Choose available fields for practices')
+      const stale = await listFields(
+        trx,
+        leagueId,
+        seasonId,
+        fields,
+        addedFieldIds,
+        clock
+      )
+      if (stale.length > 0)
+        settings = {
+          ...settings,
+          fieldIds: settings.fieldIds.filter(id => !stale.includes(id))
+        }
     }
     const values = {
       field_ids: settings.fieldIds,

@@ -126,7 +126,8 @@ export const API_KEY_FAMILIES: Record<ApiKeyArea, readonly string[]> = {
     'PUT /seasons/{seasonId}/schedule-settings',
     'PUT /seasons/{seasonId}/practice-settings',
     'PUT /leagues/{leagueId}/fields/{fieldId}/league-hours',
-    'PUT /leagues/{leagueId}/schedule-setup'
+    'PUT /leagues/{leagueId}/schedule-setup',
+    'PUT /leagues/{leagueId}/venues/{venueId}/use'
   ],
   umpire: [
     'GET /leagues/{leagueId}/umpire-settings',

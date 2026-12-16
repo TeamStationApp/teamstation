@@ -40,6 +40,7 @@ export function venueDetail(overrides: Partial<VenueDetail> = {}): VenueDetail {
       longitude: -75.22,
       googleMapsApiKey: undefined
     },
+    uses: [],
     ...overrides
   }
 }

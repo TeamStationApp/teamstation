@@ -294,8 +294,10 @@ import {
 import {
   asVenueDetail,
   asVenueSummary,
+  asVenueUse,
   type VenueDetail,
-  type VenueSummary
+  type VenueSummary,
+  type VenueUse
 } from './venues'
 import { asWalkUpSong, type WalkUpSong } from './walkUpSong'
 import type { WallTimeline } from './wallTimeline'
@@ -6643,6 +6645,25 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Turns a venue's fields on and off for the league's scheduling, on a
+   * venue the league does not own: the change alone, every other field of
+   * the venue left as the league has it. Answers the league's use of the
+   * venue.
+   */
+  async saveVenueUse(
+    leagueId: string,
+    venueId: string,
+    change: { addedFieldIds: string[]; removedFieldIds: string[] }
+  ): Promise<VenueUse> {
+    return await this.request(
+      'PUT',
+      `/leagues/${encodeURIComponent(leagueId)}/venues/${encodeURIComponent(venueId)}/use`,
+      asVenueUse,
+      change
+    )
+  }
+
   async leagueFieldHours(
     leagueId: string,
     fieldId: string
@@ -6680,15 +6701,22 @@ export class TeamStationClient {
     )
   }
 
+  /**
+   * Saves a season's practice settings whole. With `addedFieldIds`, the
+   * fields the screen added since its last answer, which join the league's
+   * list, another venue's field the league no longer lists and the screen
+   * did not add is left out as stale, and the answer is what was saved.
+   */
   async savePracticeSettings(
     seasonId: string,
-    settings: PracticeSettings
+    settings: PracticeSettings,
+    addedFieldIds?: string[]
   ): Promise<PracticeSettings> {
     return await this.request(
       'PUT',
       `/seasons/${encodeURIComponent(seasonId)}/practice-settings`,
       asPracticeSettings,
-      settings
+      addedFieldIds == null ? settings : { ...settings, addedFieldIds }
     )
   }
 

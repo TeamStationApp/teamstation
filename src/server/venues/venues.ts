@@ -14,6 +14,7 @@ import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import {
   asWeeklyHours,
+  byLeagueName,
   type FieldChanges,
   type FieldSize,
   MAIN_FIELD,
@@ -22,6 +23,7 @@ import {
   type VenueDetail,
   type VenueField,
   type VenueSummary,
+  type VenueUse,
   type WeekdayHours
 } from '../../common/venues'
 import {
@@ -57,6 +59,7 @@ import {
   describeClaims,
   endClaim,
   fileClaim,
+  leagueNames,
   liveClaims,
   ownershipOf,
   requireVenueEditor,
@@ -232,6 +235,10 @@ export async function venueDetail(
     await liveClaims(db, [venueId]),
     clock
   )
+  let users: string[] = []
+  const rights = await venueRights(db, actor, venueId, clock, leagueIds => {
+    users = leagueIds
+  })
   return {
     id: venue.id,
     placeId: venue.google_place_id,
@@ -244,9 +251,47 @@ export async function venueDetail(
     owners,
     claims,
     fields: fields.map(field => fieldOf(field, services.media, today)),
-    rights: await venueRights(db, actor, venueId, clock),
-    map: mapAt(venue, services)
+    rights,
+    map: mapAt(venue, services),
+    uses: await venueUses(
+      db,
+      users,
+      fields.map(field => field.id)
+    )
   }
+}
+
+/**
+ * Each league's use of a venue it does not own, by the league's name: the
+ * venue's live fields (`fieldIds`, in the venue's order) listed in its added
+ * fields or its run's chosen fields, the two lists its setup takes a field
+ * from besides the seasons' own choices.
+ */
+export async function venueUses(
+  db: Kysely<Database>,
+  leagueIds: string[],
+  fieldIds: string[]
+): Promise<VenueUse[]> {
+  if (leagueIds.length === 0) return []
+  const setups = await db
+    .selectFrom('league_schedule_setups')
+    .select(['league_id', 'added_field_ids', 'field_ids'])
+    .where('league_id', 'in', leagueIds)
+    .execute()
+  return byLeagueName(
+    (await leagueNames(db, leagueIds)).map(league => {
+      const setup = setups.find(row => row.league_id === league.id)
+      const listed = new Set([
+        ...(setup?.added_field_ids ?? []),
+        ...(setup?.field_ids ?? [])
+      ])
+      return {
+        leagueId: league.id,
+        leagueName: league.name,
+        fieldIds: fieldIds.filter(id => listed.has(id))
+      }
+    })
+  )
 }
 
 /**
@@ -313,7 +358,8 @@ export async function placeDetail(
     claims: [],
     fields: [],
     rights: await venueRights(db, fresh, null, services.clock),
-    map: mapAt(place, services)
+    map: mapAt(place, services),
+    uses: []
   }
 }
 

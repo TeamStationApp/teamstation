@@ -3,7 +3,11 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
-import { rangeDates, type VenueDetail } from '../../common/venues'
+import {
+  rangeDates,
+  type VenueDetail,
+  type VenueUse
+} from '../../common/venues'
 import { sizesLabel } from '../../common/venues'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
 import {
@@ -1545,5 +1549,566 @@ describe('the venue screen', () => {
         ]
       ]
     ])
+  })
+})
+
+/** One league's use of the venue, as the venue answers it to its admin. */
+const use = (league: 'a' | 'b', fieldIds: string[] = []): VenueUse => ({
+  leagueId: `lea_${league}`,
+  leagueName: `Demo League ${league.toUpperCase()}`,
+  fieldIds
+})
+
+const CLAIM_TEXT =
+  'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
+
+/** Rights of an admin of leagues that may claim the venue. */
+const claimer = (): VenueDetail['rights'] => ({
+  ...venueDetail().rights,
+  canClaim: true,
+  claimLeagues: [{ id: 'lea_a', name: 'Demo League A' }]
+})
+
+/** Rights of a first claimant still waiting, who edits the venue. */
+const waiting = (): VenueDetail['rights'] => ({ ...owner(), owns: false })
+
+/** One use write the screen sent, answered or refused when the test says. */
+interface UseWrite<Answer = VenueUse> {
+  args: unknown[]
+  answer: (result: Answer | Error) => Promise<void>
+}
+
+/** A request kept in `writes`, answered or refused when the test says. */
+async function heldWrite<Answer>(
+  writes: Array<UseWrite<Answer>>,
+  args: unknown[]
+): Promise<Answer> {
+  return await new Promise((resolve, reject) => {
+    writes.push({
+      args,
+      answer: async result => {
+        await act(async () => {
+          if (result instanceof Error) reject(result)
+          else resolve(result)
+        })
+        await settle(0)
+      }
+    })
+  })
+}
+
+/** A use write's change: this one field turned on, or off. */
+const turned = (
+  fieldId: string,
+  on: boolean
+): { addedFieldIds: string[]; removedFieldIds: string[] } => ({
+  addedFieldIds: on ? [fieldId] : [],
+  removedFieldIds: on ? [] : [fieldId]
+})
+
+/**
+ * A client whose venue loads from `loads`, one a read, the last again; whose
+ * use writes, field deletes and claims wait for the test; and that records
+ * any league or setup read.
+ */
+function usingClient(...loads: VenueDetail[]): {
+  client: TeamStationClient
+  writes: UseWrite[]
+  /** Each field delete and claim, as `[method, ...args]`. */
+  others: Array<UseWrite<VenueDetail>>
+  reads: string[]
+} {
+  const writes: UseWrite[] = []
+  const others: Array<UseWrite<VenueDetail>> = []
+  const reads: string[] = []
+  let read = 0
+  const client = {
+    venue: async () => loads[Math.min(read++, loads.length - 1)],
+    saveVenueUse: async (...args: unknown[]): Promise<VenueUse> =>
+      await heldWrite(writes, args),
+    ...Object.fromEntries(
+      ['deleteField', 'claimVenue'].map(method => [
+        method,
+        async (...args: unknown[]) => await heldWrite(others, [method, ...args])
+      ])
+    ),
+    ...Object.fromEntries(
+      ['scheduleSetup', 'group'].map(method => [
+        method,
+        async () => {
+          reads.push(method)
+          return await new Promise(() => undefined)
+        }
+      ])
+    )
+  } as unknown as TeamStationClient
+  return { client, writes, others, reads }
+}
+
+/** The switch named so: a checkbox on the web, its state its own. */
+const switchOf = (label: string): HTMLInputElement =>
+  document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+
+/** Whether the switch named so reads on. */
+const on = (label: string): boolean => switchOf(label).checked
+
+/** Whether the switch or the control named so is held from a press. */
+const held = (label: string): boolean =>
+  document.querySelector(`input[aria-label="${label}"]`) != null
+    ? switchOf(label).disabled
+    : disabled(label)
+
+describe('a league’s use of a venue it does not own', () => {
+  afterEach(unmount)
+  const VENUE = 'Use this venue for scheduling'
+
+  it('uses a venue with one field through the venue’s one switch, above the claim text', async () => {
+    for (const name of ['Main field', 'North Diamond']) {
+      const field = venueField({ id: 'fld_main', name, sizes: [] })
+      const { client, writes, reads } = usingClient(
+        venueDetail({ fields: [field], rights: claimer(), uses: [use('a')] })
+      )
+      const opened: unknown[][] = []
+      const toast = toasts()
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={(...args) => opened.push(args)}
+          onClaimed={() => undefined}
+          onNotice={toast.handleNotice}
+        />
+      )
+      // Off until the league turns it on, in a card above the claim text.
+      expect(on(VENUE), name).equals(false)
+      expect(text()).includes(CLAIM_TEXT)
+      expect(before(find(VENUE)!, lineOf(CLAIM_TEXT))).equals(true)
+      expect(before(find(VENUE)!, find(`Open ${name}`)!)).equals(true)
+      expect(hasLabel('League')).equals(false)
+      // Its field's row has no switch, keeps its chevron and opens it, for
+      // the admin's one league.
+      expect(hasLabel(`Use ${name} for scheduling`)).equals(false)
+      expect(find(`Open ${name}`)!.textContent).includes('chevron_right')
+      await press(`Open ${name}`)
+      expect(opened).deep.equals([['ven_demo', 'fld_main', 'lea_a']])
+      // On from the press, held still while it saves.
+      await press(VENUE)
+      expect(on(VENUE)).equals(true)
+      expect(held(VENUE)).equals(true)
+      expect(writes.map(write => write.args)).deep.equals([
+        ['lea_a', 'ven_demo', turned('fld_main', true)]
+      ])
+      await writes[0].answer(use('a', ['fld_main']))
+      expect(on(VENUE)).equals(true)
+      expect(held(VENUE)).equals(false)
+      await press(VENUE)
+      expect(writes[1].args).deep.equals([
+        'lea_a',
+        'ven_demo',
+        turned('fld_main', false)
+      ])
+      await writes[1].answer(use('a'))
+      expect(on(VENUE)).equals(false)
+      // The switch is its own answer, and neither screen reads the setup.
+      expect(toast.shown).deep.equals([])
+      expect(reads).deep.equals([])
+      await unmount()
+    }
+    // A field the league uses reads on.
+    const used = usingClient(
+      venueDetail({
+        fields: [venueField()],
+        rights: claimer(),
+        uses: [use('a', ['fld_one'])]
+      })
+    )
+    await mount(
+      <VenueScreen
+        client={used.client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(on(VENUE)).equals(true)
+  })
+
+  it('gives each field of a venue with two its own switch, each sending its own field turned on or off', async () => {
+    const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    const { client, writes } = usingClient(
+      venueDetail({ fields: two, uses: [use('a', ['fld_two'])] })
+    )
+    const opened: unknown[][] = []
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        leagueId="lea_a"
+        onOpenField={(...args) => opened.push(args)}
+        onClaimed={() => undefined}
+      />
+    )
+    // Opened from the league: no venue switch, no League row, no card.
+    expect(hasLabel(VENUE)).equals(false)
+    expect(hasLabel('League')).equals(false)
+    expect(on('Use Field 1 for scheduling')).equals(false)
+    expect(on('Use Field 2 for scheduling')).equals(true)
+    // Each row still opens its field, the switch apart from it.
+    for (const [name, id] of [
+      ['Field 1', 'fld_one'],
+      ['Field 2', 'fld_two']
+    ]) {
+      const open = find(`Open ${name}`)!
+      expect(open.textContent).not.includes('chevron_right')
+      expect(open.contains(find(`Use ${name} for scheduling`)!)).equals(false)
+      await press(`Open ${name}`)
+      expect(opened.at(-1)).deep.equals(['ven_demo', id, 'lea_a'])
+    }
+    await press('Use Field 1 for scheduling')
+    expect(on('Use Field 1 for scheduling')).equals(true)
+    expect(held('Use Field 2 for scheduling')).equals(true)
+    await writes[0].answer(use('a', ['fld_one', 'fld_two']))
+    await press('Use Field 2 for scheduling')
+    await writes[1].answer(use('a', ['fld_one']))
+    expect(writes.map(write => write.args)).deep.equals([
+      ['lea_a', 'ven_demo', turned('fld_one', true)],
+      ['lea_a', 'ven_demo', turned('fld_two', false)]
+    ])
+    expect(on('Use Field 1 for scheduling')).equals(true)
+    expect(on('Use Field 2 for scheduling')).equals(false)
+  })
+
+  it('gives the venue’s switch back to its field once a venue with two has one left', async () => {
+    const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    const { client } = usingClient(
+      venueDetail({ fields: two, uses: [use('a', ['fld_two'])] }),
+      venueDetail({ fields: [two[1]], uses: [use('a', ['fld_two'])] })
+    )
+    await mount(
+      <CoverableScene>
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          leagueId="lea_a"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      </CoverableScene>
+    )
+    expect(hasLabel(VENUE)).equals(false)
+    await coverAndReveal()
+    await settle()
+    expect(hasLabel('Use Field 2 for scheduling')).equals(false)
+    expect(on(VENUE)).equals(true)
+    expect(find('Open Field 2')!.textContent).includes('chevron_right')
+  })
+
+  it('shows no switch on a venue with no field, a place not yet in the registry, or a venue the league owns', async () => {
+    const empty = usingClient(
+      venueDetail({ rights: claimer(), uses: [use('a')] })
+    )
+    await mount(
+      <VenueScreen
+        client={empty.client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(text()).includes(CLAIM_TEXT)
+    expect(hasLabel(VENUE)).equals(false)
+    await unmount()
+    const place = venueDetail({
+      id: null,
+      fields: [venueField()],
+      rights: claimer(),
+      uses: [use('a')]
+    })
+    await mount(
+      <VenueScreen
+        client={
+          { venueForPlace: async () => place } as unknown as TeamStationClient
+        }
+        placeId="example-park"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(text()).includes('Unclaimed')
+    expect(hasLabel(VENUE)).equals(false)
+    await unmount()
+    // The owner's venue, opened with no league, opens a field for none.
+    const opened: unknown[][] = []
+    const owned = usingClient(
+      venueDetail({ fields: [venueField()], rights: owner(), uses: [] })
+    )
+    await mount(
+      <VenueScreen
+        client={owned.client}
+        venueId="ven_demo"
+        onOpenField={(...args) => opened.push(args)}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(hasLabel(VENUE)).equals(false)
+    expect(hasLabel('Use Field 1 for scheduling')).equals(false)
+    await press('Open Field 1')
+    expect(opened).deep.equals([['ven_demo', 'fld_one', undefined]])
+  })
+
+  it('picks the league whose use the switches show and write, for an admin of two opened from neither', async () => {
+    const { client, writes } = usingClient(
+      venueDetail({
+        fields: [venueField()],
+        rights: claimer(),
+        uses: [use('b', ['fld_one']), use('a')]
+      })
+    )
+    const opened: unknown[][] = []
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={(...args) => opened.push(args)}
+        onClaimed={() => undefined}
+      />
+    )
+    // The first by name, the card's first row.
+    expect(before(find('League, Demo League A')!, find(VENUE)!)).equals(true)
+    expect(on(VENUE)).equals(false)
+    await press('League, Demo League A')
+    await tapText('Demo League B')
+    expect(hasLabel('League, Demo League B')).equals(true)
+    expect(on(VENUE)).equals(true)
+    await press(VENUE)
+    expect(held('League, Demo League B')).equals(true)
+    expect(writes[0].args).deep.equals([
+      'lea_b',
+      'ven_demo',
+      turned('fld_one', false)
+    ])
+    await writes[0].answer(use('b'))
+    expect(on(VENUE)).equals(false)
+    // League A's use is as it was.
+    await press('League, Demo League B')
+    await tapText('Demo League A')
+    expect(on(VENUE)).equals(false)
+    await press('League, Demo League A')
+    await tapText('Demo League B')
+    // A field opened from here acts for the league chosen.
+    await press('Open Field 1')
+    expect(opened).deep.equals([['ven_demo', 'fld_one', 'lea_b']])
+    await unmount()
+    // Opened from a league, the screen acts for it alone.
+    const fromLeague = usingClient(
+      venueDetail({
+        fields: [venueField()],
+        rights: claimer(),
+        uses: [use('b', ['fld_one']), use('a')]
+      })
+    )
+    await mount(
+      <VenueScreen
+        client={fromLeague.client}
+        venueId="ven_demo"
+        leagueId="lea_b"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(hasLabel('League, Demo League A')).equals(false)
+    expect(hasLabel('League, Demo League B')).equals(false)
+    expect(on(VENUE)).equals(true)
+  })
+
+  it('keeps the League row alone in the card on a venue with two fields, the rows’ switches following it', async () => {
+    const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    const { client, writes } = usingClient(
+      venueDetail({
+        fields: two,
+        uses: [use('a', ['fld_one']), use('b', ['fld_two'])]
+      })
+    )
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    expect(hasLabel(VENUE)).equals(false)
+    expect(hasLabel('League, Demo League A')).equals(true)
+    expect(on('Use Field 1 for scheduling')).equals(true)
+    expect(on('Use Field 2 for scheduling')).equals(false)
+    await press('League, Demo League A')
+    await tapText('Demo League B')
+    expect(on('Use Field 1 for scheduling')).equals(false)
+    expect(on('Use Field 2 for scheduling')).equals(true)
+    await press('Use Field 1 for scheduling')
+    expect(writes[0].args).deep.equals([
+      'lea_b',
+      'ven_demo',
+      turned('fld_one', true)
+    ])
+  })
+
+  it('holds only the use controls while a use saves, and puts a refused switch back with the error', async () => {
+    const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+    const { client, writes, reads } = usingClient(
+      venueDetail({
+        fields: two,
+        rights: waiting(),
+        uses: [use('a'), use('b')]
+      })
+    )
+    await mount(
+      <VenueScreen
+        client={client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    // The switch, then Delete, side by side in the row's end.
+    const both = find('Use Field 1 for scheduling')!.parentElement!
+    let row: HTMLElement = both
+    while (!row.contains(find('Delete Field 1')!)) row = row.parentElement!
+    expect(getComputedStyle(row).flexDirection).equals('row')
+    expect(row.contains(find('Open Field 1')!)).equals(false)
+    expect(
+      before(find('Use Field 1 for scheduling')!, find('Delete Field 1')!)
+    ).equals(true)
+    await press('Use Field 1 for scheduling')
+    for (const label of [
+      'Use Field 1 for scheduling',
+      'Use Field 2 for scheduling',
+      'League, Demo League A'
+    ])
+      expect(held(label), label).equals(true)
+    // Nothing else waits on it.
+    expect(held('Delete Field 1')).equals(false)
+    expect(held('Delete Field 2')).equals(false)
+    expect(busyButtons()).deep.equals([])
+    await writes[0].answer(new Error('Only a league admin can do that.'))
+    expect(on('Use Field 1 for scheduling')).equals(false)
+    expect(held('Use Field 1 for scheduling')).equals(false)
+    expect(document.querySelector('[role="alert"]')!.textContent).equals(
+      'Only a league admin can do that.'
+    )
+    expect(reads).deep.equals([])
+    await unmount()
+    // A claimant's Claim is not busy while a use saves.
+    const claiming = usingClient(
+      venueDetail({
+        fields: [venueField()],
+        rights: claimer(),
+        uses: [use('a')]
+      })
+    )
+    await mount(
+      <VenueScreen
+        client={claiming.client}
+        venueId="ven_demo"
+        onOpenField={() => undefined}
+        onClaimed={() => undefined}
+      />
+    )
+    await press(VENUE)
+    expect(busyButtons()).deep.equals([])
+    expect(held('Claim')).equals(false)
+    await claiming.writes[0].answer(use('a', ['fld_one']))
+    expect(on(VENUE)).equals(true)
+  })
+
+  it('keeps the use answered over a Delete that read the old use, in either order', async () => {
+    const three = [
+      venueField(),
+      venueField({ id: 'fld_two', name: 'Field 2' }),
+      venueField({ id: 'fld_three', name: 'Field 3' })
+    ]
+    const start = venueDetail({
+      fields: three,
+      rights: waiting(),
+      uses: [use('a')]
+    })
+    // The Delete answers the venue it read before the use was saved.
+    const deleted = { ...start, fields: three.slice(0, 2) }
+    for (const useFirst of [true, false]) {
+      const { client, writes, others } = usingClient(start)
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          leagueId="lea_a"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+      await press('Delete Field 3')
+      await tapText('Delete')
+      await press('Use Field 1 for scheduling')
+      expect(others.map(other => other.args)).deep.equals([
+        ['deleteField', 'ven_demo', 'fld_three']
+      ])
+      expect(writes[0].args).deep.equals([
+        'lea_a',
+        'ven_demo',
+        turned('fld_one', true)
+      ])
+      if (useFirst) {
+        await writes[0].answer(use('a', ['fld_one']))
+        await others[0].answer(deleted)
+      } else {
+        await others[0].answer(deleted)
+        await writes[0].answer(use('a', ['fld_one']))
+      }
+      expect(hasLabel('Delete Field 3')).equals(false)
+      expect(on('Use Field 1 for scheduling'), `use first: ${useFirst}`).equals(
+        true
+      )
+      expect(on('Use Field 2 for scheduling')).equals(false)
+      await unmount()
+    }
+  })
+
+  it('keeps the use answered over a claim that read the old use, in either order, and takes a load sent after it as it is', async () => {
+    const start = venueDetail({
+      fields: [venueField()],
+      rights: claimer(),
+      uses: [use('a')]
+    })
+    for (const useFirst of [true, false]) {
+      // The reload after the claim reads the use another admin turned off.
+      const { client, writes, others } = usingClient(start, start)
+      await mount(
+        <CoverableScene>
+          <VenueScreen
+            client={client}
+            venueId="ven_demo"
+            onOpenField={() => undefined}
+            onClaimed={() => undefined}
+          />
+        </CoverableScene>
+      )
+      await press('Claim')
+      await press(VENUE)
+      expect(others.map(other => other.args)).deep.equals([
+        ['claimVenue', 'ven_demo', 'lea_a']
+      ])
+      if (useFirst) {
+        await writes[0].answer(use('a', ['fld_one']))
+        await others[0].answer(start)
+      } else {
+        await others[0].answer(start)
+        await writes[0].answer(use('a', ['fld_one']))
+      }
+      expect(on(VENUE), `use first: ${useFirst}`).equals(true)
+      // A load that went after the use answer came read after it was saved.
+      await coverAndReveal()
+      await settle()
+      expect(on(VENUE)).equals(false)
+      await unmount()
+    }
   })
 })

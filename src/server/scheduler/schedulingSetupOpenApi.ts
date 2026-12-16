@@ -1,4 +1,4 @@
-import { FIELD_SIZES } from '../../common/venues'
+import { FIELD_SIZES, MAX_VENUE_USE_FIELDS } from '../../common/venues'
 import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
 
 export const weeklyHours = {
@@ -288,7 +288,54 @@ export function schedulingSetupPaths(
     },
     ...errors
   }
+  const venueUse = {
+    type: 'object',
+    required: ['leagueId', 'leagueName', 'fieldIds'],
+    properties: {
+      leagueId: { type: 'string' },
+      leagueName: { type: 'string' },
+      fieldIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'The venue’s live fields the league uses, in the venue’s order'
+      }
+    }
+  }
   return {
+    '/leagues/{leagueId}/venues/{venueId}/use': {
+      put: {
+        summary: 'Turn a venue’s fields on or off for the league’s scheduling',
+        security: [{ bearer: [] }],
+        description:
+          'For a league admin, on a venue whose claims do not count for the league (409 otherwise: its fields are the league’s already). The change, not the venue’s whole list, so a list read before another admin’s change cannot undo it: addedFieldIds join the league’s added fields, removedFieldIds leave them and the league’s run choice, and every other field of the venue stays as the league has it. A removed field, listed or not, also leaves every season’s game and practice fields. Each field must be a live field of this venue, and none in both lists; with neither, it answers the use as it stands.',
+        parameters: [pathId('leagueId'), pathId('venueId')],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            addedFieldIds: {
+              type: 'array',
+              maxItems: MAX_VENUE_USE_FIELDS,
+              items: { type: 'string' },
+              description: 'The venue’s fields the league turns on'
+            },
+            removedFieldIds: {
+              type: 'array',
+              maxItems: MAX_VENUE_USE_FIELDS,
+              items: { type: 'string' },
+              description: 'The venue’s fields the league turns off'
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description: 'The league’s use of the venue.',
+            content: { 'application/json': { schema: venueUse } }
+          },
+          ...errors
+        }
+      }
+    },
     '/seasons/{seasonId}/practice-settings': {
       get: {
         summary: 'Read a season’s practice settings',
@@ -299,8 +346,21 @@ export function schedulingSetupPaths(
       put: {
         summary: 'Replace a season’s practice settings',
         security: [{ bearer: [] }],
+        description:
+          'For an admin of the season’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the season does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it.',
         parameters: [pathId('seasonId')],
-        requestBody: jsonBody(practiceSettings),
+        requestBody: jsonBody({
+          ...practiceSettings,
+          properties: {
+            ...practiceSettings.properties,
+            addedFieldIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'The fields the caller added since its last answer, which join the league’s list. Not stored. Left out, every chosen field joins it.'
+            }
+          }
+        }),
         responses: practiceResponse(savedPractices)
       }
     },
@@ -354,7 +414,7 @@ export function schedulingSetupPaths(
         summary: 'Choose the seasons and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Seasons must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every season of the league (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it. With addedFieldIds alone, as older clients send it, the list is replaced. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. Seasons must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every season of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
@@ -400,7 +460,7 @@ export function schedulingSetupPaths(
               maxItems: 100,
               items: { type: 'string' },
               description:
-                'Added fields to take off the list and off the league’s seasons. Given, addedFieldIds only adds.'
+                'Added fields to take off the list and off the game and practice fields of the league’s seasons. Given, addedFieldIds only adds.'
             }
           }
         }),

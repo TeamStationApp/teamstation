@@ -170,15 +170,20 @@ describe('api client scheduling setup', () => {
       timedBlackouts: []
     }
     const reply = { ...saved, selectedFields: [] }
-    const { api, calls } = client([reply, saved])
+    const { api, calls } = client([reply, saved, saved])
     expect(await api.practiceSettings('season/id')).deep.equals(reply)
     expect(await api.savePracticeSettings('season/id', saved)).deep.equals(
       saved
     )
+    // A screen names the fields it added since its last answer.
+    expect(
+      await api.savePracticeSettings('season/id', saved, ['fld/1'])
+    ).deep.equals(saved)
     const path = '/api/v1/seasons/season%2Fid/practice-settings'
     expect(calls).deep.equals([
       ['GET', path, undefined],
-      ['PUT', path, saved]
+      ['PUT', path, saved],
+      ['PUT', path, { ...saved, addedFieldIds: ['fld/1'] }]
     ])
   })
 

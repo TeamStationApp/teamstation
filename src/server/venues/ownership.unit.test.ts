@@ -4,7 +4,7 @@ import { describe, it } from 'mocha'
 import type { VenueRights } from '../../common/venues'
 import { withQueryReplies } from '../../test/queryReplies'
 import type { Actor } from '../auth/sessions'
-import { type ClaimRow, venueRights } from './ownership'
+import { type ClaimRow, endClaim, venueRights } from './ownership'
 
 const NOW = new Date('2027-03-01T12:00:00Z')
 const clock = { now: () => NOW }
@@ -115,5 +115,204 @@ describe('who owns a venue', () => {
   it('is nobody for a place with no venue yet', async () => {
     const none = await rights([], { isAdmin: true, venueId: null })
     expect([none.canEdit, none.owns]).deep.equals([false, false])
+  })
+})
+
+describe('a league’s claim ending', () => {
+  /** The venue's live fields, in its order. */
+  const FIELDS = ['fld_diamond', 'fld_annex', 'fld_pond']
+  const ending = claim('home', 'approved')
+
+  interface Ended {
+    answer?: ClaimRow
+    /** The advisory lock keys, in the order taken. */
+    locks: string[]
+    statements: string[]
+    /** The league's added fields, when its setup row is written. */
+    listed?: unknown
+    /** The parameters of each season settings read. */
+    seasonReads: unknown[][]
+  }
+
+  /**
+   * An admin of the home league leaves its claim on the venue. `kept` are
+   * the league's live claims on it once this one has ended; `games` and
+   * `practices` the venue's fields its seasons choose for each.
+   */
+  async function leave({
+    kept = [],
+    games = [],
+    practices = [],
+    setup
+  }: {
+    kept?: ClaimRow[]
+    games?: string[]
+    practices?: string[]
+    setup?: { added_field_ids: string[]; field_ids: string[] }
+  }): Promise<Ended> {
+    const actor: Actor = {
+      userId: 'usr_ruth',
+      sessionId: 'ses_demo',
+      isAdmin: false,
+      scopes: []
+    }
+    const ended: Ended = { locks: [], statements: [], seasonReads: [] }
+    await withQueryReplies(
+      query => {
+        const { sql } = query
+        ended.statements.push(sql)
+        if (sql.includes('pg_advisory_xact_lock')) {
+          ended.locks.push(...(query.parameters[0] as string[]))
+          return []
+        }
+        if (sql.includes('from "venues"')) return [{ id: 'ven_demo' }]
+        if (sql.includes('from "users"'))
+          return [
+            {
+              id: actor.userId,
+              is_admin: false,
+              disabled_at: null,
+              merged_into: null,
+              login_enabled: true
+            }
+          ]
+        if (sql.includes('from "scope_roles"'))
+          return [
+            {
+              user_id: actor.userId,
+              scope_type: 'league',
+              scope_id: 'lea_home',
+              role: 'admin'
+            }
+          ]
+        // Settling matures nothing; ending answers the claim as left.
+        if (sql.startsWith('update "venue_claims"'))
+          return sql.includes('"decided_by"')
+            ? [{ ...ending, status: 'left', decided_by: actor.userId }]
+            : []
+        if (sql.includes('from "venue_claims"')) {
+          if (!sql.includes('"league_id"')) return [ending]
+          expect(query.parameters.slice(0, 2)).deep.equals([
+            'ven_demo',
+            'lea_home'
+          ])
+          return kept
+        }
+        if (sql.includes('from "venue_fields"')) {
+          expect(query.parameters).deep.equals(['ven_demo'])
+          return FIELDS.map(id => ({ id }))
+        }
+        for (const [table, chosen] of [
+          ['season_schedule_settings', games],
+          ['season_practice_settings', practices]
+        ] as const)
+          if (sql.includes(`from "${table}"`)) {
+            // Only the league's seasons, and only those choosing one of
+            // the venue's fields.
+            expect(sql).includes(
+              'season_id in (select id from seasons where league_id = $1)'
+            )
+            expect(sql).includes('field_ids && $2::text[]')
+            ended.seasonReads.push(query.parameters as unknown[])
+            return chosen.map(id => ({ field_id: id }))
+          }
+        if (sql.startsWith('select "added_field_ids", "field_ids"')) {
+          expect(sql).includes('where "league_id" = $1')
+          return setup == null ? [] : [setup]
+        }
+        if (sql.startsWith('insert into "league_schedule_setups"')) {
+          expect(sql).includes('on conflict ("league_id") do update')
+          ended.listed = query.parameters[1]
+          return []
+        }
+        return []
+      },
+      async db => {
+        ended.answer = await endClaim(db, actor, 'ven_demo', ending.id, clock)
+      }
+    )
+    return ended
+  }
+  const setupWrites = (ended: Ended): string[] =>
+    ended.statements.filter(sql => sql.includes('"league_schedule_setups"'))
+
+  it('lists the venue’s fields the league’s seasons choose, for games or practices, keeping its list', async () => {
+    const ended = await leave({
+      games: ['fld_diamond'],
+      practices: ['fld_pond'],
+      setup: { added_field_ids: ['fld_elsewhere'], field_ids: ['fld_run'] }
+    })
+    expect(ended.listed).deep.equals([
+      'fld_elsewhere',
+      'fld_diamond',
+      'fld_pond'
+    ])
+    // The setup lock after the venue's; the answer is the claim, as before.
+    expect(ended.locks).deep.equals([
+      'venue:ven_demo',
+      'schedule-setup:lea_home'
+    ])
+    expect(ended.answer).deep.include({ id: ending.id, status: 'left' })
+    expect(ended.seasonReads).deep.equals([
+      ['lea_home', FIELDS, FIELDS],
+      ['lea_home', FIELDS, FIELDS]
+    ])
+    // A league with no setup row yet gets one listing them.
+    const fresh = await leave({
+      games: ['fld_annex'],
+      practices: ['fld_annex']
+    })
+    expect(fresh.listed).deep.equals(['fld_annex'])
+  })
+
+  it('lists nothing while another claim of the league on the venue counts', async () => {
+    const coOwner = { ...claim('home', 'approved', 'coOwner'), id: 'vcl_more' }
+    const matured = {
+      ...claim('home', 'pending'),
+      id: 'vcl_more',
+      approves_at: NOW
+    }
+    for (const other of [coOwner, matured]) {
+      const ended = await leave({ kept: [other], games: ['fld_diamond'] })
+      expect(ended.locks).deep.equals(['venue:ven_demo'])
+      expect(
+        ended.statements.some(sql => sql.includes('"venue_fields"'))
+      ).equals(false)
+      expect(ended.listed).equals(undefined)
+      expect(ended.answer).deep.include({ status: 'left' })
+    }
+    // One still waiting its seven days does not count: the fields join.
+    const waiting = { ...claim('home', 'pending'), id: 'vcl_more' }
+    expect(
+      (await leave({ kept: [waiting], games: ['fld_diamond'] })).listed
+    ).deep.equals(['fld_diamond'])
+  })
+
+  it('writes nothing when no season of the league chooses one of the venue’s fields', async () => {
+    const ended = await leave({
+      setup: { added_field_ids: ['fld_elsewhere'], field_ids: [] }
+    })
+    expect(ended.seasonReads).length(2)
+    expect(setupWrites(ended)).deep.equals([])
+    expect(ended.answer).deep.include({ status: 'left' })
+  })
+
+  it('does not list again a field either of the league’s lists holds', async () => {
+    const some = await leave({
+      games: ['fld_diamond', 'fld_annex'],
+      practices: ['fld_pond', 'fld_diamond'],
+      setup: { added_field_ids: ['fld_diamond'], field_ids: ['fld_annex'] }
+    })
+    expect(some.listed).deep.equals(['fld_diamond', 'fld_pond'])
+    const all = await leave({
+      games: ['fld_diamond', 'fld_annex'],
+      practices: ['fld_pond'],
+      setup: {
+        added_field_ids: ['fld_pond', 'fld_diamond'],
+        field_ids: ['fld_annex']
+      }
+    })
+    expect(all.listed).equals(undefined)
+    expect(setupWrites(all)).length(1)
   })
 })

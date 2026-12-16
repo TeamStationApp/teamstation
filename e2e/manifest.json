@@ -52730,6 +52730,80 @@
       "file": "e2e/tests/schedule/auto-scheduler/venue-claims.e2e.ts"
     },
     {
+      "id": "schedule/auto-scheduler/venue-use#field-switches",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
+      "id": "schedule/auto-scheduler/venue-use#unclaimed-venue",
+      "title": "A league uses a venue it has not claimed through its fields, for games and practices, and stops using one field at a time",
+      "kind": "e2e",
+      "covers": [
+        "src/app/screens/VenueScreen.tsx",
+        "src/app/screens/FieldScreen.tsx",
+        "src/server/routes/schedulingSetup.ts",
+        "src/server/scheduler/setup.ts",
+        "src/server/scheduler/practiceSettings.ts",
+        "src/server/venues/venues.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "auto-scheduler-season"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 20,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "schedule/auto-scheduler/venue-use",
+      "file": "e2e/tests/schedule/auto-scheduler/venue-use.e2e.ts"
+    },
+    {
       "id": "schedule/auto-scheduler/week-parts#grid-saves-maximums",
       "title": "A season’s weekday and weekend maximums are saved from the grid and hold for every build, edit and publication",
       "kind": "e2e",

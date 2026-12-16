@@ -367,6 +367,125 @@ export const asVenueRights = asObject({
 })
 export type VenueRights = ReturnType<typeof asVenueRights>
 
+/**
+ * A league's use of a venue it does not own: the venue's live fields it
+ * lists for scheduling, in its added fields or its run's chosen fields.
+ */
+export const asVenueUse = asObject({
+  leagueId: asString,
+  leagueName: asString,
+  fieldIds: asArray(asString)
+})
+export type VenueUse = ReturnType<typeof asVenueUse>
+
+/** Leagues' uses of a venue, by the league's name. */
+export function byLeagueName(uses: readonly VenueUse[]): VenueUse[] {
+  return [...uses].sort((a, b) => {
+    const byName = a.leagueName.localeCompare(b.leagueName)
+    return byName !== 0 ? byName : a.leagueId.localeCompare(b.leagueId)
+  })
+}
+
+/**
+ * The league whose use of a venue a screen shows and writes: the one it was
+ * opened from, or, opened from no league, the one chosen among the person's,
+ * the first by name until they choose. None for a league that owns the
+ * venue, or a person who runs no league that does not.
+ */
+export function actingUse(
+  uses: readonly VenueUse[],
+  routeLeagueId: string | undefined,
+  chosenLeagueId: string | undefined
+): VenueUse | undefined {
+  if (routeLeagueId != null)
+    return uses.find(use => use.leagueId === routeLeagueId)
+  return (
+    uses.find(use => use.leagueId === chosenLeagueId) ?? byLeagueName(uses)[0]
+  )
+}
+
+/** A venue with one league's use of it as answered. */
+export function withUse<Venue extends { uses: VenueUse[] }>(
+  venue: Venue,
+  use: VenueUse
+): Venue {
+  return {
+    ...venue,
+    uses: venue.uses.map(item => (item.leagueId === use.leagueId ? use : item))
+  }
+}
+
+/**
+ * Each league's last use answer, kept apart from a screen's record of the
+ * venue, which a request read before the use was saved can answer with the
+ * old use. Every request that answers the venue is stamped as it goes, and
+ * the record it answers takes each use answer that came after it went; a
+ * request that went after an answer came read after that use was saved.
+ */
+export interface KeptUses {
+  /** A request that answers the venue goes: its stamp. */
+  stamp: () => number
+  /** A league's use as a use write answered it. */
+  keep: (use: VenueUse) => void
+  /** The venue a request stamped `went` answered, every later use laid over. */
+  over: <Venue extends { uses: VenueUse[] }>(
+    venue: Venue,
+    went: number
+  ) => Venue
+}
+
+/** A screen's kept use answers, none yet. */
+export function keptUses(): KeptUses {
+  let gone = 0
+  const kept = new Map<string, { use: VenueUse; came: number }>()
+  return {
+    stamp: () => ++gone,
+    keep: use => {
+      kept.set(use.leagueId, { use, came: gone })
+    },
+    over: (venue, went) => {
+      let next = venue
+      for (const { use, came } of kept.values())
+        if (went <= came) next = withUse(next, use)
+      return next
+    }
+  }
+}
+
+/** The most fields one venue use names, on and off each. */
+export const MAX_VENUE_USE_FIELDS = 100
+
+/**
+ * What `PUT /leagues/:leagueId/venues/:venueId/use` takes: the venue's
+ * fields the league turns on and those it turns off, each at most once and
+ * none in both. Every other field of the venue stays as the league has it;
+ * neither answers the use as it stands.
+ */
+export function asVenueUseChoice(raw: unknown): {
+  addedFieldIds: string[]
+  removedFieldIds: string[]
+} {
+  if (!isRecord(raw)) throw new TypeError('Choose the venue’s fields to use')
+  const list = (value: unknown): string[] => {
+    if (value === undefined) return []
+    if (
+      !Array.isArray(value) ||
+      value.some(id => typeof id !== 'string' || id === '')
+    )
+      throw new TypeError('Choose the venue’s fields to use')
+    if (value.length > MAX_VENUE_USE_FIELDS)
+      throw new TypeError(
+        `Choose at most ${MAX_VENUE_USE_FIELDS} fields of the venue`
+      )
+    return [...new Set(value as string[])]
+  }
+  const addedFieldIds = list(raw.addedFieldIds)
+  const removedFieldIds = list(raw.removedFieldIds)
+  if (addedFieldIds.some(id => removedFieldIds.includes(id)))
+    throw new TypeError('Turn each field on or off, not both')
+  return { addedFieldIds, removedFieldIds }
+}
+
 export const asVenueDetail = asObject({
   id: asNullable(asString),
   placeId: asString,
@@ -384,6 +503,12 @@ export const asVenueDetail = asObject({
   claims: asArray(asVenueClaim),
   fields: asArray(asVenueField),
   rights: asVenueRights,
-  map: asVenueMap
+  map: asVenueMap,
+  /**
+   * For each league the caller administers that does not own the venue, by
+   * name, its use of the venue's fields. An answer from before it was sent
+   * reads none.
+   */
+  uses: asOptional(asArray(asVenueUse), [])
 })
 export type VenueDetail = ReturnType<typeof asVenueDetail>

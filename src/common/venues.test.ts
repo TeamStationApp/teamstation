@@ -9,10 +9,12 @@ import {
   asVenueChanges,
   asVenueDetail,
   asVenueMap,
+  asVenueUseChoice,
   asWeeklyHours,
   blackoutRanges,
   FIELD_SIZES,
   fieldSizeLabel,
+  keptUses,
   MAIN_FIELD,
   namedByVenue,
   placeLabel,
@@ -305,11 +307,81 @@ describe('venue cleaners', () => {
     expect(detail.rights.claimBlocked).equals(null)
     // An answer cached before the server sent it.
     expect(detail.rights.owns).equals(false)
+    expect(detail.uses).deep.equals([])
     expect(detail.map).deep.equals({
       latitude: 40,
       longitude: -75,
       googleMapsApiKey: undefined
     })
+  })
+
+  it('reads the fields of a venue a league turns on and off, once each', () => {
+    const none = { addedFieldIds: [], removedFieldIds: [] }
+    expect(asVenueUseChoice({})).deep.equals(none)
+    expect(
+      asVenueUseChoice({ addedFieldIds: [], removedFieldIds: [] })
+    ).deep.equals(none)
+    expect(
+      asVenueUseChoice({ addedFieldIds: ['fld_one', 'fld_two', 'fld_one'] })
+    ).deep.equals({
+      addedFieldIds: ['fld_one', 'fld_two'],
+      removedFieldIds: []
+    })
+    expect(
+      asVenueUseChoice({
+        addedFieldIds: ['fld_one'],
+        removedFieldIds: ['fld_two', 'fld_two']
+      })
+    ).deep.equals({ addedFieldIds: ['fld_one'], removedFieldIds: ['fld_two'] })
+    for (const body of [
+      null,
+      { addedFieldIds: 'fld_one' },
+      { removedFieldIds: [1] },
+      { addedFieldIds: [''] },
+      { addedFieldIds: null }
+    ])
+      fails(() => asVenueUseChoice(body), 'Choose the venue’s fields to use')
+    const many = Array.from({ length: 101 }, (_, i) => `fld_${i}`)
+    for (const body of [{ addedFieldIds: many }, { removedFieldIds: many }])
+      fails(
+        () => asVenueUseChoice(body),
+        'Choose at most 100 fields of the venue'
+      )
+    fails(
+      () =>
+        asVenueUseChoice({
+          addedFieldIds: ['fld_one', 'fld_two'],
+          removedFieldIds: ['fld_two']
+        }),
+      'Turn each field on or off, not both'
+    )
+  })
+
+  it('lays each league’s last use answer over a venue read before it came, and over none read after', () => {
+    const kept = keptUses()
+    const venue = {
+      uses: [
+        { leagueId: 'lea_a', leagueName: 'Demo League A', fieldIds: [] },
+        { leagueId: 'lea_b', leagueName: 'Demo League B', fieldIds: [] }
+      ]
+    }
+    const before = kept.stamp()
+    // No answer kept yet: the venue as it was read.
+    expect(kept.over(venue, before)).equals(venue)
+    const during = kept.stamp()
+    const a = { ...venue.uses[0], fieldIds: ['fld_one'] }
+    kept.keep(a)
+    const after = kept.stamp()
+    for (const went of [before, during])
+      expect(kept.over(venue, went).uses).deep.equals([a, venue.uses[1]])
+    expect(kept.over(venue, after)).equals(venue)
+    // A later answer of the same league replaces it; another league's joins.
+    const off = { ...a, fieldIds: [] }
+    const b = { ...venue.uses[1], fieldIds: ['fld_two'] }
+    kept.keep(off)
+    kept.keep(b)
+    expect(kept.over(venue, after).uses).deep.equals([off, b])
+    expect(kept.over(venue, kept.stamp())).equals(venue)
   })
 
   it('reads the venue map as a point and Google’s key, with no tiles', () => {

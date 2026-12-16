@@ -7,12 +7,17 @@ import type { TimedBlackout } from '../../common/blackouts'
 import { openAllDay } from '../../common/fieldAvailability'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
+  actingUse,
+  byLeagueName,
   FIELD_SIZES,
   type FieldSize,
   fieldSizeLabel,
+  keptUses,
   MAIN_FIELD,
   type VenueDetail,
-  type VenueField
+  type VenueField,
+  type VenueUse,
+  withUse
 } from '../../common/venues'
 import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
@@ -36,6 +41,8 @@ import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { SegmentedPill } from '../components/SegmentedPill'
+import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
@@ -54,6 +61,12 @@ type FieldChange = Partial<{
   blackouts: string[]
   timedBlackouts: TimedBlackout[]
 }>
+
+/**
+ * The part of the venue a field's save writes: its answers set only this,
+ * and a load's or a use write's only the rest.
+ */
+const FIELD_PARTS: ReadonlyArray<keyof VenueDetail> = ['fields']
 
 /** The venue with a change of one field made; a photo shows once saved. */
 function withField(
@@ -147,8 +160,15 @@ export function FieldScreen({
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
   const [savingName, setSavingName] = useState(false)
+  // The field's use write, shown from the press, outside the field's queue.
+  const [usingWrite, setUsingWrite] = useState<VenueUse | null>(null)
+  // Each league's last use answer, laid over a load's answer to a request
+  // that went before it came.
+  const [kept] = useState(keptUses)
+  const [chosenLeague, setChosenLeague] = useState<string>()
   // Every write of the field, one at a time, over the venue it answers.
   const queue = useLatestSave<VenueDetail, FieldChange>({
+    keys: FIELD_PARTS,
     apply: (record, change) => withField(record, fieldId, change),
     send: async change => await client.updateField(venueId, fieldId, change),
     onSend: () => {
@@ -177,17 +197,18 @@ export function FieldScreen({
     const current = begin()
     setError('')
     const since = mark()
+    const went = kept.stamp()
     client.venue(venueId).then(
       found => {
         if (!current()) return
-        outside(found, since)
+        outside(kept.over(found, went), since)
         setName(found.fields.find(field => field.id === fieldId)?.name ?? '')
       },
       () => {
         if (current()) setError('The field could not load. Try again.')
       }
     )
-  }, [client, venueId, fieldId, revision, begin, mark, outside])
+  }, [client, venueId, fieldId, revision, begin, mark, outside, kept])
   const venue = queue.latest
   const field: VenueField | undefined = venue?.fields.find(
     item => item.id === fieldId
@@ -246,6 +267,51 @@ export function FieldScreen({
     longitude: venue.map.longitude
   }
   const ownHours = ownsHours(field)
+  // The league the field acts for, as its venue would: the route's, else the
+  // one its League row shows. None for a league that owns the venue.
+  const acting = actingUse(venue.uses, leagueId, chosenLeague)
+  const leagueRow = leagueId == null && venue.uses.length > 1
+  const usedIds =
+    usingWrite != null && usingWrite.leagueId === acting?.leagueId
+      ? usingWrite.fieldIds
+      : (acting?.fieldIds ?? [])
+  // The switch sends this field turned on or off, never the list it read,
+  // so a field of the venue another admin listed since stays listed.
+  const setFieldUsed = (on: boolean): void => {
+    if (acting == null) return
+    const asked = {
+      ...acting,
+      fieldIds: venue.fields
+        .map(item => item.id)
+        .filter(id => (id === fieldId ? on : usedIds.includes(id)))
+    }
+    setUsingWrite(asked)
+    setError('')
+    client
+      .saveVenueUse(acting.leagueId, venueId, {
+        addedFieldIds: on ? [fieldId] : [],
+        removedFieldIds: on ? [] : [fieldId]
+      })
+      .then(
+        answer => {
+          // Kept for a load read before it, and taken over the record held
+          // now. A field save in flight sets only the fields when it
+          // answers, so it never puts the old use back.
+          kept.keep(answer)
+          const held = snapshot()
+          if (held != null) outside(withUse(held, answer), mark())
+          setUsingWrite(null)
+        },
+        (failure: unknown) => {
+          setUsingWrite(null)
+          setError(
+            failure instanceof Error && failure.message !== ''
+              ? failure.message
+              : 'That could not be saved. Try again.'
+          )
+        }
+      )
+  }
   // An owner sets the field up in steps; anyone else sees the same sections
   // unnumbered.
   const steps = stepNumbers(
@@ -299,6 +365,31 @@ export function FieldScreen({
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
+        )}
+        {acting != null && (
+          // The venue's use card, for this field: no header, not a step.
+          <CardThemeScope>
+            <ListCard>
+              {leagueRow && (
+                <SettingChoiceRow
+                  label="League"
+                  options={byLeagueName(venue.uses).map(use => ({
+                    id: use.leagueId,
+                    label: use.leagueName
+                  }))}
+                  selected={acting.leagueId}
+                  disabled={usingWrite != null}
+                  onSelect={setChosenLeague}
+                />
+              )}
+              <SettingToggleRow
+                label="Use this field for scheduling"
+                value={usedIds.includes(fieldId)}
+                disabled={usingWrite != null}
+                onChange={setFieldUsed}
+              />
+            </ListCard>
+          </CardThemeScope>
         )}
         {editable && (
           <View style={styles.section}>
@@ -474,6 +565,9 @@ export function FieldScreen({
             key={`${leagueId}:${fieldId}`}
             client={client}
             leagueId={leagueId}
+            leagueName={
+              venue.uses.find(use => use.leagueId === leagueId)?.leagueName
+            }
             fieldId={fieldId}
             fieldWindows={fieldWindows}
             scrollToKeyboard={scrollToKeyboard}
@@ -488,19 +582,28 @@ export function FieldScreen({
 const LeagueHoursSection = React.memo(function LeagueHoursSection({
   client,
   leagueId,
+  leagueName,
   fieldId,
   fieldWindows,
   scrollToKeyboard
 }: {
   client: TeamStationClient
   leagueId: string
+  /**
+   * The league's name, from the venue's use of it, which it answers only to
+   * the league's admin: given, the section asks nothing more to know it
+   * may show the league's hours.
+   */
+  leagueName?: string
   fieldId: string
   fieldWindows: WindowPeriod[]
   /** The field screen's: a week's focused field clears the keyboard. */
   scrollToKeyboard: ReturnType<typeof scrollPageToKeyboard>
 }): React.ReactElement | null {
   const styles = getStyles(useTheme())
-  const [name, setName] = useState('')
+  const [loadedName, setName] = useState('')
+  const name = leagueName ?? loadedName
+  const named = leagueName != null
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   // Every write, each the whole record built from the last answer as it
@@ -530,9 +633,13 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
   useEffect(() => {
     const current = begin()
     async function load(): Promise<void> {
-      const league = await client.group({ kind: 'league', id: leagueId })
-      if (!current() || !league.canManage) return
-      setName(league.group.name)
+      if (!named) {
+        // The whole league's detail, only to learn its name and that the
+        // viewer runs it.
+        const league = await client.group({ kind: 'league', id: leagueId })
+        if (!current() || !league.canManage) return
+        setName(league.group.name)
+      }
       const since = mark()
       const result = await client.leagueFieldHours(leagueId, fieldId)
       if (current()) outside(result, since)
@@ -541,7 +648,7 @@ const LeagueHoursSection = React.memo(function LeagueHoursSection({
     load().catch(() => {
       if (current()) setError('The league’s field hours could not load.')
     })
-  }, [begin, client, leagueId, fieldId, revision, mark, outside])
+  }, [begin, client, leagueId, named, fieldId, revision, mark, outside])
 
   function save(changes: Partial<Omit<LeagueFieldWindows, 'fieldId'>>): void {
     league.save(changes).catch(() => undefined)

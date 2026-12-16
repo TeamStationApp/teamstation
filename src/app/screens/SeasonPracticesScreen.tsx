@@ -154,6 +154,8 @@ export function SeasonPracticesScreen({
         seasonId: string
         saved: PracticeSettings
         draft: PracticeSettings
+        /** The fields its edits chose that no answer has listed yet. */
+        added: string[]
       }
     | undefined
   >(undefined)
@@ -200,7 +202,7 @@ export function SeasonPracticesScreen({
             [...setup.fields, ...selectedFields].map(field => [field.id, field])
           ).values()
         ])
-        session.current = { seasonId, saved, draft: saved }
+        session.current = { seasonId, saved, draft: saved, added: [] }
         setSettings(saved)
       })
       .catch((cause: unknown) => {
@@ -240,13 +242,24 @@ export function SeasonPracticesScreen({
       showError(cause)
       return
     }
+    // The fields an edit chose join the league's list with the save. One
+    // the screen held from before is not named, so one another admin turned
+    // off since stays off: the answer leaves it out, and so does the screen.
+    target.added = [
+      ...target.added,
+      ...next.fieldIds.filter(
+        id => !target.draft.fieldIds.includes(id) && !target.added.includes(id)
+      )
+    ]
+    const addedFieldIds = next.fieldIds.filter(id => target.added.includes(id))
     target.draft = next
     setSettings(next)
     setError('')
     count(1)
-    savePracticeDraft(client, target.seasonId, next).then(
+    savePracticeDraft(client, target.seasonId, next, addedFieldIds).then(
       saved => {
         count(-1)
+        target.added = target.added.filter(id => !saved.fieldIds.includes(id))
         target.saved = keepUnchanged(target.draft, saved)
         if (session.current === target && target.draft === next) {
           target.draft = target.saved

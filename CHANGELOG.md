@@ -17,6 +17,7 @@
 - added: Games respect timed blackout periods on venues, fields and seasons.
 - added: Every venue has at least one field: a new venue starts with a Main field, which can be renamed once the venue is claimed, and a venue's last field cannot be deleted.
 - added: League administrators can let up to four other teams of a season share a practice slot and its field, set in Step 2 of Schedule Practices: a team joins a taken slot only when no free one is left that week, and the practice preview, the season's practices step and each team's schedule summary name the teams it shares with.
+- added: League administrators can use a venue or field for scheduling without claiming it: a venue with one field has a Use this venue for scheduling switch, a venue with two or more has one on each field, and a field's screen has its own.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down

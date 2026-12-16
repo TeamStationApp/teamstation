@@ -3077,12 +3077,14 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         venueId={top.name === 'venue' ? top.venueId : undefined}
         placeId={top.name === 'venuePlace' ? top.placeId : undefined}
-        onOpenField={(venueId, fieldId) => {
+        leagueId={top.leagueId}
+        onOpenField={(venueId, fieldId, leagueId) => {
+          // The field acts for the league the venue acts for.
           push({
             name: 'venueField',
             venueId,
             fieldId,
-            ...venueLeagueContext(top.leagueId)
+            ...venueLeagueContext(leagueId)
           })
         }}
         onClaimed={venueId => {

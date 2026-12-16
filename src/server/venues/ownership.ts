@@ -10,6 +10,7 @@ import { atomic } from '../db/atomic'
 import type { Database, VenueClaimsTable } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { currentActor } from '../groups/rights'
+import { listChosenVenueFields } from '../scheduler/setup'
 
 /** How long a claim or co-owner request waits before it is approved. */
 export const CLAIM_WAIT_MS = 7 * 24 * 60 * 60 * 1000
@@ -169,17 +170,27 @@ export function decidesClaim(
   )
 }
 
-/** What the person may do with the venue. */
+/**
+ * What the person may do with the venue. `heardUsers`, when given, hears the
+ * leagues they run that may use its fields without owning it: their own
+ * (never every league, for a site administrator), less those whose claims
+ * count, and none for a place not in the registry.
+ */
 export async function venueRights(
   db: Kysely<Database>,
   actor: Actor,
   venueId: string | null,
-  clock: Clock = realClock
+  clock: Clock = realClock,
+  heardUsers?: (leagueIds: string[]) => void
 ): Promise<VenueRights> {
   const fresh = await currentActor(db, actor)
   const leagues = await administeredLeagues(db, fresh)
   const claims = venueId == null ? [] : await liveClaims(db, [venueId])
   const ownership = ownershipOf(claims, clock)
+  const owning = new Set(ownership.owners.map(claim => claim.league_id))
+  heardUsers?.(
+    venueId == null ? [] : [...leagues.ids].filter(id => !owning.has(id))
+  )
   const held = new Set(claims.map(claim => claim.league_id))
   // A site administrator claims for the leagues they run themselves.
   const mine = [...leagues.ids].filter(id => !held.has(id)).sort()
@@ -206,7 +217,7 @@ export async function venueRights(
 }
 
 /** Leagues with their names, in the order given. */
-async function leagueNames(
+export async function leagueNames(
   db: Kysely<Database>,
   ids: string[]
 ): Promise<Array<{ id: string; name: string }>> {
@@ -388,7 +399,7 @@ export async function endClaim(
     const own = leagues.ids.has(claim.league_id)
     if (!own && !fresh.isAdmin)
       throw forbidden('Only an admin of the league, or a site administrator')
-    return await trx
+    const ended = await trx
       .updateTable('venue_claims')
       .set({
         status: own ? 'left' : 'removed',
@@ -398,6 +409,19 @@ export async function endClaim(
       .where('id', '=', claim.id)
       .returningAll()
       .executeTakeFirstOrThrow()
+    // With the venue no longer the league's, the venue's fields the league's
+    // seasons choose join its list, so their use switches read on while the
+    // seasons use them. Not while another claim of the league still counts.
+    const kept = await trx
+      .selectFrom('venue_claims')
+      .selectAll()
+      .where('venue_id', '=', venueId)
+      .where('league_id', '=', claim.league_id)
+      .where('status', 'in', ['pending', 'approved'])
+      .execute()
+    if (!kept.some(other => claimCounts(other, clock)))
+      await listChosenVenueFields(trx, claim.league_id, venueId, clock)
+    return ended
   })
 }
 

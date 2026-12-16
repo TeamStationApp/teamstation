@@ -5,7 +5,11 @@ import React, { act } from 'react'
 import type { TeamStationClient } from '../../common/api'
 import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import { asGroupDetail } from '../../common/publicGroups'
-import { MAIN_FIELD, type VenueDetail } from '../../common/venues'
+import {
+  MAIN_FIELD,
+  type VenueDetail,
+  type VenueUse
+} from '../../common/venues'
 import {
   fill,
   find,
@@ -1405,5 +1409,232 @@ describe('the field screen', () => {
       { startsOn: null, endsOn: null }
     ])
     expect(find('Dates: Open all year')).not.equals(undefined)
+  })
+})
+
+/** One league's use of the venue, as the venue answers it to its admin. */
+const use = (league: 'a' | 'b', fieldIds: string[] = []): VenueUse => ({
+  leagueId: `lea_${league}`,
+  leagueName: `Demo League ${league.toUpperCase()}`,
+  fieldIds
+})
+
+const SWITCH = 'Use this field for scheduling'
+
+/** The switch named so: a checkbox on the web, its state its own. */
+const switchOf = (label: string): HTMLInputElement =>
+  document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!
+
+/** A use write's change: this one field turned on, or off. */
+const turned = (
+  fieldId: string,
+  on: boolean
+): { addedFieldIds: string[]; removedFieldIds: string[] } => ({
+  addedFieldIds: on ? [fieldId] : [],
+  removedFieldIds: on ? [] : [fieldId]
+})
+
+/**
+ * A client whose venue loads at once, whose use writes and field saves wait
+ * for the test, whose league hours are empty, and that records each league
+ * read.
+ */
+function usingClient(venue: VenueDetail): {
+  client: TeamStationClient
+  writes: Array<Held<unknown[], VenueUse>>
+  saves: Array<Held<Record<string, unknown>, VenueDetail>>
+  groups: string[]
+} {
+  const writes: Array<Held<unknown[], VenueUse>> = []
+  const saves: Array<Held<Record<string, unknown>, VenueDetail>> = []
+  const groups: string[] = []
+  const client = {
+    venue: async () => venue,
+    saveVenueUse: async (...args: unknown[]) => await hold(writes, args),
+    updateField: async (
+      _venueId: string,
+      _fieldId: string,
+      changes: Record<string, unknown>
+    ) => await hold(saves, changes),
+    group: async ({ id }: { id: string }) => {
+      groups.push(id)
+      return leagueDetail(true)
+    },
+    leagueFieldHours: async (_leagueId: string, fieldId: string) => ({
+      fieldId,
+      windows: null,
+      blackouts: [],
+      timedBlackouts: []
+    })
+  } as unknown as TeamStationClient
+  return { client, writes, saves, groups }
+}
+
+describe('a league’s use of a field it does not own', () => {
+  afterEach(unmount)
+  const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
+
+  it('puts the use card after the hero, writes the league’s use of the field, and names its hours from the venue', async () => {
+    const { client, writes, groups } = usingClient(
+      venueDetail({ fields: two, uses: [use('a', ['fld_two'])] })
+    )
+    await mount(
+      <FieldScreen
+        client={client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    await settle()
+    expect(switchOf(SWITCH).checked).equals(false)
+    expect(before(lineOf('Example Park'), switchOf(SWITCH))).equals(true)
+    expect(before(switchOf(SWITCH), lineOf('Where it is'))).equals(true)
+    // Opened for a league, it shows that league's use alone.
+    expect(hasLabel('League, Demo League A')).equals(false)
+    // The league's hours follow the steps, named from the venue's use, with
+    // no read of the league.
+    expect(sectionHeaders()).deep.equals([
+      ...SECTIONS,
+      'Demo League A hours',
+      'League blackout dates'
+    ])
+    expect(groups).deep.equals([])
+    await press(SWITCH)
+    expect(switchOf(SWITCH).checked).equals(true)
+    expect(switchOf(SWITCH).disabled).equals(true)
+    await writes[0].answer(use('a', ['fld_one', 'fld_two']))
+    expect(switchOf(SWITCH).checked).equals(true)
+    expect(switchOf(SWITCH).disabled).equals(false)
+    // Off: each write names this field alone, so the venue's other field
+    // stays as the league has it.
+    await press(SWITCH)
+    expect(writes.map(write => write.body)).deep.equals([
+      ['lea_a', 'ven_demo', turned('fld_one', true)],
+      ['lea_a', 'ven_demo', turned('fld_one', false)]
+    ])
+    await writes[1].answer(new Error('Only a league admin can do that.'))
+    expect(switchOf(SWITCH).checked).equals(true)
+    expect(document.querySelector('[role="alert"]')!.textContent).equals(
+      'Only a league admin can do that.'
+    )
+    // A refusal that says nothing reads as any failed save does.
+    await press(SWITCH)
+    await writes[2].answer(new Error(''))
+    expect(switchOf(SWITCH).checked).equals(true)
+    expect(document.querySelector('[role="alert"]')!.textContent).equals(
+      'That could not be saved. Try again.'
+    )
+  })
+
+  it('shows its owner no switch, and reads the league that owns it as before', async () => {
+    const { client, groups } = usingClient({ ...owned(), uses: [] })
+    await mount(
+      <FieldScreen
+        client={client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        leagueId="lea_a"
+      />
+    )
+    await settle()
+    expect(hasLabel(SWITCH)).equals(false)
+    expect(groups).deep.equals(['lea_a'])
+    expect(sectionHeaders()).includes('Demo League hours')
+  })
+
+  it('picks the league, opened from none by an admin of two, and holds the row while the use saves', async () => {
+    const { client, writes, groups } = usingClient(
+      venueDetail({ fields: two, uses: [use('b', ['fld_one']), use('a')] })
+    )
+    await mount(
+      <FieldScreen client={client} venueId="ven_demo" fieldId="fld_one" />
+    )
+    await settle()
+    expect(before(find('League, Demo League A')!, switchOf(SWITCH))).equals(
+      true
+    )
+    expect(switchOf(SWITCH).checked).equals(false)
+    await press('League, Demo League A')
+    await tapText('Demo League B')
+    expect(switchOf(SWITCH).checked).equals(true)
+    await press(SWITCH)
+    expect(find('League, Demo League B')!.getAttribute('aria-disabled')).equals(
+      'true'
+    )
+    await writes[0].answer(use('b'))
+    expect(switchOf(SWITCH).checked).equals(false)
+    expect(writes[0].body).deep.equals([
+      'lea_b',
+      'ven_demo',
+      turned('fld_one', false)
+    ])
+    // With no league in its route, it shows no league's hours.
+    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(groups).deep.equals([])
+    await unmount()
+    // An admin of one such league needs no row.
+    const one = usingClient(venueDetail({ fields: two, uses: [use('a')] }))
+    await mount(
+      <FieldScreen client={one.client} venueId="ven_demo" fieldId="fld_two" />
+    )
+    await settle()
+    expect(hasLabel('League, Demo League A')).equals(false)
+    await press(SWITCH)
+    expect(one.writes[0].body).deep.equals([
+      'lea_a',
+      'ven_demo',
+      turned('fld_two', true)
+    ])
+  })
+
+  it('keeps the use answered while a field save that read the old use is out, in either order', async () => {
+    // A first claimant still waiting edits the field and uses it too.
+    const start = venueDetail({
+      fields: two,
+      rights: { ...venueDetail().rights, canEdit: true },
+      uses: [use('a')]
+    })
+    const sized = (): string | null =>
+      document
+        .querySelector('[aria-label="55/80"]')!
+        .getAttribute('aria-checked')
+    for (const useFirst of [true, false]) {
+      const { client, writes, saves } = usingClient(start)
+      await mount(
+        <FieldScreen
+          client={client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+          leagueId="lea_a"
+        />
+      )
+      await settle()
+      // The size's save goes, and reads the venue before the use is saved.
+      await tapLabel('55/80')
+      await press(SWITCH)
+      const resized = venueField({ sizes: ['46/60', '50/70', '55/80'] })
+      expect(saves.map(save => save.body)).deep.equals([
+        { sizes: resized.sizes }
+      ])
+      expect(writes[0].body).deep.equals([
+        'lea_a',
+        'ven_demo',
+        turned('fld_one', true)
+      ])
+      const saved = { ...start, fields: [resized, two[1]] }
+      if (useFirst) {
+        await writes[0].answer(use('a', ['fld_one']))
+        expect(switchOf(SWITCH).checked).equals(true)
+        await saves[0].answer(saved)
+      } else {
+        await saves[0].answer(saved)
+        await writes[0].answer(use('a', ['fld_one']))
+      }
+      expect(switchOf(SWITCH).checked, `use first: ${useFirst}`).equals(true)
+      expect(switchOf(SWITCH).disabled).equals(false)
+      expect(sized()).equals('true')
+      await unmount()
+    }
   })
 })

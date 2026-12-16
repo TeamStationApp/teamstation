@@ -35,7 +35,8 @@ const detail: VenueDetail = {
     latitude: 40,
     longitude: -75,
     googleMapsApiKey: undefined
-  }
+  },
+  uses: []
 }
 const summary: VenueSummary = {
   id: null,
@@ -135,6 +136,25 @@ describe('api client venues', () => {
       ],
       ['PUT', '/api/v1/venues/ven%2F1/fields/fld%2F1', { hours: null }],
       ['DELETE', '/api/v1/venues/ven%2F1/fields/fld%2F1', undefined]
+    ])
+  })
+
+  it('reads a league’s use of each venue, none from an older server, and sets it on the league', async () => {
+    const use = { leagueId: 'lea/a', leagueName: 'Demo League', fieldIds: [] }
+    const { uses, ...older } = detail
+    expect(uses).deep.equals([])
+    expect((await client(older).api.venue('ven/1')).uses).deep.equals([])
+    expect(
+      (await client({ ...detail, uses: [use] }).api.venue('ven/1')).uses
+    ).deep.equals([use])
+    const { api, calls } = client({ ...use, fieldIds: ['fld/1'] })
+    const change = { addedFieldIds: ['fld/1'], removedFieldIds: ['fld/2'] }
+    expect(await api.saveVenueUse('lea/a', 'ven/1', change)).deep.equals({
+      ...use,
+      fieldIds: ['fld/1']
+    })
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['PUT', '/api/v1/leagues/lea%2Fa/venues/ven%2F1/use', change]
     ])
   })
 })

@@ -3,12 +3,14 @@ import { mock } from 'node:test'
 
 import { expect } from 'chai'
 import type { Request, Response, Router } from 'express'
+import type { CompiledQuery } from 'kysely'
 import { afterEach, describe, it } from 'mocha'
 
 import { forbidden } from '../../common/errors'
 import { withQueryReplies } from '../../test/queryReplies'
 import * as rights from '../groups/rights'
 import * as practice from '../scheduler/practiceSettings'
+import * as setup from '../scheduler/setup'
 import * as warnings from '../venues/fieldWarnings'
 import * as windows from '../venues/leagueFieldWindows'
 import { schedulingSetupRoutes } from './schedulingSetup'
@@ -183,5 +185,367 @@ describe('season practice settings HTTP routes', () => {
         await assert.rejects(request(router, 'PUT', settings, false, path))
       }
     )
+  })
+})
+
+/** A league's use of a venue it does not own, as the route's world holds it. */
+interface UseWorld {
+  /** The venue's live fields, in its order; none for an unknown venue. */
+  venueFields: string[] | null
+  added: string[]
+  run: string[]
+  /** Whether the league's claim on the venue counts. */
+  owns?: boolean
+  seasons?: number
+  /** The league has never saved a setup. */
+  unset?: boolean
+}
+
+/** What the route wrote, and every statement it made, by its start. */
+interface UseWrites {
+  statements: string[]
+  row?: Record<string, unknown>
+  cuts: Array<{ table: string; dropped: unknown }>
+}
+
+/** The columns an insert sets, by name. */
+function inserted(query: CompiledQuery): Record<string, unknown> {
+  const columns = /\(([^)]+)\) values/.exec(query.sql)![1]
+  return Object.fromEntries(
+    columns
+      .split(', ')
+      .map((name, i) => [name.replaceAll('"', ''), query.parameters[i]])
+  )
+}
+
+describe('a league’s use of a venue it does not own', () => {
+  const path = '/leagues/league/venues/ven_harbor/use'
+  const now = new Date('2027-01-01T00:00:00Z')
+  const clock = { now: () => now }
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  /** Sends `body` over `world`, answering what was written and the answer. */
+  const use = async (
+    world: UseWorld,
+    body: unknown
+  ): Promise<{ answer?: unknown; failure?: unknown; writes: UseWrites }> => {
+    const writes: UseWrites = { statements: [], cuts: [] }
+    let answer: unknown
+    let failure: unknown
+    await withQueryReplies(
+      query => {
+        const { sql } = query
+        writes.statements.push(sql.split(' where ')[0])
+        if (sql.includes('pg_advisory_xact_lock')) {
+          expect(query.parameters).deep.includes(['schedule-setup:league'])
+          return []
+        }
+        if (sql.startsWith('select * from "venue_claims"')) {
+          expect(query.parameters).includes.members(['ven_harbor', 'league'])
+          return world.owns === true
+            ? [
+                {
+                  venue_id: 'ven_harbor',
+                  league_id: 'league',
+                  status: 'pending',
+                  approves_at: new Date('2026-12-01T00:00:00Z')
+                }
+              ]
+            : []
+        }
+        if (sql.includes('from "venues" left join "venue_fields"')) {
+          expect(sql).includes('"venue_fields"."deleted_at" is null')
+          expect(query.parameters).includes('ven_harbor')
+          if (world.venueFields == null) return []
+          return world.venueFields.length === 0
+            ? [{ field_id: null }]
+            : world.venueFields.map(id => ({ field_id: id }))
+        }
+        if (sql.startsWith('select "added_field_ids", "field_ids"')) {
+          expect(sql).includes('where "league_id" = $1')
+          return world.unset === true
+            ? []
+            : [{ added_field_ids: world.added, field_ids: world.run }]
+        }
+        if (sql.startsWith('insert into "league_schedule_setups"')) {
+          expect(sql).includes('on conflict ("league_id") do update')
+          writes.row = inserted(query)
+          return []
+        }
+        if (sql.startsWith('update ')) {
+          expect(sql).includes(
+            '"season_id" in (select "id" from "seasons" where "league_id" = $'
+          )
+          // Only the seasons whose choices hold a field taken off.
+          expect(sql).matches(/ and field_ids && \$3::text\[\]$/)
+          expect(query.parameters[2]).deep.equals(query.parameters[0])
+          writes.cuts.push({
+            table: /^update "(\w+)"/.exec(sql)![1],
+            dropped: query.parameters[0]
+          })
+          return []
+        }
+        if (sql.includes('from "leagues"'))
+          return [{ id: 'league', name: 'Demo League' }]
+        // Nothing reads the league's seasons, however many it has had.
+        if (sql.includes('from "seasons"'))
+          return Array.from({ length: world.seasons ?? 1 }, (_, i) => ({
+            id: `season_${i}`
+          }))
+        throw new Error(sql)
+      },
+      async db => {
+        await request(
+          schedulingSetupRoutes(db, { clock }),
+          'PUT',
+          body,
+          true,
+          path
+        ).then(
+          result => {
+            answer = result
+          },
+          (error: unknown) => {
+            failure = error
+          }
+        )
+      }
+    )
+    return { answer, failure, writes }
+  }
+  const harbor: UseWorld = {
+    venueFields: ['fld_diamond', 'fld_annex'],
+    added: ['fld_elsewhere'],
+    run: []
+  }
+
+  it('turns fields on, one at a time, as the league’s added fields', async () => {
+    const access = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    const { answer, writes } = await use(harbor, {
+      addedFieldIds: ['fld_diamond']
+    })
+    expect(answer).deep.equals({
+      leagueId: 'league',
+      leagueName: 'Demo League',
+      fieldIds: ['fld_diamond']
+    })
+    expect(access.mock.calls[0].arguments.slice(1)).deep.equals([
+      admin,
+      { kind: 'league', id: 'league' }
+    ])
+    expect(writes.row).deep.include({
+      league_id: 'league',
+      added_field_ids: ['fld_elsewhere', 'fld_diamond'],
+      field_ids: [],
+      updated_at: now
+    })
+    expect(writes.cuts).deep.equals([])
+    // A league that has never saved a setup starts one with the field.
+    const first = await use(
+      { ...harbor, unset: true },
+      { addedFieldIds: ['fld_annex'] }
+    )
+    expect(first.writes.row).deep.include({
+      added_field_ids: ['fld_annex'],
+      field_ids: []
+    })
+    const both = await use(harbor, {
+      addedFieldIds: ['fld_annex', 'fld_diamond']
+    })
+    // In the venue's order, whatever order they were sent in.
+    expect(both.answer).deep.include({ fieldIds: ['fld_diamond', 'fld_annex'] })
+    expect(both.writes.row?.added_field_ids).deep.equals([
+      'fld_elsewhere',
+      'fld_diamond',
+      'fld_annex'
+    ])
+    // A field listed already is listed once.
+    const again = await use(
+      { ...harbor, added: ['fld_elsewhere', 'fld_diamond'] },
+      { addedFieldIds: ['fld_diamond'] }
+    )
+    expect(again.writes.row?.added_field_ids).deep.equals([
+      'fld_elsewhere',
+      'fld_diamond'
+    ])
+  })
+
+  it('leaves every other field of the venue as the league has it, so a field listed after a screen read survives another field’s switch', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    // The annex joined the list after the screen read the venue unused.
+    const on = await use(
+      { ...harbor, added: ['fld_annex'] },
+      { addedFieldIds: ['fld_diamond'] }
+    )
+    expect(on.answer).deep.include({ fieldIds: ['fld_diamond', 'fld_annex'] })
+    expect(on.writes.row?.added_field_ids).deep.equals([
+      'fld_annex',
+      'fld_diamond'
+    ])
+    const off = await use(
+      { ...harbor, added: ['fld_annex', 'fld_diamond'] },
+      { removedFieldIds: ['fld_diamond'] }
+    )
+    expect(off.answer).deep.include({ fieldIds: ['fld_annex'] })
+    expect(off.writes.row?.added_field_ids).deep.equals(['fld_annex'])
+    expect(off.writes.cuts.map(cut => cut.dropped)).deep.equals([
+      ['fld_diamond'],
+      ['fld_diamond']
+    ])
+    // A field in the run's choice alone stays there, and reads used.
+    const run = await use(
+      { ...harbor, added: [], run: ['fld_annex'] },
+      { addedFieldIds: ['fld_diamond'] }
+    )
+    expect(run.answer).deep.include({ fieldIds: ['fld_diamond', 'fld_annex'] })
+    expect(run.writes.row).deep.include({
+      added_field_ids: ['fld_diamond'],
+      field_ids: ['fld_annex']
+    })
+  })
+
+  it('turns fields off, taking them off the run’s choice and every season’s lists in the one upsert', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const { answer, writes } = await use(
+      {
+        ...harbor,
+        added: ['fld_elsewhere', 'fld_diamond'],
+        // Another venue's field chosen for the run stays chosen.
+        run: ['fld_annex', 'fld_elsewhere']
+      },
+      { removedFieldIds: ['fld_diamond', 'fld_annex'] }
+    )
+    expect(answer).deep.include({ fieldIds: [] })
+    expect(writes.row).deep.include({
+      added_field_ids: ['fld_elsewhere'],
+      field_ids: ['fld_elsewhere']
+    })
+    expect(writes.cuts).deep.equals([
+      {
+        table: 'season_schedule_settings',
+        dropped: ['fld_diamond', 'fld_annex']
+      },
+      {
+        table: 'season_practice_settings',
+        dropped: ['fld_diamond', 'fld_annex']
+      }
+    ])
+    // A field neither list holds, which a season chose before the list was
+    // the league's, still leaves every season's choices.
+    const unlisted = await use(harbor, { removedFieldIds: ['fld_annex'] })
+    expect(unlisted.writes.row?.added_field_ids).deep.equals(['fld_elsewhere'])
+    expect(unlisted.writes.cuts.map(cut => cut.dropped)).deep.equals([
+      ['fld_annex'],
+      ['fld_annex']
+    ])
+  })
+
+  it('answers the use as it stands, writing nothing, when it turns no field on or off', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const { answer, writes } = await use(
+      { ...harbor, added: ['fld_annex'], run: ['fld_diamond'] },
+      {}
+    )
+    expect(answer).deep.include({ fieldIds: ['fld_diamond', 'fld_annex'] })
+    expect(writes.row).equals(undefined)
+    expect(writes.cuts).deep.equals([])
+    const unset = await use(
+      { ...harbor, unset: true },
+      { addedFieldIds: [], removedFieldIds: [] }
+    )
+    expect(unset.answer).deep.include({ fieldIds: [] })
+    expect(unset.writes.row).equals(undefined)
+  })
+
+  it('makes the same statements for a league of one season and one of ten, and never reads the whole setup', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const read = mock.method(setup, 'scheduleSetup')
+    const save = mock.method(setup, 'saveScheduleSetup')
+    const off = { ...harbor, added: ['fld_diamond', 'fld_annex'] }
+    const change = { removedFieldIds: ['fld_diamond'] }
+    const one = await use({ ...off, seasons: 1 }, change)
+    const ten = await use({ ...off, seasons: 10 }, change)
+    expect(one.writes.cuts.map(cut => cut.dropped)).deep.equals([
+      ['fld_diamond'],
+      ['fld_diamond']
+    ])
+    expect(ten.writes.statements).deep.equals(one.writes.statements)
+    expect(one.writes.statements).deep.equals([
+      'select pg_advisory_xact_lock(hashtextextended(k, 0)) from unnest($1::text[]) as k order by k',
+      'select * from "venue_claims"',
+      'select "venue_fields"."id" as "field_id" from "venues" left join "venue_fields" on "venue_fields"."venue_id" = "venues"."id" and "venue_fields"."deleted_at" is null',
+      'select "added_field_ids", "field_ids" from "league_schedule_setups"',
+      one.writes.statements[4],
+      'update "season_schedule_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
+      'update "season_practice_settings" set "field_ids" = array(select id from unnest(field_ids) as id',
+      'select "id", "name" from "leagues"'
+    ])
+    expect(one.writes.statements[4]).matches(
+      /^insert into "league_schedule_setups"/
+    )
+    expect(read.mock.callCount()).equals(0)
+    expect(save.mock.callCount()).equals(0)
+  })
+
+  it('refuses another venue’s field, a deleted one, an unknown venue, a bad body and a caller who is not the league’s admin, writing nothing', async () => {
+    const access = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    // Another venue's field, or a deleted one, turned on or off: neither is
+    // among this venue's live fields.
+    for (const change of [
+      { addedFieldIds: ['fld_elsewhere'] },
+      { removedFieldIds: ['fld_elsewhere'] },
+      { addedFieldIds: ['fld_annex'], removedFieldIds: ['fld_deleted'] }
+    ]) {
+      const { failure, writes } = await use(harbor, change)
+      expect(failure).deep.include({
+        code: 'badRequest',
+        message: 'Choose fields of this venue'
+      })
+      expect(writes.row).equals(undefined)
+      expect(writes.cuts).deep.equals([])
+    }
+    const unknown = await use({ ...harbor, venueFields: null }, {})
+    expect(unknown.failure).deep.include({ code: 'notFound' })
+    // A venue with no live field has nothing to use.
+    const empty = await use({ ...harbor, venueFields: [] }, {})
+    expect(empty.answer).deep.include({ fieldIds: [] })
+    // A list that is not one, and a field turned both on and off.
+    for (const body of [
+      { addedFieldIds: 'fld_diamond' },
+      { addedFieldIds: ['fld_diamond'], removedFieldIds: ['fld_diamond'] }
+    ]) {
+      const bad = await use(harbor, body)
+      expect(bad.failure).deep.include({ code: 'badRequest' })
+      expect(bad.writes.statements).deep.equals([])
+    }
+    access.mock.mockImplementation(async () => {
+      throw forbidden()
+    })
+    const stranger = await use(harbor, { addedFieldIds: ['fld_diamond'] })
+    expect(stranger.failure).deep.include({ code: 'forbidden' })
+    expect(stranger.writes.statements).deep.equals([])
+  })
+
+  it('refuses a venue whose claims count for the league, leaving its lists and its seasons’ as they were', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const { failure, writes } = await use(
+      { ...harbor, owns: true, added: [], run: ['fld_diamond'] },
+      { removedFieldIds: ['fld_diamond'] }
+    )
+    expect(failure).deep.include({
+      code: 'conflict',
+      message: 'This venue is already your league’s.'
+    })
+    expect(writes.row).equals(undefined)
+    expect(writes.cuts).deep.equals([])
   })
 })

@@ -7,6 +7,7 @@ import {
   asScheduleSettings,
   asScheduleSetupChoice
 } from '../../common/seasonScheduling'
+import { asVenueUseChoice } from '../../common/venues'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
@@ -20,6 +21,7 @@ import {
 import {
   saveScheduleSetup,
   saveSeasonScheduleSettings,
+  saveVenueUse,
   scheduleSetup,
   seasonLeagueId,
   seasonScheduleSettings,
@@ -125,6 +127,20 @@ export function schedulingSetupRoutes(
       await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
       const choice = clean(asScheduleSetupChoice, req.body)
       res.json(await saveScheduleSetup(db, leagueId, choice, clock))
+    })
+  )
+  // A league uses a venue it does not own through its fields: a write of
+  // the league's own list, so the league's route rather than the venue's.
+  // It takes the fields turned on and off, never the venue's whole list.
+  router.put(
+    '/leagues/:leagueId/venues/:venueId/use',
+    requireActor,
+    withAsync(async (req, res) => {
+      const leagueId = param(req.params.leagueId)
+      const venueId = param(req.params.venueId)
+      await requireGroupAdmin(db, actor(req), { kind: 'league', id: leagueId })
+      const change = clean(asVenueUseChoice, req.body)
+      res.json(await saveVenueUse(db, leagueId, venueId, change, clock))
     })
   )
   const practicePath = '/seasons/:seasonId/practice-settings'

@@ -6,18 +6,24 @@ const writes = new WeakMap<
   Map<string, Promise<PracticeSettings>>
 >()
 
-/** Serialize complete settings snapshots across editor and navigation lifetimes. */
+/**
+ * Serialize complete settings snapshots across editor and navigation
+ * lifetimes. `addedFieldIds`, the fields the screen added since its last
+ * answer, go with the snapshot, for the server to tell them from a field
+ * another admin turned off since the screen read.
+ */
 export async function savePracticeDraft(
   client: TeamStationClient,
   seasonId: string,
-  draft: PracticeSettings
+  draft: PracticeSettings,
+  addedFieldIds?: string[]
 ): Promise<PracticeSettings> {
   const seasons =
     writes.get(client) ?? new Map<string, Promise<PracticeSettings>>()
   writes.set(client, seasons)
   const previous = seasons.get(seasonId)
   const save = async (): Promise<PracticeSettings> =>
-    await client.savePracticeSettings(seasonId, draft)
+    await client.savePracticeSettings(seasonId, draft, addedFieldIds)
   const current = previous == null ? save() : previous.then(save, save)
   seasons.set(seasonId, current)
   current.then(

@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Pressable,
   type ScrollView,
+  Switch,
   Text,
   View
 } from 'react-native'
@@ -11,12 +12,17 @@ import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
 import type { TimedBlackout } from '../../common/blackouts'
 import {
+  actingUse,
+  byLeagueName,
   FIELD_SIZES,
   type FieldSize,
   fieldSizeLabel,
+  keptUses,
   sizesLabel,
   type VenueClaim,
-  type VenueDetail
+  type VenueDetail,
+  type VenueUse,
+  withUse
 } from '../../common/venues'
 import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
@@ -42,6 +48,8 @@ import { PickerDialog } from '../components/PickerDialog'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { useSceneReveals } from '../components/sceneShown'
+import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
@@ -113,6 +121,7 @@ export function VenueScreen({
   client,
   venueId,
   placeId,
+  leagueId,
   onOpenField,
   onClaimed,
   onNotice,
@@ -122,7 +131,10 @@ export function VenueScreen({
   client: TeamStationClient
   venueId?: string
   placeId?: string
-  onOpenField: (venueId: string, fieldId: string) => void
+  /** The league the venue was opened from, which the screen acts for. */
+  leagueId?: string
+  /** Opens a field, for the league the venue acts for, when it acts for one. */
+  onOpenField: (venueId: string, fieldId: string, leagueId?: string) => void
   /** A Google place became a registry venue: open it by its own id. */
   onClaimed: (venueId: string) => void
   /** A save or a claim went through: the shell's notice over the page. */
@@ -137,6 +149,13 @@ export function VenueScreen({
   // ordered by their queue and lock nothing.
   const [busy, setBusy] = useState(false)
   const [savingSwitch, setSavingSwitch] = useState(false)
+  // A use switch's write, shown from the press: outside the settings' queue
+  // and apart from `busy`, so nothing else on the screen waits on it.
+  const [usingWrite, setUsingWrite] = useState<VenueUse | null>(null)
+  // Each league's last use answer, laid over a load's, a claim's or a
+  // Delete's answer to a request that went before it came.
+  const [kept] = useState(keptUses)
+  const [chosenLeague, setChosenLeague] = useState<string>()
   // Every write of the venue's own settings, one at a time.
   const venue = useLatestSave<VenueDetail, VenueChange>({
     keys: SETTINGS,
@@ -153,7 +172,7 @@ export function VenueScreen({
       setError(failureText(failure))
     }
   })
-  const { mark, outside, save } = venue
+  const { mark, outside, save, snapshot } = venue
   const detail = venue.latest
   // A week's field low on the screen scrolls above a phone's keyboard.
   const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
@@ -170,13 +189,14 @@ export function VenueScreen({
     const current = begin()
     setError('')
     const since = mark()
+    const went = kept.stamp()
     const read =
       venueId != null
         ? client.venue(venueId)
         : client.venueForPlace(placeId ?? '')
     read.then(
       found => {
-        if (current()) outside(found, since)
+        if (current()) outside(kept.over(found, went), since)
       },
       (failure: unknown) => {
         if (current())
@@ -187,7 +207,7 @@ export function VenueScreen({
           )
       }
     )
-  }, [client, venueId, placeId, revision, reveals, begin, mark, outside])
+  }, [client, venueId, placeId, revision, reveals, begin, mark, outside, kept])
   const run = useCallback(
     async (
       write: () => Promise<VenueDetail>,
@@ -196,9 +216,10 @@ export function VenueScreen({
       setBusy(true)
       setError('')
       const since = mark()
+      const went = kept.stamp()
       try {
         const next = await write()
-        outside(next, since)
+        outside(kept.over(next, went), since)
         if (done != null) onNotice?.(done)
         return next
       } catch (failure) {
@@ -208,7 +229,7 @@ export function VenueScreen({
         setBusy(false)
       }
     },
-    [mark, outside, onNotice]
+    [mark, outside, onNotice, kept]
   )
   // The default hours as windows, the same array while the venue's are:
   // each week keeps its hours, and draws nothing, over the screen's renders.
@@ -262,6 +283,88 @@ export function VenueScreen({
     )
     if (id == null && next?.id != null) onClaimed(next.id)
   }
+  // The league the screen acts for, and its use of the venue's live fields:
+  // the venue's one switch on a venue with one, each field's on one with
+  // more. Nothing for a place not in the registry or a venue with no field.
+  const acting = actingUse(detail.uses, leagueId, chosenLeague)
+  const usable = id != null && acting != null && detail.fields.length > 0
+  const leagueRow = leagueId == null && detail.uses.length > 1
+  const usedIds =
+    usingWrite != null && usingWrite.leagueId === acting?.leagueId
+      ? usingWrite.fieldIds
+      : (acting?.fieldIds ?? [])
+  const fieldSwitches = usable && detail.fields.length > 1
+  // A switch sends its one field turned on or off, never the list it read,
+  // so a field another admin listed since stays listed.
+  const setUsed = (fieldId: string, on: boolean): void => {
+    if (id == null || acting == null) return
+    const asked = {
+      ...acting,
+      fieldIds: detail.fields
+        .map(field => field.id)
+        .filter(item => (item === fieldId ? on : usedIds.includes(item)))
+    }
+    setUsingWrite(asked)
+    setError('')
+    client
+      .saveVenueUse(acting.leagueId, id, {
+        addedFieldIds: on ? [fieldId] : [],
+        removedFieldIds: on ? [] : [fieldId]
+      })
+      .then(
+        answer => {
+          // Kept for any answer read before it, and taken over the record
+          // held now, which is as new as anything the settings' queue has
+          // answered.
+          kept.keep(answer)
+          const held = snapshot()
+          if (held != null) outside(withUse(held, answer), mark())
+          setUsingWrite(null)
+        },
+        (failure: unknown) => {
+          setUsingWrite(null)
+          setError(failureText(failure))
+        }
+      )
+  }
+  const fieldSwitch = (field: {
+    id: string
+    name: string
+  }): React.ReactElement => (
+    <Switch
+      accessibilityLabel={`Use ${field.name} for scheduling`}
+      value={usedIds.includes(field.id)}
+      disabled={usingWrite != null}
+      onValueChange={on => {
+        setUsed(field.id, on)
+      }}
+    />
+  )
+  const deleteField = (field: {
+    id: string
+    name: string
+  }): React.ReactElement => (
+    <DangerText
+      label="Delete"
+      accessibilityLabel={`Delete ${field.name}`}
+      disabled={busy || confirm.busy}
+      onPress={() => {
+        if (id == null) return
+        confirm.open({
+          title: `Delete ${field.name}?`,
+          detail:
+            'Games already booked on it stay, and upcoming ones show a warning.',
+          label: 'Delete',
+          run: async current => {
+            const since = mark()
+            const went = kept.stamp()
+            const next = await client.deleteField(id, field.id)
+            if (current()) outside(kept.over(next, went), since)
+          }
+        })
+      }}
+    />
+  )
   const startClaim = (kind: 'claim' | 'request'): void => {
     if (rights.claimLeagues.length === 1)
       claim(rights.claimLeagues[0].id).catch(() => undefined)
@@ -342,11 +445,42 @@ export function VenueScreen({
             {error}
           </Text>
         )}
+        {usable && (leagueRow || detail.fields.length === 1) && (
+          // A lone setting's card, with no header: not one of the steps.
+          <CardThemeScope>
+            <ListCard>
+              {leagueRow && (
+                <SettingChoiceRow
+                  label="League"
+                  options={byLeagueName(detail.uses).map(use => ({
+                    id: use.leagueId,
+                    label: use.leagueName
+                  }))}
+                  selected={acting.leagueId}
+                  disabled={usingWrite != null}
+                  onSelect={setChosenLeague}
+                />
+              )}
+              {detail.fields.length === 1 && (
+                // A venue with one field is one choice: its switch is that
+                // field's.
+                <SettingToggleRow
+                  label="Use this venue for scheduling"
+                  value={usedIds.includes(detail.fields[0].id)}
+                  disabled={usingWrite != null}
+                  onChange={on => {
+                    setUsed(detail.fields[0].id, on)
+                  }}
+                />
+              )}
+            </ListCard>
+          </CardThemeScope>
+        )}
         {(rights.canClaim || rights.canRequest) && (
           <View style={styles.section}>
             <Text style={styles.sentence}>
               {rights.canClaim
-                ? 'Claim this venue for your league to set up its fields and schedule games on it. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
+                ? 'Claim this venue for your league to set up its available field times and to prevent conflicts with other leagues. A site administrator is told, and the claim is approved after 7 days unless they decide sooner.'
                 : 'Other leagues own this venue. Ask to co-own it: its owners or a site administrator decide, and the request is approved after 7 days otherwise.'}
             </Text>
             <Button
@@ -380,35 +514,24 @@ export function VenueScreen({
                     title={field.name}
                     detail={sizesLabel(field.sizes)}
                     onOpen={() => {
-                      onOpenField(id, field.id)
+                      onOpenField(id, field.id, leagueId ?? acting?.leagueId)
                     }}
                     openLabel={`Open ${field.name}`}
                     // A venue keeps at least one field, so its only one has
-                    // no Delete, and opens from its chevron as any row does.
-                    separateEndAction={canDeleteFields}
+                    // no Delete, and opens from its chevron as any row does;
+                    // its use is the venue's switch.
+                    separateEndAction={canDeleteFields || fieldSwitches}
                     end={
-                      canDeleteFields ? (
-                        <DangerText
-                          label="Delete"
-                          accessibilityLabel={`Delete ${field.name}`}
-                          disabled={busy || confirm.busy}
-                          onPress={() => {
-                            confirm.open({
-                              title: `Delete ${field.name}?`,
-                              detail:
-                                'Games already booked on it stay, and upcoming ones show a warning.',
-                              label: 'Delete',
-                              run: async current => {
-                                const since = mark()
-                                const next = await client.deleteField(
-                                  id,
-                                  field.id
-                                )
-                                if (current()) outside(next, since)
-                              }
-                            })
-                          }}
-                        />
+                      canDeleteFields && fieldSwitches ? (
+                        // Side by side, as a request's two decisions are.
+                        <View style={styles.decisions}>
+                          {fieldSwitch(field)}
+                          {deleteField(field)}
+                        </View>
+                      ) : fieldSwitches ? (
+                        fieldSwitch(field)
+                      ) : canDeleteFields ? (
+                        deleteField(field)
                       ) : undefined
                     }
                   />
@@ -578,11 +701,13 @@ export function VenueScreen({
                               label: action,
                               run: async current => {
                                 const since = mark()
+                                const went = kept.stamp()
                                 const next = await client.endVenueClaim(
                                   id,
                                   row.claimId
                                 )
-                                if (current()) outside(next, since)
+                                if (current())
+                                  outside(kept.over(next, went), since)
                               }
                             })
                           }}
