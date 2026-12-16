@@ -1,20 +1,23 @@
 import type { Request, Router } from 'express'
 import type { Kysely } from 'kysely'
 
-import { unauthorized } from '../../common/errors'
+import { badRequest, unauthorized } from '../../common/errors'
 import { requestBody } from '../assessments/service'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
 import { listDrafts, readDraftBoard } from '../drafts/board'
+import { readDraftChoices } from '../drafts/choices'
 import { placementAction } from '../drafts/publication'
 import { createDraft, editDraftSetup, previewImport } from '../drafts/setup'
 import { changeDraftState, confirmPick } from '../drafts/turns'
+import type { SpaceSettings } from '../media/spacesHls'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 
 export function registerLeagueDraftRoutes(
   router: Router,
-  db: Kysely<Database>
+  db: Kysely<Database>,
+  space: SpaceSettings
 ): void {
   const collection = '/leagues/:leagueId/drafts'
   const record = collection + '/:draftId'
@@ -52,6 +55,17 @@ export function registerLeagueDraftRoutes(
     withAsync(async (req, res) => {
       const { actor, leagueId, id } = ctx(req)
       res.json(await readDraftBoard(db, actor, leagueId, id))
+    })
+  )
+  router.get(
+    record + '/choices',
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      const { kind } = req.query
+      if (kind !== 'team' && kind !== 'player')
+        throw badRequest('Choose team or player')
+      res.json(await readDraftChoices(db, actor, space, leagueId, id, kind))
     })
   )
   router.patch(
