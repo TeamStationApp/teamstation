@@ -1,6 +1,5 @@
 import { type RawBuilder, sql } from 'kysely'
 
-import { asGameRulesForGame } from '../../common/gameRules/forGame'
 import type { OfficialResult } from '../../common/officialResult'
 
 /**
@@ -22,13 +21,24 @@ export const officialScoreSql = (
         number | null
       >`(case when games.status = 'final' and games.official_result is not null then games.official_away_score else games.away_score end)`
 
+/**
+ * How a double forfeit counts, as its lock says: the one switch read out of
+ * the lock, and only for a double forfeit, so no other row's lock is read.
+ * `noResult` counts for nobody; anything else, a lock without the switch or
+ * none at all, is Baseball's `lossForBoth`, as `readLock` reads it.
+ * `countsNothingSql` and `officialResultOf` both read this.
+ */
+export const doubleForfeitSql = sql<
+  string | null
+>`(case when games.official_result = 'doubleForfeit' then games.locked_rules->'rules'->>'doubleForfeit' end)`
+
 /** The columns `officialResultOf` reads. */
 export const OFFICIAL_COLUMNS = [
   'games.official_result',
   'games.forfeiting_team_id',
   'games.official_home_score',
   'games.official_away_score',
-  'games.locked_rules',
+  doubleForfeitSql.as('double_forfeit'),
   'games.status'
 ] as const
 
@@ -45,7 +55,8 @@ export interface OfficialColumns {
   forfeiting_team_id: string | null
   official_home_score: number | null
   official_away_score: number | null
-  locked_rules: unknown
+  /** `doubleForfeitSql`. */
+  double_forfeit: string | null
   status: string
 }
 
@@ -67,9 +78,9 @@ export function officialResultOf(row: OfficialColumns): OfficialResult | null {
     forfeitingTeamId: null,
     homeScore,
     awayScore,
-    // Baseball's way when the lock does not read.
+    // Baseball's way unless the lock says otherwise, as `countsNothingSql`.
     doubleForfeit:
-      asGameRulesForGame(row.locked_rules)?.rules.doubleForfeit ?? 'lossForBoth'
+      row.double_forfeit === 'noResult' ? 'noResult' : 'lossForBoth'
   }
 }
 
@@ -87,5 +98,9 @@ export const exhibitionSql = sql<boolean>`coalesce(games.exhibition or (games.lo
  */
 export const playedSql = sql<boolean>`(games.official_result is null or games.start_at is null or games.start_at <= now())`
 
-/** Whether the game is a double forfeit that counts for nobody. Never null. */
-export const countsNothingSql = sql<boolean>`coalesce(games.official_result = 'doubleForfeit' and coalesce(games.locked_rules->'rules'->>'doubleForfeit', 'lossForBoth') = 'noResult', false)`
+/**
+ * Whether the game is a double forfeit that counts for nobody. Never null.
+ * The lock is read only for a double forfeit: a game with no official result
+ * is false before it is reached.
+ */
+export const countsNothingSql = sql<boolean>`(case when games.official_result = 'doubleForfeit' then coalesce(games.locked_rules->'rules'->>'doubleForfeit' = 'noResult', false) else false end)`

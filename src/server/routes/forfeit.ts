@@ -24,7 +24,11 @@ import {
   releaseGameRules,
   storesScoring
 } from '../gameRules/lock'
-import { OFFICIAL_CLEARED, officialResultOf } from '../games/officialResult'
+import {
+  doubleForfeitSql,
+  OFFICIAL_CLEARED,
+  officialResultOf
+} from '../games/officialResult'
 import { scoringActivitySql } from '../games/scoringActivity'
 import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
@@ -72,10 +76,10 @@ interface LockedGame {
 }
 
 /** What is being forfeited or undone: one team's forfeit, both, or nothing held. */
-type Which = { teamId: string } | { both: true } | { none: true }
+export type Which = { teamId: string } | { both: true } | { none: true }
 
 /** The result a game holds now, as a `Which`. */
-function heldResult(
+export function heldResult(
   game: Pick<LockedGame, 'official_result' | 'forfeiting_team_id'>
 ): Which {
   if (game.official_result == null) return { none: true }
@@ -236,9 +240,9 @@ async function forfeitWrite(
         'official_result',
         'forfeiting_team_id',
         'official_home_score',
-        'official_away_score',
-        'locked_rules'
+        'official_away_score'
       ])
+      .select(doubleForfeitSql.as('double_forfeit'))
       .where('id', '=', gameId)
       .executeTakeFirstOrThrow()
     return { status: row.status, officialResult: officialResultOf(row) }

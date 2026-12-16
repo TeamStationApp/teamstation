@@ -352,6 +352,14 @@ function PillStripInset(props: {
  * Fixed widths on both halves, so the block does not resize as the scroll
  * carries it in, and a 4 does not make the names wider than a 12 does.
  */
+/**
+ * A final game's official result, whose scores the hero and the pinned
+ * header show in place of the played ones.
+ */
+function officialOf(game: GameDetail): GameDetail['officialResult'] {
+  return game.status === 'final' ? game.officialResult : null
+}
+
 function ScoreRow(props: {
   name: string
   score: number | null
@@ -928,12 +936,12 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
         <HandoffView progress={progress} style={styles.headerScore}>
           <ScoreRow
             name={game.awayTeamName}
-            score={game.awayScore}
+            score={officialOf(game)?.awayScore ?? game.awayScore}
             theme={theme}
           />
           <ScoreRow
             name={game.homeTeamName}
-            score={game.homeScore}
+            score={officialOf(game)?.homeScore ?? game.homeScore}
             theme={theme}
           />
         </HandoffView>
@@ -2196,8 +2204,9 @@ export function GameScreen(props: GameScreenProps): React.ReactElement {
       </View>
     )
 
-  // A forfeit's official scores head the page; its played runs are in the status.
-  const official = game.status === 'final' ? game.officialResult : undefined
+  // A forfeit's official scores head the page; its played runs are in the
+  // box score's line score.
+  const official = officialOf(game)
   const heroCard =
     game.eventKind === 'event' ? (
       <Card testID="event-hero" style={styles.eventHero}>

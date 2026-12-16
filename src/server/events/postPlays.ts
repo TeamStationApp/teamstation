@@ -253,6 +253,9 @@ export interface PostOptions {
 /** The refusal of a post made against the game before its last reset. */
 export const RESET_SINCE_READ = 'This game was reset since it was read'
 
+/** A post to a forfeited game that would delete a stored play. */
+export const FORFEIT_KEEPS_PLAYS =
+  "This game's forfeit keeps its plays: undo the forfeit to delete any"
 /** The refusal of a post folded under other rules than the game's locked ones. */
 export const RULES_CHANGED = "This game's rules changed since it was opened"
 
@@ -402,6 +405,7 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // A forfeited game (a final game holding an official result, the only
     // kind that can hold one) takes a scorer's plays: they are stored, and
     // it stays final with its result and lock until the forfeit is undone.
+    // It takes no post that deletes a stored play (`FORFEIT_KEEPS_PLAYS`).
     const forfeited = game.status === 'final' && game.official_result != null
     if (
       game.status === 'final' &&
@@ -699,6 +703,12 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     )
     for (const index of body.remove ?? []) nextPlays.delete(index)
     for (const play of body.plays) nextPlays.set(play.about.atBatIndex, play)
+    // A forfeit's played record goes only with the forfeit: a post to a
+    // forfeited game, a replace that leaves a stored play out or a live
+    // post that removes one, would delete what only `DELETE /forfeit`'s
+    // rights may.
+    if (forfeited && priorRows.some(row => !nextPlays.has(row.atBatIndex)))
+      throw conflict(FORFEIT_KEEPS_PLAYS)
     const nextList = [...nextPlays.values()]
     const next = {
       plays: nextList,

@@ -288,6 +288,15 @@ export function applyRoster(
     replay ? setup.sides : state.liveData.boxscore.teams
   )
   if (error != null) return { error }
+  // The self-pitch stand-in pitches only where the rules do not fold like
+  // Baseball, however a setup puts it at P: a roster save as a position
+  // action (`apply.ts`).
+  if (foldsLikeBaseball(rulesOf(state)))
+    for (const side of ['away', 'home'] as const)
+      if (setup.sides[side].defense.P === SELF_PITCH_ID)
+        return {
+          error: `${state.gameData.teams[side].name} has an invalid or duplicate defender.`
+        }
   const next = copyGameState(state)
   next.gameData.players = copyState(setup.players)
   prunePendingLineupEvents(next)

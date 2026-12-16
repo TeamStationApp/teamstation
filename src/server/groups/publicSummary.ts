@@ -37,7 +37,11 @@ import { isRealVideo } from '../db/realVideos'
 import { eventWindow, type ParsedEventList } from '../events/eventListQuery'
 import { groupGameRules } from '../gameRules/chain'
 import { gameIsLive } from '../games/gameLive'
-import { officialResultOf, officialScoreSql } from '../games/officialResult'
+import {
+  doubleForfeitSql,
+  officialResultOf,
+  officialScoreSql
+} from '../games/officialResult'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { imageUrl, PROFILE_SIZE } from '../media/imageUrls'
 import type { SpaceSettings } from '../media/spacesHls'
@@ -265,7 +269,7 @@ export async function publicGames(
       'games.forfeiting_team_id',
       'games.official_home_score',
       'games.official_away_score',
-      'games.locked_rules',
+      doubleForfeitSql.as('double_forfeit'),
       'games.cancellation_reason',
       'games.withdrawn_by_team_id',
       'withdrawn.name as withdrawnName'

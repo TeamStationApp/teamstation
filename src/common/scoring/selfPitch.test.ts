@@ -1,7 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import {
+  projectScoringGame,
+  scoringIdsIn
+} from '../../server/scoring/projection'
 import { gameStatLines } from '../../server/stats/gumboStats'
+import { MemoryStore } from '../../test/replayGameFixture'
 import { after, F, game, TEAMS } from '../../test/scoringGames'
 import { rulesForGame } from '../gameRules/forGame'
 import { PRESETS } from '../gameRules/presets'
@@ -9,8 +14,9 @@ import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
-import { foldPlay } from './gumbo'
+import { foldPlay, recordOf } from './gumbo'
 import { nextDecision } from './rules'
+import { ScoringSession } from './session'
 import {
   asGameSetup,
   type GamePlay,
@@ -195,5 +201,68 @@ describe('a team pitching to itself', function () {
     for (const play of stored(state))
       for (const runner of play.runners ?? [])
         expect(runner.details).not.have.property('chargedToTeam')
+  })
+
+  it('is refused on a Baseball game however a roster save puts it at P, and taken on an iPride game', function () {
+    const roster = (state: GameState): ScoringAction => {
+      const setup = setupOf(state)
+      setup.sides.home.defense.P = SELF_PITCH_ID
+      return { type: 'lineup', kind: 'roster', side: 'home', setup }
+    }
+    const baseball = game()
+    const refused = applyAction(baseball, roster(baseball)).problems
+    expect(refused).to.have.length(1)
+    expect(refused).deep.equals(applyAction(baseball, selfPitch).problems)
+    expect(JSON.stringify(refused)).includes('invalid or duplicate defender')
+    const iPride = ipride()
+    const taken = applyAction(iPride, roster(iPride))
+    expect(taken.problems).deep.equals([])
+    expect(taken.state.liveData.linescore.defense.P).deep.equals(SELF_PITCH)
+  })
+
+  it('is kept through the account projection a saved game is read with, and no account is looked up for it', async function () {
+    const store = new MemoryStore()
+    const session = ScoringSession.start(store, 'g1', ipride())
+    const apply = (action: ScoringAction): void => {
+      expect(
+        session.apply(action).problems,
+        JSON.stringify(action)
+      ).deep.equals([])
+    }
+    // The stand-in to the mound, a walk, and a pitch to the next batter.
+    apply(selfPitch)
+    while (nextDecision(session.state) !== 'close') apply(ball)
+    apply(close)
+    apply(ball)
+    await session.flush()
+    const stored = store.storedForms()
+    const ids = scoringIdsIn(stored)
+    expect(ids).not.include(SELF_PITCH_ID)
+    expect(ids).include(F.CF)
+    const looked: number[] = []
+    const projected = projectScoringGame(stored, id => {
+      looked.push(id)
+      return id
+    })
+    expect(looked).not.include(SELF_PITCH_ID)
+    const records = [...projected.plays, projected.currentPlay].flatMap(
+      play => {
+        const record = recordOf(play, TEAMS)
+        return record == null ? [] : [record]
+      }
+    )
+    expect(
+      records
+        .flatMap(record => record.actions)
+        .filter(
+          action =>
+            action.type === 'lineup' &&
+            action.kind === 'position' &&
+            action.player === SELF_PITCH_ID
+        )
+    ).to.have.length(1)
+    expect(records.at(-1)!.setupBefore.sides.home.defense.P).equals(
+      SELF_PITCH_ID
+    )
   })
 })

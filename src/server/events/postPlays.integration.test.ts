@@ -34,6 +34,7 @@ import {
   type GameSetup,
   type GameState,
   POSITIONS,
+  SELF_PITCH_ID,
   setupOf,
   type Side
 } from '../../common/scoring/state'
@@ -729,6 +730,41 @@ describe('the rules a game locks at its first pitch', function () {
     expect(await eventsOf('gam_rules_nonfolding')).deep.equals(held.events)
     scorer.close()
     posting = null
+  })
+
+  it('saves and reads back a game whose home side pitches to itself, the stand-in kept as the stand-in', async function () {
+    await newGame('gam_rules_selfpitch', DIVISION_A)
+    const resolved = await resolvedRulesForGame(db, 'gam_rules_selfpitch')
+    expect(foldsLikeBaseball(resolved)).equals(false)
+    const scorer = await open('gam_rules_selfpitch', { rules: resolved })
+    posting = resolved
+    const toItself: ScoringAction = {
+      type: 'lineup',
+      kind: 'position',
+      side: 'home',
+      position: 'P',
+      player: SELF_PITCH_ID
+    }
+    await accepted(scorer, session => [
+      confirmed(session),
+      toItself,
+      ball,
+      ...walked,
+      ball
+    ])
+    expect(posts.length).above(0)
+    expect(posts.map(post => post.status)).deep.equals(posts.map(() => 200))
+    scorer.close()
+    expect((await eventsOf('gam_rules_selfpitch')).length).above(0)
+    // Read back, as the next device opens it, and scored on.
+    const next = await open('gam_rules_selfpitch', { rules: resolved })
+    expect(next.state.liveData.boxscore.teams.home.defense.P).equals(
+      SELF_PITCH_ID
+    )
+    posts = []
+    await accepted(next, () => [ball])
+    expect(posts.map(post => post.status)).deep.equals([200])
+    next.close()
   })
 
   it('locks what the game resolves to for an API key’s post with no rules', async function () {

@@ -11,13 +11,20 @@ import {
 } from '../../common/api'
 import { asEventInfo } from '../../common/eventInfo'
 import { settle } from '../../test/gameFormDom'
+import { HeaderSlotProvider } from '../components/headerSlot'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { GameScreen } from './GameScreen'
 
 let root: Root | undefined
+let headerRoot: Root | undefined
+/** What the screen handed the header to show once its hero scrolls away. */
+let handed: React.ReactNode[] = []
 afterEach(async () => {
+  await act(async () => headerRoot?.unmount())
   await act(async () => root?.unmount())
   root = undefined
+  headerRoot = undefined
+  handed = []
   document.body.replaceChildren()
 })
 
@@ -112,9 +119,16 @@ async function renderGame(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <GestureHandlerRootView>
-          <GameScreen signedIn client={client} gameId="g1" />
-        </GestureHandlerRootView>
+        <HeaderSlotProvider
+          headerHeight={56}
+          onHandoff={node => {
+            handed.push(node)
+          }}
+        >
+          <GestureHandlerRootView>
+            <GameScreen signedIn client={client} gameId="g1" />
+          </GestureHandlerRootView>
+        </HeaderSlotProvider>
       </ThemeProvider>
     )
   })
@@ -122,6 +136,19 @@ async function renderGame(
   const hero = document.querySelector<HTMLElement>('[data-testid="event-hero"]')
   expect(hero, 'the hero').not.equals(null)
   return hero!
+}
+
+/** The score the header pins once the hero scrolls away, as text. */
+async function pinnedHeader(): Promise<string> {
+  const host = document.createElement('div')
+  document.body.append(host)
+  headerRoot = createRoot(host)
+  await act(async () => {
+    headerRoot!.render(
+      <ThemeProvider>{handed.filter(Boolean).at(-1)}</ThemeProvider>
+    )
+  })
+  return host.textContent ?? ''
 }
 
 describe("a forfeited game's header", () => {
@@ -143,6 +170,12 @@ describe("a forfeited game's header", () => {
     expect(sides).matches(/Owls ★[^0-9]*7/)
     expect(sides).not.includes('4')
     expect(sides).not.includes('9')
+    // The pinned header, once the hero scrolls away, keeps the official score.
+    const pinned = await pinnedHeader()
+    expect(pinned).matches(/Eagles[^0-9]*0/)
+    expect(pinned).matches(/Owls[^0-9]*7/)
+    expect(pinned).not.includes('4')
+    expect(pinned).not.includes('9')
   })
 
   it('reads the forfeit alone when the game was never played', async () => {
@@ -151,6 +184,10 @@ describe("a forfeited game's header", () => {
     expect(words).includes('FORFEIT 7–0')
     expect(words).not.includes('Final')
     expect(words).includes('Owls ★')
+    const pinned = await pinnedHeader()
+    expect(pinned).matches(/Eagles[^0-9]*0/)
+    expect(pinned).matches(/Owls[^0-9]*7/)
+    expect(pinned).not.includes('–')
   })
 
   it('reads FINAL over the played score when there is no official result', async () => {
@@ -161,5 +198,8 @@ describe("a forfeited game's header", () => {
     expect(words).not.includes('Forfeit')
     expect(words).matches(/Eagles[^0-9]*4/)
     expect(words).matches(/Owls ★[^0-9]*9/)
+    const pinned = await pinnedHeader()
+    expect(pinned).matches(/Eagles[^0-9]*4/)
+    expect(pinned).matches(/Owls[^0-9]*9/)
   })
 })

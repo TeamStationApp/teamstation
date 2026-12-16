@@ -64,7 +64,7 @@ import { needsRulesUpdate, RULES_UPDATE_MESSAGE } from '../gameRules/gate'
 import { loadGameRules } from '../gameRules/loadGameRules'
 import { resolvedFenceDistance } from '../games/fenceDistance'
 import { gameIsLive } from '../games/gameLive'
-import { officialResultOf } from '../games/officialResult'
+import { doubleForfeitSql, officialResultOf } from '../games/officialResult'
 import { gameAvailability } from '../games/rosterAvailability'
 import { hasScoringEventsSql } from '../games/scoringActivity'
 import { isWithdrawnKey, publicUserId } from '../games/withdrawn'
@@ -610,6 +610,7 @@ export function teamRoutes(
         .selectAll()
         .select(resolvedFenceDistance.as('resolved_fence_distance_ft'))
         .select(hasScoringEventsSql.as('hasScoringEvents'))
+        .select(doubleForfeitSql.as('double_forfeit'))
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) throw notFound()

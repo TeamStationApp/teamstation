@@ -1465,7 +1465,7 @@ describe('merging two rows that are one team', function () {
     })
   })
 
-  it('carries a retired duplicate’s forfeit onto the kept game, scores on the kept game’s sides, with the rules it was entered under', async function () {
+  it('carries a retired duplicate’s forfeit onto the kept game, scores, limits and divisions on the kept game’s sides, with the rules it was entered under', async function () {
     if (db == null) this.skip()
     const { from, into, opponent } = await forfeitTeams('Forfeit Larks')
     const at = '2026-07-08T17:00:00Z'
@@ -1473,14 +1473,24 @@ describe('merging two rows that are one team', function () {
     const kept = await forfeitGame(opponent, into, at, { status: 'inProgress' })
     await storePlay(kept, into)
     // The retired record, the sides the other way round and no plays: the
-    // opponent forfeited 7–0, entered under iPride C.
+    // opponent forfeited 7–0, entered under iPride C with each team's own
+    // home-run limit and division.
+    const entered = {
+      ...IPRIDE_C,
+      rules: { ...IPRIDE_C.rules, homeRunLimit: 3 },
+      homeRunLimit: { home: 3, away: 1 },
+      divisions: {
+        home: { id: 'div_merge_from', class: 'C' },
+        away: { id: 'div_merge_opponent', class: 'A' }
+      }
+    }
     const retired = await forfeitGame(from, opponent, at, {
       status: 'final',
       official_result: 'forfeit',
       forfeiting_team_id: opponent,
       official_home_score: 7,
       official_away_score: 0,
-      locked_rules: JSON.stringify(IPRIDE_C),
+      locked_rules: JSON.stringify(entered),
       locked_at: new Date()
     })
     const report = await mergeTeams(db, {
@@ -1504,7 +1514,100 @@ describe('merging two rows that are one team', function () {
       official_home_score: 0,
       official_away_score: 7
     })
-    expect(asGameRulesForGame(stored.locked_rules)).deep.equals(IPRIDE_C)
+    // The opponent is at home on the kept game: its limit and division are
+    // the home ones there.
+    expect(asGameRulesForGame(stored.locked_rules)).deep.equals({
+      ...IPRIDE_C,
+      rules: { ...IPRIDE_C.rules, homeRunLimit: 1 },
+      homeRunLimit: { home: 1, away: 3 },
+      divisions: {
+        home: { id: 'div_merge_opponent', class: 'A' },
+        away: { id: 'div_merge_from', class: 'C' }
+      }
+    })
+    expect(
+      await db
+        .selectFrom('games')
+        .select([
+          'home_division_id',
+          'away_division_id',
+          'home_division_class',
+          'away_division_class'
+        ])
+        .where('id', '=', kept)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({
+      home_division_id: 'div_merge_opponent',
+      away_division_id: 'div_merge_from',
+      home_division_class: 'A',
+      away_division_class: 'C'
+    })
+  })
+
+  it('carries how a retired double forfeit counts onto a kept game locked otherwise, keeping the rest of its lock, both ways', async function () {
+    if (db == null) this.skip()
+    const lockedWith = (
+      doubleForfeit: 'lossForBoth' | 'noResult'
+    ): typeof IPRIDE_C => ({
+      ...IPRIDE_C,
+      rules: { ...IPRIDE_C.rules, doubleForfeit }
+    })
+    for (const [label, retiredCounts, keptCounts, lost] of [
+      ['Forfeit Swifts', 'noResult', 'lossForBoth', 0],
+      ['Forfeit Rails', 'lossForBoth', 'noResult', 1]
+    ] as const) {
+      const { from, into, opponent } = await forfeitTeams(label)
+      const at = '2026-07-29T17:00:00Z'
+      // The kept record: scored, so locked under its own rules.
+      const keptLock = lockedWith(keptCounts)
+      const kept = await forfeitGame(opponent, into, at, {
+        status: 'inProgress',
+        locked_rules: JSON.stringify(keptLock),
+        locked_at: new Date('2026-07-29T17:05:00Z')
+      })
+      await storePlay(kept, into)
+      const retired = await forfeitGame(from, opponent, at, {
+        status: 'final',
+        official_result: 'doubleForfeit',
+        official_home_score: 0,
+        official_away_score: 0,
+        locked_rules: JSON.stringify(lockedWith(retiredCounts)),
+        locked_at: new Date()
+      })
+      const report = await mergeTeams(db, {
+        fromTeamId: from,
+        intoTeamId: into,
+        apply: true
+      })
+      expect(report.fixtures.map(fixture => fixture.retiredGameId)).deep.equals(
+        [retired]
+      )
+      const stored = await db
+        .selectFrom('games')
+        .select(['status', 'official_result', 'locked_rules', 'locked_at'])
+        .where('id', '=', kept)
+        .executeTakeFirstOrThrow()
+      expect(stored, label).deep.include({
+        status: 'final',
+        official_result: 'doubleForfeit',
+        locked_at: new Date('2026-07-29T17:05:00Z')
+      })
+      expect(asGameRulesForGame(stored.locked_rules), label).deep.equals(
+        lockedWith(retiredCounts)
+      )
+      const records = await teamRecords(db, { teamIds: [into, opponent] })
+      for (const team of [into, opponent])
+        if (lost === 0)
+          expect(
+            records.find(row => row.teamId === team),
+            label
+          ).equals(undefined)
+        else
+          expect(
+            records.find(row => row.teamId === team),
+            label
+          ).deep.include({ w: 0, l: 1, t: 0 })
+    }
   })
 
   it('keeps the kept game’s own result when both hold one, and leaves it cancelled with none when the retired game was withdrawn', async function () {

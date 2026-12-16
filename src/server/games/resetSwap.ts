@@ -11,6 +11,7 @@ import {
 import type { Database, GamesTable } from '../db/database'
 import { gamePlaysDigest, lineupsBefore } from '../events/postPlays'
 import { RELEASED_LOCK } from '../gameRules/lock'
+import { heldResult, mayForfeit } from '../routes/forfeit'
 import { notifyGameChange, notifyPlaysChanged } from '../socket/gameChanges'
 import { requestGameStats } from '../statsBuilder/request'
 import { OFFICIAL_CLEARED } from './officialResult'
@@ -18,6 +19,8 @@ import { gameSwapEffect } from './swapEffect'
 import { SWAP_REFUSED, swapGameSides } from './swapSides'
 
 export const PLAYS_CHANGED = "This game's plays changed. Open it again."
+export const FORFEIT_HELD =
+  'This game has a forfeit you may not undo, so it cannot be reset'
 export const SCORED_ELSEWHERE =
   "This game's result was not scored play by play in TeamStation, so it cannot be reset."
 export { WITHDRAWN_GAME }
@@ -56,7 +59,8 @@ async function lockedGame(
  * - swaps the sides (`swapGameSides`), queues the game's stats, tells every
  *   screen, and writes the audit row.
  *
- * Refused for a withdrawn game. A reset is refused to an app not yet
+ * Refused for a withdrawn game, and a reset of a game holding an official
+ * result to anyone who may not undo it (`FORFEIT_HELD`). A reset is refused to an app not yet
  * updated, which confirms no plays (`SWAP_REFUSED`, as it always was), for
  * a game scored outside TeamStation, whose plays TeamStation could not
  * score again, and unless `confirmed` names the game's plays digest and
@@ -100,6 +104,23 @@ export async function swapOrReset(
   if (confirmed.playsDigest == null && confirmed.generation == null)
     throw conflict(SWAP_REFUSED)
   if (effect === 'scoredElsewhere') throw conflict(SCORED_ELSEWHERE)
+  // A reset clears the official result: only someone who may undo it
+  // (`DELETE /games/:gameId/forfeit`) may.
+  if (game.official_result != null) {
+    const actor = await trx
+      .selectFrom('users')
+      .select('is_admin')
+      .where('id', '=', actorUserId)
+      .executeTakeFirst()
+    const rights = await mayForfeit(
+      trx,
+      { userId: actorUserId, isAdmin: actor?.is_admin === true },
+      game,
+      heldResult(game),
+      true
+    )
+    if (!rights.may) throw conflict(FORFEIT_HELD)
+  }
   // The scorer confirmed these very plays, on this generation.
   if (
     confirmed.playsDigest !== (await gamePlaysDigest(trx, game)) ||

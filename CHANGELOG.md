@@ -7,6 +7,9 @@
 - changed: Seasons are now divisions. A season groups divisions that play at the same time (TeamStation 2.0, API breaking change).
 - changed: Open the app once online after updating to 2.0, so the Home, schedules and games it keeps for use without a signal are read again.
 - added: League admins create seasons, set their dates for every division in them, sort and copy their divisions, and move divisions between seasons. A team plays in one division per season.
+- added: Division and league admins can forfeit a game for either team, or both, and a team's schedule admin can forfeit its own team from a game with no division (`POST` and `DELETE /games/:gameId/forfeit`). A forfeit counts in the standings and team records at the rules' forfeit score, and a double forfeit as a loss for both teams or for neither, as the rules say; the game page, its box score and the team's results show it, and the game's plays are kept.
+- added: Under rules that let a team pitch to itself, the scorer can put the team at P: runs against it are charged to the team, and nobody's pitching line is built for it.
+- added: Ending a tied game under rules that allow no ties asks the scorekeeper to confirm: "This league plays until there's a winner. End it tied anyway?"
 
 ## 1.6.0 (2026-12-11)
 

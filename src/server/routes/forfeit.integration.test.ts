@@ -5,6 +5,7 @@ import { Client } from 'pg'
 
 import { asGameDetail, TeamStationClient } from '../../common/api'
 import { type ApiKeyPermission, asApiKey } from '../../common/apiKeys'
+import { HttpError } from '../../common/errors'
 import {
   asGameRulesForGame,
   type GameRulesForGame
@@ -26,9 +27,13 @@ import { insertFixtureUsers } from '../../test/insertFixtureUsers'
 import { game as fixture, TEAMS } from '../../test/scoringGames'
 import { createSession } from '../auth/sessions'
 import type { Database } from '../db/database'
-import { gamePlaysDigest, postGamePlays } from '../events/postPlays'
+import {
+  FORFEIT_KEEPS_PLAYS,
+  gamePlaysDigest,
+  postGamePlays
+} from '../events/postPlays'
 import { resolvedRulesForGame } from '../gameRules/loadGameRules'
-import { SCORED_ELSEWHERE } from '../games/resetSwap'
+import { FORFEIT_HELD, SCORED_ELSEWHERE } from '../games/resetSwap'
 import { scheduleGames } from '../schedule/scheduleGames'
 import { GAME_CHANGES_CHANNEL } from '../socket/gameChanges'
 import {
@@ -841,6 +846,59 @@ describe('forfeiting a game', function () {
     ])
   })
 
+  it('refuses a post to a forfeited game that would delete its stored plays, and keeps them', async function () {
+    const { id, session } = await scoredGame()
+    session.close()
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    const held = { game: await row(id), events: await eventsOf(id) }
+    expect(held.events.length).above(0)
+    // A replace that names none of them, typed in or from TeamStation.
+    for (const system of ['manual', 'teamstation']) {
+      const refused: unknown = await postGamePlays(
+        f.h.db,
+        id,
+        asPostEventsBody({ plays: [], source: { system } })
+      ).then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect(refused, system).instanceOf(HttpError)
+      expect((refused as HttpError).status, system).equals(409)
+      expect((refused as HttpError).message, system).equals(FORFEIT_KEEPS_PLAYS)
+    }
+    expect(await row(id)).deep.equals(held.game)
+    expect(await eventsOf(id)).deep.equals(held.events)
+  })
+
+  it('refuses a team scorer’s reset of a division game’s forfeit, which only someone who may undo it may reset', async function () {
+    const { id, session } = await scoredGame()
+    session.close()
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    const game = await row(id)
+    const swap = {
+      homeTeamId: game.home_team_id,
+      awayTeamId: game.away_team_id,
+      generation: game.play_generation,
+      playsDigest: await gamePlaysDigest(f.h.db, game)
+    }
+    const refused = await call('POST', `/games/${id}/swap-sides`, swap, SCORER)
+    expect(refused.status).equals(409)
+    expect(await messageOf(refused)).equals(FORFEIT_HELD)
+    expect(await row(id)).deep.equals(game)
+    const reset = await call(
+      'POST',
+      `/games/${id}/swap-sides`,
+      swap,
+      SITE_ADMIN
+    )
+    expect(reset.status, await reset.clone().text()).equals(200)
+    expect(await officialOf(id)).deep.equals({ status: 'scheduled', ...NONE })
+  })
+
   it('re-applies a forfeited game’s rules, re-folding its plays, and leaves it final with its result', async function () {
     const { id, session } = await scoredGame()
     session.close()
@@ -1104,6 +1162,11 @@ describe('forfeiting a game', function () {
   })
 
   it('moves a placeholder’s forfeit to the real team a later import names, which carries the loss', async function () {
+    // A start a week ahead, whatever day the test runs.
+    const DAY = 86_400_000
+    const now = Date.now()
+    const dateOf = (ms: number): string =>
+      new Date(ms).toISOString().slice(0, 10)
     const division = makeId('division')
     await f.h.db
       .insertInto('divisions')
@@ -1111,9 +1174,9 @@ describe('forfeiting a game', function () {
         id: division,
         league_id: f.leagueA,
         name: 'Demo Imports',
-        year: 2028,
-        starts_on: '2028-03-01',
-        ends_on: '2028-05-31'
+        year: new Date(now - 30 * DAY).getUTCFullYear(),
+        starts_on: dateOf(now - 30 * DAY),
+        ends_on: dateOf(now + 90 * DAY)
       })
       .execute()
     const herons = await teamIn(division, 'Demo Herons')
@@ -1134,7 +1197,9 @@ describe('forfeiting a game', function () {
       scopes: []
     }
     const externalId = { system: 'otherLeague', id: 'forfeit-placeholder' }
-    const startAt = '2028-04-02T18:00:00.000Z'
+    const startAt = new Date(
+      Math.floor((now + 7 * DAY) / 1000) * 1000
+    ).toISOString()
     const first = await scheduleGames(f.h.db, {
       teamId: herons,
       rows: [
@@ -1178,11 +1243,11 @@ describe('forfeiting a game', function () {
       official_away_score: 0
     })
     expect((await row(game)).away_team_id).equals(real)
-    // Entered ahead of its 2028 start, it is not played, nor counted, yet.
+    // Entered ahead of its start, it is not played, nor counted, yet.
     expect(await teamRecords(f.h.db, { teamIds: [real] })).deep.equals([])
     await f.h.db
       .updateTable('games')
-      .set({ start_at: new Date('2026-04-02T18:00:00.000Z') })
+      .set({ start_at: new Date(now - 7 * DAY) })
       .where('id', '=', game)
       .execute()
     const [record] = await teamRecords(f.h.db, { teamIds: [real] })
