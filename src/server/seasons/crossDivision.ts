@@ -64,6 +64,13 @@ export interface CountingDivision {
 
 /** What a read over many lines is narrowed to (`elsewhereDivisions`). */
 export interface ElsewhereScope {
+  /**
+   * A read filtered to this division (`countedDivision`): the set keeps the
+   * rows of the division's own teams and of games filed in it, which are the
+   * only rows such a read can count. With no team it drops the rest of the
+   * division's season, so a line of a game filed elsewhere by a team of
+   * another division names the game's division, not its own.
+   */
   divisionId?: string | null
   gameId?: string | null
   teamId?: string | null
@@ -124,8 +131,9 @@ function seasonsOfTwo(
  * season (`CountingDivision`): only a season of two divisions or more can
  * send a line elsewhere, so it is a small set, read once for a read over many
  * lines. A read narrowed to a division, a game or a team needs only part of
- * it: with `divisionId`, that division's season (every line listed in a
- * division, `listedIn`, is of a game filed in that season); with `gameId`,
+ * it: with `divisionId` and no team, the rows of that division's own teams
+ * and of games filed in it, the rows a read filtered to that division counts
+ * (`ElsewhereScope.divisionId`), within its season; with `gameId`,
  * the season of that game's division; with `teamId` or `teamIds`, those
  * teams' rows; with `teamsOf`, the rows of the teams that subquery names.
  */

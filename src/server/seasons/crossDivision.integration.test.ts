@@ -249,7 +249,7 @@ describe('where a game counts across the divisions of a season', function () {
       }
     })
 
-    it('narrows to a division’s season, a game’s season or some teams', async function () {
+    it('narrows to a division’s season of two divisions, a game’s season or some teams', async function () {
       const { games, teams } = world
       const all = await elsewhere()
       expect(await elsewhere({ divisionId: world.c })).deep.equals(all)
@@ -271,6 +271,106 @@ describe('where a game counts across the divisions of a season', function () {
           teamsOf: sql`select id from teams where id = ${teams.b1}`
         })
       ).deep.equals(all.filter(key => key.startsWith(`${teams.b1} `)))
+    })
+
+    it('keeps, for a division and no team, the rows of its teams and of games filed in it', async function () {
+      // A third division A of season S, added and rolled back here, so a
+      // division scope has rows to drop: a1 in B's game counts in A, and c1
+      // in A's game counts in C.
+      const { teams } = world
+      const a = `${world.c}a`
+      const a1 = `${teams.c1}a`
+      const abInB = `${world.games.cbInB}a`
+      const acInA = `${world.games.bcInC}a`
+      const rollback = new Error('rollback')
+      await the()
+        .transaction()
+        .execute(async trx => {
+          const division = await trx
+            .selectFrom('divisions')
+            .selectAll()
+            .where('id', '=', world.c)
+            .executeTakeFirstOrThrow()
+          await trx
+            .insertInto('divisions')
+            .values({
+              id: a,
+              league_id: division.league_id,
+              season_id: division.season_id,
+              name: 'Division A',
+              year: division.year,
+              starts_on: division.starts_on,
+              ends_on: division.ends_on,
+              timezone: division.timezone
+            })
+            .execute()
+          await trx
+            .insertInto('teams')
+            .values({ id: a1, name: 'A One', league_id: world.leagueId })
+            .execute()
+          await trx
+            .insertInto('division_teams')
+            .values({ division_id: a, team_id: a1 })
+            .execute()
+          await trx
+            .insertInto('division_team_parents')
+            .values({ division_id: a, team_id: a1 })
+            .execute()
+          await trx
+            .insertInto('games')
+            .values([
+              {
+                id: abInB,
+                home_team_id: teams.b1,
+                away_team_id: a1,
+                division_id: world.b,
+                start_at: new Date('2027-04-20T17:00:00Z')
+              },
+              {
+                id: acInA,
+                home_team_id: a1,
+                away_team_id: teams.c1,
+                division_id: a,
+                start_at: new Date('2027-04-22T17:00:00Z')
+              }
+            ])
+            .execute()
+          const ours = [...Object.values(teams), a1]
+          const rows = async (scope?: ElsewhereScope): Promise<string[]> =>
+            (await elsewhereDivisions(trx, scope))
+              .filter(row => ours.includes(row.team_id))
+              .map(row => `${row.team_id} ${row.game_division_id} ${row.id}`)
+              .sort()
+          const all = await rows()
+          expect(all).to.include.members([
+            `${a1} ${world.b} ${a}`,
+            `${teams.c1} ${a} ${world.c}`
+          ])
+          for (const [divisionId, kept, dropped] of [
+            [world.c, `${teams.c1} ${a} ${world.c}`, `${a1} ${world.b} ${a}`],
+            [world.b, `${a1} ${world.b} ${a}`, `${teams.c1} ${a} ${world.c}`]
+          ]) {
+            const scoped = await rows({ divisionId })
+            expect(scoped, divisionId).to.include(kept)
+            expect(scoped, divisionId).not.to.include(dropped)
+            // Every row a read filtered to the division counts is kept.
+            expect(
+              scoped.filter(key => key.endsWith(` ${divisionId}`)),
+              divisionId
+            ).deep.equals(all.filter(key => key.endsWith(` ${divisionId}`)))
+          }
+          expect(await rows({ divisionId: a })).to.include.members([
+            `${a1} ${world.b} ${a}`,
+            `${teams.c1} ${a} ${world.c}`
+          ])
+          throw rollback
+        })
+        .catch((error: unknown) => {
+          if (error !== rollback) throw error
+        })
+      expect(await elsewhere({ divisionId: world.c })).deep.equals(
+        await elsewhere()
+      )
     })
 
     it('lists the games listedIn lists, for each division', async function () {
