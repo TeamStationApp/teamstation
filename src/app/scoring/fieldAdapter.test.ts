@@ -12,6 +12,7 @@ import {
 } from 'three'
 
 import { asRosterEntry } from '../../common/api'
+import { SELF_PITCH, SELF_PITCH_ID } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { pitchingPose } from '../field/athletePose'
@@ -25,7 +26,8 @@ import { fieldPlayersFor } from './fieldAdapter'
 import { gameFixture } from './isUnscoredGame.test'
 import { initialScoringState } from './scoringMachine'
 import { scoringFieldPlayers } from './scoringMotion'
-import { playerRef } from './scoringSelectors'
+import { pitchPresentation } from './scoringPresentation'
+import { fieldingSide, playerRef } from './scoringSelectors'
 
 const roster = [
   asRosterEntry({
@@ -386,5 +388,24 @@ describe('runners a drag pushed', function () {
     state.runnerChain.pushed[0].decision = 'safe'
     expect(at(2)).deep.equals({ base: 2, ...BASES[2] })
     expect(at(3)).deep.equals({ base: 3, ...BASES[3] })
+  })
+})
+
+describe('the self-pitch stand-in on the field', function () {
+  it('is drawn at P as the fielding team, named Team, and pitches right-handed with no player looked up', function () {
+    const state = initialScoringState(scoringSession(gameFixture), true)
+    const session = state.session
+    session.liveData.linescore.defense.P = SELF_PITCH
+    session.liveData.plays.currentPlay!.matchup.pitcher = SELF_PITCH
+    const stand = fieldPlayersFor(session).find(
+      item => item.playerId === SELF_PITCH_ID
+    )!
+    expect([
+      stand.name,
+      stand.displayName,
+      stand.uniformSide,
+      stand.jersey
+    ]).deep.equals(['Team', 'Team', fieldingSide(session), ''])
+    expect(pitchPresentation(state, 'called').throwSide).equals('R')
   })
 })

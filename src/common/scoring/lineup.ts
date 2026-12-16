@@ -240,6 +240,23 @@ export function validateRoster(
 }
 
 /**
+ * Why `sides` cannot be played under `rules` for its self-pitch stand-in, or
+ * undefined when they can. The stand-in pitches only where the rules do not
+ * fold like Baseball, however a setup puts it at P: a roster save as a
+ * position action (`apply.ts`), or a posted record's stored setup.
+ */
+export function selfPitchRefusal(
+  sides: GameSetup['sides'],
+  teams: Record<Side, Pick<GameTeam, 'name'>>,
+  rules: GameRulesForGame
+): string | undefined {
+  if (!foldsLikeBaseball(rules)) return
+  for (const side of ['away', 'home'] as const)
+    if (sides[side].defense.P === SELF_PITCH_ID)
+      return `${teams[side].name} has an invalid or duplicate defender.`
+}
+
+/**
  * Takes the players and lineups of `setup`, keeping each side's pitch counts
  * and choosing who bats next. Before the game (`beforeTheGame`) nobody is
  * due yet, so each side's new order bats from its top. Once it has begun:
@@ -288,15 +305,12 @@ export function applyRoster(
     replay ? setup.sides : state.liveData.boxscore.teams
   )
   if (error != null) return { error }
-  // The self-pitch stand-in pitches only where the rules do not fold like
-  // Baseball, however a setup puts it at P: a roster save as a position
-  // action (`apply.ts`).
-  if (foldsLikeBaseball(rulesOf(state)))
-    for (const side of ['away', 'home'] as const)
-      if (setup.sides[side].defense.P === SELF_PITCH_ID)
-        return {
-          error: `${state.gameData.teams[side].name} has an invalid or duplicate defender.`
-        }
+  const selfPitch = selfPitchRefusal(
+    setup.sides,
+    state.gameData.teams,
+    rulesOf(state)
+  )
+  if (selfPitch != null) return { error: selfPitch }
   const next = copyGameState(state)
   next.gameData.players = copyState(setup.players)
   prunePendingLineupEvents(next)

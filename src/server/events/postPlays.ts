@@ -36,6 +36,7 @@ import {
   lineScore,
   withHalfOuts
 } from '../../common/scoring/linescore'
+import { selfPitchRefusal } from '../../common/scoring/lineup'
 import { radarTargets, withRadarSpeeds } from '../../common/scoring/radarSpeeds'
 import {
   asScoringMutation,
@@ -405,12 +406,18 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     // A forfeited game (a final game holding an official result, the only
     // kind that can hold one) takes a scorer's plays: they are stored, and
     // it stays final with its result and lock until the forfeit is undone.
-    // It takes no post that deletes a stored play (`FORFEIT_KEEPS_PLAYS`).
+    // The forfeit waives only its final status: a TeamStation post still
+    // needs a game it can correct, or one nobody has scored, so it takes no
+    // outside scorer's game. Only a live TeamStation scorer's Undo deletes
+    // a stored play of it (`FORFEIT_KEEPS_PLAYS`).
     const forfeited = game.status === 'final' && game.official_result != null
+    const takesTeamStation = forfeited
+      ? correctable || (!hadPlays && game.scoringOwner == null)
+      : live && correctable
     if (
       game.status === 'final' &&
-      !forfeited &&
-      !(live && system === 'teamstation' && correctable) &&
+      !(forfeited && system !== 'teamstation') &&
+      !(system === 'teamstation' && takesTeamStation) &&
       !repair
     ) {
       throw conflict('This game is final')
@@ -704,10 +711,15 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
     for (const index of body.remove ?? []) nextPlays.delete(index)
     for (const play of body.plays) nextPlays.set(play.about.atBatIndex, play)
     // A forfeit's played record goes only with the forfeit: a post to a
-    // forfeited game, a replace that leaves a stored play out or a live
-    // post that removes one, would delete what only `DELETE /forfeit`'s
-    // rights may.
-    if (forfeited && priorRows.some(row => !nextPlays.has(row.atBatIndex)))
+    // forfeited game, a replace that leaves a stored play out or another
+    // system's live post that removes one, would delete what only
+    // `DELETE /forfeit`'s rights may. A live TeamStation scorer's Undo is
+    // the correction any final game it can correct takes.
+    if (
+      forfeited &&
+      !(live && system === 'teamstation') &&
+      priorRows.some(row => !nextPlays.has(row.atBatIndex))
+    )
       throw conflict(FORFEIT_KEEPS_PLAYS)
     const nextList = [...nextPlays.values()]
     const next = {
@@ -774,6 +786,21 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
         projected,
         context
       )
+      // A record's stored setup puts the self-pitch stand-in at P only where
+      // a position action may (`selfPitchRefusal`): an app that folds like
+      // Baseball knows no stand-in.
+      for (const play of [...projected.plays, projected.currentPlay]) {
+        const record = recordOf(play, context.teams)
+        const refusal =
+          record == null
+            ? undefined
+            : selfPitchRefusal(
+                record.setupBefore.sides,
+                context.teams,
+                context.rules
+              )
+        if (refusal != null) throw conflict(refusal)
+      }
     } else await assertStoredScoringRoles(trx, { id: gameId, ...game }, next)
     // Everyone the game's book was made over before this post (`scopeOf`):
     // its plays, its at-bat and its `event_players`. A post that leaves the
@@ -1137,9 +1164,12 @@ export async function postGamePlays<A extends PostAnswer = 'all'>(
       game.cancellation_reason === 'withdrawal' ? 'cancelled' : status
     const finalBefore = game.status === 'final'
     const finalNow = nowStatus === 'final'
+    // A forfeited game's played score moves no figure: its official
+    // result decides them, so only the forfeit's own writes tell them.
     if (
       finalBefore !== finalNow ||
       (finalNow &&
+        !forfeited &&
         (posted.away !== game.away_score || posted.home !== game.home_score))
     )
       await noteGameFigures(trx, gameId, undefined, { byPost: true })

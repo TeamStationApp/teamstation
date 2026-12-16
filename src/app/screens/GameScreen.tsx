@@ -346,13 +346,6 @@ function PillStripInset(props: {
 }
 
 /**
- * One side of the score, as the header draws it: the name, cut with an
- * ellipsis, and the number hard against the right.
- *
- * Fixed widths on both halves, so the block does not resize as the scroll
- * carries it in, and a 4 does not make the names wider than a 12 does.
- */
-/**
  * A final game's official result, whose scores the hero and the pinned
  * header show in place of the played ones.
  */
@@ -360,6 +353,13 @@ function officialOf(game: GameDetail): GameDetail['officialResult'] {
   return game.status === 'final' ? game.officialResult : null
 }
 
+/**
+ * One side of the score, as the header draws it: the name, cut with an
+ * ellipsis, and the number hard against the right.
+ *
+ * Fixed widths on both halves, so the block does not resize as the scroll
+ * carries it in, and a 4 does not make the names wider than a 12 does.
+ */
 function ScoreRow(props: {
   name: string
   score: number | null

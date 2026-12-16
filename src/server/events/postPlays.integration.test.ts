@@ -11,6 +11,7 @@ import {
   type SaveLineupsBody,
   TeamStationClient
 } from '../../common/api'
+import { HttpError } from '../../common/errors'
 import {
   asGameRulesForGame,
   BASEBALL_GAME_RULES,
@@ -765,6 +766,51 @@ describe('the rules a game locks at its first pitch', function () {
     await accepted(next, () => [ball])
     expect(posts.map(post => post.status)).deep.equals([200])
     next.close()
+  })
+
+  it('refuses a record whose stored setup puts the stand-in at P on a Baseball game, with no lineup action to try', async function () {
+    await newGame('gam_rules_selfpitch_stored', DIVISION_X)
+    const scorer = await open('gam_rules_selfpitch_stored')
+    await accepted(scorer, session => [confirmed(session), ball, ...walked])
+    scorer.close()
+    const held = {
+      game: await row('gam_rules_selfpitch_stored'),
+      events: await eventsOf('gam_rules_selfpitch_stored')
+    }
+    expect(held.events.length).above(0)
+    // The same records, their actions untouched, each setup's home P made
+    // the stand-in.
+    const plays = held.events.map(event => {
+      const gumbo = structuredClone((event as [number, unknown])[1]) as {
+        teamStation: {
+          setupBefore: {
+            sides?: Record<Side, { defense: Record<string, unknown> }>
+            teams?: Record<string, { defense: Record<string, unknown> }>
+          }
+        }
+      }
+      const setup = gumbo.teamStation.setupBefore
+      const home = setup.sides?.home ?? setup.teams![TEAMS.home.id]
+      home.defense.P = SELF_PITCH_ID
+      return gumbo
+    })
+    const refused: unknown = await postGamePlays(
+      db,
+      'gam_rules_selfpitch_stored',
+      asPostEventsBody({ plays, source: { system: 'teamstation' } })
+    ).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).status).equals(409)
+    expect((refused as HttpError).message).equals(
+      `${TEAMS.home.name} has an invalid or duplicate defender.`
+    )
+    expect(await row('gam_rules_selfpitch_stored')).deep.equals(held.game)
+    expect(await eventsOf('gam_rules_selfpitch_stored')).deep.equals(
+      held.events
+    )
   })
 
   it('locks what the game resolves to for an API key’s post with no rules', async function () {

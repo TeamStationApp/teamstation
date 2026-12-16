@@ -339,6 +339,45 @@ describe('the games feed', function () {
     ])
   })
 
+  it('badges a video row of a final forfeit as one, and a double forfeit not as a tie', async function () {
+    await mount(
+      'videos',
+      [
+        game('gam_forfeit', {
+          awayTeamName: 'Rivals',
+          homeTeamName: 'Oaks',
+          awayScore: 0,
+          homeScore: 7,
+          officialResult: {
+            kind: 'forfeit',
+            forfeitingTeamId: 'tem_badgers',
+            homeScore: 7,
+            awayScore: 0,
+            doubleForfeit: null
+          }
+        }),
+        game('gam_double', {
+          awayTeamName: 'Aces',
+          homeTeamName: 'Bats',
+          awayScore: 0,
+          homeScore: 0,
+          officialResult: {
+            kind: 'doubleForfeit',
+            forfeitingTeamId: null,
+            homeScore: 0,
+            awayScore: 0,
+            doubleForfeit: 'lossForBoth'
+          }
+        })
+      ],
+      'all'
+    )
+    expect(text()).includes('FORFEIT 7–0')
+    expect(text()).includes('DOUBLE FORFEIT')
+    expect(text()).not.includes('0–7')
+    expect(text()).not.includes('0–0')
+  })
+
   it('opens a video row for a live game, a score, and a game with no date', async function () {
     const opened = await mount(
       'videos',

@@ -14,7 +14,9 @@ import { gumboViolations } from '../gumbo/validate'
 import type { GumboPlay } from '../gumboPlay'
 import type { ScoringAction } from './actions'
 import { applyAction } from './apply'
+import { rulesOf } from './gameRules'
 import { foldPlay, recordOf } from './gumbo'
+import { selfPitchRefusal } from './lineup'
 import { nextDecision } from './rules'
 import { ScoringSession } from './session'
 import {
@@ -218,6 +220,19 @@ describe('a team pitching to itself', function () {
     const taken = applyAction(iPride, roster(iPride))
     expect(taken.problems).deep.equals([])
     expect(taken.state.liveData.linescore.defense.P).deep.equals(SELF_PITCH)
+  })
+
+  it('refuses a stored setup holding it at P only under rules that fold like Baseball', function () {
+    const sides = setupOf(game()).sides
+    sides.away.defense.P = SELF_PITCH_ID
+    const teams = game().gameData.teams
+    expect(selfPitchRefusal(sides, teams, rulesOf(game()))).equals(
+      `${teams.away.name} has an invalid or duplicate defender.`
+    )
+    expect(selfPitchRefusal(sides, teams, IPRIDE_C)).equals(undefined)
+    expect(
+      selfPitchRefusal(setupOf(game()).sides, teams, rulesOf(game()))
+    ).equals(undefined)
   })
 
   it('is kept through the account projection a saved game is read with, and no account is looked up for it', async function () {

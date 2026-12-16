@@ -872,6 +872,116 @@ describe('forfeiting a game', function () {
     expect(await eventsOf(id)).deep.equals(held.events)
   })
 
+  it('takes a live TeamStation scorer’s Undo across a stored at-bat of a forfeited game, and refuses another system’s live removal', async function () {
+    const { id, session } = await scoredGame()
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.away.id }, LEAGUE_ADMIN)
+    )
+    const before = await officialOf(id)
+    const stored = await eventsOf(id)
+    expect(stored.length).above(0)
+    // Another system's live post that removes the stored play.
+    const refused: unknown = await postGamePlays(
+      f.h.db,
+      id,
+      asPostEventsBody({
+        mode: 'live',
+        plays: [],
+        remove: [0],
+        source: { system: 'manual' }
+      })
+    ).then(
+      () => null,
+      (error: unknown) => error
+    )
+    expect(refused).instanceOf(HttpError)
+    expect((refused as HttpError).message).equals(FORFEIT_KEEPS_PLAYS)
+    expect(await eventsOf(id)).deep.equals(stored)
+    // The scorer's Undo, back across the stored at-bat, takes its play back.
+    posts = []
+    for (let undone = 0; undone < 4; undone++) {
+      if ((await eventsOf(id)).length < stored.length) break
+      expect(session.undo().problems).deep.equals([])
+      await session.flush()
+      expect(session.problem).equals(null)
+    }
+    expect(posts.length).above(0)
+    expect(
+      posts.every(status => status === 200),
+      String(posts)
+    ).equals(true)
+    session.close()
+    expect((await eventsOf(id)).length).below(stored.length)
+    expect(await officialOf(id)).deep.equals(before)
+  })
+
+  it('refuses a TeamStation post to an outside scorer’s forfeited game whose plays hold no records, and keeps its owner', async function () {
+    const id = await makeGame()
+    const single = (index: number): unknown => ({
+      about: { atBatIndex: index, inning: 1, halfInning: 'top' },
+      result: { eventType: 'single', awayScore: null, homeScore: null }
+    })
+    await postGamePlays(f.h.db, id, asPostEventsBody({ plays: [single(0)] }))
+    await answerOf(await forfeit(id, { forfeitingTeamId: robins }))
+    const held = { game: await row(id), events: await eventsOf(id) }
+    expect(held.game.scoringOwner).not.equals('teamstation')
+    for (const mode of ['replace', 'live'] as const) {
+      const refused: unknown = await postGamePlays(
+        f.h.db,
+        id,
+        asPostEventsBody({
+          mode,
+          plays: [single(0), single(1)],
+          source: { system: 'teamstation' }
+        })
+      ).then(
+        () => null,
+        (error: unknown) => error
+      )
+      expect(refused, mode).instanceOf(HttpError)
+      expect((refused as HttpError).status, mode).equals(409)
+      expect((refused as HttpError).message, mode).equals('This game is final')
+    }
+    expect(await row(id)).deep.equals(held.game)
+    expect(await eventsOf(id)).deep.equals(held.events)
+    // The outside scorer's own sync is still taken, and the game stays final.
+    await postGamePlays(
+      f.h.db,
+      id,
+      asPostEventsBody({ plays: [single(0), single(1)] })
+    )
+    const after = await row(id)
+    expect([after.status, after.scoringOwner]).deep.equals([
+      'final',
+      held.game.scoringOwner
+    ])
+    expect(after.official_result).equals(held.game.official_result)
+  })
+
+  it('tells only the game, not its teams or division, of a post to a forfeited game that moves its played score', async function () {
+    const { id, session } = await scoredGame()
+    await answerOf(
+      await forfeit(id, { forfeitingTeamId: TEAMS.home.id }, LEAGUE_ADMIN)
+    )
+    const before = await row(id)
+    await forgetHeard()
+    await score(session, () => [ball])
+    session.close()
+    const found = await heardSince()
+    const after = await row(id)
+    // The post stored another played score, which once told every list.
+    expect([after.home_score, after.away_score]).not.deep.equals([
+      before.home_score,
+      before.away_score
+    ])
+    const scopes = found
+      .filter(({ channel }) => channel === SCREEN_SCOPES_CHANNEL)
+      .map(({ payload }) => payload)
+    expect(
+      scopes.filter(scope => 'teamId' in scope || 'divisionId' in scope)
+    ).deep.equals([])
+  })
+
   it('refuses a team scorer’s reset of a division game’s forfeit, which only someone who may undo it may reset', async function () {
     const { id, session } = await scoredGame()
     session.close()
