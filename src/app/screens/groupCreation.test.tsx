@@ -383,7 +383,12 @@ describe('creation and organization interface behavior', () => {
     api.standings = async () => []
     api.follows = async () => []
     const asked: string[] = []
-    for (const method of ['teamStats', 'teamPitchingStats'] as const)
+    for (const method of [
+      'teamStats',
+      'teamPitchingStats',
+      'teamStatsTable',
+      'teamPitchingStatsTable'
+    ] as const)
       api[method] = async () => {
         asked.push(method)
         throw new Error('Kept for members')

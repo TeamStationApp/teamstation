@@ -45,6 +45,7 @@ import { asGumboPlay } from './gumboPlay'
 import { asNodeAccount } from './nodeAdministration'
 import { asGroupDetail, asPublicGroup } from './publicGroups'
 import { halfOutcomes, lineScore } from './scoring/linescore'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from './statFlags'
 import { userIdOfGumbo } from './userId'
 
 interface Call {
@@ -3846,6 +3847,118 @@ describe('api client', function () {
     ])
   })
 
+  it('asks for a team’s tables with their flags, and reads an older server’s bare array as Baseball’s', async function () {
+    const batting = {
+      userId: userIdOfGumbo(7),
+      teamId: 'tem_1',
+      pa: 2,
+      ab: 2,
+      h: 1,
+      singles: 1,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      hbp: 0,
+      rbi: 0,
+      rates: { avg: 0.5, mba: 0.5 }
+    }
+    const pitching = {
+      userId: userIdOfGumbo(8),
+      teamId: 'tem_1',
+      ip: '1.0',
+      outs: 3,
+      bf: 3,
+      h: 0,
+      hr: 0,
+      hbp: 0,
+      r: 0,
+      bb: 0,
+      k: 1,
+      ilp: 1,
+      rates: {}
+    }
+    const ipride: StatFlags = {
+      ...BASEBALL_STAT_FLAGS,
+      stealing: false,
+      illegalPitch: true,
+      balk: false,
+      mba: true
+    }
+    const flagged = stubFetch(200, {
+      lines: [{ ...batting, hrx: 1 }],
+      statFlags: ipride
+    })
+    const client = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: flagged.fetch
+    })
+    const table = await client.teamStatsTable('tem 1', 'div 1')
+    expect(table.statFlags).deep.equals(ipride)
+    expect([table.lines[0].hrx, table.lines[0].sacSlap]).deep.equals([1, 0])
+    expect(table.lines[0].rates.mba).equals(0.5)
+    expect(flagged.calls[0].url).equals(
+      'http://x/api/v1/teams/tem%201/stats?withFlags=true&divisionId=div+1'
+    )
+
+    const pitchingFlagged = stubFetch(200, {
+      lines: [pitching],
+      statFlags: ipride
+    })
+    const pitchingClient = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: pitchingFlagged.fetch
+    })
+    const pitchingTable = await pitchingClient.teamPitchingStatsTable('tem_1')
+    expect(pitchingTable.lines[0].ilp).equals(1)
+    expect(pitchingTable.statFlags.illegalPitch).equals(true)
+    expect(pitchingFlagged.calls[0].url).equals(
+      'http://x/api/v1/teams/tem_1/stats?kind=pitching&withFlags=true'
+    )
+
+    // A server older than the flags ignores the query and sends the array.
+    const older = stubFetch(200, [batting])
+    const olderClient = new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: older.fetch
+    })
+    const olderTable = await olderClient.teamStatsTable('tem_1')
+    expect(olderTable.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(olderTable.lines.map(line => line.h)).deep.equals([1])
+    const olderPitching = stubFetch(200, [{ ...pitching, ilp: undefined }])
+    const olderPitchingTable = await new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: olderPitching.fetch
+    }).teamPitchingStatsTable('tem_1')
+    expect(olderPitchingTable).deep.include({ statFlags: BASEBALL_STAT_FLAGS })
+    expect(olderPitchingTable.lines[0].ilp).equals(null)
+  })
+
+  it('reads a box score’s flags and Team lines, and an older server’s as Baseball’s with none', async function () {
+    const teamLines = [{ teamId: 'tem_1', r: 2, er: 1, autoOuts: 0 }]
+    const flagged = stubFetch(200, {
+      batting: [],
+      pitching: [],
+      statFlags: { ...BASEBALL_STAT_FLAGS, hitBatter: false },
+      teamLines
+    })
+    const box = await new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: flagged.fetch
+    }).boxScore('gam_1')
+    expect(box.teamLines).deep.equals(teamLines)
+    expect(box.statFlags?.hitBatter).equals(false)
+
+    const older = stubFetch(200, { batting: [], pitching: [] })
+    const olderBox = await new TeamStationClient({
+      baseUrl: 'http://x/api/v1',
+      fetch: older.fetch
+    }).boxScore('gam_1')
+    expect(olderBox.teamLines).deep.equals([])
+    expect(olderBox.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+  })
+
   it("reads a game whose stored line score carries Gumbo's innings", async function () {
     const plays = [
       asGumboPlay({
@@ -3973,6 +4086,7 @@ describe('api client', function () {
     })
     expect(await statsClient.divisionStats('division/one')).deep.equals({
       divisionId: 'division/one',
+      statFlags: BASEBALL_STAT_FLAGS,
       batting: [],
       pitching: []
     })

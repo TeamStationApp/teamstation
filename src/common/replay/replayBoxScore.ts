@@ -1,4 +1,5 @@
 import { statLines } from '../scoring/credits'
+import { rulesOf } from '../scoring/gameRules'
 import type { GamePlay, GameState, Side } from '../scoring/state'
 import { addStatCount, inningsPitched } from '../statExtras'
 import { namesOf } from './replayNames'
@@ -182,7 +183,7 @@ export function replayBoxScore(
   from: ReplayBoxScore['from'] = null
 ): ReplayBoxScore {
   const plays = playsOf(state)
-  const lines = statLines(plays)
+  const lines = statLines(plays, rulesOf(state).rules)
   const names = namesOf(state)
   const runs = new Map<number, { r: number; er: number }>()
   for (const play of plays)

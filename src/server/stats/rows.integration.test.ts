@@ -1,7 +1,14 @@
 import { expect } from 'chai'
+import type { KyselyPlugin } from 'kysely'
 import { before, describe, it } from 'mocha'
 
+import {
+  BASEBALL_GAME_RULES,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { shortNames } from '../../common/names'
+import { BASEBALL_STAT_FLAGS, statFlagsOf } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { mintUserId } from '../../test/historicalUserIds'
 import { insertFixtureUsers } from '../../test/insertFixtureUsers'
@@ -10,9 +17,10 @@ import {
   battingLines,
   battingRates,
   pitchingLines,
-  pitchingRates
+  pitchingRates,
+  withGameRules
 } from '../stats'
-import { statRows } from './rows'
+import { gameStatRules, statRows, teamStatRows } from './rows'
 
 describe('stat rows', function () {
   this.timeout(60000)
@@ -156,5 +164,206 @@ describe('stat rows', function () {
       }))
     )
     expect(names.get(userIdOfGumbo(ids[0]))).equals('Ted W')
+  })
+})
+
+describe('stat rows by the game’s locked rules', function () {
+  this.timeout(60000)
+  const fixture = statsDatabase('rowsrules')
+  const IPRIDE = rulesForGame({
+    homeRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules },
+    awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+  })
+  /** Two games against C, one against A, one locked Baseball, and `gam_demo` unlocked. */
+  const CC = 'gam_rules_cc'
+  const CA = 'gam_rules_ca'
+  const BASE = 'gam_rules_baseball'
+
+  /** The database, with every statement it runs written down. */
+  function spied(): { db: typeof fixture.db; sql: string[] } {
+    const sql: string[] = []
+    const executor = fixture.db.getExecutor()
+    const plugin: KyselyPlugin = {
+      transformQuery: args => {
+        sql.push(executor.compileQuery(args.node, args.queryId).sql)
+        return args.node
+      },
+      transformResult: async args => args.result
+    }
+    return { db: fixture.db.withPlugin(plugin), sql }
+  }
+
+  before(async function () {
+    const { db, ids } = fixture
+    await db
+      .insertInto('leagues')
+      .values({ id: 'lea_rules', name: 'Demo Rules League', era_innings: 9 })
+      .execute()
+    await db
+      .insertInto('divisions')
+      .values([
+        {
+          id: 'div_rules_c',
+          name: 'Demo C',
+          year: 2026,
+          starts_on: '2026-03-01',
+          ends_on: '2026-05-31',
+          league_id: 'lea_rules',
+          era_innings: 5
+        },
+        {
+          id: 'div_rules_a',
+          name: 'Demo A',
+          year: 2026,
+          starts_on: '2026-03-01',
+          ends_on: '2026-05-31',
+          league_id: 'lea_rules'
+        }
+      ])
+      .execute()
+    const game = (
+      id: string,
+      rules: unknown,
+      away: { id: string; cls: string } | null
+    ): Record<string, unknown> => ({
+      id,
+      start_at: new Date('2026-04-01T18:00:00Z'),
+      home_team_id: 'tem_home',
+      away_team_id: 'tem_away',
+      division_id: 'div_rules_c',
+      locked_rules: JSON.stringify(rules),
+      locked_at: new Date('2026-04-01T18:00:00Z'),
+      home_division_id: away == null ? null : 'div_rules_c',
+      home_division_class: away == null ? null : 'C',
+      away_division_id: away?.id ?? null,
+      away_division_class: away?.cls ?? null
+    })
+    await db
+      .insertInto('games')
+      .values([
+        game(CC, IPRIDE, { id: 'div_rules_c', cls: 'C' }),
+        game(CA, IPRIDE, { id: 'div_rules_a', cls: 'A' }),
+        game(BASE, BASEBALL_GAME_RULES, null)
+      ] as never)
+      .execute()
+    await db
+      .insertInto('game_player_stats')
+      .values(
+        [CC, CA, BASE].map(gameId => ({
+          id: `gps_${gameId}`,
+          game_id: gameId,
+          team_id: 'tem_home',
+          gumbo_id: ids[2],
+          pa: 3,
+          ab: 3,
+          h: 1,
+          pitch_outs: 3,
+          pitch_er: 1
+        }))
+      )
+      .execute()
+    await db
+      .insertInto('game_team_stats')
+      .values({
+        game_id: CC,
+        team_id: 'tem_away',
+        pitch_r: 2,
+        pitch_er: 1,
+        extra: JSON.stringify({ autoOuts: 1 }),
+        computed_at: new Date()
+      })
+      .execute()
+  })
+
+  it('narrows to the games against a class or a division, each row naming the other side’s', async function () {
+    const user = userIdOfGumbo(fixture.ids[2])
+    const all = await statRows(fixture.db, { userId: user })
+    const byGame = new Map(all.map(row => [row.gameId, row]))
+    expect(byGame.get(CA)).deep.include({
+      opponentDivisionId: 'div_rules_a',
+      opponentDivisionClass: 'A',
+      opponentDivisionName: 'Demo A'
+    })
+    expect(byGame.get(CC)).deep.include({
+      opponentDivisionId: 'div_rules_c',
+      opponentDivisionClass: 'C',
+      opponentDivisionName: 'Demo C'
+    })
+    expect(byGame.get(BASE)).deep.include({
+      opponentDivisionId: null,
+      opponentDivisionClass: null,
+      opponentDivisionName: null
+    })
+    const crossed = await statRows(fixture.db, {
+      userId: user,
+      opponentDivisionClass: 'A'
+    })
+    expect(crossed.map(row => row.gameId)).deep.equals([CA])
+    const byId = await statRows(fixture.db, {
+      userId: user,
+      opponentDivisionId: 'div_rules_c'
+    })
+    expect(byId.map(row => row.gameId)).deep.equals([CC])
+  })
+
+  it('reads no rules in the rows query', async function () {
+    const { db, sql } = spied()
+    await statRows(db, { userId: userIdOfGumbo(fixture.ids[2]) })
+    expect(sql.length).greaterThan(0)
+    for (const statement of sql) expect(statement).not.includes('locked_rules')
+  })
+
+  it('answers each game’s ERA basis, MBA and class, and the flags, in two queries', async function () {
+    const { db, sql } = spied()
+    const rules = await gameStatRules(db, [CC, CA, BASE, 'gam_demo'])
+    expect(sql).has.length(2)
+    expect(rules.byGame.get(CC)).deep.equals({
+      eraInnings: 7,
+      mba: true,
+      classed: true
+    })
+    expect(rules.byGame.get(BASE)).deep.equals({
+      eraInnings: null,
+      mba: false,
+      classed: false
+    })
+    expect(rules.byGame.get('gam_demo')).deep.equals({
+      eraInnings: null,
+      mba: false,
+      classed: false
+    })
+    const ipride = statFlagsOf(IPRIDE.rules, IPRIDE.homeRunLimit)
+    expect(rules.statFlags).deep.include({ stealing: true, mba: true })
+    expect(rules.flagsOf([BASE])).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(rules.flagsOf([CC])).deep.equals(ipride)
+    expect(rules.flagsOf([])).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(sql).has.length(2)
+
+    // On real rows: 7 beats the division's 5 and the league's 9; a game
+    // with no locked basis keeps the division's.
+    const rows = withGameRules(
+      await statRows(fixture.db, { userId: userIdOfGumbo(fixture.ids[2]) }),
+      rules.byGame
+    )
+    const era = new Map(rows.map(row => [row.gameId, row.eraInnings]))
+    expect([era.get(CC), era.get(BASE)]).deep.equals([7, 5])
+    expect(rows.find(row => row.gameId === BASE)?.mbaGame).equals(false)
+    expect(rows.find(row => row.gameId === CC)?.mbaGame).equals(true)
+  })
+
+  it('asks nothing for no games', async function () {
+    const { db, sql } = spied()
+    const rules = await gameStatRules(db, [])
+    expect(sql).deep.equals([])
+    expect(rules.byGame.size).equals(0)
+    expect(rules.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(rules.flagsOf([CC])).deep.equals(BASEBALL_STAT_FLAGS)
+  })
+
+  it('reads a game’s stored Team lines', async function () {
+    expect(await teamStatRows(fixture.db, CC)).deep.equals([
+      { teamId: 'tem_away', r: 2, er: 1, autoOuts: 1 }
+    ])
+    expect(await teamStatRows(fixture.db, BASE)).deep.equals([])
   })
 })

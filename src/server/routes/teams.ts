@@ -99,12 +99,15 @@ import { highlightSettings } from '../settings'
 import {
   battingLines,
   battingRates,
+  mbaCounts,
+  opponentSplitsByUser,
   pitchingLines,
-  pitchingRates
+  pitchingRates,
+  withGameRules
 } from '../stats'
 import { boxScoreOrder, gamePlays, pitchingOrder } from '../stats/boxScoreOrder'
 import { teamRecords } from '../stats/records'
-import { statRows } from '../stats/rows'
+import { gameStatRules, statRows, teamStatRows } from '../stats/rows'
 import { gameStatsStatus } from '../statsBuilder/status'
 import { createTeam } from '../teams/createTeam'
 import { followMerges } from '../teams/followMerges'
@@ -1111,7 +1114,15 @@ export function teamRoutes(
           ? req.query.divisionId
           : undefined
 
-      const rows = await statRows(db, { teamId, divisionId })
+      const read = await statRows(db, { teamId, divisionId })
+      const rules = await gameStatRules(
+        db,
+        read.map(row => row.gameId)
+      )
+      const rows = withGameRules(read, rules.byGame)
+      // An installed app reads the array; an app that knows the flags asks
+      // for them, and the answer becomes `{lines, statFlags}`.
+      const withFlags = req.query.withFlags === 'true'
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1127,25 +1138,28 @@ export function teamRoutes(
       )
 
       if (req.query.kind === 'pitching') {
-        res.json(
-          pitchingLines(rows).map(line => ({
-            ...line,
-            userId: publicUserId(line.userId),
-            shortName: names.get(line.userId) ?? 'Unknown',
-            ip: inningsPitched(line.outs),
-            rates: pitchingRates(line)
-          }))
-        )
-        return
-      }
-      res.json(
-        battingLines(rows).map(line => ({
+        const lines = pitchingLines(rows).map(line => ({
           ...line,
           userId: publicUserId(line.userId),
           shortName: names.get(line.userId) ?? 'Unknown',
-          rates: battingRates(line)
+          ip: inningsPitched(line.outs),
+          rates: pitchingRates(line)
         }))
-      )
+        res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
+        return
+      }
+      const mba = mbaCounts(rows)
+      const split = withFlags ? opponentSplitsByUser(rows) : new Map()
+      const lines = battingLines(rows).map(line => ({
+        ...line,
+        userId: publicUserId(line.userId),
+        shortName: names.get(line.userId) ?? 'Unknown',
+        rates: battingRates(line, rules.statFlags, mba.get(line.userId)),
+        ...(split.has(line.userId)
+          ? { byOpponentDivision: split.get(line.userId) }
+          : {})
+      }))
+      res.json(withFlags ? { lines, statFlags: rules.statFlags } : lines)
     })
   )
 
@@ -1220,7 +1234,8 @@ export function teamRoutes(
         return
       }
 
-      const rows = await statRows(db, { gameId })
+      const rules = await gameStatRules(db, [gameId])
+      const rows = withGameRules(await statRows(db, { gameId }), rules.byGame)
       const names = await publicNames(
         db,
         rows.map(row => ({
@@ -1299,7 +1314,9 @@ export function teamRoutes(
           standsFor: standsFor.get(line.userId) ?? null
         })),
         pitching,
-        stats: await gameStatsStatus(db, gameId)
+        stats: await gameStatsStatus(db, gameId),
+        statFlags: rules.statFlags,
+        teamLines: await teamStatRows(db, gameId)
       })
     })
   )

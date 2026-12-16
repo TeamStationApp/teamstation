@@ -12,6 +12,8 @@ import {
 } from '../../common/gameRules/forGame'
 import { asPostEventsBody } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
+import { emptyStatExtras } from '../../common/statExtras'
+import { BASEBALL_STAT_FLAGS } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
 import { migrateUp } from '../../migrate/runner'
@@ -29,6 +31,7 @@ import {
   type Person,
   scratchDatabase
 } from '../../test/scoreboardKit'
+import { statsDatabase } from '../../test/statsDatabase'
 import { hashToken } from '../auth/tokens'
 import type { Database } from '../db/database'
 import { makeDatabase } from '../db/database'
@@ -1545,5 +1548,167 @@ describe('GET /games/:gameId with its rules', function () {
     expect(checkGameRulesForGame(stored.locked_rules)).deep.equals(locked)
     // A game with nothing scored follows its league.
     expect((await rulesOf(unscored)).presetId).equals('ipride.A')
+  })
+})
+
+describe('GET /teams/:teamId/stats with and without the flags', function () {
+  this.timeout(60000)
+  const fixture = statsDatabase('teamflags')
+  let server: ReturnType<express.Express['listen']> | undefined
+  let base = ''
+  const read = async (path: string): Promise<any> => {
+    const res = await fetch(`${base}${path}`)
+    expect(res.status, path).equals(200)
+    return await res.json()
+  }
+  /** A line as answered, less the name the reader is shown. */
+  const unnamed = (line: Record<string, unknown>): Record<string, unknown> => {
+    expect(line.shortName).a('string')
+    const { shortName, ...rest } = line
+    return rest
+  }
+
+  before(async function () {
+    const { db, ids } = fixture
+    // `visibleScopes` reads who is an admin from the row, not the actor.
+    await db
+      .updateTable('users')
+      .set({ is_admin: true })
+      .where('id', '=', userIdOfGumbo(ids[2]))
+      .execute()
+    await db
+      .insertInto('game_player_stats')
+      .values([
+        {
+          id: 'gps_flags_pitcher',
+          game_id: 'gam_demo',
+          team_id: 'tem_home',
+          gumbo_id: ids[0],
+          extra: JSON.stringify({
+            ...emptyStatExtras(),
+            appeared: true,
+            gs: 1,
+            pitches: 3,
+            pitchAb: 2,
+            pitchSb: 1,
+            pitchCs: 1
+          }),
+          pitch_h: 1
+        },
+        {
+          id: 'gps_flags_batter',
+          game_id: 'gam_demo',
+          team_id: 'tem_home',
+          gumbo_id: ids[1],
+          pa: 2,
+          ab: 2,
+          h: 1,
+          extra: JSON.stringify({ ...emptyStatExtras(), roe: 1, firstPa: 4 })
+        }
+      ])
+      .execute()
+    const app = express()
+    app.use((req, _res, next) => {
+      req.actor = {
+        userId: userIdOfGumbo(ids[2]),
+        isAdmin: true,
+        scopes: []
+      }
+      next()
+    })
+    app.use(teamRoutes(db, Object.create(null) as MediaContext))
+    app.use(errorHandler)
+    server = app.listen(0)
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  })
+  after(() => server?.close())
+
+  const BATTING = (ids: number[]): Array<Record<string, unknown>> => [
+    {
+      userId: userIdOfGumbo(ids[1]),
+      teamId: 'tem_home',
+      g: 1,
+      pa: 2,
+      ab: 2,
+      h: 1,
+      singles: 0,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 0,
+      r: 0,
+      rbi: 0,
+      hbp: 0,
+      sb: 0,
+      cs: 0,
+      sf: 0,
+      sh: 0,
+      kl: 0,
+      roe: 1,
+      fc: 0,
+      pik: 0,
+      firstPa: 4,
+      // The two the rules added, and nothing else.
+      hrx: 0,
+      sacSlap: 0,
+      rates: { avg: 0.5, slg: 0, obp: 0.5, ops: 0.5 }
+    }
+  ]
+  const PITCHING = (ids: number[]): Array<Record<string, unknown>> => [
+    {
+      userId: userIdOfGumbo(ids[0]),
+      teamId: 'tem_home',
+      g: 1,
+      outs: 0,
+      bf: 0,
+      h: 1,
+      hr: 0,
+      hbp: 0,
+      r: 0,
+      er: 0,
+      bb: 0,
+      k: 0,
+      wp: 0,
+      gs: 1,
+      pitches: 3,
+      strikes: 0,
+      kl: 0,
+      pitchAb: 2,
+      lob: 0,
+      bk: 0,
+      pik: 0,
+      cs: 1,
+      sb: 1,
+      // The one the rules added.
+      ilp: 0,
+      eraInnings: 6,
+      ip: '0.0',
+      rates: { baa: 0.5, sbPct: 0.5 }
+    }
+  ]
+
+  it('keeps the array for an installed app, each line with only the rules’ counts added', async function () {
+    const batting = await read('/teams/tem_home/stats')
+    expect(batting).an('array')
+    expect(batting.map(unnamed)).deep.equals(BATTING(fixture.ids))
+    const pitching = await read('/teams/tem_home/stats?kind=pitching')
+    expect(pitching).an('array')
+    expect(pitching.map(unnamed)).deep.equals(PITCHING(fixture.ids))
+  })
+
+  it('answers the lines and their flags with withFlags, for batting and pitching', async function () {
+    const batting = await read('/teams/tem_home/stats?withFlags=true')
+    expect(Object.keys(batting)).deep.equals(['lines', 'statFlags'])
+    expect(batting.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(batting.lines.map(unnamed)).deep.equals(BATTING(fixture.ids))
+    const pitching = await read(
+      '/teams/tem_home/stats?kind=pitching&withFlags=true'
+    )
+    expect(pitching.statFlags).deep.equals(BASEBALL_STAT_FLAGS)
+    expect(pitching.lines.map(unnamed)).deep.equals(PITCHING(fixture.ids))
+    for (const line of [...batting.lines, ...pitching.lines])
+      for (const key of ['mbaAb', 'mbaH', 'mbaRoe'])
+        expect(line).not.has.property(key)
   })
 })

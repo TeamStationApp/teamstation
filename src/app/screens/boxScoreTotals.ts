@@ -1,4 +1,4 @@
-import type { PitchingRow } from '../../common/api'
+import type { PitchingRow, TeamLine } from '../../common/api'
 import { addStatCount, inningsPitched } from '../../common/statExtras'
 import type { BattingLine } from './BoxScore'
 
@@ -40,6 +40,8 @@ export function battingTotals(lines: readonly BattingLine[]): BattingLine {
     cs: sum('cs'),
     sf: sum('sf'),
     sh: sum('sh'),
+    hrx: lines.reduce((total, line) => total + (line.hrx ?? 0), 0),
+    sacSlap: lines.reduce((total, line) => total + (line.sacSlap ?? 0), 0),
     kl: null,
     roe: null,
     fc: null,
@@ -76,9 +78,14 @@ type CountingBatting =
 
 /**
  * A side's pitching table, added up. Innings are summed as outs and written
- * the usual way, so one and a third and one and two thirds are `3.0`.
+ * the usual way, so one and a third and one and two thirds are `3.0`. The
+ * side's Team line, the runs charged to the team rather than a pitcher, adds
+ * its runs and earned runs.
  */
-export function pitchingTotals(rows: readonly PitchingRow[]): PitchingRow {
+export function pitchingTotals(
+  rows: readonly PitchingRow[],
+  team?: Pick<TeamLine, 'r' | 'er'>
+): PitchingRow {
   const sum = (field: CountingPitching): number =>
     rows.reduce((total, row) => total + row[field], 0)
   const outs = sum('outs')
@@ -95,8 +102,8 @@ export function pitchingTotals(rows: readonly PitchingRow[]): PitchingRow {
     h: sum('h'),
     hr: sum('hr'),
     hbp: sum('hbp'),
-    r: sum('r'),
-    er: sum('er'),
+    r: sum('r') + (team?.r ?? 0),
+    er: sum('er') + (team?.er ?? 0),
     bb: sum('bb'),
     k: sum('k'),
     gs: null,
@@ -115,6 +122,10 @@ export function pitchingTotals(rows: readonly PitchingRow[]): PitchingRow {
     cs: null,
     sb: null,
     wp: null,
+    ilp: rows.reduce<number | null>(
+      (total, row) => addStatCount(total, row.ilp),
+      0
+    ),
     rates: { era: undefined, whip: undefined, baa: undefined, sbPct: undefined }
   }
 }

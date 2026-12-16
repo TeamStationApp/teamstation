@@ -1,8 +1,9 @@
 import React from 'react'
 import { Text, View } from 'react-native'
 
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { useTheme } from '../theme/ThemeContext'
-import { battingColumns, pitchingColumns } from './statColumns'
+import { battingColumnsFor, pitchingColumnsFor } from './statColumns'
 
 const meanings: Record<string, string> = {
   GP: 'Games played',
@@ -49,7 +50,24 @@ const meanings: Record<string, string> = {
   LOB: 'Runners left on base',
   BK: 'Balks',
   WP: 'Wild pitches',
-  BAA: 'Opponent batting average'
+  BAA: 'Opponent batting average',
+  ILP: 'Illegal pitches',
+  HRX: 'Home runs over the limit (each an at-bat and an out)',
+  'SAC-SL': 'Sacrifice slaps',
+  MBA: 'Modified batting average: hits plus times reached on error, per at-bat'
+}
+
+/**
+ * What a label means under these flags: AVG names the slowpitch at-bat rule
+ * where a home run over the limit is one.
+ */
+export function meaningOf(
+  label: string,
+  flags: StatFlags = BASEBALL_STAT_FLAGS
+): string | undefined {
+  if (label === 'AVG' && flags.homeRunLimit)
+    return `${meanings.AVG}; a home run over the limit is an at-bat and an out`
+  return meanings[label]
 }
 
 /** Labels stay beside the first line; wrapped meanings align beneath themselves. */
@@ -57,10 +75,13 @@ export function StatsKey({
   kind,
   color,
   fontSize,
-  columns
+  columns,
+  flags = BASEBALL_STAT_FLAGS
 }: {
   color?: string
   fontSize?: number
+  /** The rules' flags: the columns drawn, and AVG's meaning. */
+  flags?: StatFlags
 } & (
   | { kind: 'box'; columns: readonly string[] }
   | { kind: 'batting' | 'pitching'; columns?: never }
@@ -69,9 +90,10 @@ export function StatsKey({
   const labels = [
     ...new Set(
       columns ??
-        (kind === 'batting' ? battingColumns : pitchingColumns).map(
-          column => column.label
-        )
+        (kind === 'batting'
+          ? battingColumnsFor(flags)
+          : pitchingColumnsFor(flags)
+        ).map(column => column.label)
     )
   ]
   const split = Math.ceil(labels.length / 2)
@@ -122,7 +144,7 @@ export function StatsKey({
                   fontSize: fontSize ?? theme.rem(0.75)
                 }}
               >
-                {meanings[label]}
+                {meaningOf(label, flags)}
               </Text>
             </View>
           ))}

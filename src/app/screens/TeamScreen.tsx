@@ -33,6 +33,7 @@ import { eventName, type PlayerRsvpCounts } from '../../common/eventInfo'
 import type { GroupDetail } from '../../common/publicGroups'
 import type { Role } from '../../common/roles'
 import type { SponsoredRow } from '../../common/sponsors/types'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { type TabCorrection, useChatsTabGate } from '../chat/AgeGate'
 import { type ChatLink, ChatLinks } from '../chat/ChatLinks'
 import {
@@ -113,7 +114,7 @@ import { type GameListOpenOptions, gameListOptions } from './gameListOptions'
 import { MembershipAccess } from './MembershipAccess'
 import { PublicTeamContent } from './PublicTeamContent'
 import { hasScheduleRsvpLine, ScheduleRsvpControl } from './ScheduleRsvpControl'
-import { battingColumns, pitchingColumns } from './statColumns'
+import { battingColumnsFor, pitchingColumnsFor } from './statColumns'
 import { StatsKey } from './StatsKey'
 import { nameGoesBelowControls } from './teamCardLayout'
 import { rowWindow } from './whenFilter'
@@ -355,6 +356,11 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
   const [choosingPlayer, setChoosingPlayer] = useState(false)
   const [batting, setBatting] = useState<BattingRow[]>([])
   const [pitching, setPitching] = useState<PitchingRow[]>([])
+  // The columns each table's games call for.
+  const [battingFlags, setBattingFlags] =
+    useState<StatFlags>(BASEBALL_STAT_FLAGS)
+  const [pitchingFlags, setPitchingFlags] =
+    useState<StatFlags>(BASEBALL_STAT_FLAGS)
   const [standing, setStanding] = useState<StandingsRow | undefined>(undefined)
   /** Where this team sits in its division, 1 for first. */
   const [place, setPlace] = useState<number | undefined>(undefined)
@@ -431,16 +437,19 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
 
       const divisionId = firstGames.counts?.newestDivisionId
       // A non-member is refused the figures, so they are not asked for.
-      const noRows = Promise.resolve([])
+      const noRows = Promise.resolve({
+        lines: [],
+        statFlags: BASEBALL_STAT_FLAGS
+      })
       const [loadedRoster, loadedBatting, loadedPitching, standings] =
         await Promise.all([
           client.roster(team.id),
           nonMemberView
             ? noRows
-            : client.teamStats(team.id, divisionId ?? undefined),
+            : client.teamStatsTable(team.id, divisionId ?? undefined),
           nonMemberView
             ? noRows
-            : client.teamPitchingStats(team.id, divisionId ?? undefined),
+            : client.teamPitchingStatsTable(team.id, divisionId ?? undefined),
           divisionId == null
             ? Promise.resolve<StandingsRow[]>([])
             : client.standings(divisionId).catch((error: unknown) => {
@@ -457,8 +466,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
       if (cancelled) return
       setRoster(loadedRoster)
       setRosterRead(true)
-      setBatting(loadedBatting)
-      setPitching(loadedPitching)
+      setBatting(loadedBatting.lines)
+      setPitching(loadedPitching.lines)
+      setBattingFlags(loadedBatting.statFlags)
+      setPitchingFlags(loadedPitching.statFlags)
       setStanding(standings.find(row => row.teamId === team.id))
       // The position is the row's place in the standings the server already
       // sorted. Working it out again here is how two screens come to disagree
@@ -829,10 +840,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
                       <Card flush>
                         <StatisticsTable
                           rows={batting}
-                          columns={battingColumns}
+                          columns={battingColumnsFor(battingFlags)}
                           onOpen={openStatsPlayer}
                         />
-                        <StatsKey kind="batting" />
+                        <StatsKey kind="batting" flags={battingFlags} />
                       </Card>
                     )}
                     {pitching.length > 0 && (
@@ -844,10 +855,10 @@ export function TeamScreen(props: TeamScreenProps): React.ReactElement {
                         <Card flush>
                           <StatisticsTable
                             rows={pitching}
-                            columns={pitchingColumns}
+                            columns={pitchingColumnsFor(pitchingFlags)}
                             onOpen={openStatsPlayer}
                           />
-                          <StatsKey kind="pitching" />
+                          <StatsKey kind="pitching" flags={pitchingFlags} />
                         </Card>
                       </>
                     )}

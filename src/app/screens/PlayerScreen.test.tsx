@@ -12,6 +12,7 @@ import {
   asRosterEntry,
   type BattingRow,
   type MyRoles,
+  type OpponentDivisionSplit,
   type PitchingRow,
   type PlayerHighlights,
   type PlayerStats,
@@ -25,6 +26,7 @@ import type {
 } from '../../common/playerSettings'
 import type { StatSplit } from '../../common/playerStatSplits'
 import type { Role } from '../../common/roles'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { confirmedChatAgeHooks, TestChatAge } from '../../test/chatAgeTesting'
 import { CoverableScene, coverAndReveal } from '../../test/coverableScene'
@@ -2846,5 +2848,142 @@ describe('a player’s stats tables', function () {
       games: 0
     })
     expect(document.querySelector('[data-testid="frozen-names"]')).equals(null)
+  })
+
+  describe('by the opponent’s division', function () {
+    const IPRIDE: StatFlags = {
+      stealing: false,
+      hitBatter: false,
+      bunting: false,
+      balk: false,
+      wildPitch: false,
+      illegalPitch: true,
+      homeRunLimit: true,
+      sacrificeSlap: true,
+      mba: true
+    }
+    const entry = (
+      cls: string,
+      divisionId: string,
+      fields: Partial<OpponentDivisionSplit> = {}
+    ): OpponentDivisionSplit => ({
+      class: cls,
+      divisionId,
+      divisionName: `Division ${cls}`,
+      startAt: '2026-05-16T18:00:00.000Z',
+      ab: 4,
+      h: 2,
+      roe: 1,
+      mba: 0.75,
+      ...fields
+    })
+    const split = (
+      byOpponentDivision?: OpponentDivisionSplit[],
+      statFlags: StatFlags = IPRIDE
+    ): PlayerStats => ({
+      ...stats,
+      batting: batting(8, 3),
+      pitching: null,
+      statFlags,
+      ...(byOpponentDivision == null ? {} : { byOpponentDivision })
+    })
+    /** The batting card: the element holding the batting key. */
+    const card = (): HTMLElement =>
+      document.querySelector<HTMLElement>('[data-testid="batting-stats-key"]')!
+        .parentElement!
+
+    it('draws a row per class after the batting table, before the key', async function () {
+      await showStats(
+        split([
+          entry('A', 'div_a', { ab: 3, h: 1, roe: 0, mba: 1 / 3 }),
+          entry('C', 'div_c')
+        ])
+      )
+      const opponents = table(1)
+      expect(opponents.names).deep.equals(['Opponent division', 'vs A', 'vs C'])
+      expect(opponents.figures).deep.equals(['ABHROEMBA', '310.333', '421.750'])
+      const children = [...card().children]
+      const names = document.querySelectorAll('[data-testid="frozen-names"]')
+      const at = (node: Element): number =>
+        children.findIndex(child => child.contains(node))
+      expect(at(names[0])).lessThan(at(names[1]))
+      expect(children.at(-1)!.getAttribute('data-testid')).equals(
+        'batting-stats-key'
+      )
+      expect(at(names[1])).equals(children.length - 2)
+    })
+
+    it('names the division where two of one class differ, and numbers alike names by date', async function () {
+      await showStats(
+        split([
+          entry('C', 'div_c1', { divisionName: 'Spring' }),
+          entry('C', 'div_c2')
+        ])
+      )
+      expect(table(1).names.slice(1)).deep.equals([
+        'vs C · Spring',
+        'vs C · Division C'
+      ])
+      await act(async () => {
+        root?.unmount()
+      })
+      await showStats(
+        split([
+          entry('C', 'div_c26', { startAt: '2026-05-16T18:00:00.000Z' }),
+          entry('C', 'div_c25', { startAt: '2025-05-16T18:00:00.000Z' })
+        ])
+      )
+      expect(table(1).names.slice(1)).deep.equals([
+        'vs C (2) · Division C',
+        'vs C (1) · Division C'
+      ])
+    })
+
+    it('keys one division under two classes apart', async function () {
+      const warnings: unknown[] = []
+      const error = console.error
+      console.error = (...args: unknown[]) => {
+        warnings.push(args)
+      }
+      try {
+        await showStats(split([entry('C', 'div_x'), entry('B', 'div_x')]))
+      } finally {
+        console.error = error
+      }
+      expect(table(1).names.slice(1)).deep.equals(['vs C', 'vs B'])
+      expect(JSON.stringify(warnings)).not.includes('same key')
+    })
+
+    it('draws no MBA column when the games have none', async function () {
+      await showStats(
+        split(
+          [
+            entry('C', 'div_c', { mba: null }),
+            entry('A', 'div_a', { mba: null })
+          ],
+          { ...IPRIDE, mba: false }
+        )
+      )
+      expect(table(1).figures[0]).equals('ABHROE')
+      expect(table(0).figures[0]).not.includes('MBA')
+    })
+
+    it('draws no such table, and no gap, without the split', async function () {
+      await showStats(split(undefined, BASEBALL_STAT_FLAGS))
+      expect(
+        document.querySelectorAll('[data-testid="frozen-names"]')
+      ).has.length(1)
+      expect(text()).not.includes('Opponent division')
+      const children = [...card().children]
+      const names = document.querySelector('[data-testid="frozen-names"]')!
+      expect(children.findIndex(child => child.contains(names))).equals(
+        children.length - 2
+      )
+    })
+
+    it('shows MBA in the batting table under iPride’s flags', async function () {
+      await showStats(split(undefined))
+      expect(table(0).figures[0].startsWith('GPPAABAVGMBA')).equals(true)
+    })
   })
 })

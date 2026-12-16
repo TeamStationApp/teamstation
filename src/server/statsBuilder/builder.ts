@@ -1,8 +1,10 @@
 import { type Kysely, sql } from 'kysely'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import type { CurrentPlay, GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
 import { type Database, isConnectionUnavailable } from '../db/database'
+import { lockedRulesOf } from '../gameRules/lockedRules'
 import { expandedGameStatLines } from '../stats/expandedStats'
 import type { ChargedPlay } from '../stats/gumboStats'
 import { type PlateAppearance, rowsOf } from '../stats/plateAppearances'
@@ -84,6 +86,7 @@ export async function drain(
   afterRead?: AfterReadHook | null,
   isStopped: () => boolean = () => false
 ): Promise<void> {
+  await requestRecounts(db, clock)
   const skipped = new Set<string>()
   for (;;) {
     if (isStopped()) return
@@ -95,6 +98,42 @@ export async function drain(
     }
     if (isStopped()) return
   }
+}
+
+/**
+ * Ask for a build of every game migration 138 listed in
+ * `game_stats_recount`: the games whose locked rules do not fold like
+ * Baseball, which an older builder counted as Baseball. The migration asks
+ * for nothing itself, since an older builder still running would build the
+ * request by the old counting; only this builder turns the list into
+ * requests, and only its build of a game takes the game off the list. A
+ * listed game already owed is not asked again, and a listed game since
+ * deleted leaves the list. One statement, over a list that only shrinks.
+ */
+export async function requestRecounts(
+  db: Kysely<Database>,
+  clock: Clock
+): Promise<void> {
+  const now = clock()
+  await sql`
+    with gone as (
+      delete from game_stats_recount r
+      where not exists (select 1 from games where games.id = r.game_id)
+    )
+    insert into game_stats_state
+      (game_id, requested_generation, status, attempts, retry_at, requested_at)
+    select r.game_id, 1, 'pending', 0, null, ${now}
+    from game_stats_recount r
+    join games on games.id = r.game_id
+    on conflict (game_id) do update
+    set requested_generation = game_stats_state.requested_generation + 1,
+        status = 'pending',
+        attempts = 0,
+        retry_at = null,
+        requested_at = ${now}
+    where game_stats_state.requested_generation
+      <= game_stats_state.built_generation
+  `.execute(db)
 }
 
 /**
@@ -175,12 +214,21 @@ export async function buildNext(
 
       const game = await trx
         .selectFrom('games')
-        .select(['home_team_id', 'away_team_id', 'currentPlay'])
+        .select([
+          'home_team_id',
+          'away_team_id',
+          'currentPlay',
+          'locked_rules',
+          'locked_at'
+        ])
         .where('id', '=', gameId)
         .executeTakeFirst()
       if (game == null) {
         throw new Error(`game ${gameId} not found`)
       }
+      // The rules the game's plays were folded by: the same reader the fold
+      // and the playback boxes use, so they never disagree about a game.
+      const rules = lockedRulesOf(gameId, game) ?? BASEBALL_GAME_RULES
 
       const eventRows = await trx
         .selectFrom('events')
@@ -222,7 +270,12 @@ export async function buildNext(
           .deleteFrom('game_player_stats')
           .where('game_id', '=', gameId)
           .execute()
+        await trx
+          .deleteFrom('game_team_stats')
+          .where('game_id', '=', gameId)
+          .execute()
         await writePlateAppearances(trx, gameId, [])
+        await recounted(trx, gameId)
         await updateState(trx, gameId, gen, {
           status: 'built',
           detail: null,
@@ -235,10 +288,18 @@ export async function buildNext(
       }
 
       const charges: ChargedPlay[] = []
-      const result = expandedGameStatLines(plays, teams, knownUsers, play => {
-        charges.push(play)
-      })
+      const result = expandedGameStatLines(
+        plays,
+        teams,
+        knownUsers,
+        play => {
+          charges.push(play)
+        },
+        rules
+      )
       if (result.kind === 'incomplete') {
+        // Still this counting's answer: a later post asks for the game again.
+        await recounted(trx, gameId)
         await updateState(trx, gameId, gen, {
           status: 'incomplete',
           detail: result.detail,
@@ -254,7 +315,10 @@ export async function buildNext(
         .deleteFrom('game_player_stats')
         .where('game_id', '=', gameId)
         .execute()
-      // A Team line (`result.teamLines`) has no gumbo id, so no row here.
+      await trx
+        .deleteFrom('game_team_stats')
+        .where('game_id', '=', gameId)
+        .execute()
       for (const line of result.lines) {
         await trx
           .insertInto('game_player_stats')
@@ -294,14 +358,30 @@ export async function buildNext(
           })
           .execute()
       }
+      // A Team line has no gumbo id: it is the team's own row.
+      const teamLines = result.teamLines ?? []
+      for (const line of teamLines) {
+        await trx
+          .insertInto('game_team_stats')
+          .values({
+            game_id: gameId,
+            team_id: line.teamId,
+            pitch_r: line.pitch_r,
+            pitch_er: line.pitch_er,
+            extra: JSON.stringify(line.extra),
+            computed_at: now.toISOString()
+          })
+          .execute()
+      }
       await writePlateAppearances(trx, gameId, rowsOf(plays, charges))
+      await recounted(trx, gameId)
       await updateState(trx, gameId, gen, {
         status: 'built',
         detail: null,
         builtAt: now
       })
       console.log(
-        `stats builder: game ${gameId} gen ${gen} built ${result.lines.length} rows in ${Date.now() - started} ms`
+        `stats builder: game ${gameId} gen ${gen} built ${result.lines.length} rows and ${teamLines.length} Team lines in ${Date.now() - started} ms`
       )
       return { kind: 'done' as const }
     })
@@ -316,6 +396,17 @@ export async function buildNext(
     await markFailed(db, picked.gameId, picked.gen, message, clock)
     return { kind: 'failed' }
   }
+}
+
+/**
+ * The game is built by this counting: it leaves migration 138's rebuild
+ * list, in the same transaction as the build it records.
+ */
+async function recounted(db: Kysely<Database>, gameId: string): Promise<void> {
+  await db
+    .deleteFrom('game_stats_recount')
+    .where('game_id', '=', gameId)
+    .execute()
 }
 
 /** A game's plate appearances, in place of the ones it had. */

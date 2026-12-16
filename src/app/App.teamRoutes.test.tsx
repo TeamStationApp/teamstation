@@ -15,6 +15,7 @@ import {
   type PlayingTimeRules
 } from '../common/playingTimeRules'
 import { asGroupDetail, type GroupDetail } from '../common/publicGroups'
+import { BASEBALL_STAT_FLAGS } from '../common/statFlags'
 import { userIdOfGumbo } from '../common/userId'
 import { confirmedChatAgeHooks } from '../test/chatAgeTesting'
 import { candidate, FakeCandidateSearch } from '../test/fakeCandidateClient'
@@ -763,8 +764,14 @@ describe('a person’s profile, through the app', () => {
     proto.group = async () => detail
     proto.gameProposals = async () => []
     proto.teamGamesPage = async (_id, query) => pageOfGames([], query)
-    proto.teamStats = async () => []
-    proto.teamPitchingStats = async () => []
+    proto.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    proto.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     proto.roster = async () => [
       asRosterEntry({
         userId: userIdOfGumbo(203),
@@ -1218,8 +1225,14 @@ describe('a people section’s adds, through the app', () => {
     proto.gameProposals = async () => []
     proto.roster = async () => [admin]
     proto.teamGamesPage = async (_id, query) => pageOfGames([], query)
-    proto.teamStats = async () => []
-    proto.teamPitchingStats = async () => []
+    proto.teamStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
+    proto.teamPitchingStatsTable = async () => ({
+      lines: [],
+      statFlags: BASEBALL_STAT_FLAGS
+    })
     proto.standings = async () => []
     proto.follows = async () => []
     proto.rosterCandidates = async () => []

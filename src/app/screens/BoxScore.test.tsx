@@ -12,6 +12,7 @@ import {
   type PitchingRow,
   TeamStationClient
 } from '../../common/api'
+import { BASEBALL_STAT_FLAGS, type StatFlags } from '../../common/statFlags'
 import { userIdOfGumbo } from '../../common/userId'
 import { PaneFrameProvider } from '../components/useBreakpoint'
 import { gameFixture } from '../scoring/isUnscoredGame.test'
@@ -1038,5 +1039,150 @@ describe('box score totals', function () {
     expect(
       errors.filter(error => String(error).includes('same key'))
     ).deep.equals([])
+  })
+})
+
+describe('the box score by the game’s rules', function () {
+  const IPRIDE: StatFlags = {
+    stealing: false,
+    hitBatter: false,
+    bunting: false,
+    balk: false,
+    wildPitch: false,
+    illegalPitch: true,
+    homeRunLimit: true,
+    sacrificeSlap: true,
+    mba: true
+  }
+  const pitcher = (
+    id: number,
+    name: string,
+    teamId: string,
+    ilp: number
+  ): PitchingRow =>
+    asPitchingRow({
+      ...BLAIR,
+      userId: userIdOfGumbo(id),
+      gumboId: id,
+      shortName: name,
+      teamId,
+      ilp
+    })
+  const hitter = (id: number, name: string, teamId: string): BattingRow =>
+    asBattingRow({
+      userId: userIdOfGumbo(id),
+      gumboId: id,
+      shortName: name,
+      teamId,
+      pa: 3,
+      ab: 3,
+      h: 1,
+      singles: 1,
+      doubles: 0,
+      triples: 0,
+      hr: 0,
+      bb: 0,
+      k: 1,
+      hbp: 0,
+      rbi: 0,
+      rates: {}
+    })
+  // The fixture's home side is `home`, its visitors `away`.
+  const pitching = [
+    pitcher(21, 'Pat V', 'home', 1),
+    pitcher(22, 'Robin Q', 'home', 0)
+  ]
+  const batting = [hitter(23, 'Sam T', 'away')]
+  /** A table's head, read across: the frozen cell, then its figures' labels. */
+  const head = (name: string): string[] => rowAcross(host!, name, 0)
+
+  it('shows ILP and no HBP under iPride’s flags, and a key to match', async function () {
+    await moduleBoxScore({
+      box: {
+        batting,
+        pitching,
+        stats: undefined,
+        statFlags: IPRIDE,
+        teamLines: []
+      }
+    })
+    expect(head('Pat V')).includes('ILP').and.not.includes('HBP')
+    expect(head('Sam T')).not.includes('HBP')
+    // ILP sums over the pitchers: 1 + 0.
+    const totals = rowAcross(host!, 'Pat V', 3)
+    expect(totals[0]).equals('Totals')
+    expect(totals[head('Pat V').indexOf('ILP')]).equals('1')
+    const key = document.querySelector('[data-testid="box-stats-key"]')!
+    expect(key.textContent).includes('ILP - Illegal pitches')
+    expect(key.textContent).includes(
+      'AVG - Batting average; a home run over the limit is an at-bat and an out'
+    )
+  })
+
+  it('shows today’s columns under Baseball’s flags, and without any', async function () {
+    for (const statFlags of [BASEBALL_STAT_FLAGS, undefined]) {
+      await moduleBoxScore({
+        box: { batting, pitching, stats: undefined, statFlags }
+      })
+      expect(head('Pat V')).includes('HBP').and.not.includes('ILP')
+      expect(head('Sam T')).includes('HBP')
+      expect(
+        document.querySelector('[data-testid="box-stats-key"]')!.textContent
+      ).not.includes('over the limit')
+      await act(async () => {
+        root?.unmount()
+      })
+      host?.remove()
+    }
+  })
+
+  it('ends the home pitching with the Team line: its R and ER, a dash elsewhere, in the totals', async function () {
+    await moduleBoxScore({
+      box: {
+        batting,
+        pitching,
+        stats: undefined,
+        statFlags: IPRIDE,
+        teamLines: [
+          { teamId: 'home', r: 2, er: 1, autoOuts: 0 },
+          { teamId: 'away', r: 0, er: 0, autoOuts: 1 }
+        ]
+      }
+    })
+    const labels = head('Pat V')
+    const team = rowAcross(host!, 'Team')
+    const at = (label: string): string => team[labels.indexOf(label)]
+    expect(team[0]).equals('Team')
+    expect([at('R'), at('ER')]).deep.equals(['2', '1'])
+    for (const label of ['IP', 'BF', 'H', 'BB', 'SO', 'HR', 'ILP', '#P', 'S'])
+      expect(at(label), label).equals('—')
+    const { names } = tableOf(frozen(host!, 'Team')[0])
+    expect(names.at(-2)!.textContent).equals('Team')
+    expect(names.at(-1)!.textContent).equals('Totals')
+    // The pitchers' R 1 and 1, ER 1 and 1, and the Team line's.
+    const totals = rowAcross(host!, 'Totals', names.length - 1)
+    expect([
+      totals[labels.indexOf('R')],
+      totals[labels.indexOf('ER')]
+    ]).deep.equals(['4', '3'])
+    // A plain name, no button, and its figures spoken as the Team's.
+    const cell = frozen(host!, 'Team')[0]
+    expect(cell.closest('[role="button"]')).equals(null)
+    expect(host!.querySelector('[role="button"][aria-label="Team"]')).equals(
+      null
+    )
+    const spoken = [...host!.querySelectorAll('[aria-label]')]
+      .map(node => node.getAttribute('aria-label') ?? '')
+      .filter(label => label.startsWith('Team'))
+    expect(spoken.length).greaterThan(0)
+    // The visitors' Team line has no runs: no row.
+    expect(frozen(host!, 'Team')).has.length(1)
+  })
+
+  it('draws no Team row without Team lines', async function () {
+    await moduleBoxScore({
+      box: { batting, pitching, stats: undefined, statFlags: IPRIDE }
+    })
+    expect(frozen(host!, 'Team')).has.length(0)
   })
 })
