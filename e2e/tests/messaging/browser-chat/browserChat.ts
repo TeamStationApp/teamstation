@@ -6,6 +6,10 @@ import { dirname } from 'node:path'
 import { recordFromJson } from '../../../../src/app/chat/keyRecord'
 import { askedKey } from '../../../../src/app/platform/notificationSwitches'
 import { TeamStationClient } from '../../../../src/common/api'
+import {
+  CHAT_KINDS_HEADER,
+  NEWER_CHAT_KINDS
+} from '../../../../src/common/chatKinds'
 import { asUserId } from '../../../../src/common/userId'
 import { testPasswordKdf } from '../../../../src/test/passwordFixtures'
 import type { Emulation } from '../../../core/browserCdp'
@@ -530,17 +534,25 @@ export async function apiGet(
   device: Device,
   path: string
 ): Promise<{ status: number; body: any }> {
-  return await device.page.evaluate(async (url: string) => {
-    const response = await fetch(url, { credentials: 'include' })
-    const text = await response.text()
-    let body = null
-    try {
-      body = text === '' ? null : JSON.parse(text)
-    } catch {
-      body = text
-    }
-    return { status: response.status, body }
-  }, `/api/v1${path}`)
+  // With the header the app sends, so the list holds the division chats.
+  return await device.page.evaluate(
+    async (url: string, kinds: Record<string, string>) => {
+      const response = await fetch(url, {
+        credentials: 'include',
+        headers: kinds
+      })
+      const text = await response.text()
+      let body = null
+      try {
+        body = text === '' ? null : JSON.parse(text)
+      } catch {
+        body = text
+      }
+      return { status: response.status, body }
+    },
+    `/api/v1${path}`,
+    { [CHAT_KINDS_HEADER]: NEWER_CHAT_KINDS.join(',') }
+  )
 }
 
 /**
