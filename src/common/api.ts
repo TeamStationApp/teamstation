@@ -230,7 +230,12 @@ import {
   type SeasonRef,
   type UpdateSeason
 } from './seasons'
-import { asGameRulesAnswer, type GameRulesAnswer } from './servedGameRules'
+import {
+  asGameRulesAnswer,
+  asTeamRulesAnswer,
+  type GameRulesAnswer,
+  type TeamRulesAnswer
+} from './servedGameRules'
 import { type ServerSentEvent, serverSentEvents } from './serverSentEvents'
 import type {
   GameSponsors,
@@ -7314,6 +7319,15 @@ export class TeamStationClient {
       'GET',
       `/games/${encodeURIComponent(gameId)}/rules`,
       asGameRulesAnswer
+    )
+  }
+
+  /** The rules a team plays under by default; for its members and schedule admins. */
+  async teamRules(teamId: string): Promise<TeamRulesAnswer> {
+    return await this.request(
+      'GET',
+      `/teams/${encodeURIComponent(teamId)}/rules`,
+      asTeamRulesAnswer
     )
   }
 

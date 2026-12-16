@@ -728,4 +728,88 @@ describe('a game’s rules routes', function () {
     ).equals(403)
     expect(await row(game)).deep.equals(stored)
   })
+
+  it('GET /teams/:teamId/rules: 200 { presetId, rules } to a member and to a schedule admin of its division, 404 to a signed-in non-member and for an unknown team, 401 signed out', async function () {
+    await setLeague('ipride.C')
+    const path = `/teams/${f.teamA}/rules`
+    // Ichiro (104) is a member of the Hawks; Tim Raines (106) administers
+    // their division and is no member.
+    for (const user of [104, 106]) {
+      const answer = await f.h.request('GET', path, undefined, user)
+      expect(answer.status, String(user)).equals(200)
+      const body = (await answer.json()) as Record<string, unknown>
+      expect(Object.keys(body).sort()).deep.equals(['presetId', 'rules'])
+      expect(body.presetId).equals('ipride.C')
+      expect((body.rules as { fielders: number }).fielders).equals(10)
+    }
+    expect((await f.h.request('GET', path, undefined, 102)).status).equals(404)
+    expect(
+      (
+        await f.h.request(
+          'GET',
+          `/teams/${makeId('team')}/rules`,
+          undefined,
+          101
+        )
+      ).status
+    ).equals(404)
+    expect((await f.h.request('GET', path, undefined, null)).status).equals(401)
+  })
+
+  it('every rules answer (GET, both PUTs, reapply) carries the caller’s own mayEdit — true for a schedule admin, false for a scorekeeper — and own as stored', async function () {
+    await setLeague('ipride.C')
+    const game = await makeGame()
+    const fresh = await rulesOf(game, 101)
+    expect(fresh).deep.include({ mayEdit: true, own: null })
+    // Mike Trout (103) keeps the Hawks' score: he answers choices, never edits.
+    expect(await rulesOf(game, 103)).deep.include({ mayEdit: false, own: null })
+    const chosen = await answerOf(
+      await call('PUT', `/games/${game}/rules/choices`, { runLimit: true }, 103)
+    )
+    expect(chosen.mayEdit).equals(false)
+    expect(chosen.own).deep.equals({ choices: { runLimit: true } })
+    const set = await answerOf(
+      await call('PUT', `/games/${game}/rules`, {
+        gameRules: { preset: 'ipride.A', overrides: { ballsForWalk: 3 } }
+      })
+    )
+    expect(set.mayEdit).equals(true)
+    expect(set.own).deep.equals({
+      preset: 'ipride.A',
+      overrides: { ballsForWalk: 3 },
+      choices: { runLimit: true }
+    })
+    expect((await rulesOf(game, 106)).mayEdit).equals(true)
+    await lockGameRules(f.h.db, game, null)
+    const reapplied = await answerOf(
+      await call('POST', `/games/${game}/rules/reapply`, undefined, 101)
+    )
+    expect(reapplied.mayEdit).equals(true)
+    expect(reapplied.own).deep.equals(set.own)
+  })
+
+  it('a PUT /games/:gameId/rules with the kept overrides leaves them stored and changes only the preset', async function () {
+    await setLeague(null)
+    const game = await makeGame()
+    await answerOf(
+      await call('PUT', `/games/${game}/rules`, {
+        gameRules: { preset: 'ipride.C', overrides: { ballsForWalk: 3 } }
+      })
+    )
+    const first = await rulesOf(game)
+    const changed = await answerOf(
+      await call('PUT', `/games/${game}/rules`, {
+        gameRules: { preset: 'ipride.A', overrides: first.own?.overrides }
+      })
+    )
+    expect(changed.own).deep.equals({
+      preset: 'ipride.A',
+      overrides: { ballsForWalk: 3 }
+    })
+    expect((await row(game)).game_rules).deep.equals({
+      preset: 'ipride.A',
+      overrides: { ballsForWalk: 3 }
+    })
+    expect(changed.rules.rules.ballsForWalk).equals(3)
+  })
 })

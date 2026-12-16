@@ -16,6 +16,8 @@ export interface SetupToast {
   message?: string
   onSetLineup?: () => void
   onAcceptLineup?: () => void
+  /** The filled button's words in place of "Set Lineup": "Answer", say. */
+  actionLabel?: string
 }
 export function InstructionToast({
   setup,
@@ -125,7 +127,7 @@ export function InstructionToast({
           )}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="Set Lineup"
+            accessibilityLabel={setup.actionLabel ?? 'Set Lineup'}
             onPress={() => {
               setup.onSetLineup?.()
             }}
@@ -143,7 +145,7 @@ export function InstructionToast({
                 fontFamily: theme.semiBoldTextFont
               }}
             >
-              Set Lineup
+              {setup.actionLabel ?? 'Set Lineup'}
             </Text>
           </Pressable>
         </View>

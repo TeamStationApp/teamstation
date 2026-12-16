@@ -1,12 +1,19 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { BallInPlayAction } from '../../common/scoring/actions'
 import type { Position } from '../../common/scoring/state'
 import { completeMotions } from '../../test/scoringHelpers'
 import { scoringSession } from '../../test/scoringSession'
 import { BASES } from '../field/fieldModel'
-import { allowedAngle, startingAngle, trajectoryLabel } from './battedBall'
+import {
+  allowedAngle,
+  homeRunQuestion,
+  startingAngle,
+  trajectoryLabel
+} from './battedBall'
 import { gameFixture } from './isUnscoredGame.test'
 import { type Outcome, outcomeEvents } from './scoringContract'
 import { initialScoringState, scoringReducer } from './scoringMachine'
@@ -446,5 +453,120 @@ describe('Out at First', function () {
         action => action.type === 'runnerMovement' && action.fielders != null
       )
     ).equals(false)
+  })
+})
+
+describe('a home run under a home-run limit', function () {
+  const limited = (
+    limit: number | null,
+    overLimit: 'out' | 'inningEndingOut' = 'inningEndingOut'
+  ): ScoringState => {
+    const state = initial()
+    const rules = {
+      ...PRESETS['ipride.C'].rules,
+      homeRunLimit: limit,
+      overLimit
+    }
+    state.session.gameData.rules = rulesForGame({
+      homeRules: { presetId: 'ipride.C', rules },
+      awayRules: { presetId: 'ipride.C', rules }
+    })
+    return state
+  }
+  const OVER = { x: 0, z: -129 }
+  const landed = (state: ScoringState, point = OVER): ScoringState =>
+    scoringReducer(
+      scoringReducer(state, { type: 'OUTCOME', outcome: 'Home Run' }),
+      { type: 'LANDING', point, generation: state.generation }
+    )
+  const hit = (state: ScoringState): ScoringState =>
+    scoringReducer(state, {
+      type: 'TRAJECTORY',
+      angle: 45,
+      generation: state.generation
+    })
+  const result = (state: ScoringState): string | undefined =>
+    (
+      state.session.liveData.plays.currentPlay ??
+      state.session.liveData.plays.allPlays.at(-1)
+    )?.result.eventType
+
+  it('asks nothing of a team with no limit', function () {
+    const state = landed(limited(null))
+    expect(homeRunQuestion(state)).equals(undefined)
+    expect(result(hit(state))).equals('home_run')
+  })
+
+  it('asks the kind with the landing’s marked, and waits for it before the trajectory', function () {
+    const state = landed(limited(3))
+    expect(homeRunQuestion(state)).equals('kind')
+    expect(state.pendingPlay?.homeRunKind).equals('out-of-park')
+    expect(hit(state)).equals(state)
+    const inPark = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: 'in-park',
+      generation: state.generation
+    })
+    expect(inPark.pendingPlay?.homeRunKind).equals('in-park')
+    expect(inPark.pendingPlay?.fielder).not.equals(undefined)
+    expect(homeRunQuestion(inPark)).equals(undefined)
+    expect(result(hit(inPark))).equals('home_run')
+    // A stale tap from before is no answer.
+    expect(
+      scoringReducer(state, {
+        type: 'HOME_RUN_KIND',
+        kind: 'in-park',
+        generation: state.generation + 1
+      })
+    ).equals(state)
+  })
+
+  it('confirms the out of one over the fence past the limit, filed as the rules make it', function () {
+    const state = landed(limited(0))
+    const kind = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: 'out-of-park',
+      generation: state.generation
+    })
+    expect(homeRunQuestion(kind)).equals('overLimit')
+    expect(hit(kind)).equals(kind)
+    const confirmed = scoringReducer(kind, {
+      type: 'HOME_RUN_OVER_LIMIT',
+      generation: kind.generation
+    })
+    expect(homeRunQuestion(confirmed)).equals(undefined)
+    expect(result(hit(confirmed))).equals('ts_hr_over_limit')
+    // Inside the park, no limit is passed.
+    const inPark = scoringReducer(state, {
+      type: 'HOME_RUN_KIND',
+      kind: 'in-park',
+      generation: state.generation
+    })
+    expect(homeRunQuestion(inPark)).equals(undefined)
+  })
+
+  it('goes back to the In Play menu from either sheet’s close', function () {
+    const start = limited(0)
+    const state = landed(start)
+    for (const asked of [
+      state,
+      scoringReducer(state, {
+        type: 'HOME_RUN_KIND',
+        kind: 'out-of-park',
+        generation: state.generation
+      })
+    ]) {
+      const back = scoringReducer(asked, {
+        type: 'HOME_RUN_CANCEL',
+        generation: asked.generation
+      })
+      expect(back.phase).equals('ready')
+      expect(back.pendingPlay ?? undefined).equals(undefined)
+      expect(back.log).deep.equals(start.log)
+    }
+    // Nothing to cancel once no sheet asks.
+    expect(
+      scoringReducer(start, { type: 'HOME_RUN_CANCEL', generation: 0 })
+    ).equals(start)
   })
 })

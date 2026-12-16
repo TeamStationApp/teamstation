@@ -780,3 +780,53 @@ describe('Double Play in Swing in Play and Bunt in Play', () => {
     ])
   })
 })
+
+describe('In Play under a game without bunts', () => {
+  for (const [platform, picker] of [
+    ['web', OutcomePicker],
+    ['native', NativePicker]
+  ] as const)
+    it(`fills the column with the one swing picker on ${platform}`, async () => {
+      const node = document.createElement('div')
+      document.body.appendChild(node)
+      root = createRoot(node)
+      await act(async () => {
+        root!.render(
+          React.createElement(picker, {
+            disabled: false,
+            fill: true,
+            onChoose: () => undefined,
+            onActive: () => undefined
+          })
+        )
+      })
+      const trigger = button('Swing in Play')
+      if (platform === 'web') {
+        expect(trigger.style.height).equals('100%')
+        expect(trigger.parentElement!.dataset.fill).equals('true')
+      } else expect(getComputedStyle(trigger).flexGrow).equals('1')
+    })
+  it('renders only Swing in Play without bunts, and both pickers for Baseball', async () => {
+    const node = document.createElement('div')
+    document.body.appendChild(node)
+    root = createRoot(node)
+    const draw = async (bunting?: boolean): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <OutcomeControls
+            bunting={bunting}
+            disabled={false}
+            onChoose={() => undefined}
+            onActive={() => undefined}
+          />
+        )
+      })
+    }
+    await draw(false)
+    expect(document.querySelector('[aria-label="Bunt in Play"]')).equals(null)
+    expect(button('Swing in Play').style.height).equals('100%')
+    await draw()
+    expect(button('Bunt in Play')).not.equals(null)
+    expect(button('Swing in Play').style.height).not.equals('100%')
+  })
+})

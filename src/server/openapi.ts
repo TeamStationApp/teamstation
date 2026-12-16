@@ -2913,7 +2913,14 @@ export function openApiDocument(version: string): OpenApiDocument {
         },
         GameRulesAnswer: {
           type: 'object',
-          required: ['locked', 'rules', 'summary', 'divisions'],
+          required: [
+            'locked',
+            'rules',
+            'summary',
+            'divisions',
+            'mayEdit',
+            'own'
+          ],
           properties: {
             locked: {
               type: 'boolean',
@@ -2933,7 +2940,37 @@ export function openApiDocument(version: string): OpenApiDocument {
                 home: gameDivisionSchema,
                 away: gameDivisionSchema
               }
+            },
+            mayEdit: {
+              type: 'boolean',
+              description:
+                "The caller's own: true when they may set the game's own preset and overrides (`PUT /games/{gameId}/rules`) — a site admin, an admin of either team, or of the game's division or its league."
+            },
+            own: {
+              description:
+                'What the game stores of its own: its preset, overrides and choices; null when it stores none.',
+              oneOf: [
+                {
+                  type: 'object',
+                  properties: {
+                    preset: { type: 'string' },
+                    overrides: { type: 'object' },
+                    choices: gameChoicesSchema
+                  }
+                },
+                { type: 'null' }
+              ]
             }
+          }
+        },
+        TeamRulesAnswer: {
+          type: 'object',
+          required: ['presetId', 'rules'],
+          description:
+            "The rules a team resolves to through its own levels: its division's (or, for a team in none, its league's) and the team's.",
+          properties: {
+            presetId: { type: 'string' },
+            rules: { $ref: '#/components/schemas/GameRules' }
           }
         },
         ApiError: {
@@ -6141,7 +6178,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         get: {
           summary: 'The rules a game is played under',
           description:
-            "`rules` is the `GameRulesForGame` the game folds with: once it has stored anything scored (its first pitch), the rules it locked then (`locked: true`), whatever its divisions, season or league later set; before, what it resolves to now (`locked: false`). Each side resolves through the division its team plays the game for (else the game's own division, else the team's own levels), that division's season and league, the team and the game; the season's division pair decides the home-run limits, a run limit and whether the game is an exhibition, and leaves to game start what it says to choose (`pending`, answered by `PUT /games/{gameId}/rules/choices`). `summary` lists the headline rules that differ from Baseball. **Who may call:** anybody who can see the game; 404 otherwise.",
+            "`rules` is the `GameRulesForGame` the game folds with: once it has stored anything scored (its first pitch), the rules it locked then (`locked: true`), whatever its divisions, season or league later set; before, what it resolves to now (`locked: false`). Each side resolves through the division its team plays the game for (else the game's own division, else the team's own levels), that division's season and league, the team and the game; the season's division pair decides the home-run limits, a run limit and whether the game is an exhibition, and leaves to game start what it says to choose (`pending`, answered by `PUT /games/{gameId}/rules/choices`). `summary` lists the headline rules that differ from Baseball. `mayEdit` is the caller's own (whether they may set the game's own rules) and `own` is what the game stores of its own. **Who may call:** anybody who can see the game; 404 otherwise.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -6161,7 +6198,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         put: {
           summary: "Set or clear a game's own preset and overrides",
           description:
-            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Taken exactly: an unknown preset, an unknown switch, a bad value or any other field (choices included) is refused with 400 naming it, and nothing is stored. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "`gameRules` is the game's own preset and overrides, which apply to both sides over their divisions'; null clears them. Taken exactly: an unknown preset, an unknown switch, a bad value or any other field (choices included) is refused with 400 naming it, and nothing is stored. The game's choices stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a site admin, an admin of either team, or an admin of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6206,7 +6243,7 @@ export function openApiDocument(version: string): OpenApiDocument {
           summary:
             "Answer the rule choices a game's division pair leaves to game start",
           description:
-            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start, and an empty body clears them. Taken exactly: an answer that is not valid, or any other field, is refused with 400 naming it, and nothing is stored. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "`homeRuns` (`own`, `home`, `lower` or `higher`) and `runLimit` (true or false) answer the choices the season's division pair leaves to game start, and an empty body clears them. Taken exactly: an answer that is not valid, or any other field, is refused with 400 naming it, and nothing is stored. The game's preset and overrides stay. 409 once the game's rules are locked (its first pitch). **Who may call:** a scorekeeper of either team, or a site admin, an admin of either team, or of the game's division or its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           requestBody: {
@@ -6239,7 +6276,7 @@ export function openApiDocument(version: string): OpenApiDocument {
         post: {
           summary: 'Re-lock a started game with the rules it resolves to now',
           description:
-            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, folds its stored plays and at-bat again under them and stores them as a scorer's save does (its score and line score with them), and asks for its statistics to be built again. A game whose scored plays no longer play under the new rules is refused with 409 and keeps its lock. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; in a game with no division, a side locked with no division counts its team's own division, or for a team in none its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves.",
+            "For a game whose rules are locked (409 otherwise): writes what it resolves to now, as after its league's rules changed, as its locked rules and division snapshot, folds its stored plays and at-bat again under them and stores them as a scorer's save does (its score and line score with them), and asks for its statistics to be built again. A game whose scored plays no longer play under the new rules is refused with 409 and keeps its lock. A scorer still holding the old rules has their next save refused with 409 `rulesChanged` and reads the game again. **Who may call:** a site admin, or an admin of the game's division, of either side's division when the game was locked, or of one of their leagues; in a game with no division, a side locked with no division counts its team's own division, or for a team in none its league; anybody else who can see the game gets 403, and a game the caller cannot see 404. The game's readers are told, and its `updated_at` moves. The answer's `mayEdit` is the caller's own.",
           security: [{ bearer: [] }],
           parameters: [gameIdParam],
           responses: {
@@ -8900,6 +8937,27 @@ export function openApiDocument(version: string): OpenApiDocument {
               }
             },
             400: errorResponse,
+            404: errorResponse
+          }
+        }
+      },
+      '/teams/{teamId}/rules': {
+        get: {
+          summary: 'The rules a team plays under by default',
+          description:
+            "The rules the team resolves to through its own levels (its division's, or for a team in none its league's, and the team's), for its plan grid and its players' positions. **Who may call:** a member of the team (or a site admin), or a schedule admin of the team (an admin of the team, its division or its league). Anybody else, and a team that does not exist, gets 404.",
+          security: [{ bearer: [] }],
+          parameters: [teamIdParam],
+          responses: {
+            200: {
+              description: "The team's preset and resolved rules",
+              content: {
+                'application/json': {
+                  schema: { $ref: '#/components/schemas/TeamRulesAnswer' }
+                }
+              }
+            },
+            401: errorResponse,
             404: errorResponse
           }
         }

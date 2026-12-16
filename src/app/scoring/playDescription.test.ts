@@ -1,6 +1,12 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import {
+  type GameRulesForGame,
+  rulesForGame
+} from '../../common/gameRules/forGame'
+import { type PresetId, PRESETS } from '../../common/gameRules/presets'
+import type { GameRules } from '../../common/gameRules/types'
 import type {
   BallInPlayAction,
   ResultAction,
@@ -1009,6 +1015,81 @@ describe('a play a stand-in made (U48)', function () {
     })
     expect(describePlay(shortHanded, [error[2]], charged)?.primary).equals(
       'Error charged to the shortstop'
+    )
+  })
+})
+
+/** A preset's rules on both sides, with `change` over its switches. */
+function rulesFor(
+  presetId: PresetId,
+  change: Partial<GameRules> = {}
+): GameRulesForGame {
+  const chain = { presetId, rules: { ...PRESETS[presetId].rules, ...change } }
+  return rulesForGame({ homeRules: chain, awayRules: chain })
+}
+
+/** The kit's game under iPride C's rules, at `count`. */
+function iprideGame(
+  count?: [number, number],
+  change: Partial<GameRules> = {}
+): ScoringState {
+  const state = game({}, count)
+  state.session.gameData.rules = rulesFor('ipride.C', change)
+  return state
+}
+
+describe('the history counts by the game’s rules', function () {
+  const pitch = (call: Extract<ScoringAction, { type: 'pitch' }>['call']) =>
+    ({ type: 'pitch', call }) as const
+
+  it('under iPride C, a foul after the courtesy foul: “Chase L. strikes out”', function () {
+    expect(told(iprideGame([1, 2]), pitch('F'), pitch('F'))).deep.equals({
+      primary: 'Chase L. strikes out',
+      secondary: 'On foul, foul'
+    })
+    // The courtesy foul alone ends nothing.
+    expect(told(iprideGame([1, 2]), pitch('F'))).deep.equals({
+      primary: 'Foul'
+    })
+  })
+
+  it('under iPride C, a two-strike foul under the foul-out rule: “Chase L. strikes out”', function () {
+    expect(
+      told(iprideGame([1, 2], { twoStrikeFoul: 'out' }), pitch('F'))?.primary
+    ).equals('Chase L. strikes out')
+  })
+
+  it('under iPride C, the next batter starts 1-1, three balls: “Ann B. walks”', function () {
+    // Ball four, then three balls from the next batter's 1-1 start.
+    const opening = game({}, [3, 1], true)
+    opening.session.gameData.rules = rulesFor('ipride.C')
+    const state = completeMotions(
+      scoringReducer(opening, {
+        type: 'DICTATED',
+        transcript: 'Ball four. Ball, ball, ball.',
+        actions: [pitch('B'), pitch('B'), pitch('B'), pitch('B')]
+      })
+    )
+    expect(
+      describeEntryPlays(state.log, state.past, logLength =>
+        sessionAt(state, logLength, () => opening.session)
+      ).map(play => play.primary)
+    ).deep.equals(['Chase L. walks', 'Ann B. walks'])
+  })
+
+  it('under iPride C, a walk at ballsForWalk: “Chase L. walks”', function () {
+    expect(
+      told(iprideGame([1, 1], { ballsForWalk: 3 }), pitch('B'), pitch('B'))
+        ?.primary
+    ).equals('Chase L. walks')
+  })
+
+  it('under iPride C, an own ball: “Hit by own ball”, and with two strikes “Chase L. strikes out”', function () {
+    expect(told(iprideGame([1, 1]), pitch('U'))).deep.equals({
+      primary: 'Hit by own ball'
+    })
+    expect(told(iprideGame([1, 2]), pitch('U'))?.primary).equals(
+      'Chase L. strikes out'
     )
   })
 })

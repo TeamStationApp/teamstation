@@ -75,6 +75,7 @@ import { runScoringPreview } from './scoringPreview'
 import { runRosterEdit, runScoringSheets } from './scoringSheets'
 import { runSearch } from './search'
 import { runSettingsLeague } from './settingsLeague'
+import { runSoftballGame } from './softballGame'
 import { runSponsors } from './sponsors'
 import { runStackTransitions } from './stackTransitions'
 import { runStatsTables } from './statsTables'
@@ -159,6 +160,7 @@ export const WORLDS: Record<
   'scoring-game': runScoringGame,
   'scoring-preview': runScoringPreview,
   'scoring-sheets': runScoringSheets,
+  'softball-game': runSoftballGame,
   'roster-edit': runRosterEdit,
   'auto-scheduler-division': runAutoSchedulerDivision,
   'division-refinements': runDivisionRefinements,

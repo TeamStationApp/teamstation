@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -14,14 +12,16 @@ import {
   rosterToolSchema
 } from '../../common/scoring/rosterCommands'
 import { Interpretation } from '../../server/dictation/interpreter'
+import { modelApiKey } from '../../test/modelKey'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 
 /** Real interpreter through canonical scoring, Gumbo credits and every throw.
- * Run explicitly with mocha -r sucrase/register --timeout 180000.
- * The service credential is read from the ignored local configuration.
+ * A model test, run with the others by
+ *   npm run -s e2e -- exec --secret-names anthropic -- npm run test.models -- src/app/scoring/dictatedDefense.models.ts
+ * The key is the anthropic secret the end-to-end runner hands over (src/test/modelKey.ts).
  */
 describe('dictated defensive routes through the real interpreter', function () {
   this.timeout(180000)
@@ -50,16 +50,7 @@ describe('dictated defensive routes through the real interpreter', function () {
     }
   ])
     it(example.said, async function () {
-      const config = JSON.parse(
-        readFileSync(
-          process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json',
-          'utf8'
-        )
-      ).dictation?.anthropic
-      if (typeof config?.apiKey !== 'string' || config.apiKey === '')
-        throw new Error(
-          'Configure dictation.anthropic before running interpreter integration tests'
-        )
+      const apiKey = modelApiKey()
       const before = initialScoringState(scoringSession(gameFixture), true)
       if (example.runner)
         before.session.liveData.linescore.offense.first = playerRef(
@@ -68,8 +59,8 @@ describe('dictated defensive routes through the real interpreter', function () {
         )
       const turn = await new Interpretation(
         {
-          apiKey: config.apiKey,
-          baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
+          apiKey,
+          baseUrl: 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema(BASEBALL_GAME_RULES).filter(

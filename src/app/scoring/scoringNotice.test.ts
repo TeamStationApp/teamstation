@@ -1,9 +1,14 @@
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
+import type { GamePlay } from '../../common/scoring/state'
+import { scoringSession } from '../../test/scoringSession'
 import { lstrings } from '../locales/strings'
 import { OFFLINE_BANNER } from '../sync/useOffline'
-import { nextReconnect, scoringNotice } from './scoringNotice'
+import { gameFixture } from './isUnscoredGame.test'
+import { nextReconnect, ruleNoticeOf, scoringNotice } from './scoringNotice'
 
 const saved = { pending: 0, offline: false, readOnly: false, problem: null }
 const line = (
@@ -20,6 +25,10 @@ describe('the scoring notice', function () {
   type Input = Parameters<typeof line>[0]
   const rows: Array<[Input, string]> = [
     [{ held: 'Not sent: refused' }, 'Not sent: refused'],
+    [
+      { rule: { id: '4', text: 'Run limit reached — 5 runs. Side retired.' } },
+      'Run limit reached — 5 runs. Side retired.'
+    ],
     [{ status: { ...saved, problem: 'refused' } }, 'Not saved: refused'],
     [{ rosterConflict: true }, lstrings.scoring_roster_conflict],
     [{ event: 'Game reset.' }, 'Game reset.'],
@@ -40,7 +49,8 @@ describe('the scoring notice', function () {
         }
         expect(line(input)).deep.equals({
           text,
-          kind: i === 0 ? 'held' : 'report'
+          kind: i === 0 ? 'held' : i === 1 ? 'rule' : 'report',
+          ...(i === 1 ? { id: '4' } : {})
         })
         expect(
           line({ ...input, status: { ...input.status, readOnly: true } })
@@ -65,5 +75,64 @@ describe('the reconnect latch', function () {
     expect(nextReconnect(true, false, true)).equals(true)
     expect(nextReconnect(true, false, false)).equals(false)
     expect(nextReconnect(false, false, false)).equals(false)
+  })
+})
+
+describe('a rule’s notice', function () {
+  const filed = (
+    eventType: string,
+    details: Record<string, unknown> = {}
+  ): ReturnType<typeof scoringSession> => {
+    const session = scoringSession(gameFixture)
+    session.gameData.rules = rulesForGame({
+      homeRules: {
+        presetId: 'ipride.C',
+        rules: {
+          ...PRESETS['ipride.C'].rules,
+          runsPerHalfInning: {
+            runs: 5,
+            innings: 'all',
+            exemptLastAndExtra: false
+          }
+        }
+      },
+      awayRules: { presetId: 'ipride.C', rules: PRESETS['ipride.C'].rules }
+    })
+    session.liveData.plays.allPlays.push({
+      about: { atBatIndex: 7 },
+      result: { eventType },
+      source: { system: 'teamstation', teamstation: details }
+    } as unknown as GamePlay)
+    return session
+  }
+
+  it('says what the run limit and the home-run limit did, keyed by the play', function () {
+    expect(
+      ruleNoticeOf(filed('single', { halfEndedBy: 'runLimit' }))
+    ).deep.equals({
+      id: '7',
+      text: 'Run limit reached — 5 runs. Side retired.'
+    })
+    expect(
+      ruleNoticeOf(filed('ts_hr_over_limit', { halfEndedBy: 'homeRunLimit' }))
+    ).deep.equals({
+      id: '7',
+      text: 'Over the home-run limit — batter out, inning over.'
+    })
+    expect(ruleNoticeOf(filed('ts_hr_over_limit'))).deep.equals({
+      id: '7',
+      text: 'Over the home-run limit — batter out.'
+    })
+    expect(ruleNoticeOf(filed('single'))).equals(undefined)
+    expect(ruleNoticeOf(scoringSession(gameFixture))).equals(undefined)
+  })
+
+  it('comes after a held game and before every report', function () {
+    const rule = { id: '7', text: 'Over the home-run limit — batter out.' }
+    expect(line({ held: 'Not sent', rule })?.kind).equals('held')
+    expect(
+      line({ rule, status: { ...saved, problem: 'refused' } })
+    ).deep.equals({ ...rule, kind: 'rule' })
+    expect(line({ rule, phoneOffline: true })?.kind).equals('rule')
   })
 })

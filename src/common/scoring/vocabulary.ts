@@ -74,7 +74,15 @@ export const DICTATION_TERMS: readonly string[] = [
   'fastball',
   'curveball',
   'slider',
-  'changeup'
+  'changeup',
+  // Softball's rules: the words a scorer says under a softball preset.
+  'courtesy foul',
+  'illegal pitch',
+  'slap',
+  'over the limit',
+  'short fielder',
+  'left early',
+  'look-back'
 ]
 
 /** What a phrase comes to, in the library's own vocabulary. */
@@ -317,9 +325,11 @@ function actionText(action: VocabularyAction): string {
 
 /**
  * The four places an LLM goes wrong with these words. Each is written against
- * what `applyAction` does, not against what baseball calls things.
+ * what `applyAction` does, not against what baseball calls things. They hold
+ * for every game, so they stay in the cached system prompt; a game's own
+ * rules reach the model in its context (`promptContext`).
  */
-const RULES = [
+export const RULES = [
   'Words that name the same event are ONE action. "Whiffed, K", "struck him out swinging, strike three" and "ball four, walked him" each describe one pitch. A summary word — K, strikeout, strike three, walk — restates the pitch before it and never adds another. A second pitch would record the strikeout and then put a strike on the next batter.',
   'An ordinary strikeout is a pitch, never result strikeout. In this system result strikeout means a dropped third strike only, and it is refused unless there are two strikes and first base is empty or there are two outs. A called strike three is pitch C, a swinging one is pitch S, a foul tip with two strikes is pitch T. Likewise there is no walk result: a walk is the fourth pitch B.',
   'A strikeout or a walk the count cannot reach is a question. Pitches are usually tapped, so the count in the context is normally current; "struck out" on a one-strike count means pitches went unrecorded. Call askScorer rather than inventing the missing pitches. "Four pitches, a strike" is not that question and not a walk: he named one pitch, the called strike, so it is one pitch C. Do not fill in balls to make four, and do not ask.',

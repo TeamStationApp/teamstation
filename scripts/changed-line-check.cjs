@@ -115,7 +115,7 @@ function excluder(topLevel, excludes, cwd) {
 function executableFile(path, exts) {
   return (
     exts.some(ext => path.endsWith(ext)) &&
-    !/\.(test|integration|e2e)\.[^/]+$/.test(path)
+    !/\.(test|integration|e2e|models)\.[^/]+$/.test(path)
   )
 }
 

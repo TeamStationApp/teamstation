@@ -14,11 +14,13 @@ import { asGroupDetail } from './publicGroups'
 import {
   asGameRulesAnswer,
   asServedGameRules,
+  asTeamRulesAnswer,
   checkDivisionPairs,
   checkGameChoices,
   checkStoredGameRules,
   foldsAlike,
   foldsLikeBaseball,
+  ownGameRules,
   sameJson,
   servedGameRules
 } from './servedGameRules'
@@ -97,7 +99,9 @@ describe('servedGameRules', () => {
       locked: true,
       rules,
       summary: rulesSummary(rules.rules),
-      divisions: DIVISIONS
+      divisions: DIVISIONS,
+      mayEdit: false,
+      own: null
     }
     expect(asGameRulesAnswer(copy(answer))).to.deep.equal(answer)
     expect(
@@ -424,5 +428,58 @@ describe('Game Rules as a write takes them', function () {
       expect(refusal(checkDivisionPairs, raw), JSON.stringify(raw)).equals(
         message
       )
+  })
+
+  it("reads mayEdit and own on a rules answer, an older server's as not editable and owning nothing, and throws on a wrong type", () => {
+    const rules = { ...copy(gameOf('ipride.C')), divisions: DIVISIONS }
+    const older = {
+      locked: false,
+      rules,
+      summary: rulesSummary(rules.rules),
+      divisions: DIVISIONS
+    }
+    expect(asGameRulesAnswer(copy(older))).to.deep.include({
+      mayEdit: false,
+      own: null
+    })
+    const own = {
+      preset: 'ipride.A',
+      overrides: { ballsForWalk: 3 },
+      choices: { runLimit: true }
+    }
+    expect(
+      asGameRulesAnswer({ ...copy(older), mayEdit: true, own })
+    ).to.deep.include({ mayEdit: true, own })
+    // What does not clean is dropped; nothing left is null.
+    expect(
+      asGameRulesAnswer({
+        ...copy(older),
+        mayEdit: false,
+        own: { preset: 'cricket', overrides: { nonsense: 1 } }
+      }).own
+    ).to.equal(null)
+    expect(() => asGameRulesAnswer({ ...older, mayEdit: 'yes' })).to.throw(
+      TypeError,
+      'mayEdit'
+    )
+    expect(() => asGameRulesAnswer({ ...older, own: 'ipride.A' })).to.throw(
+      TypeError,
+      'own'
+    )
+    expect(ownGameRules(null)).to.equal(null)
+    expect(ownGameRules({ preset: 'ipride.C' })).to.deep.equal({
+      preset: 'ipride.C'
+    })
+  })
+
+  it('checks a team rules answer: a preset and its rules', () => {
+    const resolved = chain('ipride.C')
+    const answer = { presetId: resolved.presetId, rules: resolved.rules }
+    expect(asTeamRulesAnswer(copy(answer))).to.deep.equal(answer)
+    expect(asTeamRulesAnswer(copy(answer)).rules.fielders).to.equal(10)
+    expect(() =>
+      asTeamRulesAnswer({ ...answer, presetId: 'cricket' })
+    ).to.throw(TypeError, 'presetId')
+    expect(() => asTeamRulesAnswer(null)).to.throw(TypeError)
   })
 })

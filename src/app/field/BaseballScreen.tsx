@@ -28,6 +28,7 @@ import {
   type SetupToast
 } from '../scoring/InstructionToast'
 import type { RemoteScoringUpdatesProps } from '../scoring/RemoteScoringUpdates'
+import { pitchLabels } from '../scoring/ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_DECK_HEIGHT,
@@ -88,6 +89,11 @@ export interface BaseballScreenProps {
   >
   suspended?: boolean
   setupToast?: SetupToast
+  /**
+   * The game's limit chips, drawn under the board while no instruction
+   * toast lies over it.
+   */
+  ruleChips?: React.ReactNode
   field: FieldCanvasProps
   onMenu: () => void
   /**
@@ -429,6 +435,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
     if (props.historyLabel == null) closeHistory()
   }, [props.historyLabel, closeHistory])
   const theme = useTheme()
+  // The pitch buttons' names under the game's rules (a two-strike foul's).
+  const pitchFaces =
+    props.boxState == null ? undefined : pitchLabels(props.boxState)
   const insets = useFieldInsets()
   const lift = topLift(insets.top, Platform.OS)
   const offset = -lift
@@ -625,6 +634,25 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
         {props.onDismissHint != null && (
           <SwitchHitterHint bounds={bounds} onDismiss={props.onDismissHint} />
         )}
+        {props.ruleChips != null &&
+          frame?.side !== true &&
+          props.instruction == null &&
+          props.remainingMs == null &&
+          props.onFinish == null && (
+            <View
+              pointerEvents="none"
+              testID="ruleChipsRow"
+              style={{
+                position: 'absolute',
+                top: bounds == null ? 75 : bounds.y + bounds.height + 4,
+                left: bounds?.x ?? 12,
+                right: bounds == null ? 12 : undefined,
+                width: bounds?.width
+              }}
+            >
+              {props.ruleChips}
+            </View>
+          )}
         {props.children}
         <View
           pointerEvents="box-none"
@@ -849,7 +877,9 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                     <Pressable
                       key={control.kind}
                       accessibilityRole="button"
-                      accessibilityLabel={control.label}
+                      accessibilityLabel={
+                        pitchFaces?.[control.kind].label ?? control.label
+                      }
                       disabled={
                         !props.canPitch ||
                         (props.enabledPitchKinds != null &&
@@ -871,7 +901,10 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                       }}
                     >
                       <ControlBackdrop kind={control.kind} />
-                      <ControlFace kind={control.kind} />
+                      <ControlFace
+                        kind={control.kind}
+                        face={pitchFaces?.[control.kind].face}
+                      />
                     </Pressable>
                   )
                 )}
@@ -917,6 +950,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
           row={row}
           updates={props.remoteUpdates}
           state={props.boxState}
+          ruleChips={props.ruleChips}
         />
       )}
     </View>

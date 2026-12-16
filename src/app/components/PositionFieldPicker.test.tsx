@@ -8,8 +8,10 @@ import type { PlayerPosition } from '../../common/playerSettings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   FIELD_HEIGHT,
+  FIELD_MIN_WIDTH,
   FIELD_SPOTS,
   PositionFieldPicker,
+  TEN_FIELDER_SPOTS,
   TOGGLE
 } from './PositionFieldPicker'
 
@@ -22,7 +24,8 @@ const toggle = (position: string): HTMLElement =>
 async function show(
   width: number,
   positions: PlayerPosition[] = [],
-  onToggle: (position: PlayerPosition) => void = () => undefined
+  onToggle: (position: PlayerPosition) => void = () => undefined,
+  offered?: readonly PlayerPosition[]
 ): Promise<void> {
   const host = document.createElement('div')
   document.body.appendChild(host)
@@ -31,7 +34,11 @@ async function show(
     root!.render(
       <ThemeProvider>
         <View style={{ width }}>
-          <PositionFieldPicker positions={positions} onToggle={onToggle} />
+          <PositionFieldPicker
+            positions={positions}
+            onToggle={onToggle}
+            offered={offered}
+          />
         </View>
       </ThemeProvider>
     )
@@ -92,5 +99,89 @@ describe('PositionFieldPicker', function () {
     expect(toggle('SS').getAttribute('aria-selected')).equals('true')
     expect(toggle('CF').getAttribute('aria-selected')).equals('true')
     expect(toggle('C').getAttribute('aria-selected')).equals('false')
+  })
+
+  const TEN: PlayerPosition[] = [
+    'P',
+    'C',
+    '1B',
+    '2B',
+    '3B',
+    'SS',
+    'LF',
+    'CF',
+    'RF',
+    'SF',
+    'DH'
+  ]
+  const drawn = (): string[] =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[aria-label^="Player position "]'
+      )
+    ].map(one =>
+      one.getAttribute('aria-label')!.slice('Player position '.length)
+    )
+
+  it('draws SF only when offered, on the ten-fielder spots', async () => {
+    await show(200, [], undefined, TEN)
+    expect(drawn().sort()).deep.equals([...TEN].sort())
+    for (const { position, x, top } of TEN_FIELDER_SPOTS) {
+      expect(toggle(position).style.left, position).equals(
+        `${(200 - TOGGLE) * x}px`
+      )
+      expect(toggle(position).style.top, position).equals(`${top}px`)
+    }
+    await act(async () => {
+      root?.unmount()
+    })
+    document.body.innerHTML = ''
+    // Not offered and not held: today's ten at today's spots.
+    await show(200)
+    expect(toggle('SF')).equals(null)
+    for (const { position, top } of FIELD_SPOTS)
+      expect(toggle(position).style.top, position).equals(`${top}px`)
+  })
+
+  it('draws a held SF that is not offered marked and disabled, and taps it nowhere', async () => {
+    const toggled: string[] = []
+    await show(200, ['SF', 'P'], position => toggled.push(position))
+    expect(toggle('SF').getAttribute('aria-selected')).equals('true')
+    expect(toggle('SF').getAttribute('aria-disabled')).equals('true')
+    expect(toggle('SF').style.top).equals('0px')
+    expect(toggle('P').style.top).equals('178px')
+    await act(async () => {
+      toggle('SF').click()
+      toggle('P').click()
+    })
+    expect(toggled).deep.equals(['P'])
+  })
+
+  it('keeps every ten-fielder toggle clear of the others at the narrowest field', () => {
+    for (const width of [FIELD_MIN_WIDTH, 200, 300]) {
+      const free = width - TOGGLE
+      const boxes = TEN_FIELDER_SPOTS.map(({ position, x, top }) => ({
+        position,
+        left: free * x,
+        top
+      }))
+      for (const a of boxes)
+        for (const b of boxes) {
+          if (a === b) continue
+          const apart =
+            a.left + TOGGLE <= b.left ||
+            b.left + TOGGLE <= a.left ||
+            a.top + TOGGLE <= b.top ||
+            b.top + TOGGLE <= a.top
+          expect(apart, `${a.position} and ${b.position} at ${width}`).equals(
+            true
+          )
+        }
+    }
+    // SS and 2B stand 1.7 pt apart at 156.
+    const free = FIELD_MIN_WIDTH - TOGGLE
+    const ss = TEN_FIELDER_SPOTS.find(spot => spot.position === 'SS')!
+    const second = TEN_FIELDER_SPOTS.find(spot => spot.position === '2B')!
+    expect(free * second.x - (free * ss.x + TOGGLE)).closeTo(1.68, 0.01)
   })
 })

@@ -1,13 +1,17 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { rulesOf } from '../../common/scoring/gameRules'
+import { lstrings } from '../locales/strings'
 import { useTheme } from '../theme/ThemeContext'
 import {
+  HIT_BATTER,
   MORE_GROUPS,
-  type MoreAction,
   moreEligibility,
-  type MoreInput
+  moreInputOf,
+  moreShown
 } from './moreActions'
 import type { MoreMenuProps } from './moreMenuProps'
+import { moreLabel } from './ruleLabels'
 import {
   CONTROL_COLORS,
   CONTROL_HEIGHT,
@@ -20,15 +24,7 @@ import { scoringMenuPanel, scoringMenuRow } from './scoringMenuWebStyle'
 import { useMenuEscape } from './useMenuEscape'
 
 const BASE = 'Put Batter on Base'
-/** The rows that open a submenu to their right. */
-const SUBMENUS: readonly string[] = [BASE]
-
-/** What a More row's key asks for: an action, or a base for Put Batter on Base. */
-function inputOf(key: string): MoreInput {
-  const base = Number(key)
-  if ([1, 2, 3].includes(base)) return { action: BASE, base }
-  return { action: key as MoreAction }
-}
+const inputOf = moreInputOf
 
 export function MoreMenu({
   state,
@@ -37,6 +33,11 @@ export function MoreMenu({
   onChoose
 }: MoreMenuProps): React.ReactElement {
   const theme = useTheme()
+  const rules = rulesOf(state.session).rules
+  // The rows that open a submenu to their right: a hit batter's too, where
+  // the rules count him a ball or a strike.
+  const SUBMENUS: readonly string[] =
+    rules.hitBatter === 'ballOrStrike' ? [BASE, HIT_BATTER] : [BASE]
   const [open, setOpen] = useState(false)
   /** The row whose submenu is open, if one is. */
   const [child, setChild] = useState<string>()
@@ -353,11 +354,13 @@ export function MoreMenu({
                   {group.actions
                     .filter(
                       action =>
-                        !['Dropped Third Strike', BASE, 'Balk'].includes(
+                        moreShown(state, action) &&
+                        (!['Dropped Third Strike', BASE, 'Balk'].includes(
                           action
-                        ) || moreEligibility(state, action) == null
+                        ) ||
+                          moreEligibility(state, action) == null)
                     )
-                    .map(action => row(action, action))}
+                    .map(action => row(moreLabel(action, rules), action))}
                 </React.Fragment>
               ))}
             </div>
@@ -366,7 +369,7 @@ export function MoreMenu({
             <div
               key={child}
               role="menu"
-              aria-label="Batter base"
+              aria-label={child === BASE ? 'Batter base' : 'Pitch hit batter'}
               ref={childPanel}
               style={{
                 ...scoringMenuPanel,
@@ -378,9 +381,14 @@ export function MoreMenu({
                 width: panelWidth ?? 'calc(50vw - 16px)'
               }}
             >
-              {['First', 'Second', 'Third'].map((label, index) =>
-                row(label, String(index + 1))
-              )}
+              {child === BASE
+                ? ['First', 'Second', 'Third'].map((label, index) =>
+                    row(label, String(index + 1))
+                  )
+                : [
+                    row(lstrings.scoring_more_hit_ball, 'hit-ball'),
+                    row(lstrings.scoring_more_hit_strike, 'hit-strike')
+                  ]}
             </div>
           )}
         </>

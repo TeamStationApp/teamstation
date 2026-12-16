@@ -18,13 +18,56 @@ import { PLAYER_SCALE } from './playerPresentation'
 import { SCORING_SPEED } from './scoringSpeed'
 
 describe('field locomotion', function () {
-  it('creates nine defenders and three independently movable runners', function () {
+  it('creates nine defenders, the short fielder, and three independently movable runners', function () {
     const players = createPlayers()
-    expect(players.filter(player => player.team === 'defense')).length(9)
+    expect(players.filter(player => player.team === 'defense')).length(10)
     expect(players.filter(player => player.team === 'runner')).length(3)
     setDestination(players[0], { x: 10, z: -30 })
     expect(players[1].target).deep.equals({ x: 0, z: 4 })
     expect(createPlayers()[0].target).deep.equals({ x: 0, z: -18.44 })
+  })
+  it('places the short fielder in shallow left-centre, after the runners, who keep their ids, bases, names and jerseys', function () {
+    const players = createPlayers()
+    expect(players.map(player => player.id)).deep.equals([
+      'P',
+      'C',
+      '1B',
+      '2B',
+      'SS',
+      '3B',
+      'LF',
+      'CF',
+      'RF',
+      'R1',
+      'R2',
+      'R3',
+      'SF'
+    ])
+    const sf = players.find(player => player.id === 'SF')!
+    expect(sf).deep.include({
+      name: 'Short fielder',
+      team: 'defense',
+      runnerBase: undefined,
+      heading: 0
+    })
+    expect(sf.position).deep.equals({ x: -22, z: -62 })
+    const runners = players.filter(player => player.team === 'runner')
+    expect(
+      runners.map(({ id, runnerBase, displayName, jersey }) => ({
+        id,
+        runnerBase,
+        displayName,
+        jersey
+      }))
+    ).deep.equals([
+      { id: 'R1', runnerBase: 1, displayName: 'Alex R.', jersey: '14' },
+      { id: 'R2', runnerBase: 2, displayName: 'Leo T.', jersey: '6' },
+      { id: 'R3', runnerBase: 3, displayName: 'Max P.', jersey: '27' }
+    ])
+    expect(players.find(player => player.id === 'C')!.heading).equals(Math.PI)
+    expect(
+      players.filter(player => player.id !== 'C').map(player => player.heading)
+    ).deep.equals(new Array(12).fill(0))
   })
   it('stands short and second on the dirt edge and the corners behind the bags', function () {
     expect(PLAYER_SCALE).equals(3.2 * 1.15)
