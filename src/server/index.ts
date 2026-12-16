@@ -1105,21 +1105,33 @@ function runWorker(): void {
   app.use(notFoundHandler)
   app.use(errorHandler)
 
-  const server = app.listen(
-    serverConfig.listenPort,
-    serverConfig.listenHost,
-    () => {
-      console.log(
-        `worker ${process.pid} listening on ${serverConfig.listenHost}:${serverConfig.listenPort}`
-      )
-      // The place catalog and its search indexes, built once the worker
-      // listens rather than by the first search, in short stretches that
-      // leave requests answered meanwhile. A search waits for them.
-      warmLocationsInBackground(line => {
-        console.log(`worker ${process.pid}: ${line}`)
-      })
-    }
-  )
+  const where = `${serverConfig.listenHost}:${serverConfig.listenPort}`
+  // Express 5 calls a listen callback on a failed listen too, so a worker
+  // whose port another process held said "listening" and sat there deaf.
+  // Only `listening` says so now, and a worker that cannot listen stops.
+  const server = app.listen(serverConfig.listenPort, serverConfig.listenHost)
+  const cannotListen = (error: Error): void => {
+    console.error(
+      `worker ${process.pid} cannot listen on ${where}: ${error.message}`
+    )
+    // Its background jobs, database and log go as on any stop.
+    stop(1)
+  }
+  server.once('error', cannotListen)
+  server.once('listening', () => {
+    server.off('error', cannotListen)
+    // Once listening, an error (a refused accept) is logged, not thrown.
+    server.on('error', error => {
+      console.error(`worker ${process.pid}: server: ${error.message}`)
+    })
+    console.log(`worker ${process.pid} listening on ${where}`)
+    // The place catalog and its search indexes, built once the worker
+    // listens rather than by the first search, in short stretches that
+    // leave requests answered meanwhile. A search waits for them.
+    warmLocationsInBackground(line => {
+      console.log(`worker ${process.pid}: ${line}`)
+    })
+  })
   // One upgrade listener. Node delivers an upgrade to every listener on the
   // same socket, so each socket takes only the paths it owns.
   const feed = makeChangeFeed(serverConfig, logFeed)
@@ -1212,7 +1224,8 @@ function runWorker(): void {
   }
 
   let closing = false
-  const shutdown = (): void => {
+  /** Stops the worker, then exits with `code`: 0 when asked to, 1 when it could not listen. */
+  const stop = (code: number): void => {
     if (closing) return
     closing = true
     dictation?.close()
@@ -1241,13 +1254,16 @@ function runWorker(): void {
       },
       cutConnectionsMs: WORKER_CUT_CONNECTIONS_MS,
       deadlineMs: WORKER_STOP_MS,
-      exit: exitAfterBuilder(builder, code => {
-        process.exit(code)
+      exit: exitAfterBuilder(builder, stopped => {
+        process.exit(code === 0 ? stopped : code)
       }),
       log: message => {
         console.error(`worker ${process.pid}: ${message}`)
       }
     })
+  }
+  const shutdown = (): void => {
+    stop(0)
   }
   process.on('SIGTERM', shutdown)
   process.on('SIGINT', shutdown)
