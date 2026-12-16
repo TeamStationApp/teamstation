@@ -1,12 +1,13 @@
 import { expect } from 'chai'
-import type { Kysely, KyselyPlugin } from 'kysely'
+import { Kysely, type KyselyPlugin, PostgresDialect } from 'kysely'
 import { after, before, describe, it } from 'mocha'
+import type { PoolClient } from 'pg'
 
 import type { SearchAsk, SearchGroupResult } from '../../common/search/types'
 import { type FakeJev, fakeJev } from '../../test/fakeJev'
 import { type GroupFixture, groupFixture } from '../../test/groupFixtures'
 import type { Actor } from '../auth/sessions'
-import type { Database } from '../db/database'
+import { type Database, PooledDatabase } from '../db/database'
 import { makeNonce } from '../dev/fixtures/accounts'
 import { runSearch } from '../dev/fixtures/search'
 import { type SearchDeps, searchJev, searchOnce } from './engine'
@@ -16,9 +17,12 @@ import { READER_CACHE_MS, type ReaderCache, readerCache } from './readerCache'
 /**
  * How many queries a search reads, and how many of them wait on another:
  * the e2e `search` world, searched by its coach, signed in, in mode `all`.
- * Every query is slowed by `ROUND_TRIP_MS` after it answers, so the time a
- * search takes, in round trips, is its longest chain of queries that wait on
- * one another. `TS_QUERY_REPORT=1` prints what each search took.
+ * A round trip is counted, not timed: each answer is held until nothing the
+ * search sent is still at the database, then every held answer goes on at
+ * once, one round. A query that waits on another is sent only once that one
+ * goes on, so it lands in a later round, and the rounds a search takes are
+ * its longest chain of queries that wait on one another, however loaded the
+ * machine. `TS_QUERY_REPORT=1` prints what each search took.
  *
  * A search socket keeps what it reads about the reader alone
  * (`readerCache`): its first search reads it beside the rest (`cold`), a
@@ -29,9 +33,6 @@ import { READER_CACHE_MS, type ReaderCache, readerCache } from './readerCache'
  * (`personAffiliations`), read side by side, each a fixed number of reads
  * however many people are found.
  */
-
-/** Each query's added wait, as a droplet's round trip to its database. */
-const ROUND_TRIP_MS = 60
 
 interface Bound {
   queries: number
@@ -72,22 +73,91 @@ const CASES: Array<{
 interface Counted {
   db: Kysely<Database>
   queries: () => number
+  rounds: () => number
 }
 
-/** `db`, counting each query it answers and slowing each by `delayMs`. */
-function counted(db: Kysely<Database>, delayMs: number): Counted {
+/**
+ * `db`'s pool, counting each query it answers and the rounds they take.
+ *
+ * What is at the database is counted at the pool's clients, from asking for a
+ * connection to the query's answer or error, so every statement sent counts
+ * and none can be left out. Each answer is then held by a plugin, which Kysely
+ * asks only once it has handed the connection back, so a held answer holds no
+ * connection. When nothing is at the database the held answers go on together.
+ */
+function counted(db: Kysely<Database>): Counted {
+  if (!(db instanceof PooledDatabase))
+    throw new Error('the harness database is not a pooled one')
   let queries = 0
+  let rounds = 0
+  let atDatabase = 0
+  let held: Array<() => void> = []
+  let looking = false
+  /** Once what was due has run, and sent what it sends, a round ends if nothing is out. */
+  const endRound = (): void => {
+    if (looking) return
+    looking = true
+    setImmediate(() => {
+      looking = false
+      if (atDatabase > 0 || held.length === 0) return
+      rounds++
+      const going = held
+      held = []
+      for (const go of going) go()
+    })
+  }
+  const out = async <T>(work: () => Promise<T>): Promise<T> => {
+    atDatabase++
+    try {
+      return await work()
+    } finally {
+      atDatabase--
+      endRound()
+    }
+  }
+  const { pool } = db
+  const client = (connected: PoolClient): PoolClient =>
+    new Proxy(connected, {
+      get: (target, key, receiver) =>
+        key === 'query'
+          ? async (...args: Parameters<PoolClient['query']>) =>
+              await out(
+                async () =>
+                  await (target.query as (...a: unknown[]) => Promise<unknown>)(
+                    ...args
+                  )
+              )
+          : Reflect.get(target, key, receiver)
+    })
+  const counting = new Kysely<Database>({
+    dialect: new PostgresDialect({
+      // The harness's pool, whose clients are counted, and which this
+      // Kysely never ends.
+      pool: new Proxy(pool, {
+        get: (target, key, receiver) =>
+          key === 'connect'
+            ? async () => client(await out(async () => await target.connect()))
+            : key === 'end'
+              ? async () => undefined
+              : Reflect.get(target, key, receiver)
+      })
+    })
+  })
   const plugin: KyselyPlugin = {
     transformQuery: args => args.node,
     transformResult: async args => {
       queries++
-      await new Promise(resolve => setTimeout(resolve, delayMs))
+      await new Promise<void>(resolve => {
+        held.push(resolve)
+        endRound()
+      })
       return args.result
     }
   }
   return {
-    db: db.withPlugin(plugin),
-    queries: () => queries
+    db: counting.withPlugin(plugin),
+    queries: () => queries,
+    rounds: () => rounds
   }
 }
 
@@ -140,11 +210,9 @@ describe('search engine queries', function () {
   async function measure(
     run: (db: Kysely<Database>) => Promise<unknown>
   ): Promise<{ queries: number; rounds: number }> {
-    const counter = counted(f.h.db, ROUND_TRIP_MS)
-    const started = Date.now()
+    const counter = counted(f.h.db)
     await run(counter.db)
-    const rounds = Math.floor((Date.now() - started) / ROUND_TRIP_MS)
-    return { queries: counter.queries(), rounds }
+    return { queries: counter.queries(), rounds: counter.rounds() }
   }
 
   const peopleIn = (answer: Awaited<ReturnType<typeof searchOnce>>): string[] =>

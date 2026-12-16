@@ -7,6 +7,7 @@
 - fixed: Tests: the page scroll test of a silent finger turns its timers by hand instead of failing on a busy test machine
 - fixed: Tests: the Valkey enqueue budget test turns its timers by hand and holds the budget to the millisecond, instead of failing on a busy test machine
 - fixed: Server: a worker whose port another process holds says it cannot listen and stops, instead of saying it is listening and answering nothing
+- fixed: Tests: the search query-count test counts round trips instead of timing them, so a busy test machine no longer fails it
 
 ## 1.6.0 (2026-12-11)
 
