@@ -3,6 +3,7 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { drawnFade, fadeDone, fadingIn, leaving } from '../../test/drawnFade'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
@@ -107,6 +108,43 @@ describe('scoring instruction and completion toast', function () {
     })
     expect(finished).equals(1)
   })
+  it('cross-fades the home-run kind when the landing changes it, while the trajectory changes in place', async function () {
+    const frame = async (): Promise<void> => {
+      // Reanimated starts a fade in the frame after the commit.
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      })
+    }
+    const toast = (status: string, detail: string): React.ReactElement => (
+      <InstructionToast
+        instruction="Drag where the ball was hit"
+        status={status}
+        detail={detail}
+      />
+    )
+    const kind = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Home run type value"]')
+    const trajectory = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="Ball trajectory value"]')
+    await render(toast('In-the-park Home Run', '45° Fly Ball'))
+    await frame()
+    expect(fadingIn(kind())).equals(false)
+    const before = kind()
+    const angle = trajectory()
+    await render(toast('Home Run', '50° Fly Ball'))
+    await frame()
+    // The new kind, named and drawn anew, fades in over the old.
+    expect(kind()).not.equals(before)
+    expect(kind()?.textContent).equals('Home Run')
+    expect(
+      host.querySelector('[aria-label="Home run type: Home Run"]')
+    ).not.equals(null)
+    expect(fadingIn(kind())).equals(true)
+    // The trajectory follows the drag in the node it has.
+    expect(trajectory()).equals(angle)
+    expect(trajectory()?.textContent).equals('50° Fly Ball')
+    expect(fadingIn(trajectory())).equals(false)
+  })
   it('uses one clock for the numeric countdown and left-anchored shrinking line', async function () {
     let finished = 0
     const view = (ms: number, enabled = true): React.ReactElement => (
@@ -140,6 +178,7 @@ describe('scoring instruction and completion toast', function () {
     })
     expect(finished).equals(1)
     await render(<InstructionToast />)
+    await fadeDone()
     expect(host.textContent).equals('')
   })
   it('renders phase guidance with theme colors, projected bounds and no countdown', async function () {
@@ -159,7 +198,9 @@ describe('scoring instruction and completion toast', function () {
       expect(panel.style.left).equals('20px')
       expect(panel.style.top).equals('100px')
       expect(panel.style.width).equals('340px')
-      expect(panel.style.backgroundColor).equals('rgb(102, 80, 22)')
+      expect(
+        (panel.firstElementChild as HTMLElement).style.backgroundColor
+      ).equals('rgb(102, 80, 22)')
     }
   })
   it('starts no higher than it is told, to stay clear of the menu button', async function () {
@@ -192,7 +233,15 @@ describe('scoring instruction and completion toast', function () {
         compact
       />
     )
-    expect((host.firstChild as HTMLElement).style.zIndex).equals('1')
+    const toast = host.firstChild as HTMLElement
+    expect(toast.style.zIndex).equals('1')
+    // Only what the toast draws takes a tap: its boxes, the one that fades
+    // it and the card under the words, pass a tap through to what lies under
+    // them (the lower Done pill at 874×292).
+    expect(getComputedStyle(toast).pointerEvents).equals('none')
+    expect(
+      getComputedStyle(toast.firstElementChild as HTMLElement).pointerEvents
+    ).equals('none')
     await render(
       <InstructionToast
         instruction={CORRECTION_INSTRUCTION}
@@ -224,5 +273,55 @@ describe('scoring instruction and completion toast', function () {
       Number(element.style.zIndex === '' ? 0 : element.style.zIndex)
     expect(z(toast)).equals(1)
     expect(z(hint)).at.least(z(toast))
+  })
+
+  it('draws a setup toast’s own action label on its filled button, and Set Lineup without one', async function () {
+    const taps: string[] = []
+    await render(
+      <InstructionToast
+        instruction="Answer the game's rule choices"
+        setup={{
+          onSetLineup: () => taps.push('answer'),
+          actionLabel: 'Answer'
+        }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')).equals(null)
+    const answer = host.querySelector<HTMLElement>('[aria-label="Answer"]')!
+    expect(answer.textContent).equals('Answer')
+    expect(answer.style.backgroundColor).not.equals('')
+    await act(async () => {
+      answer.click()
+    })
+    expect(taps).deep.equals(['answer'])
+    await render(
+      <InstructionToast
+        instruction="Insufficient batting lineup."
+        setup={{ onSetLineup: () => taps.push('lineup') }}
+      />
+    )
+    expect(host.querySelector('[aria-label="Set Lineup"]')?.textContent).equals(
+      'Set Lineup'
+    )
+  })
+  it('fades in where it stands as it comes and out as it goes, drawn as it last was and untouched while it goes; drawn with the screen, it stands at once', async function () {
+    const toast = (): HTMLElement => host.firstChild as HTMLElement
+    await render(<InstructionToast instruction="Drag the fielder" />)
+    expect(drawnFade(toast()), 'drawn with the screen').equals(null)
+    await render(<InstructionToast />)
+    expect(host.textContent).equals('Drag the fielder')
+    expect(leaving(toast().firstElementChild)).equals(true)
+    expect(getComputedStyle(toast()).pointerEvents).equals('none')
+    expect(drawnFade(toast())).deep.include({ from: 1, to: 0, duration: 120 })
+    await drawnFade(toast())!.end()
+    expect(host.textContent).equals('')
+    await render(
+      <InstructionToast
+        instruction="Answer the game's rule choices"
+        setup={{ onSetLineup: () => undefined, actionLabel: 'Answer' }}
+      />
+    )
+    expect(drawnFade(toast())).deep.include({ from: 0, to: 1, duration: 160 })
+    expect(host.textContent).includes("Answer the game's rule choices")
   })
 })

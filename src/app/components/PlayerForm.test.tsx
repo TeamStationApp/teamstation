@@ -4,6 +4,10 @@ import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { emptyPlayerForm, type PlayerFormValue } from '../../common/playerForm'
+import {
+  type PlayerPosition,
+  playerPositionsFor
+} from '../../common/playerSettings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PlayerForm, type PlayerFormFields } from './PlayerForm'
 
@@ -21,11 +25,13 @@ const EVERYTHING: PlayerFormFields = {
 function Harness({
   fields,
   disabled,
-  start
+  start,
+  offered
 }: {
   fields: PlayerFormFields
   disabled?: boolean
   start: PlayerFormValue
+  offered?: readonly PlayerPosition[]
 }): React.ReactElement {
   const [value, setValue] = useState(start)
   return (
@@ -33,6 +39,7 @@ function Harness({
       value={value}
       fields={fields}
       disabled={disabled}
+      offeredPositions={offered}
       onChange={next => {
         latest = next
         setValue(next)
@@ -44,8 +51,13 @@ async function show(
   fields: PlayerFormFields = EVERYTHING,
   {
     disabled = false,
-    start = emptyPlayerForm()
-  }: { disabled?: boolean; start?: PlayerFormValue } = {}
+    start = emptyPlayerForm(),
+    offered
+  }: {
+    disabled?: boolean
+    start?: PlayerFormValue
+    offered?: readonly PlayerPosition[]
+  } = {}
 ): Promise<void> {
   latest = undefined
   const host = document.createElement('div')
@@ -54,7 +66,12 @@ async function show(
   await act(async () => {
     root!.render(
       <ThemeProvider>
-        <Harness fields={fields} disabled={disabled} start={start} />
+        <Harness
+          fields={fields}
+          disabled={disabled}
+          start={start}
+          offered={offered}
+        />
       </ThemeProvider>
     )
   })
@@ -212,5 +229,21 @@ describe('PlayerForm', function () {
     expect(propsWith('Last name', 'onSubmitEditing').onSubmitEditing).equals(
       undefined
     )
+  })
+
+  it('passes the offered positions to the picker: SF for a ten-fielder team, today’s ten without them', async () => {
+    await show(EVERYTHING, { offered: playerPositionsFor({ fielders: 10 }) })
+    expect(propsWith('Player position SF', 'offered').offered).includes('SF')
+    await click('Player position SF')
+    expect(latest?.positions).deep.equals(['SF'])
+    await act(async () => {
+      root!.unmount()
+    })
+    document.body.innerHTML = ''
+    await show()
+    expect(node('Player position SF')).equals(null)
+    expect(
+      document.querySelectorAll('[aria-label^="Player position "]')
+    ).has.length(10)
   })
 })

@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { menuLeft, menuSettled } from '../../../rigs/scoring/menuMotion'
 import {
   boxOf,
   check,
@@ -39,6 +40,8 @@ async function halves(
 ): Promise<void> {
   await press(desk, 'More')
   await shown(desk, MORE)
+  // Read once it has grown in, not while it grows.
+  await menuSettled(desk.page, MORE)
   const parent = await boxOf(desk, MORE)
   const headings = (await desk.page.evaluate(
     `Array.from(document.querySelector(${scriptLiteral(MORE)}).querySelectorAll('div')).filter(n => ['Between pitches', "Didn't see it", 'This pitch'].includes(n.textContent == null ? '' : n.textContent)).length`
@@ -54,6 +57,7 @@ async function halves(
   })
   await press(desk, 'Put Batter on Base')
   await shown(desk, labelled('Batter base'))
+  await menuSettled(desk.page, labelled('Batter base'))
   // The keyboard's focus, moved with Tab until it reaches First.
   for (let n = 0; ; n++) {
     const focused = (await desk.page.evaluate(
@@ -87,11 +91,14 @@ async function halves(
   await shot(desk, `menus-more-${width}`)
   await key(desk, 'escape')
   await check(desk, `escape-closes-more-${width}`, async () => {
+    // Once it has shrunk out and left the page.
+    await menuLeft(desk.page, MORE)
     expect(await present(desk, MORE)).equals(false)
   })
   await press(desk, 'Swing in Play')
   await press(desk, 'Batter Out')
   await shown(desk, labelled('Ground Out'))
+  await menuSettled(desk.page, labelled('Ground Out'))
   const outcomeType = await styleOf(desk, labelled('Ground Out'), [
     'fontSize',
     'fontWeight'

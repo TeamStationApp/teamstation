@@ -104,6 +104,11 @@ export function HistoryPopup({
     <Modal
       transparent
       animationType="none"
+      // Drawn under the bars, like the More menu (DropMenuView): Android
+      // otherwise lays an inset Modal out twice, the window and then its
+      // insets.
+      statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
       supportedOrientations={MODAL_ORIENTATIONS}
     >
@@ -116,10 +121,12 @@ export function HistoryPopup({
             if (!alive.current || width <= 0 || height <= 0) return
             const prior = modalSize.current
             modalSize.current = { width, height }
+            // A rotation closes the history; a second layout in the same
+            // orientation (Android's insets arriving) only re-anchors it.
             if (
               Platform.OS !== 'web' &&
               prior != null &&
-              (prior.width !== width || prior.height !== height)
+              prior.width > prior.height !== width > height
             ) {
               onClose()
               return

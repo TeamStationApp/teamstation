@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -6,6 +8,7 @@ import {
   DICTATION_TERMS,
   DICTATION_VOCABULARY,
   heardAs,
+  RULES,
   VOCABULARY_ENTRIES
 } from './vocabulary'
 
@@ -25,7 +28,7 @@ describe('dictation vocabulary', function () {
       expect(DICTATION_TERMS).not.includes(term)
     expect(DICTATION_TERMS).includes('six four three')
     expect(DICTATION_TERMS).includes('intentional walk')
-    expect(DICTATION_TERMS).to.have.length(44)
+    expect(DICTATION_TERMS).to.have.length(51)
     for (const term of [
       'blooper',
       'dribbler',
@@ -96,5 +99,37 @@ describe('dictation vocabulary', function () {
     expect(DICTATION_VOCABULARY).includes('never result strikeout')
     expect(DICTATION_VOCABULARY).includes('askScorer')
     expect(DICTATION_VOCABULARY).includes('chin music')
+  })
+
+  it("keys the recogniser on the words of softball's rules", function () {
+    for (const term of [
+      'courtesy foul',
+      'illegal pitch',
+      'slap',
+      'over the limit',
+      'short fielder',
+      'left early',
+      'look-back'
+    ])
+      expect(DICTATION_TERMS).includes(term)
+  })
+
+  it('keeps the game-independent rules of the cached prompt as they were', function () {
+    expect(RULES).to.have.length(4)
+    expect(RULES[0]).to.match(
+      /^Words that name the same event are ONE action\./
+    )
+    expect(RULES[1]).to.match(
+      /^An ordinary strikeout is a pitch, never result strikeout\./
+    )
+    expect(RULES[2]).to.match(
+      /^A strikeout or a walk the count cannot reach is a question\./
+    )
+    expect(RULES[3]).to.match(/^"High and tight", "chin music" and "brushback"/)
+    expect(RULES.join('\n')).not.to.match(/softball|courtesy|iPride/i)
+    // The text at e99eb986a, before M10: the per-game rules are context, not this.
+    expect(createHash('sha256').update(RULES.join('\n')).digest('hex')).equals(
+      'b61485ba30471a3e135e4f8c9cb450ba431e0f52c72041c0fc34ef12d799db7d'
+    )
   })
 })

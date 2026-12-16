@@ -3,25 +3,18 @@ import { formatName, shortName } from '../../common/names'
 import {
   JERSEY_MAX_LENGTH,
   type NewRosterPlayer,
-  PLAYER_POSITIONS as STORED_POSITIONS
+  STORED_PLAYER_POSITIONS as STORED_POSITIONS
 } from '../../common/playerSettings'
 import { asGumboId } from '../../common/userId'
 import { addDevelopmentPlayer } from './developmentSession'
 import type { ScoringPlayer, ScoringSessionState, Side } from './scoringTypes'
 
-export const PLAYER_POSITIONS = [
-  'P',
-  'C',
-  '1B',
-  '2B',
-  '3B',
-  'SS',
-  'LF',
-  'CF',
-  'RF',
-  'DH',
-  'EH'
-] as const
+/**
+ * Every position a game player can hold: the stored list (the eleven a game
+ * can field, SF and EF among them, and DH) and EH. Only an ordering: the
+ * entry sheet offers what the game's rules field.
+ */
+export const PLAYER_POSITIONS = [...STORED_POSITIONS, 'EH'] as const
 export interface PlayerDraft {
   firstName: string
   lastName: string

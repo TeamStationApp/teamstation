@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -16,6 +14,7 @@ import {
 } from '../../common/scoring/rosterCommands'
 import { applyAction } from '../../common/scoring/session'
 import { Interpretation, type Turn } from '../../server/dictation/interpreter'
+import { modelApiKey } from '../../test/modelKey'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
@@ -30,9 +29,11 @@ import type { ScoringState } from './scoringTypes'
  * the model called, what the play recorded, how it ended and what the field
  * drew, then checks it.
  *
- *   TS_DICTATION_CONFIG=… node_modules/.bin/mocha --exit -r sucrase/register \
- *     -r ./src/test/scoringDomSetup.cjs --extension ts --timeout 180000 \
- *     src/app/scoring/dictatedForcePlays.integration.ts
+ * A model test; the key is the anthropic secret the end-to-end runner hands
+ * over (src/test/modelKey.ts):
+ *
+ *   npm run -s e2e -- exec --secret-names anthropic -- npm run test.models -- \
+ *     src/app/scoring/dictatedForcePlays.models.ts
  *
  * `TS_FORCE_PLAYS_LOG_ONLY=1` prints without checking, for the game as it was
  * before. `--grep library` runs only the rules' own case, which needs no key.
@@ -246,27 +247,16 @@ function playOut(start: ScoringState, state: ScoringState): Ended {
   }
 }
 
-function config(): { apiKey: string; baseUrl?: string } {
-  const read = JSON.parse(
-    readFileSync(process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json', 'utf8')
-  ).dictation?.anthropic
-  if (typeof read?.apiKey !== 'string' || read.apiKey === '')
-    throw new Error(
-      'Configure dictation.anthropic for the live interpreter tests'
-    )
-  return read
-}
-
 describe('dictated force plays, live', function () {
   this.timeout(180000)
   for (const c of CASES)
     it(`${c.name}: ${c.said}`, async function () {
-      const anthropic = config()
+      const apiKey = modelApiKey()
       const before = game(c)
       const turn: Turn = await new Interpretation(
         {
-          apiKey: anthropic.apiKey,
-          baseUrl: anthropic.baseUrl ?? 'https://api.anthropic.com/v1',
+          apiKey,
+          baseUrl: 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema(BASEBALL_GAME_RULES).filter(

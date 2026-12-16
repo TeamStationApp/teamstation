@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -19,13 +17,17 @@ import {
   choiceRelayPhrases,
   choiceTimingPhrases
 } from '../../test/fieldersChoicePhrases'
+import { modelApiKey } from '../../test/modelKey'
 import { scoringSession } from '../../test/scoringSession'
 import { gameFixture } from './isUnscoredGame.test'
 import { atRest, initialScoringState, scoringReducer } from './scoringMachine'
 import { playerRef } from './scoringSelectors'
 import type { FielderRef } from './scoringTypes'
 
-/** Explicit live Haiku run; absence of credentials is a failure, never a skip. */
+/**
+ * A live Haiku model test (npm run test.models, under npm run e2e -- exec
+ * --secret-names anthropic); without the handed key it fails, never skips.
+ */
 describe('real dictated fielder choice animation and defensive credits', function () {
   this.timeout(180000)
   for (const example of [
@@ -34,16 +36,7 @@ describe('real dictated fielder choice animation and defensive credits', functio
     ...choiceTimingPhrases
   ])
     it(`${example.mask}/${example.startingOuts}: ${example.said}`, async function () {
-      const config = JSON.parse(
-        readFileSync(
-          process.env.TS_DICTATION_CONFIG ?? 'serverConfig.json',
-          'utf8'
-        )
-      ).dictation?.anthropic
-      if (typeof config?.apiKey !== 'string' || config.apiKey === '')
-        throw new Error(
-          'Configure dictation.anthropic for the live interpreter tests'
-        )
+      const apiKey = modelApiKey()
       const before = initialScoringState(scoringSession(gameFixture), true)
       for (const [index, key] of (
         ['first', 'second', 'third'] as const
@@ -55,8 +48,8 @@ describe('real dictated fielder choice animation and defensive credits', functio
       before.session.liveData.linescore.outs = example.startingOuts
       const turn = await new Interpretation(
         {
-          apiKey: config.apiKey,
-          baseUrl: config.baseUrl ?? 'https://api.anthropic.com/v1',
+          apiKey,
+          baseUrl: 'https://api.anthropic.com/v1',
           model: 'claude-haiku-5-5',
           api: 'messages',
           tools: toolSchema(BASEBALL_GAME_RULES).filter(

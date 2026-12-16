@@ -20,6 +20,7 @@ import {
 } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import { userIdOfGumbo } from '../../common/userId'
+import { fadeDone } from '../../test/drawnFade'
 import { scoringRoster, scoringSession } from '../../test/scoringSession'
 import { testCachingClient } from '../../test/testCachingClient'
 import { CachingClient } from '../sync/cachingClient'
@@ -395,6 +396,8 @@ describe('saving from the scoring screen', function () {
     expect(
       document.querySelector('[aria-label="Scoring is read-only"]')
     ).not.equals(null)
+    // The toast fades away where it stands, then is gone.
+    await fadeDone()
     expect(document.querySelector('[aria-label="Finish at-bat"]')).equals(null)
     expect(document.body.textContent).not.includes(CORRECTION_INSTRUCTION)
   })
@@ -1292,9 +1295,9 @@ describe('swapping from the scoring menu', function () {
     }
   })
 
-  it('offers no swap of a game scored outside TeamStation or withdrawn, and says why', async function () {
+  it('offers no swap of a game not scored play by play in TeamStation or withdrawn, and says why', async function () {
     for (const [openedSwap, subtext] of [
-      ['scoredElsewhere', 'scored outside TeamStation'],
+      ['scoredElsewhere', 'not scored play by play in TeamStation'],
       ['withdrawn', 'game was withdrawn']
     ] as const) {
       const screen = await swappable({ openedSwap })

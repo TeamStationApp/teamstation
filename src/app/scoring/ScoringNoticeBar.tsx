@@ -1,16 +1,40 @@
 import React, { useLayoutEffect, useRef, useState } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  cancelAnimation,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { FadeView } from '../components/FadeView'
+import { PillButton } from '../components/PillTabs'
+import { EASE_OUT } from '../components/presenceMotion'
 import type { ScoringFrame } from '../field/scoringFrame'
+import { lstrings } from '../locales/strings'
 import { type HeldGameControl, PARKED_GAME_MESSAGE } from '../sync/useOffline'
 import { useTheme } from '../theme/ThemeContext'
 import { HeldGameNotice } from './HeldGameNotice'
-import { NOTICE_TEXT_AREA } from './scoringControlStyle'
+import { DONE_WIDTH, NOTICE_TEXT_AREA } from './scoringControlStyle'
 import type { ScoringNotice } from './scoringNotice'
 
 const LINE_HEIGHT = 16
+/** The space each side of a rule notice's Done pill. */
+const RULE_DONE_GAP = 8
 const DEFAULT_SIZE = 13
 const MIN_SIZE = 11
+/**
+ * The strip's slide up into place and back down, eased to a stop. Reduce
+ * Motion is read by the bar itself, which fades instead (`FadeView`), so
+ * Reanimated's own reading of it must not skip the slide as well.
+ */
+const SLIDE = {
+  duration: 200,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
 
 /**
  * What the fit reads of the web's page, typed here because the phone's build
@@ -78,6 +102,7 @@ export function useFittedNoticeFont(
 }
 
 function shortDetail(notice: ScoringNotice): string {
+  if (notice.kind === 'rule') return notice.text
   if (notice.kind === 'held')
     return notice.text === PARKED_GAME_MESSAGE
       ? 'Game changed on the server. Your edits are held here.'
@@ -174,7 +199,8 @@ export function ScoringNoticeBar({
   notice,
   compact,
   held,
-  onSettled
+  onSettled,
+  onRuleDone
 }: {
   frame: Pick<ScoringFrame, 'stripHeight' | 'stripTop' | 'fieldWidth'>
   reducedMotion: boolean
@@ -182,88 +208,153 @@ export function ScoringNoticeBar({
   compact?: string
   held?: HeldGameControl
   onSettled: (arrived: boolean) => void
+  /** A rule notice's Done: the notice of that play is put away. */
+  onRuleDone?: (id: string) => void
 }): React.ReactElement | null {
   const theme = useTheme()
   const { stripHeight, stripTop, fieldWidth } = frame
-  // Progress, rather than pixels, keeps an in-flight slide flush on rotation.
-  const [progress] = useState(() => new Animated.Value(1))
+  // Progress, rather than pixels, keeps an in-flight slide flush on rotation:
+  // a Reanimated shared value, moved by `withTiming` on the UI thread. With
+  // Reduce Motion on the strip fades in place instead (`FadeView`).
+  const progress = useSharedValue(1)
   const [exiting, setExiting] = useState<Display>()
   const shown = notice != null
   const last = useRef<Display | undefined>(undefined)
   useLayoutEffect(() => {
     if (notice != null) last.current = { notice, compact }
   }, [notice, compact])
+  const gone = (): void => {
+    last.current = undefined
+    setExiting(undefined)
+  }
+  const goneNow = useRef(gone)
+  goneNow.current = gone
   useLayoutEffect(() => {
-    if (!shown && !reducedMotion) setExiting(last.current)
-    if (reducedMotion || (!shown && last.current == null)) {
-      progress.setValue(shown ? 0 : 1)
+    if (!shown) setExiting(last.current)
+    if (!shown && last.current == null) {
+      cancelAnimation(progress)
+      progress.value = 1
       setExiting(undefined)
-      if (!shown) last.current = undefined
       return
     }
-    const slide = Animated.timing(progress, {
-      toValue: shown ? 0 : 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== 'web'
-    })
-    slide.start(({ finished }) => {
-      if (finished && !shown) {
-        last.current = undefined
-        setExiting(undefined)
-      }
+    // With Reduce Motion on it fades where it stands (`FadeView`), and lets
+    // go of what went when that fade ends.
+    if (reducedMotion) return
+    // A second change turns the slide from where it stands; what goes stays
+    // drawn until its slide has ended.
+    const went = (): void => {
+      goneNow.current()
+    }
+    progress.value = withTiming(shown ? 0 : 1, SLIDE, finished => {
+      if (finished === true && !shown) scheduleOnRN(went)
     })
     return () => {
-      slide.stop()
+      cancelAnimation(progress)
     }
   }, [progress, reducedMotion, shown])
-  const current = notice != null ? { notice, compact } : exiting
+  const slide = useAnimatedStyle(
+    () => ({ transform: [{ translateY: progress.value * stripHeight }] }),
+    [stripHeight]
+  )
+  // As it goes, the notice it last drew, from the first drawing without it:
+  // the same view goes on to fade.
+  const current =
+    notice != null ? { notice, compact } : (exiting ?? last.current)
   if (current == null) return null
-  const button = notice?.kind === 'held' && held != null
+  // Going, it is drawn as it last was, its Done pill included, and takes no
+  // touch.
+  const ruleDone =
+    current.notice.kind === 'rule' &&
+    current.notice.id != null &&
+    onRuleDone != null
+  const heldButton = notice?.kind === 'held' && held != null
+  const button = shown && (heldButton || ruleDone)
+  // A rule notice's text stops short of its Done pill and the gap before it.
+  const textWidth = ruleDone
+    ? fieldWidth - DONE_WIDTH - RULE_DONE_GAP * 2
+    : fieldWidth
   const label = (
     <NoticeText
-      key={`${fieldWidth}:${current.compact ?? current.notice.text}`}
+      key={`${textWidth}:${current.compact ?? current.notice.text}`}
       {...current}
-      width={fieldWidth}
+      width={textWidth}
     />
   )
-  return (
-    <Animated.View
-      testID={notice?.kind === 'report' ? 'scoringNotice' : undefined}
-      pointerEvents={button ? 'box-none' : 'none'}
-      accessibilityLiveRegion={notice?.kind === 'report' ? 'polite' : undefined}
-      accessibilityElementsHidden={!shown}
-      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+  const testID = notice?.kind === 'report' ? 'scoringNotice' : undefined
+  const liveRegion = notice?.kind === 'report' ? 'polite' : undefined
+  const place = {
+    position: 'absolute',
+    left: 0,
+    width: fieldWidth,
+    top: stripTop,
+    height: stripHeight,
+    zIndex: 150,
+    overflow: 'hidden',
+    backgroundColor: theme.scoringNoticeFill
+  } as const
+  const content = ruleDone ? (
+    <View
+      pointerEvents={shown ? 'box-none' : 'none'}
+      // The text area only, as a notice's text: the strip's foot is the
+      // safe-area inset, where Android's navigation buttons take a tap.
       style={{
-        position: 'absolute',
-        left: 0,
-        width: fieldWidth,
-        top: stripTop,
-        height: stripHeight,
-        zIndex: 150,
-        overflow: 'hidden',
-        backgroundColor: theme.scoringNoticeFill,
-        transform: [
-          {
-            translateY: progress.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0, stripHeight]
-            })
-          }
-        ]
+        height: NOTICE_TEXT_AREA,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: RULE_DONE_GAP,
+        paddingRight: RULE_DONE_GAP
       }}
     >
-      {button ? (
-        <HeldGameNotice
-          fill
-          held={held}
-          onSettled={onSettled}
-          testID="heldGameMessage"
-        >
-          {label}
-        </HeldGameNotice>
-      ) : (
-        label
-      )}
+      <View testID="scoringRuleNoticeText" style={{ width: textWidth }}>
+        {label}
+      </View>
+      <View style={{ width: DONE_WIDTH }}>
+        <PillButton
+          testID="scoring-rule-notice-done"
+          fitLabel
+          label={lstrings.common_done}
+          onPress={() => {
+            if (shown && current.notice.id != null)
+              onRuleDone?.(current.notice.id)
+          }}
+        />
+      </View>
+    </View>
+  ) : heldButton ? (
+    <HeldGameNotice
+      fill
+      held={held}
+      onSettled={onSettled}
+      testID="heldGameMessage"
+    >
+      {label}
+    </HeldGameNotice>
+  ) : (
+    label
+  )
+  return reducedMotion ? (
+    <FadeView
+      testID={testID}
+      accessibilityLiveRegion={liveRegion}
+      shown={shown}
+      from={0}
+      onHidden={gone}
+      pointerEvents={button ? 'box-none' : 'none'}
+      style={place}
+    >
+      {content}
+    </FadeView>
+  ) : (
+    <Animated.View
+      testID={testID}
+      pointerEvents={button ? 'box-none' : 'none'}
+      accessibilityLiveRegion={liveRegion}
+      aria-hidden={!shown}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
+      style={[place, slide]}
+    >
+      {content}
     </Animated.View>
   )
 }

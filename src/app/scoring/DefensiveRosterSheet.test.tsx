@@ -3,6 +3,8 @@ import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import { scoringSession } from '../../test/scoringSession'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { DefensiveRosterSheet } from './DefensiveRosterSheet'
@@ -202,5 +204,64 @@ describe('defensive roster sheet', function () {
       'Unable to refresh the game. Please try again.'
     )
     expect(document.body.textContent).includes('Refreshing game...')
+  })
+
+  describe('in a ten-fielder game', function () {
+    const iPride = (): ReturnType<typeof scoringSession> => {
+      const session = scoringSession(gameFixture)
+      const chain = {
+        presetId: 'ipride.C' as const,
+        rules: PRESETS['ipride.C'].rules
+      }
+      session.gameData.rules = rulesForGame({
+        homeRules: chain,
+        awayRules: chain
+      })
+      return session
+    }
+    const fielderAtSF = (
+      session: ReturnType<typeof scoringSession>
+    ): number => {
+      const team = session.liveData.boxscore.teams.home
+      const id = team.defense.P!
+      team.defense.P = null
+      team.defense.SF = id
+      return id
+    }
+
+    it('counts SF among the ten fielding slots, and not in a Baseball game', async () => {
+      const ten = iPride()
+      fielderAtSF(ten)
+      await mount({ session: ten })
+      expect(
+        document.querySelectorAll('[data-testid^="Defensive position "]')
+      ).has.length(9)
+      expect(
+        document.querySelector('[data-testid="Defensive Fielders"]')!
+          .textContent
+      ).includes('SF')
+      await act(async () => {
+        root?.unmount()
+      })
+      const nine = scoringSession(gameFixture)
+      fielderAtSF(nine)
+      await mount({ session: nine })
+      expect(
+        document.querySelectorAll('[data-testid^="Defensive position "]')
+      ).has.length(8)
+    })
+
+    it('offers SF in Create Player only in a ten-fielder game', async () => {
+      await mount({ session: iPride() })
+      await click('Create Player')
+      expect(node('Player position SF')).not.equals(null)
+      await act(async () => {
+        root?.unmount()
+      })
+      await mount()
+      await click('Create Player')
+      expect(node('Player position CF')).not.equals(null)
+      expect(node('Player position SF')).equals(null)
+    })
   })
 })

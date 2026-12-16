@@ -42,6 +42,7 @@ const PLAN: GamePlan = {
 }
 const NO_RULES: PlanContext = {
   rules: null,
+  fielders: 9,
   sameDay: EMPTY_PLAN_SAME_DAY,
   status: 'scheduled'
 }
@@ -909,6 +910,40 @@ describe('the game plan tab', function () {
     await key('Delete')
     expect(cells()[1][1]).equals('DH')
     expect(latest.enabled).equals(false)
+  })
+
+  it('offers SF and counts it on for a ten-fielder team, and neither for Baseball', async function () {
+    await mount({ os: 'ios', context: { ...NO_RULES, fielders: 10 } })
+    await press(byId('Plan cell 1-1'))
+    expect(byId('Plan pick SF')).not.equals(null)
+    await press(byId('Plan pick SF'))
+    expect(cells()[0][0]).equals('SF')
+    expect(latest.enabled).equals(true)
+    await act(async () => {
+      root?.unmount()
+    })
+    host?.remove()
+    await mount({ os: 'ios' })
+    await press(byId('Plan cell 1-1'))
+    expect(byId('Plan pick LF')).not.equals(null)
+    expect(byId('Plan pick SF')).equals(null)
+  })
+
+  it('lists SF among a ten-fielder inning’s missing positions', async function () {
+    await mount({
+      context: ruled({}, { fielders: 10 }),
+      plan: {
+        ...PLAN,
+        rows: [
+          { player: LINEUP[0], cells: ['SS', '', '', '', '', ''] },
+          { player: LINEUP[1], cells: ['', '', '', '', '', ''] },
+          { player: LINEUP[2], cells: ['', '', '', '', '', ''] }
+        ]
+      }
+    })
+    expect(byId('Plan position missing 1')?.textContent).equals(
+      'Inning 1 is missing players for positions: P, C, 1B, 2B, 3B, LF, CF, RF, and SF'
+    )
   })
 
   it('warns in yellow and red, and judges again as a cell changes and as a player moves', async function () {

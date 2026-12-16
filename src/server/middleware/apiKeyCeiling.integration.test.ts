@@ -10,6 +10,7 @@ import {
 } from '../../test/guardianFixture'
 import { hashToken, makeToken } from '../auth/tokens'
 import { apiKeyRoutes } from '../routes/apiKeys'
+import { gameRulesRoutes } from '../routes/gameRules'
 import { seasonRoutes } from '../routes/seasons'
 import { timeRoutes } from '../routes/time'
 
@@ -32,6 +33,7 @@ describe('the API key ceiling', function () {
       app.use('/api/v1', apiKeyRoutes(db, { sessionSecret: 'ceiling-test' }))
       app.use('/api/v1', timeRoutes())
       app.use('/api/v1', seasonRoutes(db, media))
+      app.use('/api/v1', gameRulesRoutes(db))
     })
     machineToken = makeToken()
     await f.h.db
@@ -290,5 +292,14 @@ describe('the API key ceiling', function () {
     expect(await status('GET', `/teams/${f.teamA}/games`, machineToken)).equals(
       200
     )
+  })
+
+  it('refuses GET /teams/:teamId/rules to a key without the schedule family (403), and serves it to schedule:read (200)', async function () {
+    const teamOnly = await keyFor(101, ['team:read'])
+    await refusal('GET', `/teams/${f.teamA}/rules`, teamOnly)
+    const reader = await keyFor(101, ['schedule:read'])
+    expect(await status('GET', `/teams/${f.teamA}/rules`, reader)).equals(200)
+    // The person, signed in, reads it too.
+    expect(await status('GET', `/teams/${f.teamA}/rules`, 101)).equals(200)
   })
 })

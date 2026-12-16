@@ -248,6 +248,8 @@ export function planContextOf(side: SidePlan, session: GameState): PlanContext {
   const started = begun(session)
   return {
     rules: side.rules,
+    // The rules this team fields under in this game.
+    fielders: rulesOf(session).rules.fielders,
     sameDay: side.sameDay,
     status: session.final ? 'final' : started ? 'inProgress' : 'scheduled',
     ...(started
@@ -850,7 +852,9 @@ function CoachGame(props: CoachGameScreenProps): React.ReactElement {
     // someone else there or by benching its fielder (a blank is the bench).
     // Later innings are the scorekeeper's, at each inning's end.
     const first =
-      plan != null && planHasPositions(plan) && !begun(edited)
+      plan != null &&
+      planHasPositions(plan, rulesOf(edited).rules) &&
+      !begun(edited)
         ? inningDefense(
             plan,
             1,
