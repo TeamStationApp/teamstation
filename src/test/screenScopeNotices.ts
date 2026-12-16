@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+
 import { type Kysely, sql } from 'kysely'
 import { Client } from 'pg'
 import WebSocket from 'ws'
@@ -140,8 +142,22 @@ export interface ScopeSocket {
   ask: (frame: Record<string, unknown>) => Promise<GameSocketReply>
   /** The `changed` frames since `from`. */
   changes: (from?: number) => GameSocketReply[]
+  /**
+   * Waits for a frame since `from` that `test` accepts, and fails after
+   * `HEARD_MS` with the frames that did come.
+   */
+  waitFor: (
+    from: number,
+    test: (frame: GameSocketReply) => boolean,
+    what: string
+  ) => Promise<void>
+  /** Waits for a `changed` frame since `from` equal to `expected`. */
+  heard: (from: number, expected: GameSocketReply) => Promise<void>
   close: () => void
 }
+
+/** How long a frame may take to come: well inside a test's timeout. */
+const HEARD_MS = 20_000
 
 let asked = 0
 
@@ -153,11 +169,38 @@ export async function openScopeSocket(
     headers: { authorization: `Bearer ${token}` }
   })
   const frames: GameSocketReply[] = []
+  const waiters = new Set<() => void>()
   ws.on('message', data => {
     frames.push(
       JSON.parse((data as Buffer).toString('utf8')) as GameSocketReply
     )
+    for (const waiter of [...waiters]) waiter()
   })
+  const waitFor = async (
+    from: number,
+    test: (frame: GameSocketReply) => boolean,
+    what: string
+  ): Promise<void> => {
+    const found = (): boolean => frames.slice(from).some(test)
+    if (found()) return
+    await new Promise<void>((resolve, reject) => {
+      const check = (): void => {
+        if (!found()) return
+        clearTimeout(timer)
+        waiters.delete(check)
+        resolve()
+      }
+      const timer = setTimeout(() => {
+        waiters.delete(check)
+        reject(
+          new Error(
+            `No ${what} in ${HEARD_MS} ms; since ${from}: ${JSON.stringify(frames.slice(from))}`
+          )
+        )
+      }, HEARD_MS)
+      waiters.add(check)
+    })
+  }
   await new Promise<void>((resolve, reject) => {
     ws.once('open', () => {
       resolve()
@@ -188,6 +231,14 @@ export async function openScopeSocket(
     },
     changes: (from = 0) =>
       frames.slice(from).filter(frame => frame.type === 'changed'),
+    waitFor,
+    heard: async (from, expected) => {
+      await waitFor(
+        from,
+        frame => isDeepStrictEqual(frame, expected),
+        JSON.stringify(expected)
+      )
+    },
     close: () => {
       ws.terminate()
     }
