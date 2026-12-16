@@ -344,30 +344,6 @@ export async function phoneToTop(
   throw new Error(`${name}: the page never came to its top`)
 }
 
-/** What `recordPhone` asks of the phone: maestro-d's own recorder. */
-export interface RecordingDevice {
-  startRecording: (options: { path: string }) => Promise<unknown>
-  stopRecording: () => Promise<unknown>
-}
-
-/**
- * Records the phone's screen into `path` (a run artifact) while `run` runs,
- * with maestro-d's `startRecording` and `stopRecording` on the device the
- * runner attached, a simulator or a leased phone alike.
- */
-export async function recordPhone(
-  device: RecordingDevice,
-  path: string,
-  run: () => Promise<void>
-): Promise<void> {
-  await device.startRecording({ path })
-  try {
-    await run()
-  } finally {
-    await device.stopRecording()
-  }
-}
-
 /**
  * The point of the pill labelled `label` in the band on screen: the nav bar
  * has a Videos of its own.

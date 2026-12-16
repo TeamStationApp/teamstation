@@ -1,11 +1,11 @@
 import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
+import { recordScreen } from '../../../core/video'
 import {
   glassFrameOf,
   grownOf,
   pinned,
-  recordPhone,
   stepOnPhone,
   tabPoint
 } from '../../../rigs/app/glassGrowth'
@@ -66,8 +66,8 @@ export default defineHarness({
       const shot = async (name: string): Promise<void> => {
         await prove(ctx, m, `${name}.png`)
       }
-      const recording = ctx.artifact('ios-event-glass-pill.mp4')
-      await recordPhone(m, recording, async () => {
+      // Kept as the run's `ios-event-glass-pill.mp4`, fetched off the phone.
+      await recordScreen(m, ctx.runDir, 'ios-event-glass-pill', async () => {
         // The pill's travel and its lift, on the event's sections.
         await app.openGame(world.ids.game)
         await m.assertVisible({ text: 'Game sections', timeout: 30000 })
