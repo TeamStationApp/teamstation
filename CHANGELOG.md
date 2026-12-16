@@ -3,6 +3,7 @@
 ## Unreleased
 
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- fixed: Tests: the account deletion test waits for the sign-out instead of failing on a busy test machine
 
 ## 1.6.0 (2026-12-11)
 

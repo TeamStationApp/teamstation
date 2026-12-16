@@ -1683,7 +1683,9 @@ describe('Account settings screen', () => {
     )
     await press('Delete account')
     await drag(SLIDE_TRAVEL)
-    expect(signedOut).equals(true)
+    // The delete, the key store's clearing and the sign-out take their own
+    // turns; a busy test worker can need more than one.
+    await settled('signed out by the delete', () => signedOut)
     expect(await keyStore.load(f.session.user.id)).equals(undefined)
     expect((await keyStore.load(otherId))?.deviceId).equals('cdv_kept')
     await act(async () => {
