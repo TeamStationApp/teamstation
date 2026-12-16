@@ -393,6 +393,30 @@ export function LeagueDraftScreen({
             ? board.teams.map(t => ({ id: t.teamId, name: t.name }))
             : board.players.map(p => ({ id: p.userId, name: p.name }))
         }
+        details={async () => {
+          const answer = await api.choices(
+            leagueId,
+            board.id,
+            team ? 'team' : 'player'
+          )
+          return 'teams' in answer
+            ? new Map(
+                answer.teams.map(t => [
+                  t.teamId,
+                  {
+                    imageUrl: t.imageUrl,
+                    cityLine: t.cityLine,
+                    associations: t.associations
+                  }
+                ])
+              )
+            : new Map(
+                answer.players.map(p => [
+                  p.userId,
+                  { avatarUrl: p.avatarUrl, associations: p.associations }
+                ])
+              )
+        }}
         onBack={() => {
           setSection(null)
         }}
