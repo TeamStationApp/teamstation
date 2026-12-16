@@ -38,7 +38,9 @@ import {
  * each of Home's two gated loads that show games, `GET /live` and
  * `GET /events?played=1&limit=1`, the first read starts within 300 ms of
  * the first `changed` frame the page heard, later reads are at least 3 s
- * apart, and there are at most three; Home then shows the final score.
+ * apart, and there is at most one for the first notice and one for each 3 s
+ * after it that still heard a notice, and fewer than the notices; Home then
+ * shows the final score.
  * `shown`: Home and the game's screen in two browser sessions; ten pitches
  * that change only the count reach no Home read, a home run at most one of
  * each, and the game screen reads the game once per play frame.
@@ -50,7 +52,6 @@ const PLAYS = 20
 const GAP_MS = 200
 const FIRST_WITHIN_MS = 300
 const APART_MS = 3000
-const MOST_READS = 3
 
 const PHONE = { width: 390, height: 844 }
 
@@ -274,16 +275,24 @@ export default defineHarness({
         const before = seen.reads.length
         say(`# Home opened; ${before} API reads so far`)
 
+        const posting = Date.now()
+        const took: number[] = []
         for (let i = 0; i < PLAYS; i++) {
           const started = Date.now()
           away += 1
           await postLive(scoring, {
             plays: [scoringPlay(index + i, away, home)]
           })
+          took.push(Date.now() - started)
           console.log(`  post ${i + 1}/${PLAYS}: ${away}-${home}`)
           const left = GAP_MS - (Date.now() - started)
           if (left > 0) await sleep(left)
         }
+        // How long the posts took: the gate reads once per 3 s while notices
+        // still arrive, so the span of the posts sets how many reads it owes.
+        say(
+          `# ${PLAYS} posts in ${Date.now() - posting} ms; each took ${took.join(', ')} ms`
+        )
         // Long enough for every read the gate still owes.
         await sleep(7000)
 
@@ -291,7 +300,18 @@ export default defineHarness({
         const firstAt = heard[0] as number | undefined
         const since = (at: number): string =>
           firstAt == null ? '-' : `${Math.round((at - firstAt) * 1000)} ms`
-        say(`# ${heard.length} home notices heard`)
+        say(
+          `# ${heard.length} home notices heard, at ${heard.map(since).join(', ')}`
+        )
+        // The gate owes a read for the first notice and one for each 3 s
+        // after it that heard another: how many follows from when the last
+        // notice came, which the posts' own speed sets, not from a count
+        // fixed in advance.
+        const lastMs = firstAt == null ? 0 : (heard.at(-1)! - firstAt) * 1000
+        const mostReads = 1 + Math.ceil(lastMs / APART_MS)
+        say(
+          `# the last notice came ${Math.round(lastMs)} ms after the first: at most ${mostReads} reads of each`
+        )
         for (const route of ROUTES) {
           const { times, lead, gaps } = readTiming(
             seen.reads.slice(before),
@@ -317,9 +337,11 @@ export default defineHarness({
             expect(gap, `${route}: reads ${APART_MS} ms apart`).least(
               APART_MS - 50
             )
-          expect(times.length, `${route}: at most ${MOST_READS}`).most(
-            MOST_READS
-          )
+          expect(times.length, `${route}: at most ${mostReads}`).most(mostReads)
+          expect(
+            times.length,
+            `${route}: fewer reads than the ${heard.length} notices`
+          ).below(heard.length)
         }
 
         const score = String(away)
