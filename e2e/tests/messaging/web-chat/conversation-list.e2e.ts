@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 
+import {
+  CHAT_KINDS_HEADER,
+  NEWER_CHAT_KINDS
+} from '../../../../src/common/chatKinds'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -18,6 +22,9 @@ import {
   WEB_SURFACE,
   webChat
 } from './webChat'
+
+/** The chat kinds header the app sends, so the list holds the division chats a header-less 1.x build is not given. */
+const CHAT_KINDS = `{${scriptLiteral(CHAT_KINDS_HEADER)}:${scriptLiteral(NEWER_CHAT_KINDS.join(','))}}`
 
 /**
  * The list's scope pills and its panes at a wide or a narrow width, and a
@@ -102,7 +109,7 @@ async function scopePillsAndRowMenu(
     await m.evalBrowserScript({
       script: `
       await new Promise(resolve=>setTimeout(resolve,1000));
-      const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});
+      const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});
       const chat=(await response.json()).find(item=>item.id===${scriptLiteral(fixture.conversationId)});
       if(!chat.preferences.manualUnread)throw new Error('Selected pane immediately cleared Mark unread');
       const row=document.querySelector(${scriptLiteral('[data-testid="chat-conversation-' + fixture.conversationId + '"]')});
@@ -125,7 +132,7 @@ async function scopePillsAndRowMenu(
     await m.evalBrowserScript({
       script: `
       await new Promise(resolve=>setTimeout(resolve,500));
-      const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});
+      const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});
       const chat=(await response.json()).find(item=>item.id===${scriptLiteral(fixture.conversationId)});
       if(chat.preferences.manualUnread)throw new Error('Explicit composer read did not clear manual unread');
       return JSON.stringify({explicitReadCleared:true});
@@ -158,7 +165,7 @@ async function fourBands(ctx: HarnessContext, width: number): Promise<void> {
     { width, height: narrow ? 844 : 1000 },
     '/chat'
   )
-  const listScript = `const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});if(!response.ok)throw new Error('Fixture list unavailable');const chats=await response.json();for(const chat of chats)if(chat.kind==='dm')chat.title=chat.people.filter(x=>!x.left).map(x=>x.shortName).join(', ')||'Just you';`
+  const listScript = `const response=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});if(!response.ok)throw new Error('Fixture list unavailable');const chats=await response.json();for(const chat of chats)if(chat.kind==='dm')chat.title=chat.people.filter(x=>!x.left).map(x=>x.shortName).join(', ')||'Just you';`
   const getData = (response: unknown): unknown => {
     const value = (response as { data: unknown }).data
     return typeof value === 'string' ? JSON.parse(value) : value

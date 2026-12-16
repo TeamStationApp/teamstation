@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 
+import {
+  CHAT_KINDS_HEADER,
+  NEWER_CHAT_KINDS
+} from '../../../../src/common/chatKinds'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import {
@@ -15,6 +19,9 @@ import {
   WEB_SURFACE,
   webChat
 } from './webChat'
+
+/** The chat kinds header the app sends, so the list holds the division chats a header-less 1.x build is not given. */
+const CHAT_KINDS = `{${scriptLiteral(CHAT_KINDS_HEADER)}:${scriptLiteral(NEWER_CHAT_KINDS.join(','))}}`
 
 /**
  * A desktop pointer over the coach's own message: its named controls, the
@@ -217,7 +224,7 @@ async function readerRestrictions(ctx: HarnessContext): Promise<void> {
       timeout: 60000
     })
     const found = (await m.evalBrowserScript({
-      script: `const r=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include'});const chat=(await r.json()).find(x=>x.kind==='divisionAnnouncements'&&!x.canPost&&x.lastSeq>0);if(!chat)throw new Error('Existing reader fixture unavailable');return JSON.stringify(chat.id)`
+      script: `const r=await fetch(${scriptLiteral(chat.api + '/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});const chat=(await r.json()).find(x=>x.kind==='divisionAnnouncements'&&!x.canPost&&x.lastSeq>0);if(!chat)throw new Error('Existing reader fixture unavailable');return JSON.stringify(chat.id)`
     })) as { data: string }
     const id = JSON.parse(found.data) as string
     await m.openLink({ link: chat.origin + '/chat/' + id })
