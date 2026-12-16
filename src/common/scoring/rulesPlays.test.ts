@@ -31,7 +31,7 @@ import {
 } from './gumbo'
 import { freshGame, newSetup } from './lineup'
 import { moreEligibility, RULED_OUT } from './rules'
-import { type GamePlay, type GameState, setupOf } from './state'
+import { asGamePlay, type GamePlay, type GameState, setupOf } from './state'
 import { saidFromDescription } from './storedNames'
 
 /** The kit's nine a side: visitors 1-9, the home side 10-18 (P 10, C 11). */
@@ -399,6 +399,54 @@ describe('a batter hit by his own ball', function () {
     expect(outs(foulOut)).equals(1)
     expect(currentPlay(foulOut).source.teamstation.foulOut).equals(true)
     expect(currentPlay(foulOut).source.teamstation).not.have.property('ownBall')
+  })
+})
+
+describe('a play the game holds, cleaned', function () {
+  it('keeps the rule details it has, refuses one of the wrong kind, and writes none it lacks', function () {
+    const scored = score(gameUnder(FOUL_OUT), [strike, pitch('U'), close])
+    const play = scored.state.liveData.plays.allPlays[0]
+    const raw = JSON.parse(JSON.stringify(play)) as {
+      source: { teamstation: Record<string, unknown> }
+    }
+    raw.source.teamstation.halfEndedBy = 'runLimit'
+    raw.source.teamstation.outsAdded = 2
+    const cleaned = asGamePlay(raw)
+    expect(cleaned.source.teamstation).include({
+      ownBall: true,
+      halfEndedBy: 'runLimit',
+      outsAdded: 2
+    })
+    for (const key of ['foulOut', 'illegalBunt'])
+      expect(cleaned.source.teamstation).not.have.property(key)
+    for (const [key, wrong] of [
+      ['foulOut', 'yes'],
+      ['ownBall', 1],
+      ['illegalBunt', 'no'],
+      ['halfEndedBy', 'mercy'],
+      ['outsAdded', '2']
+    ] as const)
+      expect(() =>
+        asGamePlay({
+          ...raw,
+          source: {
+            ...raw.source,
+            teamstation: { ...raw.source.teamstation, [key]: wrong }
+          }
+        })
+      ).throws()
+    const plain = after(game(), strike)
+    expect(
+      Object.keys(currentPlay(plain).source.teamstation).filter(key =>
+        [
+          'foulOut',
+          'ownBall',
+          'illegalBunt',
+          'halfEndedBy',
+          'outsAdded'
+        ].includes(key)
+      )
+    ).deep.equals([])
   })
 })
 
