@@ -211,15 +211,24 @@ async function sample(
   const shownMs = Math.round(drawn - empty!)
   await m.hideKeyboard()
   // Untimed: the newcomer is the last row.
-  await m.scrollUntilVisible({
-    element: { text: `^${newcomer}(,.*)?$` },
-    direction: 'DOWN',
-    timeout: 120000
-  })
+  // Fast swipes down until the newcomer shows: 300 rows are past what one
+  // scrollUntilVisible's 20 scrolls reach. The field keeps its focus after
+  // an add, so the swipes stay above where the keyboard may stand.
+  const x = Math.round(screen.x + screen.width / 2)
+  for (let swipe = 0; ; swipe++) {
+    const rows = rowsOn(await shown(m))
+    if (rows.some(row => row.name.startsWith(newcomer))) break
+    expect(swipe, `${newcomer} shows at the list's end`).lt(120)
+    await m.swipe({
+      start: `${x}, ${Math.round(screen.y + screen.height * 0.6)}`,
+      end: `${x}, ${Math.round(screen.y + screen.height * 0.2)}`,
+      duration: 150
+    })
+  }
   for (let swipe = 0; swipe < 2; swipe++) {
     await m.swipe({
-      start: `${Math.round(screen.width / 2)}, ${Math.round(screen.height * 0.8)}`,
-      end: `${Math.round(screen.width / 2)}, ${Math.round(screen.height * 0.35)}`,
+      start: `${x}, ${Math.round(screen.y + screen.height * 0.6)}`,
+      end: `${x}, ${Math.round(screen.y + screen.height * 0.3)}`,
       duration: 400
     })
     await sleep(700)
