@@ -3,6 +3,10 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import {
+  CHAT_KINDS_HEADER,
+  NEWER_CHAT_KINDS
+} from '../../../../src/common/chatKinds'
 import { asUserId } from '../../../../src/common/userId'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import type { MaestroDevice } from '../../../core/maestro'
@@ -15,6 +19,9 @@ import {
 } from '../../../rigs/chat/messageLinkFixture'
 import { chatLinkUi } from '../../../rigs/chat/messageLinkUi'
 import { scriptLiteral } from '../../../rigs/pageScript'
+
+/** The chat kinds header the app sends, so the list holds the division chats a header-less 1.x build is not given. */
+const CHAT_KINDS = `{${scriptLiteral(CHAT_KINDS_HEADER)}:${scriptLiteral(NEWER_CHAT_KINDS.join(','))}}`
 
 /**
  * A team's and a division's Chats section in the web app: the tab sits after
@@ -193,7 +200,7 @@ async function chatsTab(
         assert.equal(tabs[tabs.indexOf('Chats') + 1], 'People')
       const expected = await read<Array<{ id: string; scopeName: string }>>(
         m,
-        `(async()=>{const r=await fetch(${scriptLiteral(ctx.stack.origin + '/api/v1/chat/conversations')},{credentials:'include'});const chats=await r.json();return chats.filter(c=>c.scope?.type===${scriptLiteral(kind)}&&c.scope.id===${scriptLiteral(id)})})()`
+        `(async()=>{const r=await fetch(${scriptLiteral(ctx.stack.origin + '/api/v1/chat/conversations')},{credentials:'include',headers:${CHAT_KINDS}});const chats=await r.json();return chats.filter(c=>c.scope?.type===${scriptLiteral(kind)}&&c.scope.id===${scriptLiteral(id)})})()`
       )
       const rows = await read<Array<{ id: string; text: string }>>(
         m,
