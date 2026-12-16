@@ -85,7 +85,17 @@ export default defineHarness({
         await m.tapOn({ text: 'Team' })
         const { LINEUP_NAMES } =
           await import('../../../../src/server/dev/lineupFixture')
-        await m.tapOn({ text: `.*${LINEUP_NAMES.home[0]}.*` })
+        // The roster lists its players by name, so the lineup's first one
+        // may sit below the fold: scrolled to the middle, clear of the
+        // pinned pills and the tab bar, before the tap.
+        const player = `.*${LINEUP_NAMES.home[0]}.*`
+        await m.scrollUntilVisible({
+          element: { text: player },
+          direction: 'DOWN',
+          centerElement: true,
+          timeout: 20000
+        })
+        await m.tapOn({ text: player })
         await prove(ctx, m, 'ios-push-while-pinned-player.png')
         const over = glassFrameOf(await m.hierarchy(), screen.height)
         expect(

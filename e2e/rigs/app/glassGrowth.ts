@@ -306,9 +306,26 @@ export async function stepOnPhone(
 }
 
 /**
- * Drags the page down until its band stops moving: a page that opens
- * anchored (the umpire schedule, at its next game) starts pinned, and the
- * steps start from the top.
+ * Whether a drag down has brought the page to its top: the band has come
+ * away from the header and stopped moving. A pinned band stays put while
+ * the rows scroll under it, so a band that did not move is not yet the top
+ * until it sits below the header.
+ */
+export function atTop(
+  before: { headerBottom: number; bandTop: number },
+  after: { headerBottom: number; bandTop: number },
+  slack = SLACK
+): boolean {
+  return (
+    Math.abs(after.bandTop - before.bandTop) < 1 &&
+    after.bandTop - after.headerBottom > slack
+  )
+}
+
+/**
+ * Drags the page down to its top: a page that opens anchored (the umpire
+ * schedule, at its next game) starts pinned, and the steps start from the
+ * top.
  */
 export async function phoneToTop(
   m: StepDevice,
@@ -316,14 +333,15 @@ export async function phoneToTop(
   name: string,
   kind: GlassKind = 'band'
 ): Promise<void> {
-  let last = Number.NaN
-  for (let i = 0; i < 20; i++) {
-    const frame = await phoneFrame(m, screen, name, kind)
-    if (Math.abs(frame.bandTop - last) < 1) return
-    last = frame.bandTop
+  let last = await phoneFrame(m, screen, name, kind)
+  for (let i = 0; i < 40; i++) {
     await m.dragPath({ points: ['2%, 30%', '2%, 85%'], duration: 400 })
     await new Promise(resolve => setTimeout(resolve, 1200))
+    const frame = await phoneFrame(m, screen, name, kind)
+    if (atTop(last, frame)) return
+    last = frame
   }
+  throw new Error(`${name}: the page never came to its top`)
 }
 
 /** What `recordPhone` asks of the phone: maestro-d's own recorder. */

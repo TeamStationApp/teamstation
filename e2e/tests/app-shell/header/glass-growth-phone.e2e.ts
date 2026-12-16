@@ -2,6 +2,7 @@ import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  atTop,
   bandFrameOf,
   boundsOf,
   expectedPaneBottom,
@@ -84,15 +85,17 @@ async function stickyOnAndroid(
     if (read == null) throw new Error(`${name}: no sticky section on screen`)
     return read
   }
-  // From the top: a page that opens anchored starts pinned.
+  // From the top: a page that opens anchored starts pinned, and its rows
+  // scroll under the pinned stack until the top comes into view.
   let now = await frame()
-  for (let i = 0; i < 20; i++) {
+  for (let i = 0; ; i++) {
+    if (i === 40) throw new Error(`${name}: the page never came to its top`)
     await m.dragPath({ points: ['2%, 30%', '2%, 85%'], duration: 400 })
     await new Promise(resolve => setTimeout(resolve, 1200))
     const after = await frame()
-    const still = Math.abs(after.bandTop - now.bandTop) < 1
+    const top = atTop(now, after, 4)
     now = after
-    if (still) break
+    if (top) break
   }
   const pinAt = now.bandTop - now.headerBottom
   for (let step = 0; step < 40; step++) {

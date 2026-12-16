@@ -323,6 +323,48 @@ async function stepThrough(
   return { pinAt, frames, top }
 }
 
+/**
+ * Brings the `long-lists` league's umpire chat to its person, as the
+ * server's reconciler does when it hears a league mark: the umpire
+ * schedule's stack shows its Chat pill only for a chat the reader is in,
+ * and chat takes in only a person who has given their age, which the
+ * world's person has not.
+ */
+async function bringUmpireChat(
+  ctx: HarnessContext,
+  league: string,
+  person: string
+): Promise<void> {
+  const control = ctx.stack.control
+  if (control == null) throw new Error('this stack has no control routes')
+  await control.sql(
+    `update users set birth_year = 1985, birth_month = 6, age_source = 'self',
+       age_set_at = now() where id = $1`,
+    [person]
+  )
+  const has = async (): Promise<boolean> => {
+    const { rows } = await control.sql(
+      `select 1 from chat_conversations c join chat_members m
+         on m.conversation_id = c.id and m.left_at is null
+       where c.kind = 'leagueUmpires' and c.scope_type = 'league'
+         and c.scope_id = $1 limit 1`,
+      [league]
+    )
+    return rows.length > 0
+  }
+  if (await has()) return
+  await control.sql(
+    `insert into chat_dirty (scope_type, scope_id) values ('league', $1)`,
+    [league]
+  )
+  await control.sql(`select pg_notify('chat_dirty', '')`)
+  for (let i = 0; i < 60; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500))
+    if (await has()) return
+  }
+  throw new Error(`league ${league}: its umpire chat never came`)
+}
+
 export default defineHarness({
   id: 'app-shell/header/glass-growth',
   title:
@@ -502,6 +544,7 @@ export default defineHarness({
 
     'umpire-stack-phone': async ctx => {
       const world = await ctx.fixture('long-lists')
+      await bringUmpireChat(ctx, world.ids.league, world.accounts.person.userId)
       const session = await openWeb(
         ctx,
         PHONE,
