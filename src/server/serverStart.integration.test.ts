@@ -128,82 +128,104 @@ describe('the server process', function () {
     run: (base: string, said: () => string) => Promise<void>,
     settings: Record<string, unknown> = {}
   ): Promise<number | null> {
-    const port = await freePort()
-    const home = join(dir, `workers-${workers}`)
-    mkdirSync(join(home, 'media'), { recursive: true })
-    mkdirSync(join(home, 'work'), { recursive: true })
-    writeFileSync(
-      join(home, 'serverConfig.json'),
-      JSON.stringify({
-        databaseUrl: scratchUrl,
-        listenHost: '127.0.0.1',
-        listenPort: port,
-        clusterWorkers: workers,
-        statsBuilder: false,
-        logRequests: false,
-        // The push queue, and the change feed's keys, on a prefix of its own.
-        redis: { url: testRedisUrl, prefix: pushTestPrefix() },
-        appLinks: {
-          apps: [
-            { origin: 'https://app.teamstation.app' },
-            { origin: 'https://tv.example.test', tvLogin: true },
-            { origin: 'https://tv2.example.test', tvLogin: true }
-          ]
-        },
-        mediaDir: join(home, 'media'),
-        workDir: join(home, 'work'),
-        // The clustered run names its own uploads directory and a Space
-        // nothing answers at, so a chat delete is wired to take its
-        // attachments off it.
-        ...(workers > 1
-          ? {
-              uploadsDir: join(home, 'uploads'),
-              space: {
-                endpoint: 'http://127.0.0.1:1',
-                bucket: 'scratch',
-                accessKeyId: 'scratch-id',
-                secretAccessKey: 'scratch-secret',
-                pathStyle: true
+    // A free port is free only until freePort answers: another process in a
+    // busy run can take it before the server binds it. The server then says
+    // it cannot listen, and the start goes again on another port.
+    for (let attempt = 1; ; attempt++) {
+      const port = await freePort()
+      const home = join(dir, `workers-${workers}`)
+      mkdirSync(join(home, 'media'), { recursive: true })
+      mkdirSync(join(home, 'work'), { recursive: true })
+      writeFileSync(
+        join(home, 'serverConfig.json'),
+        JSON.stringify({
+          databaseUrl: scratchUrl,
+          listenHost: '127.0.0.1',
+          listenPort: port,
+          clusterWorkers: workers,
+          statsBuilder: false,
+          logRequests: false,
+          // The push queue, and the change feed's keys, on a prefix of its own.
+          redis: { url: testRedisUrl, prefix: pushTestPrefix() },
+          appLinks: {
+            apps: [
+              { origin: 'https://app.teamstation.app' },
+              { origin: 'https://tv.example.test', tvLogin: true },
+              { origin: 'https://tv2.example.test', tvLogin: true }
+            ]
+          },
+          mediaDir: join(home, 'media'),
+          workDir: join(home, 'work'),
+          // The clustered run names its own uploads directory and a Space
+          // nothing answers at, so a chat delete is wired to take its
+          // attachments off it.
+          ...(workers > 1
+            ? {
+                uploadsDir: join(home, 'uploads'),
+                space: {
+                  endpoint: 'http://127.0.0.1:1',
+                  bucket: 'scratch',
+                  accessKeyId: 'scratch-id',
+                  secretAccessKey: 'scratch-secret',
+                  pathStyle: true
+                }
               }
-            }
-          : {}),
-        ...settings
-      })
-    )
-    const server: ChildProcess = spawn(
-      process.execPath,
-      ['-r', 'sucrase/register', join(ROOT, 'src/server/index.ts')],
-      {
-        cwd: home,
-        env: { ...process.env, NODE_PATH: join(ROOT, 'node_modules') },
-        stdio: ['ignore', 'pipe', 'pipe']
-      }
-    )
-    let said = ''
-    const exited = new Promise<number | null>(resolve => {
-      server.once('exit', code => {
-        resolve(code)
-      })
-    })
-    await new Promise<void>((resolve, reject) => {
-      const hear = (chunk: Buffer): void => {
-        said += chunk.toString('utf8')
-        if ((said.match(/ listening on /g) ?? []).length >= workers) resolve()
-      }
-      server.stdout?.on('data', hear)
-      server.stderr?.on('data', hear)
-      exited
-        .then(code => {
-          reject(new Error(`the server exited ${String(code)}: ${said}`))
+            : {}),
+          ...settings
         })
-        .catch(reject)
-    })
-    try {
-      await run(`http://127.0.0.1:${port}`, () => said)
-    } finally {
-      server.kill('SIGTERM')
+      )
+      const server: ChildProcess = spawn(
+        process.execPath,
+        ['-r', 'sucrase/register', join(ROOT, 'src/server/index.ts')],
+        {
+          cwd: home,
+          env: { ...process.env, NODE_PATH: join(ROOT, 'node_modules') },
+          stdio: ['ignore', 'pipe', 'pipe']
+        }
+      )
+      let said = ''
+      const exited = new Promise<number | null>(resolve => {
+        server.once('exit', code => {
+          resolve(code)
+        })
+      })
+      const taken = (): boolean =>
+        new RegExp(
+          `cannot listen on 127\\.0\\.0\\.1:${port}: .*EADDRINUSE`
+        ).test(said)
+      const heard = await new Promise<'listening' | 'taken'>(
+        (resolve, reject) => {
+          const hear = (chunk: Buffer): void => {
+            said += chunk.toString('utf8')
+            if (taken()) resolve('taken')
+            else if ((said.match(/ listening on /g) ?? []).length >= workers)
+              resolve('listening')
+          }
+          server.stdout?.on('data', hear)
+          server.stderr?.on('data', hear)
+          exited
+            .then(code => {
+              if (taken()) resolve('taken')
+              reject(new Error(`the server exited ${String(code)}: ${said}`))
+            })
+            .catch(reject)
+        }
+      )
+      if (heard === 'taken') {
+        server.kill('SIGTERM')
+        await exited
+        if (attempt < 3) continue
+        throw new Error(
+          `each port was taken before the server bound it: ${said}`
+        )
+      }
+      try {
+        await run(`http://127.0.0.1:${port}`, () => said)
+      } finally {
+        server.kill('SIGTERM')
+      }
+      return await exited
     }
-    return await exited
   }
 
   it('recovers shared budgets across two workers, a local fallback, a writer restart and ACL changes', async function () {
@@ -951,6 +973,42 @@ describe('the server process', function () {
       }
     )
     expect(code).equals(0)
+  })
+
+  it('stops, rather than saying it listens, when another process holds its port', async function () {
+    // Express 5 calls a listen callback on a failed listen too: the server
+    // said it listened and sat deaf, while the holder answered its requests.
+    const holder = createHttpServer((request, response) => {
+      response.writeHead(404).end()
+    })
+    await new Promise<void>(resolve => {
+      holder.listen(0, '127.0.0.1', resolve)
+    })
+    const address = holder.address()
+    const held =
+      typeof address === 'object' && address != null ? address.port : 0
+    try {
+      let problem: unknown
+      try {
+        await start(
+          1,
+          async () => {
+            throw new Error('it said it was listening')
+          },
+          { listenPort: held }
+        )
+      } catch (error) {
+        problem = error
+      }
+      expect(String(problem)).matches(
+        new RegExp(
+          `the server exited 1: [\\s\\S]*cannot listen on 127\\.0\\.0\\.1:${held}: .*EADDRINUSE`
+        )
+      )
+      expect(String(problem)).not.includes(' listening on ')
+    } finally {
+      await new Promise(resolve => holder.close(resolve))
+    }
   })
 
   it('starts and serves with Valkey away, and the push queue says so', async function () {
