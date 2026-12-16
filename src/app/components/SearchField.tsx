@@ -1,5 +1,10 @@
 import React from 'react'
-import { Pressable, TextInput, View } from 'react-native'
+import {
+  Pressable,
+  TextInput,
+  type TextInputKeyPressEvent,
+  View
+} from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
@@ -22,7 +27,9 @@ export function SearchField({
   onChangeText,
   place,
   disabled = false,
-  autoCapitalize = 'none'
+  autoCapitalize = 'none',
+  onKeyPress,
+  inputRef
 }: {
   testID: string
   /** Also the input's accessibility label. */
@@ -33,6 +40,13 @@ export function SearchField({
   place?: { label: string; onRemove: () => void } | null
   disabled?: boolean
   autoCapitalize?: 'none' | 'words'
+  /**
+   * Each key, before the field's own: Backspace's place removal runs after
+   * it unless it calls `preventDefault`.
+   */
+  onKeyPress?: (event: TextInputKeyPressEvent) => void
+  /** The input, so a caller can focus it again. */
+  inputRef?: React.Ref<React.ComponentRef<typeof TextInput>>
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
@@ -44,6 +58,7 @@ export function SearchField({
         <LocationPill label={place.label} onRemove={handleRemove} />
       )}
       <TextInput
+        ref={inputRef}
         testID="search-field-input"
         accessibilityLabel={placeholder}
         placeholder={place == null ? placeholder : undefined}
@@ -55,6 +70,8 @@ export function SearchField({
         // caret, as it would a character. The key arrives before the text
         // changes, so a press that deletes the last letter keeps the place.
         onKeyPress={event => {
+          onKeyPress?.(event)
+          if (event.isDefaultPrevented()) return
           if (event.nativeEvent.key === 'Backspace' && value === '')
             handleRemove?.()
         }}

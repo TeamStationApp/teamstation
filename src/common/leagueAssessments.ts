@@ -39,6 +39,16 @@ export interface AssessmentDetail extends AssessmentSummary {
   assessors: AssessmentPerson[]
 }
 
+/**
+ * A player's or assessor's picture and associations line, as the Search
+ * screen draws them, for the Add players and Add assessors pages only.
+ */
+export interface AssessmentPersonDetail {
+  userId: string
+  avatarUrl: string | null
+  associations: string
+}
+
 export type AssessmentScores = Record<
   string,
   { value: number | null; reason?: 'missing' | 'zero' }

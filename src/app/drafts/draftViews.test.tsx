@@ -1549,7 +1549,7 @@ describe('live draft administration', () => {
     expect(text()).contains('no effective placements')
     await click('Back')
   })
-  it('returns from source selection and saves a metric mapping without leaving draft setup', async () => {
+  it('returns from source selection and saves a metric mapping without leaving draft setup, and says when no assessment is open or closed (D4)', async () => {
     const b = board()
     b.state = 'setup'
     let saved = false
@@ -1582,7 +1582,7 @@ describe('live draft administration', () => {
       />
     )
     await click('Add from assessments')
-    expect(text()).contains('No open, completed or closed assessments')
+    expect(text()).contains('No open or closed assessments.')
     await click('Cancel')
     await click('Map rating columns')
     await click('Save mapping')
@@ -1615,6 +1615,8 @@ describe('draft setup lists', () => {
     b.teams[1].managerId = null
     b.teams[1].managerName = null
     const writes: Write[] = []
+    const choices: string[] = []
+    let boards = 0
     const names = new Map(b.teams.map(t => [t.teamId, t.name]))
     const client = {
       group: async () => ({ children: [] }),
@@ -1628,7 +1630,30 @@ describe('draft setup lists', () => {
         })
       },
       drafts: {
-        board: async () => ({ ...b, teams: [...b.teams] }),
+        board: async () => {
+          boards++
+          return { ...b, teams: [...b.teams] }
+        },
+        // Add teams' and Add player manually's rows: emblems and lines.
+        choices: async (_league: string, _draft: string, kind: string) => {
+          choices.push(kind)
+          return kind === 'team'
+            ? {
+                teams: b.teams.map(t => ({
+                  teamId: t.teamId,
+                  imageUrl: 'https://cdn.example.test/' + t.teamId + '.png',
+                  cityLine: 'Home of ' + t.name,
+                  associations: t.name + ' Spring · Demo League'
+                }))
+              }
+            : {
+                players: b.players.map(p => ({
+                  userId: p.userId,
+                  avatarUrl: null,
+                  associations: 'Guardian of ' + p.name
+                }))
+              }
+        },
         teams: async () => ({
           items: [
             {
@@ -1699,7 +1724,7 @@ describe('draft setup lists', () => {
         />
       )
     }
-    return { b, writes, client, mount }
+    return { b, writes, client, mount, choices, boards: () => boards }
   }
   /** The switch labelled so, as React Native Web draws it. */
   const switchOf = (label: string): HTMLInputElement => {
@@ -1710,6 +1735,11 @@ describe('draft setup lists', () => {
       : node.querySelector('input')!
   }
   const isOn = (label: string): boolean => switchOf(label).matches(':checked')
+  /** Whether a pool row is added: it has the red X that removes it. */
+  const added = (name: string): boolean =>
+    document.querySelector('[aria-label="Remove ' + name + '"]') != null
+  const saveEnabled = (): boolean =>
+    button('Save').getAttribute('aria-disabled') !== 'true'
   const press = async (node: HTMLElement): Promise<void> => {
     await act(async () => {
       node.click()
@@ -2037,7 +2067,7 @@ describe('draft setup lists', () => {
     expect(document.querySelector('[data-testid^="draft-team-row-"]')).eq(null)
   })
 
-  it('adds teams with Search rows and switches, removes one after the red warning, and appends the added team to the order', async () => {
+  it('adds teams with Search rows and red X badges, removes one after the red warning, and appends the added team to the order (D3)', async () => {
     const f = setupDraft()
     await f.mount()
     await click('Add teams')
@@ -2047,19 +2077,15 @@ describe('draft setup lists', () => {
     expect(text()).contains('Demo City')
     expect(text()).contains('Spring · Demo League')
     expect(text()).not.contains('Added')
-    expect(isOn('Add Comets')).eq(true)
-    expect(isOn('Add Foxes')).eq(true)
-    expect(isOn('Add Owls')).eq(false)
+    expect(document.querySelectorAll('input[type="checkbox"]')).length(0)
+    expect(added('Comets')).eq(true)
+    expect(added('Foxes')).eq(true)
+    expect(added('Owls')).eq(false)
     await click('Owls, Spring')
-    await act(async () => {
-      nativeProp<(on: boolean) => void>(
-        switchOf('Add Foxes'),
-        'onValueChange'
-      )(false)
-    })
-    expect(isOn('Add Owls')).eq(true)
-    expect(isOn('Add Foxes')).eq(false)
-    await click('Done')
+    await click('Remove Foxes')
+    expect(added('Owls')).eq(true)
+    expect(added('Foxes')).eq(false)
+    await click('Save')
     expect(f.writes).length(0)
     expect(text()).contains('Remove Foxes from Spring draft?')
     expect(text()).contains('its manager will lose access through this team')
@@ -2078,27 +2104,105 @@ describe('draft setup lists', () => {
     expect(order()).deep.eq(['comets', 'owls'])
   })
 
-  it('warns once for several teams switched off, and writes nothing on Cancel', async () => {
+  it('D1: shows the draft’s teams with their emblems and lines from choices, read once however often the board refreshes, and Save only once changed', async () => {
+    const realInterval = globalThis.setInterval
+    const refreshes: Array<() => void> = []
+    // The board's 4-second refresh, run by hand.
+    globalThis.setInterval = ((handler: () => void, ms?: number) => {
+      if (ms === 4000) {
+        refreshes.push(handler)
+        return 0
+      }
+      return realInterval(handler, ms)
+    }) as typeof setInterval
+    try {
+      const f = setupDraft()
+      await f.mount()
+      await click('Add teams')
+      await pause()
+      expect(f.choices).deep.eq(['team'])
+      const row = (name: string): HTMLElement =>
+        [
+          ...document.querySelectorAll<HTMLElement>(
+            '[data-testid="search-result-row"]'
+          )
+        ].find(
+          node =>
+            node.querySelector('[data-testid="search-result-name"]')
+              ?.textContent === name
+        )!
+      // Foxes is drawn from what choices read; Comets, which the season's
+      // team search also answers, as that answer draws it.
+      expect(row('Foxes').textContent).contains('Home of Foxes')
+      expect(row('Foxes').textContent).contains('Foxes Spring · Demo League')
+      expect(row('Foxes').innerHTML).contains(
+        'https://cdn.example.test/foxes.png'
+      )
+      expect(row('Comets').textContent).contains('Spring · Demo League')
+      expect(saveEnabled()).eq(false)
+      // Three refreshes, each answering a new board: the board is read
+      // three more times, the choices never again.
+      const before = f.boards()
+      for (let at = 0; at < 3; at++) {
+        f.b.version++
+        await act(async () => {
+          refreshes.at(-1)!()
+        })
+        await pause()
+      }
+      expect(f.boards()).eq(before + 3)
+      expect(f.choices).deep.eq(['team'])
+      expect(row('Foxes').textContent).contains('Home of Foxes')
+      // An add, or a removal, is a change; undone, it is none.
+      await click('Owls, Spring')
+      expect(saveEnabled()).eq(true)
+      await click('Remove Owls')
+      expect(saveEnabled()).eq(false)
+      await click('Remove Comets')
+      expect(saveEnabled()).eq(true)
+    } finally {
+      globalThis.setInterval = realInterval
+    }
+  })
+
+  it('D2: puts the round create button beside Add player manually’s field, opening the create dialog', async () => {
+    const f = setupDraft()
+    await f.mount()
+    await click('Add player manually')
+    await pause()
+    expect(f.choices).deep.eq(['player'])
+    expect(text()).contains('Guardian of Ted Williams')
+    const create = button('Create player')
+    const input = document.querySelector('[aria-label="Search players"]')!
+    expect(create.parentElement!.contains(input)).eq(true)
+    expect(
+      input.compareDocumentPosition(create) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.eq(0)
+    await click('Create player')
+    expect(document.querySelector('[aria-label="First name"]')).not.eq(null)
+  })
+
+  it('warns once for several teams removed, and writes nothing on Cancel', async () => {
     const f = setupDraft()
     await f.mount()
     await click('Add teams')
     await pause()
-    await click('Comets, Spring · Demo League')
-    await click('Foxes')
-    await click('Done')
+    await click('Remove Comets')
+    await click('Remove Foxes')
+    await click('Save')
     expect(text()).contains('Remove 2 teams from Spring draft?')
     expect(text()).contains('lose their places in the order')
     await click('Cancel')
     expect(f.writes).length(0)
-    // The warning's Cancel leaves the switches as they were set.
-    expect(isOn('Add Comets')).eq(false)
+    // The warning's Cancel leaves the removals staged.
+    expect(added('Comets')).eq(false)
     await click('Owls, Spring')
     await click('Cancel')
     expect(f.writes).length(0)
     expect(order()).deep.eq(['comets', 'foxes'])
   })
 
-  it('adds and removes pool players with switches, each write on the version the last one answered', async () => {
+  it('adds and removes pool players, each write on the version the last one answered (D3)', async () => {
     const f = setupDraft()
     await f.mount()
     await click('Add player manually')
@@ -2110,14 +2214,14 @@ describe('draft setup lists', () => {
       'Andre Dawson',
       'Babe Ruth'
     ])
-    expect(isOn('Add Ted Williams')).eq(true)
-    expect(isOn('Add Frank Thomas')).eq(true)
-    expect(isOn('Add Andre Dawson')).eq(false)
+    expect(added('Ted Williams')).eq(true)
+    expect(added('Frank Thomas')).eq(true)
+    expect(added('Andre Dawson')).eq(false)
     await click('Andre Dawson, Academy')
     await click('Babe Ruth')
     // Frank was added by hand and has no ratings: no warning.
-    await click('Frank Thomas')
-    await click('Done')
+    await click('Remove Frank Thomas')
+    await click('Save')
     expect(f.writes).deep.eq([
       { version: 3, action: 'addPlayer', data: { userId: 'andre' } },
       { version: 4, action: 'addPlayer', data: { userId: 'babe' } },
@@ -2136,8 +2240,8 @@ describe('draft setup lists', () => {
     await f.mount()
     await click('Add player manually')
     await pause()
-    await click('Ted Williams')
-    await click('Done')
+    await click('Remove Ted Williams')
+    await click('Save')
     expect(text()).contains('Remove Ted Williams from Spring draft?')
     expect(text()).contains('Ted Williams has draft ratings or a pick')
     expect(text()).contains('also removes their assessment links')
@@ -2146,8 +2250,8 @@ describe('draft setup lists', () => {
     )
     await click('Cancel')
     expect(f.writes).length(0)
-    await click('Frank Thomas')
-    await click('Done')
+    await click('Remove Frank Thomas')
+    await click('Save')
     expect(text()).contains('Remove 2 players from Spring draft?')
     expect(text()).contains('Ted Williams, Frank Thomas have draft ratings')
     await click('Remove')
@@ -2158,7 +2262,7 @@ describe('draft setup lists', () => {
     expect(text()).contains('Draft pool · 0')
   })
 
-  it('reads the board again after a refused pool write, and Done then adds only what is still missing', async () => {
+  it('reads the board again after a refused pool write, and Save then adds only what is still missing', async () => {
     const f = setupDraft()
     const write = f.client.drafts.setup
     let interfered = false
@@ -2176,7 +2280,7 @@ describe('draft setup lists', () => {
     await pause()
     await click('Andre Dawson, Academy')
     await click('Babe Ruth')
-    await click('Done')
+    await click('Save')
     expect(f.writes.map(w => [w.version, w.data.userId])).deep.eq([
       [3, 'andre'],
       [4, 'babe']
@@ -2184,8 +2288,8 @@ describe('draft setup lists', () => {
     expect(text()).contains('The draft changed.')
     expect(text()).contains('Add players')
     // The board read again shows Andre in the pool.
-    expect(isOn('Add Andre Dawson')).eq(true)
-    await click('Done')
+    expect(added('Andre Dawson')).eq(true)
+    await click('Save')
     expect(f.writes.map(w => [w.version, w.data.userId])).deep.eq([
       [3, 'andre'],
       [4, 'babe'],

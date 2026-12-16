@@ -112,7 +112,9 @@ async function detail(
   actor: Actor,
   a: AssessmentRow,
   admin: boolean,
-  playerIds?: readonly string[]
+  playerIds?: readonly string[],
+  /** A draft source counts only the players it was authorized to read. */
+  countWholeRoster = true
 ): Promise<AssessmentDetail> {
   const players = await trx
     .selectFrom('assessment_players as p')
@@ -188,6 +190,21 @@ async function detail(
           .where('reading', 'is not', null)
           .executeTakeFirstOrThrow()
       : undefined
+  // A narrowed answer for one who may view the assessment still reports its
+  // whole roster size; only then is it counted apart from the players read.
+  const playerCount =
+    playerIds == null || !countWholeRoster
+      ? players.length
+      : Number(
+          (
+            await trx
+              .selectFrom('assessment_players as p')
+              .innerJoin('users', 'users.id', 'p.user_id')
+              .select(eb => eb.fn.countAll<number>().as('n'))
+              .where('assessment_id', '=', a.id)
+              .executeTakeFirstOrThrow()
+          ).n
+        )
   const closer =
     a.closed_by == null
       ? null
@@ -199,7 +216,7 @@ async function detail(
   return {
     ...summary(
       a,
-      players.length,
+      playerCount,
       assessors.length,
       isSpoken() && a.closed_by != null
         ? ((await shortNamesOf(trx, [a.closed_by])).get(a.closed_by) ?? null)
@@ -353,7 +370,14 @@ export async function readDraftSource(
 ): Promise<AssessmentResults> {
   if (importedPlayerIds.length === 0) throw notFound()
   const a = await lockedAssessment(trx, leagueId, id, false)
-  const assessment = await detail(trx, actor, a, false, importedPlayerIds)
+  const assessment = await detail(
+    trx,
+    actor,
+    a,
+    false,
+    importedPlayerIds,
+    false
+  )
   const entries = await trx
     .selectFrom('assessment_entries')
     .selectAll()

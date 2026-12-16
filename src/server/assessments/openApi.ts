@@ -279,10 +279,57 @@ export function assessmentPaths(
         'column',
         { type: 'array', items: string },
         'Repeat to choose exported columns. Default is all.'
+      ),
+      query(
+        'player',
+        { type: 'array', items: string },
+        'Repeat to narrow the JSON answer to these players (at most 500). Not with CSV formats.'
       )
     ],
     true
   )
+  const people = one + '/people'
+  operation(
+    people,
+    'get',
+    'Read the picture and associations line of each of the assessment’s players or assessors, as Search draws them, for the Add players and Add assessors pages',
+    undefined,
+    [
+      {
+        name: 'role',
+        in: 'query',
+        required: true,
+        schema: { type: 'string', enum: ['player', 'assessor'] },
+        description: 'Whose details to read.'
+      }
+    ]
+  )
+  const read = paths[people].get as { responses: Record<number, unknown> }
+  read.responses[200] = {
+    description: 'Each listed person’s picture and associations line',
+    content: {
+      'application/json': {
+        schema: {
+          type: 'object',
+          required: ['people'],
+          properties: {
+            people: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['userId', 'avatarUrl', 'associations'],
+                properties: {
+                  userId: string,
+                  avatarUrl: { type: ['string', 'null'] },
+                  associations: string
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
   const fields = {
     rowKey: { ...string, description: 'Stable source line or record key' },
     firstName: string,

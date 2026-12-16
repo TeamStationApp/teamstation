@@ -1,12 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, Text, View } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { GroupRef } from '../../common/groupCreation'
-import type {
-  Location,
-  SearchGroupResult,
-  SearchResult
+import {
+  type Location,
+  type SearchGroupResult,
+  type SearchMode,
+  type SearchResult,
+  searchShowsKinds
 } from '../../common/search/types'
 import type {
   SearchSocket,
@@ -42,6 +44,11 @@ const SHADOW_GUTTER = 12
  * its search counts in the analytics: the HTTP search's debounce.
  */
 const SEARCH_SETTLE_MS = 250
+
+/** The Search screen's general search, which answers every kind. */
+const SEARCH_MODE: SearchMode = 'all'
+/** So each row draws its kind pill. */
+const KIND_PILLS = searchShowsKinds(SEARCH_MODE)
 
 /** The field's placeholder, which is also its accessibility label. */
 export const SEARCH_PLACEHOLDER = 'Search leagues, seasons, teams and people'
@@ -244,7 +251,7 @@ export function SearchScreen({
       edit.current = { revision: edit.current.revision + 1, text, location }
     // A newer ask: the answer that was settling has not stood.
     clearTimeout(settling.current)
-    latest.current = socket.search({ text, location, mode: 'all' })
+    latest.current = socket.search({ text, location, mode: SEARCH_MODE })
     latestBlank.current = empty
     setError('')
     // Shown again after a page pushed over this one: ask afresh, so a follow
@@ -299,6 +306,22 @@ export function SearchScreen({
       }
     )
   }
+
+  // One handler each for every row, the same from one render to the next,
+  // so a keystroke that leaves a result as it was draws its row again not at
+  // all (`SearchResultRow` is memoized). They reach the latest props and
+  // state through refs.
+  const latestHandlers = useRef({ onOpenGroup, onOpenPerson, toggle })
+  latestHandlers.current = { onOpenGroup, onOpenPerson, toggle }
+  const openResult = useCallback((result: SearchResult): void => {
+    if (result.kind === 'person')
+      latestHandlers.current.onOpenPerson(result.userId, result.name)
+    else
+      latestHandlers.current.onOpenGroup({ kind: result.kind, id: result.id })
+  }, [])
+  const toggleResult = useCallback((result: SearchResult): void => {
+    if (result.kind !== 'person') latestHandlers.current.toggle(result)
+  }, [])
 
   const signedOut = status === 'unauthorized'
   // Nothing found before is shown while searching cannot go on.
@@ -405,9 +428,8 @@ export function SearchScreen({
                     key={`person:${result.userId}`}
                     result={result}
                     accessibilityLabel={label}
-                    onPress={() => {
-                      onOpenPerson(result.userId, result.name)
-                    }}
+                    kindPill={KIND_PILLS}
+                    onPress={openResult}
                   />
                 )
               const key = groupKey(result)
@@ -416,14 +438,11 @@ export function SearchScreen({
                   key={key}
                   result={result}
                   accessibilityLabel={label}
-                  onPress={() => {
-                    onOpenGroup({ kind: result.kind, id: result.id })
-                  }}
+                  kindPill={KIND_PILLS}
+                  onPress={openResult}
                   follow={followOf(result)}
                   followBusy={changes.get(key)?.through === Infinity}
-                  onToggleFollow={() => {
-                    toggle(result)
-                  }}
+                  onToggleFollow={toggleResult}
                 />
               )
             })}

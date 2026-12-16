@@ -1,3 +1,5 @@
+import { expect } from 'chai'
+
 import { mintUserId } from '../../../src/server/users/mintUserId'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext, WebSession } from '../../core/spec'
@@ -121,34 +123,233 @@ export async function assessorIds(
   return rows.map(row => String(row.user_id))
 }
 
-/** The switch a pool search row draws for `name`. */
-export function switchOf(name: string): string {
-  return `input[role="switch"][aria-label=${literal('Add ' + name)}]`
+/** The open target of `name`'s pool row, in the scene on top. */
+export function rowTarget(name: string): string {
+  const row = '[data-scene-role="top"] [data-testid="search-result-row"] '
+  return (
+    `${row}[role="button"][aria-label=${literal(name)}], ` +
+    `${row}[role="button"][aria-label^=${literal(name + ', ')}]`
+  )
 }
 
-/** Waits until `name`'s switch is drawn, on or off as `on` says. */
-export async function switchIs(
+/** The red X a pool row draws for `name` once it is added. */
+export function removeOf(name: string): string {
+  return `[data-scene-role="top"] [role="button"][aria-label=${literal('Remove ' + name)}]`
+}
+
+/**
+ * Waits until `name`'s pool row is listed and added, its red X drawn, or
+ * listed and not added, as `on` says.
+ */
+export async function addedIs(
   web: Web,
   name: string,
   on: boolean
 ): Promise<void> {
   await until(
     web,
-    (selector: string, wanted: boolean) => {
-      const node = document.querySelector<HTMLInputElement>(selector)
-      if (node === null) return false
-      return node.checked === wanted
-    },
-    switchOf(name),
+    (target: string, remove: string, wanted: boolean) =>
+      document.querySelector(target) !== null &&
+      (document.querySelector(remove) !== null) === wanted,
+    rowTarget(name),
+    removeOf(name),
     on
   )
 }
 
-/** Flips `name`'s switch, and waits for it to read `on`. */
-export async function flip(web: Web, name: string, on: boolean): Promise<void> {
-  await switchIs(web, name, !on)
-  await web.m.tapOn({ css: switchOf(name), timeout: 15000 })
-  await switchIs(web, name, on)
+/** Waits until `name` has no pool row listed. */
+export async function unlisted(web: Web, name: string): Promise<void> {
+  await until(
+    web,
+    (target: string) => document.querySelector(target) === null,
+    rowTarget(name)
+  )
+}
+
+/**
+ * Taps `name`'s row, which is not added yet, to add it: the field clears,
+ * and `name` is listed among those added.
+ */
+export async function add(web: Web, name: string): Promise<void> {
+  await addedIs(web, name, false)
+  await web.m.tapOn({ css: rowTarget(name), timeout: 15000 })
+  await addedIs(web, name, true)
+}
+
+/**
+ * Taps `name`'s red X: with the field empty its row leaves the list, and
+ * with a search it stays, no longer added.
+ */
+export async function remove(web: Web, name: string): Promise<void> {
+  await web.m.tapOn({ css: removeOf(name), timeout: 15000 })
+  await until(
+    web,
+    (selector: string) => document.querySelector(selector) === null,
+    removeOf(name)
+  )
+}
+
+/** Waits until the header's Save is enabled, or disabled, as `on` says. */
+export async function saveIs(web: Web, on: boolean): Promise<void> {
+  await until(
+    web,
+    (wanted: boolean) => {
+      const scene = document.querySelector('[data-scene-role="top"]')
+      if (scene === null) return false
+      const save = [...scene.querySelectorAll('[role="button"]')].find(
+        node => String(node.textContent).trim() === 'Save'
+      )
+      if (save === undefined) return false
+      return (save.getAttribute('aria-disabled') !== 'true') === wanted
+    },
+    on
+  )
+}
+
+/** What a pool row draws, as the page lays it out. */
+export interface PoolRow {
+  label: string
+  height: number
+  /** The avatar's or emblem's box. */
+  emblem: { width: number; height: number }
+  kindPill: boolean
+  toggle: boolean
+  remove: boolean
+  /** The lines under the name: each one line tall. */
+  lines: number[]
+  /** The associations ticker: its clip's height, and its text's width. */
+  ticker: { height: number; textWidth: number; clipWidth: number } | null
+}
+
+/** Every pool row in the scene on top, as `PoolRow`s. */
+export async function poolRows(web: Web): Promise<PoolRow[]> {
+  return await web.page.evaluate(() =>
+    [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-scene-role="top"] [data-testid="search-result-row"]'
+      )
+    ].map(card => {
+      const target = card.querySelector('[role="button"][aria-label]')
+      const name = card.querySelector('[data-testid="search-result-name"]')
+      // The row's content: the emblem, the text column, and the trailing slot.
+      // Run in the page: no `?.` or `??`, which the spec's compiler turns
+      // into helpers the page lacks.
+      const top = name === null ? null : name.parentElement
+      const text = top === null ? null : top.parentElement
+      const content = text === null ? null : text.parentElement
+      const first = content === null ? null : content.firstElementChild
+      const emblem = first === null ? null : first.getBoundingClientRect()
+      const lines = card.querySelector('[data-testid="search-result-lines"]')
+      const clip = card.querySelector(
+        '[data-testid="search-result-associations-viewport"]'
+      )
+      const line = card.querySelector(
+        '[data-testid="search-result-associations"]'
+      )
+      const pills = card.querySelector('[data-testid="search-result-pills"]')
+      const label =
+        target === null ? '' : String(target.getAttribute('aria-label'))
+      return {
+        label,
+        height: card.getBoundingClientRect().height,
+        emblem: {
+          width: emblem === null ? 0 : emblem.width,
+          height: emblem === null ? 0 : emblem.height
+        },
+        kindPill:
+          pills !== null &&
+          /^(Person|Team|Season|League)/.test(String(pills.textContent)),
+        toggle: card.querySelector('input[role="switch"]') !== null,
+        remove:
+          card.querySelector('[role="button"][aria-label^="Remove "]') !== null,
+        lines:
+          lines === null
+            ? []
+            : [...lines.children].map(
+                child => child.getBoundingClientRect().height
+              ),
+        ticker:
+          clip === null || line === null
+            ? null
+            : {
+                height: clip.getBoundingClientRect().height,
+                textWidth: (line as HTMLElement).scrollWidth,
+                clipWidth: clip.getBoundingClientRect().width
+              }
+      }
+    })
+  )
+}
+
+/**
+ * Checks every pool row draws as Search's, one kind only: an avatar or
+ * emblem, its associations on one ticker line, no kind pill and no switch,
+ * and those with as many lines (a city line, the associations) all of one
+ * height. Returns the rows.
+ */
+export async function oneLineRows(web: Web): Promise<PoolRow[]> {
+  const rows = await poolRows(web)
+  expect(rows.length, 'pool rows').to.be.at.least(1)
+  for (const row of rows) {
+    expect(row.emblem.width, `${row.label}: its avatar or emblem`).gt(20)
+    expect(row.emblem.height, `${row.label}: its avatar or emblem`).gt(20)
+    expect(row.kindPill, `${row.label}: no kind pill`).eq(false)
+    expect(row.toggle, `${row.label}: no switch`).eq(false)
+    for (const height of row.lines)
+      expect(height, `${row.label}: each line one line tall`).lt(26)
+    if (row.ticker !== null)
+      expect(row.ticker.height, `${row.label}: the associations one line`).lt(
+        26
+      )
+  }
+  // A row with a city line as well as its associations is one line taller;
+  // rows with as many lines are one height, however long their lines.
+  for (const count of new Set(rows.map(row => row.lines.length))) {
+    const alike = rows.filter(row => row.lines.length === count)
+    const heights = alike.map(row => row.height)
+    expect(
+      Math.max(...heights) - Math.min(...heights),
+      `every row of ${count} line(s) one height, however long its associations: ` +
+        JSON.stringify(alike.map(row => [row.label, row.height]))
+    ).lte(1)
+  }
+  return rows
+}
+
+/**
+ * Where the round Create player button sits against the search field: its
+ * gap from the field's right edge, and the differences of their tops and
+ * bottoms, with its fill.
+ */
+export async function createBesideField(web: Web): Promise<{
+  gap: number
+  top: number
+  bottom: number
+  width: number
+  height: number
+  fill: string
+}> {
+  const box = await web.page.evaluate(() => {
+    const create = document.querySelector(
+      '[data-scene-role="top"] [role="button"][aria-label="Create player"]'
+    )
+    const field = document.querySelector(
+      '[data-scene-role="top"] [data-testid="pool-search"]'
+    )
+    if (create === null || field === null) return null
+    const a = field.getBoundingClientRect()
+    const b = create.getBoundingClientRect()
+    return {
+      gap: b.left - a.right,
+      top: b.top - a.top,
+      bottom: b.bottom - a.bottom,
+      width: b.width,
+      height: b.height,
+      fill: getComputedStyle(create).backgroundColor
+    }
+  })
+  if (box === null) throw new Error('No Create player button beside a field')
+  return box
 }
 
 /** The Add screen's search field, in the scene on top. */
