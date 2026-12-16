@@ -417,6 +417,7 @@ The following table groups the published API contract by path and method. A cell
 | `/venues/{venueId}/claims/{claimId}/decisions` | POST | — | — |
 | `/venues/{venueId}/fields` | POST | — | — |
 | `/venues/{venueId}/fields/{fieldId}` | PUT, DELETE | — | — |
+| `/venues/{venueId}/fields/{fieldId}/league-times` | GET | — | — |
 | `/videos/{videoId}` | — | — | DELETE |
 | `/videos/{videoId}/highlights` | — | GET | — |
 | `/videos/{videoId}/wall-timeline` | GET | — | — |

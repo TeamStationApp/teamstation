@@ -239,6 +239,7 @@ export default defineHarness({
     'src/app/screens/SeasonPracticesScreen.tsx',
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
+    'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/FieldPickerScene.tsx',
     'src/app/screens/GameFormScreen.tsx',
     'src/app/screens/EventInfoTab.tsx',
@@ -491,7 +492,8 @@ export default defineHarness({
         size: DESKTOP
       })
       const paths = stagePaths(ids)
-      const hours = `${names.league} hours`
+      // Every league's times for the field, listed under its steps.
+      const times = 'League time windows'
       await visit(paths.venue)
       await pageHolds(web, 'Step 1: Fields')
       await scrollTo(web.m, { text: 'Step 1: Fields' })
@@ -533,20 +535,18 @@ export default defineHarness({
       )
       await keep(ctx, web, 'field-steps-after')
       await visit(`${paths.field}?leagueId=${encodeURIComponent(ids.league)}`)
-      await pageHolds(web, hours)
-      await scrollTo(web.m, { text: hours })
+      await pageHolds(web, times)
+      await scrollTo(web.m, { text: times })
       await ctx.checkpoint(
         'league-hours-unnumbered',
         {
           readBack: async () => {
             const page = await pageText(web)
-            inOrder(page, [
-              'Step 4: Blackout dates',
-              hours,
-              'League blackout dates'
-            ])
-            expect(page).not.includes('League blackout days')
-            expect(page).not.includes(hours.toUpperCase())
+            inOrder(page, ['Step 4: Blackout dates', times])
+            expect(page).not.includes(times.toUpperCase())
+            // The league's own hours and blackouts are on its own screen.
+            expect(page).not.includes(`${names.league} hours`)
+            expect(page).not.includes('League blackout dates')
           }
         },
         web.m

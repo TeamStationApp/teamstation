@@ -220,7 +220,11 @@ const tsSuites = [
   'src/server/autoScheduler/snapshot.unit.test.ts',
   'src/server/venues/occupancy.unit.test.ts',
   'src/server/autoScheduler/publishBatched.integration.test.ts',
-  'src/migrate/migrations/138practiceRuns.integration.test.ts'
+  'src/migrate/migrations/138practiceRuns.integration.test.ts',
+  // Practice Scheduling 7: every league's times for a field, read by anyone
+  // signed in and given in short.
+  'src/common/leagueTimesSummary.test.ts',
+  'src/server/routes/leagueTimesRoutes.unit.test.ts'
 ]
 
 if (unitOnly) {
@@ -303,7 +307,14 @@ const appSuites = [
   'src/app/components/SectionHeader.test.tsx',
   'src/app/components/CheckRow.test.tsx',
   'src/app/components/EditBadge.test.tsx',
-  'src/app/components/PlacePhoto.test.tsx'
+  'src/app/components/PlacePhoto.test.tsx',
+  // Practice Scheduling 7: the field's list of every league's times, and a
+  // league's own screen for them.
+  'src/app/screens/LeagueTimeWindowsList.test.tsx',
+  'src/app/screens/LeagueFieldTimesScreen.test.tsx',
+  // Their sections' motion, and the shell's toast.
+  'src/app/components/Reveal.test.tsx',
+  'src/app/components/SuccessToast.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

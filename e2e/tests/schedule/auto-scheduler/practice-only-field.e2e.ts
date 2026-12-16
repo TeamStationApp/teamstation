@@ -63,14 +63,16 @@ async function addWithoutSize(ctx: HarnessContext): Promise<void> {
   expect(added?.sizes).deep.equals([])
   await tapLabel(web, 'Open ' + name)
   await pageHolds(web, 'Practice only')
-  await pageHolds(web, names.league + ' hours')
+  await pageHolds(web, 'League time windows')
   await web.m.scrollUntilVisible({
     element: { text: 'Practice only' },
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('field-screen-after.png'))
+  // No league has times for the new field yet: the list is empty, with the
+  // pill that adds the league's own.
   await web.m.scrollUntilVisible({
-    element: { css: labelCss('Use league hours') },
+    element: { css: labelCss('Add time windows for ' + names.league) },
     centerElement: true
   })
   await web.m.takeScreenshot(ctx.artifact('practice-only-league-hours.png'))
@@ -118,6 +120,7 @@ export default defineHarness({
   covers: [
     'src/app/screens/VenueScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
+    'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/FieldPickerScene.tsx',
     'src/app/screens/ScheduleSeasonScreen.tsx'
   ],

@@ -22,12 +22,24 @@ export interface ChoiceSheetProps {
   /** Cancel stays in the link colour, as it does under a destructive choice. */
   linkCancel?: boolean
   scrollable?: boolean
+  /**
+   * Whether it is up; on by default. A host that keeps it drawn while
+   * hidden lets it leave along the path it came by.
+   */
+  visible?: boolean
   onClose: () => void
 }
 
 /** A short list of choices that slides up, e.g. what `Create` should make. */
 export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
-  const { title, choices, linkCancel, scrollable = false, onClose } = props
+  const {
+    title,
+    choices,
+    linkCancel,
+    scrollable = false,
+    visible,
+    onClose
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
   const rows = choices.map(choice => (
@@ -68,6 +80,7 @@ export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
   ))
   return (
     <Sheet
+      visible={visible}
       onClose={onClose}
       closeLabel="Close"
       bottom={theme.rem(2)}

@@ -284,6 +284,32 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
         parameters: [pathId('venueId'), pathId('fieldId')],
         responses: detail
       }
+    },
+    '/venues/{venueId}/fields/{fieldId}/league-times': {
+      get: {
+        summary: 'Read every league’s times for a field',
+        security: [{ bearer: [] }],
+        description:
+          'For anyone signed in. Each league with times of its own for the field (date windows, which null leaves on the field’s own, blackout dates or timed blackouts), the venue’s owners first, oldest claim first, then the rest by name; canEdit when the caller administers the league. viewerLeagues are the leagues the caller administers (their own, never every league for a site administrator) that have set no times for it. A deleted field, or one not on this venue, is not found. Changes go through the league’s league-hours route.',
+        parameters: [
+          pathId('venueId'),
+          pathId('fieldId'),
+          {
+            name: 'leagueId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'A league to answer as asked, listed or not; omitted, asked is absent.'
+          }
+        ],
+        responses: {
+          200: {
+            description:
+              '{ fieldName, venueName, byVenue, fieldWindows, leagues: [{ leagueId, name, imageUrl, owner, canEdit, windows, blackouts, timedBlackouts }], viewerLeagues: [{ leagueId, name, owner }], asked }: byVenue when the venue’s name alone names the field; fieldWindows the field’s effective date windows; asked { leagueId, name, imageUrl, owner }, or null for no such league'
+          },
+          ...errors
+        }
+      }
     }
   }
 }

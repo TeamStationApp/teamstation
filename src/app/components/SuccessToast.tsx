@@ -1,11 +1,47 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Animated, Platform, Text, View } from 'react-native'
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore
+} from 'react'
+import { Platform, Text, View } from 'react-native'
+import Animated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GlassView } from './GlassView'
+import { EASE_OUT } from './presenceMotion'
+import { useLeaving } from './Reveal'
 import { floatingBarTop } from './Screen'
 import { useBreakpoint } from './useBreakpoint'
+import { useMotionPreference } from './useMotionPreference'
+
+// A notice rises into place from the bar it sits over, fading in, and sinks
+// back as it fades out, a little faster; with Reduce Motion on it only fades.
+// `useMotionPreference` chose, so Reanimated's own reading of the setting
+// must not skip it.
+const RISE = {
+  duration: 220,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+const SINK = {
+  duration: 160,
+  easing: EASE_OUT,
+  reduceMotion: ReduceMotion.Never
+}
+/** How far below its place a notice starts and ends. */
+const DROP = 24
+
+const noticeKey = (notice: SuccessNotice): string => String(notice.id)
 
 export interface SuccessNotice {
   id: number
@@ -63,7 +99,8 @@ export function ChannelToast({
 /**
  * Shell-level confirmation survives the screen that submitted the change.
  * It carries confirmations on the blue tint, and failures, when the notice's
- * `tone` is `'error'`, in the same pill on the theme's danger colour.
+ * `tone` is `'error'`, in the same pill on the theme's danger colour. Each
+ * notice rises in, and sinks away after five seconds or as the next rises.
  */
 export function SuccessToast({
   notice,
@@ -79,48 +116,96 @@ export function SuccessToast({
   const styles = getStyles(theme)
   const insets = useInsets()
   const phone = useBreakpoint() === 'phone'
-  const [visible, setVisible] = useState(false)
-  const opacity = useRef(new Animated.Value(1)).current
+  const reduced = useMotionPreference(true)
+  // The notice whose five seconds are up.
+  const [ended, setEnded] = useState<number>()
   useEffect(() => {
-    if (notice == null) {
-      setVisible(false)
-      return
-    }
-    setVisible(true)
-    opacity.setValue(1)
+    if (notice == null) return
     const timer = setTimeout(() => {
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: 250,
-        useNativeDriver: Platform.OS !== 'web'
-      }).start(({ finished }) => {
-        if (finished) setVisible(false)
-      })
+      setEnded(notice.id)
     }, 5000)
     return () => {
       clearTimeout(timer)
-      opacity.stopAnimation()
     }
-  }, [notice, opacity])
-  if (!visible || notice == null) return null
+  }, [notice])
+  const live = notice == null || notice.id === ended ? undefined : notice
+  const listed = useMemo(() => (live == null ? [] : [live]), [live])
+  const { entries, gone } = useLeaving(listed, noticeKey)
+  const bottom = phone
+    ? floatingBarTop({
+        theme,
+        platform: Platform.OS,
+        insetBottom: insets.bottom,
+        navigationHeight,
+        banner: bannerHeight
+      }) + theme.rem(1)
+    : insets.bottom + bannerHeight + theme.rem(2)
+  if (entries.length === 0) return null
+  // The notice on show first, then those still sinking away.
+  const drawn = [
+    ...entries.filter(entry => entry.shown),
+    ...entries.filter(entry => !entry.shown)
+  ]
+  return (
+    <>
+      {drawn.map(entry => (
+        <ToastPill
+          key={entry.key}
+          notice={entry.item}
+          shown={entry.shown}
+          reduced={reduced}
+          style={[styles.position, { bottom }]}
+          onGone={() => {
+            gone(entry.key)
+          }}
+        />
+      ))}
+    </>
+  )
+}
+
+/** One notice: read out while on show; sinking away, it is not. */
+function ToastPill({
+  notice,
+  shown,
+  reduced,
+  style,
+  onGone
+}: {
+  notice: SuccessNotice
+  shown: boolean
+  reduced: boolean
+  style: React.ComponentProps<typeof Animated.View>['style']
+  onGone: () => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const progress = useSharedValue(0)
+  const ended = useRef(onGone)
+  ended.current = onGone
+  const gone = useCallback(() => {
+    ended.current()
+  }, [])
+  useEffect(() => {
+    if (shown) progress.value = withTiming(1, RISE)
+    else
+      progress.value = withTiming(0, SINK, done => {
+        if (done === true) scheduleOnRN(gone)
+      })
+  }, [shown, progress, gone])
+  const motion = useAnimatedStyle(
+    () => ({
+      opacity: progress.value,
+      transform: [{ translateY: reduced ? 0 : (1 - progress.value) * DROP }]
+    }),
+    [reduced]
+  )
   return (
     <Animated.View
       pointerEvents="none"
-      style={[
-        styles.position,
-        {
-          opacity,
-          bottom: phone
-            ? floatingBarTop({
-                theme,
-                platform: Platform.OS,
-                insetBottom: insets.bottom,
-                navigationHeight,
-                banner: bannerHeight
-              }) + theme.rem(1)
-            : insets.bottom + bannerHeight + theme.rem(2)
-        }
-      ]}
+      testID="notice-toast"
+      aria-hidden={!shown}
+      style={[style, motion]}
     >
       <GlassView radius={theme.rem(2)} androidBlur style={styles.glass}>
         <View
@@ -131,8 +216,8 @@ export function SuccessToast({
           }
         >
           <Text
-            accessibilityLiveRegion="polite"
-            accessibilityRole="alert"
+            accessibilityLiveRegion={shown ? 'polite' : undefined}
+            accessibilityRole={shown ? 'alert' : undefined}
             style={styles.text}
           >
             {notice.message}

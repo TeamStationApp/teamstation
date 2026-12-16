@@ -140,6 +140,13 @@ export type CreationRoute =
   | { name: 'venue'; venueId: string; leagueId?: string }
   | { name: 'venuePlace'; placeId: string; leagueId?: string }
   | { name: 'venueField'; venueId: string; fieldId: string; leagueId?: string }
+  /** One league's times for a field: its own screen, opened from the field's list. */
+  | {
+      name: 'leagueFieldTimes'
+      venueId: string
+      fieldId: string
+      leagueId: string
+    }
 
 export function isCreationRoute(route: {
   name: string
@@ -184,7 +191,8 @@ export function isCreationRoute(route: {
     'schedulePreview',
     'venue',
     'venuePlace',
-    'venueField'
+    'venueField',
+    'leagueFieldTimes'
   ].includes(route.name)
 }
 function groupKind(value: string | null | undefined): value is GroupKind {
@@ -710,6 +718,20 @@ export function parseRoute(path: string, search = ''): Route {
               placeId: decodeURIComponent(parts[2]),
               ...context
             }
+      // A league's own times for a field, read ahead of the field it is on,
+      // whose branch takes any longer address too.
+      if (
+        parts[2] === 'fields' &&
+        parts[3] != null &&
+        parts[4] === 'leagues' &&
+        parts[5] != null
+      )
+        return {
+          name: 'leagueFieldTimes',
+          venueId: decodeURIComponent(id),
+          fieldId: decodeURIComponent(parts[3]),
+          leagueId: decodeURIComponent(parts[5])
+        }
       if (parts[2] === 'fields' && parts[3] != null)
         return {
           name: 'venueField',
@@ -981,6 +1003,8 @@ export function routePath(route: Route): string {
         ? path
         : `${path}?leagueId=${encodeURIComponent(route.leagueId)}`
     }
+    case 'leagueFieldTimes':
+      return `/venues/${encodeURIComponent(route.venueId)}/fields/${encodeURIComponent(route.fieldId)}/leagues/${encodeURIComponent(route.leagueId)}`
     case 'groupLink':
       return `/groups/${route.kind}/${encodeURIComponent(route.id)}/link?target=${route.targetKind}&relationship=${route.relationship}&direction=${route.direction}`
     case 'createGroup': {

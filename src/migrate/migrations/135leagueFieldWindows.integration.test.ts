@@ -90,4 +90,39 @@ describe('league field hours migration', function () {
       ).rows
     ).deep.equals([{ name: 'Diamond', sizes: ['50/70'] }])
   })
+
+  it('reads a field’s leagues through its own index, gone with the table', async () => {
+    const index = async (): Promise<unknown> =>
+      (
+        await pool.query(
+          "select to_regclass('league_field_windows_field') as name"
+        )
+      ).rows[0].name
+    expect((await migrateUp(pool, catalog)).applied).deep.equals([
+      migration.name
+    ])
+    expect(await index()).equals('league_field_windows_field')
+    await pool.query(
+      `insert into league_field_windows(league_id,field_id) values ('lea_one','vfl_one'),('lea_two','vfl_one')`
+    )
+    // On two rows a sequential scan is cheaper. Forbid it only to prove the
+    // field's read, which names no league, can use the index: the primary
+    // key leads with the league.
+    const client = await pool.connect()
+    try {
+      await client.query('begin')
+      await client.query('set local enable_seqscan = off')
+      const plan = await client.query(
+        `explain select league_id, windows, blackouts, timed_blackouts
+        from league_field_windows where field_id = $1`,
+        ['vfl_one']
+      )
+      expect(JSON.stringify(plan.rows)).contains('league_field_windows_field')
+      await client.query('rollback')
+    } finally {
+      client.release()
+    }
+    expect(await migrateDown(pool, catalog)).deep.equals([migration.name])
+    expect(await index()).equals(null)
+  })
 })

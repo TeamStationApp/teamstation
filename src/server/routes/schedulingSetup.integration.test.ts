@@ -1515,4 +1515,47 @@ describe('scheduling setup routes', function () {
       ).status
     ).equals(404)
   })
+
+  it('still refuses another league’s admin a league’s hours for a field, read or saved', async () => {
+    const field = await venue('ven_hours', f.leagueA)
+    const path = `/leagues/${f.leagueA}/fields/${field}/league-hours`
+    const hours = {
+      windows: [
+        {
+          from: '2027-03-15',
+          until: '2027-06-30',
+          hours: [{ weekday: 2, start: '17:00', end: '20:00' }]
+        }
+      ],
+      blackouts: ['2027-04-17'],
+      timedBlackouts: []
+    }
+    const saved = await json<Record<string, unknown>>(
+      await f.h.request('PUT', path, hours, 101)
+    )
+    expect(saved).deep.equals({ fieldId: field, ...hours })
+    // League B's admin, and someone who runs no league, may do neither.
+    for (const user of [102, 103]) {
+      expect(
+        (await f.h.request('GET', path, undefined, user)).status,
+        `read as ${user}`
+      ).equals(403)
+      expect(
+        (
+          await f.h.request(
+            'PUT',
+            path,
+            { windows: null, blackouts: [], timedBlackouts: [] },
+            user
+          )
+        ).status,
+        `saved as ${user}`
+      ).equals(403)
+    }
+    expect((await f.h.request('GET', path, undefined, null)).status).equals(401)
+    // League A's times are as its admin saved them.
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ fieldId: field, ...hours })
+  })
 })

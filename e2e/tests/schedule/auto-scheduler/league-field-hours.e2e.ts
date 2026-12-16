@@ -125,7 +125,10 @@ async function narrowAndBuild(ctx: HarnessContext): Promise<void> {
     stagePaths(ids).venue
   )
   await tapLabel(web, 'Open Field 1')
-  await pageHolds(web, `${names.league} hours`)
+  // The league owns the park and has no times of its own for the field, so
+  // the field's list is empty and its pill opens the league's own screen.
+  await pageHolds(web, 'League time windows')
+  await tapLabel(web, `Add time windows for ${names.league}`)
   await tapLabel(web, 'Use league hours')
   // Wednesday turned off with its day button.
   const wednesday = 'League hours from ' + longDay(from) + ': Wednesday'
@@ -225,6 +228,8 @@ export default defineHarness({
   kind: 'e2e',
   covers: [
     'src/app/screens/FieldScreen.tsx',
+    'src/app/screens/LeagueTimeWindowsList.tsx',
+    'src/app/screens/LeagueFieldTimesScreen.tsx',
     'src/server/venues/leagueFieldWindows.ts',
     'src/common/leagueFieldWindows.ts',
     'src/server/autoScheduler/snapshot.ts'

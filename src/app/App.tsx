@@ -216,6 +216,7 @@ import { GroupSettingsScreen } from './screens/GroupSettingsScreen'
 import { clearHomeListExpanded } from './screens/homeListExpanded'
 import { HomeScreen } from './screens/HomeScreen'
 import { JoinScreen } from './screens/JoinScreen'
+import { LeagueFieldTimesScreen } from './screens/LeagueFieldTimesScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { NewApiKeyScreen } from './screens/NewApiKeyScreen'
 import { NodeAdministrationScreen } from './screens/NodeAdministrationScreen'
@@ -3103,7 +3104,25 @@ function Shell(props: AppProps): React.ReactElement {
         venueId={top.venueId}
         fieldId={top.fieldId}
         leagueId={top.leagueId}
+        signedIn={session != null}
+        onOpenLeagueTimes={leagueId => {
+          push({
+            name: 'leagueFieldTimes',
+            venueId: top.venueId,
+            fieldId: top.fieldId,
+            leagueId
+          })
+        }}
         onGone={pop}
+        onNotice={notify}
+      />
+    ) : top.name === 'leagueFieldTimes' ? (
+      <LeagueFieldTimesScreen
+        key={`${top.venueId}:${top.fieldId}:${top.leagueId}`}
+        client={client}
+        venueId={top.venueId}
+        fieldId={top.fieldId}
+        leagueId={top.leagueId}
         onNotice={notify}
       />
     ) : top.name === 'playingTimeRules' ? (
@@ -4792,6 +4811,19 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (route.name === 'venueField')
     return {
       [tab]: [{ name: 'venue' as const, venueId: route.venueId }, route]
+    }
+  // Back from a league's times goes to their field, then its venue.
+  if (route.name === 'leagueFieldTimes')
+    return {
+      [tab]: [
+        { name: 'venue' as const, venueId: route.venueId },
+        {
+          name: 'venueField' as const,
+          venueId: route.venueId,
+          fieldId: route.fieldId
+        },
+        route
+      ]
     }
   if (
     route.name === 'groupLocation' ||

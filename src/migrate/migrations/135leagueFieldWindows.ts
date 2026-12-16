@@ -12,6 +12,7 @@ create table league_field_windows (
   updated_at timestamptz not null default now(),
   primary key (league_id, field_id)
 );
+create index league_field_windows_field on league_field_windows (field_id);
 `,
   down: 'drop table league_field_windows;'
 }

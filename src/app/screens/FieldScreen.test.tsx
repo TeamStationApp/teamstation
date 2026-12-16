@@ -2,9 +2,11 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 
-import type { LeagueFieldHoursCopy, TeamStationClient } from '../../common/api'
-import { HttpError } from '../../common/errors'
-import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
+import type { TeamStationClient } from '../../common/api'
+import type {
+  LeagueTimes,
+  LeagueTimesLeague
+} from '../../common/leagueTimesSummary'
 import { asGroupDetail } from '../../common/publicGroups'
 import {
   MAIN_FIELD,
@@ -41,7 +43,6 @@ import {
 import {
   dayHours,
   dayLocked,
-  dayOn,
   keyboardScrolls,
   leaveWeek,
   pressTab,
@@ -76,22 +77,34 @@ const SECTIONS = [
   'Blackout dates'
 ]
 
-/**
- * The copy route's answer for a league that keeps the field's own times:
- * nothing stored, its times as they stand.
- */
-function keeps(hours: LeagueFieldWindows): LeagueFieldHoursCopy {
-  return { ...hours, stored: false, usesFieldTimes: true }
-}
+/** The header of every league's times, the screen's last section. */
+const LIST = 'League time windows'
 
-/** A save's times, once it says the league keeps the field's times. */
-function sent(
-  body: Omit<LeagueFieldWindows, 'fieldId'> & { usesFieldTimes?: boolean }
-): Omit<LeagueFieldWindows, 'fieldId'> {
-  const { usesFieldTimes, ...times } = body
-  expect(usesFieldTimes).equals(true)
-  return times
-}
+/** The field's league times as the list reads them: no league's, unless given. */
+const times = (overrides: Partial<LeagueTimes> = {}): LeagueTimes => ({
+  fieldName: 'Field 1',
+  venueName: 'Example Park',
+  byVenue: false,
+  fieldWindows: [],
+  leagues: [],
+  viewerLeagues: [],
+  ...overrides
+})
+
+/** One league's row in the list: its own blackouts, on the field's windows. */
+const leagueRow = (
+  overrides: Partial<LeagueTimesLeague> = {}
+): LeagueTimesLeague => ({
+  leagueId: 'lea_b',
+  name: 'Demo League B',
+  imageUrl: null,
+  owner: false,
+  canEdit: false,
+  windows: null,
+  blackouts: ['2027-04-17'],
+  timedBlackouts: [],
+  ...overrides
+})
 
 function fakeClient(
   venue: VenueDetail | Error,
@@ -100,10 +113,13 @@ function fakeClient(
   client: TeamStationClient
   updates: Array<Record<string, unknown>>
   reads: number
+  /** Each read of the league times, as the list asked it. */
+  leagueReads: Array<[string, string, string | undefined]>
 } {
   const record = {
     updates: [] as Array<Record<string, unknown>>,
     reads: 0,
+    leagueReads: [] as Array<[string, string, string | undefined]>,
     client: undefined as unknown as TeamStationClient
   }
   record.client = {
@@ -111,6 +127,14 @@ function fakeClient(
       record.reads++
       if (venue instanceof Error && record.reads === 1) throw venue
       return venue instanceof Error ? venueDetail() : venue
+    },
+    leagueTimes: async (
+      venueId: string,
+      fieldId: string,
+      leagueId?: string
+    ) => {
+      record.leagueReads.push([venueId, fieldId, leagueId])
+      return times()
     },
     updateField: async (
       _venueId: string,
@@ -159,6 +183,7 @@ function heldClient(venue: VenueDetail): {
   const held: Array<Held<Record<string, unknown>, VenueDetail>> = []
   const client = {
     venue: async () => venue,
+    leagueTimes: async () => times(),
     updateField: async (
       _venueId: string,
       _fieldId: string,
@@ -184,9 +209,8 @@ const existing = (
   { from: '0001-01-01', hours }
 ]
 
-/** The field's own week, and the league's. */
+/** The field's own week. */
 const FIELD = 'Field hours from Existing hours'
-const LEAGUE = 'League hours from Existing hours'
 
 /** Turns a day off with its day button, saved after the week's idle. */
 async function closeDay(label: string, day: string): Promise<void> {
@@ -302,7 +326,6 @@ describe('the field screen', () => {
     expect(text()).includes('Practice only')
     await tapLabel('46/60')
     expect(record.updates).deep.equals([])
-    expect(hasLabel('Use league hours')).equals(false)
     expect(hasLabel('Field name')).equals(false)
     expect(hasLabel('Add Field 1 photo')).equals(false)
     const add = find('Add blackout dates')!
@@ -331,176 +354,57 @@ describe('the field screen', () => {
     })
   })
 
-  it('lets a league admin narrow a field even at a venue they cannot edit', async () => {
-    const venue = venueDetail({ fields: [venueField()] })
-    const record = fakeClient(venue)
-    record.client.group = async () => leagueDetail(true)
-    const overrides: LeagueFieldWindows = {
-      fieldId: 'fld_one',
-      windows: null,
-      blackouts: ['2027-03-10'],
-      timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
-    }
-    let attempts = 0
-    record.client.copyLeagueFieldHours = async (leagueId, fieldId) => {
-      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
-      if (++attempts === 1) throw new Error('offline')
-      return keeps(overrides)
-    }
-    const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
-    record.client.saveLeagueFieldHours = async (leagueId, fieldId, changes) => {
-      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
-      writes.push(sent(changes))
-      if (writes.length === 1) throw new Error('offline')
-      return { fieldId, ...changes }
-    }
+  it('lets a venue editor opened for a league edit the field, saying nothing is dimmed', async () => {
     await mount(
       <FieldScreen
-        client={record.client}
-        venueId="ven_demo"
-        fieldId="fld_one"
-        leagueId="lea_a"
-      />
-    )
-    expect(text()).includes('Demo League hours')
-    expect(text()).includes('could not load')
-    await press('Retry league hours')
-    await settle()
-    expect(hasLabel('Field name')).equals(false)
-    await tapLabel('Use league hours')
-    await settle()
-    expect(text()).includes('could not be saved')
-    await tapLabel('Use league hours')
-    await settle()
-    expect(writes[1].windows).deep.equals([
-      { from: '0001-01-01', hours: venue.defaultHours }
-    ])
-    await closeDay(LEAGUE, 'Saturday')
-    expect(writes[2].windows?.[0].hours).deep.equals([])
-    await tapLabel('Use league hours')
-    await settle()
-    expect(writes[3].windows).equals(null)
-    await press('Remove blackout Wednesday, March 10, 2027')
-    await settle()
-    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
-    await settle()
-    expect(writes.at(-1)).deep.equals({
-      windows: null,
-      blackouts: [],
-      timedBlackouts: []
-    })
-    expect(record.updates).deep.equals([])
-  })
-
-  it('hides league controls from a venue editor who does not administer the league', async () => {
-    const record = fakeClient(owned())
-    record.client.group = async () => leagueDetail(false)
-    await mount(
-      <FieldScreen
-        client={record.client}
+        client={fakeClient(owned()).client}
         venueId="ven_demo"
         fieldId="fld_one"
         leagueId="lea_b"
       />
     )
     expect(hasLabel('Field name')).equals(true)
-    expect(hasLabel('Use league hours')).equals(false)
     // Its owner is told nothing is dimmed.
     expect(text()).not.includes('Only the venue’s owners')
   })
 
-  it('reads no date windows as open on the field and as no time in the league’s hours, which start from when the field is open', async () => {
+  it('reads no date windows as open on the field, in its blackout step’s empty style', async () => {
     const open = 'No date windows: open every day, all day.'
-    const none = 'No date windows. No games or practices can be scheduled.'
     const show = async (
       field: Parameters<typeof venueField>[0]
-    ): Promise<Array<Omit<LeagueFieldWindows, 'fieldId'>>> => {
-      const record = fakeClient(
-        venueDetail({
-          defaultWindows: [],
-          defaultHours: [],
-          fields: [venueField(field)]
-        })
-      )
-      record.client.group = async () => leagueDetail(true)
-      let saved: LeagueFieldWindows = {
-        fieldId: 'fld_one',
-        windows: null,
-        blackouts: [],
-        timedBlackouts: []
-      }
-      record.client.copyLeagueFieldHours = async () => keeps(saved)
-      const writes: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
-      record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-        writes.push(sent(body))
-        saved = { fieldId, ...sent(body) }
-        return saved
-      }
+    ): Promise<void> => {
       await mount(
         <FieldScreen
-          client={record.client}
+          client={
+            fakeClient(
+              venueDetail({
+                defaultWindows: [],
+                defaultHours: [],
+                fields: [venueField(field)]
+              })
+            ).client
+          }
           venueId="ven_demo"
           fieldId="fld_one"
-          leagueId="lea_a"
         />
       )
-      return writes
     }
     // On the venue's hours, of a venue with no date windows.
-    let writes = await show({})
+    await show({})
     expect(showsLine(open)).equals(true)
-    expect(showsLine(none)).equals(false)
-    await tapLabel('Use league hours')
-    await settle()
-    // The league starts open all day, as the field is, not from the empty
-    // list, which would leave it no time.
-    expect(writes).deep.equals([
-      {
-        windows: [
-          {
-            from: '0001-01-01',
-            hours: [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
-              weekday,
-              start: '00:00',
-              end: '24:00'
-            }))
-          }
-        ],
-        blackouts: [],
-        timedBlackouts: []
-      }
-    ])
-    expect(dayHours(LEAGUE, 'Wednesday')).equals('12:00 AM to 12:00 AM')
-    // The field's own section still says it is open.
-    expect(showsLine(open)).equals(true)
-    await press(`Remove ${LEAGUE}`)
-    await settle()
-    expect(writes.at(-1)?.windows).deep.equals([])
-    expect(showsLine(none)).equals(true)
-    // Each in the blackout steps' empty style beneath them.
-    for (const [line, blackouts] of [
-      [open, 'No blackout days for this field.'],
-      [none, 'No blackout days for this league.']
-    ]) {
-      const drawn = getComputedStyle(lineOf(line))
-      const beneath = getComputedStyle(lineOf(blackouts))
-      for (const property of ['fontFamily', 'fontSize', 'color'] as const)
-        expect(drawn[property], `${line} ${property}`).equals(beneath[property])
-    }
+    // In the blackout step's empty style beneath it.
+    const drawn = getComputedStyle(lineOf(open))
+    const beneath = getComputedStyle(lineOf('No blackout days for this field.'))
+    for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+      expect(drawn[property], property).equals(beneath[property])
     await unmount()
     // A field's own empty list is open too.
-    writes = await show({ windows: [] })
+    await show({ windows: [] })
     expect(showsLine(open)).equals(true)
-    await tapLabel('Use league hours')
-    await settle()
-    expect(writes[0].windows?.[0].hours).length(7)
     await unmount()
-    // A field with windows: the league starts from a copy of them.
-    writes = await show({ windows: existing([SATURDAY]) })
+    // A field with windows is open in them alone.
+    await show({ windows: existing([SATURDAY]) })
     expect(showsLine(open)).equals(false)
-    await tapLabel('Use league hours')
-    await settle()
-    expect(writes[0].windows).deep.equals(existing([SATURDAY]))
   })
 
   it('saves its name, sizes, photo and pin for an owner', async () => {
@@ -999,172 +903,57 @@ describe('the field screen', () => {
     expect(find('Save name')).not.equals(undefined)
   })
 
-  it('orders the league’s week and blackout saves, each the whole record built from the last answer', async () => {
-    const record = fakeClient(venueDetail({ fields: [venueField()] }))
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: existing([SATURDAY]),
-        blackouts: [],
-        timedBlackouts: []
-      })
-    const held: Array<
-      Held<Omit<LeagueFieldWindows, 'fieldId'>, LeagueFieldWindows>
-    > = []
-    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) =>
-      await hold(held, sent(body))
-    const answer = async (index: number): Promise<void> => {
-      await held[index].answer({ fieldId: 'fld_one', ...held[index].body })
-    }
+  it('passes its week the screen’s scroll', async () => {
     await mount(
       <FieldScreen
-        client={record.client}
+        client={fakeClient(owned({ windows: existing([SATURDAY]) })).client}
         venueId="ven_demo"
         fieldId="fld_one"
-        leagueId="lea_a"
       />
     )
-    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
-    await leaveWeek()
-    const typed = existing([{ weekday: 6, start: '08:00', end: '16:00' }])
-    expect(weekProps(LEAGUE).saving).equals(true)
-    // A blackout day added while the week's save is in flight waits for it.
-    expect(locked('Use league hours')).equals(false)
-    // The league's pill, the page's last: the field's own is locked.
-    await tapText('Add blackout dates')
-    await chooseDateRange('2027-03-10', '2027-03-10')
-    expect(held.map(each => each.body)).deep.equals([
-      { windows: typed, blackouts: [], timedBlackouts: [] }
+    expect(await keyboardScrolls(FIELD)).deep.equals([
+      [weekField(FIELD, 'Monday', 'starts'), 16, true]
     ])
-    expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(true)
-    await answer(0)
-    expect(held[1].body).deep.equals({
-      windows: typed,
-      blackouts: ['2027-03-10'],
-      timedBlackouts: []
-    })
-    // Only the blackout's save is left: the week reads nothing in flight.
-    expect(weekProps(LEAGUE).saving).equals(false)
-    await answer(1)
-    expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(true)
-    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 4:00 PM')
-    // The reverse: a blackout save in flight, then the week's.
-    await press('Remove blackout Wednesday, March 10, 2027')
-    await typeTime(LEAGUE, 'Saturday', 'ends', '5pm')
-    await leaveWeek()
-    expect(held).length(3)
-    await answer(2)
-    expect(held[3].body).deep.equals({
-      windows: existing([{ weekday: 6, start: '08:00', end: '17:00' }]),
-      blackouts: [],
-      timedBlackouts: []
-    })
-    await answer(3)
-    expect(hasLabel('Remove blackout Wednesday, March 10, 2027')).equals(false)
-    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 5:00 PM')
-    expect(record.updates).deep.equals([])
   })
 
-  it('passes both weeks the screen’s scroll', async () => {
-    const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: existing([SATURDAY]),
-        blackouts: [],
-        timedBlackouts: []
-      })
+  it('draws its week no more as the field’s name is typed', async () => {
     await mount(
       <FieldScreen
-        client={record.client}
+        client={fakeClient(owned({ windows: existing([SATURDAY]) })).client}
         venueId="ven_demo"
         fieldId="fld_one"
-        leagueId="lea_a"
-      />
-    )
-    for (const week of [FIELD, LEAGUE])
-      expect(await keyboardScrolls(week)).deep.equals([
-        [weekField(week, 'Monday', 'starts'), 16, true]
-      ])
-  })
-
-  it('draws neither week again as the field’s name is typed', async () => {
-    const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: existing([SATURDAY]),
-        blackouts: [],
-        timedBlackouts: []
-      })
-    await mount(
-      <FieldScreen
-        client={record.client}
-        venueId="ven_demo"
-        fieldId="fld_one"
-        leagueId="lea_a"
       />
     )
     const field = weekProps(FIELD)
-    const league = weekProps(LEAGUE)
     await fill('Field name', 'North')
     await fill('Field name', 'North Diamond')
-    // Each week kept the props it last drew with: neither drew again.
+    // The week kept the props it last drew with: it did not draw again.
     expect(weekProps(FIELD)).equals(field)
-    expect(weekProps(LEAGUE)).equals(league)
   })
 
-  it('saves a burst pending as the screen goes, in the field’s week and the league’s', async () => {
+  it('saves its week’s burst pending as the screen goes, typed or toggled', async () => {
     const record = fakeClient(owned({ windows: existing([SATURDAY]) }))
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: existing([SATURDAY]),
-        blackouts: [],
-        timedBlackouts: []
-      })
-    const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
-    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-      league.push(sent(body))
-      return { fieldId, ...body }
-    }
     const show = async (): Promise<void> => {
       await mount(
         <FieldScreen
           client={record.client}
           venueId="ven_demo"
           fieldId="fld_one"
-          leagueId="lea_a"
         />
       )
     }
-    const typed = existing([{ weekday: 6, start: '08:00', end: '16:00' }])
     // A typed time, its field still focused.
     await show()
     await typeTime(FIELD, 'Saturday', 'ends', '4pm')
-    await unmount()
-    await show()
-    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
     await unmount()
     // A day turned off, within the idle.
     await show()
     await toggleDay(FIELD, 'Saturday')
     await unmount()
-    await show()
-    await toggleDay(LEAGUE, 'Saturday')
-    await unmount()
     await settle(0)
     expect(record.updates).deep.equals([
-      { windows: typed },
+      { windows: existing([{ weekday: 6, start: '08:00', end: '16:00' }]) },
       { windows: existing([]) }
-    ])
-    expect(league).deep.equals([
-      { windows: typed, blackouts: [], timedBlackouts: [] },
-      { windows: existing([]), blackouts: [], timedBlackouts: [] }
     ])
   })
 
@@ -1207,38 +996,6 @@ describe('the field screen', () => {
     ])
   })
 
-  it('drops the league week’s burst when Use league hours is turned off', async () => {
-    const record = fakeClient(owned())
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: existing([SATURDAY]),
-        blackouts: [],
-        timedBlackouts: []
-      })
-    const league: Array<Omit<LeagueFieldWindows, 'fieldId'>> = []
-    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-      league.push(sent(body))
-      return { fieldId, ...body }
-    }
-    await mount(
-      <FieldScreen
-        client={record.client}
-        venueId="ven_demo"
-        fieldId="fld_one"
-        leagueId="lea_a"
-      />
-    )
-    await typeTime(LEAGUE, 'Saturday', 'ends', '4pm')
-    await tapLabel('Use league hours')
-    await settle(0)
-    expect(league).deep.equals([
-      { windows: null, blackouts: [], timedBlackouts: [] }
-    ])
-    expect(dayOn(FIELD, 'Saturday')).equals(true)
-  })
-
   it('numbers an owner’s four steps, its dates, their choice and its hours under Step 3', async () => {
     await mount(
       <FieldScreen
@@ -1247,7 +1004,8 @@ describe('the field screen', () => {
         fieldId="fld_one"
       />
     )
-    expect(sectionHeaders()).deep.equals(STEPS)
+    // Every league's times follow them, unnumbered.
+    expect(sectionHeaders()).deep.equals([...STEPS, LIST])
     // One header for each date step, and no Availability over them.
     for (const gone of [
       'Availability',
@@ -1289,7 +1047,7 @@ describe('the field screen', () => {
         fieldId="fld_one"
       />
     )
-    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(sectionHeaders()).deep.equals([...SECTIONS, LIST])
     expect(hasLabel('Field name')).equals(true)
     expect(locked('55/80')).equals(false)
     expect(locked('Dates: Open all year')).equals(false)
@@ -1302,7 +1060,7 @@ describe('the field screen', () => {
         fieldId="fld_one"
       />
     )
-    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(sectionHeaders()).deep.equals([...SECTIONS, LIST])
     expect(hasLabel('Field name')).equals(false)
     expect(locked('55/80')).equals(true)
     expect(locked('Dates: Open all year')).equals(true)
@@ -1312,31 +1070,110 @@ describe('the field screen', () => {
     ).not.equals(null)
   })
 
-  it('heads its league’s hours and blackouts as written, unnumbered, after its steps', async () => {
-    const record = fakeClient(owned())
-    record.client.group = async () => leagueDetail(true)
-    record.client.copyLeagueFieldHours = async () =>
-      keeps({
-        fieldId: 'fld_one',
-        windows: null,
-        blackouts: [],
-        timedBlackouts: []
+  it('shows no league’s hours or blackouts, opened for a league or not, and lists every league’s times last', async () => {
+    const row = 'Demo League B, The field’s date windows'
+    for (const leagueId of [undefined, 'lea_a']) {
+      const record = fakeClient(owned())
+      record.client.leagueTimes = async (venueId, fieldId, asked) => {
+        record.leagueReads.push([venueId, fieldId, asked])
+        return times({ leagues: [leagueRow()] })
+      }
+      // The league's own times are read on its own screen, not here.
+      const leagueCalls: string[] = []
+      record.client.group = async () => {
+        leagueCalls.push('group')
+        return leagueDetail(true)
+      }
+      record.client.copyLeagueFieldHours = async () => {
+        leagueCalls.push('copyLeagueFieldHours')
+        throw new Error('Not on the field screen')
+      }
+      record.client.leagueFieldHours = async () => {
+        leagueCalls.push('leagueFieldHours')
+        throw new Error('Not on the field screen')
+      }
+      await mount(
+        <FieldScreen
+          client={record.client}
+          venueId="ven_demo"
+          fieldId="fld_one"
+          leagueId={leagueId}
+        />
+      )
+      // The field's steps, then the list's header as written, unnumbered.
+      expect(sectionHeaders(), leagueId).deep.equals([...STEPS, LIST])
+      expect(showsLine(LIST.toUpperCase())).equals(false)
+      for (const gone of [
+        'Demo League hours',
+        'Demo League A hours',
+        'League blackout dates',
+        'Use league hours',
+        'No blackout days for this league.'
+      ])
+        expect(text(), gone).not.includes(gone)
+      expect(hasLabel('Use league hours')).equals(false)
+      expect(document.querySelector('[aria-label^="League hours"]')).equals(
+        null
+      )
+      expect(leagueCalls).deep.equals([])
+      // The field's times, not one league's.
+      expect(record.leagueReads).deep.equals([
+        ['ven_demo', 'fld_one', undefined]
+      ])
+      // Last on the page: after the field's blackouts, its row the last control.
+      expect(before(find('Add blackout dates')!, lineOf(LIST))).equals(true)
+      expect(before(lineOf(LIST), find(row)!)).equals(true)
+      const controls = [
+        ...document.querySelectorAll('[role="button"], [role="switch"]')
+      ]
+      expect(controls.at(-1)?.getAttribute('aria-label')).equals(row)
+      await unmount()
+    }
+  })
+
+  it('opens a league’s own times from its row, and from Add for the viewer’s league with none', async () => {
+    const record = fakeClient(venueDetail({ fields: [venueField()] }))
+    record.client.leagueTimes = async () =>
+      times({
+        leagues: [
+          leagueRow({ leagueId: 'lea_c', name: 'Demo League C', owner: true }),
+          leagueRow()
+        ],
+        viewerLeagues: [
+          { leagueId: 'lea_a', name: 'Demo League A', owner: false }
+        ]
       })
+    const opened: string[] = []
     await mount(
       <FieldScreen
         client={record.client}
         venueId="ven_demo"
         fieldId="fld_one"
-        leagueId="lea_a"
+        onOpenLeagueTimes={leagueId => {
+          opened.push(leagueId)
+        }}
       />
     )
-    expect(sectionHeaders()).deep.equals([
-      ...STEPS,
-      'Demo League hours',
-      'League blackout dates'
-    ])
-    expect(showsLine('League blackout days')).equals(false)
-    expect(text()).includes('No blackout days for this league.')
+    await press('Demo League B, The field’s date windows')
+    expect(opened).deep.equals(['lea_b'])
+    await press('Demo League C, Owner, The field’s date windows')
+    await press('Add time windows for Demo League A')
+    expect(opened).deep.equals(['lea_b', 'lea_c', 'lea_a'])
+  })
+
+  it('reads and lists no league’s times signed out', async () => {
+    const record = fakeClient(venueDetail({ fields: [venueField()] }))
+    await mount(
+      <FieldScreen
+        client={record.client}
+        venueId="ven_demo"
+        fieldId="fld_one"
+        signedIn={false}
+      />
+    )
+    expect(sectionHeaders()).deep.equals(SECTIONS)
+    expect(text()).not.includes(LIST)
+    expect(record.leagueReads).deep.equals([])
   })
 
   it('changes its photo in place for an owner, with no button on its hero', async () => {
@@ -1460,8 +1297,8 @@ const turned = (
 
 /**
  * A client whose venue loads at once, whose use writes and field saves wait
- * for the test, whose league hours are empty, and that records each league
- * read.
+ * for the test, whose field no league has set times for, and that records
+ * each league read.
  */
 function usingClient(venue: VenueDetail): {
   client: TeamStationClient
@@ -1484,8 +1321,7 @@ function usingClient(venue: VenueDetail): {
       groups.push(id)
       return leagueDetail(true)
     },
-    copyLeagueFieldHours: async (_leagueId: string, fieldId: string) =>
-      keeps({ fieldId, windows: null, blackouts: [], timedBlackouts: [] })
+    leagueTimes: async () => times()
   } as unknown as TeamStationClient
   return { client, writes, saves, groups }
 }
@@ -1494,7 +1330,7 @@ describe('a league’s use of a field it does not own', () => {
   afterEach(unmount)
   const two = [venueField(), venueField({ id: 'fld_two', name: 'Field 2' })]
 
-  it('puts the use card after the hero, writes the league’s use of the field, and names its hours from the venue', async () => {
+  it('puts the use card after the hero, writes the league’s use of the field, and reads no league', async () => {
     const { client, writes, groups } = usingClient(
       venueDetail({ fields: two, uses: [use('a', ['fld_two'])] })
     )
@@ -1512,13 +1348,9 @@ describe('a league’s use of a field it does not own', () => {
     expect(before(switchOf(SWITCH), lineOf('Where it is'))).equals(true)
     // Opened for a league, it shows that league's use alone.
     expect(hasLabel('League, Demo League A')).equals(false)
-    // The league's hours follow the steps, named from the venue's use, with
-    // no read of the league.
-    expect(sectionHeaders()).deep.equals([
-      ...SECTIONS,
-      'Demo League A hours',
-      'League blackout dates'
-    ])
+    // The steps, then every league's times: no hours of the league's own,
+    // and no read of the league.
+    expect(sectionHeaders()).deep.equals([...SECTIONS, LIST])
     expect(groups).deep.equals([])
     await press(SWITCH)
     expect(switchOf(SWITCH).checked).equals(true)
@@ -1547,7 +1379,7 @@ describe('a league’s use of a field it does not own', () => {
     )
   })
 
-  it('shows its owner no switch, and reads the league that owns it as before', async () => {
+  it('shows its owner no switch, and reads no league', async () => {
     const { client, groups } = usingClient({ ...owned(), uses: [] })
     await mount(
       <FieldScreen
@@ -1559,8 +1391,8 @@ describe('a league’s use of a field it does not own', () => {
     )
     await settle()
     expect(hasLabel(SWITCH)).equals(false)
-    expect(groups).deep.equals(['lea_a'])
-    expect(sectionHeaders()).includes('Demo League hours')
+    expect(groups).deep.equals([])
+    expect(sectionHeaders()).deep.equals([...STEPS, LIST])
   })
 
   it('picks the league, opened from none by an admin of two, and holds the row while the use saves', async () => {
@@ -1589,8 +1421,8 @@ describe('a league’s use of a field it does not own', () => {
       'ven_demo',
       turned('fld_one', false)
     ])
-    // With no league in its route, it shows no league's hours.
-    expect(sectionHeaders()).deep.equals(SECTIONS)
+    // Its steps, then every league's times, with no read of a league.
+    expect(sectionHeaders()).deep.equals([...SECTIONS, LIST])
     expect(groups).deep.equals([])
     await unmount()
     // An admin of one such league needs no row.
@@ -1656,112 +1488,5 @@ describe('a league’s use of a field it does not own', () => {
       expect(sized()).equals('true')
       await unmount()
     }
-  })
-})
-
-describe('a league’s times on a venue another league owns', () => {
-  afterEach(async () => {
-    await unmount()
-  })
-  const saturday: LeagueFieldWindows = {
-    fieldId: 'fld_one',
-    windows: existing([SATURDAY]),
-    blackouts: [],
-    timedBlackouts: []
-  }
-  /** The screen for an admin of the league, the copy route answering so. */
-  async function open(
-    answers: LeagueFieldHoursCopy[],
-    refuseFirst = false
-  ): Promise<{
-    copies: () => number
-    bodies: Array<Record<string, unknown>>
-  }> {
-    const record = fakeClient(owned())
-    record.client.group = async () => leagueDetail(true)
-    let copies = 0
-    record.client.copyLeagueFieldHours = async (leagueId, fieldId) => {
-      expect([leagueId, fieldId]).deep.equals(['lea_a', 'fld_one'])
-      return answers[Math.min(copies++, answers.length - 1)]
-    }
-    const bodies: Array<Record<string, unknown>> = []
-    record.client.saveLeagueFieldHours = async (_leagueId, fieldId, body) => {
-      bodies.push(body)
-      if (refuseFirst && bodies.length === 1)
-        throw new HttpError(
-          'conflict',
-          'This league’s times for the field changed. Open them again.'
-        )
-      return { fieldId, ...body }
-    }
-    await mount(
-      <FieldScreen
-        client={record.client}
-        venueId="ven_demo"
-        fieldId="fld_one"
-        leagueId="lea_a"
-      />
-    )
-    return { copies: () => copies, bodies }
-  }
-
-  it('edits a copy of the owners’ times with no Use league hours, saying so in each save', async () => {
-    const copied = { ...saturday, stored: true, usesFieldTimes: false }
-    const screen = await open([copied, copied])
-    expect(screen.copies()).equals(1)
-    expect(hasLabel('Use league hours')).equals(false)
-    expect(dayHours(LEAGUE, 'Saturday')).equals('8:00 AM to 6:00 PM')
-    await closeDay(LEAGUE, 'Saturday')
-    expect(screen.bodies).deep.equals([
-      {
-        windows: existing([]),
-        blackouts: [],
-        timedBlackouts: [],
-        usesFieldTimes: false
-      }
-    ])
-    // Its copy is stored once, on opening.
-    expect(screen.copies()).equals(1)
-  })
-
-  it('reloads its times through the copy route when a save is refused because its role changed, and says why', async () => {
-    const screen = await open(
-      [
-        keeps(saturday),
-        {
-          ...saturday,
-          windows: existing([{ weekday: 6, start: '10:00', end: '12:00' }]),
-          stored: false,
-          usesFieldTimes: false
-        }
-      ],
-      true
-    )
-    expect(hasLabel('Use league hours')).equals(true)
-    await closeDay(LEAGUE, 'Saturday')
-    await settle()
-    expect(screen.bodies[0]).deep.includes({ usesFieldTimes: true })
-    expect(screen.copies()).equals(2)
-    expect(text()).includes(
-      'The league’s times for this field changed. Check them and try again.'
-    )
-    expect(text()).not.includes('could not be saved')
-    expect(hasLabel('Use league hours')).equals(false)
-    expect(dayHours(LEAGUE, 'Saturday')).equals('10:00 AM to 12:00 PM')
-    // Its next save says what it read this time.
-    await closeDay(LEAGUE, 'Saturday')
-    await settle()
-    expect(screen.bodies.at(-1)).deep.includes({ usesFieldTimes: false })
-    expect(text()).not.includes('Check them and try again')
-  })
-
-  it('leaves Use league hours off for a league that keeps the field’s times with no windows of its own', async () => {
-    await open([keeps({ ...saturday, windows: null })])
-    expect(
-      document
-        .querySelector('[aria-label="Use league hours"]')!
-        .getAttribute('aria-checked')
-    ).equals('false')
-    expect(hasLabel('League hours from Existing hours')).equals(false)
   })
 })

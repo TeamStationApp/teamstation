@@ -10,6 +10,10 @@ import {
 import { gameCalendarDay } from '../../../../src/common/gameTime'
 import { makeId } from '../../../../src/common/ids'
 import type { LeagueFieldWindows } from '../../../../src/common/leagueFieldWindows'
+import {
+  type LeagueTimes,
+  leagueTimesSummary
+} from '../../../../src/common/leagueTimesSummary'
 import type { PracticePreview } from '../../../../src/common/practicePreviews'
 import type { PracticeSettings } from '../../../../src/common/practiceSettings'
 import type { SchedulePreview } from '../../../../src/common/schedulePreviews'
@@ -35,8 +39,16 @@ import {
   selectSeasons
 } from '../../../rigs/schedule/practiceRuns'
 import {
+  element,
+  leaveWeek,
+  typeTime,
+  weekSaved
+} from '../../../rigs/schedule/schedulerSteps'
+import {
   api,
+  apiCall,
   fillLabel,
+  labelCss,
   labelled,
   labelText,
   markLast,
@@ -47,6 +59,7 @@ import {
   pageHolds,
   PHONE,
   sqlRows,
+  type Stage,
   stageNames,
   stagePaths,
   type StageWeb,
@@ -581,7 +594,7 @@ async function fieldSwitches(ctx: HarnessContext): Promise<void> {
 
   // A field opened from there acts for the league the venue showed.
   await tapLabel(web, `Open ${ANNEX}`)
-  await topHolds(web, `${names.league} hours`)
+  await topHolds(web, 'League time windows')
   await labelled(web, `League, ${names.league}`, false)
   await turn(web, FIELD, false)
   expect((await setupOf(world, ids.league)).addedFieldIds).deep.equals([
@@ -1018,8 +1031,10 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     `B's build before opening its times: ${first.length} games on ${LANTERN}, each on a Saturday inside 08:00–18:00`
   )
 
-  // B's admin opens the field from B's Auto-Scheduler, which stores B's
-  // copy of A's times: its section shows them, with no Use league hours.
+  // B's admin opens the field from B's Auto-Scheduler. B has no times of its
+  // own there yet, so the field's list offers it Add time windows, which
+  // opens B's screen and stores B's copy of A's times: the screen shows
+  // them, with no Use league hours.
   const hoursPath = `/leagues/${encodeURIComponent(ids.league)}/fields/${encodeURIComponent(fieldId)}/league-hours`
   await visit(stagePaths(ids).fieldManager)
   await pageHolds(web, 'Field Manager')
@@ -1027,19 +1042,22 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   await labelled(web, `Open ${venueName}`)
   await tapLabel(web, `Open ${venueName}`)
   await labelled(web, `Open ${LANTERN}`)
+  await tapLabel(web, `Open ${LANTERN}`)
+  const addForB = `${ADD_TIMES} for ${names.league}`
+  await labelled(web, addForB)
   const copied = web.page.waitForResponse(
     response =>
       new URL(response.url()).pathname === `/api/v1${hoursPath}` &&
       response.request().method() === 'POST',
     { timeout: 30000 }
   )
-  await tapLabel(web, `Open ${LANTERN}`)
+  await tapLabel(web, addForB)
   const answer = await copied
   expect(answer.status()).equals(200)
   const copy = (await answer.json()) as LeagueFieldWindows & {
     usesFieldTimes: boolean
   }
-  await topHolds(web, `${names.league} hours`)
+  await topHolds(web, 'Step 1: Date windows')
   expect(copy.usesFieldTimes).equals(false)
   expect((copy.windows ?? []).map(period => period.hours)).deep.equals(
     fieldWindows(on).map(period => period.hours)
@@ -1052,19 +1070,28 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
     `B's times, a copy of ${ownerName}’s: ${JSON.stringify(stored.windows)}; no Use league hours`
   )
 
-  // B widens its Saturdays past A's, to 9:00 PM.
-  const widened = (stored.windows ?? []).map(period => ({
-    ...period,
-    hours: period.hours.map(day =>
-      day.weekday === 6 ? { ...day, end: '21:00' } : day
-    )
-  }))
-  await api(web, 'PUT', hoursPath, {
-    windows: widened,
-    blackouts: stored.blackouts,
-    timedBlackouts: stored.timedBlackouts,
-    usesFieldTimes: false
-  })
+  // On its screen, B widens its Saturdays past A's, to 9:00 PM.
+  const firstCopied = (stored.windows ?? [])[0]
+  if (firstCopied == null) throw new Error('B’s copy has no window')
+  const weekB = `League hours from ${longDay(firstCopied.from)}`
+  await typeTime(web.m, web.page, `${weekB}: Saturday ends`, '9pm')
+  await leaveWeek(web.m)
+  await weekSaved(web.page)
+  const widened = await api<LeagueFieldWindows>(web, 'GET', hoursPath)
+  expect(
+    (widened.windows ?? []).map(period =>
+      period.hours.find(day => day.weekday === 6)
+    ),
+    'B’s Saturdays end at 9:00 PM'
+  ).deep.equals(
+    (stored.windows ?? []).map(period => {
+      const saturday = period.hours.find(day => day.weekday === 6)
+      return saturday == null ? undefined : { ...saturday, end: '21:00' }
+    })
+  )
+  log.push(
+    `B widened its Saturdays on its screen: ${JSON.stringify(widened.windows)}`
+  )
 
   // B publishes G1 at 10:00, inside A's Saturday hours, and G2 at 19:00, in
   // the part it widened. Each game here takes two teams no other game here
@@ -1309,6 +1336,657 @@ async function ownerPriority(ctx: HarnessContext): Promise<void> {
   )
 }
 
+/** The field screen's last section: every league's times for the field. */
+const TIMES = 'League time windows'
+/** What the list's Add reads, whatever league it adds times for. */
+const ADD_TIMES = 'Add time windows'
+const DAY_NAMES = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday'
+]
+
+/** A calendar date as a window's week and a blackout's Remove name it. */
+function longDay(date: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    dateStyle: 'full'
+  }).format(new Date(date + 'T12:00:00Z'))
+}
+
+/** An "HH:MM" as a week's block reads it: `3:00 PM`. */
+function clock(time: string): string {
+  const hour = Number(time.slice(0, 2))
+  return `${hour % 12 === 0 ? 12 : hour % 12}:${time.slice(3, 5)} ${hour < 12 ? 'AM' : 'PM'}`
+}
+
+/** Each day's block of a week with these hours, by its accessible name. */
+function blockNames(week: string, hours: WindowPeriod['hours']): string[] {
+  return hours.map(
+    day =>
+      `${week}: ${DAY_NAMES[day.weekday]}, ${clock(day.start)} to ${clock(day.end)}`
+  )
+}
+
+/** Windows as compared: each `until` written out, each window's hours by day. */
+function compared(windows: WindowPeriod[] | null): unknown {
+  return windows == null
+    ? null
+    : windows.map(window => ({
+        from: window.from,
+        until: window.until ?? null,
+        hours: [...window.hours].sort((a, b) =>
+          a.weekday !== b.weekday
+            ? a.weekday - b.weekday
+            : a.start.localeCompare(b.start)
+        )
+      }))
+}
+
+/** A stage's admin on a phone browser of its own, with the stage's pages. */
+async function stageBrowser(
+  ctx: HarnessContext,
+  manifest: StageWorld['manifest'],
+  stage: Stage
+): Promise<StageWeb> {
+  const world = stageWorld(manifest, stage)
+  const { web } = await second(ctx, world.admin)
+  return {
+    ...world,
+    web,
+    visit: async (path: string): Promise<void> => {
+      await web.m.openLink({ link: ctx.stack.origin + path })
+    }
+  }
+}
+
+/**
+ * Opens Lantern Diamond from the league's Field Manager, through its search
+ * as the league's admin finds a venue it does not own, and waits for its
+ * league times list.
+ */
+async function openLantern(world: StageWeb, venueName: string): Promise<void> {
+  await openVenue(world, venueName, LANTERN)
+  await tapLabel(world.web, `Open ${LANTERN}`)
+  await topHolds(world.web, TIMES)
+}
+
+/** Waits until the browser is at `path`. */
+async function atPath(web: WebSession, path: string): Promise<void> {
+  await web.page.waitForFunction(
+    (wanted: string) => location.pathname === wanted,
+    { timeout: 15000 },
+    path
+  )
+}
+
+/** The phone's calendar day, which the list reads each window's year against. */
+async function phoneToday(web: WebSession): Promise<string> {
+  return await web.page.evaluate(() => {
+    const now = new Date()
+    return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+      .map(part => String(part).padStart(2, '0'))
+      .join('-')
+  })
+}
+
+/** The text of the screen on top, as a person reads it. */
+async function topText(web: WebSession): Promise<string> {
+  return await web.page.evaluate(() => {
+    let root: Element = document.body
+    const scene = document.querySelector('[data-scene-role="top"]')
+    if (scene !== null) root = scene
+    return String((root as HTMLElement).innerText)
+  })
+}
+
+/** The headings of the screen on top. */
+async function topHeadings(web: WebSession): Promise<string[]> {
+  return await web.page.evaluate(() => {
+    let root: Element = document.body
+    const scene = document.querySelector('[data-scene-role="top"]')
+    if (scene !== null) root = scene
+    return [...root.querySelectorAll('[role="heading"]')].map(node =>
+      String(node.textContent)
+    )
+  })
+}
+
+/** A button or switch on the screen on top. */
+interface Part {
+  /** Its accessible name, or its text when it has none. */
+  name: string
+  text: string
+  locked: boolean
+  /** It holds a league's tile. */
+  tile: boolean
+  /** It is a section header's small action, not a pill of its own. */
+  headerAction: boolean
+}
+
+/** Every button and switch of the screen on top, top down. */
+async function topParts(web: WebSession): Promise<Part[]> {
+  return await web.page.evaluate(() => {
+    let root: Element = document.body
+    const scene = document.querySelector('[data-scene-role="top"]')
+    if (scene !== null) root = scene
+    return [...root.querySelectorAll('[role="button"], [role="switch"]')]
+      .filter(node => node.closest('[aria-hidden="true"]') === null)
+      .map(node => ({
+        name: node.hasAttribute('aria-label')
+          ? String(node.getAttribute('aria-label'))
+          : String(node.textContent).trim(),
+        text: String(node.textContent),
+        locked: node.getAttribute('aria-disabled') === 'true',
+        tile: node.querySelector('[data-testid="emblem"]') !== null,
+        headerAction:
+          node.querySelector('[data-testid="settings-pill-header-action"]') !==
+          null
+      }))
+  })
+}
+
+/** The parts whose names start with `start`. */
+function named(parts: Part[], start: string): Part[] {
+  return parts.filter(part => part.name.startsWith(start))
+}
+
+/** The list's rows of these leagues, top down: each row's name starts with its league's. */
+async function leagueRows(web: WebSession, leagues: string[]): Promise<Part[]> {
+  return (await topParts(web)).filter(part =>
+    leagues.some(league => part.name.startsWith(`${league}, `))
+  )
+}
+
+/** The names of the open sheet's buttons, under its title `title`. */
+async function sheetChoices(web: WebSession, title: string): Promise<string[]> {
+  return await web.page.evaluate((wanted: string) => {
+    const titles = [...document.querySelectorAll('*')].filter(
+      node =>
+        String(node.textContent) === wanted &&
+        node.closest('[aria-hidden="true"]') === null
+    )
+    if (titles.length === 0) return []
+    // The title's nearest box that holds buttons is the sheet's.
+    let box: Element | null = titles[titles.length - 1]
+    while (box !== null && box.querySelector('[role="button"]') === null)
+      box = box.parentElement
+    if (box === null) return []
+    return [...box.querySelectorAll('[role="button"]')].map(node =>
+      node.hasAttribute('aria-label')
+        ? String(node.getAttribute('aria-label'))
+        : String(node.textContent).trim()
+    )
+  }, title)
+}
+
+/**
+ * Whether the parts of a league's screen are locked, as `locked` says: its
+ * week's Remove and day switches, its two Add pills and its blackout's
+ * Remove, each there exactly once.
+ */
+function lockedAs(
+  parts: Part[],
+  week: string,
+  blackouts: string[],
+  locked: boolean
+): void {
+  const locks = (start: string): boolean[] =>
+    named(parts, start).map(part => part.locked)
+  expect(locks(`Remove ${week}`), 'the window’s Remove').deep.equals([locked])
+  expect(locks(`${week}: `), 'the week’s day switches').deep.equals(
+    DAY_NAMES.map(() => locked)
+  )
+  expect(locks('Add date window'), 'Add date window').deep.equals([locked])
+  expect(locks('Add blackout dates'), 'Add blackout dates').deep.equals([
+    locked
+  ])
+  for (const day of blackouts)
+    expect(locks(`Remove blackout ${longDay(day)}`), day).deep.equals([locked])
+}
+
+/**
+ * E20: every league's times for Lantern Diamond, last on its screen. League
+ * A (the `setup` stage's) owns Lantern Park and has a row for the field
+ * narrower than the field's own windows; league B (the `practice` stage's,
+ * its admin the screenshotted browser) has times of its own, as the before
+ * seeds them. B's admin reads both rows; A's admin reads B's times on B's
+ * screen, read-only; league C (the `games` stage's) adds its own, a copy of
+ * the owners' times that A's later change to the field does not reach, and
+ * narrows it; an admin of two leagues with no row chooses which to add for;
+ * the venue has no such list; and the read route answers anyone signed in
+ * and refuses anyone signed out.
+ */
+async function leagueTimeWindows(ctx: HarnessContext): Promise<void> {
+  const world = await openPracticeWorld(ctx, { size: PHONE })
+  const { web, ids, names, manifest, on } = world
+  const place = await ownedField(ctx, world)
+  const { venueId, fieldId, venueName } = place
+  const owner: StageWeb = {
+    ...place.owner,
+    visit: async (path: string): Promise<void> => {
+      await place.owner.web.m.openLink({ link: ctx.stack.origin + path })
+    }
+  }
+  const fieldPath = `/venues/${encodeURIComponent(venueId)}/fields/${encodeURIComponent(fieldId)}`
+  const timesPath = `${fieldPath}/league-times`
+  const hoursPath = (league: string): string =>
+    `/leagues/${encodeURIComponent(league)}/fields/${encodeURIComponent(fieldId)}/league-hours`
+  const screenPath = (league: string): string =>
+    `${fieldPath}/leagues/${encodeURIComponent(league)}`
+  const where = `Times for ${LANTERN} at ${venueName}`
+  const log: string[] = []
+  const note = (...lines: string[]): void => {
+    log.push(...lines)
+    writeFileSync(ctx.artifact('league-times.log'), log.join('\n') + '\n')
+  }
+
+  // The before's seed. A's row, narrower than the field's: weekdays
+  // 17:00–20:00, Saturdays 09:00–14:00.
+  const ownerRow = await api<LeagueFieldWindows>(
+    owner.web,
+    'PUT',
+    hoursPath(owner.ids.league),
+    {
+      windows: [
+        {
+          from: on('2027-03-01'),
+          hours: [
+            ...[1, 2, 3, 4, 5].map(weekday => ({
+              weekday,
+              start: '17:00',
+              end: '20:00'
+            })),
+            { weekday: 6, start: '09:00', end: '14:00' }
+          ]
+        }
+      ],
+      blackouts: [],
+      timedBlackouts: []
+    }
+  )
+  // B's times: Tuesdays and Thursdays 17:00–20:00 and Saturday mornings,
+  // to the end of June, with one blackout Saturday.
+  const leagueRow = await api<LeagueFieldWindows>(
+    web,
+    'PUT',
+    hoursPath(ids.league),
+    {
+      windows: [
+        {
+          from: on('2027-03-01'),
+          until: on('2027-06-30'),
+          hours: [
+            { weekday: 2, start: '17:00', end: '20:00' },
+            { weekday: 4, start: '17:00', end: '20:00' },
+            { weekday: 6, start: '08:00', end: '12:00' }
+          ]
+        }
+      ],
+      blackouts: [on('2027-04-17')],
+      timedBlackouts: []
+    }
+  )
+  const leagueA = owner.names.league
+  const leagueB = names.league
+  const today = await phoneToday(web)
+  const rowA = `${leagueA}, Owner, ${leagueTimesSummary(ownerRow.windows, today)}`
+  const rowB = `${leagueB}, ${leagueTimesSummary(leagueRow.windows, today)}`
+  // The rows' times in short: one window's dates and its days a week.
+  expect(rowA).matches(/^.+, Owner, From .+ · 6 days a week$/)
+  expect(rowB).matches(/^.+, .+ – .+ · 3 days a week$/)
+  const week = `League hours from ${longDay(on('2027-03-01'))}`
+
+  // B's admin opens the field from B's Field Manager, as the before does:
+  // League time windows last, A's row first and marked, then B's.
+  await openLantern(world, venueName)
+  await labelled(web, rowA)
+  await labelled(web, rowB)
+  await ctx.checkpoint(
+    'league-times-list',
+    {
+      readBack: async () => {
+        const rows = await leagueRows(web, [leagueA, leagueB])
+        expect(rows.map(row => row.name)).deep.equals([rowA, rowB])
+        expect(
+          rows.map(row => row.tile),
+          'each row with its league’s tile'
+        ).deep.equals([true, true])
+        expect(rows[0].text, 'A marked').includes('Owner')
+        expect(rows[1].text, 'B unmarked').not.includes('Owner')
+        expect(rows[1].text, 'B’s times in short').includes(
+          leagueTimesSummary(leagueRow.windows, today)
+        )
+        const shown = await topText(web)
+        expect(shown).includes(TIMES)
+        // The list is the screen's last section: no section comes after it.
+        expect(
+          shown.slice(shown.lastIndexOf(TIMES) + TIMES.length),
+          'nothing after the list'
+        ).not.match(/Step \d+:|Date windows|Blackout dates/)
+        // No league hours section above it.
+        for (const gone of [
+          `${leagueA} hours`,
+          `${leagueB} hours`,
+          'Use league hours',
+          'League blackout dates'
+        ])
+          expect(shown, gone).not.includes(gone)
+        const read = await api<LeagueTimes>(web, 'GET', timesPath)
+        expect(
+          read.leagues.map(league => [league.name, league.owner])
+        ).deep.equals([
+          [leagueA, true],
+          [leagueB, false]
+        ])
+        expect(compared(read.leagues[0].windows)).deep.equals(
+          compared(ownerRow.windows)
+        )
+        expect(
+          compared(read.leagues[0].windows),
+          'A’s row narrower than the field'
+        ).not.deep.equals(compared(read.fieldWindows))
+        expect(compared(read.leagues[1].windows)).deep.equals(
+          compared(leagueRow.windows)
+        )
+        expect(read.leagues[1].blackouts).deep.equals(leagueRow.blackouts)
+      }
+    },
+    web.m
+  )
+  await toTop(web, TIMES)
+  await shot(ctx, web, 'league-times-after')
+
+  // A's admin taps B's row: B's own screen, which only B's admins change.
+  await openLantern(owner, venueName)
+  await labelled(owner.web, rowB)
+  await tapLabel(owner.web, rowB)
+  await atPath(owner.web, screenPath(ids.league))
+  await topHolds(owner.web, `Only ${leagueB}’s admins can change these times.`)
+  const hoursB = leagueRow.windows?.[0]?.hours ?? []
+  for (const block of blockNames(week, hoursB)) await labelled(owner.web, block)
+  await ctx.checkpoint(
+    'league-field-times-read-only',
+    {
+      readBack: async () => {
+        expect(await topHeadings(owner.web)).includes(leagueB)
+        const shown = await topText(owner.web)
+        expect(shown).includes(where)
+        expect(shown).includes(
+          `Only ${leagueB}’s admins can change these times.`
+        )
+        expect(shown).includes('Date windows')
+        expect(shown).includes('Blackout dates')
+        expect(shown, 'its steps unnumbered').not.match(/Step \d+:/)
+        expect(shown).not.includes('Use league hours')
+        for (const block of blockNames(week, hoursB))
+          await labelled(owner.web, block)
+        lockedAs(await topParts(owner.web), week, leagueRow.blackouts, true)
+      }
+    },
+    owner.web.m
+  )
+  await shot(ctx, owner.web, 'league-field-times-read-only')
+
+  // League C has no row: its admin gets one Add, named for C, a pill of its
+  // own under the rows; the section's header has no action.
+  const games = await stageBrowser(ctx, manifest, 'games')
+  const leagueC = games.names.league
+  const addForC = `${ADD_TIMES} for ${leagueC}`
+  await openLantern(games, venueName)
+  await labelled(games.web, rowA)
+  await labelled(games.web, rowB)
+  await labelled(games.web, addForC)
+  const listed = await topParts(games.web)
+  expect(
+    named(listed, ADD_TIMES).map(part => [
+      part.name,
+      part.text,
+      part.headerAction
+    ]),
+    'one Add, a pill of its own'
+  ).deep.equals([[addForC, ADD_TIMES, false]])
+  const placeOf = (name: string): number =>
+    listed.findIndex(part => part.name.startsWith(name))
+  expect(
+    [rowA, rowB, addForC].map(placeOf).every(place => place >= 0),
+    'the rows and the Add'
+  ).equals(true)
+  expect(placeOf(addForC), 'the Add under the rows').greaterThan(
+    Math.max(placeOf(rowA), placeOf(rowB))
+  )
+  const unset = await api<LeagueTimes>(games.web, 'GET', timesPath)
+  expect(unset.viewerLeagues.map(league => league.name)).deep.equals([leagueC])
+  expect(compared(unset.fieldWindows), 'the field’s windows').deep.equals(
+    compared(fieldWindows(on))
+  )
+  // C's screen opens on its copy of the owners' times: the field's
+  // windows, not A's narrower row.
+  await tapLabel(games.web, addForC)
+  await atPath(games.web, screenPath(games.ids.league))
+  await topHolds(games.web, 'Step 1: Date windows')
+  const copied = await api<LeagueFieldWindows>(
+    games.web,
+    'GET',
+    hoursPath(games.ids.league)
+  )
+  const copyWindows = copied.windows ?? []
+  const firstCopied = copyWindows[0]
+  if (firstCopied == null) throw new Error(`${leagueC}’s copy has no window`)
+  const weekC = `League hours from ${longDay(firstCopied.from)}`
+  const hoursC = firstCopied.hours
+  for (const block of blockNames(weekC, hoursC))
+    await labelled(games.web, block)
+  await ctx.checkpoint(
+    'league-field-times',
+    {
+      readBack: async () => {
+        expect(compared(copied.windows), 'the owners’ times').deep.equals(
+          compared(unset.fieldWindows)
+        )
+        expect(compared(copied.windows), 'not A’s row').not.deep.equals(
+          compared(ownerRow.windows)
+        )
+        expect(await topHeadings(games.web)).includes(leagueC)
+        const shown = await topText(games.web)
+        expect(shown).includes(where)
+        expect(shown).includes('Step 1: Date windows')
+        expect(shown).includes('Step 2: Blackout dates')
+        expect(shown).not.includes('admins can change these times')
+        expect(shown).not.includes('Use league hours')
+        for (const block of blockNames(weekC, hoursC))
+          await labelled(games.web, block)
+        lockedAs(await topParts(games.web), weekC, copied.blackouts, false)
+      }
+    },
+    games.web.m
+  )
+  await shot(ctx, games.web, 'league-field-times')
+  note(
+    `C’s copy of the owners’ times, stored when ${leagueC}’s screen opened:`,
+    `$ GET /api/v1${hoursPath(games.ids.league)}`,
+    JSON.stringify(copied)
+  )
+
+  // Back on the field, C's row is listed, between the owner and B by name,
+  // and C has no Add left.
+  await tapText(games.web, 'Back')
+  const rowC = `${leagueC}, ${leagueTimesSummary(copied.windows, today)}`
+  await labelled(games.web, rowC)
+  expect(
+    (await leagueRows(games.web, [leagueA, leagueB, leagueC])).map(
+      row => row.name
+    )
+  ).deep.equals([rowA, rowC, rowB])
+  await labelled(games.web, addForC, false)
+
+  // A narrows the field's weekdays to close at 19:00: C's copy keeps the
+  // times it was given.
+  const narrowed = fieldWindows(on).map(window => ({
+    ...window,
+    hours: window.hours.map(day =>
+      day.weekday === 6 ? day : { ...day, end: '19:00' }
+    )
+  }))
+  await api<VenueDetail>(owner.web, 'PUT', fieldPath, { windows: narrowed })
+  const kept = await api<LeagueFieldWindows>(
+    games.web,
+    'GET',
+    hoursPath(games.ids.league)
+  )
+  const afterChange = await api<LeagueTimes>(games.web, 'GET', timesPath)
+  expect(compared(afterChange.fieldWindows), 'A’s change').deep.equals(
+    compared(narrowed)
+  )
+  expect(compared(kept.windows), 'C’s copy kept').deep.equals(
+    compared(copied.windows)
+  )
+  expect(
+    compared(
+      afterChange.leagues.find(league => league.leagueId === games.ids.league)
+        ?.windows ?? null
+    ),
+    'C’s row in the read route'
+  ).deep.equals(compared(copied.windows))
+  note(
+    `${leagueA} narrows ${LANTERN}’s weekdays to 15:00–19:00:`,
+    `$ PUT /api/v1${fieldPath}`,
+    JSON.stringify({ windows: narrowed }),
+    `$ GET /api/v1${hoursPath(games.ids.league)}`,
+    JSON.stringify(kept),
+    `$ GET /api/v1${timesPath}`,
+    `fieldWindows ${JSON.stringify(afterChange.fieldWindows)}`
+  )
+
+  // C narrows its own window on its screen: Wednesday off.
+  await tapLabel(games.web, rowC)
+  await atPath(games.web, screenPath(games.ids.league))
+  for (const block of blockNames(weekC, hoursC))
+    await labelled(games.web, block)
+  const wednesday = `${weekC}: Wednesday`
+  await tapLabel(games.web, wednesday)
+  await element(games.web.page, `${labelCss(wednesday)}[aria-checked="false"]`)
+  await weekSaved(games.web.page)
+  const saved = await api<LeagueFieldWindows>(
+    games.web,
+    'GET',
+    hoursPath(games.ids.league)
+  )
+  expect(compared(saved.windows), 'C’s narrowed window').deep.equals(
+    compared(
+      copyWindows.map(window => ({
+        ...window,
+        hours: window.hours.filter(day => day.weekday !== 3)
+      }))
+    )
+  )
+  // C's row now says so: one day fewer.
+  const rowCNarrowed = `${leagueC}, ${leagueTimesSummary(saved.windows, today)}`
+  note(
+    `${leagueC} turns Wednesday off on its screen:`,
+    `$ GET /api/v1${hoursPath(games.ids.league)}`,
+    JSON.stringify(saved)
+  )
+
+  // An admin of two leagues with no row: the `park` stage's admin, also
+  // made an admin of the `fields` stage's league as the stages make their
+  // admins, one `scope_roles` row. Its Add opens a sheet of both.
+  const fieldsLeague = stageWorld(manifest, 'fields')
+  await sqlRows(
+    ctx,
+    `insert into scope_roles (id, user_id, scope_type, scope_id, role, granted_at)
+     values ($1, $2, 'league', $3, 'admin', now())`,
+    [
+      makeId('scopeRole'),
+      manifest.accounts.parkAdmin.userId,
+      fieldsLeague.ids.league
+    ]
+  )
+  const two = await stageBrowser(ctx, manifest, 'park')
+  const sheetTitle = `${ADD_TIMES} for`
+  await openLantern(two, venueName)
+  await labelled(two.web, rowCNarrowed)
+  await labelled(two.web, ADD_TIMES)
+  expect(
+    named(await topParts(two.web), ADD_TIMES).map(part => [
+      part.name,
+      part.text,
+      part.headerAction
+    ]),
+    'one Add, a pill of its own'
+  ).deep.equals([[ADD_TIMES, ADD_TIMES, false]])
+  await tapLabel(two.web, ADD_TIMES)
+  await pageHolds(two.web, sheetTitle)
+  const leagues = [
+    leagueA,
+    leagueB,
+    leagueC,
+    fieldsLeague.names.league,
+    two.names.league
+  ]
+  expect(
+    (await sheetChoices(two.web, sheetTitle)).filter(choice =>
+      leagues.includes(choice)
+    ),
+    'both of the admin’s leagues, by name'
+  ).deep.equals([fieldsLeague.names.league, two.names.league])
+  await tapText(two.web, 'Cancel')
+  await two.web.page.waitForFunction(
+    (title: string) => !String(document.body.innerText).includes(title),
+    { timeout: 15000 },
+    sheetTitle
+  )
+
+  // The venue has no league times list: league times are per field.
+  await tapText(two.web, 'Back')
+  await labelled(two.web, `Open ${LANTERN}`)
+  await two.web.page.waitForFunction(
+    (label: string) => {
+      const scene = document.querySelector('[data-scene-role="top"]')
+      return (
+        scene !== null &&
+        scene.querySelector(`[aria-label="${label}"]`) !== null
+      )
+    },
+    { timeout: 15000 },
+    `Open ${LANTERN}`
+  )
+  expect(await topText(two.web), 'the venue').not.includes(TIMES)
+  expect(named(await topParts(two.web), ADD_TIMES), 'the venue').deep.equals([])
+
+  // The read route answers anyone signed in, and refuses anyone signed out.
+  const signedIn = await apiCall(two.web, 'GET', timesPath)
+  expect(signedIn.status).equals(200)
+  const answer = signedIn.body as LeagueTimes
+  expect(
+    answer.leagues.map(league => [league.name, league.owner, league.canEdit])
+  ).deep.equals([
+    [leagueA, true, false],
+    [leagueC, false, false],
+    [leagueB, false, false]
+  ])
+  expect(answer.viewerLeagues.map(league => league.name)).deep.equals([
+    fieldsLeague.names.league,
+    two.names.league
+  ])
+  const out = await ctx.browser(PHONE)
+  await out.m.openLink({ link: ctx.stack.origin + '/' })
+  const signedOut = await apiCall(out, 'GET', timesPath)
+  expect(signedOut.status, 'signed out').equals(401)
+  note(
+    `Signed in, as the admin of ${fieldsLeague.names.league} and ${two.names.league}:`,
+    `$ GET /api/v1${timesPath}`,
+    `${signedIn.status} ${JSON.stringify(signedIn.body)}`,
+    'Signed out:',
+    `$ GET /api/v1${timesPath}`,
+    `${signedOut.status} ${JSON.stringify(signedOut.body)}`
+  )
+}
+
 export default defineHarness({
   id: 'schedule/auto-scheduler/venue-use',
   title:
@@ -1319,8 +1997,11 @@ export default defineHarness({
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/EventInfoTab.tsx',
     'src/app/screens/PracticePreviewScreen.tsx',
+    'src/app/screens/LeagueTimeWindowsList.tsx',
+    'src/app/screens/LeagueFieldTimesScreen.tsx',
     'src/server/venues/fieldWarnings.ts',
     'src/server/venues/leagueFieldWindows.ts',
+    'src/server/venues/leagueTimes.ts',
     'src/server/routes/schedulingSetup.ts',
     'src/server/scheduler/setup.ts',
     'src/server/scheduler/practiceSettings.ts',
@@ -1343,6 +2024,7 @@ export default defineHarness({
   scenarios: {
     'unclaimed-venue': unclaimedVenue,
     'field-switches': fieldSwitches,
-    'owner-priority': ownerPriority
+    'owner-priority': ownerPriority,
+    'league-time-windows': leagueTimeWindows
   }
 })

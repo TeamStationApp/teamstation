@@ -1,12 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
 import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
 import type { TimedBlackout } from '../../common/blackouts'
-import { HttpError } from '../../common/errors'
-import { openAllDay } from '../../common/fieldAvailability'
-import type { LeagueFieldWindows } from '../../common/leagueFieldWindows'
 import {
   actingUse,
   byLeagueName,
@@ -48,6 +45,7 @@ import { useLatestRequest } from '../hooks/useLatestRequest'
 import { useLatestSave } from '../hooks/useLatestSave'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { LeagueTimeWindowsList } from './LeagueTimeWindowsList'
 
 /** A change of the field, as `updateField` takes it. */
 type FieldChange = Partial<{
@@ -141,6 +139,8 @@ export function FieldScreen({
   venueId,
   fieldId,
   leagueId,
+  signedIn = true,
+  onOpenLeagueTimes,
   onGone,
   onNotice,
   pickPhoto = pickAccountPhoto
@@ -149,6 +149,10 @@ export function FieldScreen({
   venueId: string
   fieldId: string
   leagueId?: string
+  /** Signed out, the field shows no league's times. */
+  signedIn?: boolean
+  /** Opens a league's own times for the field, from its row or the Add. */
+  onOpenLeagueTimes?: (leagueId: string) => void
   /** The field is not there any more. */
   onGone?: () => void
   /** A save went through: the shell's notice over the page. */
@@ -167,6 +171,13 @@ export function FieldScreen({
   // that went before it came.
   const [kept] = useState(keptUses)
   const [chosenLeague, setChosenLeague] = useState<string>()
+  // The shell's opener is new with each of its renders: the list is handed
+  // one that is not, so neither those nor the field's own state draw it.
+  const opener = useRef(onOpenLeagueTimes)
+  opener.current = onOpenLeagueTimes
+  const openLeagueTimes = useCallback((id: string) => {
+    opener.current?.(id)
+  }, [])
   // Every write of the field, one at a time, over the venue it answers.
   const queue = useLatestSave<VenueDetail, FieldChange>({
     keys: FIELD_PARTS,
@@ -561,209 +572,17 @@ export function FieldScreen({
             }}
           />
         </View>
-        {leagueId != null && (
-          <LeagueHoursSection
-            key={`${leagueId}:${fieldId}`}
-            client={client}
-            leagueId={leagueId}
-            leagueName={
-              venue.uses.find(use => use.leagueId === leagueId)?.leagueName
-            }
-            fieldId={fieldId}
-            fieldWindows={fieldWindows}
-            scrollToKeyboard={scrollToKeyboard}
-          />
-        )}
+        <LeagueTimeWindowsList
+          client={client}
+          venueId={venueId}
+          fieldId={fieldId}
+          signedIn={signedIn}
+          onOpenLeague={openLeagueTimes}
+        />
       </View>
     </Screen>
   )
 }
-
-/** The league can impose limits on any field, regardless of who owns its venue. */
-const LeagueHoursSection = React.memo(function LeagueHoursSection({
-  client,
-  leagueId,
-  leagueName,
-  fieldId,
-  fieldWindows,
-  scrollToKeyboard
-}: {
-  client: TeamStationClient
-  leagueId: string
-  /**
-   * The league's name, from the venue's use of it, which it answers only to
-   * the league's admin: given, the section asks nothing more to know it
-   * may show the league's hours.
-   */
-  leagueName?: string
-  fieldId: string
-  fieldWindows: WindowPeriod[]
-  /** The field screen's: a week's focused field clears the keyboard. */
-  scrollToKeyboard: ReturnType<typeof scrollPageToKeyboard>
-}): React.ReactElement | null {
-  const styles = getStyles(useTheme())
-  const [loadedName, setName] = useState('')
-  const name = leagueName ?? loadedName
-  const named = leagueName != null
-  const [error, setError] = useState('')
-  const [revision, setRevision] = useState(0)
-  // Whether the league keeps the field's own times, as the copy route
-  // answered on opening: only such a league may turn its hours off, and
-  // each save says what it read, so a save after a claim changed it is
-  // refused and the times open again.
-  const [usesFieldTimes, setUsesFieldTimes] = useState<boolean>()
-  const readUses = useRef<boolean | undefined>(undefined)
-  /** A save was refused as read before the league's role changed. */
-  const reopened = useRef(false)
-  // Every write, each the whole record built from the last answer as it
-  // goes, so a blackout save and a week save never undo each other.
-  const league = useLatestSave<
-    LeagueFieldWindows,
-    Partial<Omit<LeagueFieldWindows, 'fieldId'>>
-  >({
-    apply: (record, change) => ({ ...record, ...change }),
-    send: async (change, record) =>
-      await client.saveLeagueFieldHours(leagueId, fieldId, {
-        windows: record.windows,
-        blackouts: record.blackouts,
-        timedBlackouts: record.timedBlackouts,
-        ...change,
-        ...(readUses.current != null && {
-          usesFieldTimes: readUses.current
-        })
-      }),
-    onSend: () => {
-      setError('')
-    },
-    onFailure: failure => {
-      if (failure instanceof HttpError && failure.code === 'conflict') {
-        reopened.current = true
-        setRevision(value => value + 1)
-        return
-      }
-      setError('The league’s changes could not be saved. Try again.')
-    }
-  })
-  const { mark, outside } = league
-  const hours = league.latest
-  const begin = useLatestRequest()
-  useEffect(() => {
-    const current = begin()
-    async function load(): Promise<void> {
-      if (!named) {
-        // The whole league's detail, only to learn its name and that the
-        // viewer runs it.
-        const league = await client.group({ kind: 'league', id: leagueId })
-        if (!current() || !league.canManage) return
-        setName(league.group.name)
-      }
-      const since = mark()
-      // Opening the league's times stores its copy of the owners' first,
-      // when it does not keep the field's own.
-      const {
-        stored: _stored,
-        usesFieldTimes: uses,
-        ...result
-      } = await client.copyLeagueFieldHours(leagueId, fieldId)
-      if (!current()) return
-      readUses.current = uses
-      setUsesFieldTimes(uses)
-      outside(result, since)
-      if (reopened.current) {
-        reopened.current = false
-        setError(
-          'The league’s times for this field changed. Check them and try again.'
-        )
-      }
-    }
-    setError('')
-    load().catch(() => {
-      if (current()) setError('The league’s field hours could not load.')
-    })
-  }, [begin, client, leagueId, named, fieldId, revision, mark, outside])
-
-  function save(changes: Partial<Omit<LeagueFieldWindows, 'fieldId'>>): void {
-    league.save(changes).catch(() => undefined)
-  }
-  if (name === '' && error === '') return null
-  return (
-    <>
-      <View style={styles.section}>
-        {name !== '' && <StepHeader title={`${name} hours`} />}
-        {error !== '' && (
-          <Text accessibilityRole="alert" style={styles.error}>
-            {error}
-          </Text>
-        )}
-        {hours == null ? (
-          error !== '' && (
-            <Button
-              label="Retry league hours"
-              kind="text"
-              onPress={() => {
-                setRevision(value => value + 1)
-              }}
-            />
-          )
-        ) : (
-          <>
-            {usesFieldTimes === true && (
-              <CheckRow
-                label="Use league hours"
-                detail="Limit when this league can schedule on the field."
-                checked={hours.windows != null}
-                onToggle={() => {
-                  // The league starts from when the field is open. A field
-                  // with no date windows is open all day, which the league's
-                  // own empty list would close, so it gets that window.
-                  save({
-                    windows:
-                      hours.windows != null
-                        ? null
-                        : fieldWindows.length === 0
-                          ? openAllDay()
-                          : fieldWindows
-                  })
-                }}
-              />
-            )}
-            {hours.windows != null && (
-              <DateWindowsEditor
-                label="League hours"
-                value={hours.windows}
-                empty="No date windows. No games or practices can be scheduled."
-                saving={league.pending != null && 'windows' in league.pending}
-                scrollToKeyboard={scrollToKeyboard}
-                onChange={windows => {
-                  // Once Use league hours is off, a save its week asks is
-                  // dropped.
-                  if (league.snapshot()?.windows == null) return
-                  save({ windows })
-                }}
-              />
-            )}
-          </>
-        )}
-      </View>
-      {hours != null && (
-        <View style={styles.section}>
-          <StepHeader title="League blackout dates" />
-          <BlackoutDatesEditor
-            value={hours.blackouts}
-            timedValue={hours.timedBlackouts}
-            empty="No blackout days for this league."
-            onChange={blackouts => {
-              save({ blackouts })
-            }}
-            onTimedChange={timedBlackouts => {
-              save({ timedBlackouts })
-            }}
-          />
-        </View>
-      )}
-    </>
-  )
-})
 
 const getStyles = cacheStyles((theme: Theme) => ({
   page: { gap: theme.rem(1), paddingBottom: theme.rem(6) },

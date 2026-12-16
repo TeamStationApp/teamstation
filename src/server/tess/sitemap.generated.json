@@ -745,6 +745,13 @@
       "settings": []
     },
     {
+      "name": "leagueFieldTimes",
+      "path": "/venues/:venueId/fields/:fieldId/leagues/:leagueId",
+      "title": "League field times",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "leagueUmpires",
       "path": "/groups/league/:id/umpires",
       "title": "League umpires",

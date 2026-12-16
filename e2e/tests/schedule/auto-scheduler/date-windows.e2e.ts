@@ -397,6 +397,16 @@ async function datesEverywhere(stage: StageWeb): Promise<void> {
   })
 }
 
+/**
+ * Opens a league's own times for the field on screen, from the league's row
+ * in its League time windows list, whose name starts with the league's.
+ */
+async function openLeagueTimes(web: WebSession, league: string): Promise<void> {
+  const row = `[role="button"][aria-label^=${JSON.stringify(league + ', ')}]:not([aria-hidden="true"] *)`
+  await web.page.waitForSelector(row, { timeout: 15000 })
+  await tapUncovered(web.m, row)
+}
+
 /** Opens a window's dates, reads whether it may be open-ended, and cancels. */
 async function openEnded(web: WebSession, name: string): Promise<boolean> {
   const [row] = await buttons(web, `^Dates of ${name}`)
@@ -457,38 +467,41 @@ async function sameEverywhere(ctx: HarnessContext): Promise<void> {
   await tapUncovered(web.m, labelCss(`Open ${stage.names.park}`))
   await tapLabel(web, 'Open Field 1')
   await labelled(web, `Remove Field hours from ${march}`)
-  await labelled(web, `Remove League hours from ${march}`)
-  await labelled(web, `Remove blackout ${longDay('2027-04-17')}`)
-  const fieldCards = async (): Promise<void> => {
-    await sameSections(web, {
-      pairs: 2,
-      removes: [
-        `Remove Field hours from ${march}`,
-        await blackout(april),
-        `Remove League hours from ${march}`,
-        `Remove blackout ${longDay('2027-04-17')}`
-      ]
-    })
-    const text = await pageText(web)
-    expect(text).includes('The venue is also closed on these days:')
-    expect(text, 'the venue’s blackout, with no Remove').includes('May 31')
-  }
   await shot(
     ctx,
     web,
     'field-dates',
     labelCss(`Remove Field hours from ${march}`),
-    fieldCards
+    async () => {
+      await sameSections(web, {
+        pairs: 1,
+        removes: [`Remove Field hours from ${march}`, await blackout(april)]
+      })
+      const text = await pageText(web)
+      expect(text).includes('The venue is also closed on these days:')
+      expect(text, 'the venue’s blackout, with no Remove').includes('May 31')
+    }
   )
   expect(await openEnded(web, 'Field hours from '), 'a field window').equals(
     true
   )
+  // The league's hours for the field are on its own screen, from its row.
+  await openLeagueTimes(web, stage.names.league)
+  await labelled(web, `Remove League hours from ${march}`)
   await shot(
     ctx,
     web,
     'league-dates',
     labelCss(`Remove League hours from ${march}`),
-    fieldCards
+    async () => {
+      await sameSections(web, {
+        pairs: 1,
+        removes: [
+          `Remove League hours from ${march}`,
+          `Remove blackout ${longDay('2027-04-17')}`
+        ]
+      })
+    }
   )
 
   await visit(paths.season(ids.season))
@@ -1006,9 +1019,7 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
   await tapLabel(web, `Open ${venueName}`)
   await labelled(web, 'Open Main field')
   await tapLabel(web, 'Open Main field')
-  const section = `${names.league} hours`
-  await topHolds(web, section)
-  await topHolds(web, NO_TIME)
+  await topHolds(web, 'League time windows')
   await ctx.checkpoint('league-hours-dates-empty', {
     readBack: async () => {
       const hours = await api<{ windows: unknown[] | null }>(
@@ -1019,10 +1030,14 @@ async function openByDefault(ctx: HarnessContext): Promise<void> {
       expect(hours.windows).deep.equals([])
       // The field's own section still says it is open.
       await topHolds(web, OPEN_ALL_DAY)
+      // The league's own screen, opened from the row its empty windows give
+      // it, says it has no time.
+      await openLeagueTimes(web, names.league)
+      await topHolds(web, NO_TIME)
       await drawnAlike(web, NO_TIME, 'No blackout days for this league.')
     }
   })
-  await toTop(web, section)
+  await toTop(web, 'Date windows')
   await keepScreen(ctx, web, 'league-hours-dates-empty-after')
   await api(web, 'PUT', hoursPath, {
     windows: null,
@@ -1176,6 +1191,8 @@ export default defineHarness({
     'src/app/screens/CreateGroupScreen.tsx',
     'src/app/screens/FieldScreen.tsx',
     'src/app/screens/GroupSettingsScreen.tsx',
+    'src/app/screens/LeagueFieldTimesScreen.tsx',
+    'src/app/screens/LeagueTimeWindowsList.tsx',
     'src/app/screens/ScheduleClearSheet.tsx',
     'src/app/screens/ScheduleSeasonScreen.tsx',
     'src/app/screens/SeasonPracticesScreen.tsx',

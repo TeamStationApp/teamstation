@@ -1,7 +1,9 @@
+/* eslint-disable @typescript-eslint/unbound-method -- Retain accessibility functions for restoration. */
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import { ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
@@ -55,7 +57,156 @@ function controlledDismissals(): Array<{
   return timers
 }
 
+/** Answers Reduce Motion as asked until the test ends. */
+async function prefer(reduced: boolean): Promise<void> {
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  const subscribe = AccessibilityInfo.addEventListener
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  const restore = restoreWidth
+  restoreWidth = () => {
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+    restore?.()
+  }
+  // Each toast starts from the answer the last view heard.
+  const host = document.createElement('div')
+  document.body.append(host)
+  const settling = createRoot(host)
+  await act(async () => {
+    settling.render(
+      <ThemeProvider>
+        <SuccessToast />
+      </ThemeProvider>
+    )
+    await new Promise(resolve => setTimeout(resolve, 0))
+  })
+  await act(async () => {
+    settling.unmount()
+  })
+  host.remove()
+}
+
+/** Every pill drawn, in order: its text, whether it is read out, how solid it is and how far below its place. */
+function pills(): Array<{
+  text: string
+  read: boolean
+  opacity: number
+  drop: number
+}> {
+  return [
+    ...document.querySelectorAll<HTMLElement>('[data-testid="notice-toast"]')
+  ].map(node => ({
+    text: node.textContent ?? '',
+    read: node.querySelector('[role="alert"]') !== null,
+    opacity: node.style.opacity === '' ? 1 : Number(node.style.opacity),
+    drop: Number(
+      /translateY\((-?[\d.]+)px\)/.exec(node.style.transform)?.[1] ?? '0'
+    )
+  }))
+}
+
+async function waitFor(ms: number): Promise<void> {
+  await act(async () => {
+    await new Promise(resolve => setTimeout(resolve, ms))
+  })
+}
+
 describe('success confirmation toast', () => {
+  it('rises into place as it fades in, and sinks away as it fades out', async () => {
+    const timers = controlledDismissals()
+    await prefer(false)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SuccessToast notice={{ id: 1, message: 'Game changes saved' }} />
+        </ThemeProvider>
+      )
+    })
+    const [rising] = pills()
+    expect(rising.text).equals('Game changes saved')
+    expect(rising.read).equals(true)
+    expect(rising.opacity).lessThan(1)
+    expect(rising.drop).greaterThan(0)
+    await waitFor(320)
+    expect(pills()).deep.equals([
+      { text: 'Game changes saved', read: true, opacity: 1, drop: 0 }
+    ])
+    await act(async () => {
+      timers[0].fire()
+    })
+    await waitFor(60)
+    const [sinking] = pills()
+    // Going, it is no longer read out.
+    expect(sinking.read).equals(false)
+    expect(sinking.opacity).lessThan(1)
+    expect(sinking.drop).greaterThan(0)
+    await waitFor(300)
+    expect(pills()).deep.equals([])
+  })
+
+  it('sinks the notice on show as the next rises, reading out only the next', async () => {
+    controlledDismissals()
+    await prefer(false)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const show = async (id: number, message: string): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SuccessToast notice={{ id, message }} />
+          </ThemeProvider>
+        )
+      })
+    }
+    await show(1, 'Game changes saved')
+    await waitFor(320)
+    await show(2, 'Game proposal sent')
+    await waitFor(60)
+    const [next, before] = pills()
+    expect([next.text, next.read]).deep.equals(['Game proposal sent', true])
+    expect([before.text, before.read]).deep.equals([
+      'Game changes saved',
+      false
+    ])
+    expect(before.opacity).lessThan(1)
+    await waitFor(320)
+    expect(pills()).deep.equals([
+      { text: 'Game proposal sent', read: true, opacity: 1, drop: 0 }
+    ])
+  })
+
+  it('only fades with Reduce Motion on', async () => {
+    const timers = controlledDismissals()
+    await prefer(true)
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <SuccessToast notice={{ id: 1, message: 'Game changes saved' }} />
+        </ThemeProvider>
+      )
+    })
+    await waitFor(60)
+    const [coming] = pills()
+    expect(coming.opacity).lessThan(1)
+    expect(coming.drop).equals(0)
+    await waitFor(300)
+    await act(async () => {
+      timers[0].fire()
+    })
+    await waitFor(60)
+    const [going] = pills()
+    expect(going.opacity).lessThan(1)
+    expect(going.drop).equals(0)
+  })
+
   it('clears floating navigation on a phone and keeps desktop confirmation near the bottom', async () => {
     controlledDismissals()
     const old = Object.getOwnPropertyDescriptor(

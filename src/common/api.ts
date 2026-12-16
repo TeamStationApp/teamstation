@@ -84,6 +84,7 @@ import {
   asLeagueFieldWindows,
   type LeagueFieldWindows
 } from './leagueFieldWindows'
+import { asLeagueTimes, type LeagueTimes } from './leagueTimesSummary'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -6889,6 +6890,22 @@ export class TeamStationClient {
       'DELETE',
       `/venues/${encodeURIComponent(venueId)}/fields/${encodeURIComponent(fieldId)}`,
       asVenueDetail
+    )
+  }
+
+  /**
+   * Every league's times for a field, to anyone signed in. A league's own
+   * screen names its league, which the answer then gives as `asked`.
+   */
+  async leagueTimes(
+    venueId: string,
+    fieldId: string,
+    leagueId?: string
+  ): Promise<LeagueTimes> {
+    return await this.request(
+      'GET',
+      `/venues/${encodeURIComponent(venueId)}/fields/${encodeURIComponent(fieldId)}/league-times${leagueId == null ? '' : `?leagueId=${encodeURIComponent(leagueId)}`}`,
+      asLeagueTimes
     )
   }
 

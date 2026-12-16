@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import { ThemeProvider } from '../app/theme/ThemeContext'
 import { chooseSchedule } from './eventScheduleDom'
@@ -28,6 +29,35 @@ export async function settle(milliseconds = 280): Promise<void> {
   await act(async () => {
     await new Promise(resolve => setTimeout(resolve, milliseconds))
   })
+}
+
+/** jsdom lays nothing out: tells every view that asks that it is `height` tall. */
+export async function layOutAll(height = 40): Promise<void> {
+  await act(async () => {
+    for (const node of document.body.querySelectorAll('div')) {
+      const handler = (
+        node as HTMLElement & {
+          __reactLayoutHandler?: (event: unknown) => void
+        }
+      ).__reactLayoutHandler
+      handler?.({ nativeEvent: { layout: { x: 0, y: 0, width: 300, height } } })
+    }
+  })
+}
+
+/**
+ * Answers Reduce Motion with `reduced` (the test page's own answer is on)
+ * until the function returned puts that answer back.
+ */
+export function preferMotion(reduced: boolean): () => void {
+  const query = AccessibilityInfo.isReduceMotionEnabled
+  const subscribe = AccessibilityInfo.addEventListener
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduced
+  AccessibilityInfo.addEventListener = () => ({ remove: () => undefined })
+  return () => {
+    AccessibilityInfo.isReduceMotionEnabled = query
+    AccessibilityInfo.addEventListener = subscribe
+  }
 }
 
 export function buttons(): HTMLElement[] {

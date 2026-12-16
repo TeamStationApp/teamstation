@@ -4,6 +4,7 @@ import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
 import {
+  MAIN_FIELD,
   rangeDates,
   type VenueDetail,
   type VenueUse
@@ -1435,6 +1436,42 @@ describe('the venue screen', () => {
     expect(find('Add date window')).equals(undefined)
     expect(find('Add blackout dates')).equals(undefined)
     expect(hasLabel('Add Example Park photo')).equals(false)
+  })
+
+  it('lists no league’s times, which each field keeps on its own screen, its only Main field’s included', async () => {
+    for (const fields of [
+      [venueField()],
+      [venueField({ name: MAIN_FIELD, sizes: [] })]
+    ]) {
+      const { client } = fakeClient(
+        venueDetail({
+          fields,
+          owners: [
+            { claimId: 'vcl_a', leagueId: 'lea_a', name: 'Demo League A' }
+          ],
+          rights: owner()
+        })
+      )
+      const reads: unknown[][] = []
+      client.leagueTimes = async (...args) => {
+        reads.push(args)
+        throw new Error('Not on the venue screen')
+      }
+      await mount(
+        <VenueScreen
+          client={client}
+          venueId="ven_demo"
+          onOpenField={() => undefined}
+          onClaimed={() => undefined}
+        />
+      )
+      expect(sectionHeaders()[0], fields[0].name).equals('Step 1: Fields')
+      expect(sectionHeaders()).not.includes('League time windows')
+      expect(text()).not.includes('League time windows')
+      expect(text()).not.includes('Add time windows')
+      expect(reads).deep.equals([])
+      await unmount()
+    }
   })
 
   it('adds and changes its photo in place for an editor, locked while a claim is decided', async () => {

@@ -80,6 +80,27 @@ function signedIn(canManage = true): void {
     blackouts: [],
     timedBlackouts: []
   })
+  // Every league's times for a field: the viewer's league, which owns the
+  // venue and keeps the field's times, with blackouts only.
+  proto.leagueTimes = async () => ({
+    fieldName: 'Field 1',
+    venueName: 'Example Park',
+    byVenue: false,
+    fieldWindows: [],
+    leagues: [
+      {
+        leagueId: 'lea_a',
+        name: 'Demo League A',
+        imageUrl: null,
+        owner: true,
+        canEdit: true,
+        windows: null,
+        blackouts: ['2027-04-17'],
+        timedBlackouts: []
+      }
+    ],
+    viewerLeagues: []
+  })
   // Opening a league's times goes through their POST: a league that
   // keeps the field's times, with none of its own yet.
   proto.copyLeagueFieldHours = async (_leagueId, fieldId) => ({
@@ -286,8 +307,41 @@ describe('the Auto-Scheduler and Field Manager in the app', () => {
     await settle(200)
     expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
     expect(window.location.search).equals('?leagueId=lea_a')
-    expect(document.body.textContent).includes('Demo League A hours')
+    expect(document.body.textContent).includes('League time windows')
     expect(searches[0]).deep.equals({ query: '', near: undefined })
+  })
+
+  it('opens a league’s times for a field by their address over the field and its venue, and from the field’s list', async () => {
+    signedIn()
+    const league = '/venues/ven_demo/fields/fld_one/leagues/lea_a'
+    const row = 'Demo League A, Owner, The field’s date windows'
+    await open(league)
+    expect(window.location.pathname).equals(league)
+    expect(document.body.textContent).includes(
+      'Times for Field 1 at Example Park'
+    )
+    // Back goes to the field, then its venue.
+    await press('Back')
+    await settle(300)
+    expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    expect(document.body.textContent).not.includes(
+      'Times for Field 1 at Example Park'
+    )
+    expect(document.body.textContent).includes('League time windows')
+    // The field's row for the league opens its times again.
+    await press(row)
+    await settle(300)
+    expect(window.location.pathname).equals(league)
+    expect(document.body.textContent).includes(
+      'Times for Field 1 at Example Park'
+    )
+    expect(document.body.textContent).includes('Use league hours')
+    await press('Back')
+    await settle(300)
+    expect(window.location.pathname).equals('/venues/ven_demo/fields/fld_one')
+    await press('Back')
+    await settle(300)
+    expect(window.location.pathname).equals('/venues/ven_demo')
   })
 
   it('goes back from practices opened by their address to their season, then the Auto-Scheduler', async () => {
