@@ -24,6 +24,7 @@ import { lstrings } from '../locales/strings'
 import { cacheStyles } from '../theme/ThemeContext'
 import type { Theme } from '../theme/types'
 import { battingTotals, pitchingTotals } from './boxScoreTotals'
+import { officialLine } from './format'
 import type { StatColumn } from './statColumns'
 import { StatsKey } from './StatsKey'
 
@@ -110,10 +111,19 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const { game, box, theme, sideBySide, first, lineups, onOpenPlayer } = props
   const styles = getStyles(theme)
 
+  // A forfeit decides the game whatever the innings say, so it is said first.
+  const official =
+    game.status === 'final' && game.officialResult != null ? (
+      <Text testID="box-official-result" style={styles.notice}>
+        {officialLine(game.officialResult)}
+      </Text>
+    ) : null
+
   // The innings and the runs are a non-member's; each side's lines are not.
   if (game.nonMemberView) {
     return (
       <View style={styles.boxScore}>
+        {official}
         <LineScore game={game} theme={theme} />
         {props.membershipAccess ?? (
           <Text accessibilityRole="alert" style={styles.notice}>
@@ -189,6 +199,7 @@ export function BoxScore(props: BoxScoreProps): React.ReactElement {
   const notStarted = first != null && game.linescore == null
   return (
     <View style={styles.boxScore}>
+      {official}
       <LineScore game={game} theme={theme} empty={notStarted} />
       {notStarted && (
         <Text style={styles.notice}>{lstrings.box_score_not_started}</Text>

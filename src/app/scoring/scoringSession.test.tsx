@@ -1267,7 +1267,7 @@ describe('swapping from the scoring menu', function () {
     for (const [effect, message] of [
       [
         'scoredElsewhere',
-        'This game was scored outside TeamStation, so home and away cannot be swapped here.'
+        "This game's result was not scored play by play in TeamStation, so home and away cannot be swapped here."
       ],
       ['withdrawn', 'This canceled game cannot be changed.']
     ] as const) {

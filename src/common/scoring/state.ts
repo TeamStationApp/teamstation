@@ -133,6 +133,16 @@ const asAnsweredChoice = asObject({
 
 export const asPlayerRef = asObject({ id: asSessionId, fullName: asString })
 export type PlayerRef = ReturnType<typeof asPlayerRef>
+
+/**
+ * The stand-in for a team that pitches to itself: a reserved scoring id no
+ * real player has (saved setups take ids above 0). Only a game whose rules do
+ * not fold like Baseball may put it at P. Runners who reach against it are
+ * charged to the fielding team, not to a pitcher, and it has no pitch count
+ * and no pitching line.
+ */
+export const SELF_PITCH_ID = 0
+export const SELF_PITCH: PlayerRef = { id: SELF_PITCH_ID, fullName: 'Team' }
 const asCount = asObject({ balls: asNumber, strikes: asNumber, outs: asNumber })
 type CreditKind =
   | 'f_assist'
@@ -411,6 +421,11 @@ export const asGamePlay = asObject({
         movementReason: asString,
         /** The pitcher this runner is charged to (`earnedRuns.ts`). */
         responsiblePitcher: asOptional(asNullable(asPlayerRef)),
+        /**
+         * Charged to the fielding team rather than a pitcher: the runner
+         * reached against the self-pitch stand-in (`SELF_PITCH`).
+         */
+        chargedToTeam: asOptional(asBoolean),
         /** A run that is earned to the responsible pitcher. */
         earned: asOptional(asBoolean),
         /** A run that is unearned to the team, reconstructed over the whole half. */
@@ -991,12 +1006,11 @@ export const asGameSetup: Cleaner<GameSetup> = raw => {
       throw new Error('Invalid scoring player identity')
   }
   for (const side of Object.values(setup.sides)) {
-    for (const id of [
-      ...side.players,
-      ...side.battingOrder,
-      ...Object.values(side.defense)
-    ])
-      if (id != null) asGumboId(id)
+    for (const id of [...side.players, ...side.battingOrder]) asGumboId(id)
+    // The self-pitch stand-in may hold P, and only P; it has no pitch count.
+    for (const [position, id] of Object.entries(side.defense))
+      if (id != null && !(position === 'P' && id === SELF_PITCH_ID))
+        asGumboId(id)
     for (const key of Object.keys(side.pitchCounts))
       if (String(asGumboId(Number(key))) !== key)
         throw new Error('Invalid pitch-count player identity')

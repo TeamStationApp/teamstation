@@ -6,6 +6,7 @@ import type { Kysely } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
+import { BASEBALL_GAME_RULES } from '../../common/gameRules/forGame'
 import { makeId } from '../../common/ids'
 import { userIdOfGumbo } from '../../common/userId'
 import { migrations } from '../../migrate/migrations'
@@ -26,7 +27,13 @@ import { jsonBody } from '../jsonBody'
 import type { MediaContext } from '../media/mediaContext'
 import { withActor } from '../middleware/withAuth'
 import { errorHandler } from '../middleware/withErrors'
-import { divisionRoutes, scheduleOf, schedulePage } from './divisions'
+import {
+  divisionRoutes,
+  inSchedule,
+  scheduleOf,
+  schedulePage
+} from './divisions'
+import { eventListRoutes } from './eventList'
 
 /**
  * `GET /divisions`: the divisions a caller may see, with what is in each, and
@@ -71,6 +78,7 @@ describe('GET /divisions', function () {
   let db: Kysely<Database> | undefined
   let server: ReturnType<express.Express['listen']> | undefined
   let base = ''
+  let media: MediaContext | undefined
   // Harbor League is opened to its teams' members; Bayside is not; Inland
   // has nobody this test signs in as.
   const harbor = makeId('division')
@@ -273,7 +281,7 @@ describe('GET /divisions', function () {
       ])
       .execute()
 
-    const media: MediaContext = {
+    media = {
       mediaRoot: '/tmp',
       ffmpegPath: 'ffmpeg',
       mediaSecret: 'secret',
@@ -291,6 +299,7 @@ describe('GET /divisions', function () {
     app.use(jsonBody)
     app.use(withActor(db))
     app.use('/api/v1', divisionRoutes(db, media))
+    app.use('/api/v1', eventListRoutes(db, media))
     app.use(errorHandler)
     server = app.listen(0, '127.0.0.1')
     await new Promise<void>(resolve => server?.once('listening', resolve))
@@ -658,5 +667,135 @@ describe('GET /divisions', function () {
             .execute()
       }
     })
+  })
+
+  // Last: it adds a division and games the lists above do not expect.
+  it('lists a forfeit with no plays among the played games with its official scores, and one entered ahead of its start only once that start has passed', async function () {
+    const DAY = 86_400_000
+    const now = Date.now()
+    const coast = makeId('division')
+    const [pelicans, terns] = [makeId('team'), makeId('team')]
+    await db!
+      .insertInto('divisions')
+      .values({
+        id: coast,
+        name: 'Coast League',
+        year: 2026,
+        starts_on: '2026-01-01',
+        ends_on: '2027-12-31'
+      })
+      .execute()
+    await db!
+      .insertInto('teams')
+      .values([
+        { id: pelicans, name: 'Coast Pelicans' },
+        { id: terns, name: 'Coast Terns' }
+      ])
+      .execute()
+    const baseball = JSON.stringify(BASEBALL_GAME_RULES)
+    const [forfeited, played, ahead] = [
+      makeId('game'),
+      makeId('game'),
+      makeId('game')
+    ]
+    await db!
+      .insertInto('games')
+      .values([
+        {
+          id: forfeited,
+          division_id: coast,
+          home_team_id: pelicans,
+          away_team_id: terns,
+          start_at: new Date(now - 2 * DAY),
+          status: 'final',
+          official_result: 'forfeit',
+          forfeiting_team_id: terns,
+          official_home_score: 9,
+          official_away_score: 0,
+          locked_rules: baseball
+        },
+        {
+          id: played,
+          division_id: coast,
+          home_team_id: terns,
+          away_team_id: pelicans,
+          start_at: new Date(now - DAY),
+          status: 'final',
+          home_score: 6,
+          away_score: 2
+        },
+        {
+          id: ahead,
+          division_id: coast,
+          home_team_id: pelicans,
+          away_team_id: terns,
+          start_at: new Date(now + 7 * DAY),
+          status: 'final',
+          official_result: 'forfeit',
+          forfeiting_team_id: pelicans,
+          official_home_score: 0,
+          official_away_score: 9,
+          locked_rules: baseball
+        }
+      ])
+      .execute()
+
+    const listed = await scheduleOf(db!, media!, {
+      divisionIds: [coast],
+      gamesOnly: true,
+      played: true
+    })
+    expect(listed.map(row => row.id).sort()).deep.equals(
+      [forfeited, played].sort()
+    )
+    const of = (id: string): (typeof listed)[number] =>
+      listed.find(row => row.id === id)!
+    expect(of(forfeited)).deep.include({
+      status: 'final',
+      homeScore: 9,
+      awayScore: 0
+    })
+    expect(of(forfeited).officialResult).deep.equals({
+      kind: 'forfeit',
+      forfeitingTeamId: terns,
+      homeScore: 9,
+      awayScore: 0,
+      doubleForfeit: null
+    })
+    expect(of(played)).deep.include({
+      homeScore: 6,
+      awayScore: 2,
+      officialResult: null
+    })
+
+    // The newest played game is yesterday's, not the forfeit of next week.
+    const response = await fetch(`${base}/events?played=1&limit=1`, {
+      headers: { authorization: `Bearer ${ADMIN}` }
+    })
+    expect(response.status).equals(200)
+    const recent = (await response.json()) as Array<{ id: string }>
+    expect(recent.map(row => row.id)).deep.equals([played])
+
+    // Once its start has passed, the forfeit entered ahead of it is played.
+    const later = new Date(now + 8 * DAY)
+    const afterStart = await scheduleOf(db!, media!, {
+      divisionIds: [coast],
+      gamesOnly: true,
+      played: true,
+      now: later
+    })
+    expect(afterStart.map(row => row.id).sort()).deep.equals(
+      [forfeited, played, ahead].sort()
+    )
+    expect(
+      afterStart.find(row => row.id === ahead)?.officialResult
+    ).deep.include({ forfeitingTeamId: pelicans, homeScore: 0, awayScore: 9 })
+
+    // inSchedule, which proposals and public lists answer to, says the same.
+    const row = afterStart.find(each => each.id === ahead)!
+    const filter = { played: true }
+    expect(inSchedule(row, filter, now)).equals(false)
+    expect(inSchedule(row, filter, later.getTime())).equals(true)
+    expect(inSchedule(of(forfeited), filter, now)).equals(true)
   })
 })

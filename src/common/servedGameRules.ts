@@ -139,10 +139,36 @@ export function asGameRulesAnswer(raw: unknown): GameRulesAnswer {
   return { locked: raw.locked, rules, summary: raw.summary, divisions }
 }
 
-/** What of a game's rules folds its plays; the rest (preset id, exhibition, choices, divisions) folds nothing. */
+/**
+ * The rules that fold no play: they decide results and statistics (a
+ * forfeit's score, a double forfeit, ties, ERA's innings, decisions, the
+ * starter's innings for a win, the MBA, a foul out as a strikeout), never
+ * how a play folds. Two rule sets that differ only in them store the same
+ * plays, so the fold comparison leaves them out.
+ */
+export const NON_FOLDING_RULE_KEYS = [
+  'forfeitScore',
+  'doubleForfeit',
+  'tiesAllowed',
+  'eraInnings',
+  'decisions',
+  'winStarterInnings',
+  'mba',
+  'foulOutIsStrikeout'
+] as const satisfies ReadonlyArray<keyof GameRules>
+
+/** A game's switches without those that fold no play. */
+const foldingRules = (rules: GameRules): Record<string, unknown> => {
+  const skipped = new Set<string>(NON_FOLDING_RULE_KEYS)
+  return Object.fromEntries(
+    Object.entries(cleanGameRules(rules)).filter(([key]) => !skipped.has(key))
+  )
+}
+
+/** What of a game's rules folds its plays; the rest (preset id, exhibition, choices, divisions, the non-folding switches) folds nothing. */
 const foldOf = (game: GameRulesForGame): string =>
   JSON.stringify({
-    rules: cleanGameRules(game.rules),
+    rules: foldingRules(game.rules),
     homeRunLimit: {
       home: game.homeRunLimit.home,
       away: game.homeRunLimit.away
@@ -154,8 +180,9 @@ const foldOf = (game: GameRulesForGame): string =>
 
 /**
  * Whether two sets of a game's rules fold every play the same: the same
- * switches, home-run limits, run limit and pending choices, whatever their
- * preset id, exhibition flag, choices or division snapshot. A choice folds
+ * folding switches, home-run limits, run limit and pending choices, whatever
+ * their preset id, exhibition flag, choices, division snapshot or the
+ * switches that fold no play (`NON_FOLDING_RULE_KEYS`). A choice folds
  * only through the limits and pending list it resolves to.
  */
 export const foldsAlike = (a: GameRulesForGame, b: GameRulesForGame): boolean =>

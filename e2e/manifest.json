@@ -53812,6 +53812,48 @@
       "file": "e2e/tests/schedule/divisions/direct-actions.e2e.ts"
     },
     {
+      "id": "schedule/divisions/forfeits#single-and-double",
+      "title": "A division admin's forfeit and double forfeit count in the standings and read on the game's header, box score and result pill, on the web",
+      "kind": "e2e",
+      "covers": [
+        "src/server/routes/forfeit.ts",
+        "src/server/games/officialResult.ts",
+        "src/common/officialResult.ts",
+        "src/common/divisionStandings.ts",
+        "src/server/stats/divisionTeams.ts",
+        "src/server/stats/records.ts",
+        "src/app/screens/format.ts",
+        "src/app/screens/GameScreen.tsx",
+        "src/app/screens/BoxScore.tsx",
+        "src/common/scoring/playsLost.ts",
+        "src/server/routes/divisions.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "division-refinements"
+      ],
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "exclusive": false,
+      "spec": "schedule/divisions/forfeits",
+      "file": "e2e/tests/schedule/divisions/forfeits.e2e.ts"
+    },
+    {
       "id": "schedule/divisions/pages-and-game-settings#approvals",
       "title": "A division's public and member pages, standings, teams and people, and its games' settings and approvals, on the web",
       "kind": "e2e",
@@ -60905,6 +60947,42 @@
       "sendsNoMail": true,
       "spec": "scoring/dropped-third-strike/automatic-runner-decision",
       "file": "e2e/tests/scoring/dropped-third-strike/automatic-runner-decision.e2e.ts"
+    },
+    {
+      "id": "scoring/end-game/tie-question#tied-under-no-ties",
+      "title": "Ending a tied game under rules that allow no ties asks first, and still ends it",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/EndGameConfirmation.tsx",
+        "src/common/scoring/gameRules.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "coach-game"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": [
+              "gpu"
+            ]
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "sendsNoMail": true,
+      "spec": "scoring/end-game/tie-question",
+      "file": "e2e/tests/scoring/end-game/tie-question.e2e.ts"
     },
     {
       "id": "scoring/end-game/undo-end-game#saves-and-undoes",

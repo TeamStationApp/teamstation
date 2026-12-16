@@ -1,12 +1,20 @@
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, type RawBuilder, sql } from 'kysely'
 
 import type { Database } from '../db/database'
+import {
+  countsNothingSql,
+  exhibitionSql,
+  officialScoreSql,
+  playedSql
+} from '../games/officialResult'
 
 /**
  * A team's record in one division, read from the games themselves.
  *
  * Only a finished game with both scores counts: a scheduled or abandoned one
- * has no result to record. Nothing is stored, so a game that becomes final, a
+ * has no result to record. A final game's official result (a forfeit, a
+ * double forfeit) counts by its kind with its official scores, and an
+ * exhibition is one flagged so or locked under rules that say so. Nothing is stored, so a game that becomes final, a
  * score that is corrected, a game moved between divisions and a team merge all
  * show on the next read, and no script has to be run to catch up.
  */
@@ -36,7 +44,9 @@ export async function teamRecords(
 ): Promise<TeamRecord[]> {
   const { teamIds, divisionId } = filter
   const exhibitionClause =
-    filter.includeExhibitions === false ? sql`and exhibition = false` : sql``
+    filter.includeExhibitions === false
+      ? sql`and not (${exhibitionSql})`
+      : sql``
   if (teamIds?.length === 0) return []
 
   const divisionClause =
@@ -46,20 +56,36 @@ export async function teamRecords(
         ? sql`and division_id is null`
         : sql`and division_id = ${divisionId}`
 
+  const home = officialScoreSql('home')
+  const away = officialScoreSql('away')
+  // A final game's official result counts by its kind: the forfeiter loses
+  // and the other team wins, and a double forfeit is a loss for both, with
+  // the official runs; one that counts for nobody is left out, and one
+  // entered ahead of its game's start counts only once that start passes.
+  const counted = sql`status = 'final' and ${home} is not null and ${away} is not null
+      and not (${countsNothingSql}) and ${playedSql} ${divisionClause} ${exhibitionClause}`
+  const outcome = (
+    team: 'home_team_id' | 'away_team_id'
+  ): RawBuilder<unknown> => sql`case
+      when official_result = 'forfeit' then
+        case when forfeiting_team_id = ${sql.ref(team)} then 'l' else 'w' end
+      when official_result = 'doubleForfeit' then 'l'
+      end`
+
   // Each finished game seen from both sides, so a team's runs for and against
   // are its own score and the other's, whichever side it was on.
   const sides = sql`
     select home_team_id as team_id, division_id,
-           home_score as runs_for, away_score as runs_against
+           ${home} as runs_for, ${away} as runs_against,
+           ${outcome('home_team_id')} as official
     from games
-    where status = 'final' and home_score is not null and away_score is not null
-      ${divisionClause} ${exhibitionClause}
+    where ${counted}
     union all
     select away_team_id as team_id, division_id,
-           away_score as runs_for, home_score as runs_against
+           ${away} as runs_for, ${home} as runs_against,
+           ${outcome('away_team_id')} as official
     from games
-    where status = 'final' and home_score is not null and away_score is not null
-      ${divisionClause} ${exhibitionClause}
+    where ${counted}
   `
   const teamClause =
     teamIds == null ? sql`` : sql`where team_id in (${sql.join(teamIds)})`
@@ -75,9 +101,12 @@ export async function teamRecords(
   }>`
     select team_id as "teamId",
            division_id as "divisionId",
-           count(*) filter (where runs_for > runs_against) as w,
-           count(*) filter (where runs_for < runs_against) as l,
-           count(*) filter (where runs_for = runs_against) as t,
+           count(*) filter (where official = 'w'
+             or (official is null and runs_for > runs_against)) as w,
+           count(*) filter (where official = 'l'
+             or (official is null and runs_for < runs_against)) as l,
+           count(*) filter (where official is null
+             and runs_for = runs_against) as t,
            sum(runs_for) as "runsFor",
            sum(runs_against) as "runsAgainst"
     from (${sides}) as sides

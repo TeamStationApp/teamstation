@@ -281,6 +281,52 @@ describe('umpire signup, credits, removal and leaderboard', function () {
       expect(board.completed).length(completed)
       expect(board.scheduled[0].count).equals(1)
     }
+    // A forfeit entered ahead of its game's start is completed only once
+    // that start passes, as standings count it.
+    const completedOf = async (): Promise<unknown[]> =>
+      (
+        await (
+          await f.h.request(
+            'GET',
+            `/leagues/${f.leagueA}/umpire-leaderboard`,
+            undefined,
+            101
+          )
+        ).json()
+      ).completed
+    const startAt = (
+      await f.h.db
+        .selectFrom('games')
+        .select('start_at')
+        .where('id', '=', 'gam_umpire')
+        .executeTakeFirstOrThrow()
+    ).start_at
+    for (const [start, completed] of [
+      [new Date(Date.now() + 86_400_000), 0],
+      [new Date(Date.now() - 86_400_000), 1]
+    ] as const) {
+      await f.h.db
+        .updateTable('games')
+        .set({
+          start_at: start,
+          official_result: 'doubleForfeit',
+          official_home_score: 0,
+          official_away_score: 0
+        })
+        .where('id', '=', 'gam_umpire')
+        .execute()
+      expect(await completedOf(), start.toISOString()).length(completed)
+    }
+    await f.h.db
+      .updateTable('games')
+      .set({
+        start_at: startAt,
+        official_result: null,
+        official_home_score: null,
+        official_away_score: null
+      })
+      .where('id', '=', 'gam_umpire')
+      .execute()
     expect(
       (await save({ slot: 'uty_field:1', userId: userIdOfGumbo(101) }, 101))
         .status

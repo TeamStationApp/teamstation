@@ -166,6 +166,11 @@ describe("Tess's deny list", function () {
     expect(refused('POST', '/games/gam_1/rules/reapply')).equals(true)
   })
 
+  it('never forfeits a game or takes a forfeit back', function () {
+    expect(refused('POST', '/games/gam_1/forfeit')).equals(true)
+    expect(refused('DELETE', '/games/gam_1/forfeit')).equals(true)
+  })
+
   it('denies or explicitly allows every mounted write route under a game', function () {
     const writes = [...new Set(apiRoutes())].filter(
       route => !route.startsWith('GET ') && / \/games\/\{[^}]+\}\//.test(route)

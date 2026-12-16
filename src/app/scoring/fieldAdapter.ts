@@ -1,5 +1,10 @@
 import { rulesOf } from '../../common/scoring/gameRules'
-import { isPosition } from '../../common/scoring/state'
+import {
+  type GamePlayer,
+  isPosition,
+  SELF_PITCH,
+  SELF_PITCH_ID
+} from '../../common/scoring/state'
 import { createStartingPlayers } from '../field/batterModel'
 import { BASES, createPlayers, type FieldPlayer } from '../field/fieldModel'
 import { shortPlayerNames } from './currentSetup'
@@ -15,7 +20,10 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
   const templates = createPlayers()
   const line = session.liveData.linescore
   const labels = shortPlayerNames(Object.values(session.gameData.players))
-  const label = (id: number): string => labels.get(id) ?? ''
+  // The self-pitch stand-in is no player: it is named as the line score
+  // names it, in the fielding team's uniform.
+  const label = (id: number): string =>
+    id === SELF_PITCH_ID ? SELF_PITCH.fullName : (labels.get(id) ?? '')
   const players: FieldPlayer[] = []
   // A position with no field template (softball's SF and EF) is not drawn.
   for (const position of positionsFor(rulesOf(session).rules)) {
@@ -23,16 +31,21 @@ export function fieldPlayersFor(session: ScoringSessionState): FieldPlayer[] {
     if (ref == null) continue
     const template = templates.find(player => player.id === position)
     if (template == null) continue
-    const player = session.gameData.players[ref.id]
+    const player = session.gameData.players[ref.id] as GamePlayer | undefined
     players.push({
       ...template,
       id: `defense-${ref.id}`,
-      playerId: ref.id,
+      // The stand-in is no fielder a tap may choose.
+      playerId: ref.id === SELF_PITCH_ID ? undefined : ref.id,
       name: label(ref.id),
       displayName: label(ref.id),
       uniformSide:
-        player.teamId === session.gameData.teams.home.id ? 'home' : 'away',
-      jersey: player.jersey
+        player == null
+          ? fieldingSide(session)
+          : player.teamId === session.gameData.teams.home.id
+            ? 'home'
+            : 'away',
+      jersey: player?.jersey ?? ''
     })
   }
   const occupied = baseIds(session)

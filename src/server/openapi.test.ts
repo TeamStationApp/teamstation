@@ -38,6 +38,7 @@ import { eventInfoRoutes } from './routes/eventInfo'
 import { eventListRoutes } from './routes/eventList'
 import { eventRoutes } from './routes/events'
 import { followRoutes } from './routes/follows'
+import { forfeitRoutes } from './routes/forfeit'
 import { gameApprovalRoutes } from './routes/gameApprovals'
 import { gamePlanRoutes } from './routes/gamePlans'
 import { gameRulesRoutes } from './routes/gameRules'
@@ -274,6 +275,7 @@ describe('the API document', function () {
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
       ...routesOf(gameRulesRoutes(db)),
+      ...routesOf(forfeitRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
@@ -353,6 +355,7 @@ describe('the API document', function () {
       ...routesOf(divisionRoutes(db, media)),
       ...routesOf(seasonRoutes(db, media)),
       ...routesOf(gameRulesRoutes(db)),
+      ...routesOf(forfeitRoutes(db)),
       ...routesOf(eventInfoRoutes(db, media)),
       ...routesOf(eventListRoutes(db, media)),
       ...routesOf(teamRoutes(db, media)),
