@@ -2,6 +2,8 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asGameDetail, asRosterEntry, type RosterEntry } from '../../common/api'
+import { rulesForGame } from '../../common/gameRules/forGame'
+import { PRESETS } from '../../common/gameRules/presets'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { FOLD_VERSION, type ScoringAction } from '../../common/scoring/actions'
 import { BASEBALL_GAME_RULES } from '../../common/scoring/gameRules'
@@ -14,7 +16,11 @@ import {
 import { userIdOfGumbo } from '../../common/userId'
 import { startingSetup, teamsOf } from './developmentSession'
 import { overrideActions, overrideDraftOf } from './overrideModel'
-import { memoryStore, olderSaveFoldsAlike } from './scoringSource'
+import {
+  memoryStore,
+  olderSaveFoldsAlike,
+  type OlderSaveReads
+} from './scoringSource'
 
 const game = asGameDetail({
   nonMemberView: false,
@@ -648,6 +654,36 @@ describe('a save of plays an older build queued', function () {
     expect(
       await olderSaveFoldsAlike(8, { held: unread, server: unread })
     ).equals(true)
+  })
+
+  it('holds a pre-8 save in a game whose rules fold otherwise than Baseball, by its rules alone', async function () {
+    const store = memoryStore()
+    const scorer = await ScoringSession.open(store, game.id, context)
+    applied(scorer, [ball])
+    await scorer.flush()
+    const plain = copied(store.games.get(game.id)!)
+    const chain = {
+      presetId: 'ipride.C' as const,
+      rules: PRESETS['ipride.C'].rules
+    }
+    const softball = asGameDetail({
+      ...game,
+      rules: rulesForGame({ homeRules: chain, awayRules: chain })
+    })
+    const reads = (detail: typeof game | undefined): OlderSaveReads => ({
+      held: async () => plain,
+      server: async () => plain,
+      game: async () => detail
+    })
+    // Its plays hold only ordinary actions, which fold 7 reads alike.
+    expect(await olderSaveFoldsAlike(7, reads(softball))).equals(false)
+    expect(await olderSaveFoldsAlike(null, reads(softball))).equals(false)
+    expect(await olderSaveFoldsAlike(8, reads(softball))).equals(true)
+    // Baseball's rules, or a copy with none, fold as that build does.
+    const baseball = asGameDetail({ ...game, rules: BASEBALL_GAME_RULES })
+    expect(await olderSaveFoldsAlike(7, reads(baseball))).equals(true)
+    expect(await olderSaveFoldsAlike(7, reads(game))).equals(true)
+    expect(await olderSaveFoldsAlike(7, reads(undefined))).equals(true)
   })
 
   it('throws a server read that failed, for the queue to try again', async function () {

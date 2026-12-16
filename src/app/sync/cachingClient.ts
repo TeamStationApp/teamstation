@@ -498,11 +498,16 @@ export class CachingClient extends TeamStationClient {
       olderSave: async (gameId, foldVersion, signal) => {
         const id = encodeURIComponent(gameId)
         const key = documentKeyOf(`/games/${id}/events`)
+        const gameKey = documentKeyOf(`/games/${id}`)
         return await olderSaveFoldsAlike(foldVersion, {
           held: async () =>
             key == null
               ? undefined
               : await this.cached(key, asStoredGameAnswer),
+          game: async () =>
+            gameKey == null
+              ? undefined
+              : await this.cached(gameKey, asGameDetail),
           server: async () =>
             await super.request(
               'GET',
