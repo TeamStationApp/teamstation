@@ -61,6 +61,26 @@ describe('league assessment client', () => {
     expect(
       (await api.results(league, record)).players[0].observations[0].note
     ).eq('Clean throw')
+    const runner = {
+      userId: 'runner',
+      avatarUrl: 'https://example.test/runner.png',
+      associations: 'Guardian of Ted'
+    }
+    response = { people: [{ ...runner, extra: true }] }
+    expect(await api.people(league, record, 'assessor')).deep.eq({
+      people: [runner]
+    })
+    expect(captured.at(-1)?.path).eq(root + '/people?role=assessor')
+    response = { people: [{ ...runner, avatarUrl: null }] }
+    expect((await api.people(league, record, 'player')).people[0]).deep.eq({
+      ...runner,
+      avatarUrl: null
+    })
+    expect(captured.at(-1)).deep.eq({
+      method: 'GET',
+      path: root + '/people?role=player',
+      body: undefined
+    })
     response = { canAdmin: false, assessments: [fixture.assessment] }
     expect((await api.list(league)).assessments).length(1)
     response = { id: 'new' }

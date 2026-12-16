@@ -10101,6 +10101,127 @@
       "file": "e2e/tests/app-shell/search/pill-device.e2e.ts"
     },
     {
+      "id": "app-shell/search/result-lines#ticker-and-pills",
+      "title": "Search rows keep their kind pill and draw long associations on one panning line; Add players draws the same line with no pill",
+      "kind": "e2e",
+      "covers": [
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/screens/SearchScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 6,
+      "guards": [],
+      "faults": [
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "app-shell/search/result-lines",
+      "file": "e2e/tests/app-shell/search/result-lines.e2e.ts"
+    },
+    {
+      "id": "app-shell/search/result-lines-phone#fling-team-people",
+      "title": "Search’s 50 rows and a team’s 100 people, each with a long panning associations line, flung on a phone and their repeated frames counted",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/UndoTicker.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/components/PeopleList.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "app-shell/search/result-lines-phone",
+      "file": "e2e/tests/app-shell/search/result-lines-phone.e2e.ts"
+    },
+    {
+      "id": "app-shell/search/result-lines-phone#fling-tickers",
+      "title": "Search’s 50 rows and a team’s 100 people, each with a long panning associations line, flung on a phone and their repeated frames counted",
+      "kind": "e2e",
+      "covers": [
+        "src/app/scoring/UndoTicker.tsx",
+        "src/app/components/PersonAffiliationLine.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/components/PeopleList.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 10,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "app-shell/search/result-lines-phone",
+      "file": "e2e/tests/app-shell/search/result-lines-phone.e2e.ts"
+    },
+    {
       "id": "app-shell/settings/cards#coach-roster",
       "title": "Group settings and relationship cards read right, an event takes a city’s time zone, and a coach’s created players stay",
       "kind": "e2e",
@@ -13989,6 +14110,47 @@
       "file": "e2e/tests/league/assessments/field-entry.e2e.ts"
     },
     {
+      "id": "league/assessments/large-pool#added-list",
+      "title": "Add players with 300 added players scrolls its list and shows it again after an add, on a phone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/app/scoring/UndoTicker.tsx"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "android-app": {
+          "devices": [
+            {
+              "role": "phone",
+              "needs": [
+                "android-phone",
+                "gpu"
+              ],
+              "simulator": "never"
+            }
+          ]
+        }
+      },
+      "services": [],
+      "apps": [
+        "teamstation-android"
+      ],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 15,
+      "guards": [],
+      "faults": [],
+      "manual": false,
+      "spec": "league/assessments/large-pool",
+      "file": "e2e/tests/league/assessments/large-pool.e2e.ts"
+    },
+    {
       "id": "league/assessments/overview#list-and-actions",
       "title": "A league administrator starts an assessment behind its lock confirmation and completes it behind its permanent one, from the overview’s rows and green action",
       "kind": "e2e",
@@ -14029,8 +14191,8 @@
       "file": "e2e/tests/league/assessments/overview.e2e.ts"
     },
     {
-      "id": "league/assessments/people#screens-and-search",
-      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people",
+      "id": "league/assessments/people#keyboard-fast-entry",
+      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
       "kind": "e2e",
       "covers": [
         "src/app/assessments/LeagueAssessmentsScreen.tsx",
@@ -14038,6 +14200,50 @@
         "src/app/assessments/PlayerRegistrationDialog.tsx",
         "src/app/components/SearchResultRow.tsx",
         "src/server/assessments/access.ts",
+        "src/server/assessments/people.ts",
+        "src/server/assessments/service.ts",
+        "src/server/search/gather.ts"
+      ],
+      "stack": "isolated",
+      "fixtures": [
+        "umpire-league"
+      ],
+      "exclusive": false,
+      "surfaces": {
+        "web-chromium": {
+          "devices": [],
+          "browser": {
+            "role": "browser",
+            "needs": []
+          }
+        }
+      },
+      "services": [],
+      "apps": [],
+      "secrets": [],
+      "costUsd": 0,
+      "minutes": 8,
+      "guards": [],
+      "faults": [
+        "api-500",
+        "not-saved",
+        "wrong-data"
+      ],
+      "manual": false,
+      "spec": "league/assessments/people",
+      "file": "e2e/tests/league/assessments/people.e2e.ts"
+    },
+    {
+      "id": "league/assessments/people#screens-and-search",
+      "title": "An administrator numbers, edits and stages an assessment's players and assessors from their own screens, finding only the league's people, and adds players from the keyboard alone",
+      "kind": "e2e",
+      "covers": [
+        "src/app/assessments/LeagueAssessmentsScreen.tsx",
+        "src/app/assessments/PoolSearch.tsx",
+        "src/app/assessments/PlayerRegistrationDialog.tsx",
+        "src/app/components/SearchResultRow.tsx",
+        "src/server/assessments/access.ts",
+        "src/server/assessments/people.ts",
         "src/server/assessments/service.ts",
         "src/server/search/gather.ts"
       ],
@@ -14374,14 +14580,15 @@
     },
     {
       "id": "league/draft/team-setup#order-and-add-teams",
-      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams with switches",
+      "title": "A league administrator orders draft teams by dragging, allows a proxy, removes a team and stages Add teams by tap and red X",
       "kind": "e2e",
       "covers": [
         "src/app/drafts/DraftTeamOrder.tsx",
         "src/app/drafts/LeagueDraftScreen.tsx",
         "src/app/components/RemoveBadge.tsx",
         "src/app/assessments/PoolSearch.tsx",
-        "src/server/drafts/board.ts"
+        "src/server/drafts/board.ts",
+        "src/server/drafts/choices.ts"
       ],
       "stack": "isolated",
       "fixtures": [
