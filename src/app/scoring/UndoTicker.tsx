@@ -1,17 +1,60 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
-  Animated,
-  Easing,
+  Dimensions,
   ScrollView,
   type StyleProp,
   Text,
   type TextStyle,
   View
 } from 'react-native'
+import Animated, {
+  cancelAnimation,
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withSequence,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { useSceneShown } from '../components/sceneShown'
 import { useMotionPreference } from '../components/useMotionPreference'
 import { undoTickerTiming } from './undoTickerTiming'
 
+/** Whether a box measured in the window overlaps a window of this size. */
+export function inWindow(
+  box: { x: number; y: number; width: number; height: number },
+  window: { width: number; height: number }
+): boolean {
+  return (
+    box.x < window.width &&
+    box.x + box.width > 0 &&
+    box.y < window.height &&
+    box.y + box.height > 0
+  )
+}
+
+/**
+ * One line that pans when it overflows its width: it waits `startPause`,
+ * moves left at a reading pace until its end shows, holds `endPause`, and
+ * jumps back to its start (`undoTickerTiming`).
+ *
+ * It runs on Reanimated, on the UI thread, one pass at a time, and only
+ * while it is on screen: before each pass it measures its viewport in the
+ * window and, when the viewport is off screen, stays at its start and looks
+ * again after `startPause`. So a long list mounts any number of tickers, and
+ * only those in view move. A screen kept covered under the stack's top still
+ * lays out where it was, so it measures as on screen: a ticker on a screen
+ * not shown (`useSceneShown`) stands down, at its start, and looks again when
+ * the screen shows. It stays still under reduced motion, when the text fits,
+ * and while not `enabled`.
+ *
+ * The text's own width comes from a scroll view that lays it out at its
+ * natural width: an unseen copy beside it would put the text in the page
+ * twice, for the browser's find and copy too.
+ */
 export function UndoTicker({
   text,
   style,
@@ -25,42 +68,89 @@ export function UndoTicker({
 }): React.ReactElement {
   const [width, setWidth] = useState(0)
   const [contentWidth, setContentWidth] = useState(0)
-  const translateX = useRef(new Animated.Value(0)).current
-  const reduced = useMotionPreference()
+  const translateX = useSharedValue(0)
+  const viewport = useRef<React.ComponentRef<typeof View>>(null)
+  // The app's shared answer: a ticker mounting in a list neither asks again
+  // nor renders twice for it.
+  const reduced = useMotionPreference(true)
+  const shown = useSceneShown()
   useEffect(() => {
-    translateX.setValue(0)
     const timing = undoTickerTiming(width, contentWidth)
-    if (!enabled || reduced || timing == null) return
-    const animation = Animated.loop(
-      Animated.sequence([
-        Animated.delay(timing.startPause),
-        Animated.timing(translateX, {
-          toValue: -timing.distance,
-          duration: timing.duration,
-          easing: value => Easing.linear(value),
-          useNativeDriver: true
-        }),
-        Animated.delay(timing.endPause),
-        Animated.timing(translateX, {
-          toValue: 0,
-          duration: 0,
-          useNativeDriver: true
-        })
-      ])
-    )
-    animation.start()
-    return () => {
-      animation.stop()
-      translateX.setValue(0)
+    // A run that passes nothing leaves the line where the last run's
+    // cleanup put it, at its start, and writes nothing to the UI thread.
+    if (!enabled || reduced || !shown || timing == null) return
+    let stopped = false
+    let moved = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const later = (): void => {
+      timer = setTimeout(check, timing.startPause)
     }
-  }, [text, width, contentWidth, enabled, reduced, translateX])
+    const passEnded = (): void => {
+      if (!stopped) check()
+    }
+    const pass = (): void => {
+      moved = true
+      const config = { reduceMotion: ReduceMotion.Never }
+      translateX.value = withSequence(
+        withDelay(
+          timing.startPause,
+          withTiming(-timing.distance, {
+            ...config,
+            duration: timing.duration,
+            easing: Easing.linear
+          }),
+          ReduceMotion.Never
+        ),
+        withDelay(
+          timing.endPause,
+          withTiming(0, { ...config, duration: 0 }, finished => {
+            if (finished === true) scheduleOnRN(passEnded)
+          }),
+          ReduceMotion.Never
+        )
+      )
+    }
+    function check(): void {
+      timer = undefined
+      if (stopped) return
+      const node = viewport.current
+      if (node == null) {
+        later()
+        return
+      }
+      node.measureInWindow((x, y, boxWidth, boxHeight) => {
+        if (stopped) return
+        // Read now rather than subscribed to, so a resize renders nothing.
+        if (
+          inWindow(
+            { x, y, width: boxWidth, height: boxHeight },
+            Dimensions.get('window')
+          )
+        )
+          pass()
+        else later()
+      })
+    }
+    check()
+    return () => {
+      stopped = true
+      if (timer != null) clearTimeout(timer)
+      if (!moved) return
+      cancelAnimation(translateX)
+      translateX.value = 0
+    }
+  }, [text, width, contentWidth, enabled, reduced, shown, translateX])
+  const motion = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }]
+  }))
   return (
     <View
+      ref={viewport}
       testID={testID == null ? undefined : `${testID}-viewport`}
       onLayout={event => {
         setWidth(event.nativeEvent.layout.width)
       }}
-      style={{ overflow: 'hidden', minWidth: 0 }}
+      style={VIEWPORT}
     >
       <ScrollView
         horizontal
@@ -71,7 +161,7 @@ export function UndoTicker({
       >
         <Animated.View
           testID={testID == null ? undefined : `${testID}-motion`}
-          style={{ transform: [{ translateX }] }}
+          style={motion}
         >
           <Text
             testID={testID}
@@ -87,3 +177,5 @@ export function UndoTicker({
     </View>
   )
 }
+
+const VIEWPORT = { overflow: 'hidden', minWidth: 0 } as const

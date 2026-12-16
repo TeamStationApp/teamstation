@@ -356,8 +356,8 @@ export function groupRoutes(
   }
 ): Router {
   const router = Router()
-  registerLeagueAssessmentRoutes(router, db)
-  registerLeagueDraftRoutes(router, db)
+  registerLeagueAssessmentRoutes(router, db, media.space)
+  registerLeagueDraftRoutes(router, db, media.space)
   const deliverPerson = async (
     request: Awaited<ReturnType<typeof createRelationshipRequest>>
   ): Promise<void> => {
