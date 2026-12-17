@@ -27,6 +27,10 @@ import {
 } from '../../../rigs/fieldPointer'
 import { scriptLiteral } from '../../../rigs/pageScript'
 import { liveView, scenarioState } from '../../../rigs/scenarioState'
+import {
+  chooseControlCopy,
+  type ControlCopy
+} from '../../../rigs/scoring/controlCopy'
 import { until } from '../../../rigs/scoring/phoneScorer'
 import { tapPoint } from '../../../rigs/tapPoint'
 
@@ -541,39 +545,109 @@ async function click(page: Page, label: string): Promise<void> {
     point = next
     if (settled) break
   }
-  // Then into view, as a scorer scrolls a short sheet to it; and of the
-  // copies a sheet kept mounted under another may hold, the one a tap there
-  // reaches.
-  const reach = async (): Promise<{ x: number; y: number } | null> =>
-    await page.evaluate(s => {
-      const nodes = [...document.querySelectorAll(s)]
-      if (nodes.length === 0) return null
-      nodes[nodes.length - 1].scrollIntoView({
-        block: 'nearest',
-        behavior: 'instant'
-      })
-      const centre = (node: Element): { x: number; y: number } => {
-        const box = node.getBoundingClientRect()
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      }
-      const reached = nodes.filter(node => {
-        const { x, y } = centre(node)
-        const hit = document.elementFromPoint(x, y)
-        return hit !== null && (hit === node || node.contains(hit))
-      })
-      return centre(
-        reached.length > 0
-          ? reached[reached.length - 1]
-          : nodes[nodes.length - 1]
+  // Then the copy a scorer's tap goes to (chooseControlCopy): one on the
+  // screen that a tap reaches, else the one that shows scrolled into view and
+  // measured again. A copy a sheet keeps mounted off the screen is never
+  // tapped: the device driver refuses a `point` tap outside the window, where
+  // an `{ x, y }` tap went unchecked to a spot that held nothing.
+  const copies = async (): Promise<ControlCopy[]> =>
+    await page.evaluate(
+      s =>
+        [...document.querySelectorAll(s)].map(node => {
+          const box = node.getBoundingClientRect()
+          const x = box.x + box.width / 2
+          const y = box.y + box.height / 2
+          const onScreen = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight
+          const hit = onScreen ? document.elementFromPoint(x, y) : null
+          return {
+            x,
+            y,
+            onScreen,
+            reached: hit !== null && (hit === node || node.contains(hit)),
+            shows: box.width > 0 && box.height > 0 && node.checkVisibility()
+          }
+        }),
+      selector
+    )
+  let target: { x: number; y: number } | null = null
+  let found: ControlCopy[] = []
+  for (let tries = 0; target == null && tries < 4; tries++) {
+    // A sheet's slide up can stand still in the runner's browser until a
+    // frame is painted, its control measured below the screen though it
+    // shows on it: the driver's wait for the animation paints it to rest.
+    await page.driver.waitForAnimationToEnd({ timeout: 3000 })
+    found = await copies()
+    if (found.length === 0) {
+      await present()
+      continue
+    }
+    const choice = chooseControlCopy(found)
+    if (choice == null) break
+    if ('tap' in choice) target = choice.tap
+    else
+      await page.evaluate(
+        // As a scorer scrolls: only a container a finger can scroll (its
+        // overflow auto or scroll, with more to show) moves, never one that
+        // clips (scrollIntoView moves those too, and shifts the whole app).
+        // The probe answers in JSON, so the script answers something. A copy
+        // gone since it was measured scrolls nothing: the next try measures
+        // again.
+        (s, index) => {
+          const node = [...document.querySelectorAll(s)][index]
+          if (node == null) return false
+          // The page itself scrolls under a finger only while neither the
+          // body nor the root locks it (the scoring screen sets the body's
+          // overflow hidden).
+          const locked = (axis: 'overflowX' | 'overflowY'): boolean =>
+            [document.body, document.documentElement].some(each =>
+              /hidden|clip/.test(getComputedStyle(each)[axis])
+            )
+          for (
+            let box = node.parentElement;
+            box != null;
+            box = box.parentElement
+          ) {
+            const style = getComputedStyle(box)
+            const page = box === document.scrollingElement
+            const down =
+              (page
+                ? !locked('overflowY')
+                : /auto|scroll/.test(style.overflowY)) &&
+              box.scrollHeight > box.clientHeight
+            const across =
+              (page
+                ? !locked('overflowX')
+                : /auto|scroll/.test(style.overflowX)) &&
+              box.scrollWidth > box.clientWidth
+            if (!down && !across) continue
+            const outer = page
+              ? { top: 0, left: 0, height: innerHeight, width: innerWidth }
+              : box.getBoundingClientRect()
+            const inner = node.getBoundingClientRect()
+            if (down)
+              box.scrollTop +=
+                inner.top + inner.height / 2 - (outer.top + outer.height / 2)
+            if (across)
+              box.scrollLeft +=
+                inner.left + inner.width / 2 - (outer.left + outer.width / 2)
+          }
+          return true
+        },
+        selector,
+        choice.scroll
       )
-    }, selector)
-  let target = await reach()
-  for (let tries = 0; target == null && tries < 3; tries++) {
-    await present()
-    target = await reach()
   }
-  if (target == null)
-    throw new Error(`${label} left the page before it was clicked`)
+  if (target == null) {
+    // The screen as it stood, for whoever reads the failure.
+    await page
+      .screenshot({
+        path: ctx.artifact(`unreachable-${label.replace(/\W+/g, '-')}.png`)
+      })
+      .catch(() => undefined)
+    throw new Error(
+      `${label} shows on no copy a tap reaches: ${JSON.stringify(found)}`
+    )
+  }
   await page.mouse.click(target.x, target.y)
   if (opening) await page.waitForSelector('[aria-label="First Name"]')
 }

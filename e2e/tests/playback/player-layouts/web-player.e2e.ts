@@ -610,6 +610,8 @@ async function oneAnglePlayer(ctx: HarnessContext): Promise<void> {
 interface TileTime {
   t: number
   paused: boolean
+  /** The page's clock when the time was read, in milliseconds. */
+  at: number
 }
 
 /** Whether the slow-motion badge shows. */
@@ -632,7 +634,7 @@ async function settle(web: PlayerWeb): Promise<TileTime[]> {
     timeout: 30_000
   })
   return (await page.evaluate(
-    `(() => ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused })))()`
+    `(() => { const at = performance.now(); return ${GRID_VIDEOS}.map(v => ({ t: v.currentTime, paused: v.paused, at })) })()`
   )) as TileTime[]
 }
 
@@ -748,8 +750,12 @@ function gestures(touch: boolean) {
       duration: 400
     })
     const still = await settle(web)
+    // The tiles play on between the two reads, so a drag that does nothing
+    // leaves them where playing alone takes them. The runner's latency puts
+    // the reads seconds apart, so the check is the drag's own.
+    const played = (still[0].at - after[0].at) / 1000
     expect(still[0].t, `${what}: a drag above the line does nothing`).closeTo(
-      after[0].t,
+      after[0].t + played,
       1.5
     )
 
