@@ -6,6 +6,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   numericRating,
@@ -16,6 +17,7 @@ import {
 import type { AssessmentDetail } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { useHeld, useStateMotion } from '../components/stateMotion'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import {
@@ -35,7 +37,9 @@ import {
 const types: RatingType[] = ['integer', 'decimal', 'text', 'formula']
 const styles = {
   // A cell at rest keeps the box's room, so focusing one moves nothing.
-  restingCell: { borderColor: 'transparent' }
+  restingCell: { borderColor: 'transparent' },
+  // Min and Max, or Formula, or the dash: one slot that cross-fades.
+  typeCells: { flexDirection: 'row' as const }
 }
 const letters = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 const typeLabel = (type: RatingType): string =>
@@ -78,6 +82,11 @@ export function RubricEditor({
   const theme = useTheme()
   const [rows, setRows] = useState(() => assessment.rubric.map(editable))
   const [choosing, setChoosing] = useState<string | null>(null)
+  // The row whose type the sheet shows, kept while the sheet slides away.
+  const chosen = useHeld(choosing)
+  // Rows, cells and problem lines fade in and out, and what is below them
+  // moves to its new place (`ui-state-animation`).
+  const motion = useStateMotion()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [focused, setFocused] = useState('')
@@ -287,9 +296,15 @@ export function RubricEditor({
         </Text>
       )}
       {error !== '' && (
-        <Text accessibilityRole="alert" style={s.error}>
+        <Animated.Text
+          entering={motion.entering}
+          exiting={motion.exiting}
+          layout={motion.layout}
+          accessibilityRole="alert"
+          style={s.error}
+        >
           {error}
-        </Text>
+        </Animated.Text>
       )}
       <>
         <AssessmentTable
@@ -300,12 +315,18 @@ export function RubricEditor({
             </View>
           }
           fixedRows={rows.map(r => (
-            <View key={r.id} style={headerStyle}>
+            <Animated.View
+              key={r.id}
+              entering={motion.entering}
+              exiting={motion.exiting}
+              layout={motion.layout}
+              style={headerStyle}
+            >
               <UmpireCell compact divided width={30}>
                 {r.letter}
               </UmpireCell>
               {input(r, 'name', 124)}
-            </View>
+            </Animated.View>
           ))}
           headings={
             <View style={headerStyle}>
@@ -317,7 +338,13 @@ export function RubricEditor({
             </View>
           }
           rows={rows.map(r => (
-            <View key={r.id} style={headerStyle}>
+            <Animated.View
+              key={r.id}
+              entering={motion.entering}
+              exiting={motion.exiting}
+              layout={motion.layout}
+              style={headerStyle}
+            >
               {input(r, 'description', 180)}
               {/* The whole cell, padding included, opens the type sheet. */}
               <Pressable
@@ -345,18 +372,32 @@ export function RubricEditor({
                   {typeLabel(r.type)}
                 </Text>
               </Pressable>
-              {numericRating(r) ? (
-                <>
-                  {input(r, 'minimum', 82)}
-                  {input(r, 'maximum', 82)}
-                </>
-              ) : r.type === 'formula' ? (
-                input(r, 'formula', 164)
-              ) : (
-                <UmpireCell width={164} compact divided>
-                  —
-                </UmpireCell>
-              )}
+              {/* A new type cross-fades its cells in place of the old. */}
+              <Animated.View
+                key={
+                  numericRating(r)
+                    ? 'bounds'
+                    : r.type === 'formula'
+                      ? 'formula'
+                      : 'none'
+                }
+                entering={motion.entering}
+                exiting={motion.exiting}
+                style={styles.typeCells}
+              >
+                {numericRating(r) ? (
+                  <>
+                    {input(r, 'minimum', 82)}
+                    {input(r, 'maximum', 82)}
+                  </>
+                ) : r.type === 'formula' ? (
+                  input(r, 'formula', 164)
+                ) : (
+                  <UmpireCell width={164} compact divided>
+                    —
+                  </UmpireCell>
+                )}
+              </Animated.View>
               {!readOnly && (
                 <Button
                   kind="text"
@@ -369,27 +410,40 @@ export function RubricEditor({
                   }}
                 />
               )}
-            </View>
+            </Animated.View>
           ))}
         >
-          {problems.map((p, i) => (
-            <Pressable
-              key={i}
-              accessibilityRole="button"
-              onPress={() => {
-                focus(p.letter, p.field)
-              }}
+          {problems.map(p => (
+            <Animated.View
+              key={p.letter + '-' + p.field + '-' + p.message}
+              entering={motion.entering}
+              exiting={motion.exiting}
+              layout={motion.layout}
             >
-              <Text style={s.error}>
-                {p.letter} · {p.message}
-              </Text>
-            </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  focus(p.letter, p.field)
+                }}
+              >
+                <Text style={s.error}>
+                  {p.letter} · {p.message}
+                </Text>
+              </Pressable>
+            </Animated.View>
           ))}
         </AssessmentTable>
         {nextLetter == null && (
-          <Text style={s.hint}>All 26 rating letters are in use.</Text>
+          <Animated.Text
+            entering={motion.entering}
+            exiting={motion.exiting}
+            layout={motion.layout}
+            style={s.hint}
+          >
+            All 26 rating letters are in use.
+          </Animated.Text>
         )}
-        <View style={s.row}>
+        <Animated.View layout={motion.layout} style={s.row}>
           {!readOnly && (
             <Button
               kind="secondary"
@@ -422,16 +476,18 @@ export function RubricEditor({
             />
           )}
           <Button kind="text" label="Back" onPress={onBack} />
-        </View>
+        </Animated.View>
       </>
-      {choosing != null && (
+      {/* Kept drawn while it slides back down after it closes. */}
+      {chosen != null && (
         <ChoiceSheet
+          visible={choosing != null}
           title="Rating type"
           choices={types.map(type => ({
             label: typeLabel(type),
-            selected: rows.find(r => r.id === choosing)?.type === type,
+            selected: rows.find(r => r.id === chosen)?.type === type,
             onPress: () => {
-              chooseType(choosing, type)
+              chooseType(chosen, type)
             }
           }))}
           onClose={() => {

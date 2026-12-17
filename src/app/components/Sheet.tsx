@@ -1,11 +1,21 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+import { usePresence, useStateMotion } from './stateMotion'
 
 export interface SheetProps {
+  /**
+   * Whether it is up. A caller that keeps it drawn and turns this off lets
+   * it slide back down; one that stops drawing it takes it away at once.
+   */
+  visible?: boolean
   /** Closes it: the backdrop, and Back on Android. */
   onClose: () => void
   /** What the backdrop says it does to a screen reader. */
@@ -33,10 +43,12 @@ export interface SheetProps {
 /**
  * A sheet that slides up from the bottom over a dimmed screen, which the
  * backdrop closes: the frame `ChoiceSheet`, `WarningSheet` and the ask about
- * notifications are drawn in.
+ * notifications are drawn in. The backdrop fades while the sheet slides
+ * (`ui-state-animation`), on the UI thread.
  */
 export function Sheet(props: SheetProps): React.ReactElement {
   const {
+    visible = true,
     onClose,
     closeLabel,
     closeRole,
@@ -51,34 +63,49 @@ export function Sheet(props: SheetProps): React.ReactElement {
   const styles = getStyles(theme)
   const insets = useInsets()
   const close = closable ? onClose : undefined
+  const motion = useStateMotion()
+  const present = usePresence(visible)
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(visible ? 1 : 0)
+  }, [visible, dim, motion])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   return (
     <Modal
       transparent
-      animationType="slide"
-      visible
+      animationType="none"
+      visible={present}
       claims={claims}
       onRequestClose={() => {
         close?.()
       }}
     >
       <View style={styles.scrim}>
-        <Pressable
-          accessibilityLabel={closeLabel}
-          accessibilityRole={closeRole}
-          style={styles.behind}
-          onPress={close}
-        />
-        <View
-          style={[
-            styles.sheet,
-            style,
-            { paddingBottom: Math.max(insets.bottom, bottom ?? theme.rem(1.5)) }
-          ]}
-          testID={testID}
-          accessibilityViewIsModal
-        >
-          {children}
-        </View>
+        <Animated.View style={[styles.behind, dimmed]}>
+          <Pressable
+            accessibilityLabel={closeLabel}
+            accessibilityRole={closeRole}
+            style={styles.fill}
+            onPress={close}
+          />
+        </Animated.View>
+        {visible && (
+          <Animated.View
+            entering={motion.slideUp}
+            exiting={motion.slideDown}
+            style={[
+              styles.sheet,
+              style,
+              {
+                paddingBottom: Math.max(insets.bottom, bottom ?? theme.rem(1.5))
+              }
+            ]}
+            testID={testID}
+            accessibilityViewIsModal
+          >
+            {children}
+          </Animated.View>
+        )}
       </View>
     </Modal>
   )
@@ -94,6 +121,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     backgroundColor: theme.overlayBackgroundColor
   },
+  fill: { flex: 1 },
   sheet: {
     width: '100%',
     maxWidth: theme.rem(36),

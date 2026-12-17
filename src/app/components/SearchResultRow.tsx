@@ -1,5 +1,10 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { type LayoutChangeEvent, Pressable, Text, View } from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { SearchResult } from '../../common/search/types'
 import {
@@ -16,6 +21,29 @@ import { GroupEmblem } from './GroupEmblem'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
 import { RemoveBadge } from './RemoveBadge'
+import { useStateMotion } from './stateMotion'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+/**
+ * `color` with no alpha, so a fill fading in from nothing stays its own hue
+ * rather than passing through a grey. A colour it cannot read is
+ * `transparent`.
+ */
+export function clearOf(color: string): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1]
+  if (hex != null) {
+    const full =
+      hex.length === 3
+        ? hex.replace(/./g, digit => digit + digit)
+        : hex.slice(0, 6)
+    const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16))
+    return `rgba(${r}, ${g}, ${b}, 0)`
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color)
+  if (rgb != null) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`
+  return 'transparent'
+}
 
 const KIND_LABELS = {
   league: 'League',
@@ -135,7 +163,7 @@ export function SearchResultRow({
     onPress: () => void
     disabled?: boolean
   }
-  /** Picked by the keyboard: drawn in the pressed fill. */
+  /** Picked by the keyboard: drawn in the pressed fill, which fades in. */
   selected?: boolean
   /** The row's own target takes no press. */
   disabled?: boolean
@@ -149,6 +177,26 @@ export function SearchResultRow({
       ? null
       : result.cityLine
   const choosing = onAdd != null || remove != null
+  // The pressed fill eases in and out on the UI thread, held down or picked
+  // by the keyboard (`ui-state-animation`).
+  const motion = useStateMotion()
+  const held = useSharedValue(0)
+  const picked = useSharedValue(selected ? 1 : 0)
+  useEffect(() => {
+    const target = selected ? 1 : 0
+    // A row drawn as it should be starts no animation: a long list mounts
+    // many.
+    if (picked.value !== target) picked.value = motion.timing(target)
+  }, [selected, picked, motion])
+  const lit = theme.highlightRowActiveBackground
+  const unlit = clearOf(lit)
+  const fill = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      Math.max(held.value, picked.value),
+      [0, 1],
+      [unlit, lit]
+    )
+  }))
   const following = follow === 'following'
   // The name's first line's width, and each run of its first words on one
   // line, measured by hidden copies.
@@ -177,16 +225,19 @@ export function SearchResultRow({
   } as const
   return (
     <Card flush testID="search-result-row">
-      <Pressable
+      <AnimatedPressable
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
         aria-selected={selected ? true : undefined}
         disabled={disabled}
         onPress={onAdd ?? onPress}
-        style={({ pressed }) => [
-          styles.target,
-          (pressed || selected) && styles.pressed
-        ]}
+        onPressIn={() => {
+          held.value = motion.timing(1)
+        }}
+        onPressOut={() => {
+          held.value = motion.timing(0)
+        }}
+        style={[styles.target, fill]}
       />
       <View style={[styles.row, styles.through]}>
         <View {...drawn} style={styles.inert}>
@@ -340,7 +391,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     bottom: 0,
     left: 0
   },
-  pressed: { backgroundColor: theme.highlightRowActiveBackground },
   through: { pointerEvents: 'box-none' as const },
   inert: { pointerEvents: 'none' as const },
   row: {

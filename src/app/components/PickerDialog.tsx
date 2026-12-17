@@ -1,16 +1,28 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+import { usePresence, useStateMotion } from './stateMotion'
 
 /**
  * The dialog a picker opens in, over the dimmed screen: a calendar, a time or
  * a wheel. It rises above the keyboard, which a calendar's Year field raises,
  * so the day grid and its buttons stay in reach, and a tap on them while the
  * keyboard is up reaches them rather than only putting the keyboard away.
+ *
+ * It scales from its centre as it opens and back as it closes, over a
+ * backdrop that fades (`ui-state-animation`). A caller that keeps it drawn
+ * and turns `visible` off lets it leave that way; one that stops drawing it
+ * takes it away at once.
  */
 export function PickerDialog(props: {
+  /** Whether it is open; it stays drawn while it leaves. */
+  visible?: boolean
   onClose: () => void
   /** The widest the dialog is drawn, in rem. */
   maxWidthRem?: number
@@ -18,11 +30,30 @@ export function PickerDialog(props: {
   scrollable?: boolean
   children: React.ReactNode
 }): React.ReactElement {
-  const { onClose, maxWidthRem = 28, scrollable = true, children } = props
+  const {
+    visible = true,
+    onClose,
+    maxWidthRem = 28,
+    scrollable = true,
+    children
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const motion = useStateMotion()
+  const present = usePresence(visible)
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(visible ? 1 : 0)
+  }, [visible, dim, motion])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   return (
-    <Modal transparent animationType="fade" visible onRequestClose={onClose}>
+    <Modal
+      transparent
+      animationType="none"
+      visible={present}
+      onRequestClose={onClose}
+    >
+      <Animated.View style={[styles.scrim, dimmed]} />
       <KeyboardAvoidingView
         style={styles.backdrop}
         // Android draws the modal's window edge to edge, and that window does
@@ -37,21 +68,25 @@ export function PickerDialog(props: {
               : undefined
         }
       >
-        <View
-          accessibilityViewIsModal
-          style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
-        >
-          {scrollable ? (
-            <ScrollView
-              style={styles.scroll}
-              keyboardShouldPersistTaps="handled"
-            >
-              {children}
-            </ScrollView>
-          ) : (
-            children
-          )}
-        </View>
+        {visible && (
+          <Animated.View
+            accessibilityViewIsModal
+            entering={motion.zoomIn}
+            exiting={motion.zoomOut}
+            style={[styles.dialog, { maxWidth: theme.rem(maxWidthRem) }]}
+          >
+            {scrollable ? (
+              <ScrollView
+                style={styles.scroll}
+                keyboardShouldPersistTaps="handled"
+              >
+                {children}
+              </ScrollView>
+            ) : (
+              children
+            )}
+          </Animated.View>
+        )}
       </KeyboardAvoidingView>
     </Modal>
   )
@@ -71,9 +106,17 @@ export function DialogStack({
 
 const getStyles = cacheStyles((theme: Theme) => ({
   stack: { gap: theme.rem(1) },
+  scrim: {
+    position: 'absolute' as const,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: '#00000066',
+    pointerEvents: 'none' as const
+  },
   backdrop: {
     flex: 1,
-    backgroundColor: '#00000066',
     alignItems: 'center' as const,
     justifyContent: 'center' as const,
     padding: theme.rem(1)

@@ -4,6 +4,7 @@
 
 - changed: Search results show each result's associations on one line that pans while it is on screen and too long to fit, so every row is one height; a search that answers only one kind, such as adding players or teams, leaves off the kind pill and shows each person's avatar or team's emblem
 - changed: League administrators reorder an umpire league’s season priorities by holding a season or its grip, so a swipe that starts on a name scrolls the page, and the page scrolls while a season is held at or past its edge
+- changed: Dialogs scale in from their centre and back out, and sheets and confirmations slide back down when they close. On the assessment overview, Define ratings, the add-people and add-teams search, the draft's team order and Sort and columns dialog, and the umpire season priorities, rows grow in and collapse, the rows below move rather than jump, and fills and labels fade between states. The draft page's age cutoff sits in a card, and the Sort and columns dialog shows the league age column as a switch.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - added: League administrators choose snake order (the default) or round robin when they create a draft, and can change it until the draft starts.
 - added: League administrators can enter a player’s optional birth date during registration or import it with Tess. Coaches see the player’s calculated league age in the draft.
