@@ -108,16 +108,30 @@ run it automatically. Keep that policy; run `prepare` explicitly. Git shares
 ```sh
 git config --get core.hooksPath   # .husky/_
 test -x .husky/_/pre-commit
-npm run precommit
 ```
 
-The commit gate runs lint, typecheck, `npm run e2e.ready`, `npm test` and
+The pre-commit hook runs no test: lint, typecheck and the test suites never
+run on the computer making the commit. They run on a Mason test machine, in
+the commit gate (`remotePrecommit.sh <worktree>` from the teamstation-commit-gate
+skill, which records `passed/<tree>` under
+`~/.local/state/teamstation-commit-gate/`), and in CI. The hook checks that the
+gate passed the tree being committed (through loop-kit's `kit gate commit`
+when it is installed, else that record), or that the commit is inside a round
+of a run on round gating, whose gate runs once on the round's combined tree.
+Without a pass it refuses the commit and names the gate to run.
+
+The commit gate is a maintainers' tool and is not in this repository. Without
+it, commit with `TS_NO_COMMIT_GATE=1 git commit`: the hook skips the pass check,
+the commit-msg hook still drops a `Co-authored-by:` trailer, and the tests
+workflow runs `npm run precommit` on every pull request. Do not use
+`git commit --no-verify`, which skips the commit-msg hook too.
+
+`npm run precommit`, which the gate and CI run, runs lint, typecheck, `npm run e2e.ready`, `npm test` and
 the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the
 first failure. `e2e.ready` installs the runner's packages
 (`npm run e2e.install`, into `e2e/runner/node_modules`) when the clone has
 none, and stops, saying to run `npm run e2e.install`, when they are out of
-date. It clears Git's hook-local repository variables so fixtures can
-create their own repositories safely. `npm test` runs the files in groups,
+date. `npm test` runs the files in groups,
 each in a mocha process of its own, as many at once as there are cores but
 one (`TS_TEST_JOBS` sets how many; `TS_TEST_JOBS=1` runs one at a time), and
 prints each group's output as it ends. It takes about 17 minutes on a 4-core

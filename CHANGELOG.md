@@ -24,6 +24,7 @@
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Test infrastructure: the last legacy end-to-end rigs are gone, so `e2e validate --strict` passes with no problems; the stacked-layout spec measures the board through Mason, and the sponsor reel is encoded with the FFmpeg the runner hands over
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- changed: Builds: a commit no longer runs lint, typecheck and the tests on the computer making it; the pre-commit hook accepts a commit whose tree the commit gate has passed on a test machine, and otherwise refuses it and names the gate to run; a contributor without the gate commits with `TS_NO_COMMIT_GATE=1` and CI checks the pull request
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
 - changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
 - changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
