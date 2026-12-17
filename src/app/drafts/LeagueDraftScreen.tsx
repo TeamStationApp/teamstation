@@ -28,6 +28,7 @@ import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
 import { SearchField } from '../components/SearchField'
 import { SegmentedPill } from '../components/SegmentedPill'
+import { useHeld } from '../components/stateMotion'
 import { TextField } from '../components/TextField'
 import { useConfirmedAction } from '../components/useConfirmedAction'
 import { useRosterPageScroll } from '../scoring/RosterDragContext'
@@ -124,7 +125,8 @@ export function LeagueDraftScreen({
   const [board, setBoard] = useState<DraftBoard | null>(null)
   const removal = useConfirmedAction(
     client,
-    JSON.stringify([leagueId, recordId, board?.canAdmin, board?.state])
+    JSON.stringify([leagueId, recordId, board?.canAdmin, board?.state]),
+    { keepDrawn: true }
   )
   const [manual, setManual] = useState<ManualRegistration | null>(null)
   const [seasons, setSeasons] = useState<PublicGroup[]>([])
@@ -152,6 +154,15 @@ export function LeagueDraftScreen({
     version: number
     pickId?: string
   } | null>(null)
+  // Each dialog's subject, kept drawn while the dialog scales away after it
+  // closes.
+  const createOpen = create != null && !chooseSeason
+  const shownCreate = useHeld(createOpen ? create : null)
+  const manualOpen =
+    manual != null && board?.canAdmin === true && board.state === 'setup'
+  const shownManual = useHeld(manualOpen ? manual : null)
+  const shownPick = useHeld(board != null ? pick : null)
+  const shownControl = useHeld(board != null ? control : null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // The team order being saved, shown until the board is read again.
@@ -555,17 +566,21 @@ export function LeagueDraftScreen({
             {board.seasonName} · {board.state}
           </Text>
           {board.canAdmin && board.seasonYear != null && (
-            <LeagueAgeCutoffRow
-              value={board.leagueAgeCutoff ?? null}
-              suggestedYear={board.seasonYear}
-              onSave={async leagueAgeCutoff => {
-                await client.updateGroup(
-                  { kind: 'league', id: leagueId },
-                  { leagueAgeCutoff }
-                )
-                await load()
-              }}
-            />
+            // In a card, as league settings draws it and as every other row
+            // on this page is.
+            <ListCard>
+              <LeagueAgeCutoffRow
+                value={board.leagueAgeCutoff ?? null}
+                suggestedYear={board.seasonYear}
+                onSave={async leagueAgeCutoff => {
+                  await client.updateGroup(
+                    { kind: 'league', id: leagueId },
+                    { leagueAgeCutoff }
+                  )
+                  await load()
+                }}
+              />
+            </ListCard>
           )}
           {(board.mappingWarnings ?? []).length > 0 && (
             <Text style={s.error}>
@@ -863,8 +878,9 @@ export function LeagueDraftScreen({
       )}
       {content}
       {removal.sheet}
-      {create != null && !chooseSeason && (
+      {shownCreate != null && (
         <PickerDialog
+          visible={createOpen}
           onClose={() => {
             if (!saving.current) setCreate(null)
           }}
@@ -873,16 +889,16 @@ export function LeagueDraftScreen({
             <UmpireHeading>Create draft</UmpireHeading>
             <TextField
               label="Draft name"
-              value={create.name}
+              value={shownCreate.name}
               onChangeText={name => {
-                setCreate({ ...create, name })
+                if (create != null) setCreate({ ...create, name })
               }}
             />
             <PickOrderChoice
-              selected={create.pickOrder}
+              selected={shownCreate.pickOrder}
               disabled={busy}
               onSelect={pickOrder => {
-                setCreate({ ...create, pickOrder })
+                if (create != null) setCreate({ ...create, pickOrder })
               }}
             />
             <Button
@@ -898,16 +914,16 @@ export function LeagueDraftScreen({
             {error !== '' && <Text style={s.error}>{error}</Text>}
             <Button
               label="Create"
-              disabled={season == null || create.name.trim() === ''}
+              disabled={season == null || shownCreate.name.trim() === ''}
               busy={busy}
               onPress={() => {
                 run(async () => {
                   const r = await api.create(
                     leagueId,
-                    create.id,
-                    create.name,
+                    shownCreate.id,
+                    shownCreate.name,
                     season!.id,
-                    create.pickOrder
+                    shownCreate.pickOrder
                   )
                   setCreate(null)
                   onOpen(r.id)
@@ -923,66 +939,65 @@ export function LeagueDraftScreen({
           </DialogStack>
         </PickerDialog>
       )}
-      {manual != null &&
-        board?.canAdmin === true &&
-        board.state === 'setup' && (
-          <PickerDialog
-            onClose={() => {
-              if (!saving.current) setManual(null)
-            }}
-          >
-            <DialogStack>
-              <UmpireHeading>Choose the player to add</UmpireHeading>
-              <RegistrationMatchRows
-                matches={manual.matches}
-                disabled={match =>
-                  busy ||
-                  (manual.choice != null &&
-                    (!('matchUserId' in manual.choice) ||
-                      manual.choice.matchUserId !== match.userId))
-                }
-                onChoose={match => {
-                  chooseManualPlayer({
-                    matchUserId: match.userId,
-                    registrationVersion: match.registrationVersion
-                  })
-                }}
-                onFind={() => {
-                  setManual(null)
-                }}
-                findDisabled={busy || manual.choice != null}
-              />
-              {manual.name.birthDate != null && (
-                <Text style={s.text}>
-                  Registration birth date · {manual.name.birthDate}
-                </Text>
-              )}
-              <Button
-                kind="secondary"
-                label="Create a different player with this name"
-                disabled={
-                  busy ||
-                  (manual.choice != null &&
-                    !('createDistinct' in manual.choice))
-                }
-                onPress={() => {
-                  chooseManualPlayer({ createDistinct: true })
-                }}
-              />
-              {error !== '' && (
-                <Text accessibilityRole="alert" style={s.error}>
-                  {error}
-                </Text>
-              )}
-              <CancelAction
-                disabled={busy}
-                onPress={() => {
-                  setManual(null)
-                }}
-              />
-            </DialogStack>
-          </PickerDialog>
-        )}
+      {shownManual != null && (
+        <PickerDialog
+          visible={manualOpen}
+          onClose={() => {
+            if (!saving.current) setManual(null)
+          }}
+        >
+          <DialogStack>
+            <UmpireHeading>Choose the player to add</UmpireHeading>
+            <RegistrationMatchRows
+              matches={shownManual.matches}
+              disabled={match =>
+                busy ||
+                (shownManual.choice != null &&
+                  (!('matchUserId' in shownManual.choice) ||
+                    shownManual.choice.matchUserId !== match.userId))
+              }
+              onChoose={match => {
+                chooseManualPlayer({
+                  matchUserId: match.userId,
+                  registrationVersion: match.registrationVersion
+                })
+              }}
+              onFind={() => {
+                setManual(null)
+              }}
+              findDisabled={busy || shownManual.choice != null}
+            />
+            {shownManual.name.birthDate != null && (
+              <Text style={s.text}>
+                Registration birth date · {shownManual.name.birthDate}
+              </Text>
+            )}
+            <Button
+              kind="secondary"
+              label="Create a different player with this name"
+              disabled={
+                busy ||
+                (shownManual.choice != null &&
+                  !('createDistinct' in shownManual.choice))
+              }
+              onPress={() => {
+                chooseManualPlayer({ createDistinct: true })
+              }}
+            />
+            {error !== '' && (
+              <Text accessibilityRole="alert" style={s.error}>
+                {error}
+              </Text>
+            )}
+            <CancelAction
+              disabled={busy}
+              onPress={() => {
+                setManual(null)
+              }}
+            />
+          </DialogStack>
+        </PickerDialog>
+      )}
       {chooseSeason && (
         <ChoiceScene
           title="Choose season"
@@ -999,19 +1014,20 @@ export function LeagueDraftScreen({
           }}
         />
       )}
-      {pick != null && board != null && (
+      {shownPick != null && board != null && (
         <PickerDialog
+          visible={pick != null}
           onClose={() => {
             if (!saving.current) setPick(null)
           }}
         >
           <UmpireHeading>Confirm pick</UmpireHeading>
           <Text style={s.text}>
-            {board.teams.find(t => t.teamId === pick.teamId)?.name} selects{' '}
-            {pick.name}.
+            {board.teams.find(t => t.teamId === shownPick.teamId)?.name} selects{' '}
+            {shownPick.name}.
           </Text>
           <Text style={s.text}>
-            {board.version !== pick.version
+            {board.version !== shownPick.version
               ? 'The draft changed. Review the current turn before choosing again.'
               : followingTeam == null
                 ? 'Confirming reserves this player and finishes the draft.'
@@ -1019,7 +1035,7 @@ export function LeagueDraftScreen({
                   followingTeam.name +
                   '.'}
           </Text>
-          {pick.proxy && (
+          {shownPick.proxy && (
             <Text style={s.hint}>
               Confirm as the league administrator on this team’s behalf.
             </Text>
@@ -1027,11 +1043,11 @@ export function LeagueDraftScreen({
           {error !== '' && <Text style={s.error}>{error}</Text>}
           <Button
             testID="draft-confirm-pick"
-            label={pick.proxy ? 'Confirm proxy pick' : 'Confirm pick'}
+            label={shownPick.proxy ? 'Confirm proxy pick' : 'Confirm pick'}
             busy={busy}
             onPress={() => {
               run(async () => {
-                await api.pick(leagueId, board.id, pick)
+                await api.pick(leagueId, board.id, shownPick)
                 setPick(null)
                 await load()
               })
@@ -1045,14 +1061,15 @@ export function LeagueDraftScreen({
           />
         </PickerDialog>
       )}
-      {control != null && board != null && (
+      {shownControl != null && board != null && (
         <PickerDialog
+          visible={control != null}
           onClose={() => {
             if (!saving.current) setControl(null)
           }}
         >
-          <UmpireHeading>{control.label}?</UmpireHeading>
-          {control.action === 'finish' && (
+          <UmpireHeading>{shownControl.label}?</UmpireHeading>
+          {shownControl.action === 'finish' && (
             <Text style={s.text}>
               {board.players.length -
                 new Set(accepted.map(p => p.playerId)).size -
@@ -1062,16 +1079,16 @@ export function LeagueDraftScreen({
           )}
           {error !== '' && <Text style={s.error}>{error}</Text>}
           <Button
-            label={'Confirm ' + control.action}
+            label={'Confirm ' + shownControl.action}
             busy={busy}
             onPress={() => {
               run(async () => {
                 await api.state(
                   leagueId,
                   board.id,
-                  control.version,
-                  control.action,
-                  control.pickId
+                  shownControl.version,
+                  shownControl.action,
+                  shownControl.pickId
                 )
                 setControl(null)
                 await load()
