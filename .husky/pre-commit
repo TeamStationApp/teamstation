@@ -1,4 +1,46 @@
-# Run the same gate as CI, including the database tests.
-# Tests create their own repositories; do not redirect their Git commands here.
+# TeamStation's checks (lint, typecheck, the unit suite, integration) never run
+# on the computer making the commit: they run on a Mason test machine, in the
+# commit gate (the teamstation-commit-gate skill's remotePrecommit.sh), and in
+# CI. This hook only checks that the gate has passed the tree being committed,
+# or, for a run on round gating, that the commit is inside a round (the gate
+# then runs once on the round's combined tree). It runs no test.
+#
+# A contributor without the commit gate sets TS_NO_COMMIT_GATE=1: this check is
+# skipped, the other hooks (commit-msg's trailer check) still run, and CI runs
+# npm run precommit on the pull request.
+if [ "${TS_NO_COMMIT_GATE:-}" = 1 ]; then
+  echo "TS_NO_COMMIT_GATE=1: no gate pass checked; CI runs npm run precommit on the pull request" >&2
+  exit 0
+fi
+#
+# The check is loop-kit's (`kit gate commit`, the one place it lives). Without
+# loop-kit, the gate's own record decides: passed/<tree> in its state directory.
+# Kit is handed that same record (LOOP_KIT_GATE_PASSES), so it gates this
+# checkout whatever its remote is named.
+# The tree is the one this commit writes, from the index git hands the hook
+# (GIT_INDEX_FILE), so a `git commit -a` or a partial commit is checked as made.
+tree=$(git write-tree) || exit 1
+# A commit that adds nothing to HEAD (a reworded or amended message, a rebase's
+# reword, --allow-empty) writes HEAD's own tree: it needs no pass of its own.
+# Only the tree is compared, so an amend or an `edit` stop that changes content
+# is still checked.
+if [ "$tree" = "$(git rev-parse -q --verify 'HEAD^{tree}')" ]; then
+  echo "tree $tree is HEAD's: the commit adds no content, so it needs no gate pass"
+  exit 0
+fi
+# Kit is handed the tree and the directory, so git's hook-local variables
+# (GIT_INDEX_FILE, GIT_DIR, ...) go: a git call kit makes reads its own index.
 unset $(git rev-parse --local-env-vars)
-npm run precommit
+state=${COMMIT_GATE_STATE:-$HOME/.local/state/teamstation-commit-gate}
+kit=${LOOP_KIT:-$HOME/.cursor/skills/loop-kit/kit.mjs}
+if [ -f "$kit" ]; then
+  LOOP_KIT_GATE_PASSES=${LOOP_KIT_GATE_PASSES:-$state/passed}
+  export LOOP_KIT_GATE_PASSES
+  exec node "$kit" gate commit --tree "$tree" --cwd "$PWD"
+fi
+if [ -f "$state/passed/$tree" ]; then
+  echo "tree $tree has a gate pass ($state/passed/$tree)"
+  exit 0
+fi
+echo "not committed: tree $tree has no gate pass. The commit gate (remotePrecommit.sh <worktree>) checks the index: stage exactly what the commit holds (git add), run the gate, then commit again without -a or paths. This hook never runs the tests on this computer. Without the commit gate (a maintainers' tool, not in this repository), commit with TS_NO_COMMIT_GATE=1 git commit: CI runs npm run precommit on the pull request." >&2
+exit 1
