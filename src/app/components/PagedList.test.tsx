@@ -603,14 +603,31 @@ describe('PagedList in a browser', function () {
           <Keeper />
         </Scroller>
       )
-      await wheel()
-      await scroll(3000)
-      await act(async () => {
-        prepend(10)
-      })
-      await wait()
-      expect(page.scrollTop).equals(3000)
-      await wait(REST_MS + 40)
+      // The reader keeps the page moving: a wheel every few milliseconds puts
+      // off its rest, however late a busy machine runs the timers, since the
+      // next wheel always falls due before the rest it would end.
+      const turning = setInterval(() => {
+        page.dispatchEvent(new window.Event('wheel'))
+      }, 10)
+      try {
+        await wheel()
+        await scroll(3000)
+        await act(async () => {
+          prepend(10)
+        })
+        await wait()
+        expect(page.scrollTop).equals(3000)
+      } finally {
+        clearInterval(turning)
+      }
+      // At rest, once the last wheel is REST_MS behind it, the rows that
+      // landed above are put right.
+      for (
+        let tries = 0;
+        tries < 50 && page.scrollTop !== 3000 + 10 * ROW;
+        tries += 1
+      )
+        await wait()
       expect(page.scrollTop).equals(3000 + 10 * ROW)
     })
   })
