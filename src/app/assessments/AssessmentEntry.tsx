@@ -29,6 +29,7 @@ import { useHorizontalWheelWidth } from '../components/HorizontalWheel'
 import { PickerDialog } from '../components/PickerDialog'
 import { RadioMark } from '../components/RadioMark'
 import { SearchField } from '../components/SearchField'
+import { useHeld } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { useUmpireStyles } from '../umpires/shared'
 import { AssessmentWheel } from './AssessmentWheel'
@@ -168,7 +169,9 @@ export function AssessmentEntry({
     Keyboard.dismiss()
     setNote(null)
   }
-  const activePlayer = players.find(p => p.userId === noteDraft?.playerId)
+  // Kept drawn while its dialog scales away after Done or a tap outside.
+  const shownNote = useHeld(noteDraft)
+  const activePlayer = players.find(p => p.userId === shownNote?.playerId)
   const failure = (cell: EntryCell | undefined): React.ReactNode =>
     cell?.phase === 'error' && (
       <View>
@@ -435,8 +438,9 @@ export function AssessmentEntry({
           {search.dock}
         </>
       )}
-      {noteDraft != null && note != null && (
+      {shownNote != null && note != null && (
         <PickerDialog
+          visible={noteDraft != null}
           onClose={() => {
             setNote(null)
           }}
@@ -478,9 +482,9 @@ export function AssessmentEntry({
                 borderColor: theme.glassBorderColor
               }
             ]}
-            value={noteDraft.value}
+            value={shownNote.value}
             onChangeText={value => {
-              setNote({ ...noteDraft, value })
+              if (noteDraft != null) setNote({ ...noteDraft, value })
             }}
           />
           {Platform.OS === 'ios' && (

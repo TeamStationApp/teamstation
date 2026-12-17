@@ -22,6 +22,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { EXIT_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -254,6 +255,12 @@ describe('league draft screens', () => {
         target(id)!.click()
       })
     }
+    // An on/off setting is a switch: its own control takes the tap.
+    const toggle = async (id: string): Promise<void> => {
+      await act(async () => {
+        target(id)!.querySelector('input')!.click()
+      })
+    }
     const order = (): string =>
       [...document.querySelectorAll('[data-testid^="draft-pool-row-"]')]
         .map(el => el.getAttribute('data-testid')!.slice(-1))
@@ -271,10 +278,20 @@ describe('league draft screens', () => {
     await press('draft-sort-done')
     expect(order()).eq('102534')
     await press('draft-sort-options')
+    // The column is a switch, and each direction a value a tap turns over,
+    // which a screen reader hears with the row.
+    expect(
+      target('draft-age-column')!.querySelector('input')!.getAttribute('role')
+    ).eq('switch')
+    const direction = (label: string): HTMLElement | null =>
+      document.querySelector('[aria-label="' + label + '"]')
+    expect(direction('Secondary direction, Descending')).not.eq(null)
     await press('draft-sort-direction-2')
+    expect(direction('Secondary direction, Ascending')).not.eq(null)
+    expect(direction('Secondary direction, Descending')).eq(null)
     await press('draft-sort-direction-1')
     await press('draft-sort-direction-3')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await press('draft-sort-done')
     expect(order()).eq('320154')
     expect(target('draft-age-p0')).eq(null)
@@ -289,7 +306,7 @@ describe('league draft screens', () => {
     await click('Choose None')
     await press('draft-sort-field-1')
     await click('Choose League age')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await act(async () => {
       nativeProp<() => void>(target('draft-sort-done')!, 'onRequestClose')()
     })
@@ -1739,7 +1756,7 @@ describe('draft setup lists', () => {
     ).deep.eq([])
   })
 
-  it('saves the order once when a row is dropped or moved by the keyboard or a screen reader', async () => {
+  it('saves the order once when a row is dropped or moved by the keyboard or a screen reader, sliding the rows a keyboard drop passes', async () => {
     const f = setupDraft()
     await f.mount()
     const box = (index: number): DOMRect => {
@@ -1773,7 +1790,56 @@ describe('draft setup lists', () => {
         await new Promise(resolve => setTimeout(resolve, 20))
       })
     }
-    for (let i = 0; i < 2; i++) orderRow(i).getBoundingClientRect = () => box(i)
+    // Each row is laid out where the order puts it.
+    const rows = (): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-roster-target^="draft-team-"]'
+      )
+    ]
+    for (const row of rows())
+      row.getBoundingClientRect = () => box(rows().indexOf(row))
+    /**
+     * The teams whose rows are drawn above the rows beside them: some box
+     * around the row, inside the list, is stacked above its siblings.
+     */
+    const drawnAbove = (teamIds: string[]): string[] =>
+      teamIds.filter(teamId => {
+        const list = document.querySelector('[data-testid="draft-team-order"]')
+        for (
+          let box: HTMLElement | null = teamRow(teamId);
+          box != null && box !== list;
+          box = box.parentElement
+        )
+          if (Number(box.style.zIndex) > 0) return true
+        return false
+      })
+    /** The teams drawn above the rest, each frame `offsets` keeps. */
+    let above: string[][] = []
+    /**
+     * How far each team's row is drawn from its place, each frame from the
+     * first one that is not in place.
+     */
+    const offsets = async (teamIds: string[]): Promise<number[][]> => {
+      above = []
+      const slid = teamIds.map(teamId =>
+        teamRow(teamId).closest<HTMLElement>('[data-roster-target] > *')!
+      )
+      const seen: number[][] = []
+      await act(async () => {
+        const end = performance.now() + 400
+        while (performance.now() < end) {
+          const tops = slid.map(one =>
+            one.style.top === '' ? 0 : Number.parseFloat(one.style.top)
+          )
+          if (seen.length > 0 || tops.some(top => top !== 0)) {
+            seen.push(tops)
+            above.push(drawnAbove(teamIds))
+          }
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+      })
+      return teamIds.map((_, index) => seen.map(tops => tops[index]))
+    }
     // Foxes, the second, dropped on the top of the first row: first.
     const foxes = orderRow(1)
     await pointer(foxes, 'pointerdown', { x: 20, y: 88 })
@@ -1781,6 +1847,9 @@ describe('draft setup lists', () => {
     await pause()
     await pointer(foxes, 'pointermove', { x: 20, y: 4 })
     await pointer(foxes, 'pointerup', { x: 20, y: 4 })
+    // The drag made room as it went: nothing slides at the drop.
+    expect(await offsets(['foxes', 'comets'])).deep.eq([[], []])
+    expect(drawnAbove(['foxes', 'comets'])).deep.eq([])
     await pause()
     expect(f.writes).deep.eq([
       {
@@ -1800,6 +1869,26 @@ describe('draft setup lists', () => {
       action: 'teams',
       data: { teamIds: ['comets', 'foxes'], proxyTeamIds: [] }
     })
+    // Nothing made room for it, so Comets slides up from its old place and
+    // Foxes down from its own, each easing to a stop without overshooting.
+    const [up, down] = await offsets(['comets', 'foxes'])
+    expect(up[0]).greaterThan(0)
+    expect(up[0]).lessThanOrEqual(60)
+    expect(down[0]).lessThan(0)
+    expect(down[0]).greaterThanOrEqual(-60)
+    expect(up.at(-1)).eq(0)
+    expect(down.at(-1)).eq(0)
+    for (let i = 1; i < up.length; i++) {
+      expect(up[i]).within(0, up[i - 1])
+      expect(down[i]).within(down[i - 1], 0)
+    }
+    // While they pass, Comets, the row dropped, is drawn above Foxes, never
+    // beneath it, and once at rest both stack as before.
+    up.forEach((top, i) => {
+      if (top > 0) expect(above[i], 'frame ' + i).deep.eq(['comets'])
+    })
+    await pause()
+    expect(drawnAbove(['comets', 'foxes'])).deep.eq([])
     // A screen reader's Move down, as the native row's increment action.
     await act(async () => {
       nativeProp<(delta: number) => void>(orderRow(0), 'onReorder')(1)
@@ -1950,6 +2039,10 @@ describe('draft setup lists', () => {
         data: { teamIds: ['comets'], proxyTeamIds: [] }
       }
     ])
+    // The removed team's row collapses away before it is gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
     expect(order()).deep.eq(['comets'])
   })
 
@@ -2012,6 +2105,10 @@ describe('draft setup lists', () => {
     expect(added('Owls')).eq(false)
     await click('Owls, Spring')
     await click('Remove Foxes')
+    // The removed row fades out where it is, then leaves the list.
+    expect(searchRows()).contains('Foxes')
+    await pause()
+    expect(searchRows()).not.contains('Foxes')
     expect(added('Owls')).eq(true)
     expect(added('Foxes')).eq(false)
     await click('Save')
