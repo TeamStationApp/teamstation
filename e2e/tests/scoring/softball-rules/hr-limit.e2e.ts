@@ -52,6 +52,9 @@ async function expectBoard(
 async function toKindSheet(f: SoftballField): Promise<void> {
   await dropHomeRun(f)
   await eventually(async () => {
+    // A sheet over the trajectory toast is answered first: a drag would land
+    // on its backdrop and close it.
+    if (await f.showing('Over the fence')) return
     if (await f.showing(/^Drag up and down for ball trajectory/))
       await settleTrajectory(f)
     expect(await f.showing('Over the fence'), 'the kind sheet').equals(true)
@@ -65,9 +68,24 @@ async function confirmKind(
 ): Promise<void> {
   await f.tap('Confirm')
   await eventually(async () => {
+    if (await done()) return
     if (await f.showing(/^Drag up and down for ball trajectory/))
       await settleTrajectory(f)
     expect(await done(), 'the home run went on').equals(true)
+  }, 30000)
+}
+
+/**
+ * Confirms the over-limit home run: the prompt stands over a trajectory still
+ * to be set, so it is settled when asked, until the rule notice shows.
+ */
+async function confirmOverLimit(f: SoftballField): Promise<void> {
+  await f.tap('Confirm Home Run')
+  await eventually(async () => {
+    if (await f.showing(NOTICE_HR)) return
+    if (await f.showing(/^Drag up and down for ball trajectory/))
+      await settleTrajectory(f)
+    expect(await f.showing(NOTICE_HR), 'the rule notice').equals(true)
   }, 30000)
 }
 
@@ -117,8 +135,7 @@ async function homeRunLimit(
     expect: [{ text: OVER_LIMIT }, { text: '^Confirm Home Run$' }]
   })
   await f.frame(frameName(ctx, 'hr-over-limit-after.png'))
-  await f.tap('Confirm Home Run')
-  await f.shown(NOTICE_HR)
+  await confirmOverLimit(f)
   await ctx.checkpoint('hr-limit-notice', {
     expect: [{ text: NOTICE_HR }, { id: 'scoring-rule-notice-done' }],
     readBack: async () => {
@@ -130,8 +147,34 @@ async function homeRunLimit(
   })
   await f.frame(frameName(ctx, 'hr-limit-notice-after.png'))
 
-  await f.app.tapStarts('Undo ')
+  // Undo unwinds the entry a screen at a time (the out, the trajectory, the
+  // over-limit prompt, the kind sheet, the landing): it is pressed, and a
+  // sheet standing over it cancelled, until the play is gone. The web presses
+  // Undo by CSS: the rig's tap waits for the page to settle, and the
+  // trajectory toast never does.
+  const undo = async (): Promise<void> => {
+    if (f.app.web != null) await f.app.m.tapOn({ css: '[aria-label^="Undo "]' })
+    else await f.tapMatching(/^Undo /)
+  }
+  const entering = async (): Promise<boolean> =>
+    (await f.showing(/^Drag up and down for ball trajectory/)) ||
+    (await f.showing(/^Drag where the ball was hit/)) ||
+    (await f.showing('Confirm Home Run')) ||
+    (await f.showing('Over the fence'))
+  await undo()
   await f.gone(NOTICE_HR)
+  for (let step = 0; step < 8; step++) {
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    if (
+      (await f.showing('Confirm Home Run')) ||
+      (await f.showing('Over the fence'))
+    )
+      await f.tap('Cancel')
+    else if (await entering()) await undo()
+    else break
+  }
+  expect(await entering(), 'the second home run undone').equals(false)
+  await f.shown('Visitors C HR 1/1')
   await ctx.checkpoint('hr-undo', {
     expect: [
       { text: '^Visitors C HR 1/1$' },
@@ -144,9 +187,9 @@ async function homeRunLimit(
   await f.frame(frameName(ctx, 'hr-undo-after.png'))
 
   await overLimit()
-  await f.tap('Confirm Home Run')
-  await f.shown(NOTICE_HR)
-  await f.tap('scoring-rule-notice-done')
+  await confirmOverLimit(f)
+  // Done by its test id, as the checkpoint finds it: it carries no label.
+  await f.app.m.tapOn({ id: 'scoring-rule-notice-done' })
   await f.gone(NOTICE_HR)
   await ctx.checkpoint('notice-done', {
     expect: [
@@ -219,7 +262,7 @@ async function runLimit(
   // The walk that forces the fifth run home.
   for (const pitch of WALK) {
     expect(pitch).deep.equals({ type: 'pitch', call: 'B' })
-    await f.tap('Ball')
+    await pitchBall(sw, f, 'cVsA')
   }
   await f.shown(NOTICE_RUNS)
   await ctx.checkpoint('run-limit-notice', {
@@ -235,6 +278,31 @@ async function runLimit(
     }
   })
   await f.frame(frameName(ctx, 'run-limit-notice-after.png'))
+}
+
+/**
+ * Taps Ball once and waits for the pitch to be stored. Ball stands disabled
+ * for a moment after a pitch: a tap refused as not actionable pressed
+ * nothing, so it is made again.
+ */
+async function pitchBall(
+  sw: SoftballWorld,
+  f: SoftballField,
+  game: GameKey
+): Promise<void> {
+  const before = (await board(sw, game)).balls
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await f.tap('Ball')
+      break
+    } catch (error) {
+      if (attempt >= 5) throw error
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+  await eventually(async () => {
+    expect((await board(sw, game)).balls, 'the ball stored').not.equals(before)
+  }, 20000)
 }
 
 /** Step 4: `aVsB`'s choices sheet, its card, toast, refusal and answer. */

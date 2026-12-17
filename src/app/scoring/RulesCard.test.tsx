@@ -239,6 +239,15 @@ describe('the rules card', function () {
     for (const row of rows) {
       expect(row.getAttribute('role')).not.equals('button')
       expect(parseFloat(getComputedStyle(row).minHeight)).at.least(48)
+      // A long value never crushes its label: both grow from no basis, so
+      // each takes half the row.
+      for (const side of row.children) {
+        const style = getComputedStyle(side)
+        expect([style.flexGrow, parseFloat(style.flexBasis)]).deep.equals([
+          '1',
+          0
+        ])
+      }
     }
     expect(
       rows.some(row => row.getAttribute('aria-label') === 'Stealing: No')

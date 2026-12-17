@@ -54,9 +54,40 @@ async function closeMore(f: SoftballField): Promise<void> {
   if (backdrop == null) {
     await f.tap('Dismiss More')
   } else {
-    await f.app.point(backdrop.x + backdrop.width / 2, backdrop.y + 40)
+    // Clear of the menu (left) and of an iPhone's status bar (top).
+    await f.app.point(
+      backdrop.x + backdrop.width * 0.85,
+      backdrop.y + backdrop.height * 0.2
+    )
   }
   await f.gone('Illegal Pitch')
+}
+
+/**
+ * Drags first's runner to `decision` until its reason sheet shows `reason`.
+ * A drag made while the play just scored still settles moves nothing (the
+ * runner stays on first, no sheet), so it is made again, at most three times,
+ * once the stored board reads the runner still on first.
+ */
+async function dragFirst(
+  sw: SoftballWorld,
+  f: SoftballField,
+  decision: 'Safe' | 'Out',
+  reason: string
+): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    await dropRunner(f.runnerField(), 1, decision)
+    try {
+      await f.shown(reason, 8000)
+      return
+    } catch (error) {
+      if (attempt >= 3) throw error
+      expect(
+        (await board(sw, 'cVsC')).first,
+        'the runner still on first'
+      ).equals(true)
+    }
+  }
 }
 
 /** Step 1: the rules card, All rules and the 1-1 count. */
@@ -83,8 +114,11 @@ async function rulesCard(
   await f.frame(frameName(ctx, 'rules-card-after.png'))
   await f.tap('All rules')
   await f.shown('Game length')
-  for (const group of ['Home runs', 'Count'])
+  // The list is taller than a phone: each group is scrolled to before it is read.
+  for (const group of ['Home runs', 'Count']) {
+    await f.app.reach(group)
     expect(await f.showing(group), `All rules lists ${group}`).equals(true)
+  }
   await f.frame(frameName(ctx, 'all-rules-after.png'))
   await f.app.reach('Stats')
   await f.shown('Stats')
@@ -138,7 +172,9 @@ async function courtesyFoul(
     }
   })
   await f.frame(frameName(ctx, 'history-foul-out-after.png'))
-  await f.tap('Dismiss scoring history')
+  // The backdrop fills the screen and the history's rows stand over its
+  // centre, so it is pressed near its top, clear of the rows.
+  await f.app.m.tapOn({ point: '50%,8%' })
   await f.gone('Dismiss scoring history')
 }
 
@@ -188,8 +224,7 @@ async function menusAndRunners(
 
   await single(sw, f)
   // To second: the reasons a safe advance may have, with no steal.
-  await dropRunner(f.runnerField(), 1, 'Safe')
-  await f.shown('Throwing Error')
+  await dragFirst(sw, f, 'Safe', 'Throwing Error')
   await ctx.checkpoint('advance-reasons', {
     expect: [
       { text: '^Throwing Error$' },
@@ -202,8 +237,7 @@ async function menusAndRunners(
   await f.gone('Throwing Error')
   await expectBoard(sw, { first: true, outs: 1 })
   // Off first and out: Left Base Early, never Picked Off.
-  await dropRunner(f.runnerField(), 1, 'Out')
-  await f.shown('Left Base Early')
+  await dragFirst(sw, f, 'Out', 'Left Base Early')
   await ctx.checkpoint('out-reasons', {
     expect: [
       { text: '^Left Base Early$' },

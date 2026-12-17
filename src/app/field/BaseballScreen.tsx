@@ -752,6 +752,7 @@ export function BaseballScreen(props: BaseballScreenProps): React.ReactElement {
                         : `Undo ${props.historyLabel}`
                     }
                     ref={undoButton}
+                    testID="scoring-undo"
                     disabled={props.historyLabel == null}
                     delayLongPress={500}
                     onPressIn={handleUndoPressIn}

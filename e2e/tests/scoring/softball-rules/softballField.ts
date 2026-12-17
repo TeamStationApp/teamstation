@@ -266,7 +266,7 @@ export async function openSoftballField(
       return (await web.page.evaluate(
         `(() => {
           const re = new RegExp(${scriptLiteral(pattern.source)})
-          return [...document.querySelectorAll('[aria-label], span, div')]
+          return [...document.querySelectorAll('[aria-label], span, div, [role="heading"], h1, h2, h3, h4, h5, h6')]
             .filter(n => n.getClientRects().length > 0 &&
               getComputedStyle(n).visibility !== 'hidden')
             .map(n => n.getAttribute('aria-label') ??
@@ -347,7 +347,9 @@ export async function openSoftballField(
     return label!
   }
   const frame: SoftballField['frame'] = async name => {
-    await m.waitForAnimationToEnd({ timeout: 3000 })
+    // A web page whose field or toast keeps moving never settles: the frame
+    // is taken anyway, as the checkpoint before it has already passed.
+    await m.waitForAnimationToEnd({ timeout: 3000 }).catch(() => undefined)
     await m.takeScreenshot({ path: ctx.artifact(name) })
   }
   const projector: SoftballField['projector'] = async () => {
@@ -444,17 +446,33 @@ export async function openSoftballField(
   const holdUndo: SoftballField['holdUndo'] = async () => {
     if (web != null) {
       await m.longPressOn({ css: '[aria-label^="Undo "]', duration: 1100 })
-    } else {
-      const undo = (await app.nodes()).find(n =>
-        (n.text ?? n.accessibilityText ?? '').startsWith('Undo ')
-      )?.bounds
-      if (undo == null) throw new Error('No Undo to hold')
-      await m.tapOnPoint({
-        x: Math.round(undo.x + undo.width / 2),
-        y: Math.round(undo.y + undo.height / 2),
-        longPress: true,
-        duration: 650
-      })
+      await shown('Dismiss scoring history')
+      return
+    }
+    // A hold that lands while the Undo strip still moves is read as a tap:
+    // the strip at rest is held again, up to three times.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await m.waitForAnimationToEnd({ timeout: 3000 })
+      if (attempt === 0) {
+        // Maestro's own hold on the strip, found by its label.
+        await m.longPressOn({ text: 'Undo .*' })
+      } else {
+        const undo = (await app.nodes()).find(
+          n =>
+            (n.accessibilityText ?? n.text ?? '').startsWith('Undo ') &&
+            n.bounds != null
+        )?.bounds
+        if (undo == null) throw new Error('No Undo to hold')
+        await m.tapOnPoint({
+          x: Math.round(undo.x + undo.width / 4),
+          y: Math.round(undo.y + undo.height / 2),
+          longPress: true,
+          duration: 1200
+        })
+      }
+      await m.waitForAnimationToEnd({ timeout: 3000 })
+      if (await showing('Dismiss scoring history')) return
+      if (await showing(/^Tap event to assign a tag/)) return
     }
     await shown('Dismiss scoring history')
   }
