@@ -33,7 +33,7 @@ import { focus, tapCss, until } from '../../../rigs/umpires/web'
  * season list's upper right, a reorder mode with grips, a red Cancel and a
  * Save, a drag that Cancel undoes and Save keeps (stored as 1, 2, 3), the
  * schedule's Season 1→9 and 9→1 sorts following it, and the same order made
- * from the keyboard. At phone width with touch, on twelve seasons (E10): a
+ * from the keyboard. At phone width with touch, on sixteen seasons (E10): a
  * swipe on a season scrolls the page, a long press or the grip lifts it, the
  * page holds still under it, and scrolls slowly at its top and bottom edges.
  */
@@ -200,7 +200,7 @@ export default defineHarness({
   faults: [],
   manual: false,
   scenarios: {
-    // E10 on the web: twelve seasons at phone width, by touch.
+    // E10 on the web: sixteen seasons at phone width, by touch.
     'hold-grip-and-edge-scroll': async ctx => {
       const world = await ctx.fixture('umpire-league')
       const order = await seedSeasons(ctx, world)

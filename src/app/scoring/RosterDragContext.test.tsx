@@ -1,15 +1,17 @@
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { type LayoutChangeEvent, Text } from 'react-native'
+import { type LayoutChangeEvent, Platform, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { mountAssessment } from '../../test/assessmentUiHarness'
 import {
   RosterDragGroup,
   type RosterPageScroll,
+  useRosterGesture,
   useRosterPageScroll
 } from './RosterDragContext'
+import type { RosterGesture } from './rosterGesture'
 
 let close: (() => Promise<void>) | undefined
 afterEach(async () => {
@@ -131,5 +133,135 @@ describe('a drag list’s page scroll', function () {
     await pause(200)
     expect(page().scroll.offset?.()).equals(left)
     expect(page().scrollProps.scrollEnabled).equals(true)
+  })
+
+  it('glides on the UI thread on the phone apps, within the page’s content', async function () {
+    const platform = Platform as { OS: string }
+    const previous = platform.OS
+    platform.OS = 'ios'
+    try {
+      const { page } = await mount()
+      await act(async () => {
+        page().setHeld(true)
+      })
+      // Held with no speed: the frame leaves the page where it is.
+      await pause(100)
+      expect(page().scroll.offset?.()).equals(0)
+      page().scroll.setVelocity?.(1500)
+      await pause(400)
+      const glided = page().scroll.offset?.() ?? 0
+      expect(glided).greaterThan(10)
+      // Taken to the content's end, it stops there.
+      page().scroll.scroll(5000)
+      expect(page().scroll.offset?.()).equals(1500)
+      await pause(100)
+      expect(page().scroll.offset?.()).equals(1500)
+      await act(async () => {
+        page().setHeld(false)
+      })
+    } finally {
+      platform.OS = previous
+    }
+  })
+})
+
+describe('a drag list without a page', function () {
+  /** Every component React drew under `node`, newest props first. */
+  function fibers(node: Element): Array<{
+    type: unknown
+    memoizedProps: Record<string, unknown> | null
+  }> {
+    const key = Object.keys(node).find(one => one.startsWith('__reactFiber'))!
+    interface Fiber {
+      type: unknown
+      memoizedProps: Record<string, unknown> | null
+      child: Fiber | null
+      sibling: Fiber | null
+      return: Fiber | null
+    }
+    let fiber = (node as unknown as Record<string, Fiber>)[key]
+    while (fiber.return != null) fiber = fiber.return
+    const all: Fiber[] = []
+    const visit = (one: Fiber | null): void => {
+      for (let child = one; child != null; child = child.sibling) {
+        all.push(child)
+        visit(child.child)
+      }
+    }
+    visit(fiber)
+    return all
+  }
+
+  it('measures where it is drawn when laid out, and draws a lifted card from there', async function () {
+    let engine: RosterGesture | undefined
+    function Rows(): React.ReactElement {
+      engine = useRosterGesture()
+      return <Text testID="rows">Rows</Text>
+    }
+    close = await mountAssessment(
+      <RosterDragGroup>
+        <Rows />
+      </RosterDragGroup>
+    )
+    const rows = document.querySelector('[data-testid="rows"]')!
+    const group = fibers(rows).find(
+      one =>
+        one.type === View &&
+        one.memoizedProps?.collapsable === false &&
+        typeof one.memoizedProps?.onLayout === 'function'
+    )!
+    // The group's box, where JSDOM lays nothing out.
+    const box = rows.parentElement!
+    const at = (x: number, y: number): DOMRect => {
+      const rect: Pick<
+        DOMRect,
+        'x' | 'y' | 'left' | 'top' | 'width' | 'height'
+      > = { x, y, left: x, top: y, width: 300, height: 200 }
+      return rect as DOMRect
+    }
+    box.getBoundingClientRect = () => at(12, 40)
+    await act(async () => {
+      ;(group.memoizedProps!.onLayout as () => void)()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    engine!.sources.set('card', {
+      measure: async () => ({ x: 20, y: 60, width: 100, height: 40 }),
+      content: <Text>Lifted</Text>
+    })
+    // A lift publishes a preview, which measures the group again: where it
+    // has not moved, the card is drawn from the same corner.
+    await act(async () => {
+      engine!.begin(1, 'Card', { x: 30, y: 70 }, 'card')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await pause(20)
+    expect(
+      document.querySelector<HTMLElement>('[data-testid="Roster dragged card"]')
+        ?.style.left
+    ).equals(`${30 - 12 - 10}px`)
+    await act(async () => {
+      engine!.cancel()
+    })
+    // Where the page has moved it since, from its new corner.
+    box.getBoundingClientRect = () => at(16, 44)
+    engine!.sources.set('card', {
+      measure: async () => ({ x: 20, y: 60, width: 100, height: 40 }),
+      content: <Text>Lifted</Text>
+    })
+    await act(async () => {
+      engine!.begin(1, 'Card', { x: 30, y: 70 }, 'card')
+      await new Promise(resolve => setTimeout(resolve, 20))
+    })
+    await pause(20)
+    const lifted = document.querySelector<HTMLElement>(
+      '[data-testid="Roster dragged card"]'
+    )
+    expect(lifted?.textContent).equals('Lifted')
+    // At the grab point, from the group's measured corner.
+    expect(lifted?.style.left).equals(`${30 - 16 - 10}px`)
+    expect(lifted?.style.top).equals(`${70 - 44 - 10}px`)
+    await act(async () => {
+      engine!.cancel()
+    })
   })
 })

@@ -226,11 +226,19 @@ export async function webEdgeSteps(
   expect(start.max, `the page is long enough to scroll`).greaterThan(100)
 
   // 1: a swipe that starts on a name scrolls the page, and moves nothing.
+  // A finger's swipe: eight moves of 20 px a frame apart, well inside the
+  // long press, as a touch screen reports one. Two jumps of 80 px sent
+  // back to back with the lift straight after were often over before the
+  // browser began its scroll, and left the page where it was.
+  await sleep(500)
   const swipeFrom = body(start.rows[2])
   await down(swipeFrom)
-  await move({ x: swipeFrom.x, y: swipeFrom.y - 160 }, 2)
+  for (let i = 1; i <= 8; i++) {
+    await move({ x: swipeFrom.x, y: swipeFrom.y - 20 * i }, 1)
+    await sleep(16)
+  }
   await up()
-  await sleep(500)
+  await sleep(700)
   const swiped = await state(web, list, n)
   await ctx.checkpoint(
     'swipe-scrolls',
@@ -452,6 +460,8 @@ export async function webEdgeSteps(
 interface Shown {
   rows: Array<{ id: string; box: Box }>
   page: Box
+  /** The top of the tab bar floating over the page's foot, when there is one. */
+  floor?: number
   /** The whole screen: the hierarchy's root. */
   screen: Box
 }
@@ -481,7 +491,10 @@ async function shown(m: Phone, list: EdgeList, ids: string[]): Promise<Shown> {
     .filter((b): b is Box => b != null)
     .reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a))
   const page = pageNode?.bounds ?? screen
-  return { rows, page, screen }
+  const floor = nodes.find(
+    node => node.id?.endsWith('tab-bar-capsule') === true && node.bounds != null
+  )?.bounds?.y
+  return { rows, page, screen, floor }
 }
 
 /** The rows wholly inside the page, top to bottom. */
@@ -704,12 +717,38 @@ export async function phoneEdgeSteps(
     await savedAs(list, order, 'the grip drop')
 
     // 4: held a row's height inside the page's edge, then in its 12 px band,
-    // then past it where the window allows: dropped back in the band, the
-    // row lands below (or above) every row that was in view at the lift.
-    const edge = async (side: 'bottom' | 'top', end: Box): Promise<void> => {
+    // then past it where the window allows, and dropped back inside the
+    // band: the row lands below (or above) every row that was in view at
+    // the lift. One stroke cannot read where the glide left the page, so the
+    // drop must hold for any glide from none to the most the hold gives:
+    // the finger lets go 0.6 of a row inside the edge, where it stays over
+    // the list for that whole range. Below the lifted row the rows close up
+    // by its height and the card gap, so with no glide at all the finger is
+    // already past the row partly hidden at the lift; each row of glide
+    // carries it one row further. The list is long enough (the spec's
+    // seeding) that the most glide still leaves the finger on a row.
+    const edge = async (side: 'bottom' | 'top'): Promise<void> => {
       const s = await shown(m, list, order)
       const visible = inPage(s)
-      const pick = visible[Math.floor(visible.length / 2)]
+      // The row nearest the edge whose centre a finger can press: clear of
+      // the glass header and of the floating tab bar, which would take the
+      // press. The stroke's way to the edge stays short, and the hold long.
+      const pressable = visible.filter(r => {
+        const y = r.box.y + r.box.height / 2
+        return (
+          y > s.screen.y + s.screen.height * 0.13 + 20 &&
+          y < (s.floor ?? s.screen.y + s.screen.height * 0.8) - 40
+        )
+      })
+      const among = pressable.length > 0 ? pressable : visible
+      const pick =
+        side === 'bottom'
+          ? among[among.length - 1].id === visible[visible.length - 1].id
+            ? among[Math.max(0, among.length - 2)]
+            : among[among.length - 1]
+          : among[0].id === visible[0].id
+            ? among[Math.min(among.length - 1, 1)]
+            : among[0]
       const reached =
         side === 'bottom'
           ? order.indexOf(visible[visible.length - 1].id)
@@ -728,24 +767,19 @@ export async function phoneEdgeSteps(
         (side === 'bottom' ? list.past.bottom : list.past.top) &&
         room > rowH * 0.5 + 4
       if (!past) lines.push(`${side}: no room past the page's edge on screen`)
-      // Dropped back inside the band, onto a row: where the glide stops at
-      // the page's end, onto the end row (`end`), which can stand well inside.
-      // Only a list that ends the page (within three rows of its edge) has
-      // the glide stop at it. Below a lifted row the rows close up by its
-      // height and the card gap; above it, nothing moves.
-      const closed = side === 'bottom' ? rowH * 1.25 : 0
-      const endsPage =
-        side === 'bottom'
-          ? end.y + end.height > edgeY - rowH * 3
-          : end.y < edgeY + rowH * 3
-      const dropY = !endsPage
-        ? edgeY - sign * rowH * 0.6
-        : side === 'bottom'
-          ? Math.min(edgeY - rowH * 0.6, end.y - closed + end.height * 0.7)
-          : Math.max(edgeY + rowH * 0.6, end.y + end.height * 0.3)
+      const dropY = edgeY - sign * rowH * 0.6
       const inside = { x: p.x, y: edgeY - sign * rowH, pause: 250 }
-      // About a row's glide (38 dp/s); past the edge, faster, for less.
-      const band = { x: p.x, y: edgeY - sign * 3, pause: past ? 1000 : 2500 }
+      // The glide under a finger held 3 px inside the screen's edge runs
+      // from 38 dp/s, where the page reaches that edge, to about four times
+      // that where the page stops short of it (a phone's gesture bar), so
+      // the hold is sized to the window each end leaves the drop: towards
+      // the end the finger lets go well inside the list, and only a long
+      // glide carries it off the last row (2.5 s); towards the start it
+      // must glide more than a row before the drop lands above the view
+      // (3.5 s). Past the edge, faster, for less. The stroke, hold included,
+      // stays under Mason's 6.5 s.
+      const hold = past ? 1000 : side === 'bottom' ? 2500 : 3500
+      const band = { x: p.x, y: edgeY - sign * 3, pause: hold }
       const beyond = { x: p.x, y: edgeY + sign * rowH * 0.5, pause: 750 }
       const drawn = heldStroke([
         { x: p.x, y: p.y },
@@ -760,11 +794,22 @@ export async function phoneEdgeSteps(
         duration: drawn.duration
       })
       await sleep(1000)
+      after = await shown(m, list, order)
       await commit()
       const saved = await changedFrom(list, order)
       const index = saved.indexOf(pick.id)
+      // How far the page glided, from a row on screen at the lift and
+      // after it whose place the drop did not change.
+      const glided = s.rows
+        .filter(r => r.id !== pick.id)
+        .map(r => {
+          const now = after.rows.find(a => a.id === r.id)?.box.y
+          const same = saved.indexOf(r.id) === order.indexOf(r.id)
+          return now == null || !same ? undefined : r.box.y - now
+        })
+        .find(dy => dy != null)
       lines.push(
-        `${side}: held at ${Math.round(edgeY - sign * 3)}, let go at ${Math.round(dropY)} (the end row ${Math.round(end.y)}–${Math.round(end.y + end.height)})`,
+        `${side}: held at ${Math.round(edgeY - sign * 3)} for ${band.pause} ms, let go at ${Math.round(dropY)} (stroke ${drawn.duration + 900} ms); the page glided ${glided == null ? 'by an unread amount' : `${Math.round(sign * glided)} px`}`,
         `${side}: ${list.noun} ${order.indexOf(pick.id) + 1} dropped at ${index + 1}; ${side === 'bottom' ? 'last' : 'first'} in view at the lift ${reached + 1}`
       )
       if (side === 'bottom')
@@ -772,12 +817,10 @@ export async function phoneEdgeSteps(
       else expect(index, 'dropped above what was in view').lessThan(reached)
       order = saved
     }
-    let end = await atEnd(order[order.length - 1], 'bottom')
     await bring(order[0], 'top')
-    await edge('bottom', end)
-    end = await atEnd(order[0], 'top')
+    await edge('bottom')
     await atEnd(order[order.length - 1], 'bottom')
-    await edge('top', end)
+    await edge('top')
   }).finally(log)
   await ctx.checkpoint(
     'edge-scrolls',

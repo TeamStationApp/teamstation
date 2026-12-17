@@ -9,7 +9,7 @@ import { phoneEdgeSteps } from '../../../rigs/league/edgeDrag'
 import { seasonList, seedSeasons } from '../../../rigs/umpires/seasonEdge'
 
 /**
- * The league's season priorities on the phone app, twelve seasons long
+ * The league's season priorities on the phone app, sixteen seasons long
  * (E10): in reorder mode a swipe that starts on a season scrolls the page; a
  * long press lifts a season, the page holding still while it is held; the
  * grip lifts one at once; and a held season taken to within 12 px of the
@@ -63,7 +63,7 @@ export default defineHarness({
       await openInApp(m, appId, appLink(order.path))
       await m.assertVisible({ id: 'season-priority-sort', timeout: 20000 })
       await m.tapOn({ id: 'season-priority-sort' })
-      // Reorder mode: Cancel beside the heading (Save is below twelve rows).
+      // Reorder mode: Cancel beside the heading (Save is below sixteen rows).
       await m.assertVisible({ text: '^Cancel$', timeout: 10000 })
       await phoneEdgeSteps(
         ctx,

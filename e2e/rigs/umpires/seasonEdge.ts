@@ -10,7 +10,11 @@ import { insert, newId, stackSql } from './seed'
 import { moved } from './session'
 import { reveal, tapCss, until, type Web } from './web'
 
-/** Eleven invented seasons after Demo Regular: twelve in all. */
+/**
+ * Fifteen invented seasons after Demo Regular: sixteen in all, so a held
+ * season carried to the bottom edge on a tall phone still has rows below
+ * what was in view to land on, however far the page glides under it.
+ */
 const NAMES = [
   'Fall Minors',
   'Spring Majors',
@@ -22,10 +26,14 @@ const NAMES = [
   'Fall Juniors',
   'Spring Seniors',
   'Summer Minors',
-  'Winter Majors'
+  'Winter Majors',
+  'Winter Seniors',
+  'Fall Clinic',
+  'Spring Clinic',
+  'Summer Clinic'
 ]
 
-/** Demo League with twelve current seasons. */
+/** Demo League with sixteen current seasons. */
 export interface SeasonOrder {
   /** The league's requirements page. */
   path: string
