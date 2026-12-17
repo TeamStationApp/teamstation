@@ -9,7 +9,10 @@ import { GuidanceDetail } from '../scoring/GuidanceDetail'
 import { changeTheme, ThemeProvider } from '../theme/ThemeContext'
 import { tsBallpark } from '../theme/tsBallpark'
 import { tsDark } from '../theme/tsDark'
-import { useMotionPreference } from './useMotionPreference'
+import {
+  resetMotionPreference,
+  useMotionPreference
+} from './useMotionPreference'
 
 const query = AccessibilityInfo.isReduceMotionEnabled
 const subscribe = AccessibilityInfo.addEventListener
@@ -49,6 +52,7 @@ afterEach(async () => {
   root = undefined
   AccessibilityInfo.isReduceMotionEnabled = query
   AccessibilityInfo.addEventListener = subscribe
+  resetMotionPreference()
 })
 describe('live motion preference and guidance shadow', () => {
   it('honors the initial setting and later events without a stale initial response winning', async () => {
@@ -161,5 +165,86 @@ describe('live motion preference and guidance shadow', () => {
       })
       root = undefined
     }
+  })
+  it('watches once for every view: one subscription and one query, however many mount', async () => {
+    let subscriptions = 0
+    removed = 0
+    AccessibilityInfo.addEventListener = (_name, listener) => {
+      subscriptions++
+      changed = listener as (value: boolean) => void
+      return {
+        remove: () => {
+          removed++
+        }
+      }
+    }
+    let queries = 0
+    AccessibilityInfo.isReduceMotionEnabled = async () => {
+      queries++
+      return false
+    }
+    let renders = 0
+    function Row(): React.ReactElement {
+      renders++
+      return <i>{String(useMotionPreference())}</i>
+    }
+    const rows = (n: number): React.ReactElement => (
+      <>
+        {Array.from({ length: n }, (_, at) => (
+          <Row key={at} />
+        ))}
+      </>
+    )
+    await mount(rows(20))
+    expect([subscriptions, queries]).deep.equals([1, 1])
+    expect(host.textContent).equals('false'.repeat(20))
+    // Rows mounted beside them read the shared answer on their first render:
+    // no query, no listener, no second render (each of the 30 renders once).
+    renders = 0
+    await mount(rows(30))
+    expect([subscriptions, queries]).deep.equals([1, 1])
+    expect(renders).equals(30)
+    expect(host.textContent).equals('false'.repeat(30))
+    // One change reaches every view.
+    await act(async () => {
+      changed(true)
+    })
+    expect(host.textContent).equals('true'.repeat(30))
+    // The last one gone lets go of the subscription.
+    await act(async () => {
+      root!.unmount()
+    })
+    root = undefined
+    expect(removed).equals(1)
+  })
+  it('watches through functions a test puts in place while views are mounted', async () => {
+    observe()
+    AccessibilityInfo.isReduceMotionEnabled = async () => false
+    await mount(
+      <>
+        <Probe key="a" />
+      </>
+    )
+    expect(host.textContent).equals('false')
+    const first = changed
+    AccessibilityInfo.isReduceMotionEnabled = async () =>
+      await new Promise<boolean>(() => {})
+    await mount(
+      <>
+        <Probe key="a" />
+        <Probe key="b" />
+      </>
+    )
+    // The old watch is let go; the new one has not answered yet.
+    expect(removed).equals(1)
+    expect(host.textContent).equals('truetrue')
+    await act(async () => {
+      first(false)
+    })
+    expect(host.textContent).equals('truetrue')
+    await act(async () => {
+      changed(false)
+    })
+    expect(host.textContent).equals('falsefalse')
   })
 })

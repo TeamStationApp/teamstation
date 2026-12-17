@@ -1,5 +1,18 @@
-import React, { useState } from 'react'
-import { type LayoutChangeEvent, Pressable, Text, View } from 'react-native'
+import React, { memo, useEffect, useState } from 'react'
+import {
+  type GestureResponderEvent,
+  type LayoutChangeEvent,
+  Pressable,
+  type StyleProp,
+  Text,
+  View,
+  type ViewStyle
+} from 'react-native'
+import Animated, {
+  interpolateColor,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { SearchResult } from '../../common/search/types'
 import {
@@ -16,6 +29,29 @@ import { GroupEmblem } from './GroupEmblem'
 import { PersonAffiliationLine } from './PersonAffiliationLine'
 import { PersonEmblem } from './PersonEmblem'
 import { RemoveBadge } from './RemoveBadge'
+import { useStateMotion } from './stateMotion'
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable)
+
+/**
+ * `color` with no alpha, so a fill fading in from nothing stays its own hue
+ * rather than passing through a grey. A colour it cannot read is
+ * `transparent`.
+ */
+export function clearOf(color: string): string {
+  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(color)?.[1]
+  if (hex != null) {
+    const full =
+      hex.length === 3
+        ? hex.replace(/./g, digit => digit + digit)
+        : hex.slice(0, 6)
+    const [r, g, b] = [0, 2, 4].map(at => parseInt(full.slice(at, at + 2), 16))
+    return `rgba(${r}, ${g}, ${b}, 0)`
+  }
+  const rgb = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i.exec(color)
+  if (rgb != null) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, 0)`
+  return 'transparent'
+}
 
 const KIND_LABELS = {
   league: 'League',
@@ -103,8 +139,12 @@ export function nameLines(
  * chevron: a press on it calls `onAdd`, and one already chosen draws
  * `remove`'s red X in the chevron's place, which only removes. `selected`
  * marks the row a keyboard has picked.
+ *
+ * The row is memoized, and each handler is given the row's `result`, so a
+ * list can pass one handler for every row and a keystroke that leaves a
+ * result as it was draws that row again not at all.
  */
-export function SearchResultRow({
+export const SearchResultRow = memo(function SearchResultRow({
   result,
   accessibilityLabel,
   onPress,
@@ -120,22 +160,22 @@ export function SearchResultRow({
   result: SearchResult
   accessibilityLabel: string
   /** Opens the result; with `onAdd`, the row adds it instead. */
-  onPress?: () => void
+  onPress?: (result: SearchResult) => void
   /** The Follow pill's state; null or absent draws none. */
   follow?: 'follow' | 'following' | null
   followBusy?: boolean
-  onToggleFollow?: () => void
+  onToggleFollow?: (result: SearchResult) => void
   /** Whether the kind pill shows: false for a search of one kind. */
   kindPill?: boolean
   /** Chooses the result: what a press on the row does, with no chevron. */
-  onAdd?: () => void
+  onAdd?: (result: SearchResult) => void
   /** A red X in the chevron's place, for one already chosen. */
   remove?: {
     accessibilityLabel: string
     onPress: () => void
     disabled?: boolean
   }
-  /** Picked by the keyboard: drawn in the pressed fill. */
+  /** Picked by the keyboard: drawn in the pressed fill, which fades in. */
   selected?: boolean
   /** The row's own target takes no press. */
   disabled?: boolean
@@ -149,6 +189,8 @@ export function SearchResultRow({
       ? null
       : result.cityLine
   const choosing = onAdd != null || remove != null
+  const press = onAdd ?? onPress
+  const Target = choosing || selected ? FadingTarget : PlainTarget
   const following = follow === 'following'
   // The name's first line's width, and each run of its first words on one
   // line, measured by hidden copies.
@@ -177,16 +219,19 @@ export function SearchResultRow({
   } as const
   return (
     <Card flush testID="search-result-row">
-      <Pressable
-        accessibilityRole="button"
+      <Target
         accessibilityLabel={accessibilityLabel}
-        aria-selected={selected ? true : undefined}
+        selected={selected}
         disabled={disabled}
-        onPress={onAdd ?? onPress}
-        style={({ pressed }) => [
-          styles.target,
-          (pressed || selected) && styles.pressed
-        ]}
+        onPress={
+          press == null
+            ? undefined
+            : () => {
+                press(result)
+              }
+        }
+        style={styles.target}
+        lit={theme.highlightRowActiveBackground}
       />
       <View style={[styles.row, styles.through]}>
         <View {...drawn} style={styles.inert}>
@@ -243,7 +288,7 @@ export function SearchResultRow({
                     labelStyle={styles.followLabel}
                     hitSlop={FOLLOW_SLOP}
                     onPress={() => {
-                      onToggleFollow?.()
+                      onToggleFollow?.(result)
                     }}
                   />
                 )}
@@ -321,6 +366,89 @@ export function SearchResultRow({
       </View>
     </Card>
   )
+})
+
+interface TargetProps {
+  accessibilityLabel: string
+  selected: boolean
+  disabled: boolean
+  onPress: ((event: GestureResponderEvent) => void) | undefined
+  style: StyleProp<ViewStyle>
+  /** The pressed fill. */
+  lit: string
+}
+
+/**
+ * The open target of a row that only opens, as rows have always pressed: the
+ * fill while it is held, with nothing animated, so a long list of them mounts
+ * no animated view, mapper or motion preference.
+ */
+function PlainTarget({
+  accessibilityLabel,
+  selected,
+  disabled,
+  onPress,
+  style,
+  lit
+}: TargetProps): React.ReactElement {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      aria-selected={selected ? true : undefined}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [style, pressed && { backgroundColor: lit }]}
+    />
+  )
+}
+
+/**
+ * The target of a row that chooses, or one a keyboard picks: the pressed
+ * fill eases in and out on the UI thread, held down or picked
+ * (`ui-state-animation`).
+ */
+function FadingTarget({
+  accessibilityLabel,
+  selected,
+  disabled,
+  onPress,
+  style,
+  lit
+}: TargetProps): React.ReactElement {
+  const motion = useStateMotion()
+  const held = useSharedValue(0)
+  const picked = useSharedValue(selected ? 1 : 0)
+  useEffect(() => {
+    const target = selected ? 1 : 0
+    // A row drawn as it should be starts no animation: a long list mounts
+    // many.
+    if (picked.value !== target) picked.value = motion.timing(target)
+  }, [selected, picked, motion])
+  const unlit = clearOf(lit)
+  const fill = useAnimatedStyle(() => ({
+    backgroundColor: interpolateColor(
+      Math.max(held.value, picked.value),
+      [0, 1],
+      [unlit, lit]
+    )
+  }))
+  return (
+    <AnimatedPressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      aria-selected={selected ? true : undefined}
+      disabled={disabled}
+      onPress={onPress}
+      onPressIn={() => {
+        held.value = motion.timing(1)
+      }}
+      onPressOut={() => {
+        held.value = motion.timing(0)
+      }}
+      style={[style, fill]}
+    />
+  )
 }
 
 /** The Follow pill's height, in rem: the compact kind pill's 20 points. */
@@ -340,7 +468,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
     bottom: 0,
     left: 0
   },
-  pressed: { backgroundColor: theme.highlightRowActiveBackground },
   through: { pointerEvents: 'box-none' as const },
   inert: { pointerEvents: 'none' as const },
   row: {

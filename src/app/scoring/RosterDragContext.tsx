@@ -58,6 +58,37 @@ export function useRosterGesture(): RosterGesture {
   if (value == null) throw new Error('RosterDrag requires RosterDragGroup')
   return value
 }
+/** Where a dragged card would land on a target, if over it. */
+export type RosterHover = false | 'before' | 'after' | 'row'
+/**
+ * Keeps `setHover` to where the engine's preview has this target: told by
+ * the engine of every preview, and setting state only when this target's
+ * hover changes, so nothing runs while no card is held.
+ */
+export function useRosterHover(
+  engine: RosterGesture,
+  token: string | undefined,
+  setHover: (hover: RosterHover) => void
+): void {
+  useEffect(() => {
+    let shown: RosterHover | undefined
+    const show = (preview: RosterPreview | null): void => {
+      const next: RosterHover =
+        token != null && preview?.target === token
+          ? (preview.edge ?? 'row')
+          : false
+      if (next === shown) return
+      shown = next
+      setHover(next)
+    }
+    show(engine.preview)
+    engine.listeners.add(show)
+    return () => {
+      engine.listeners.delete(show)
+    }
+  }, [engine, token, setHover])
+}
+
 export const measureRosterView = async (
   view: React.ComponentRef<typeof View> | null
 ): Promise<RosterRect> =>
@@ -457,14 +488,31 @@ export function RosterDragGroup({
       scale.value = 1
     }
   }, [reduced, scale])
+  // The edge scroll's tick runs only while a card is held: from the lift
+  // to the drop or cancel, so a group with nothing held runs no timer.
   useEffect(() => {
-    const timer = setInterval(() => {
-      engine.tick().catch(() => {
-        engine.cancel()
-      })
-    }, 80)
-    return () => {
+    let timer: ReturnType<typeof setInterval> | undefined
+    const stop = (): void => {
+      if (timer == null) return
       clearInterval(timer)
+      timer = undefined
+    }
+    const held = (now: boolean): void => {
+      if (!now) {
+        stop()
+        return
+      }
+      timer ??= setInterval(() => {
+        engine.tick().catch(() => {
+          engine.cancel()
+        })
+      }, 80)
+    }
+    engine.heldListeners.add(held)
+    if (engine.active != null) held(true)
+    return () => {
+      engine.heldListeners.delete(held)
+      stop()
       engine.cancel()
     }
   }, [engine])

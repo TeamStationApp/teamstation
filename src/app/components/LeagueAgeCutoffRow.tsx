@@ -62,85 +62,84 @@ export function LeagueAgeCutoffRow({
           setPage('edit')
         }}
       />
-      {page != null && (
-        <PickerDialog onClose={close}>
-          {page === 'calendar' ? (
-            <CalendarPicker
-              minYear={1}
-              keepDayOnYearChange
-              value={choice ?? suggestion}
-              onChoose={date => {
-                setChoice(date)
-                setPage('edit')
+      {/* Drawn while closed too, so it scales away when it closes. */}
+      <PickerDialog visible={page != null} onClose={close}>
+        {page === 'calendar' ? (
+          <CalendarPicker
+            minYear={1}
+            keepDayOnYearChange
+            value={choice ?? suggestion}
+            onChoose={date => {
+              setChoice(date)
+              setPage('edit')
+            }}
+            onCancel={() => {
+              setPage('edit')
+            }}
+          />
+        ) : (
+          <DialogStack>
+            <Text
+              accessibilityRole="header"
+              style={{
+                color: theme.primaryTextColor,
+                fontFamily: theme.boldTextFont
               }}
-              onCancel={() => {
-                setPage('edit')
-              }}
-            />
-          ) : (
-            <DialogStack>
-              <Text
-                accessibilityRole="header"
-                style={{
-                  color: theme.primaryTextColor,
-                  fontFamily: theme.boldTextFont
+            >
+              League age cutoff
+            </Text>
+            <Text style={{ color: theme.primaryTextColor }}>
+              This date sets league age for every draft in this league.
+            </Text>
+            <ListCard>
+              <ListRow
+                testID="league-age-cutoff-date"
+                title="Choose date"
+                detail={choice ?? 'Not set'}
+                disabled={busy}
+                onPress={() => {
+                  setPage('calendar')
                 }}
-              >
-                League age cutoff
-              </Text>
-              <Text style={{ color: theme.primaryTextColor }}>
-                This date sets league age for every draft in this league.
-              </Text>
-              <ListCard>
-                <ListRow
-                  testID="league-age-cutoff-date"
-                  title="Choose date"
-                  detail={choice ?? 'Not set'}
-                  disabled={busy}
-                  onPress={() => {
-                    setPage('calendar')
-                  }}
-                />
-                <ListRow
-                  testID="league-age-cutoff-suggest"
-                  title={'Use August 31, ' + suggestedYear}
-                  detail="Suggested baseball cutoff"
-                  disabled={busy}
-                  onPress={() => {
-                    setChoice(suggestion)
-                  }}
-                />
-                {choice != null && (
-                  <ListRow
-                    testID="league-age-cutoff-clear"
-                    title="Clear cutoff"
-                    disabled={busy}
-                    onPress={() => {
-                      setChoice(null)
-                    }}
-                  />
-                )}
-              </ListCard>
-              {error !== '' && (
-                <Text
-                  accessibilityRole="alert"
-                  style={{ color: theme.dangerColor }}
-                >
-                  {error}
-                </Text>
-              )}
-              <Button
-                testID="league-age-cutoff-save"
-                label="Save"
-                busy={busy}
-                disabled={choice === value}
-                onPress={save}
               />
-              <CancelAction disabled={busy} onPress={close} />
-            </DialogStack>
-          )}
-        </PickerDialog>
-      )}
+              <ListRow
+                testID="league-age-cutoff-suggest"
+                title={'Use August 31, ' + suggestedYear}
+                detail="Suggested baseball cutoff"
+                disabled={busy}
+                onPress={() => {
+                  setChoice(suggestion)
+                }}
+              />
+              {choice != null && (
+                <ListRow
+                  testID="league-age-cutoff-clear"
+                  title="Clear cutoff"
+                  disabled={busy}
+                  onPress={() => {
+                    setChoice(null)
+                  }}
+                />
+              )}
+            </ListCard>
+            {error !== '' && (
+              <Text
+                accessibilityRole="alert"
+                style={{ color: theme.dangerColor }}
+              >
+                {error}
+              </Text>
+            )}
+            <Button
+              testID="league-age-cutoff-save"
+              label="Save"
+              busy={busy}
+              disabled={choice === value}
+              onPress={save}
+            />
+            <CancelAction disabled={busy} onPress={close} />
+          </DialogStack>
+        )}
+      </PickerDialog>
     </>
   )
 }

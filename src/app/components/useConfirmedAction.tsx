@@ -1,10 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Button } from './Button'
 import { CancelAction } from './CancelAction'
 import { Modal } from './Modal'
+import { useLastDefined, usePresence, useStateMotion } from './stateMotion'
 
 export interface ConfirmedAction {
   title: string
@@ -17,10 +22,21 @@ export interface ConfirmedAction {
   accessibilityLabel?: string
   run: (current: () => boolean) => Promise<void>
 }
+export interface ConfirmedActionOptions {
+  /**
+   * Keeps the sheet drawn while it leaves: it slides up and back down while
+   * its backdrop fades, on the UI thread, and goes on showing what it asked
+   * until it has gone (`ui-state-animation`). Left out, the sheet is drawn
+   * while the action is open and the `Modal` slides it in and out itself.
+   */
+  keepDrawn?: boolean
+}
+
 /** One owner/visit, one confirmed write; obsolete responses cannot affect a new visit. */
 export function useConfirmedAction(
   owner: unknown,
-  identity: string
+  identity: string,
+  options: ConfirmedActionOptions = {}
 ): {
   open: (action: ConfirmedAction) => void
   busy: boolean
@@ -86,6 +102,15 @@ export function useConfirmedAction(
       }
     }
   }
+  const open = action?.visit === visit.current
+  const shown = useLastDefined(open ? action : undefined)
+  const motion = useStateMotion()
+  const present = usePresence(open)
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(open ? 1 : 0)
+  }, [open, dim, motion])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
   return {
     busy,
     open: next => {
@@ -95,7 +120,73 @@ export function useConfirmedAction(
       setAction({ ...next, visit: visit.current })
     },
     sheet:
-      action?.visit !== visit.current ? null : (
+      options.keepDrawn === true ? (
+        // The backdrop fades while the sheet slides up, and both go back the
+        // same way when it closes (`ui-state-animation`).
+        shown == null || !present ? null : (
+          <Modal
+            visible
+            transparent
+            animationType="none"
+            onRequestClose={close}
+          >
+            <View style={styles.scrim}>
+              <Animated.View style={[styles.behind, dimmed]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    shown.dismissLabel ?? 'Cancel confirmation'
+                  }
+                  disabled={busy}
+                  style={styles.fill}
+                  onPress={close}
+                />
+              </Animated.View>
+              {open && (
+                <Animated.View
+                  entering={motion.slideUp}
+                  exiting={motion.slideDown}
+                  style={styles.sheet}
+                  accessibilityLabel={shown.sheetLabel ?? 'Confirm change'}
+                >
+                  <Text style={styles.title}>{shown.title}</Text>
+                  <Text style={styles.detail}>{shown.detail}</Text>
+                  {error !== '' && (
+                    <Animated.Text
+                      entering={motion.entering}
+                      layout={motion.layout}
+                      accessibilityRole="alert"
+                      style={styles.error}
+                    >
+                      {error}
+                    </Animated.Text>
+                  )}
+                  <Animated.View layout={motion.layout}>
+                    <Button
+                      testID={shown.testID}
+                      label={shown.label}
+                      accessibilityLabel={shown.accessibilityLabel}
+                      color={theme.dangerColor}
+                      busy={busy}
+                      onPress={() => {
+                        confirm().catch(() => undefined)
+                      }}
+                    />
+                  </Animated.View>
+                  <Animated.View layout={motion.layout}>
+                    <CancelAction
+                      destructivePrimary
+                      label="Cancel"
+                      disabled={busy}
+                      onPress={close}
+                    />
+                  </Animated.View>
+                </Animated.View>
+              )}
+            </View>
+          </Modal>
+        )
+      ) : action?.visit !== visit.current ? null : (
         <Modal visible transparent animationType="slide" onRequestClose={close}>
           <View style={styles.scrim}>
             <Pressable
@@ -148,6 +239,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     backgroundColor: theme.overlayBackgroundColor
   },
+  fill: { flex: 1 },
   sheet: {
     width: '100%',
     maxWidth: theme.rem(36),
