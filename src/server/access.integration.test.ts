@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import type { Insertable, Kysely } from 'kysely'
+import { type Insertable, type Kysely, sql } from 'kysely'
 import { after, before, describe, it } from 'mocha'
 import { Pool } from 'pg'
 
@@ -36,7 +36,8 @@ import {
   rolesOnTeam,
   teamsPlayedOnNow,
   type VisibleScopes,
-  visibleScopes
+  visibleScopes,
+  withoutJit
 } from './access'
 import { onePerson } from './admin/people'
 import {
@@ -1516,6 +1517,23 @@ describe('mayViewFullNames', function () {
     expect(
       await fullNameReach(fixture.db, idOf('Bobby Cox'), { isAdmin: true })
     ).equals(undefined)
+  })
+
+  it('reads the reach with the planner’s JIT off, and leaves a caller’s transaction as it was', async function () {
+    const jitIn = async (db: Kysely<Database>): Promise<string> =>
+      (
+        await sql<{
+          jit: string
+        }>`select current_setting('jit') as jit`.execute(db)
+      ).rows[0].jit
+    expect(await withoutJit(fixture.db, jitIn)).equals('off')
+    await fixture.db.transaction().execute(async trx => {
+      await sql`set local jit = on`.execute(trx)
+      expect(await withoutJit(trx, jitIn)).equals('off')
+      const reach = await fullNameReach(trx, idOf('Dusty Baker'), about)
+      expect(reach?.has(idOf('Mookie Betts'))).equals(true)
+      expect(await jitIn(trx)).equals('on')
+    })
   })
 
   it('answers, for one person and many readers at once, what each reader’s own mayViewFullName does', async function () {

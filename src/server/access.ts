@@ -2000,6 +2000,10 @@ export async function mayViewFullNameOf(
  *
  * With `among`, only those of them it holds: the query returns the
  * intersection, not the whole reach.
+ *
+ * Planned without JIT (`withoutJit`): its recursive unions estimate millions
+ * of rows, so Postgres compiled the read, which takes a millisecond, for
+ * 1.8 s a call, and for over a minute on a loaded machine.
  */
 export async function fullNameReach(
   db: Kysely<Database>,
@@ -2019,7 +2023,7 @@ export async function fullNameReach(
   const divisions = ids('divisionIds')
   const teams = ids('teamIds')
   const levels = [...leagues, ...divisions, ...teams]
-  const { rows } = await sql<{ id: string }>`
+  const reachQuery = sql<{ id: string }>`
     with recursive
     parents as (
       select division_id, team_id from division_teams
@@ -2116,8 +2120,36 @@ export async function fullNameReach(
       select u.merged_into from users u join reach r on u.id = r.id
         where u.merged_into is not null
     )
-    select id from reach ${narrowed}`.execute(db)
+    select id from reach ${narrowed}`
+  const { rows } = await withoutJit(
+    db,
+    async trx => await reachQuery.execute(trx)
+  )
   return new Set(rows.map(row => row.id))
+}
+
+/**
+ * Runs `read` with the planner's JIT off: in a transaction of its own, or in
+ * the caller's, whose setting it puts back once `read` has finished. A read
+ * that fails leaves the caller's transaction to roll back, setting and all.
+ * Local to a transaction, it holds through a transaction-mode pooler, where a
+ * session's setting would not.
+ */
+export async function withoutJit<T>(
+  db: Kysely<Database>,
+  read: (db: Kysely<Database>) => Promise<T>
+): Promise<T> {
+  if (!db.isTransaction)
+    return await db.transaction().execute(async trx => {
+      await sql`select set_config('jit', 'off', true)`.execute(trx)
+      return await read(trx)
+    })
+  const { rows } = await sql<{ jit: string }>`
+    select current_setting('jit') as jit, set_config('jit', 'off', true)
+  `.execute(db)
+  const result = await read(db)
+  await sql`select set_config('jit', ${rows[0].jit}, true)`.execute(db)
+  return result
 }
 
 /** The levels whose people lists hold one person, as `peopleListLevels` reads them. */
