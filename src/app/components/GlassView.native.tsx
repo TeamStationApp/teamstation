@@ -10,6 +10,7 @@ import {
 import { useTheme } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { backdropOf } from './glassBackdrop'
+import { HandbackLayer } from './glassHandback'
 import type { GlassViewProps } from './glassViewProps'
 
 export type { GlassViewProps }
@@ -73,11 +74,22 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     subtleBlur = false,
     dark = false,
     bare = false,
+    bareFade,
     tint,
     ...rest
   } = props
   const appTheme = useTheme()
   const theme = dark ? tsDark : appTheme
+  // Handed back and forth with a band's pane: the material is kept once
+  // drawn and `bare` hides it by its opacity, eased for a handback.
+  const layer = (material: React.ReactElement): React.ReactNode =>
+    bareFade != null ? (
+      <HandbackLayer shown={!bare} fade={bareFade}>
+        {material}
+      </HandbackLayer>
+    ) : bare ? null : (
+      material
+    )
 
   // Android, asked to blur: the backdrop, blurred, under the web's tint.
   if (NativeBlur != null && androidBlur && !opaque) {
@@ -85,7 +97,7 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     const tint = processColor(theme.glassBackgroundColor)
     return (
       <View {...rest} style={style}>
-        {bare ? null : (
+        {layer(
           <NativeBlur
             style={StyleSheet.absoluteFill}
             blurRadius={subtleBlur ? 8 : blur}
@@ -106,6 +118,8 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     // `opaque` is somebody asking for a filled surface, so it always gets
     // one; `fallbackFill` is about a surface that is already on glass and
     // only wants the real thing.
+    // (A fill handed to a band's pane is held through a handback by its
+    // owner, `useHeldBare`.)
     const plain = bare || (!fallbackFill && !opaque)
     return (
       <View
@@ -125,7 +139,7 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
 
   return (
     <View {...rest} style={style}>
-      {bare ? null : (
+      {layer(
         <NativeGlass
           style={StyleSheet.absoluteFill}
           glassInteractive={interactive}

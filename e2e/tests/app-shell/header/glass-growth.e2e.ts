@@ -174,13 +174,19 @@ async function webFrame(
         ? { left: -Infinity, right: Infinity }
         : scroller.getBoundingClientRect()
     const hs = getComputedStyle(header)
-    const line =
-      pane.children.length > 1 ? pane.children[1].getBoundingClientRect() : null
+    // Layers a handback fades are kept once drawn and hidden by their
+    // opacity: shown is opaque, at rest.
+    const shown = function (node: Element | null): boolean {
+      return node !== null && parseFloat(getComputedStyle(node).opacity) > 0.99
+    }
+    const paneGlass = pane.children.length > 1 && shown(pane)
+    const line = paneGlass ? pane.children[1].getBoundingClientRect() : null
+    const headerLine = header.querySelector('[data-testid="app-header-line"]')
     const strip = header.querySelector(
       '[data-testid="app-header-sidebar-glass"]'
     )
     let sidebar = null
-    if (strip !== null) {
+    if (strip !== null && shown(strip.parentElement)) {
       const s = strip.getBoundingClientRect()
       const stripLine = strip.firstElementChild
       sidebar = {
@@ -215,8 +221,11 @@ async function webFrame(
       bandTop: b.top,
       bandBottom: b.bottom,
       headerFilter: hs.backdropFilter,
-      headerLine: parseFloat(hs.borderBottomWidth),
-      paneGlass: pane.children.length > 1,
+      headerLine:
+        shown(headerLine) && headerLine !== null
+          ? headerLine.getBoundingClientRect().height
+          : 0,
+      paneGlass,
       lineBottom: line === null ? null : line.bottom,
       sidebar,
       umpire
@@ -254,6 +263,49 @@ async function scrollTo(
         })
       }, 150)
     })
+  })
+}
+
+/**
+ * Samples, every frame for two seconds, the strongest opacity of any pill
+ * band's pane that holds glass, and the header's line's opacity: a handback
+ * started meanwhile is seen fading, or swapping in one frame.
+ */
+async function sampleHandback(page: Page): Promise<void> {
+  await page.evaluate(function () {
+    const samples: { pane: number[]; line: number[] } = { pane: [], line: [] }
+    ;(window as unknown as { handback: typeof samples }).handback = samples
+    const end = performance.now() + 2000
+    const step = function (): void {
+      let pane = 0
+      document
+        .querySelectorAll('[data-testid="pill-band-glass"]')
+        .forEach(function (node) {
+          if (node.children.length > 1)
+            pane = Math.max(pane, parseFloat(getComputedStyle(node).opacity))
+        })
+      const line = document.querySelector('[data-testid="app-header-line"]')
+      samples.pane.push(Math.round(pane * 100) / 100)
+      samples.line.push(
+        line === null
+          ? -1
+          : Math.round(parseFloat(getComputedStyle(line).opacity) * 100) / 100
+      )
+      if (performance.now() < end) requestAnimationFrame(step)
+    }
+    requestAnimationFrame(step)
+  })
+}
+
+/** What `sampleHandback` saw, once its two seconds are up. */
+async function handbackSamples(
+  page: Page
+): Promise<{ pane: number[]; line: number[] }> {
+  await new Promise(resolve => setTimeout(resolve, 2100))
+  return await page.evaluate(function () {
+    return (
+      window as unknown as { handback: { pane: number[]; line: number[] } }
+    ).handback
   })
 }
 
@@ -432,7 +484,10 @@ export default defineHarness({
       )
       const player = await until('the player’s band', async () => {
         const frame = await webFrame(page)
-        return frame != null && frame.bandTop > frame.headerBottom + 8
+        // Once the handback's fade has settled.
+        return frame != null &&
+          frame.bandTop > frame.headerBottom + 8 &&
+          frame.headerLine === 1
           ? frame
           : undefined
       })
@@ -444,7 +499,9 @@ export default defineHarness({
       expect(player.paneGlass, 'the player’s band at rest').equals(false)
       await prove(ctx, m, 'web-push-while-pinned-player.png')
       await ctx.checkpoint('player-header', { expect: [{ text: 'Back' }] })
-      // Back to the team, still pinned: the band carries the glass again.
+      // Back to the team, still pinned: the band carries the glass again,
+      // fading in as the header's line fades out, never in one frame.
+      await sampleHandback(page)
       await m.tapOn({ text: 'Back' })
       const back = await until('the team again, pinned', async () => {
         const frame = await webFrame(page)
@@ -457,6 +514,15 @@ export default defineHarness({
       })
       expectHandover(back, 'back on the pinned team')
       expect(back.headerFilter).equals('none')
+      const faded = await handbackSamples(page)
+      expect(
+        faded.pane.some(value => value > 0.05 && value < 0.95),
+        `the pane’s glass fades in: ${faded.pane.join(' ')}`
+      ).equals(true)
+      expect(
+        faded.line.some(value => value > 0.05 && value < 0.95),
+        `the header’s line fades out: ${faded.line.join(' ')}`
+      ).equals(true)
       await prove(ctx, m, 'web-push-while-pinned-back.png')
     },
 

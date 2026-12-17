@@ -74,8 +74,9 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const top = useSceneTop()
   const topRef = useRef(top)
   topRef.current = top
+  // Becoming the top or ceasing to be is a handback, which fades.
   useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top)
+    markPinned(glassKey, grown.current && top, true)
   }, [glassKey, top])
   useEffect(
     () => () => {

@@ -12,12 +12,30 @@ import { useSyncExternalStore } from 'react'
  */
 const pinned = new Set<object>()
 const listeners = new Set<() => void>()
+/** Whether the last change was a handback, which fades (`glassHandback`). */
+let handback = false
 
-export function markPinned(key: object, on: boolean): void {
+/**
+ * `handback` for a change made because the band's scene stopped or started
+ * being the stack's top (a push over it, its pop, a Back to it): the pane
+ * and the header then fade their glass and line across. A change made by the
+ * scroll happens where the pane lies exactly over the header, and swaps at
+ * once, unseen.
+ */
+export function markPinned(key: object, on: boolean, handover = false): void {
   if (pinned.has(key) === on) return
   if (on) pinned.add(key)
   else pinned.delete(key)
+  handback = handover
   for (const listener of listeners) listener()
+}
+
+/**
+ * Whether the last change of what is pinned was a handback, read as the
+ * change renders: those fade, the scroll's swap does not.
+ */
+export function isHandback(): boolean {
+  return handback
 }
 
 function subscribe(listener: () => void): () => void {

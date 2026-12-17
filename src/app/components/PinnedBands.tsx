@@ -4,9 +4,10 @@ import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { useContentInset } from './contentInset'
+import { handbackStyle, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
-import { usePinned } from './pinnedGlass'
+import { isHandback, usePinned } from './pinnedGlass'
 import type { PinnedHead } from './pinnedHead'
 import {
   useActiveLayout,
@@ -67,6 +68,11 @@ export function CardBand(props: {
  * reaching the band's lower edge as it pins (`glassGrowth`), while the header
  * draws none of its own. What scrolls under the pills blurs exactly as it
  * does under the header, with no seam where two panes would meet.
+ *
+ * On the scroll the pane takes the glass where it lies exactly over the
+ * header, at once. On a handback (its scene pushed under, or the top again)
+ * the pane's glass and line and the band's opaque backdrop cross-fade
+ * (`handbackStyle`), as the header's own do.
  */
 export function PillBand(props: {
   part: PinnedHead['pillBand']
@@ -82,6 +88,8 @@ export function PillBand(props: {
   const active = usePageActive()
   const reported = usePinned(part.glassKey)
   const glassy = active && reported
+  const fade = isHandback()
+  const kept = useKept(glassy)
   // The band is only as wide as the column, which a wide window centres;
   // the pane reaches a window's width past it either way, and the scene's
   // scroller clips it to the scene, so the glass spans the whole header
@@ -96,13 +104,20 @@ export function PillBand(props: {
         styles.band,
         styles.pillBand,
         !flat && styles.pillBandSpacing,
-        glassy && styles.bandClear,
+        styles.bandClear,
         part.style
       ]}
     >
+      {/* The band's opaque page, until the header hands its glass over. */}
+      <Animated.View
+        testID="pill-band-backdrop"
+        pointerEvents="none"
+        style={[styles.glassFill, styles.page, handbackStyle(!glassy, fade)]}
+      />
       {/*
         Placed and sized from the scroll by the head, every frame; the glass
-        itself is drawn only while the header has handed its own over.
+        itself shows only while the header has handed its own over, and once
+        drawn is kept, hidden by its opacity.
       */}
       <Animated.View
         ref={useActiveRef(part.glassRef)}
@@ -111,10 +126,11 @@ export function PillBand(props: {
         style={[
           styles.glassPane,
           { left: -width, right: -width },
-          part.glassStyle
+          part.glassStyle,
+          handbackStyle(glassy, fade)
         ]}
       >
-        {glassy && (
+        {kept && (
           <>
             <GlassView style={styles.glassFill} />
             <View style={styles.glassEdge} />
@@ -126,12 +142,15 @@ export function PillBand(props: {
         lower edge. iOS's glass blurs less at its very edge, and a row
         passing under it showed sharp there, just above the pinned pills.
       */}
-      {!glassy && (
-        <View
-          pointerEvents="none"
-          style={[styles.backdrop, { top: -GLASS_EDGE, height: GLASS_EDGE }]}
-        />
-      )}
+      <Animated.View
+        testID="pill-band-edge"
+        pointerEvents="none"
+        style={[
+          styles.backdrop,
+          { top: -GLASS_EDGE, height: GLASS_EDGE },
+          handbackStyle(!glassy, fade)
+        ]}
+      />
       {children}
     </Band>
   )
@@ -264,6 +283,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   bandClear: {
     backgroundColor: 'transparent'
+  },
+  page: {
+    backgroundColor: theme.backgroundColor
   },
   // The header's glass, from the top of the screen down to however far it
   // has grown: the head sets its top and height.

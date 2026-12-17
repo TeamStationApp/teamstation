@@ -48,6 +48,7 @@ function nativeGlass(
     '../theme/ThemeContext': { useTheme: () => tsBallpark },
     '../theme/tsDark': { tsDark },
     './glassBackdrop': { backdropOf },
+    './glassHandback': { HandbackLayer: 'handback-layer', HANDBACK_MS: 200 },
     './glass': {
       canBlur,
       glassStyle: () => ({ backgroundColor: 'fallback' }),
@@ -206,5 +207,44 @@ describe('GlassView native subtle blur', () => {
     expect(fills(webBare)).not.includes('fallback')
     expect(fills(webBare)).not.includes('blur')
     expect(fills(web({ children: child }))).includes('fallback')
+  })
+
+  it('keeps handed material in a layer a handback fades, and eases the browser’s', () => {
+    const child = React.createElement('label', null, 'Back')
+    const parts = (element: React.ReactElement): React.ReactElement[] =>
+      (element.props as { children: React.ReactElement[] }).children
+    // iOS and Android's blur: the material in a layer shown or hidden by its
+    // opacity, which fades only for a handback.
+    for (const [platform, androidBlur, material] of [
+      ['ios', false, 'TSGlassView'],
+      ['android', true, 'TSBlurView']
+    ] as const) {
+      const Glass = nativeGlass(platform)
+      for (const bare of [false, true])
+        for (const fade of [false, true]) {
+          const drawn = parts(
+            Glass({ children: child, androidBlur, bare, bareFade: fade })
+          )
+          expect(drawn[0].type, platform).equals('handback-layer')
+          expect(drawn[0].props).includes({ shown: !bare, fade })
+          const inner = (drawn[0].props as { children: React.ReactElement })
+            .children
+          expect(inner.type).equals(material)
+          expect(drawn[1]).equals(child)
+        }
+    }
+    // Android's fill is held by its owner, and drawn as ever.
+    const android = nativeGlass('android')
+    const filled = android({ children: child, bareFade: true })
+    expect(JSON.stringify(filled.props)).includes('backgroundColor')
+    // The browser: the material's properties ease for a handback, and change
+    // at once for the scroll's swap.
+    const web = nativeGlass('web', true)
+    const eased = JSON.stringify(web({ children: child, bareFade: true }))
+    expect(eased).includes('"transitionDuration":"200ms"')
+    expect(eased).includes('backdrop-filter')
+    const at = JSON.stringify(web({ children: child, bareFade: false }))
+    expect(at).includes('"transitionDuration":"0ms"')
+    expect(JSON.stringify(web({ children: child }))).not.includes('transition')
   })
 })

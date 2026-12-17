@@ -9,6 +9,7 @@ import {
   Text
 } from 'react-native'
 
+import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { PillBand, PinnedContent } from './PinnedBands'
 import { markPinned } from './pinnedGlass'
@@ -197,8 +198,13 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     host.querySelector<HTMLElement>(`[data-testid="band-${page}"]`)!
   const pane = (page = 'videos'): HTMLElement =>
     band(page).querySelector<HTMLElement>('[data-testid="pill-band-glass"]')!
-  /** The band's own children before its pills: the pane, then the backdrop. */
-  const parts = (page = 'videos'): number => band(page).children.length
+  /** The band's opaque page, and the sliver of it above the band. */
+  const backdrop = (page = 'videos'): HTMLElement =>
+    band(page).querySelector<HTMLElement>('[data-testid="pill-band-backdrop"]')!
+  const sliver = (page = 'videos'): HTMLElement =>
+    band(page).querySelector<HTMLElement>('[data-testid="pill-band-edge"]')!
+  const shown = (node: HTMLElement): string => getComputedStyle(node).opacity
+  const eased = (node: HTMLElement): string | undefined => transitionOf(node)
 
   afterEach(async () => {
     markPinned(key, false)
@@ -221,15 +227,19 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(getComputedStyle(pane()).left).equals(`${-width}px`)
     expect(getComputedStyle(pane()).right).equals(`${-width}px`)
     expect(getComputedStyle(pane()).position).equals('absolute')
-    // The pane, the backdrop and the pills.
-    expect(parts()).equals(3)
-    expect(getComputedStyle(band()).backgroundColor).not.equals(
+    // The band is clear; its page is a layer under the pane, opaque.
+    expect(getComputedStyle(band()).backgroundColor).equals('rgba(0, 0, 0, 0)')
+    expect(getComputedStyle(backdrop()).backgroundColor).not.equals(
       'rgba(0, 0, 0, 0)'
     )
+    expect(getComputedStyle(backdrop()).position).equals('absolute')
+    expect(shown(backdrop())).equals('1')
+    expect(shown(sliver())).equals('1')
+    expect(shown(pane())).equals('0')
     expect(panes.at(-1)).equals(pane())
   })
 
-  it('holds the glass and the line, on a clear band, while its key is reported', async function () {
+  it('holds the glass and the line, over a clear band, while its key is reported', async function () {
     await render()
     await act(async () => {
       markPinned(key, true)
@@ -238,14 +248,40 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     const line = pane().children[1] as HTMLElement
     expect(getComputedStyle(line).height).equals('1px')
     expect(getComputedStyle(line).bottom).equals('0px')
-    // The pane and the pills: no backdrop.
-    expect(parts()).equals(2)
-    expect(getComputedStyle(band()).backgroundColor).equals('rgba(0, 0, 0, 0)')
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
+    expect(shown(sliver())).equals('0')
+    // The scroll's swap: at once.
+    expect(eased(pane())).equals('0ms')
     await act(async () => {
       markPinned(key, false)
     })
-    expect(pane().children.length).equals(0)
-    expect(parts()).equals(3)
+    // Kept, hidden: a fade back in starts from glass already drawn.
+    expect(pane().children.length).equals(2)
+    expect(shown(pane())).equals('0')
+    expect(shown(backdrop())).equals('1')
+  })
+
+  it('cross-fades the pane’s glass with the band’s page over 200ms in a handback', async function () {
+    await render()
+    await act(async () => {
+      markPinned(key, true)
+    })
+    // Its scene pushed under: the glass fades out as the page fades in.
+    await act(async () => {
+      markPinned(key, false, true)
+    })
+    for (const node of [pane(), backdrop(), sliver()])
+      expect(eased(node)).equals('200ms')
+    expect(shown(pane())).equals('0')
+    expect(shown(backdrop())).equals('1')
+    // Back: the reverse.
+    await act(async () => {
+      markPinned(key, true, true)
+    })
+    expect(eased(pane())).equals('200ms')
+    expect(shown(pane())).equals('1')
+    expect(shown(backdrop())).equals('0')
   })
 
   it('gives a page sliding out no pane ref and no glass', async function () {
@@ -259,10 +295,12 @@ describe('pinned content in pill pages: the pill band’s glass', function () {
     expect(pane('videos').children.length).equals(2)
     await render('team', 2)
     // Both pages are drawn while one slides out: only the arriving one has
-    // the head's pane and draws the glass.
+    // the head's pane and shows the glass.
     expect(band('videos')).not.equals(null)
-    expect(pane('videos').children.length).equals(0)
+    expect(shown(pane('videos'))).equals('0')
+    expect(shown(backdrop('videos'))).equals('1')
     expect(pane('team').children.length).equals(2)
+    expect(shown(pane('team'))).equals('1')
     expect(panes.at(-1)).equals(pane('team'))
   })
 })

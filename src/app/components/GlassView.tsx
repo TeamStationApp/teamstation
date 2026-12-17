@@ -4,6 +4,7 @@ import { View } from 'react-native'
 import { useTheme } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
 import { canBlur, glassStyle, webStyle } from './glass'
+import { HANDBACK_MS } from './glassHandback'
 import type { GlassViewProps } from './glassViewProps'
 
 export type { GlassViewProps }
@@ -26,6 +27,7 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
     backdropBlur: _backdropBlur,
     subtleBlur = false,
     bare = false,
+    bareFade,
     tint: _tint,
     ...rest
   } = props
@@ -45,7 +47,18 @@ export function GlassView(props: GlassViewProps): React.ReactElement {
               backdropFilter: 'blur(8px)',
               WebkitBackdropFilter: 'blur(8px)'
             })
-          : !plain && glassStyle(theme, opaque)
+          : !plain && glassStyle(theme, opaque),
+        // The browser eases the material to none and back as a handback.
+        ...(bareFade == null
+          ? []
+          : [
+              webStyle({
+                transitionProperty:
+                  'backdrop-filter, -webkit-backdrop-filter, background-color',
+                transitionDuration: bareFade ? `${HANDBACK_MS}ms` : '0ms',
+                transitionTimingFunction: 'ease-out'
+              })
+            ])
       ]}
     >
       {children}

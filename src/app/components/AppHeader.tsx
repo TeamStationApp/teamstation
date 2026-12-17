@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Platform, Pressable, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import { edgeMarginRem } from '../layout/margins'
@@ -8,10 +9,11 @@ import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { BuildInfoModal } from './BuildInfoModal'
 import { ButtonIcon } from './ButtonIcon'
+import { handbackStyle, useHeldBare, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { HeaderMenu, type HeaderMenuItem } from './HeaderMenu'
 import { PersonEmblem } from './PersonEmblem'
-import { useGlassCarried } from './pinnedGlass'
+import { isHandback, useGlassCarried } from './pinnedGlass'
 import { TsMark } from './TsMark'
 import { useBreakpoint } from './useBreakpoint'
 
@@ -106,8 +108,18 @@ export function AppHeader(props: AppHeaderProps): React.ReactElement {
   const styles = getStyles(theme)
   // A pinned pill band's pane carries the glass and the lower line: the
   // header draws neither, except over the sidebar beside the scene.
-  const bare = useGlassCarried(props.glassHandover === true)
+  const handover = props.glassHandover === true
+  const bare = useGlassCarried(handover)
+  // The scroll's swap is at once, unseen; a handback (a push over the band,
+  // its pop, a Back to it) cross-fades the header's glass and line with the
+  // pane's.
+  const fade = handover && isHandback()
   const sceneLeft = props.sceneLeft ?? 0
+  const sidebarKept = useKept(bare && sceneLeft > 0)
+  // Android's header is an opaque fill, which cannot cross-fade with the
+  // pane's without the page showing through both: it is held until the
+  // pane's has faded in under it.
+  const materialBare = useHeldBare(bare, fade && Platform.OS === 'android')
   const breakpoint = useBreakpoint()
   const wide = breakpoint !== 'phone'
   // The glass runs under the status bar and the island, which is what makes it
@@ -213,12 +225,12 @@ export function AppHeader(props: AppHeaderProps): React.ReactElement {
   return (
     <>
       <GlassView
-        bare={bare}
+        bare={materialBare}
+        bareFade={handover ? fade : undefined}
         testID="app-header"
         style={[
           styles.header,
           wide && styles.headerWide,
-          bare && styles.headerBare,
           {
             height:
               Math.max(theme.rem(3), props.contentHeight ?? 0) + insets.top,
@@ -232,18 +244,37 @@ export function AppHeader(props: AppHeaderProps): React.ReactElement {
         }}
       >
         {/*
+          The header's lower line, in its last row, behind everything else:
+          a view rather than a border, so a handback can fade it.
+        */}
+        <Animated.View
+          testID="app-header-line"
+          pointerEvents="none"
+          style={[styles.line, handbackStyle(!bare, fade)]}
+        />
+        {/*
           Always this slot, so the columns after it keep their place: the
           glass and the line over the sidebar while the scene's pane carries
-          them, behind everything else in the header.
+          them, behind everything else in the header. Kept once drawn, and
+          faded with the rest in a handback.
         */}
-        {bare && sceneLeft > 0 ? (
-          <GlassView
-            testID="app-header-sidebar-glass"
+        {sidebarKept && sceneLeft > 0 ? (
+          <Animated.View
             pointerEvents="none"
-            style={[styles.sidebarGlass, { width: sceneLeft }]}
+            style={[
+              styles.sidebarGlass,
+              { width: sceneLeft },
+              handbackStyle(bare, fade)
+            ]}
           >
-            <View style={styles.sidebarLine} />
-          </GlassView>
+            <GlassView
+              testID="app-header-sidebar-glass"
+              pointerEvents="none"
+              style={styles.sidebarFill}
+            >
+              <View style={styles.sidebarLine} />
+            </GlassView>
+          </Animated.View>
         ) : null}
         {/*
         Three columns of equal weight, so the middle is centred in the header
@@ -431,21 +462,31 @@ const getStyles = cacheStyles((theme: Theme) => ({
     // the mark starts where the cards below it start rather than half as far
     // in. It widens above a phone because the column does.
     paddingHorizontal: theme.rem(edgeMarginRem(theme, 'phone')),
-    borderBottomWidth: 1,
-    borderBottomColor: theme.glassBorderColor
-  },
-  // Bare: the band's pane draws the line. Its row stays the header's, as
-  // padding, so nothing inside moves, and the sidebar's line can be drawn in
-  // it (a child cannot draw over its parent's border where it clips).
-  headerBare: {
-    borderBottomWidth: 0,
+    // The lower line's row (`line`): padding, not a border, so the line can
+    // fade, and the sidebar's line can be drawn in the same row (a child
+    // cannot draw over its parent's border where it clips).
     paddingBottom: 1
+  },
+  line: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 1,
+    backgroundColor: theme.glassBorderColor
   },
   sidebarGlass: {
     position: 'absolute',
     top: 0,
     bottom: 0,
     left: 0
+  },
+  sidebarFill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0
   },
   sidebarLine: {
     position: 'absolute',
