@@ -12,6 +12,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { EXIT_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentResultsView } from './AssessmentResultsView'
@@ -656,6 +657,11 @@ describe('defining ratings from the keyboard and saving them directly', () => {
     expect(page()).contains('Rating type')
     await click('Decimal')
     expect(cellOf('A-type').getAttribute('aria-label')).eq('A type Decimal')
+    // The sheet has slid away, and its modal with it.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
+    expect(page()).not.contains('Rating type')
     cellOf('A-type').focus()
     expect(await key('A-type', 'Tab')).eq(true)
     expect(focusedCell()).eq('rubric-A-minimum')
@@ -730,6 +736,45 @@ describe('defining ratings from the keyboard and saving them directly', () => {
     expect(type.getAttribute('aria-disabled')).eq('true')
     cellOf('A-name').focus()
     expect(await key('A-name', 'Tab')).eq(false)
+  })
+  it('fades rows, type cells and problem lines in and out, and moves what is below (Q3)', async () => {
+    /** The nearest component above a node that was given a prop. */
+    const motionOf = (node: Element, name: string): string => {
+      const at = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+      let fiber = (node as unknown as Record<string, any>)[at]
+      while (fiber != null && fiber.memoizedProps?.[name] === undefined)
+        fiber = fiber.return
+      if (fiber == null) throw Error('Missing ' + name)
+      return (fiber.memoizedProps[name].constructor.name as string).replace(
+        /^_/,
+        ''
+      )
+    }
+    await editor()
+    // A row fades in and out, both its pinned Name and its data cells.
+    for (const cell of ['A-name', 'A-description'])
+      for (const [prop, motion] of [
+        ['entering', 'FadeIn'],
+        ['exiting', 'FadeOut']
+      ])
+        expect(motionOf(cellOf(cell), prop), cell + ' ' + prop).eq(motion)
+    // Min and Max sit in one slot that cross-fades with the Formula cell.
+    const slot = (cell: string): Element =>
+      cellOf(cell).closest('[data-testid]')!.parentElement!.parentElement!
+    expect(slot('A-minimum')).eq(slot('A-maximum'))
+    expect(slot('A-minimum').contains(cellOf('A-description'))).eq(false)
+    expect(motionOf(cellOf('A-minimum'), 'exiting')).eq('FadeOut')
+    // A problem line fades in under the rows.
+    await changeField('B minimum', '9')
+    const line = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(n => n.textContent?.startsWith('B · ') === true)!
+    expect(motionOf(line, 'entering')).eq('FadeIn')
+    expect(motionOf(line, 'exiting')).eq('FadeOut')
+    // Add rating grows a row in.
+    await click('Add rating')
+    expect(cellOf('E-name')).not.eq(null)
+    expect(motionOf(cellOf('E-name'), 'entering')).eq('FadeIn')
   })
 })
 

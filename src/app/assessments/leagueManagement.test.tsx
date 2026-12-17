@@ -3,7 +3,7 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
 import type { EnrollmentMatch } from '../../common/assessmentEnrollment'
@@ -295,7 +295,24 @@ const rgb = (hex: string): string =>
   'rgb(' +
   [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ') +
   ')'
-const saveFill = (): string => getComputedStyle(button('Save')).backgroundColor
+/**
+ * Save's fill as it shows: the score-coloured Save fades in over the idle
+ * one, so it reads the idle face until that has fully faded in, then its
+ * own.
+ */
+const saveFill = (): string => {
+  const live = button('Save')
+  const shown = Number(getComputedStyle(live.parentElement!).opacity)
+  const idle = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[aria-hidden="true"] [role="button"]'
+    )
+  ].find(node => node.textContent === 'Save')!
+  return getComputedStyle(shown === 1 ? live : idle).backgroundColor
+}
+/** How far Save's score fill has faded in over the idle one, 0 to 1. */
+const saveShown = (): number =>
+  Number(getComputedStyle(button('Save').parentElement!).opacity)
 const saveEnabled = (): boolean =>
   button('Save').getAttribute('aria-disabled') !== 'true'
 const picked = (): HTMLElement | null =>
@@ -841,6 +858,94 @@ describe('league assessment management', () => {
     }
   })
 
+  it('fades the overview’s rows, hint and green action in and out, and moves its cards (Q1)', async () => {
+    const motionName = (one: unknown): string =>
+      (one as { constructor: { name: string } }).constructor.name.replace(
+        /^_/,
+        ''
+      )
+    const leaf = (label: string): Element =>
+      [...document.querySelectorAll('*')].find(
+        n => n.childElementCount === 0 && n.textContent === label
+      )!
+    const info = AccessibilityInfo as {
+      isReduceMotionEnabled: () => Promise<boolean>
+    }
+    const reduced = info.isReduceMotionEnabled
+    // With motion on, as a phone without Reduce Motion has it.
+    info.isReduceMotionEnabled = async () => false
+    try {
+      const f = setup()
+      f.example.assessment.myRatedPlayerCount = 1
+      await f.mount('overview')
+      await pause(20)
+      // The row, the progress hint and the pill fade in and out.
+      for (const label of [
+        'Do player assessments',
+        'Rename assessment',
+        FINALIZE
+      ]) {
+        expect(motionName(fiberProp(leaf(label), 'entering')), label).eq(
+          'FadeIn'
+        )
+        expect(motionName(fiberProp(leaf(label), 'exiting')), label).eq(
+          'FadeOut'
+        )
+      }
+      const progress = [...document.querySelectorAll('*')].find(
+        n =>
+          n.childElementCount === 0 &&
+          (n.textContent ?? '').startsWith('Your progress')
+      )!
+      expect(motionName(fiberProp(progress, 'exiting'))).eq('FadeOut')
+      // The cards and the pill below them move to their new places.
+      for (const label of [
+        'Duplicate setup',
+        'Players · 2',
+        'View assessment results',
+        FINALIZE
+      ])
+        expect(motionName(fiberProp(leaf(label), 'layout')), label).eq(
+          'LinearTransition'
+        )
+      // The state hint cross-fades: a new state draws a new one.
+      expect(motionName(fiberProp(leaf('Open'), 'entering'))).eq('FadeIn')
+      expect(motionName(fiberProp(leaf('Open'), 'exiting'))).eq('FadeOut')
+      // The confirmation scales from its centre, and its error line grows in.
+      await click(FINALIZE)
+      const heading = leaf('Completing this assessment is permanent')
+      expect(motionName(fiberProp(heading, 'entering'))).eq('ZoomIn')
+      expect(motionName(fiberProp(heading, 'exiting'))).eq('ZoomOut')
+      const update = f.api.update
+      f.api.update = async () => {
+        throw conflict('This has changed. Refresh and try again.')
+      }
+      await click(FINALIZE)
+      await click(FINALIZE)
+      // The dialog's own line, after the page's.
+      const line = [...document.querySelectorAll('*')]
+        .filter(
+          n =>
+            n.childElementCount === 0 &&
+            n.textContent === 'This has changed. Refresh and try again.'
+        )
+        .at(-1)!
+      expect(motionName(fiberProp(line, 'entering'))).eq('FadeIn')
+      expect(motionName(fiberProp(line, 'layout'))).eq('LinearTransition')
+      f.api.update = update
+      // Cancel takes the body away at once; the modal follows after its exit.
+      await click('Cancel')
+      expect(text()).not.contains('Completing this assessment is permanent')
+    } finally {
+      info.isReduceMotionEnabled = reduced
+      // Hear the page's own setting again, as every later test expects.
+      await close?.()
+      close = undefined
+      const f = setup()
+      await f.mount('overview')
+      await pause(20)
+    }
+  })
   it('starts an assessment only after a confirmation that its ratings lock', async () => {
     const f = setup()
     f.example.assessment.state = 'setup'
@@ -929,11 +1034,11 @@ describe('adding league players and assessors', () => {
     const save = button('Save')
     const cancel = button('Cancel')
     expect(nativeProp<string>(cancel, 'textColor')).eq(getTheme().dangerColor)
-    expect(save.parentElement).eq(cancel.parentElement)
+    expect(cancel.parentElement?.contains(save)).eq(true)
     expect(
       cancel.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.eq(0)
-    expect(save.parentElement?.textContent).contains('Add players')
+    expect(cancel.parentElement?.textContent).contains('Add players')
     for (const gone of [
       'Done',
       'Prior team',
@@ -976,10 +1081,20 @@ describe('adding league players and assessors', () => {
     expect(rowHtml('Hank Aaron')).contains(avatar)
     expect(hasRemove('Hank Aaron')).eq(true)
     expect(saveEnabled()).eq(true)
-    // The X stages the removal, and the row leaves the empty field's list.
+    // The X stages the removal at once, and the row fades out where it is
+    // before it leaves the empty field's list and the rows below move up.
     await click('Remove Hank Aaron')
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
     expect(saveEnabled()).eq(false)
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
+    const shown = (): number =>
+      Number(getComputedStyle(rowOf('Hank Aaron').parentElement!).opacity)
+    await pause(40)
+    expect(shown()).lessThan(1).greaterThan(0)
+    expect(nativeProp<boolean>(button('Remove Hank Aaron'), 'disabled')).eq(
+      true
+    )
+    await pause()
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
     // Pressing an added row's body keeps it, writes nothing and readies
     // the field: from a search, and with the field empty.
     field().blur()
@@ -1005,13 +1120,21 @@ describe('adding league players and assessors', () => {
     const theme = getTheme()
     expect(saveEnabled()).eq(false)
     expect(saveFill()).eq(rgb(theme.idleActionColor))
+    expect(saveShown()).eq(0)
     await changeField('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron')])
     await click('Hank Aaron')
+    // Enabled at the press; its fill eases from grey to the score colour.
     expect(saveEnabled()).eq(true)
+    await pause(40)
+    expect(saveShown()).greaterThan(0).lessThan(1)
+    await pause()
+    expect(saveShown()).eq(1)
     expect(saveFill()).eq(rgb(theme.scoreActionColor))
     await click('Remove Hank Aaron')
     expect(saveEnabled()).eq(false)
+    await pause()
+    expect(saveShown()).eq(0)
     expect(saveFill()).eq(rgb(theme.idleActionColor))
     // A removal is a change too; added back, it is none.
     await click('Remove Frank Thomas')

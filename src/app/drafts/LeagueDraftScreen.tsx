@@ -555,17 +555,21 @@ export function LeagueDraftScreen({
             {board.seasonName} · {board.state}
           </Text>
           {board.canAdmin && board.seasonYear != null && (
-            <LeagueAgeCutoffRow
-              value={board.leagueAgeCutoff ?? null}
-              suggestedYear={board.seasonYear}
-              onSave={async leagueAgeCutoff => {
-                await client.updateGroup(
-                  { kind: 'league', id: leagueId },
-                  { leagueAgeCutoff }
-                )
-                await load()
-              }}
-            />
+            // In a card, as league settings draws it and as every other row
+            // on this page is.
+            <ListCard>
+              <LeagueAgeCutoffRow
+                value={board.leagueAgeCutoff ?? null}
+                suggestedYear={board.seasonYear}
+                onSave={async leagueAgeCutoff => {
+                  await client.updateGroup(
+                    { kind: 'league', id: leagueId },
+                    { leagueAgeCutoff }
+                  )
+                  await load()
+                }}
+              />
+            </ListCard>
           )}
           {(board.mappingWarnings ?? []).length > 0 && (
             <Text style={s.error}>
