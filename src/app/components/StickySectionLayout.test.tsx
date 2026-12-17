@@ -236,11 +236,18 @@ describe('the sticky section layout in a browser', function () {
     await render()
     const section = byId('sticky-season-sections')
     const glass = byId('sticky-section-glass')
-    expect(section.style.backgroundColor).not.equals('transparent')
-    expect(section.style.backgroundColor).not.equals('')
+    const backdrop = byId('sticky-section-backdrop')
+    // The section is clear; its page is a layer behind its content.
+    expect(section.style.backgroundColor).equals('')
+    expect(backdrop.style.backgroundColor).not.equals('')
+    expect(backdrop.style.zIndex).equals('-1')
+    expect(backdrop.style.opacity).equals('1')
     expect(glass.children).length(0)
     await setScroll(PIN_AT)
-    expect(section.style.backgroundColor).equals('transparent')
+    expect(backdrop.style.opacity).equals('0')
+    expect(glass.style.opacity).equals('1')
+    // The scroll's swap is at once.
+    expect(glass.style.transition).equals('none')
     // The glass, then the 1px line at its lower edge.
     expect(glass.children).length(2)
     const line = getComputedStyle(glass.children[1])
@@ -252,23 +259,34 @@ describe('the sticky section layout in a browser', function () {
     expect([glass.style.left, glass.style.right]).deep.equals([wide, wide])
     expect(glass.style.pointerEvents).equals('none')
     await setScroll(0)
-    expect(section.style.backgroundColor).not.equals('transparent')
-    expect(glass.children).length(0)
+    expect(backdrop.style.opacity).equals('1')
+    // Kept, hidden: a fade back in starts from glass already drawn.
+    expect(glass.style.opacity).equals('0')
+    expect(glass.children).length(2)
   })
 
   it('reports only while its scene is the top, and again when it is the top once more', async function () {
     await render()
     await setScroll(PIN_AT)
     expect(carried).equals(true)
-    // A screen pushed over it: the pane keeps its growth, the header its glass.
+    // A screen pushed over it: the pane keeps its growth, the header its
+    // glass, and the pane's glass fades out as the section's page fades in.
     await rerender({ top: false })
     expect(carried).equals(false)
     expect(pane().height).equals(`${HEADER + SECTION}px`)
+    const glass = byId('sticky-section-glass')
+    const backdrop = byId('sticky-section-backdrop')
+    for (const node of [glass, backdrop])
+      expect(node.style.transition).equals('opacity 200ms ease-out')
+    expect(glass.style.opacity).equals('0')
+    expect(backdrop.style.opacity).equals('1')
     await setScroll(PIN_AT + 10)
     expect(carried).equals(false)
-    // Back, with no scroll: it carries the glass again.
+    // Back, with no scroll: it carries the glass again, fading back in.
     await rerender({ top: true })
     expect(carried).equals(true)
+    expect(glass.style.opacity).equals('1')
+    expect(glass.style.transition).equals('opacity 200ms ease-out')
   })
 
   it('lets go of the glass when it goes', async function () {

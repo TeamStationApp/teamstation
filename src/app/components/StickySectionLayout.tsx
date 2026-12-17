@@ -3,9 +3,10 @@ import { useWindowDimensions, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { HANDBACK_MS, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
-import { markPinned, usePinned } from './pinnedGlass'
+import { isHandback, markPinned, usePinned } from './pinnedGlass'
 import { glassGrowth } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { Screen } from './Screen'
@@ -20,7 +21,9 @@ type Scroller = React.ComponentRef<typeof Animated.ScrollView>
  * section-height of the scroll and reaching the section's lower edge as it
  * pins (`glassGrowth`), while the header draws none of its own. On the
  * umpire schedule that is the whole pinned stack: tabs, Chat and the column
- * headers.
+ * headers. A handback (the scene pushed under, or the top again) cross-fades
+ * the pane's glass and line with the section's opaque backdrop, as the pill
+ * band's does.
  */
 export function StickySectionLayout({
   hero,
@@ -55,6 +58,10 @@ export function StickySectionLayout({
   const topRef = useRef(top)
   topRef.current = top
   const carried = usePinned(glassKey)
+  const kept = useKept(carried)
+  // A CSS transition on the two layers' opacity: eased for a handback, at
+  // once for the scroll's swap.
+  const transition = isHandback() ? `opacity ${HANDBACK_MS}ms ease-out` : 'none'
 
   /** Places the pane from the scroll and says whether it has grown. */
   const update = useCallback((): void => {
@@ -89,8 +96,9 @@ export function StickySectionLayout({
     markPinned(glassKey, grown.current && topRef.current)
   }, [glassKey])
 
+  // Becoming the top or ceasing to be is a handback, which fades.
   useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top)
+    markPinned(glassKey, grown.current && top, true)
   }, [glassKey, top])
   useEffect(
     () => () => {
@@ -150,10 +158,22 @@ export function StickySectionLayout({
         style={{
           position: 'sticky',
           top: headerHeight,
-          zIndex: 3,
-          backgroundColor: carried ? 'transparent' : theme.backgroundColor
+          zIndex: 3
         }}
       >
+        {/* The section's opaque page, until the header hands its glass over. */}
+        <div
+          data-testid="sticky-section-backdrop"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            zIndex: -1,
+            pointerEvents: 'none',
+            backgroundColor: theme.backgroundColor,
+            opacity: carried ? 0 : 1,
+            transition
+          }}
+        />
         {/*
           Placed and sized from the scroll on every scroll and layout; the
           glass itself is drawn only while the header has handed its own
@@ -171,10 +191,12 @@ export function StickySectionLayout({
             top: -headerHeight,
             height: headerHeight,
             zIndex: -1,
-            pointerEvents: 'none'
+            pointerEvents: 'none',
+            opacity: carried ? 1 : 0,
+            transition
           }}
         >
-          {carried && (
+          {kept && (
             <>
               <GlassView style={styles.fill} />
               <View style={styles.edge} />

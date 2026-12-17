@@ -4,6 +4,7 @@ import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text, View } from 'react-native'
 
+import { transitionOf } from '../../test/handbackTransition'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { HeaderSlotProvider } from './headerSlot'
 import { usePinned } from './pinnedGlass'
@@ -203,23 +204,38 @@ describe('the native season layout', () => {
     it('reports once the pane grows, clears the section, and draws the glass and its line', async () => {
       await mount()
       const section = byId('sticky-season-sections')
-      const opaque = section.style.backgroundColor
+      const backdrop = byId('sticky-section-backdrop')
+      const shown = (node: HTMLElement): string =>
+        getComputedStyle(node).opacity
+      // The section is clear; its page is a layer under the pane.
+      expect(getComputedStyle(section).backgroundColor).equals(
+        'rgba(0, 0, 0, 0)'
+      )
+      expect(getComputedStyle(backdrop).backgroundColor).not.equals(
+        'rgba(0, 0, 0, 0)'
+      )
+      expect(shown(backdrop)).equals('1')
       expect(carried).equals(false)
       expect(byId('sticky-section-glass').children).length(0)
       await scroll(PIN_AT - SECTION)
       expect(carried).equals(false)
       await scroll(PIN_AT - SECTION + 2)
       expect(carried).equals(true)
-      expect(section.style.backgroundColor).equals('rgba(0, 0, 0, 0)')
+      expect(shown(backdrop)).equals('0')
       const glass = byId('sticky-section-glass')
+      expect(shown(glass)).equals('1')
+      // The scroll's swap is at once.
+      expect(transitionOf(glass)).equals('0ms')
       expect(glass.children).length(2)
       expect(getComputedStyle(glass.children[1]).height).equals('1px')
       await scroll(PIN_AT + 100)
       expect(carried).equals(true)
       await scroll(10)
       expect(carried).equals(false)
-      expect(section.style.backgroundColor).equals(opaque)
-      expect(byId('sticky-section-glass').children).length(0)
+      expect(shown(backdrop)).equals('1')
+      // Kept, hidden: a fade back in starts from glass already drawn.
+      expect(shown(glass)).equals('0')
+      expect(byId('sticky-section-glass').children).length(2)
     })
 
     it('reports nothing while its scene is not the top', async () => {
@@ -233,12 +249,22 @@ describe('the native season layout', () => {
       await mount()
       await scroll(PIN_AT + 100)
       expect(carried).equals(true)
-      // A push over it: progress stays 1, and no reaction runs.
+      // A push over it: progress stays 1, and no reaction runs. The pane's
+      // glass fades out over 200ms as the section's page fades in.
       await draw(false)
       expect(carried).equals(false)
-      // Back: still pinned, still no reaction; the kept progress reports.
+      const glass = byId('sticky-section-glass')
+      const backdrop = byId('sticky-section-backdrop')
+      for (const node of [glass, backdrop])
+        expect(transitionOf(node)).equals('200ms')
+      expect(getComputedStyle(glass).opacity).equals('0')
+      expect(getComputedStyle(backdrop).opacity).equals('1')
+      // Back: still pinned, still no reaction; the kept progress reports,
+      // and the glass fades back in.
       await draw(true)
       expect(carried).equals(true)
+      expect(getComputedStyle(glass).opacity).equals('1')
+      expect(transitionOf(glass)).equals('200ms')
       // And it lets go as it unmounts.
       await draw(true, false)
       expect(carried).equals(false)

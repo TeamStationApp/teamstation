@@ -13,11 +13,12 @@ import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ContentInsetContext } from './contentInset'
+import { handbackStyle, useKept } from './glassHandback'
 import { GlassView } from './GlassView'
 import { useHeaderSlot } from './headerSlot'
 import { useNavAnimatedScroll, useNavCompactScroll } from './navCompact'
 import { pageScroller } from './PageScrollView'
-import { markPinned, usePinned } from './pinnedGlass'
+import { isHandback, markPinned, usePinned } from './pinnedGlass'
 import { glassGrowth } from './pinnedHead'
 import { useSceneTop } from './sceneTop'
 import { useScreenBottom } from './Screen'
@@ -89,8 +90,11 @@ export function StickySectionLayout({
   const topRef = useRef(top)
   topRef.current = top
   const carried = usePinned(glassKey)
+  const kept = useKept(carried)
+  const fade = isHandback()
+  // Becoming the top or ceasing to be is a handback, which fades.
   useLayoutEffect(() => {
-    markPinned(glassKey, grown.current && top)
+    markPinned(glassKey, grown.current && top, true)
   }, [glassKey, top])
   useEffect(
     () => () => {
@@ -173,24 +177,42 @@ export function StickySectionLayout({
             style={[
               {
                 zIndex: 3,
-                elevation: 3,
-                backgroundColor: carried ? 'transparent' : theme.backgroundColor
+                elevation: 3
               },
               pegStyle
             ]}
           >
             {/*
-              Placed and sized from the scroll; the glass itself is drawn
-              only while the header has handed its own over. The section is
-              only as wide as its column, so the pane reaches a window's
-              width past it each way and the scroller clips it.
+              The section's opaque page, until the header hands its glass
+              over; a handback cross-fades it with the pane's glass.
+            */}
+            <Animated.View
+              testID="sticky-section-backdrop"
+              pointerEvents="none"
+              style={[
+                styles.fill,
+                { backgroundColor: theme.backgroundColor },
+                handbackStyle(!carried, fade)
+              ]}
+            />
+            {/*
+              Placed and sized from the scroll; the glass itself shows only
+              while the header has handed its own over, and once drawn is
+              kept, hidden by its opacity. The section is only as wide as its
+              column, so the pane reaches a window's width past it each way
+              and the scroller clips it.
             */}
             <Animated.View
               testID="sticky-section-glass"
               pointerEvents="none"
-              style={[styles.pane, { left: -width, right: -width }, glassStyle]}
+              style={[
+                styles.pane,
+                { left: -width, right: -width },
+                glassStyle,
+                handbackStyle(carried, fade)
+              ]}
             >
-              {carried && (
+              {kept && (
                 <>
                   <GlassView style={styles.fill} />
                   <View style={styles.edge} />
