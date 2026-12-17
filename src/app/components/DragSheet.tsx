@@ -8,7 +8,11 @@ import {
   View,
   type ViewStyle
 } from 'react-native'
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
+import {
+  GestureDetector,
+  GestureHandlerRootView,
+  usePanGesture
+} from 'react-native-gesture-handler'
 import Animated, {
   cancelAnimation,
   Easing,
@@ -218,7 +222,10 @@ export function DragSheet(props: DragSheetProps): React.ReactElement {
       visible
       onRequestClose={handleLeave}
     >
-      <View style={styles.scrim}>
+      {/* A modal is a window of its own on Android, outside the app's
+          gesture root: without one of its own here, the handle's and the
+          body's pans never run there, and the sheet cannot be dragged. */}
+      <GestureHandlerRootView style={styles.scrim}>
         <Animated.View
           pointerEvents="none"
           style={[styles.behind, styles.dim, dimming]}
@@ -273,7 +280,7 @@ export function DragSheet(props: DragSheetProps): React.ReactElement {
             </ScrollView>
           </GestureDetector>
         </Animated.View>
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   )
 }
