@@ -8,8 +8,9 @@ import type {
   SearchPersonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import {
+  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
@@ -18,6 +19,7 @@ import {
   resultLines,
   SearchResultRow
 } from './SearchResultRow'
+import { REDUCED_MS } from './stateMotion'
 
 let root: Root | undefined
 afterEach(async () => {
@@ -469,7 +471,7 @@ describe('a search result row', function () {
     expect(calls).deep.equals(['add', 'add', 'remove'])
   })
 
-  it('SR4: draws a keyboard pick in the pressed fill, marked selected', async function () {
+  it('SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected', async function () {
     const draw = async (selected: boolean): Promise<void> => {
       await act(async () => {
         root!.render(
@@ -488,11 +490,37 @@ describe('a search result row', function () {
     await draw(false)
     const target = (): HTMLElement => control('Mike Trout, Demo Hawks')!
     expect(target().getAttribute('aria-selected')).equals(null)
-    const rest = getComputedStyle(target()).backgroundColor
+    const fill = (): string => getComputedStyle(target()).backgroundColor
+    const lit = getTheme().highlightRowActiveBackground
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    // At rest the fill is the pick's colour with no alpha, so it fades in
+    // as its own hue.
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+    expect(lit).equals('#EDF2E7')
     await draw(true)
     expect(target().getAttribute('aria-selected')).equals('true')
-    expect(getComputedStyle(target()).backgroundColor).not.equals(rest)
-    expect(getComputedStyle(target()).backgroundColor).not.equals('')
+    // A few frames in it is part way, not swapped at once.
+    await wait(40)
+    expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgb(237, 242, 231)')
+    // And it fades out again when the pick moves on.
+    await draw(false)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+  })
+
+  it('reads a colour with no alpha for the fill to fade from', function () {
+    expect(clearOf('#EDF2E7')).equals('rgba(237, 242, 231, 0)')
+    expect(clearOf('#abc')).equals('rgba(170, 187, 204, 0)')
+    expect(clearOf('#11223344')).equals('rgba(17, 34, 51, 0)')
+    expect(clearOf('rgb(1, 2, 3)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('rgba(1,2,3,0.5)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('cream')).equals('transparent')
   })
 
   it('opens the result through its chevron row, with no X, when not choosing', async function () {

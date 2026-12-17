@@ -5,6 +5,7 @@ import { type LayoutChangeEvent, Platform, Text, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { mountAssessment } from '../../test/assessmentUiHarness'
+import { slideEasing } from './RosterDrag'
 import {
   RosterDragGroup,
   type RosterPageScroll,
@@ -263,5 +264,24 @@ describe('a drag list without a page', function () {
     await act(async () => {
       engine!.cancel()
     })
+  })
+})
+
+describe('the keyboard-drop slide easing', function () {
+  it('keeps every frame between the old and new places, even for a frame stamped before the slide started', function () {
+    // A timing stepped on an earlier frame's stamp hands the easing a negative
+    // time; unclamped, the ease-out of that is negative and throws the rows
+    // past their old places for a frame (Q52).
+    for (const t of [-0.5, -0.1, -0.01]) expect(slideEasing(t)).equals(0)
+    expect(slideEasing(1.2)).equals(1)
+    let last = 0
+    for (let i = 0; i <= 20; i++) {
+      const v = slideEasing(i / 20)
+      expect(v).to.be.at.least(last)
+      expect(v).to.be.within(0, 1)
+      last = v
+    }
+    expect(slideEasing(0)).equals(0)
+    expect(slideEasing(1)).equals(1)
   })
 })
