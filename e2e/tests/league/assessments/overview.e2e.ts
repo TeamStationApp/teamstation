@@ -173,7 +173,7 @@ async function listAndSetup(
     {
       expect: [
         { text: '^Setup$' },
-        { text: '^Do player assessments$', absent: true },
+        { text: '^Do player assessments(,.*)?$', absent: true },
         { text: '^Open assessment$', absent: true },
         { text: '^Mark completed$', absent: true }
       ]
@@ -222,7 +222,7 @@ async function listAndActions(ctx: HarnessContext): Promise<void> {
     {
       expect: [
         { text: '^Open$', timeout: 15000 },
-        { text: '^Do player assessments$' },
+        { text: '^Do player assessments(,.*)?$' },
         { text: '^Start or continue assessing chosen players\\.$' },
         { text: '^' + FINALIZE + '$' },
         { text: '^' + START + '$', absent: true }
@@ -268,7 +268,7 @@ async function listAndActions(ctx: HarnessContext): Promise<void> {
         { text: '^Closed · .*', timeout: 15000 },
         { text: '^' + FINALIZE + '$', absent: true },
         { text: '^' + START + '$', absent: true },
-        { text: '^Do player assessments$', absent: true },
+        { text: '^Do player assessments(,.*)?$', absent: true },
         { text: '^View assessment results$' }
       ],
       readBack: async () => {

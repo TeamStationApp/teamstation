@@ -57,7 +57,7 @@ async function atWidth(
   day: MotionDay,
   tag: string
 ): Promise<number> {
-  await web.m.tapOn({ text: '^Do player assessments$', timeout: 15000 })
+  await web.m.tapOn({ text: '^Do player assessments(,.*)?$', timeout: 15000 })
   await web.m.assertVisible({ text: 'Rating station, Hitting', timeout: 15000 })
   await atRest(web, 'Hitting', 'Billy Lee')
   const before = await wheelNow(web, 'Hitting', 'Billy Lee')
@@ -275,6 +275,34 @@ async function box(
 }
 
 /**
+ * The box of the wheel a screen reader calls `name`, in the row of
+ * `player`. Android's hierarchy names an adjustable view by its value: the
+ * dump gives a `SeekBar` its range's current value ("0.0") as its text, in
+ * place of its content description, so there the wheel is the first
+ * `SeekBar` after the player's name.
+ */
+function phoneWheel(
+  nodes: Array<HierarchyNode & { type?: string }>,
+  name: string,
+  player: string
+): { x: number; y: number; width: number; height: number } {
+  const shown = (node: HierarchyNode): boolean =>
+    node.bounds != null && node.bounds.width > 0 && node.bounds.height > 0
+  const named = nodes.find(node => label(node) === name && shown(node))
+  if (named?.bounds != null) return named.bounds
+  const row = nodes.findIndex(node => label(node) === player && shown(node))
+  const seek =
+    row < 0
+      ? undefined
+      : nodes
+          .slice(row + 1)
+          .find(node => node.type === 'SeekBar' && shown(node))
+  if (seek?.bounds == null)
+    throw new Error(`Nothing on screen for ${player}'s ${name} wheel`)
+  return seek.bounds
+}
+
+/**
  * On a physical Android phone, with its screen recorded: a flick
  * of the wheel coasts to one save, a 100 ms hold on its centre opens direct
  * entry, a tap on a side number glides it in and saves it, and the station
@@ -289,13 +317,13 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
   await pointAtStack(m, ctx.stack.origin, appId)
   await ctx.signIn('uma', m)
   await openInApp(m, appId, appLink(day.path))
-  await m.tapOn({ text: '^Do player assessments$', timeout: 20000 })
+  await m.tapOn({ text: '^Do player assessments(,.*)?$', timeout: 20000 })
   await m.assertVisible({ text: 'Rating station, Hitting', timeout: 15000 })
   await recordScreen(m, ctx.runDir, 'wheel-and-sheet-android', async () => {
-    const wheel = await box(
-      m,
-      node => label(node) === 'Hitting for Billy Lee',
-      "Billy's Hitting wheel"
+    const wheel = phoneWheel(
+      flatten(await m.hierarchy()),
+      'Hitting for Billy Lee',
+      'Billy Lee'
     )
     const root = await box(m, () => true, 'the screen')
     // Seven numbers on any phone at least 312 points wide, else five.
@@ -334,8 +362,9 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
       m
     )
 
-    // A 100 ms hold on the centre opens direct entry.
-    await m.longPressOn({ point: `${cx},${cy}`, duration: 250 })
+    // A 100 ms hold on the centre opens direct entry. A hold at a point is
+    // holdOn: Android's longPressOn takes only an element's selector.
+    await m.holdOn({ point: `${cx},${cy}`, duration: 250 })
     await ctx.checkpoint(
       'hold-opens-entry',
       { expect: [{ text: ENTRY_HINT, timeout: 10000 }] },
@@ -380,11 +409,16 @@ async function onThePhone(ctx: HarnessContext): Promise<void> {
     )
     const hx = Math.round(handle.x + handle.width / 2)
     const hy = Math.round(handle.y + handle.height / 2)
+    // Down by most of the sheet, more than the third that dismisses it, and
+    // never past the screen's foot: a stroke that ends off the screen is
+    // not drawn on Android, and the sheet stays up.
     await m.swipe({
       startX: hx,
       startY: hy,
       endX: hx,
-      endY: Math.round(hy + root.height * 0.45),
+      endY: Math.round(
+        Math.min(hy + root.height * 0.45, root.y + root.height - 8)
+      ),
       duration: 400
     })
     await ctx.checkpoint(

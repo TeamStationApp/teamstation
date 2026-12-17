@@ -142,7 +142,7 @@ async function liveSource(ctx: HarnessContext): Promise<void> {
     clock: false,
     path: '/groups/league/' + world.ids.league + '/assessments/' + source
   })
-  await assessor.m.tapOn({ text: '^Do player assessments$' })
+  await assessor.m.tapOn({ text: '^Do player assessments(,.*)?$' })
   await assessor.m.tapOn({ css: '[aria-label^="Throwing for "]' })
   await assessor.m.pressKey({ key: 'Enter' })
   await assessor.m.tapOn({ css: 'input[aria-label="Enter rating"]' })
