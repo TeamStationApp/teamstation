@@ -7,7 +7,7 @@ import {
   type ViewStyle
 } from 'react-native'
 
-import { pillPadding } from '../theme/pill'
+import { pillLift, pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { GlassTabs } from './GlassTabs'
 
@@ -279,11 +279,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     borderRadius: theme.radiusPill,
     // The same lift a button has, smaller to match the smaller shape: these
     // are buttons too, and a flat one beside a raised one reads as disabled.
-    shadowColor: theme.buttonShadowColor,
-    shadowOpacity: 1,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2
+    ...pillLift(theme)
   },
   pillCompact: {
     minHeight: theme.rem(2.25),

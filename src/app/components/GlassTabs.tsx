@@ -10,17 +10,19 @@ import {
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
+  withDelay,
   withSequence,
-  withSpring,
   withTiming
 } from 'react-native-reanimated'
 
-import { pillPadding } from '../theme/pill'
+import { pillLift, pillPadding } from '../theme/pill'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { CAPSULE_TIMING } from './capsuleMotion'
 import { useContentInset } from './contentInset'
 import { GlassLabelSizer } from './glassLabelSizer'
 import { GlassView } from './GlassView'
-import type { PillTabsProps } from './PillTabs'
+import type { PillTab, PillTabsProps } from './PillTabs'
+import { useMotionPreference } from './useMotionPreference'
 
 /**
  * The glass tab strip: bare labels, and one pill that slides to the selected
@@ -37,9 +39,14 @@ import type { PillTabsProps } from './PillTabs'
  * still carries the app's colour. Elsewhere it is the strip's filled pill.
  * Either way the selected label is the filled pill's label colour.
  *
- * The pill's two ends travel on different springs, the leading one quicker,
- * so it stretches toward the new tab and settles into its width. Pressing a
- * tab grows the pill a little until the finger lifts.
+ * The pill's two ends ease to the new tab over different times, the leading
+ * one quicker, so it stretches toward the new tab and settles into its width
+ * with no overshoot (`CAPSULE_TIMING`'s curve, as the tab bar's capsule).
+ * Each label cross-fades between its idle and its active face as the pill
+ * leaves or reaches it. Pressing a tab grows the pill a little until the
+ * finger lifts. Under Reduce Motion the pill neither travels nor lifts: it
+ * fades out under the old tab and in under the new, and the labels still
+ * cross-fade.
  *
  * Every `PillTabs` strip is this one, at each of its sizes: `compact`, a 36pt
  * pill in a 48pt target; `small`, a 32pt pill in a 44pt target whose targets
@@ -64,6 +71,9 @@ export function GlassTabs<Id extends string = string>(
   const small = size === 'small'
   const geometry = geometryOf(theme, small, dense)
   const inset = useContentInset()
+  // Remembered, so a strip that mounts after another heard the answer
+  // animates from its first tap.
+  const reduced = useMotionPreference(true)
   const reach =
     bleed && (inset.left > 0 || inset.right > 0)
       ? {
@@ -81,6 +91,8 @@ export function GlassTabs<Id extends string = string>(
   const left = useSharedValue(0)
   const right = useSharedValue(0)
   const lift = useSharedValue(1)
+  /** The pill's own opacity: below 1 only through a Reduce Motion fade. */
+  const shown = useSharedValue(1)
   // Lifted while it travels or is held: larger, and on iOS clearer glass,
   // as the system's own glass controls do under a finger.
   const [lifted, setLifted] = React.useState(false)
@@ -132,15 +144,23 @@ export function GlassTabs<Id extends string = string>(
       left.value = nextLeft
       right.value = nextRight
       placed.current = true
+    } else if (reduced) {
+      // Out under the old tab, across unseen, in under the new.
+      const half = { ...CAPSULE_TIMING, duration: FADE_MS / 2 }
+      const jump = { ...CAPSULE_TIMING, duration: 0 }
+      shown.value = withSequence(withTiming(0, half), withTiming(1, half))
+      left.value = withDelay(FADE_MS / 2, withTiming(nextLeft, jump))
+      right.value = withDelay(FADE_MS / 2, withTiming(nextRight, jump))
+      lift.value = 1
     } else {
       const forward = frame.x > lastX.current
-      const fast = { damping: 18, stiffness: 260, mass: 0.8 }
-      const slow = { damping: 20, stiffness: 150, mass: 0.9 }
-      left.value = withSpring(nextLeft, forward ? slow : fast)
-      right.value = withSpring(nextRight, forward ? fast : slow)
+      const lead = { ...CAPSULE_TIMING, duration: LEAD_MS }
+      const trail = { ...CAPSULE_TIMING, duration: TRAIL_MS }
+      left.value = withTiming(nextLeft, forward ? trail : lead)
+      right.value = withTiming(nextRight, forward ? lead : trail)
       lift.value = withSequence(
-        withTiming(LIFT_SCALE, { duration: 140 }),
-        withSpring(1, { damping: 12, stiffness: 180 })
+        withTiming(LIFT_SCALE, { ...CAPSULE_TIMING, duration: LIFT_UP_MS }),
+        withTiming(1, { ...CAPSULE_TIMING, duration: LIFT_DOWN_MS })
       )
       liftFor(LIFT_MS)
     }
@@ -173,6 +193,7 @@ export function GlassTabs<Id extends string = string>(
   const pillStyle = useAnimatedStyle(() => ({
     left: left.value,
     width: Math.max(0, right.value - left.value),
+    opacity: shown.value,
     transform: [{ scale: lift.value }]
   }))
 
@@ -193,7 +214,15 @@ export function GlassTabs<Id extends string = string>(
         reach?.content
       ]}
     >
-      <View style={[styles.row, small && styles.rowSmall]}>
+      <View
+        style={[
+          styles.row,
+          // The selected pill, not its label, starts on the strip's edge, as
+          // a filled pill did: the row moves by what the pill reaches past
+          // its target's side.
+          { marginHorizontal: pillPadding(geometry.pill) - geometry.side }
+        ]}
+      >
         <Animated.View
           pointerEvents="none"
           testID="glass-tab-pill"
@@ -236,13 +265,20 @@ export function GlassTabs<Id extends string = string>(
                 )
               }}
               onPressIn={() => {
-                if (!isSelected) return
-                lift.value = withSpring(LIFT_SCALE)
+                if (!isSelected || reduced) return
+                lift.value = withTiming(LIFT_SCALE, {
+                  ...CAPSULE_TIMING,
+                  duration: LIFT_UP_MS
+                })
                 setLifted(true)
                 clearTimeout(settle.current)
               }}
               onPressOut={() => {
-                lift.value = withSpring(1)
+                if (reduced) return
+                lift.value = withTiming(1, {
+                  ...CAPSULE_TIMING,
+                  duration: LIFT_DOWN_MS
+                })
                 if (isSelected) liftFor(120)
               }}
               onPress={() => {
@@ -277,38 +313,84 @@ export function GlassTabs<Id extends string = string>(
                     )}
                   </View>
                 ))}
-                <View style={styles.shown}>
-                  {tab.live === true && (
-                    <View testID="pill-live-dot" style={styles.liveDot} />
-                  )}
-                  <Text
-                    selectable={false}
-                    numberOfLines={1}
-                    style={[
-                      styles.label,
-                      small && styles.labelSmall,
-                      isSelected ? styles.labelActive : styles.labelIdle
-                    ]}
-                  >
-                    {tab.label}
-                  </Text>
-                  {tab.badge != null && (
-                    <Text
-                      style={[
-                        styles.badge,
-                        isSelected ? styles.labelActive : styles.labelIdle
-                      ]}
-                    >
-                      {tab.badge}
-                    </Text>
-                  )}
-                </View>
+                <GlassTabFaces tab={tab} selected={isSelected} small={small} />
               </View>
             </Pressable>
           )
         })}
       </View>
     </ScrollView>
+  )
+}
+
+/**
+ * The label that shows, as both of its faces stacked: the idle face and the
+ * active one, whose opacities follow one value on the UI thread, so a tab
+ * that is chosen or left cross-fades rather than swapping in one commit. The
+ * new label fades in over the pill's approach (`FACE_IN_MS`), the old one out
+ * as the pill leaves it (`FACE_OUT_MS`). The active face is the label's text;
+ * on the web the idle face draws its text from an attribute, as the sizers
+ * do, so a tab's text is still its label once.
+ */
+function GlassTabFaces(props: {
+  tab: PillTab
+  selected: boolean
+  small: boolean
+}): React.ReactElement {
+  const { tab, selected, small } = props
+  const styles = getStyles(useTheme())
+  const active = useSharedValue(selected ? 1 : 0)
+  const first = React.useRef(true)
+  React.useEffect(() => {
+    if (first.current) {
+      first.current = false
+      return
+    }
+    active.value = withTiming(selected ? 1 : 0, {
+      ...CAPSULE_TIMING,
+      duration: selected ? FACE_IN_MS : FACE_OUT_MS
+    })
+  }, [selected])
+  const activeStyle = useAnimatedStyle(() => ({ opacity: active.value }))
+  const idleStyle = useAnimatedStyle(() => ({ opacity: 1 - active.value }))
+  return (
+    <View style={styles.shown}>
+      <Animated.View
+        testID="glass-tab-face-idle"
+        aria-hidden
+        style={[styles.face, idleStyle]}
+      >
+        {tab.live === true && <View style={styles.liveDot} />}
+        <GlassLabelSizer
+          text={tab.label}
+          style={[styles.label, small && styles.labelSmall, styles.labelIdle]}
+        />
+        {tab.badge != null && (
+          <GlassLabelSizer
+            text={tab.badge}
+            style={[styles.badge, styles.badgeIdle]}
+          />
+        )}
+      </Animated.View>
+      <Animated.View
+        testID="glass-tab-face-active"
+        style={[styles.face, activeStyle]}
+      >
+        {tab.live === true && (
+          <View testID="pill-live-dot" style={styles.liveDot} />
+        )}
+        <Text
+          selectable={false}
+          numberOfLines={1}
+          style={[styles.label, small && styles.labelSmall, styles.labelActive]}
+        >
+          {tab.label}
+        </Text>
+        {tab.badge != null && (
+          <Text style={[styles.badge, styles.labelActive]}>{tab.badge}</Text>
+        )}
+      </Animated.View>
+    </View>
   )
 }
 
@@ -353,6 +435,23 @@ const GLASS_TINT_LIFTED = '33'
 /** How far, and for how long, the pill lifts as it travels to a tab. */
 const LIFT_SCALE = 1.12
 const LIFT_MS = 420
+/** The lift's rise and its settle, eased, never past 1 on the way down. */
+const LIFT_UP_MS = 140
+const LIFT_DOWN_MS = 210
+
+/**
+ * The pill's leading edge reaches the new tab with the tab bar's capsule
+ * (`CAPSULE_TIMING`); the trailing edge follows a little later.
+ */
+const LEAD_MS = CAPSULE_TIMING.duration
+const TRAIL_MS = 350
+
+/** A label's active face fading in as the pill arrives, and out as it goes. */
+const FACE_IN_MS = 160
+const FACE_OUT_MS = 120
+
+/** Under Reduce Motion: the pill's fade out and back in, in all. */
+const FADE_MS = 150
 
 /**
  * A target's side, beside its label: half the 28 points between two compact
@@ -395,11 +494,6 @@ const getStyles = cacheStyles((theme: Theme) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center'
-  },
-  // The row is pulled out by a small target's outer edge, so the first pill,
-  // not its target, starts where a filled small pill did.
-  rowSmall: {
-    marginHorizontal: -theme.rem(SMALL_EDGE_REM)
   },
   // 48 tall, as every tab; the side is half the space to the next label, so
   // two targets meet in the middle of it.
@@ -448,6 +542,17 @@ const getStyles = cacheStyles((theme: Theme) => ({
     right: -theme.rem(LABEL_ROOM_REM),
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center'
+  },
+  // One face of the label that shows, over the other, centred.
+  face: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'center',
     gap: theme.rem(theme.spaceXsRem)
   },
@@ -470,13 +575,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
   },
   pillFilled: {
     backgroundColor: theme.pillActiveBackground,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    shadowColor: theme.buttonShadowColor,
-    shadowOpacity: 1,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 2
+    ...pillLift(theme)
   },
   liveDot: {
     width: theme.rem(0.5),
@@ -505,5 +604,8 @@ const getStyles = cacheStyles((theme: Theme) => ({
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(0.75),
     fontWeight: '700'
+  },
+  badgeIdle: {
+    color: theme.secondaryTextColor
   }
 }))

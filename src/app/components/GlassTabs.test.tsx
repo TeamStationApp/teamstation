@@ -2,7 +2,7 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import { pillPadding } from '../theme/pill'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -87,6 +87,33 @@ function glassOf(pill: HTMLElement): Record<string, unknown> | undefined {
 }
 
 /** Draws as `ios` for the rest of the test. */
+/**
+ * What the system answers for Reduce Motion: off, unless a case turns it on.
+ * The test page itself prefers reduced motion.
+ */
+let reduce = false
+// eslint-disable-next-line @typescript-eslint/unbound-method -- Restored after the suite.
+const reduceQuery = AccessibilityInfo.isReduceMotionEnabled
+function reduceMotion(): void {
+  reduce = true
+  restore.push(() => {
+    reduce = false
+  })
+}
+
+/** A face of the label that shows: `active` or `idle`. */
+function face(label: string, which: 'active' | 'idle'): HTMLElement {
+  return tab(label).querySelector<HTMLElement>(
+    `[data-testid="glass-tab-face-${which}"]`
+  )!
+}
+
+/** The opacity a face is drawn at right now. */
+function opacity(node: HTMLElement): number {
+  const { opacity } = getComputedStyle(node)
+  return opacity === '' ? 1 : parseFloat(opacity)
+}
+
 function onIos(): void {
   const was = Platform.OS
   Platform.OS = 'ios'
@@ -118,6 +145,10 @@ function Harness(
 
 async function render(element: React.ReactElement): Promise<HTMLElement> {
   selections = []
+  AccessibilityInfo.isReduceMotionEnabled = async () => reduce
+  restore.push(() => {
+    AccessibilityInfo.isReduceMotionEnabled = reduceQuery
+  })
   host = document.createElement('div')
   document.body.appendChild(host)
   root = createRoot(host)
@@ -247,8 +278,9 @@ describe('the glass tab strip', function () {
     expect(selected).deep.equals(['true', 'false', 'false'])
     for (const target of targets()) {
       const box = target.querySelector('[data-testid="glass-tab-label"]')!
+      // The two sizers, and the idle face, whose text is the label's again.
       const hidden = box.querySelectorAll('[aria-hidden="true"]')
-      expect(hidden).length(2)
+      expect(hidden).length(3)
     }
     await act(async () => {
       tab('Upcoming').click()
@@ -265,7 +297,10 @@ describe('the glass tab strip', function () {
     const faces = (): string[][] =>
       targets().map(target => {
         const box = target.querySelector('[data-testid="glass-tab-label"]')!
-        return [...box.querySelectorAll('[aria-hidden="true"]')].map(sizer => {
+        const sizers = box.querySelectorAll(
+          '[aria-hidden="true"]:not([data-testid="glass-tab-face-idle"])'
+        )
+        return [...sizers].map(sizer => {
           const style = getComputedStyle(sizer)
           const text = getComputedStyle(sizer.querySelector('div[dir]')!)
           return [
@@ -284,9 +319,10 @@ describe('the glass tab strip', function () {
     // Their text is drawn from an attribute, so a tab's text is its label
     // once; the label that shows sits over both, and does not set the width.
     const sizers = tab('Past').querySelectorAll('[data-glass-sizer]')
+    // The two sizers', and the idle face's.
     expect(
       [...sizers].map(n => n.getAttribute('data-glass-sizer'))
-    ).deep.equals(['Past', 'Past'])
+    ).deep.equals(['Past', 'Past', 'Past'])
     expect(tab('Past').textContent).equals('Past')
     const shown = tab('Past').querySelector<HTMLElement>(
       '[data-testid="glass-tab-label"] > div:last-child'
@@ -341,6 +377,8 @@ describe('the glass tab strip', function () {
     expect(['', '0px']).includes(getComputedStyle(row).gap)
     expect(getComputedStyle(row).marginLeft).equals('-4px')
     const xs = await layOut(document, [60, 70, 50])
+    // A strip with these tabs went a moment ago: its pill travels here.
+    await settle()
     expect(placed()).deep.equals([`${xs[0] + 20 - 16}px`, `${60 - 40 + 32}px`])
     const label = box.querySelector<HTMLElement>('div[dir]')!
     expect(getComputedStyle(label).fontSize).equals('12px')
@@ -528,20 +566,130 @@ describe('the glass tab strip', function () {
     expect(glass.interactive).equals(true)
     expect(glass.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
     expect(glass.radius).equals(tsBallpark.rem(2.25) / 2)
-    // On a phone the sizers are text the phone measures.
+    // On a phone the sizers, and the idle face, are text the phone measures.
     const sizers = tab('Past').querySelectorAll('[aria-hidden="true"] div[dir]')
-    expect([...sizers].map(n => n.textContent)).deep.equals(['Past', 'Past'])
+    expect([...sizers].map(n => n.textContent)).deep.equals([
+      'Past',
+      'Past',
+      'Past'
+    ])
     expect(getComputedStyle(pill()).backgroundColor).not.equals(
       hexToRgb(tsBallpark.pillActiveBackground)
     )
     // The label colours are the filled pill's, on every platform.
-    const label = (name: string): string =>
-      getComputedStyle(
-        tab(name).querySelector(
-          '[data-testid="glass-tab-label"] > div:last-child div[dir]'
-        )!
-      ).color
-    expect(label('Past')).equals(hexToRgb(tsBallpark.pillActiveTextColor))
-    expect(label('All')).equals(hexToRgb(tsBallpark.pillTextColor))
+    const label = (name: string, which: 'active' | 'idle'): string =>
+      getComputedStyle(face(name, which).querySelector('div[dir]')!).color
+    expect(label('Past', 'active')).equals(
+      hexToRgb(tsBallpark.pillActiveTextColor)
+    )
+    expect(label('All', 'idle')).equals(hexToRgb(tsBallpark.pillTextColor))
+    expect(opacity(face('Past', 'active'))).equals(1)
+    expect(opacity(face('All', 'active'))).equals(0)
+  })
+
+  it('starts the selected pill, not its label, on the strip’s edge', async function () {
+    for (const props of [{}, { dense: true }, { size: 'small' as const }]) {
+      await render(<Harness {...props} />)
+      const row = targets()[0].parentElement!
+      const xs = await layOut()
+      // The row moves by what the pill reaches past its target's side, so
+      // the pill's left edge, row and all, is the strip's content edge.
+      const left = parseFloat(getComputedStyle(row).marginLeft)
+      expect(left + parseFloat(pill().style.left) - xs[0]).equals(0)
+      await act(async () => {
+        root?.unmount()
+      })
+      root = undefined
+      host?.remove()
+    }
+  })
+
+  it('cross-fades the old label to its idle face and the new one to its active face, from the tap', async function () {
+    await render(<Harness />)
+    await layOut()
+    expect(opacity(face('Past', 'active'))).equals(1)
+    expect(opacity(face('Past', 'idle'))).equals(0)
+    expect(opacity(face('All', 'active'))).equals(0)
+    expect(opacity(face('All', 'idle'))).equals(1)
+    await act(async () => {
+      tab('All').click()
+    })
+    // Mid-way, both labels are between their faces: neither swapped.
+    await settle(60)
+    const arriving = opacity(face('All', 'active'))
+    const leaving = opacity(face('Past', 'active'))
+    expect(arriving).greaterThan(0).and.lessThan(1)
+    expect(leaving).greaterThan(0).and.lessThan(1)
+    expect(opacity(face('All', 'idle'))).closeTo(1 - arriving, 0.01)
+    await settle(300)
+    expect(opacity(face('All', 'active'))).equals(1)
+    expect(opacity(face('All', 'idle'))).equals(0)
+    expect(opacity(face('Past', 'active'))).equals(0)
+    expect(opacity(face('Past', 'idle'))).equals(1)
+  })
+
+  it('eases the pill to the new tab and its lift back to 1, never past either', async function () {
+    await render(<Harness />)
+    const xs = await layOut()
+    const [endLeft] = under(xs[2], WIDTHS[2]).map(parseFloat)
+    await act(async () => {
+      tab('All').click()
+    })
+    const lefts: number[] = []
+    const scales: number[] = []
+    for (let i = 0; i < 30; i++) {
+      await settle(20)
+      lefts.push(parseFloat(pill().style.left))
+      const scale = /scale\(([\d.]+)\)/.exec(pill().style.transform)
+      scales.push(scale == null ? 1 : parseFloat(scale[1]))
+    }
+    // Left only grows toward its end, and stops on it.
+    for (let i = 1; i < lefts.length; i++)
+      expect(lefts[i]).at.least(lefts[i - 1])
+    expect(Math.max(...lefts)).at.most(endLeft)
+    expect(lefts[lefts.length - 1]).equals(endLeft)
+    // The lift rises and settles without dipping under 1.
+    expect(Math.max(...scales)).greaterThan(1)
+    expect(Math.min(...scales)).at.least(1)
+    expect(scales[scales.length - 1]).equals(1)
+  })
+
+  it('under Reduce Motion fades the pill from the old tab to the new, with no travel or lift', async function () {
+    reduceMotion()
+    onIos()
+    await render(<Harness />)
+    const xs = await layOut()
+    await settle(50)
+    await act(async () => {
+      tab('All').click()
+    })
+    const frames: Array<{ left: string; opacity: number; transform: string }> =
+      []
+    for (let i = 0; i < 12; i++) {
+      await settle(16)
+      frames.push({
+        left: pill().style.left,
+        opacity: opacity(pill()),
+        transform: pill().style.transform
+      })
+    }
+    const [from] = under(xs[0], WIDTHS[0])
+    const [to] = under(xs[2], WIDTHS[2])
+    // Only ever under one tab or the other, never between them.
+    for (const frame of frames) expect([from, to]).includes(frame.left)
+    // Faded out under the old tab and in under the new.
+    expect(Math.min(...frames.map(frame => frame.opacity))).lessThan(0.5)
+    await settle(300)
+    expect(placed()[0]).equals(to)
+    expect(opacity(pill())).equals(1)
+    for (const frame of frames) expect(frame.transform).equals('scale(1)')
+    // No lift, and no lifted glass, while a tab is held either.
+    ;(propsWith(tab('All'), 'onPressIn').onPressIn as () => void)()
+    await settle(200)
+    expect(pill().style.transform).equals('scale(1)')
+    expect(glassOf(pill())?.tint).equals(`${tsBallpark.pillActiveBackground}8C`)
+    // The labels still cross-fade.
+    expect(opacity(face('All', 'active'))).equals(1)
+    expect(opacity(face('Past', 'active'))).equals(0)
   })
 })

@@ -212,7 +212,8 @@ describe('PillTabs', function () {
       '',
       rem(tsBallpark.spaceXsRem),
       '14px',
-      '0px'
+      // Moved by what the pill reaches past the target's side.
+      rem(0.25)
     ])
   })
 
