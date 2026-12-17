@@ -1822,7 +1822,9 @@ describe('the harness entry', function () {
       'open https://stack.example.test/',
       'see Use a sign-in code',
       'see Use a password instead',
-      // The link, still there, before it is tapped.
+      // No save-password sheet over the form, then the link, still there,
+      // before it is tapped.
+      'see ^Not [Nn]ow$',
       'see Use a password instead',
       'see Use a sign-in code',
       `type ${String(coach.email)}`,

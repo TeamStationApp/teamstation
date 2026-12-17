@@ -89,10 +89,14 @@ class FormBusy extends Error {
 }
 
 /**
- * Google Password Manager's "Save password?" sheet, which Play Services puts
- * over an Android app on its own schedule after a sign-in, covering the form.
+ * The button that puts away a save-password sheet: Google Password Manager's
+ * "Save password?", which Play Services puts over an Android app on its own
+ * schedule after a sign-in ("Not now"), and iOS's "Save Password?", which
+ * comes up over Safari or the app after a password was typed ("Not Now").
+ * Either covers the form: the form stays in the tree beneath it, but a tap
+ * on it is lost.
  */
-const NOT_NOW = 'Not now'
+const NOT_NOW = '^Not [Nn]ow$'
 const FORM_MS = 30000
 
 /**
@@ -103,9 +107,7 @@ async function passwordChoiceShown(device: any): Promise<void> {
   const until = Date.now() + FORM_MS
   for (;;) {
     if (await visible(device, USE_PASSWORD, 1000)) return
-    if (await visible(device, NOT_NOW, 500)) {
-      await device.tapOn({ text: NOT_NOW }).catch(() => undefined)
-    }
+    await saveSheetAway(device)
     if (Date.now() >= until) {
       await device.assertVisible({ text: USE_PASSWORD, timeout: 1000 })
       return
@@ -113,11 +115,19 @@ async function passwordChoiceShown(device: any): Promise<void> {
   }
 }
 
+/** Answers a save-password sheet that is up with "Not now". */
+async function saveSheetAway(device: any): Promise<void> {
+  if (await visible(device, NOT_NOW, 500))
+    await device.tapOn({ text: NOT_NOW }).catch(() => undefined)
+}
+
 /**
  * Taps "Use a password instead" while it shows, first putting away a
- * keyboard the page's e-mail field holds in Safari (#463).
+ * save-password sheet over the form and a keyboard the page's e-mail field
+ * holds in Safari (#463).
  */
 async function tapUsePassword(device: any): Promise<void> {
+  await saveSheetAway(device)
   if (await formToolbarUp(device))
     await device.tapOn({ id: 'Done' }).catch(() => undefined)
   if (await visible(device, USE_PASSWORD, 500))
