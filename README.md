@@ -102,7 +102,9 @@ TS_API_BASE_URL=http://127.0.0.1:9100/api/v1 \
 ```
 
 **Run `npm run prepare` once**, per clone rather than per worktree. It installs
-the husky hook that lints before every commit. `npm install` will not do it for
+the husky hook that refuses a commit whose tree the commit gate has not passed
+(the gate runs lint, typecheck and the tests on a Mason test machine; the hook
+runs none of them here). `npm install` will not do it for
 you: `.npmrc` sets `ignore-scripts`, which is what makes a fresh install safe
 and also what stops `prepare` running. Without it there is no gate, and the
 lint count drifts — it reached 98 the last time nobody was counting. The hook

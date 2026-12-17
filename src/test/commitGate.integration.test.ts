@@ -1,103 +1,171 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
+interface Commit {
+  root: string
+  tree: string
+  status: number | null
+  stderr: string
+  committed: boolean
+  ranChecks: boolean
+}
+
+/**
+ * Commits a fixture through Husky and the real .husky/pre-commit in a fresh
+ * repository. `npm` on the PATH is a stub that records any call, so a hook that
+ * ran a check would leave checks.log. `prepare` runs before the commit, with
+ * the repository, the staged tree and the hook's environment.
+ */
+function commitThroughHook(
+  prepare: (root: string, tree: string, env: NodeJS.ProcessEnv) => void
+): Commit {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'ts-commit-gate-')))
+  const source = resolve('.')
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
+  )
+  Object.assign(env, {
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+    HUSKY: '1',
+    XDG_CONFIG_HOME: root,
+    PATH: `${root}:${process.env.PATH ?? ''}`,
+    LOOP_KIT: join(root, 'no-loop-kit.mjs'),
+    COMMIT_GATE_STATE: join(root, 'gate-state')
+  })
+  const git = (...args: string[]): string =>
+    execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim()
+  try {
+    git('init', '--quiet')
+    git('config', 'user.name', 'Demo Developer')
+    git('config', 'user.email', 'developer@example.com')
+    writeFileSync(
+      join(root, 'package.json'),
+      readFileSync(join(source, 'package.json'))
+    )
+    execFileSync(
+      process.execPath,
+      [join(source, 'node_modules/husky/bin.js')],
+      {
+        cwd: root,
+        env
+      }
+    )
+    writeFileSync(
+      join(root, '.husky/pre-commit'),
+      readFileSync(join(source, '.husky/pre-commit'))
+    )
+    writeFileSync(
+      join(root, 'npm'),
+      `#!${process.execPath}
+require('node:fs').appendFileSync('checks.log', process.argv.slice(2).join(' ') + '\\n')
+process.exit(0)
+`,
+      { mode: 0o755 }
+    )
+    writeFileSync(join(root, 'fixture.txt'), 'synthetic fixture\n')
+    git('add', 'fixture.txt')
+    const tree = git('write-tree')
+    prepare(root, tree, env)
+    env.GIT_DIR = join(root, '.git')
+    env.GIT_WORK_TREE = root
+    const result = spawnSync('git', ['commit', '-m', 'Exercise the gate'], {
+      cwd: root,
+      env,
+      encoding: 'utf8'
+    })
+    const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], {
+      cwd: root,
+      env
+    })
+    return {
+      root,
+      tree,
+      status: result.status,
+      stderr: result.stderr,
+      committed: head.status === 0,
+      ranChecks: existsSync(join(root, 'checks.log'))
+    }
+  } catch (error) {
+    rmSync(root, { recursive: true, force: true })
+    throw error
+  }
+}
+
 describe('the installed commit gate', function () {
   this.timeout(30000)
 
-  for (const failure of [
-    'lint',
-    'typecheck',
-    'e2e.ready',
-    'test',
-    'test.e2eRunner',
-    'none'
-  ]) {
-    it(`blocks ${failure === 'none' ? 'nothing when every check passes' : `a ${failure} failure`}`, () => {
-      const root = mkdtempSync(join(tmpdir(), 'ts-commit-gate-'))
-      const source = resolve('.')
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))
-      )
-      Object.assign(env, {
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_CONFIG_NOSYSTEM: '1',
-        HUSKY: '1',
-        XDG_CONFIG_HOME: root,
-        PATH: `${root}:${process.env.PATH ?? ''}`,
-        TEST_GATE_FAILURE: failure
+  it('runs no check and refuses a tree the gate has not passed', () => {
+    const commit = commitThroughHook(() => {})
+    try {
+      expect(commit.ranChecks).equals(false)
+      expect(commit.status).equals(1)
+      expect(commit.stderr).includes(`tree ${commit.tree} has no gate pass`)
+      expect(commit.committed).equals(false)
+    } finally {
+      rmSync(commit.root, { recursive: true, force: true })
+    }
+  })
+
+  it('commits a tree the gate has passed, still running no check', () => {
+    const commit = commitThroughHook((root, tree) => {
+      mkdirSync(join(root, 'gate-state/passed'), { recursive: true })
+      writeFileSync(join(root, 'gate-state/passed', tree), 'pass\n')
+    })
+    try {
+      expect(commit.ranChecks).equals(false)
+      expect(commit.status, commit.stderr).equals(0)
+      expect(commit.committed).equals(true)
+    } finally {
+      rmSync(commit.root, { recursive: true, force: true })
+    }
+  })
+
+  for (const kitExit of [0, 1]) {
+    it(`leaves the decision to loop-kit's gate commit when it is installed (exit ${kitExit})`, () => {
+      const commit = commitThroughHook((root, tree, env) => {
+        const kit = join(root, 'kit.mjs')
+        writeFileSync(
+          kit,
+          `import { writeFileSync } from 'node:fs'
+writeFileSync(${JSON.stringify(join(root, 'kit-args.json'))}, JSON.stringify(process.argv.slice(2)))
+process.exit(${kitExit})
+`
+        )
+        env.LOOP_KIT = kit
+        // A pass on record must not override loop-kit's answer.
+        mkdirSync(join(root, 'gate-state/passed'), { recursive: true })
+        writeFileSync(join(root, 'gate-state/passed', tree), 'pass\n')
       })
-      const git = (...args: string[]): string =>
-        execFileSync('git', args, { cwd: root, env, encoding: 'utf8' })
       try {
-        git('init', '--quiet')
-        git('config', 'user.name', 'Demo Developer')
-        git('config', 'user.email', 'developer@example.com')
-        const packageJson = JSON.parse(
-          readFileSync(join(source, 'package.json'), 'utf8')
-        ) as { scripts: { precommit: string } }
-        writeFileSync(join(root, 'package.json'), JSON.stringify(packageJson))
-        execFileSync(
-          process.execPath,
-          [join(source, 'node_modules/husky/bin.js')],
-          { cwd: root, env }
-        )
-        writeFileSync(
-          join(root, '.husky/pre-commit'),
-          readFileSync(join(source, '.husky/pre-commit'))
-        )
-        // Execute the real aggregate script; each expensive check is controlled
-        // so every exit path is proven through a real Git commit and Husky.
-        writeFileSync(
-          join(root, 'npm'),
-          `#!${process.execPath}
-const { appendFileSync, readFileSync } = require('node:fs')
-const { spawnSync } = require('node:child_process')
-if (process.env.GIT_DIR != null || process.env.GIT_WORK_TREE != null || process.env.GIT_INDEX_FILE != null) {
-  throw new Error('Hook repository variables leaked into the test process')
-}
-const name = process.argv[2] === 'run' ? process.argv[3] : process.argv[2]
-if (name === 'precommit') {
-  const command = JSON.parse(readFileSync('package.json', 'utf8')).scripts.precommit
-  process.exit(spawnSync('sh', ['-c', command], { stdio: 'inherit' }).status ?? 1)
-}
-appendFileSync('checks.log', name + '\\n')
-process.exit(name === process.env.TEST_GATE_FAILURE ? 23 : 0)
-`,
-          { mode: 0o755 }
-        )
-        writeFileSync(join(root, 'fixture.txt'), 'synthetic fixture\n')
-        git('add', 'fixture.txt')
-        env.GIT_DIR = join(root, '.git')
-        env.GIT_WORK_TREE = root
-        const result = spawnSync('git', ['commit', '-m', 'Exercise the gate'], {
-          cwd: root,
-          env,
-          encoding: 'utf8'
-        })
-        const expected = [
-          'lint',
-          'typecheck',
-          'e2e.ready',
-          'test',
-          'test.e2eRunner'
-        ]
-        const index = expected.indexOf(failure)
+        expect(commit.ranChecks).equals(false)
         expect(
-          readFileSync(join(root, 'checks.log'), 'utf8').trim().split('\n')
-        ).deep.equals(index < 0 ? expected : expected.slice(0, index + 1))
-        expect(result.status, result.stderr).equals(failure === 'none' ? 0 : 1)
-        const head = spawnSync('git', ['rev-parse', '--verify', 'HEAD'], {
-          cwd: root,
-          env
-        })
-        expect(head.status === 0).equals(failure === 'none')
+          JSON.parse(readFileSync(join(commit.root, 'kit-args.json'), 'utf8'))
+        ).deep.equals([
+          'gate',
+          'commit',
+          '--tree',
+          commit.tree,
+          '--cwd',
+          commit.root
+        ])
+        expect(commit.status, commit.stderr).equals(kitExit)
+        expect(commit.committed).equals(kitExit === 0)
       } finally {
-        rmSync(root, { recursive: true, force: true })
+        rmSync(commit.root, { recursive: true, force: true })
       }
     })
   }
