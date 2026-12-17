@@ -40,6 +40,11 @@ interface FormOptions {
   /** Google's save-password sheet covers the form from this many looks on, until "Not now". */
   saveSheetAfterLooks?: number
   /**
+   * iOS's "Save Password?" sheet is up over the form, which stays in the
+   * tree beneath it: every tap on the page is lost until its "Not Now".
+   */
+  iosSaveSheet?: boolean
+  /**
    * The keyboard a typed e-mail leaves up covers the password field, and
    * maestro-d refuses a tap on it until the keyboard is hidden (Android)
    * or the field is scrolled into view (either).
@@ -123,7 +128,12 @@ function fakeForm(options: FormOptions = {}): {
     options.saveSheetAfterLooks != null &&
     !sheetGone &&
     state.looked.length >= options.saveSheetAfterLooks
-  const labels = (): string[] => {
+  const iosSheetUp = (): boolean => options.iosSaveSheet === true && !sheetGone
+  const labels = (): string[] =>
+    iosSheetUp()
+      ? [...pageLabels(), 'Save Password?', 'Not Now', 'Save']
+      : pageLabels()
+  const pageLabels = (): string[] => {
     if (sheetUp()) {
       return [
         'Save password to Google Password Manager?',
@@ -230,8 +240,13 @@ function fakeForm(options: FormOptions = {}): {
       const label = find(selector.text!)
       if (options.android === true && label === 'Password') return
       if (label == null) throw new Error(`Element not found: ${selector.text}`)
-      if (label === 'Not now') sheetGone = true
-      else if (label === 'E-mail address') state.focused = 'email'
+      if (label === 'Not now' || label === 'Not Now') {
+        sheetGone = true
+        return
+      }
+      // Under iOS's sheet, a tap on the page is lost.
+      if (iosSheetUp()) return
+      if (label === 'E-mail address') state.focused = 'email'
       else if (label === 'Password') state.focused = 'password'
       else if (label === 'Use a password instead') {
         passwordTaps.push(Date.now() - created)
@@ -444,7 +459,39 @@ describe('signing in on any surface', function () {
     const { device, state } = fakeForm({ saveSheetAfterLooks: 1 })
     await signInOnAnySurface(device, ACCOUNT)
     expect(state.view).equals('home')
-    expect(state.looked).includes('Not now')
+    expect(state.looked).includes('^Not [Nn]ow$')
+  })
+
+  it('puts away iOS\'s "Save Password?" sheet over the form before tapping "Use a password instead"', async function () {
+    const { device, state } = fakeForm({ iosSaveSheet: true })
+    await signInOnAnySurface(device, ACCOUNT, {
+      busy: NO_WAIT,
+      formBackoffMs: [50, 100]
+    })
+    expect(state.view).equals('home')
+    expect(state.sends).equals(1)
+    expect(state.looked).includes('^Not [Nn]ow$')
+  })
+
+  it('loses the tap on "Use a password instead" under iOS\'s sheet when nothing answers it', async function () {
+    const { device } = fakeForm({ iosSaveSheet: true })
+    const tapOn = device.tapOn as (s: { text?: string }) => Promise<void>
+    device.tapOn = async (selector: { text?: string }) => {
+      if (selector.text === '^Not [Nn]ow$') return
+      await tapOn(selector)
+    }
+    let failure: Error | undefined
+    try {
+      await signInOnAnySurface(device, ACCOUNT, {
+        busy: NO_WAIT,
+        formBackoffMs: [50, 100]
+      })
+    } catch (error) {
+      failure = error as Error
+    }
+    expect(failure?.message).equals(
+      "Element not visible: text='Use a sign-in code'"
+    )
   })
 
   it('signs in through the phone header’s account button', async function () {
