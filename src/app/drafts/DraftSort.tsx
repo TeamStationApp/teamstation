@@ -1,9 +1,18 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { Pressable, Switch, View } from 'react-native'
+import Animated, {
+  type SharedValue,
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { DraftMetric, DraftPlayerRatings } from '../../common/draftRatings'
 import { Button, ListCard, ListRow } from '../components'
 import { ChoiceScene } from '../components/ChoiceScene'
-import { PickerDialog } from '../components/PickerDialog'
+import { MotionListCard } from '../components/MotionListCard'
+import { DialogStack, PickerDialog } from '../components/PickerDialog'
+import { useStateMotion } from '../components/stateMotion'
+import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { UmpireHeading } from '../umpires/shared'
 
 export interface DraftSortField {
@@ -50,6 +59,72 @@ export function sortedPlayers(
   })
 }
 
+/** One of a setting's words, shown while the setting holds it. */
+function FadingWord({
+  word,
+  index,
+  at,
+  color
+}: {
+  word: string
+  index: number
+  at: SharedValue<number>
+  color: string
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const shown = useAnimatedStyle(() => ({
+    opacity: Math.max(0, 1 - Math.abs(at.value - index))
+  }))
+  return (
+    <Animated.Text style={[styles.word, styles.over, { color }, shown]}>
+      {word}
+    </Animated.Text>
+  )
+}
+
+/**
+ * A two-word setting's value, its words cross-fading as it changes
+ * (`ui-state-animation`), as wide as the longer word. The row it sits in
+ * says the value to a screen reader.
+ */
+function FadingValue({
+  words,
+  current,
+  color
+}: {
+  words: string[]
+  current: number
+  color: string
+}): React.ReactElement {
+  const styles = getStyles(useTheme())
+  const motion = useStateMotion()
+  const at = useSharedValue(current)
+  useEffect(() => {
+    at.value = motion.timing(current)
+  }, [current, at, motion])
+  const longest = words.reduce((a, b) => (b.length > a.length ? b : a))
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      aria-hidden
+    >
+      <Animated.Text style={[styles.word, styles.sizer]}>
+        {longest}
+      </Animated.Text>
+      {words.map((word, index) => (
+        <FadingWord
+          key={word}
+          word={word}
+          index={index}
+          at={at}
+          color={color}
+        />
+      ))}
+    </View>
+  )
+}
+
 export function DraftSort({
   metrics,
   sort,
@@ -63,6 +138,8 @@ export function DraftSort({
   showAge: boolean
   onToggleAge: () => void
 }): React.ReactElement {
+  const theme = useTheme()
+  const styles = getStyles(theme)
   const [open, setOpen] = useState(false)
   const [picking, setPicking] = useState<number | null>(null)
   const fields = [
@@ -82,54 +159,76 @@ export function DraftSort({
           setOpen(true)
         }}
       />
-      {open && picking == null && (
-        <PickerDialog
-          onClose={() => {
-            setOpen(false)
-          }}
-        >
+      <PickerDialog
+        visible={open && picking == null}
+        onClose={() => {
+          setOpen(false)
+        }}
+      >
+        <DialogStack>
           <UmpireHeading>Sort and columns</UmpireHeading>
           <ListCard>
             <ListRow
-              testID="draft-age-column"
               title="League age column"
-              detail={showAge ? 'Shown' : 'Hidden'}
-              onPress={onToggleAge}
+              end={
+                <Switch
+                  testID="draft-age-column"
+                  accessibilityLabel="League age column"
+                  value={showAge}
+                  onValueChange={onToggleAge}
+                />
+              }
             />
           </ListCard>
-          <ListCard>
-            {positions.slice(0, sort.length + 1).map((position, index) => {
+          <MotionListCard>
+            {positions.slice(0, sort.length + 1).flatMap((position, index) => {
               const key = sort[index]
-              return (
-                <React.Fragment key={position}>
+              const rows = [
+                <ListRow
+                  key={position + ' sort'}
+                  testID={'draft-sort-field-' + (index + 1)}
+                  title={position + ' sort'}
+                  detail={fields.find(f => f.id === key?.id)?.label ?? 'None'}
+                  onPress={() => {
+                    setPicking(index)
+                  }}
+                />
+              ]
+              if (key == null) return rows
+              const direction = key.descending ? 'Descending' : 'Ascending'
+              return [
+                ...rows,
+                // A setting with two values, which a tap turns over: no
+                // chevron, since it opens nothing.
+                <Pressable
+                  key={position + ' direction'}
+                  testID={'draft-sort-direction-' + (index + 1)}
+                  accessibilityRole="button"
+                  accessibilityLabel={position + ' direction, ' + direction}
+                  accessibilityHint="Turns the direction over"
+                  onPress={() => {
+                    onSort(
+                      sort.map((s, i) =>
+                        i === index ? { ...s, descending: !s.descending } : s
+                      )
+                    )
+                  }}
+                  style={({ pressed }) => pressed && styles.pressed}
+                >
                   <ListRow
-                    testID={'draft-sort-field-' + (index + 1)}
-                    title={position + ' sort'}
-                    detail={fields.find(f => f.id === key?.id)?.label ?? 'None'}
-                    onPress={() => {
-                      setPicking(index)
-                    }}
+                    title={position + ' direction'}
+                    end={
+                      <FadingValue
+                        words={['Ascending', 'Descending']}
+                        current={key.descending ? 1 : 0}
+                        color={theme.linkTextColor}
+                      />
+                    }
                   />
-                  {key != null && (
-                    <ListRow
-                      testID={'draft-sort-direction-' + (index + 1)}
-                      title={position + ' direction'}
-                      detail={key.descending ? 'Descending' : 'Ascending'}
-                      onPress={() => {
-                        onSort(
-                          sort.map((s, i) =>
-                            i === index
-                              ? { ...s, descending: !s.descending }
-                              : s
-                          )
-                        )
-                      }}
-                    />
-                  )}
-                </React.Fragment>
-              )
+                </Pressable>
+              ]
             })}
-          </ListCard>
+          </MotionListCard>
           <Button
             testID="draft-sort-done"
             label="Done"
@@ -137,8 +236,8 @@ export function DraftSort({
               setOpen(false)
             }}
           />
-        </PickerDialog>
-      )}
+        </DialogStack>
+      </PickerDialog>
       {picking != null && (
         <ChoiceScene
           title={positions[picking] + ' sort'}
@@ -177,3 +276,11 @@ export function DraftSort({
     </>
   )
 }
+
+const getStyles = cacheStyles((theme: Theme) => ({
+  pressed: { backgroundColor: theme.highlightRowActiveBackground },
+  word: { fontSize: theme.rem(1), fontFamily: theme.regularTextFont },
+  // In flow but unseen: it keeps the value as wide as its longer word.
+  sizer: { opacity: 0 },
+  over: { position: 'absolute' as const, top: 0, right: 0 }
+}))

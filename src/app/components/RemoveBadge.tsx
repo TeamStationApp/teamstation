@@ -9,7 +9,7 @@ const CIRCLE = 24
 const TARGET = 44
 
 /**
- * Removes one item from a list: a red circle with a white X, drawn at the
+ * Removes one item from a list: a red circle with an X in the button text colour, drawn at the
  * item's top right, in a 44-point target. What it removes is named by its
  * label ("Remove Comets"); the screen confirms before removing.
  */
@@ -24,7 +24,8 @@ export function RemoveBadge({
   disabled?: boolean
   testID?: string
 }): React.ReactElement {
-  const styles = getStyles(useTheme())
+  const theme = useTheme()
+  const styles = getStyles(theme)
   return (
     <Pressable
       testID={testID}
@@ -36,7 +37,7 @@ export function RemoveBadge({
       style={({ pressed }) => [styles.target, pressed && styles.pressed]}
     >
       <View style={styles.circle}>
-        <ButtonIcon name="close" size={1} color="#FFFFFF" />
+        <ButtonIcon name="close" size={1} color={theme.buttonTextColor} />
       </View>
     </Pressable>
   )
