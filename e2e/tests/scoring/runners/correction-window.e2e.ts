@@ -1,6 +1,8 @@
-import { writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import { expect } from 'chai'
+import { PNG } from 'pngjs'
 
 import { eventually } from '../../../core/readback'
 import { defineHarness } from '../../../core/spec'
@@ -10,6 +12,7 @@ import {
   type FrameText,
   frameTimes,
   recordScreen,
+  screenshotText,
   videoSeconds,
   videoSize
 } from '../../../core/video'
@@ -95,9 +98,9 @@ export async function checkCountdown(
   period: number
   tickStarts: number[]
 }> {
-  const visible = frames.filter(frame =>
+  const showsToast = (frame: { lines: string[] }): boolean =>
     frame.lines.some(line => line.includes('Drag any other runners'))
-  )
+  const visible = frames.filter(showsToast)
   expect(visible.length, 'recorded countdown toast').to.be.greaterThan(0)
   const start = visible[0].atSec
   const end = visible[visible.length - 1].atSec
@@ -115,9 +118,16 @@ export async function checkCountdown(
     size.height,
     Math.round((box.y + box.height) * size.height)
   )
-  const ticks: Array<{ start: number; mask: boolean[]; samples: number }> = []
+  const ticks: Array<{
+    start: number
+    end: number
+    mask: boolean[]
+    samples: number
+    edgeFrame?: Buffer
+  }> = []
   await eachGrayFrame(file, size, (frame, n) => {
-    if (times[n] < start || times[n] > end) return
+    if (times[n] < start - 1 / SAMPLE_RATE || times[n] > end + 1 / SAMPLE_RATE)
+      return
     const pixels: number[] = []
     for (let y = top; y < bottom; y++) {
       for (let x = left; x < right; x++)
@@ -133,14 +143,60 @@ export async function checkCountdown(
       const ink = mask.filter((bit, i) => bit || last.mask[i]).length
       const changed = mask.filter((bit, i) => bit !== last.mask[i]).length
       if (changed <= ink * 0.12) {
+        last.end = times[n]
         last.samples++
         return
       }
     }
-    ticks.push({ start: times[n], mask, samples: 1 })
+    const edge =
+      times[n] < start + 1 / SAMPLE_RATE || times[n] > end - 1 / SAMPLE_RATE
+    ticks.push({
+      start: times[n],
+      end: times[n],
+      mask,
+      samples: 1,
+      edgeFrame: edge ? Buffer.from(frame.data) : undefined
+    })
   })
-  // A single transitional frame is not a displayed countdown numeral.
-  const tickStarts = ticks.filter(t => t.samples >= 2).map(t => t.start)
+  // OCR's resampled timestamps bracket the toast. For a numeral-sized
+  // group confined to either boundary, read the instruction on its actual
+  // source frame: the scoreboard under the toast can also contain a digit.
+  const stable = ticks.filter(t => t.samples >= 2)
+  const edges = stable.filter(
+    t => t.end < start + 1 / SAMPLE_RATE || t.start > end - 1 / SAMPLE_RATE
+  )
+  const scoreboard = new Set<number>()
+  if (edges.length > 0) {
+    const dir = mkdtempSync(join(dirname(file), 'countdown-edges-'))
+    try {
+      const paths = edges.map((group, i) => {
+        const path = join(dir, i + '.png')
+        const png = new PNG(size)
+        png.data = group.edgeFrame!
+        writeFileSync(
+          path,
+          PNG.sync.write(png, {
+            colorType: 0,
+            inputColorType: 0,
+            inputHasAlpha: false
+          })
+        )
+        return path
+      })
+      const read = screenshotText(paths)
+      for (const [i, path] of paths.entries()) {
+        const frame = read.find(f => f.file === path)
+        if (frame == null || frame.lines.length === 0)
+          throw new Error('Missing OCR for a countdown boundary frame')
+        if (!showsToast(frame)) scoreboard.add(edges[i].start)
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  }
+  const tickStarts = stable
+    .filter(t => !scoreboard.has(t.start))
+    .map(t => t.start)
   expect(tickStarts.length, 'distinct displayed countdown ticks').to.equal(
     expected
   )
