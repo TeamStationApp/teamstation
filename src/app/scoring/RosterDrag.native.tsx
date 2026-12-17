@@ -12,7 +12,9 @@ import {
   measureRosterView,
   RosterClipContext,
   RosterGripContext,
-  useRosterGesture
+  type RosterHover,
+  useRosterGesture,
+  useRosterHover
 } from './RosterDragContext'
 import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import type { RosterGesture } from './rosterGesture'
@@ -195,7 +197,7 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   )
   useEffect(() => adapter.dispose, [adapter, props.disabled, props.playerId])
   const { dispose, grip, ...handlers } = adapter
-  const [hover, setHover] = useState<false | 'before' | 'after' | 'row'>(false)
+  const [hover, setHover] = useState<RosterHover>(false)
   useEffect(() => {
     if (props.playerId == null) return
     engine.sources.set(source, {
@@ -208,8 +210,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     }
   }, [engine, source, clip, props.playerId, props.children])
   const token = props.targetId
+  // Whether the card takes drops, not which callback: a drop reads the
+  // latest one, so a parent's new arrow each render registers nothing again.
+  const drops = props.onDropPlayer != null
   useEffect(() => {
-    if (token == null || props.onDropPlayer == null) return
+    if (token == null || !drops) return
     engine.targets.set(token, {
       measure: async () => await measureRosterView(ref.current),
       clip,
@@ -219,15 +224,11 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         latest.current.onDropPlayer?.(id, edge)
       }
     })
-    const timer = setInterval(() => {
-      const preview = engine.preview
-      setHover(preview?.target === token ? (preview.edge ?? 'row') : false)
-    }, 40)
     return () => {
-      clearInterval(timer)
       engine.targets.delete(token)
     }
-  }, [engine, clip, token, props.onDropPlayer, props.insertion, props.fixed])
+  }, [engine, clip, token, drops, props.insertion, props.fixed])
+  useRosterHover(engine, token != null && drops ? token : undefined, setHover)
   return (
     <View
       ref={ref}

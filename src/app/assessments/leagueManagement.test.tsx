@@ -3,11 +3,15 @@ import { mock } from 'node:test'
 import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
-import { Platform } from 'react-native'
+import { AccessibilityInfo, Platform } from 'react-native'
 
 import type { TeamStationClient } from '../../common/api'
-import type { EnrollmentMatch } from '../../common/assessmentEnrollment'
-import { conflict, forbidden } from '../../common/errors'
+import type {
+  EnrollmentDecision,
+  EnrollmentMatch,
+  RegistrationRow
+} from '../../common/assessmentEnrollment'
+import { conflict, forbidden, notFound } from '../../common/errors'
 import type { AssessmentDetail } from '../../common/leagueAssessments'
 import type { SearchPersonResult } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
@@ -24,14 +28,21 @@ import { fill } from '../../test/gameFormDom'
 import type { ListGap } from '../components/listGap'
 import { SceneShownProvider } from '../components/sceneShown'
 import { SEARCH_FIELD_HEIGHT } from '../components/SearchField'
+import { EXIT_MS } from '../components/stateMotion'
 import { SearchSocketFactoryContext } from '../hooks/searchSocketFactory'
+import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { getTheme } from '../theme/ThemeContext'
 import {
   type AssessmentPage,
   LeagueAssessmentsScreen,
   numberedMessage
 } from './LeagueAssessmentsScreen'
-import { type PoolChanges, PoolSearch } from './PoolSearch'
+import {
+  type PoolChanges,
+  type PoolChoice,
+  PoolSearch,
+  type RemovalWarning
+} from './PoolSearch'
 
 let close: (() => Promise<void>) | undefined
 afterEach(async () => {
@@ -80,7 +91,15 @@ function setup() {
     },
     list: async () => ({ canAdmin: detail.canAdmin, assessments: [detail] }),
     detail: async () => detail,
-    results: async () => example,
+    // Narrowed to `players`, as the server's `player` filter answers.
+    results: async (_league?: string, _id?: string, players?: string[]) => {
+      if (players == null) return example
+      calls.push(['results', players])
+      return {
+        ...example,
+        players: example.players.filter(p => players.includes(p.userId))
+      }
+    },
     csv: async (league: string, id: string, query: URLSearchParams) => {
       calls.push(['csv', [league, id, query]])
       return { csv: 'First name,Throwing\nTed,4\n' }
@@ -240,6 +259,21 @@ const person = (
   avatarUrl: null,
   associations
 })
+/** A staged add as Save sends it for review: the chosen identity alone. */
+const matchRow = (userId: string, at: number): RegistrationRow => ({
+  rowKey: String(at),
+  candidateId: userId,
+  firstName: '',
+  lastName: '',
+  number: null
+})
+/** That add as Save commits it: a match to the identity it reviewed. */
+const matchDecision = (userId: string, at: number): EnrollmentDecision => ({
+  ...matchRow(userId, at),
+  review: String(at),
+  action: 'match',
+  userId
+})
 const reply = async (
   server: FakeSearchServer,
   results: SearchPersonResult[]
@@ -247,6 +281,11 @@ const reply = async (
   await act(async () => {
     server.reply({ results })
   })
+}
+/** Types into a search field, then waits out the pause before it asks. */
+const searchFor = async (label: string, value: string): Promise<void> => {
+  await changeField(label, value)
+  await pause(CANDIDATE_DEBOUNCE_MS + 40)
 }
 const FINALIZE = 'Complete and finalize assessment'
 const DO_ASSESSMENTS =
@@ -295,7 +334,24 @@ const rgb = (hex: string): string =>
   'rgb(' +
   [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)).join(', ') +
   ')'
-const saveFill = (): string => getComputedStyle(button('Save')).backgroundColor
+/**
+ * Save's fill as it shows: the score-coloured Save fades in over the idle
+ * one, so it reads the idle face until that has fully faded in, then its
+ * own.
+ */
+const saveFill = (): string => {
+  const live = button('Save')
+  const shown = Number(getComputedStyle(live.parentElement!).opacity)
+  const idle = [
+    ...document.querySelectorAll<HTMLElement>(
+      '[aria-hidden="true"] [role="button"]'
+    )
+  ].find(node => node.textContent === 'Save')!
+  return getComputedStyle(shown === 1 ? live : idle).backgroundColor
+}
+/** How far Save's score fill has faded in over the idle one, 0 to 1. */
+const saveShown = (): number =>
+  Number(getComputedStyle(button('Save').parentElement!).opacity)
 const saveEnabled = (): boolean =>
   button('Save').getAttribute('aria-disabled') !== 'true'
 const picked = (): HTMLElement | null =>
@@ -319,27 +375,77 @@ async function key(name: string): Promise<KeyboardEvent> {
   })
   return event
 }
+interface Fiber {
+  memoizedProps: Record<string, unknown> | null
+  child: Fiber | null
+  sibling: Fiber | null
+  return: Fiber | null
+  alternate: Fiber | null
+  stateNode: unknown
+}
 /** A prop of the nearest component above a node that was given it. */
 function fiberProp<T>(node: Element, name: string): T {
-  interface Fiber {
-    memoizedProps: Record<string, unknown> | null
-    return: Fiber | null
-    alternate: Fiber | null
-    stateNode: { current?: Fiber } | null
+  const path = fiberPath(node)
+  for (let at = path.length - 1; at >= 0; at--) {
+    const props = path[at].memoizedProps
+    if (props?.[name] !== undefined) return props[name] as T
   }
-  const at = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
-  let fiber = (node as unknown as Record<string, Fiber>)[at] as Fiber | null
-  // The node may hold the fiber of an older render: take the current one.
-  if (fiber != null) {
-    let top = fiber
-    while (top.return != null) top = top.return
-    if (top.stateNode?.current !== top && fiber.alternate != null)
-      fiber = fiber.alternate
+  throw Error('Missing prop ' + name)
+}
+/**
+ * A prop of the outermost component above a node that was given it: the one
+ * its screen wrote, not the copies the components inside pass down.
+ */
+function outerProp<T>(node: Element, name: string): T {
+  const props = fiberPath(node).find(
+    fiber => fiber.memoizedProps?.[name] !== undefined
+  )?.memoizedProps
+  if (props == null) throw Error('Missing prop ' + name)
+  return props[name] as T
+}
+/** The fibers from the root down to a node, in the current tree. */
+function fiberPath(node: Element): Fiber[] {
+  // The root's current tree, read down from the top: a fiber's `return` may
+  // still name the copy of an older render where a memoized parent skipped
+  // its children, so walking up from the node could read stale props. A
+  // portal's node sits outside its root's container, so every root is tried.
+  const isRoot = (k: string): boolean => k.startsWith('__reactContainer')
+  const roots = [document.body, ...document.body.querySelectorAll('*')]
+    .map(element => {
+      const key = Object.keys(element).find(isRoot)
+      return key == null
+        ? null
+        : (element as unknown as Record<string, Fiber>)[key]
+    })
+    .filter((fiber): fiber is Fiber => fiber != null)
+  const path: Fiber[] = []
+  const find = (fiber: Fiber | null): boolean => {
+    for (let at = fiber; at != null; at = at.sibling) {
+      path.push(at)
+      if (at.stateNode === node || find(at.child)) return true
+      path.pop()
+    }
+    return false
   }
-  while (fiber != null && fiber.memoizedProps?.[name] === undefined)
-    fiber = fiber.return
-  if (fiber == null) throw Error('Missing prop ' + name)
-  return fiber.memoizedProps![name] as T
+  if (
+    !roots.some(start => find((start.stateNode as { current: Fiber }).current))
+  ) {
+    // No root reaches it (a node already taken out): walk up from its own
+    // fiber, the current copy where the root says which that is.
+    const own = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+    let fiber = (node as unknown as Record<string, Fiber>)[own] as Fiber | null
+    if (fiber != null) {
+      let top = fiber
+      while (top.return != null) top = top.return
+      if (
+        (top.stateNode as { current?: Fiber } | null)?.current !== top &&
+        fiber.alternate != null
+      )
+        fiber = fiber.alternate
+    }
+    for (; fiber != null; fiber = fiber.return) path.unshift(fiber)
+  }
+  return path
 }
 /** The column holding both, whose gap separates a field from its button. */
 function stackGap(field: string, action: string): string {
@@ -463,7 +569,7 @@ describe('league assessment management', () => {
     expect(f.opens).deep.eq([['sat', 'playersAdd']])
   })
 
-  it('opens a player for the tryout number and birth date, saves each, and removes him only after a red confirmation', async () => {
+  it('opens a player for the tryout number and birth date, saves each, and removes them only after a red confirmation', async () => {
     const f = setup()
     await f.mount('players')
     await click('Frank Thomas')
@@ -518,7 +624,7 @@ describe('league assessment management', () => {
       false,
       { version: 3, number: null }
     ])
-    // A rated player: his ratings and notes go with him, once confirmed.
+    // A rated player: their ratings and notes go with them, once confirmed.
     await click('Frank Thomas')
     await click('Remove player')
     expect(text()).contains('Remove Frank Thomas?')
@@ -601,6 +707,88 @@ describe('league assessment management', () => {
     expect(text()).not.includes('Apply my change')
   })
 
+  it('shows the next player’s own number and date when opened while the last one’s dialog still scales away', async () => {
+    const f = setup()
+    const dates: Record<string, string> = {
+      frank: '2014-05-09',
+      ted: '2015-08-30'
+    }
+    f.client.leaguePlayerRegistration = async (_league, userId) => ({
+      birthDate: dates[userId],
+      version: 1
+    })
+    await f.mount('players')
+    const number = (): string =>
+      document.querySelector<HTMLInputElement>('[aria-label="Tryout number"]')!
+        .value
+    await click('Frank Thomas')
+    expect(number()).eq('2')
+    expect(text()).contains('2014-05-09')
+    // Ted is tapped at once, well inside the EXIT_MS that keeps Frank's
+    // dialog mounted as it leaves.
+    await click('Cancel')
+    await click('Ted Williams')
+    expect(number()).eq('10')
+    expect(text()).contains('2015-08-30')
+    expect(text()).not.contains('2014-05-09')
+    await changeField('Tryout number', '11')
+    await click('Save')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'ted', false, { version: 3, number: 11 }]
+    ])
+    expect(f.writes('register')).deep.eq([])
+  })
+
+  it('opens a player whose account is closed for the number and removal, with the birth date unavailable', async () => {
+    const f = setup()
+    f.client.leaguePlayerRegistration = async () => {
+      throw notFound()
+    }
+    let saved = 0
+    f.client.updateLeaguePlayerRegistration = async () => {
+      saved++
+      return { birthDate: null, version: 1 }
+    }
+    await f.mount('players')
+    await click('Frank Thomas')
+    expect(text()).not.contains('Not found')
+    expect(
+      document.querySelector<HTMLInputElement>('[aria-label="Tryout number"]')!
+        .value
+    ).eq('2')
+    expect(
+      document.querySelector(
+        '[data-testid="registration-birth-date-unavailable"]'
+      )?.textContent
+    ).contains('Birth date unavailable')
+    expect(text()).not.contains('Birth date (optional)')
+    expect(
+      document.querySelector('[data-testid="registration-birth-date"]')
+    ).eq(null)
+    expect(nativeProp<boolean>(button('Save'), 'disabled')).eq(true)
+    // The number saves alone: no registration write, no date sent.
+    await changeField('Tryout number', '7')
+    await click('Save')
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'frank', false, { version: 3, number: 7 }]
+    ])
+    expect(saved).eq(0)
+    expect(text()).not.contains('Birth date unavailable')
+    // Remove player is still there.
+    await click('Frank Thomas')
+    await click('Remove player')
+    expect(text()).contains('Remove Frank Thomas?')
+    await click('Remove')
+    expect(f.writes().at(-1)).deep.eq([
+      'league',
+      'sat',
+      'players',
+      'frank',
+      true,
+      { version: 3, discardEntries: true }
+    ])
+  })
+
   it('removes an assessor from the Assessors screen only after the red confirmation', async () => {
     const f = setup()
     await f.mount('assessors')
@@ -679,6 +867,10 @@ describe('league assessment management', () => {
     await click(FINALIZE)
     expect(f.writes('update').at(-1)).deep.eq([{ version: 4, state: 'closed' }])
     expect(f.example.assessment.state).eq('closed')
+    // The closed assessment's rows collapse away before they are gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
     expect(text()).not.contains(FINALIZE)
     expect(text()).not.contains('Start assessments')
     expect(text()).not.contains('Do player assessments')
@@ -841,6 +1033,91 @@ describe('league assessment management', () => {
     }
   })
 
+  it('grows the overview’s rows and hints in and out, fades its green action, and moves its cards with them (Q1, Q32)', async () => {
+    const motionName = (one: unknown): string =>
+      (one as { constructor: { name: string } }).constructor.name.replace(
+        /^_/,
+        ''
+      )
+    const leaf = (label: string): Element =>
+      [...document.querySelectorAll('*')].find(
+        n => n.childElementCount === 0 && n.textContent === label
+      )!
+    const info = AccessibilityInfo as {
+      isReduceMotionEnabled: () => Promise<boolean>
+    }
+    const reduced = info.isReduceMotionEnabled
+    // With motion on, as a phone without Reduce Motion has it.
+    info.isReduceMotionEnabled = async () => false
+    try {
+      const f = setup()
+      f.example.assessment.myRatedPlayerCount = 1
+      await f.mount('overview')
+      await pause(20)
+      // The rows and the progress hint grow open and collapse shut, so the
+      // cards below move with their height, never through a scale.
+      const progress = [...document.querySelectorAll('*')].find(
+        n =>
+          n.childElementCount === 0 &&
+          (n.textContent ?? '').startsWith('Your progress')
+      )!
+      for (const [label, node] of [
+        ['Do player assessments', leaf('Do player assessments')],
+        ['Rename assessment', leaf('Rename assessment')],
+        ['progress', progress]
+      ] as const)
+        expect(fiberProp<boolean>(node, 'open'), label).eq(true)
+      // No card moves by a layout transition, which the web draws as a
+      // stretch of its contents.
+      for (const label of [
+        'Duplicate setup',
+        'Players · 2',
+        'View assessment results'
+      ])
+        expect(() => fiberProp(leaf(label), 'layout'), label).throws(
+          'Missing prop layout'
+        )
+      // The pill fades in and out in place.
+      expect(motionName(fiberProp(leaf(FINALIZE), 'entering'))).eq('FadeIn')
+      expect(motionName(fiberProp(leaf(FINALIZE), 'exiting'))).eq('FadeOut')
+      // The state hint cross-fades: a new state draws a new one.
+      expect(motionName(fiberProp(leaf('Open'), 'entering'))).eq('FadeIn')
+      expect(motionName(fiberProp(leaf('Open'), 'exiting'))).eq('FadeOut')
+      // The confirmation scales from its centre, and its error line grows in.
+      await click(FINALIZE)
+      const heading = leaf('Completing this assessment is permanent')
+      expect(motionName(fiberProp(heading, 'entering'))).eq('ZoomIn')
+      expect(motionName(fiberProp(heading, 'exiting'))).eq('ZoomOut')
+      const update = f.api.update
+      f.api.update = async () => {
+        throw conflict('This has changed. Refresh and try again.')
+      }
+      await click(FINALIZE)
+      await click(FINALIZE)
+      // The dialog's own line, after the page's.
+      const line = [...document.querySelectorAll('*')]
+        .filter(
+          n =>
+            n.childElementCount === 0 &&
+            n.textContent === 'This has changed. Refresh and try again.'
+        )
+        .at(-1)!
+      expect(motionName(fiberProp(line, 'entering'))).eq('FadeIn')
+      expect(motionName(fiberProp(line, 'layout'))).eq('LinearTransition')
+      f.api.update = update
+      // Cancel takes the body away at once; the modal follows after its exit.
+      await click('Cancel')
+      expect(text()).not.contains('Completing this assessment is permanent')
+    } finally {
+      info.isReduceMotionEnabled = reduced
+      // Hear the page's own setting again, as every later test expects.
+      await close?.()
+      close = undefined
+      const f = setup()
+      await f.mount('overview')
+      await pause(20)
+    }
+  })
   it('starts an assessment only after a confirmation that its ratings lock', async () => {
     const f = setup()
     f.example.assessment.state = 'setup'
@@ -907,7 +1184,7 @@ describe('adding league players and assessors', () => {
     expect(hasRemove('Frank Thomas')).eq(true)
     expect(kindPills()).eq(0)
     expect(switches()).eq(0)
-    await changeField('Search players', 'Hank')
+    await searchFor('Search players', 'Hank')
     expect(server.last).deep.include({
       type: 'search',
       text: 'Hank',
@@ -929,11 +1206,11 @@ describe('adding league players and assessors', () => {
     const save = button('Save')
     const cancel = button('Cancel')
     expect(nativeProp<string>(cancel, 'textColor')).eq(getTheme().dangerColor)
-    expect(save.parentElement).eq(cancel.parentElement)
+    expect(cancel.parentElement?.contains(save)).eq(true)
     expect(
       cancel.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.eq(0)
-    expect(save.parentElement?.textContent).contains('Add players')
+    expect(cancel.parentElement?.textContent).contains('Add players')
     for (const gone of [
       'Done',
       'Prior team',
@@ -952,12 +1229,37 @@ describe('adding league players and assessors', () => {
     expect(server.frames.map(frame => frame.text)).deep.eq(['Hank', 'Hank'])
   })
 
+  it('reads the added people’s pictures and lines beside the assessment, not after it, once', async () => {
+    const f = setup()
+    let release = (): void => undefined
+    const gate = new Promise<void>(resolve => {
+      release = resolve
+    })
+    const detail = f.api.detail
+    f.api.detail = async () => {
+      await gate
+      return await detail()
+    }
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    expect(text()).contains('Loading assessment')
+    // Asked with the page, while the assessment is still being read.
+    expect(f.writes('people')).deep.eq([['league', 'sat', 'player']])
+    await act(async () => {
+      release()
+    })
+    await pause(0)
+    expect(rowText('Ted Williams')).contains('Red Sox · Guardian of Sam')
+    // PoolSearch took that same read rather than asking again.
+    expect(f.writes('people')).length(1)
+  })
+
   it('adds a pressed result, clears the field and keeps focus there, and keeps the person’s row after the field is cleared (P2, X2)', async () => {
     const f = setup()
     f.example.assessment.players[0].userId = TED
     const server = new FakeSearchServer()
     await f.mount('playersAdd', 'sat', server)
-    await changeField('Search players', 'Hank')
+    await searchFor('Search players', 'Hank')
     const avatar = 'https://cdn.example.test/hank.png'
     await reply(server, [
       {
@@ -976,14 +1278,24 @@ describe('adding league players and assessors', () => {
     expect(rowHtml('Hank Aaron')).contains(avatar)
     expect(hasRemove('Hank Aaron')).eq(true)
     expect(saveEnabled()).eq(true)
-    // The X stages the removal, and the row leaves the empty field's list.
+    // The X stages the removal at once, and the row fades out where it is
+    // before it leaves the empty field's list and the rows below move up.
     await click('Remove Hank Aaron')
-    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
     expect(saveEnabled()).eq(false)
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Hank Aaron'])
+    const shown = (): number =>
+      Number(getComputedStyle(rowOf('Hank Aaron').parentElement!).opacity)
+    await pause(40)
+    expect(shown()).lessThan(1).greaterThan(0)
+    expect(nativeProp<boolean>(button('Remove Hank Aaron'), 'disabled')).eq(
+      true
+    )
+    await pause()
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
     // Pressing an added row's body keeps it, writes nothing and readies
     // the field: from a search, and with the field empty.
     field().blur()
-    await changeField('Search players', 'Ted')
+    await searchFor('Search players', 'Ted')
     await reply(server, [person(TED, 'Ted Williams', 'Red Sox')])
     await click('Ted Williams, Red Sox')
     expect(field().value).eq('')
@@ -1005,18 +1317,26 @@ describe('adding league players and assessors', () => {
     const theme = getTheme()
     expect(saveEnabled()).eq(false)
     expect(saveFill()).eq(rgb(theme.idleActionColor))
-    await changeField('Search players', 'Hank')
+    expect(saveShown()).eq(0)
+    await searchFor('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron')])
     await click('Hank Aaron')
+    // Enabled at the press; its fill eases from grey to the score colour.
     expect(saveEnabled()).eq(true)
+    await pause(40)
+    expect(saveShown()).greaterThan(0).lessThan(1)
+    await pause()
+    expect(saveShown()).eq(1)
     expect(saveFill()).eq(rgb(theme.scoreActionColor))
     await click('Remove Hank Aaron')
     expect(saveEnabled()).eq(false)
+    await pause()
+    expect(saveShown()).eq(0)
     expect(saveFill()).eq(rgb(theme.idleActionColor))
     // A removal is a change too; added back, it is none.
     await click('Remove Frank Thomas')
     expect(saveEnabled()).eq(true)
-    await changeField('Search players', 'Frank')
+    await searchFor('Search players', 'Frank')
     await reply(server, [person(FRANK, 'Frank Thomas')])
     await click('Frank Thomas')
     expect(saveEnabled()).eq(false)
@@ -1027,13 +1347,13 @@ describe('adding league players and assessors', () => {
     for (const o of f.example.players[1].observations) o.versions = {}
     const server = new FakeSearchServer()
     await f.mount('playersAdd', 'sat', server)
-    await changeField('Search players', 'Hank')
+    await searchFor('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
     await click('Hank Aaron, Braves')
-    await changeField('Search players', 'Willie')
+    await searchFor('Search players', 'Willie')
     await reply(server, [person(WILLIE, 'Willie Mays', 'Giants')])
     await click('Willie Mays, Giants')
-    await changeField('Search players', 'Hank')
+    await searchFor('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
     expect(hasRemove('Hank Aaron')).eq(true)
     await changeField('Search players', '')
@@ -1046,10 +1366,16 @@ describe('adding league players and assessors', () => {
     await click('Remove Frank Thomas')
     expect(f.writes()).deep.eq([])
     await click('Save')
+    // The adds are one reviewed enrollment; the removal follows at the
+    // version its commit answered.
+    expect(f.writes('preview')).deep.eq([
+      [matchRow(HANK, 1), matchRow(WILLIE, 2)]
+    ])
+    expect(f.writes('enroll')).deep.eq([
+      [matchDecision(HANK, 1), matchDecision(WILLIE, 2)]
+    ])
     expect(f.writes()).deep.eq([
-      ['league', 'sat', 'players', HANK, false, { version: 3, number: null }],
-      ['league', 'sat', 'players', WILLIE, false, { version: 4, number: null }],
-      ['league', 'sat', 'players', 'frank', true, { version: 5 }]
+      ['league', 'sat', 'players', 'frank', true, { version: 4 }]
     ])
     expect(f.backs).deep.eq(['playersAdd'])
   })
@@ -1105,6 +1431,12 @@ describe('adding league players and assessors', () => {
       ['league', 'sat', 'players', 'frank', true, { version: 4 }]
     ])
     expect(f.backs).deep.eq(['playersAdd'])
+    // Each Save asked about the removed players alone, not the whole pool.
+    expect(f.writes('results')).deep.eq([
+      ['ted'],
+      ['ted', 'frank'],
+      ['ted', 'frank']
+    ])
   })
 
   it('puts a green round Create player button right of the search field, at its height, opening the create dialog (P6)', async () => {
@@ -1145,7 +1477,7 @@ describe('adding league players and assessors', () => {
     const pool = document.querySelector('[data-testid="pool-search"]')!
     expect(getComputedStyle(pool.parentElement!).flexDirection).not.eq('row')
     expect(kindPills()).eq(0)
-    await changeField('Search assessors', 'Tony')
+    await searchFor('Search assessors', 'Tony')
     expect(server.last).deep.include({
       forLeague: 'league',
       leagueRole: 'assessor'
@@ -1175,7 +1507,7 @@ describe('adding league players and assessors', () => {
     expect(leave()).eq(false)
     await click('Remove Ted Williams')
     expect(leave()).eq(true)
-    await changeField('Search players', 'Ted')
+    await searchFor('Search players', 'Ted')
     await reply(server, [person(TED, 'Ted Williams')])
     await click('Ted Williams')
     expect(leave()).eq(false)
@@ -1184,14 +1516,15 @@ describe('adding league players and assessors', () => {
   it('keeps the staged changes through a failed Save, refreshes, and applies them on retry', async () => {
     const f = setup()
     const server = new FakeSearchServer()
-    const participant = f.api.participant
+    const enroll = f.api.enroll
     let fail = true
-    f.api.participant = async (...args) => {
+    f.api.enroll = async (league, id, key, rows) => {
+      f.calls.push(['key', [key]])
       if (fail) {
         fail = false
         throw Error('Could not add player')
       }
-      return await participant(...args)
+      return await enroll(league, id, key, rows)
     }
     let loads = 0
     const detail = f.api.detail
@@ -1200,7 +1533,7 @@ describe('adding league players and assessors', () => {
       return await detail()
     }
     await f.mount('playersAdd', 'sat', server)
-    await changeField('Search players', 'Hank')
+    await searchFor('Search players', 'Hank')
     await reply(server, [person(HANK, 'Hank Aaron')])
     await click('Hank Aaron')
     await click('Save')
@@ -1209,17 +1542,90 @@ describe('adding league players and assessors', () => {
     expect(f.backs).deep.eq([])
     expect(hasRemove('Hank Aaron')).eq(true)
     await click('Save')
-    expect(f.writes()).deep.eq([
-      ['league', 'sat', 'players', HANK, false, { version: 3, number: null }]
-    ])
+    // The retry commits the reviewed rows again under the same key, with
+    // no second preview.
+    expect(f.writes('preview')).deep.eq([[matchRow(HANK, 1)]])
+    expect(f.writes('enroll')).deep.eq([[matchDecision(HANK, 1)]])
+    const [first, second] = f.writes('key')
+    expect(second).deep.eq(first)
+    expect(f.writes()).deep.eq([])
     expect(f.backs).deep.eq(['playersAdd'])
+  })
+
+  it('adds staged players 50 to one preview and one commit, and removes at the version the last commit answered', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    let committed = 10
+    const enroll = f.api.enroll
+    f.api.enroll = async (league, id, key, rows) => {
+      await enroll(league, id, key, rows)
+      return { version: ++committed }
+    }
+    await f.mount('playersAdd', 'sat', server)
+    const added = Array.from({ length: 120 }, (_, at) => ({
+      id: 'p' + at,
+      name: 'Player ' + at
+    }))
+    const list = document.querySelector('[data-testid="pool-search-list"]')!
+    const onDone = fiberProp<(changes: PoolChanges) => Promise<void>>(
+      list,
+      'onDone'
+    )
+    await act(async () => {
+      await onDone({
+        added,
+        removed: [{ id: 'frank', name: 'Frank Thomas' }],
+        confirmed: []
+      })
+    })
+    expect(f.writes('preview').map(rows => rows.length)).deep.eq([50, 50, 20])
+    expect(f.writes('enroll')).deep.eq(
+      [0, 50, 100].map(from =>
+        added
+          .slice(from, from + 50)
+          .map((p, at) => matchDecision(p.id, from + at + 1))
+      )
+    )
+    // No write of its own for each player added.
+    expect(f.writes()).deep.eq([
+      ['league', 'sat', 'players', 'frank', true, { version: 13 }]
+    ])
+  })
+
+  it('asks about at most 100 removed players a read, and names the rated ones from every read', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    const removed: PoolChoice[] = Array.from({ length: 250 }, (_, at) => ({
+      id: 'p' + at,
+      name: 'Player ' + at
+    }))
+    removed[0] = { id: 'ted', name: 'Ted Williams' }
+    removed[180] = { id: 'frank', name: 'Frank Thomas' }
+    const list = document.querySelector('[data-testid="pool-search-list"]')!
+    const confirm = fiberProp<
+      (removed: PoolChoice[]) => Promise<RemovalWarning | null>
+    >(list, 'confirmRemoval')
+    let warning: RemovalWarning | null = null
+    await act(async () => {
+      warning = await confirm(removed)
+    })
+    const reads = f.writes('results') as string[][]
+    expect(reads.map(ids => ids.length)).deep.eq([100, 100, 50])
+    expect(reads.flat()).deep.eq(removed.map(p => p.id))
+    expect(warning).deep.eq({
+      title: 'Remove 2 rated players?',
+      message:
+        'The ratings and notes of Ted Williams and Frank Thomas on this assessment will be deleted.',
+      choices: [removed[0], removed[180]]
+    })
   })
 
   it('says when nothing matches, when the search is refused, when it needs a connection, and when the session ends', async () => {
     const f = setup()
     const server = new FakeSearchServer()
     await f.mount('playersAdd', 'sat', server)
-    await changeField('Search players', 'Zzz')
+    await searchFor('Search players', 'Zzz')
     await reply(server, [])
     expect(text()).contains('Nothing matches.')
     await act(async () => {
@@ -1246,7 +1652,7 @@ describe('adding league players and assessors', () => {
       const f = setup()
       const server = new FakeSearchServer()
       await f.mount('playersAdd', 'sat', server)
-      await changeField('Search players', 'Hank')
+      await searchFor('Search players', 'Hank')
       await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
       expect(
         document.querySelector('[data-testid="search-field-clearance"]')
@@ -1279,6 +1685,10 @@ describe('adding league players and assessors', () => {
     await pause()
     expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Frank Thomas'])
     await changeField('Search players', 'T')
+    // The last page stays drawn until the next one lands.
+    expect(rowNames()).deep.eq(['Frank Thomas'])
+    expect(text()).not.contains('Nothing matches.')
+    const listing = rowOf('Frank Thomas')
     await pause(160)
     await changeField('Search players', 'Te')
     await pause(180)
@@ -1287,13 +1697,15 @@ describe('adding league players and assessors', () => {
     await pause(540)
     expect(queries).deep.eq(['', 'Ted'])
     expect(rowNames()).deep.eq(['Frank Thomas'])
+    // The same person's cell was kept, not mounted again.
+    expect(rowOf('Frank Thomas')).eq(listing)
     await click('Show more')
     expect(rowNames()).deep.eq(['Frank Thomas', 'Ted Williams'])
     await click('Frank Thomas, Autumn Academy')
     await click('Save')
-    expect(f.writes()).deep.eq([
-      ['league', 'sat', 'players', 'p1', false, { version: 3, number: null }]
-    ])
+    expect(f.writes()).deep.eq([])
+    expect(f.writes('preview')).deep.eq([[matchRow('p1', 1)]])
+    expect(f.writes('enroll')).deep.eq([[matchDecision('p1', 1)]])
   })
 
   it('draws each draft team with the Search row and a red X, across pages, with none on one that may not be removed (X3, X4)', async () => {
@@ -1347,6 +1759,206 @@ describe('adding league players and assessors', () => {
       { added: [{ id: 'foxes', name: 'Foxes' }], removed: [], confirmed: [] }
     ])
     expect(backs).eq(1)
+  })
+
+  it('keeps the last answer’s rows mounted while the next is asked, and one list as the field empties and fills', async () => {
+    const f = setup()
+    f.example.assessment.players[0].userId = TED
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    const listNode = (): Element | null =>
+      document.querySelector('[data-testid="pool-search-list"]')
+    const list = listNode()
+    const listShown = (): number =>
+      Number(getComputedStyle(listNode()!.parentElement!).opacity)
+    await searchFor('Search players', 'T')
+    await reply(server, [
+      person(TED, 'Ted Williams', 'Red Sox'),
+      person(TONY, 'Tony Gwynn', 'Padres')
+    ])
+    // Filling the field swapped the rows in the same list.
+    expect(listNode()).eq(list)
+    const tony = rowOf('Tony Gwynn')
+    await changeField('Search players', 'To')
+    // Through the pause and until its answer lands, the last answer's rows
+    // stay drawn.
+    expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
+    expect(text()).not.contains('Nothing matches.')
+    await pause(CANDIDATE_DEBOUNCE_MS + 40)
+    expect(server.last?.text).eq('To')
+    expect(rowNames()).deep.eq(['Ted Williams', 'Tony Gwynn'])
+    expect(text()).not.contains('Nothing matches.')
+    await reply(server, [person(TONY, 'Tony Gwynn', 'Padres')])
+    expect(rowNames()).deep.eq(['Tony Gwynn'])
+    // Redrawn in place, not mounted again.
+    expect(rowOf('Tony Gwynn')).eq(tony)
+    // An add empties the field: the same list draws those added, and the
+    // person just added keeps their cell. The list fades in afresh.
+    await click('Tony Gwynn, Padres')
+    expect(listNode()).eq(list)
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas', 'Tony Gwynn'])
+    expect(rowOf('Tony Gwynn')).eq(tony)
+    await pause(40)
+    expect(listShown()).greaterThan(0).lessThan(1)
+    await pause()
+    expect(listShown()).eq(1)
+    // A new search draws no earlier search's rows while it is asked.
+    await searchFor('Search players', 'W')
+    expect(rowNames()).deep.eq([])
+    await reply(server, [person(WILLIE, 'Willie Mays', 'Giants')])
+    expect(rowNames()).deep.eq(['Willie Mays'])
+  })
+
+  it('asks the Search engine once typing pauses for half a second, with the last text typed', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    for (const typed of ['H', 'Ha', 'Han', 'Hank']) {
+      await changeField('Search players', typed)
+      await pause(150)
+    }
+    // Each keystroke restarted the wait: nothing is asked yet.
+    expect(server.frames).length(0)
+    // 400 ms after the last keystroke, still nothing; past 500 ms, one ask.
+    await pause(250)
+    expect(server.frames).length(0)
+    await pause(140)
+    expect(server.frames.map(frame => frame.text)).deep.eq(['Hank'])
+    await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
+    expect(rowNames()).deep.eq(['Hank Aaron'])
+    // Held still, the field asks nothing more.
+    await pause(CANDIDATE_DEBOUNCE_MS + 40)
+    expect(server.frames).length(1)
+  })
+
+  it('lists those added the moment the field is cleared, asking nothing', async () => {
+    const f = setup()
+    f.example.assessment.players[0].userId = TED
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    await searchFor('Search players', 'Hank')
+    await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
+    expect(rowNames()).deep.eq(['Hank Aaron'])
+    await changeField('Search players', '')
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
+    await pause(CANDIDATE_DEBOUNCE_MS + 40)
+    expect(server.frames.map(frame => frame.text)).deep.eq(['Hank'])
+    expect(rowNames()).deep.eq(['Ted Williams', 'Frank Thomas'])
+    // Typed again, the text is asked afresh once it pauses, and no earlier
+    // search's rows are drawn until the answer lands.
+    await changeField('Search players', 'Hank')
+    expect(server.frames).length(1)
+    expect(rowNames()).deep.eq([])
+    await pause(CANDIDATE_DEBOUNCE_MS + 40)
+    expect(server.frames.map(frame => frame.text)).deep.eq(['Hank', 'Hank'])
+    await reply(server, [person(HANK, 'Hank Aaron', 'Braves')])
+    expect(rowNames()).deep.eq(['Hank Aaron'])
+  })
+
+  it('redraws only the rows a keyboard pick or a red X changes', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    await f.mount('playersAdd', 'sat', server)
+    // A row's press handler is made as it draws: the same one means the
+    // row was not drawn again.
+    const handler = (name: string): unknown => fiberProp(rowOf(name), 'onAdd')
+    const names = ['Hank Aaron', 'Willie Mays', 'Tony Gwynn']
+    await searchFor('Search players', 'a')
+    await reply(server, [
+      person(HANK, 'Hank Aaron', 'Braves'),
+      person(WILLIE, 'Willie Mays', 'Giants'),
+      person(TONY, 'Tony Gwynn', 'Padres')
+    ])
+    const first = names.map(handler)
+    await key('ArrowDown')
+    expect(selectedName()).eq('Hank Aaron')
+    const second = names.map(handler)
+    expect(second[0]).not.eq(first[0])
+    expect(second[1]).eq(first[1])
+    expect(second[2]).eq(first[2])
+    await key('ArrowDown')
+    expect(selectedName()).eq('Willie Mays')
+    const third = names.map(handler)
+    expect(third[0]).not.eq(second[0])
+    expect(third[1]).not.eq(second[1])
+    expect(third[2]).eq(second[2])
+    // With the field empty, a red X redraws the row it fades, alone.
+    await changeField('Search players', '')
+    const ted = handler('Ted Williams')
+    const frank = handler('Frank Thomas')
+    await click('Remove Frank Thomas')
+    expect(handler('Ted Williams')).eq(ted)
+    expect(handler('Frank Thomas')).not.eq(frank)
+  })
+
+  it('keeps the list’s row renderer through a render that changes no row', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    const selected = [
+      { id: 'p0', name: 'Player 0' },
+      { id: 'p1', name: 'Player 1' }
+    ]
+    let rerender: () => void = () => {}
+    function Host(): React.ReactElement {
+      const [, setCount] = React.useState(0)
+      rerender = () => {
+        setCount(count => count + 1)
+      }
+      return (
+        <SearchSocketFactoryContext.Provider value={server.factory}>
+          <PoolSearch
+            client={f.client}
+            leagueId="league"
+            role="player"
+            selected={selected}
+            onBack={() => {}}
+            onDone={async () => {}}
+          />
+        </SearchSocketFactoryContext.Provider>
+      )
+    }
+    close = await mountAssessment(<Host />)
+    await pause(0)
+    // The one PoolSearch hands its list, not the copies the list passes on.
+    const renderItem = (): unknown =>
+      outerProp(
+        document.querySelector('[data-testid="pool-search-list"]')!,
+        'renderItem'
+      )
+    const first = renderItem()
+    // Each render records the rows it drew as seen; that alone changes no
+    // row, so every mounted cell keeps its render.
+    await act(async () => {
+      rerender()
+    })
+    await act(async () => {
+      rerender()
+    })
+    expect(renderItem()).eq(first)
+    // A red X changes a row, and with it the renderer.
+    await click('Remove Player 1')
+    expect(renderItem()).not.eq(first)
+  })
+
+  it('opens no search socket on Add teams, which asks the pool route', async () => {
+    const f = setup()
+    const server = new FakeSearchServer()
+    close = await mountAssessment(
+      <SearchSocketFactoryContext.Provider value={server.factory}>
+        <PoolSearch
+          client={f.client}
+          leagueId="league"
+          seasonId="season"
+          role="team"
+          selected={[]}
+          onBack={() => {}}
+          onDone={async () => {}}
+        />
+      </SearchSocketFactoryContext.Provider>
+    )
+    await pause()
+    expect(server.made).length(0)
+    expect(rowNames()).deep.eq(['Comets'])
   })
 
   it('virtualizes the list, and reads the added rows’ details once, keeping the names when it fails (P9)', async () => {
@@ -1436,7 +2048,7 @@ describe('adding league players and assessors', () => {
     f.example.assessment.players[0].userId = TED
     const server = new FakeSearchServer()
     await f.mount('playersAdd', 'sat', server)
-    await changeField('Search players', 'a')
+    await searchFor('Search players', 'a')
     await reply(server, [
       person(HANK, 'Hank Aaron', 'Braves'),
       person(WILLIE, 'Willie Mays', 'Giants'),
@@ -1469,7 +2081,7 @@ describe('adding league players and assessors', () => {
     // K4: typing clears the pick.
     await key('ArrowDown')
     expect(selectedRows()).eq(1)
-    await changeField('Search players', 'Ha')
+    await searchFor('Search players', 'Ha')
     expect(selectedRows()).eq(0)
     await reply(server, [
       person(HANK, 'Hank Aaron', 'Braves'),
@@ -1494,16 +2106,15 @@ describe('adding league players and assessors', () => {
     expect(hasRemove('Hank Aaron')).eq(true)
     expect(saveEnabled()).eq(true)
     // K5: one already added, picked and entered, stays added.
-    await changeField('Search players', 'Ted')
+    await searchFor('Search players', 'Ted')
     await reply(server, [person(TED, 'Ted Williams', 'Red Sox')])
     await key('ArrowDown')
     await key('Enter')
     expect(field().value).eq('')
     expect(hasRemove('Ted Williams')).eq(true)
     await click('Save')
-    expect(f.writes()).deep.eq([
-      ['league', 'sat', 'players', HANK, false, { version: 3, number: null }]
-    ])
+    expect(f.writes('enroll')).deep.eq([[matchDecision(HANK, 1)]])
+    expect(f.writes()).deep.eq([])
   })
 
   it('creates a player with an explicitly chosen birth date and omits a cleared date', async () => {
@@ -1584,6 +2195,47 @@ describe('adding league players and assessors', () => {
     })
     expect(document.querySelector('[aria-label="First name"]')).eq(null)
     expect(ids).length(3)
+  })
+
+  it('opens each new creation with an empty form, and keeps the typed form through a retry', async () => {
+    const f = setup()
+    let failures = 1
+    close = await mountAssessment(
+      <PoolSearch
+        client={f.client}
+        leagueId="league"
+        role="player"
+        selected={[]}
+        onBack={() => {}}
+        onDone={async () => {}}
+        onCreate={async () => {
+          if (failures-- > 0) throw Error('Connection interrupted')
+        }}
+      />
+    )
+    const value = (label: string): string =>
+      document.querySelector<HTMLInputElement>('[aria-label="' + label + '"]')!
+        .value
+    await click('Create player')
+    await fill('First name', 'Ted')
+    await fill('Last name', 'Williams')
+    await click('Add to pool')
+    expect(text()).contains('Connection interrupted')
+    // The retry is the same creation: what was typed stays.
+    expect([value('First name'), value('Last name')]).deep.eq([
+      'Ted',
+      'Williams'
+    ])
+    await click('Add to pool')
+    await pause()
+    // The next creation starts empty, after a success and after Cancel.
+    await click('Create player')
+    expect([value('First name'), value('Last name')]).deep.eq(['', ''])
+    await fill('First name', 'Hank')
+    await click('Cancel')
+    await pause()
+    await click('Create player')
+    expect(value('First name')).eq('')
   })
 })
 
