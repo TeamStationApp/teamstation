@@ -31,6 +31,9 @@ chromeData/
 # Visual regression artifacts:
 /screenshots/
 
+# Motion check reports (npm run motion-check without --out), which hold the page's text:
+/motion-check/
+
 # React Native, iOS
 ios/Pods/
 # Derived data from the device build in src/MOBILE.md.
