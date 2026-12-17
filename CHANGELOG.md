@@ -7,6 +7,7 @@
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
 - added: Test infrastructure: two stream faults, `frozen-video` and `no-audio`, freeze a player's picture or take its sound away, and the account, schedule, umpires and playback specs each name the faults they catch, so a fault run shows which check turned it red; a scenario that runs past its ceiling now ends with a result and its fault cleared, and what it asks after that is refused
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
 
 ## 1.6.0 (2026-12-11)
 
