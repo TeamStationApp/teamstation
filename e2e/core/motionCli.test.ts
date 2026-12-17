@@ -9,6 +9,8 @@ import {
   exitCode,
   type JobBrowser,
   type JobPage,
+  launchOptions,
+  needsBrowser,
   parseArgs,
   refusal,
   runJob
@@ -170,5 +172,21 @@ describe('motionCli', () => {
     expect(refusal('darwin', {})).to.match(/runs on a test machine/)
     expect(refusal('darwin', { MOTION_CHECK_LOCAL: '1' })).to.equal(null)
     expect(refusal('linux', {})).to.equal(null)
+  })
+
+  it('launches without the sandbox only as root', () => {
+    expect(launchOptions(0).args).to.deep.equal(['--no-sandbox'])
+    expect(launchOptions(501).args).to.deep.equal([])
+    expect(launchOptions(undefined).headless).to.equal(true)
+  })
+
+  it('installs Chrome only when it is missing and none is named', () => {
+    expect(needsBrowser('/x/chrome', () => false, {})).to.equal(true)
+    expect(needsBrowser('/x/chrome', () => true, {})).to.equal(false)
+    expect(
+      needsBrowser('/x/chrome', () => false, {
+        PUPPETEER_EXECUTABLE_PATH: '/y'
+      })
+    ).to.equal(false)
   })
 })
