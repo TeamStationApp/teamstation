@@ -1,0 +1,1098 @@
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { expect } from 'chai'
+import { JSDOM } from 'jsdom'
+import { describe, it } from 'mocha'
+
+import {
+  analyzeMotion,
+  type Box,
+  changedAfterFirst,
+  checkMotion,
+  fileSafe,
+  MotionError,
+  type MotionFrame,
+  type MotionPage,
+  type MotionSamples,
+  SAMPLER,
+  seriesOf,
+  stripFrames
+} from './motion'
+
+const viewport = { width: 400, height: 800 }
+
+/** One element's boxes over frames 16 ms apart, `null` where it is not on the page. */
+function samples(
+  series: Record<string, Array<Box | null>>,
+  text: string[] = []
+): MotionSamples {
+  const n = Math.max(...Object.values(series).map(s => s.length))
+  const frames: MotionFrame[] = []
+  for (let i = 0; i < n; i++) {
+    const boxes: Record<string, Box> = {}
+    for (const [label, s] of Object.entries(series))
+      if (s[i] != null) boxes[label] = s[i]!
+    frames.push({ t: i * 16 - 16, boxes })
+  }
+  const tracks = Object.fromEntries(
+    Object.keys(series).map(label => [
+      label,
+      { label, text: text.includes(label) }
+    ])
+  )
+  return { frames, tracks, viewport }
+}
+
+const at = (y: number, opacity = 1, h = 20, shown = 1): Box => [
+  10,
+  y,
+  100,
+  h,
+  opacity,
+  shown
+]
+
+describe('analyzeMotion', () => {
+  it('flags a move made in one frame and settled there', () => {
+    const flags = analyzeMotion(
+      samples({ 'Step 2': [at(600), at(600), at(100), at(100), at(100)] })
+    )
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({
+      kind: 'snap',
+      edge: 'top',
+      from: 600,
+      to: 100,
+      px: 500
+    })
+    expect(flags[0].times).to.deep.equal([0, 16])
+  })
+
+  it('passes an eased move, however large its first step', () => {
+    expect(
+      analyzeMotion(
+        samples({
+          'Step 2': [at(981), at(981), at(323), at(310), at(290), at(290)]
+        })
+      )
+    ).to.deep.equal([])
+    // and one whose last step is large after steps the same way
+    expect(
+      analyzeMotion(samples({ a: [at(0), at(2), at(30), at(30)] }))
+    ).to.deep.equal([])
+  })
+
+  it('passes a move drawn slower than the sampler, and flags jumps held apart', () => {
+    // Drawn at half and a quarter of the sampler's rate: each position repeated.
+    for (const ys of [
+      [100, 100, 120, 120, 140, 140],
+      [100, 100, 100, 100, 120, 120, 120, 120, 140, 140, 140, 140]
+    ])
+      expect(analyzeMotion(samples({ a: ys.map(y => at(y)) }))).to.deep.equal(
+        []
+      )
+    // Held longer than a slow frame between two jumps: each one a snap.
+    const held = [100, 120, 120, 120, 120, 120, 140]
+    expect(
+      analyzeMotion(samples({ a: held.map(y => at(y)) })).map(f => f.frames)
+    ).to.deep.equal([
+      [0, 1],
+      [5, 6]
+    ])
+    // Moving back the other way after a held frame does not excuse a jump.
+    expect(
+      analyzeMotion(samples({ a: [100, 120, 120, 100].map(y => at(y)) })).length
+    ).to.be.greaterThan(0)
+  })
+
+  it('groups elements that jumped together into one flag', () => {
+    const flags = analyzeMotion(
+      samples({
+        a: [at(500), at(100), at(100)],
+        b: [at(540), at(140), at(140)],
+        c: [at(10), at(10), at(10)]
+      })
+    )
+    expect(flags).to.have.length(1)
+    expect(flags[0].elements).to.deep.equal(['a', 'b'])
+    expect(flags[0].detail).to.match(
+      /^2 elements \(a, b\) jumped 400 px together/
+    )
+  })
+
+  it('names the first five of a large group', () => {
+    const series: Record<string, Array<Box | null>> = {}
+    for (let i = 0; i < 7; i++)
+      series[`e${i}`] = [at(300 + i * 30), at(100 + i * 30), at(100 + i * 30)]
+    expect(analyzeMotion(samples(series))[0].detail).to.include(
+      'e0, e1, e2, e3, e4 and 2 more'
+    )
+  })
+
+  it('flags appearing and leaving at full opacity in one frame', () => {
+    const flags = analyzeMotion(
+      samples({ toast: [null, at(100), at(100), null] })
+    )
+    expect(flags.map(f => f.kind)).to.deep.equal(['pop-in', 'pop-out'])
+  })
+
+  it('passes a fade in and a fade out', () => {
+    expect(
+      analyzeMotion(
+        samples({
+          toast: [
+            null,
+            at(100, 0.1),
+            at(100, 0.6),
+            at(100),
+            at(100, 0.4),
+            at(100, 0.01),
+            null
+          ]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
+  it('passes a view that grows open from a clipped parent', () => {
+    expect(
+      analyzeMotion(
+        samples({
+          row: [
+            at(100, 1, 20, 0),
+            at(100, 1, 20, 0.3),
+            at(100, 1, 20, 0.8),
+            at(100)
+          ]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
+  it('flags a view that is unclipped whole in one frame where it stands', () => {
+    expect(
+      analyzeMotion(samples({ row: [at(100, 1, 20, 0), at(100)] }))[0].kind
+    ).to.equal('pop-in')
+  })
+
+  it('treats sliding in from off the viewport or a clip as a move', () => {
+    // A sheet from below the window, eased: clean.
+    expect(
+      analyzeMotion(samples({ sheet: [at(900), at(500), at(420), at(400)] }))
+    ).to.deep.equal([])
+    // A row clipped below the fold that eases up into view: clean.
+    expect(
+      analyzeMotion(
+        samples({ step: [at(1020, 1, 20, 0), at(512), at(442), at(326)] })
+      )
+    ).to.deep.equal([])
+    // Leaving the same way, eased: clean.
+    expect(
+      analyzeMotion(samples({ sheet: [at(400), at(420), at(500), at(900)] }))
+    ).to.deep.equal([])
+  })
+
+  it('treats an element eased in from off the viewport, starting slowly, as a move', () => {
+    // Its first frame in view shows 1 px of it: not yet drawn whole.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [at(805), at(799), at(780), at(700), at(560), at(450), at(400)]
+        })
+      )
+    ).to.deep.equal([])
+    // Leaving the same way, its last step in view small: clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [at(400), at(450), at(560), at(700), at(780), at(795), at(801)]
+        })
+      )
+    ).to.deep.equal([])
+    // Arriving whole in one frame is still flagged.
+    expect(
+      analyzeMotion(samples({ sheet: [at(805), at(700), at(700)] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['snap'])
+  })
+
+  it('passes a scale from and to zero at full opacity, and still flags a full-size one-frame entry', () => {
+    // Scaled about its centre (60, 110) from a 100 x 20 box.
+    const scaled = (s: number): Box => [
+      60 - 50 * s,
+      110 - 10 * s,
+      100 * s,
+      20 * s,
+      1,
+      1
+    ]
+    expect(
+      analyzeMotion(
+        samples({
+          menu: [
+            null,
+            scaled(0.1),
+            scaled(0.4),
+            scaled(0.7),
+            scaled(0.9),
+            scaled(1)
+          ]
+        })
+      )
+    ).to.deep.equal([])
+    expect(
+      analyzeMotion(
+        samples({
+          menu: [scaled(1), scaled(0.9), scaled(0.6), scaled(0.2), null]
+        })
+      )
+    ).to.deep.equal([])
+    // A container whose height grows from zero, its first frames drawn at no size.
+    const tall = (h: number): Box => [10, 100, 100, h, 1, 1]
+    expect(
+      analyzeMotion(
+        samples({
+          panel: [tall(0), tall(4), tall(4), tall(10), tall(16), tall(20)]
+        })
+      )
+    ).to.deep.equal([])
+    // Drawn at full size in one frame: still flagged, and so is a small one
+    // that never grows.
+    expect(
+      analyzeMotion(samples({ menu: [null, scaled(1), scaled(1)] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['pop-in'])
+    expect(
+      analyzeMotion(
+        samples({ dot: [null, scaled(0.1), scaled(0.1), scaled(0.1)] })
+      ).map(f => f.kind)
+    ).to.deep.equal(['pop-in'])
+  })
+
+  it('flags a tall element mounted or unmounted in one frame across the fold', () => {
+    // 1000 px tall at y 300 in an 800 px window: half of it in view, and the
+    // sampler's clip share counts the viewport, so it shows half too.
+    const reply: Box = [10, 300, 100, 1000, 1, 0.5]
+    expect(
+      analyzeMotion(samples({ reply: [null, reply, reply, null] })).map(
+        f => f.kind
+      )
+    ).to.deep.equal(['pop-in', 'pop-out'])
+    // Mounted with its top in view and eased up from there: a slide, clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [
+            null,
+            [10, 700, 100, 400, 1, 0.25],
+            [10, 500, 100, 400, 1, 0.75],
+            [10, 400, 100, 400, 1, 1],
+            [10, 400, 100, 400, 1, 1]
+          ]
+        })
+      )
+    ).to.deep.equal([])
+    // And eased back down until it unmounts at the edge: clean.
+    expect(
+      analyzeMotion(
+        samples({
+          sheet: [
+            [10, 400, 100, 400, 1, 1],
+            [10, 500, 100, 400, 1, 0.75],
+            [10, 700, 100, 400, 1, 0.25],
+            null
+          ]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
+  it("flags a one-frame swap of an element's text, once", () => {
+    const s: MotionSamples = {
+      viewport,
+      tracks: {
+        '0': { label: 'Saved', text: true },
+        '1': { label: 'Failed', text: true, swapOf: '0' }
+      },
+      frames: [
+        { t: -16, boxes: { '0': at(100) } },
+        { t: 0, boxes: { '1': at(100) } },
+        { t: 16, boxes: { '1': at(100) } }
+      ]
+    }
+    const flags = analyzeMotion(s)
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({ kind: 'swap' })
+    expect(flags[0].elements).to.deep.equal(['Saved', 'Failed'])
+    expect(flags[0].detail).to.equal(
+      '"Saved" became "Failed" at full opacity in one frame'
+    )
+    // Changed while faded out, then faded in: no swap.
+    const faded = analyzeMotion({
+      ...s,
+      frames: [
+        { t: -16, boxes: { '0': at(100, 0.01) } },
+        { t: 0, boxes: { '1': at(100, 0.01) } },
+        { t: 16, boxes: { '1': at(100, 0.5) } },
+        { t: 32, boxes: { '1': at(100) } }
+      ]
+    })
+    expect(faded).to.deep.equal([])
+  })
+
+  it('reads frames that hold only what changed', () => {
+    const s: MotionSamples = {
+      viewport,
+      delta: true,
+      tracks: {
+        a: { label: 'a', text: false },
+        b: { label: 'b', text: false }
+      },
+      frames: [
+        { t: -16, boxes: { a: at(500), b: at(10) } },
+        { t: 0, boxes: { a: at(100) } },
+        { t: 16 },
+        { t: 32, gone: ['b'] }
+      ]
+    }
+    expect(seriesOf(s).get('a')).to.deep.equal([
+      at(500),
+      at(100),
+      at(100),
+      at(100)
+    ])
+    expect(seriesOf(s).get('b')).to.deep.equal([
+      at(10),
+      at(10),
+      at(10),
+      undefined
+    ])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind} ${f.elements.join()}`)
+    ).to.deep.equal(['snap a', 'pop-out b'])
+  })
+
+  it('calls a one-frame exit of something whose enter had frames an exit snap', () => {
+    const entered = new Set<string>()
+    expect(
+      analyzeMotion(
+        samples({ sheet: [null, at(100, 0.3), at(100, 0.8), at(100)] }),
+        { entered }
+      )
+    ).to.deep.equal([])
+    expect(entered.has('sheet')).to.equal(true)
+    const flags = analyzeMotion(samples({ sheet: [at(100), null] }), {
+      entered
+    })
+    expect(flags[0]).to.include({ kind: 'exit-snap' })
+    expect(flags[0].detail).to.include('its enter had frames')
+  })
+
+  it('flags a move that starts the wrong way', () => {
+    const flags = analyzeMotion(
+      samples({ step2: [at(500), at(650), at(300), at(120), at(100)] })
+    )
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({
+      kind: 'backwards',
+      edge: 'top',
+      from: 500,
+      to: 650
+    })
+  })
+
+  it('flags a text leaf drawn squashed or stretched', () => {
+    const flags = analyzeMotion(
+      samples(
+        {
+          'No date windows.': [
+            at(100, 1, 38),
+            at(100, 1, 295),
+            at(100, 1, 150),
+            at(100, 1, 60),
+            at(100, 1, 38)
+          ]
+        },
+        ['No date windows.']
+      )
+    )
+    const distort = flags.filter(f => f.kind === 'distort')
+    expect(distort).to.have.length(1)
+    expect(distort[0]).to.include({
+      edge: 'height',
+      from: 38,
+      to: 295,
+      px: 257
+    })
+  })
+
+  it('passes a text leaf its container stretches, and measures a distortion from its first size', () => {
+    // A leaf stretched across a container that grows 200 → 300 px wide.
+    const stretched = [200, 225, 250, 275, 300, 300].map(
+      w => [10, 100, w, 20, 1, 1] as Box
+    )
+    expect(
+      analyzeMotion(samples({ Title: stretched }, ['Title']))
+    ).to.deep.equal([])
+    // Drawn past the larger of its two sizes: distorted, px from the size before.
+    const past = [200, 208, 216, 224, 232, 228, 224, 220].map(
+      w => [10, 100, w, 20, 1, 1] as Box
+    )
+    const flags = analyzeMotion(samples({ Title: past }, ['Title']))
+    expect(flags).to.have.length(1)
+    expect(flags[0]).to.include({
+      kind: 'distort',
+      edge: 'width',
+      from: 200,
+      to: 232,
+      px: 32
+    })
+  })
+
+  it('lets a container change size but not a text leaf', () => {
+    expect(
+      analyzeMotion(
+        samples({
+          card: [
+            at(100, 1, 38),
+            at(100, 1, 120),
+            at(100, 1, 200),
+            at(100, 1, 240),
+            at(100, 1, 250)
+          ]
+        })
+      )
+    ).to.deep.equal([])
+  })
+
+  describe('with Reduce Motion', () => {
+    it('passes a move made while faded, as a cross-fade does', () => {
+      expect(
+        analyzeMotion(
+          samples({ a: [at(600), at(600, 0.5), at(100, 0.4), at(100)] }),
+          { reducedMotion: true }
+        )
+      ).to.deep.equal([])
+    })
+
+    it('still flags a move at full opacity', () => {
+      expect(
+        analyzeMotion(samples({ a: [at(600), at(100), at(100)] }), {
+          reducedMotion: true
+        })[0].kind
+      ).to.equal('snap')
+    })
+
+    it('flags a slide at full opacity', () => {
+      const flags = analyzeMotion(
+        samples({ sheet: [at(700), at(600), at(500), at(400), at(400)] }),
+        { reducedMotion: true }
+      )
+      expect(flags.map(f => f.kind)).to.deep.equal(['reduced-slide'])
+      expect(flags[0].px).to.equal(300)
+    })
+
+    it('flags a slide drawn slower than the sampler, which repeats positions', () => {
+      // A 30 fps slide sampled at 60 fps: each position twice, each step too small to be a snap.
+      const ys = [
+        100, 100, 108, 108, 116, 116, 124, 124, 132, 132, 140, 140, 148, 148
+      ]
+      const flags = analyzeMotion(samples({ sheet: ys.map(y => at(y)) }), {
+        reducedMotion: true
+      })
+      expect(flags.map(f => f.kind)).to.deep.equal(['reduced-slide'])
+      expect(flags[0].px).to.equal(48)
+      expect(flags[0].frames).to.deep.equal([0, 12])
+      // Held longer than a slow frame between two moves: two separate moves.
+      const held = [100, 108, 116, 124, 124, 124, 124, 124, 132, 140, 148, 156]
+      expect(
+        analyzeMotion(samples({ sheet: held.map(y => at(y)) }), {
+          reducedMotion: true
+        })
+      ).to.deep.equal([])
+    })
+
+    it('passes a short drift', () => {
+      expect(
+        analyzeMotion(samples({ a: [at(100), at(105), at(110), at(112)] }), {
+          reducedMotion: true
+        })
+      ).to.deep.equal([])
+    })
+  })
+
+  it('drops flags naming only ignored elements', () => {
+    const s = samples({
+      editor: [at(500), at(100), at(100)],
+      'Step 2': [at(540), at(140), at(140)],
+      gone: [at(10), null]
+    })
+    expect(
+      analyzeMotion(s, { ignore: ['editor', /^gone$/] }).map(f => f.elements)
+    ).to.deep.equal([['editor', 'Step 2']])
+    expect(
+      analyzeMotion(samples({ editor: [at(500), at(100), at(100)] }), {
+        ignore: ['editor']
+      })
+    ).to.deep.equal([])
+  })
+
+  it('ignores what is never on the page, and moves off the viewport', () => {
+    const s = samples({ a: [null, null] })
+    expect(analyzeMotion(s)).to.deep.equal([])
+    expect(
+      analyzeMotion(
+        samples({
+          far: [at(2000, 1, 20, 0), at(1500, 1, 20, 0), at(1500, 1, 20, 0)]
+        })
+      )
+    ).to.deep.equal([])
+  })
+})
+
+describe('stripFrames', () => {
+  it('keeps the frame before each flag and the two after', () => {
+    const shots = [0, 100, 200, 300, 400, 500].map(t => ({
+      t: 1000 + t,
+      data: String(t)
+    }))
+    const flag = {
+      kind: 'snap' as const,
+      elements: ['a'],
+      frames: [1, 2],
+      times: [150, 210],
+      detail: ''
+    }
+    expect(stripFrames(shots, 1000, [flag]).map(f => f.data)).to.deep.equal([
+      '100',
+      '200',
+      '300'
+    ])
+    // a flag after the last frame keeps the last two
+    expect(
+      stripFrames(shots, 1000, [{ ...flag, times: [900] }]).map(f => f.ms)
+    ).to.deep.equal([400, 500])
+  })
+})
+
+describe('fileSafe', () => {
+  it('makes a label a file name', () => {
+    expect(fileSafe('Q20 remove (motion)')).to.equal('Q20-remove-motion')
+    expect(fileSafe('***')).to.equal('motion')
+  })
+})
+
+/** A page that answers the sampler's calls with canned frames. */
+function fakePage(
+  frames: MotionFrame[],
+  opts: {
+    cdp?: boolean
+    quiet?: number[]
+    /** Answers the quiet by phase instead: one value until `reset()`, another after it. */
+    phases?: { before: number; after: number }
+    strip?: 'fails'
+  } = {}
+): MotionPage & { calls: string[]; shots: string[]; times: number[] } {
+  const calls: string[] = []
+  const shots: string[] = []
+  const times: number[] = []
+  const quiet = [...(opts.quiet ?? [1000])]
+  let reset = false
+  let onFrame:
+    | ((e: {
+        data: string
+        sessionId: number
+        metadata: { timestamp?: number }
+      }) => void)
+    | undefined
+  const page: MotionPage & {
+    calls: string[]
+    shots: string[]
+    times: number[]
+  } = {
+    calls,
+    shots,
+    times,
+    evaluate: async script => {
+      calls.push(script.length > 60 ? 'SAMPLER' : script)
+      times.push(Date.now())
+      if (script === 'performance.now()') return 1000
+      if (script === 'window.__motion.reset()') reset = true
+      if (script === 'window.__motion.quietFor()') {
+        if (opts.phases !== undefined)
+          return reset ? opts.phases.after : opts.phases.before
+        return quiet.shift() ?? 1000
+      }
+      if (script === 'window.__motion.stop()')
+        return { frames, tracks: { a: { label: 'a', text: false } }, viewport }
+      return undefined
+    }
+  }
+  if (opts.cdp === true) {
+    page.createCDPSession = async () => ({
+      on: (_event, cb) => {
+        onFrame = cb
+      },
+      send: async method => {
+        calls.push(method)
+        if (method === 'Page.startScreencast')
+          onFrame?.({
+            data: 'AAAA',
+            sessionId: 1,
+            metadata: { timestamp: Date.now() / 1000 + 0.05 }
+          })
+      },
+      detach: async () => {
+        calls.push('detach')
+      }
+    })
+    page.browser = () => ({
+      newPage: async () => {
+        if (opts.strip === 'fails') throw new Error('no page for the strip')
+        return {
+          setContent: async (html: string) => {
+            shots.push(html)
+          },
+          screenshot: async () => undefined,
+          close: async () => undefined
+        }
+      }
+    })
+  }
+  return page
+}
+
+describe('checkMotion', () => {
+  const dir = (): string => mkdtempSync(join(tmpdir(), 'motion-'))
+  const snapFrames = (): MotionFrame[] => [
+    { t: 990, boxes: { a: at(500) } },
+    { t: 1010, boxes: { a: at(100) } },
+    { t: 1030, boxes: { a: at(100) } }
+  ]
+
+  it('samples around the action and writes a clean report', async () => {
+    const page = fakePage(
+      [
+        { t: 990, boxes: { a: at(100) } },
+        { t: 1010, boxes: { a: at(100) } }
+      ],
+      { quiet: [1000, 10, 1000] }
+    )
+    let acted = false
+    const out = dir()
+    const report = await checkMotion(
+      page,
+      'open the sheet',
+      async () => {
+        acted = true
+      },
+      { dir: out, quietMs: 0 }
+    )
+    expect(acted).to.equal(true)
+    expect(report.flags).to.deep.equal([])
+    expect(report.frames).to.equal(2)
+    expect(report.strip).to.equal(undefined)
+    const text = readFileSync(report.report, 'utf8')
+    // One line, without indentation.
+    expect(text.trimEnd().split('\n')).to.have.length(1)
+    const written = JSON.parse(text)
+    expect(written.samples.frames[0].t).to.equal(-10)
+    expect(page.calls[0]).to.equal('SAMPLER')
+    expect(report.settled).to.deep.equal({ before: true, after: true })
+    // Nothing moved after the frame before the action: the change was never sampled.
+    expect(report.changed).to.equal(false)
+    expect(written.changed).to.equal(false)
+  })
+
+  it('says whether anything changed after the frame before the action', async () => {
+    const report = await checkMotion(
+      fakePage(snapFrames()),
+      'remove',
+      async () => undefined,
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.changed).to.equal(true)
+    const still = samples({ a: [at(100), at(100), at(100)] })
+    expect(changedAfterFirst(still)).to.equal(false)
+    expect(changedAfterFirst(samples({ a: [at(100), at(100, 0.5)] }))).to.equal(
+      true
+    )
+    // Coming or going counts.
+    expect(changedAfterFirst(samples({ a: [null, at(100)] }))).to.equal(true)
+    expect(changedAfterFirst(samples({ a: [at(100), null] }))).to.equal(true)
+  })
+
+  it('says when the page never went still, before the action or after it', async () => {
+    // Never quiet for 100 ms: each wait gives up at maxMs.
+    const never = fakePage(snapFrames(), { quiet: Array(100).fill(10) })
+    const report = await checkMotion(never, 'spin', async () => undefined, {
+      dir: dir(),
+      quietMs: 100,
+      maxMs: 120
+    })
+    expect(report.settled).to.deep.equal({ before: false, after: false })
+    expect(
+      JSON.parse(readFileSync(report.report, 'utf8')).settled
+    ).to.deep.equal({ before: false, after: false })
+    // Still before the action, moving on after it, however late a read is.
+    const after = fakePage(snapFrames(), {
+      phases: { before: 1000, after: 10 }
+    })
+    const late = await checkMotion(after, 'load', async () => undefined, {
+      dir: dir(),
+      quietMs: 100,
+      maxMs: 400
+    })
+    expect(late.settled).to.deep.equal({ before: true, after: false })
+  })
+
+  it('waits for the page to be still before the action, then samples from there', async () => {
+    // Still moving twice, then still: three reads of the quiet before the action.
+    const page = fakePage(snapFrames(), { quiet: [0, 20, 1000] })
+    await checkMotion(
+      page,
+      'close the menu',
+      async () => {
+        page.calls.push('act')
+      },
+      { dir: dir(), quietMs: 100 }
+    )
+    const before = page.calls.slice(0, page.calls.indexOf('act'))
+    expect(before).to.deep.equal([
+      'SAMPLER',
+      'window.__motion.quietFor()',
+      'window.__motion.quietFor()',
+      'window.__motion.quietFor()',
+      'window.__motion.reset()',
+      'performance.now()'
+    ])
+  })
+
+  it('counts the quiet after the action from when it returned', async () => {
+    // Quiet long before a slow action: still waits the whole quiet time after it.
+    const page = fakePage(snapFrames(), { quiet: [5000, 5000, 5000, 5000] })
+    let returned = 0
+    await checkMotion(
+      page,
+      'save',
+      async () => {
+        await new Promise(resolve => setTimeout(resolve, 60))
+        returned = Date.now()
+      },
+      { dir: dir(), quietMs: 150 }
+    )
+    const stopped = page.times[page.calls.indexOf('window.__motion.stop()')]
+    expect(stopped - returned).to.be.at.least(150)
+  })
+
+  it('stops the sampler and the screencast when the action throws', async () => {
+    const page = fakePage(snapFrames(), { cdp: true })
+    let error: unknown
+    try {
+      await checkMotion(
+        page,
+        'remove',
+        async () => {
+          throw new Error('no button')
+        },
+        { dir: dir(), quietMs: 0 }
+      )
+    } catch (e) {
+      error = e
+    }
+    expect((error as Error).message).to.equal('no button')
+    expect(page.calls).to.include('window.__motion && window.__motion.halt()')
+    expect(page.calls).to.not.include('window.__motion.stop()')
+    expect(page.calls.slice(-2)).to.deep.equal([
+      'Page.stopScreencast',
+      'detach'
+    ])
+  })
+
+  it('draws a strip for a flag from the screencast', async () => {
+    const page = fakePage(snapFrames(), { cdp: true })
+    const report = await checkMotion(
+      page,
+      'remove <window>',
+      async () => undefined,
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.flags.map(f => f.kind)).to.deep.equal(['snap'])
+    expect(report.strip).to.match(/remove-window-strip\.png$/)
+    expect(page.shots[0]).to.include('remove &lt;window>')
+    expect(page.calls).to.include('Page.stopScreencast')
+    expect(page.calls).to.not.include(
+      'window.__motion && window.__motion.halt()'
+    )
+  })
+
+  it('says why a strip could not be drawn', async () => {
+    const report = await checkMotion(
+      fakePage(snapFrames(), { cdp: true, strip: 'fails' }),
+      'remove',
+      async () => undefined,
+      { dir: dir(), quietMs: 0 }
+    )
+    expect(report.strip).to.equal(undefined)
+    expect(report.stripError).to.equal('no page for the strip')
+  })
+
+  it('numbers a report whose name is taken instead of overwriting it', async () => {
+    const out = dir()
+    const check = async (label: string): Promise<string> =>
+      (
+        await checkMotion(
+          fakePage(snapFrames()),
+          label,
+          async () => undefined,
+          {
+            dir: out,
+            quietMs: 0
+          }
+        )
+      ).report
+    expect(await check('remove: row')).to.equal(join(out, 'remove-row.json'))
+    expect(await check('remove (row)')).to.equal(join(out, 'remove-row-2.json'))
+    expect(await check('remove row')).to.equal(join(out, 'remove-row-3.json'))
+  })
+
+  it('throws when strict and flagged', async () => {
+    let error: unknown
+    try {
+      await checkMotion(
+        fakePage(snapFrames()),
+        'remove',
+        async () => undefined,
+        { dir: dir(), strict: true, quietMs: 0, maxMs: 50 }
+      )
+    } catch (e) {
+      error = e
+    }
+    expect(error).to.be.instanceOf(MotionError)
+    expect((error as MotionError).message).to.match(
+      /motion check "remove": 1 flag/
+    )
+  })
+})
+
+/**
+ * A DOM with the sampler installed: boxes come from each element's
+ * `data-rect` ("x,y,w,h"), opacity from its inline style, and animation
+ * frames run only when the test calls them.
+ */
+function samplerDom(body: string): {
+  window: JSDOM['window']
+  frames: Array<() => void>
+  install: () => {
+    sample: () => void
+    stop: () => MotionSamples
+  }
+} {
+  const dom = new JSDOM(`<!doctype html><html><body>${body}</body></html>`, {
+    runScripts: 'outside-only'
+  })
+  const { window } = dom
+  const frames: Array<() => void> = []
+  Object.assign(window, {
+    requestAnimationFrame: (cb: () => void) => frames.push(cb),
+    getComputedStyle: (el: HTMLElement) => {
+      const overflow = el.style.overflow === '' ? 'visible' : el.style.overflow
+      return {
+        opacity: el.style.opacity === '' ? '1' : el.style.opacity,
+        visibility: 'visible',
+        overflow,
+        overflowX: overflow,
+        overflowY: overflow,
+        position: el.style.position === '' ? 'static' : el.style.position,
+        transform: el.style.transform === '' ? 'none' : el.style.transform,
+        perspective: 'none',
+        filter: 'none',
+        contain: 'none'
+      }
+    }
+  })
+  window.Element.prototype.getBoundingClientRect = function (this: Element) {
+    const [x, y, w, h] = (this.getAttribute('data-rect') ?? '0,0,0,0')
+      .split(',')
+      .map(Number)
+    const rect: DOMRect = {
+      x,
+      y,
+      left: x,
+      top: y,
+      width: w,
+      height: h,
+      right: x + w,
+      bottom: y + h,
+      toJSON: () => ({})
+    }
+    return rect
+  }
+  const install = (): { sample: () => void; stop: () => MotionSamples } => {
+    window.eval(SAMPLER)
+    return (
+      window as unknown as {
+        __motion: { sample: () => void; stop: () => MotionSamples }
+      }
+    ).__motion
+  }
+  return { window, frames, install }
+}
+
+describe('SAMPLER', () => {
+  it('flags text that changes in one frame, and text that appears where there was none', () => {
+    const { window, install } = samplerDom(
+      '<div><span id="msg" data-rect="10,100,100,20">Saved</span><span id="err" data-rect="10,200,100,20"></span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('msg')!.textContent = 'Failed'
+    window.document.getElementById('err')!.textContent = 'Network down'
+    motion.sample()
+    const s = motion.stop()
+    expect(s.delta).to.equal(true)
+    // Nothing changed in the last frame: it holds no boxes.
+    expect(s.frames[2].boxes).to.equal(undefined)
+    expect(Object.values(s.tracks).map(t => t.label)).to.deep.equal([
+      'Saved',
+      'Failed',
+      'Network down'
+    ])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join(' → ')}`)
+    ).to.deep.equal(['swap: Saved → Failed', 'pop-in: Network down'])
+  })
+
+  it('flags the text of a test id changing in one frame, keeping its name', () => {
+    const { window, install } = samplerDom(
+      '<span id="status" data-testid="status" data-rect="10,100,100,20">Saved</span>'
+    )
+    const motion = install()
+    motion.sample()
+    window.document.getElementById('status')!.textContent = 'Failed'
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.values(s.tracks)).to.deep.equal([
+      { label: 'status', text: true, content: 'Saved' },
+      { label: 'status', text: true, content: 'Failed', swapOf: '0' }
+    ])
+    const flags = analyzeMotion(s)
+    expect(flags.map(f => f.kind)).to.deep.equal(['swap'])
+    expect(flags[0].elements).to.deep.equal(['status', 'status'])
+    expect(flags[0].detail).to.equal(
+      '"status: Saved" became "status: Failed" at full opacity in one frame'
+    )
+  })
+
+  it('flags a text under a test id drawn squashed', () => {
+    const { window, install } = samplerDom(
+      '<span id="status" data-testid="status" data-rect="10,100,100,20">Saved</span>'
+    )
+    const motion = install()
+    const status = window.document.getElementById('status')!
+    motion.sample()
+    // Squashed by a scale and back, in steps too small to be snaps.
+    for (const h of [16, 11, 16, 20]) {
+      status.setAttribute('data-rect', `10,100,100,${h}`)
+      motion.sample()
+    }
+    const flags = analyzeMotion(motion.stop())
+    expect(flags.map(f => `${f.kind} ${f.edge}`)).to.deep.equal([
+      'distort height'
+    ])
+    expect(flags[0].elements).to.deep.equal(['status'])
+  })
+
+  it('keeps the track of a node re-rendered with the same label', () => {
+    const { window, install } = samplerDom(
+      '<div id="list"><span data-rect="10,100,100,20">Row 1</span><span data-rect="10,120,100,20">Row 2</span></div>'
+    )
+    const motion = install()
+    motion.sample()
+    const list = window.document.getElementById('list')!
+    list.innerHTML =
+      '<span data-rect="10,115,100,20">Row 2</span><span data-rect="10,100,100,20">Row 1</span>'
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.keys(s.tracks)).to.deep.equal(['0', '1'])
+    expect(
+      seriesOf(s)
+        .get('1')!
+        .map(b => b?.[1])
+    ).to.deep.equal([120, 115, 115])
+    expect(analyzeMotion(s)).to.deep.equal([])
+  })
+
+  it('gives a hidden element a new track when it is drawn again', () => {
+    const { window, install } = samplerDom(
+      '<div id="a" data-testid="tab" data-rect="10,100,100,20"></div><div id="list"></div>'
+    )
+    const motion = install()
+    motion.sample()
+    const a = window.document.getElementById('a')!
+    // Hidden (display: none) while a node of the same name appears nearby.
+    a.setAttribute('data-rect', '0,0,0,0')
+    window.document.getElementById('list')!.innerHTML =
+      '<div data-testid="tab" data-rect="10,104,100,20"></div>'
+    motion.sample()
+    // Drawn again where it was, beside the new node.
+    a.setAttribute('data-rect', '10,100,100,20')
+    motion.sample()
+    const s = motion.stop()
+    expect(Object.keys(s.tracks)).to.deep.equal(['0', '1'])
+    const ys = (id: string): Array<number | undefined> =>
+      seriesOf(s)
+        .get(id)!
+        .map(b => b?.[1])
+    // The new node keeps the track it took; the shown element is a new one.
+    expect(ys('0')).to.deep.equal([100, 104, 104, 104])
+    expect(ys('1')).to.deep.equal([undefined, undefined, 100, 100])
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+    ).to.deep.equal(['pop-in: tab'])
+  })
+
+  it('clips a fixed element by the viewport, not by its scrolling ancestors', () => {
+    const { window, install } = samplerDom(
+      '<div style="overflow: auto" data-rect="0,0,400,50"><div id="host"></div></div>' +
+        '<div style="overflow: hidden; transform: translateX(0)" data-rect="0,0,400,50"><div id="held"></div></div>'
+    )
+    const motion = install()
+    motion.sample()
+    // A notice bar drawn whole at the foot of the viewport, in one frame.
+    window.document.getElementById('host')!.innerHTML =
+      '<div data-testid="notice" style="position: fixed" data-rect="0,700,400,40"></div>'
+    // Under a transformed ancestor, which holds it, that ancestor clips it.
+    window.document.getElementById('held')!.innerHTML =
+      '<div data-testid="held" style="position: fixed" data-rect="0,700,400,40"></div>'
+    motion.sample()
+    const s = motion.stop()
+    const shownOf = (label: string): number | undefined => {
+      const id = Object.keys(s.tracks).find(k => s.tracks[k].label === label)!
+      return seriesOf(s).get(id)![1]?.[5]
+    }
+    expect(shownOf('notice')).to.equal(1)
+    expect(shownOf('held')).to.equal(0)
+    expect(
+      analyzeMotion(s).map(f => `${f.kind}: ${f.elements.join()}`)
+    ).to.deep.equal(['pop-in: notice'])
+  })
+
+  it('stops a sampler left running before installing another', () => {
+    const { frames, install } = samplerDom(
+      '<span data-rect="10,100,100,20">Saved</span>'
+    )
+    install()
+    install()
+    expect(frames).to.have.length(2)
+    // The first sampler's next frame finds it halted and asks for no other.
+    frames[0]()
+    expect(frames).to.have.length(2)
+    frames[1]()
+    expect(frames).to.have.length(3)
+  })
+})
