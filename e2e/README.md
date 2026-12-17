@@ -86,6 +86,20 @@ The first two stop the scenario. A golden mismatch fails the run at the end, so 
 
 The golden store is gone: the runner's `npm run e2e -- judge-eval` scores the judges, and its `goldens` commands keep the goldens and the judge corpus.
 
+## Motion
+
+A change to what a screen already shows animates (the UI state animation rule): a snap, a jump or a one-frame swap is a defect. `core/motion.ts` checks it on the web. `checkMotion(page, label, act, { dir })` installs a sampler in the page that records every named element (a text leaf, a test id, an accessible name, a role) on each animation frame: its box in the viewport, what its clipping ancestors leave of it, and its opacity through its ancestors. It runs `act`, waits until nothing has changed for 600 ms, and writes `<dir>/<label>.json` with every frame. Its flags:
+
+- `snap`: an edge moves more than 8 px between two frames and neither the frame before nor the one after moves the same way (an eased move has frames around its big step). Elements that jumped the same distance in the same frame are one flag (a scroll or a section's jump).
+- `backwards`: an edge moves more than 8 px past where it started, away from where it ends (a curve run with negative progress).
+- `distort`: a text leaf drawn more than 8 px off its size both before and after (a scale transform on a view that changes size).
+- `pop-in` and `pop-out`: drawn whole at full opacity in the viewport in one frame, from nothing or to nothing; `exit-snap` when its enter had frames in an earlier check given the same `entered` set. Sliding in from off the viewport or from under a clip is a move, which the jump checks judge.
+- With `reducedMotion: true`: a move is allowed while the element is faded (a cross-fade), and `reduced-slide` flags a slide of more than 40 px at full opacity.
+
+A flagged check also writes `<label>-strip.png`, the screencast frames around each flag. `strict: true` throws a `MotionError`; `ignore` drops a flag that names only known elements outside the change. A spec's `ctx.browser` page is one; acting stays a maestro-d step inside `act`.
+
+`npm run -s motion-check -- <job.ts> [--out <dir>] [--mode motion|reduced|both]` runs a job file in a local Chrome: its default export (`MotionJob` in `core/motionCli.ts`) names a `url` (a pool stack, a seat, or a screen bundled with a fake client), an optional `setup`, and `steps`, each with a `label`, an optional `prepare` that reaches the state and an `act` that makes the change. Each step runs with motion on and with `prefers-reduced-motion: reduce`, each mode in its own page. It writes the reports under `--out`, with a `summary.json`, and exits 1 when anything is flagged, 2 when a step could not run. It drives a browser flat out, so it runs on a test machine (a Mason test machine, an e2e node); on a Mac it refuses unless `MOTION_CHECK_LOCAL=1`. Inside a spec, `checkMotion` runs where the runner put the browser. Run it before QA for every state change a plan's UI changes table names, and fix what it flags.
+
 ## Proving a test catches failures
 
 `faults/catalogue.ts` lists every fault, each applied from outside the app, and the layers meant to catch it. A spec names the faults it must catch in `faults`. The end-to-end runner's `run <file> --fault <fault>` sets the fault (a proxy fault on the stack's fault server, a style fault on the page, `app-crash` as maestro-d `stopApp`) before the scenario, clears it after, and appends the result's row to its ledger; it exits 0 when the scenario went red under the fault and records which layer turned it red. A test that merely crashed is `test-crash`, which no fault expects. `npm run -s e2e -- scorecard --ledger <path>` counts those rows.
