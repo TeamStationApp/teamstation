@@ -7,7 +7,8 @@ import {
   gameSectionOrder
 } from './eventTabPolicy'
 
-export type GameTab = 'info' | 'boxScore' | 'watch' | 'score' | 'coach' | 'dj'
+export type GameTab =
+  'info' | 'boxScore' | 'watch' | 'plays' | 'score' | 'coach' | 'dj'
 
 export interface GameTabPill {
   id: GameTab
@@ -51,11 +52,21 @@ export interface GameTabsInput {
   now?: number
 }
 
+/** A game shows its Plays from the first recorded pitch. */
+export function hasPlaysPill(
+  game: Pick<GameTabsInput['game'], 'eventKind' | 'hasScoringEvents'>
+): boolean {
+  return game.eventKind !== 'event' && game.hasScoringEvents === true
+}
+
 const sectionLabel: Record<GameSection, string> = {
   info: 'Info',
   boxScore: lstrings.game_box_score,
   watch: lstrings.game_videos
 }
+
+/** The game's plays, after Videos; also the Tess sitemap's `?tab=plays`. */
+const PLAYS_TAB: GameTabPill = { id: 'plays', label: lstrings.game_plays }
 
 /**
  * The content pills across a game, left to right. Settings lives in the gear;
@@ -65,10 +76,16 @@ export function gameTabs(input: GameTabsInput): GameTabPill[] {
   const { game } = input
   const info: GameTabPill = { id: 'info', label: 'Info' }
   if (game.eventKind === 'event') return [info]
-  return gameSectionOrder(game, input.now).map(id => ({
+  const pills: GameTabPill[] = gameSectionOrder(game, input.now).map(id => ({
     id,
     label: sectionLabel[id]
   }))
+  // The game's plays, from its first recorded pitch (the at-bat in progress
+  // included), right after Videos. Never a section a reader lands on.
+  const videos = pills.findIndex(item => item.id === 'watch')
+  if (hasPlaysPill(game))
+    pills.splice(videos < 0 ? pills.length : videos + 1, 0, PLAYS_TAB)
+  return pills
 }
 
 /**

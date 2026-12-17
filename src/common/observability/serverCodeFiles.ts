@@ -137,6 +137,7 @@ export const SERVER_CODE_FILES = new Set([
   'server/dev/fixtures/phoneChat.js',
   'server/dev/fixtures/playerLayouts.js',
   'server/dev/fixtures/playerNames.js',
+  'server/dev/fixtures/playsGame.js',
   'server/dev/fixtures/productionShape.js',
   'server/dev/fixtures/refreshNotices.js',
   'server/dev/fixtures/replayGames.js',

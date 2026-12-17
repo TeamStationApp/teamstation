@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 
 import { platformOf } from './capabilities'
 import { goldenKey } from './goldens'
@@ -58,6 +58,13 @@ export interface CheckpointSpec {
   compare?: 'golden' | 'ai'
   /** For `compare: 'ai'`: a plain-words statement that must be true of the screen. */
   prompt?: string
+  /**
+   * For `compare: 'ai'`: an earlier screen of this run, a PNG under its run
+   * directory, that maestro-d's `assertWithAI` shows the judge beside this
+   * one; `prompt` then says what must have changed between the two and what
+   * must not. Jev judges one image, so the waterfall starts at Claude.
+   */
+  reference?: string
 }
 
 /** What maestro-d's `assertWithAI` answers, in its step's `data`. */
@@ -87,6 +94,8 @@ export interface AskRecord {
   detail: string
   model?: string
   costUsd: number
+  /** The earlier screen the judge compared this one with, under the run directory. */
+  reference?: string
 }
 
 /** What one checkpoint found. Measured layers say so; AI's judgement never does. */
@@ -299,7 +308,13 @@ export class Checkpoints {
     }
 
     if (spec.compare === 'ai') {
-      record.ask = await this.askWaterfall(id, spec.prompt, target, record)
+      record.ask = await this.askWaterfall(
+        id,
+        spec.prompt,
+        target,
+        record,
+        spec.reference
+      )
       if (record.ask.verdict === 'fail') {
         record.failure ??= record.ask.detail
       }
@@ -333,10 +348,16 @@ export class Checkpoints {
     id: string,
     prompt: string | undefined,
     target: CheckpointTarget,
-    record: CheckpointRecord
+    record: CheckpointRecord,
+    reference?: string
   ): Promise<AskRecord> {
     if (prompt == null || prompt.trim() === '') {
       throw new HarnessError(`Checkpoint "${id}": compare: 'ai' needs a prompt`)
+    }
+    if (reference != null && !this.isRunImage(reference)) {
+      throw new HarnessError(
+        `Checkpoint "${id}": reference ${reference} is not an image under the run directory`
+      )
     }
     const runtime = this.env.ai
     const made = (
@@ -349,6 +370,9 @@ export class Checkpoints {
       verdict,
       detail,
       costUsd: 0,
+      ...(reference == null
+        ? {}
+        : { reference: relative(this.env.runDir, reference) }),
       ...extra
     })
     if (runtime == null) return made('needs-review', 'no AI checks in this run')
@@ -365,7 +389,8 @@ export class Checkpoints {
     try {
       reply = await target.device.assertWithAI({
         assertion: prompt,
-        budgetUsd: remaining
+        budgetUsd: remaining,
+        ...(reference == null ? {} : { reference })
       })
     } catch (error) {
       throw new HarnessError(
@@ -396,6 +421,18 @@ export class Checkpoints {
       )
     }
     return made('needs-review', result.observed, extra)
+  }
+
+  /** Whether `path` is a PNG file inside the run directory. */
+  private isRunImage(path: string): boolean {
+    const inside = relative(resolve(this.env.runDir), resolve(path))
+    return (
+      inside !== '' &&
+      !inside.startsWith('..') &&
+      !isAbsolute(inside) &&
+      path.toLowerCase().endsWith('.png') &&
+      existsSync(path)
+    )
   }
 
   /** What a mismatch looks like, for the reader. It cannot change the verdict. */

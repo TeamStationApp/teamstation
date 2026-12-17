@@ -2,6 +2,7 @@ import type React from 'react'
 import type { LayoutChangeEvent, View } from 'react-native'
 import type Animated from 'react-native-reanimated'
 
+import type { EaseContent } from './contentEase'
 import type { ScreenProps } from './Screen'
 
 type ViewStyleProp = React.ComponentProps<typeof View>['style']
@@ -35,6 +36,13 @@ export interface HeadState {
 }
 
 export const AT_REST: HeadState = { y: 0, collapse: 0 }
+
+/**
+ * How close to its end a page counts as at it: fractional offsets and
+ * overscroll. One rule for the pinned head's reports and the tails that
+ * follow them.
+ */
+export const AT_END = 2
 
 /** The head after the page has scrolled to `y`. */
 export function scrolled(state: HeadState, y: number): HeadState {
@@ -145,6 +153,25 @@ export interface PinnedHeadOptions {
   onScroll: () => void
   /** Another ref for the card band: the hand-off measures the same box. */
   cardRef?: React.Ref<React.ComponentRef<typeof View>>
+  /**
+   * Where the page is, for a screen that follows its end: `y` the offset and
+   * `end` the page's end without any room kept after the content. The
+   * browser calls it on every scroll; the phone only when the page goes from
+   * at its end to moved up, or back, or reaches an end that moved.
+   */
+  onPosition?: (at: { y: number; end: number }) => void
+  /**
+   * The page follows its end: content that shrinks under it keeps no room
+   * for where the page was, and the page goes to the new end instead.
+   */
+  followEnd?: boolean
+  /**
+   * Whether the page follows its end right now, read each time the head
+   * needs to know. A scroll up stops the following before the screen draws
+   * again: content still growing under the page (an at-bat's pitches
+   * opening) must not take it back down. Read in place of `followEnd`.
+   */
+  followsEnd?: () => boolean
 }
 
 interface Part {
@@ -167,7 +194,14 @@ export interface PinnedHead {
    * The selected tab's content, and on the schedule its next game and the
    * section holding it (the phone measures the row from its section).
    */
-  content: Part
+  content: Part & {
+    /**
+     * Told as a box in the content starts to ease its height, so the head
+     * sizes the page for the change once, not on every frame of it. The
+     * phone's; the browser reads layout it has just made and needs none.
+     */
+    ease?: EaseContent
+  }
   nextRow: Part
   rowSection: Part
   /** The space after the content. */
@@ -177,4 +211,9 @@ export interface PinnedHead {
    * the new tab is anchored once it has been laid out.
    */
   select: (tab: string) => void
+  /**
+   * Scroll to the page's end, the room kept for where it was released first,
+   * so the end is the content's own. Waits for a pending anchor.
+   */
+  scrollToEnd: (animated: boolean) => void
 }

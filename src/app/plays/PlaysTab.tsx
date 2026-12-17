@@ -1,0 +1,1242 @@
+import React, {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
+import {
+  ActivityIndicator,
+  type LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  Text,
+  View
+} from 'react-native'
+import Animated, {
+  cancelAnimation,
+  Easing,
+  FadeIn,
+  makeMutable,
+  ReduceMotion,
+  type SharedValue,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
+
+import type { GameDetail, TeamStationClient } from '../../common/api'
+import type { GameSocket } from '../../common/gameSocket'
+import { Button } from '../components/Button'
+import { ButtonIcon } from '../components/ButtonIcon'
+import { ContentEase } from '../components/contentEase'
+import { Emblem } from '../components/Emblem'
+import { PersonEmblem } from '../components/PersonEmblem'
+import { lstrings, plural, sprintf } from '../locales/strings'
+import { MembershipAccess } from '../screens/MembershipAccess'
+import { pillPadding } from '../theme/pill'
+import { cacheStyles, useTheme } from '../theme/ThemeContext'
+import type { Theme } from '../theme/types'
+import {
+  type HalfInning,
+  type HalfSummary,
+  type PlayLine,
+  type PlayRow,
+  playsStream
+} from './playsStream'
+import { usePlays } from './usePlays'
+
+export interface PlaysTabProps {
+  client: TeamStationClient
+  game: Pick<
+    GameDetail,
+    | 'id'
+    | 'status'
+    | 'nonMemberView'
+    | 'homeTeamId'
+    | 'awayTeamId'
+    | 'homeTeamName'
+    | 'awayTeamName'
+  >
+  /** null while the session is still being restored. */
+  signedIn: boolean | null
+  onSignIn: () => void
+  /** The stream's layout, which changes as lines are added or opened. */
+  onLayout?: (event: LayoutChangeEvent) => void
+  /** The viewer opened or shut a stored line. */
+  onToggleLine?: (atBatIndex: number) => void
+  /** The game socket, to follow the plays as they are scored. */
+  socket?: Pick<GameSocket, 'subscribe'>
+}
+
+/**
+ * A game's Plays tab: one column of its at-bats, oldest first, grouped by
+ * half-inning with a summary line closing each half that has ended. Each line
+ * opens into the pitches of its at-bat; the at-bat in progress is always
+ * open. On a game being scored the plays follow the game socket.
+ *
+ * A viewer who may not read the plays — signed out, or a member of neither
+ * team — is shown how to become a member instead, and nothing is asked for.
+ */
+export function PlaysTab(props: PlaysTabProps): React.ReactElement {
+  const { client, game, signedIn } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const mayRead = signedIn === true && !game.nonMemberView
+  const { read, retry } = usePlays({
+    client,
+    gameId: game.id,
+    enabled: mayRead,
+    socket: props.socket
+  })
+  const photos = useRosterPhotos(
+    client,
+    [game.awayTeamId, game.homeTeamId],
+    mayRead
+  )
+  const [open, setOpen] = useState<ReadonlySet<number>>(() => new Set())
+  // Read by each piece as it mounts (`Settled`): set after each commit, so
+  // what the first ready commit draws counts as drawn with the stream, and
+  // a stream drawn again after a loading one counts as drawn afresh.
+  const settled = useRef(false)
+  const drawn = read.state === 'ready'
+  useEffect(() => {
+    settled.current = drawn
+  })
+  const onToggleLine = useRef(props.onToggleLine)
+  onToggleLine.current = props.onToggleLine
+  // The same function on every render, so a tap redraws only its line.
+  const toggle = useCallback((atBatIndex: number): void => {
+    onToggleLine.current?.(atBatIndex)
+    setOpen(current => {
+      const next = new Set(current)
+      if (next.has(atBatIndex)) next.delete(atBatIndex)
+      else next.add(atBatIndex)
+      return next
+    })
+  }, [])
+  const halves = useMemo(
+    () =>
+      read.state === 'ready'
+        ? playsStream({
+            plays: read.plays,
+            currentPlay: read.currentPlay,
+            away: { name: game.awayTeamName },
+            home: { name: game.homeTeamName },
+            final: game.status === 'final'
+          })
+        : [],
+    [read, game.awayTeamName, game.homeTeamName, game.status]
+  )
+
+  if (signedIn === null)
+    return (
+      <View style={styles.centre}>
+        <ActivityIndicator
+          accessibilityLabel="Loading session"
+          color={theme.primaryTextColor}
+        />
+      </View>
+    )
+  if (!mayRead)
+    return (
+      <View style={styles.column} testID="plays-members-only">
+        <MembershipAccess
+          key={`${game.id}:${signedIn}`}
+          client={client}
+          signedIn={signedIn}
+          resource="plays"
+          teams={[
+            { id: game.homeTeamId, name: game.homeTeamName },
+            { id: game.awayTeamId, name: game.awayTeamName }
+          ]}
+          onSignIn={props.onSignIn}
+        />
+      </View>
+    )
+  if (read.state === 'loading')
+    return (
+      <View style={styles.centre} testID="plays-loading">
+        <ActivityIndicator
+          accessibilityLabel="Loading plays"
+          color={theme.primaryTextColor}
+        />
+      </View>
+    )
+  if (read.state === 'failed')
+    return (
+      <View style={[styles.column, styles.failed]} testID="plays-failed">
+        <Text accessibilityRole="alert" style={styles.failedText}>
+          {lstrings.plays_unavailable}
+        </Text>
+        <Button
+          label={lstrings.plays_retry}
+          onPress={retry}
+          style={{ alignSelf: 'center' }}
+        />
+      </View>
+    )
+
+  return (
+    <View style={styles.column} testID="plays-stream" onLayout={props.onLayout}>
+      <Settled.Provider value={settled}>
+        {halves.map(half => (
+          <Half
+            key={half.key}
+            half={half}
+            open={open}
+            photos={photos}
+            onToggle={toggle}
+            styles={styles}
+            theme={theme}
+          />
+        ))}
+      </Settled.Provider>
+    </View>
+  )
+}
+
+/**
+ * False while the stream draws for the first time, then true until it is
+ * drawn afresh (a read again after a sign-in): what mounts once it is true
+ * (a line, a change, a half, the first pitch of an at-bat in progress)
+ * arrived live and opens into place, where what is drawn with the stream is
+ * simply there. A ref, read once by each piece as it mounts, so turning it
+ * on draws nothing again.
+ */
+const Settled = createContext<{ readonly current: boolean }>({ current: false })
+
+/**
+ * How a new piece of the stream arrives: it fades in, over the time its
+ * room opens (`Smooth`), or with Reduce Motion on, in a short cross-fade.
+ * Only opacity: a layout transition on the web scales a box from its old
+ * size, which draws a growing line squashed.
+ */
+interface StreamMotion {
+  entering: FadeIn
+  reduced: boolean
+}
+
+function useStreamMotion(): StreamMotion {
+  const reduced = useReducedMotion()
+  return useMemo(
+    () => ({
+      entering: reduced
+        ? FadeIn.duration(120).reduceMotion(ReduceMotion.Never)
+        : FadeIn.duration(OPEN_MS),
+      reduced
+    }),
+    [reduced]
+  )
+}
+
+/** Whether the stream had been drawn when the calling piece mounted. */
+function useArrivedLive(): boolean {
+  const settled = useContext(Settled)
+  const [arrived] = useState(() => settled.current)
+  return arrived
+}
+
+/**
+ * A view and a text that fade in when they arrive live, and are plain
+ * otherwise: what is drawn with the stream carries no animation at all.
+ * Which one a piece is is fixed when it mounts.
+ */
+const PlainView = View as unknown as typeof Animated.View
+const PlainText = Text as unknown as typeof Animated.Text
+function pieces(live: boolean): {
+  View: typeof Animated.View
+  Text: typeof Animated.Text
+} {
+  return live
+    ? { View: Animated.View, Text: Animated.Text }
+    : { View: PlainView, Text: PlainText }
+}
+
+/** 0 to 1, whatever a timing's first frame gives. */
+function unit(value: number): number {
+  'worklet'
+  return Math.min(1, Math.max(0, value))
+}
+
+/**
+ * A height that is set at once or eased to, run on the UI thread. It eases
+ * a 0 to 1 progress between two heights, never the height itself: a
+ * timing's first frame can fall outside its range, which would draw a box
+ * shorter than where it starts.
+ */
+interface EasedHeight {
+  from: SharedValue<number>
+  to: SharedValue<number>
+  done: SharedValue<number>
+}
+
+function useEasedHeight(initial: number): EasedHeight {
+  const from = useSharedValue(initial)
+  const to = useSharedValue(initial)
+  const done = useSharedValue(1)
+  return useMemo(() => ({ from, to, done }), [from, to, done])
+}
+
+/** The height drawn now. */
+function heightOf(eased: EasedHeight): number {
+  'worklet'
+  return (
+    eased.from.value +
+    (eased.to.value - eased.from.value) * unit(eased.done.value)
+  )
+}
+
+function setHeight(eased: EasedHeight, value: number): void {
+  eased.from.value = value
+  eased.to.value = value
+  eased.done.value = 1
+}
+
+/** Eases from the height drawn now to `value` over `OPEN_MS`. */
+function easeHeight(eased: EasedHeight, value: number): void {
+  eased.from.value = heightOf(eased)
+  eased.to.value = value
+  eased.done.value = 0
+  eased.done.value = withTiming(1, {
+    duration: OPEN_MS,
+    easing: Easing.out(Easing.cubic),
+    reduceMotion: ReduceMotion.Never
+  })
+}
+
+/**
+ * Content whose height eases to each size it takes, so what is below it
+ * moves down or up rather than jumping: a line that is stored, corrected or
+ * inserted above the at-bat in progress. Drawn with the stream, it is simply
+ * there; arriving later, it opens from nothing. A width change (the window
+ * resized) is not a change of the content, and takes its new height at once;
+ * so does every change with Reduce Motion on, where a new piece fades in.
+ *
+ * Only what can still change is wrapped (`Live`): the half being played and
+ * what arrives after the first draw. The content stays in the flow (views
+ * do not shrink), clipped to the box's height while that eases.
+ *
+ * Once its piece can no longer change (`still`: its half is over, or a
+ * header has opened), the box lets go: it takes the content's own height
+ * when the last ease ends, and measures nothing more, so a resize measures
+ * only the half being played.
+ */
+function Smooth(props: {
+  still: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const reduced = useReducedMotion()
+  const ease = useContext(ContentEase)
+  // Fixed at mount: drawn with the stream, it is there at its own height.
+  const grows = useArrivedLive()
+  const height = useEasedHeight(grows ? 0 : -1)
+  const fade = useSharedValue(grows && reduced ? 0 : 1)
+  const still = useSharedValue(props.still)
+  const width = useRef<number | undefined>(undefined)
+  // The box needs its first measure even when it mounts still.
+  const [measured, setMeasured] = useState(false)
+  const wasStill = useRef(props.still)
+  useEffect(() => {
+    if (wasStill.current === props.still) return
+    wasStill.current = props.still
+    still.value = props.still
+    // Changing again (an undo reopened its half): the next measure is
+    // taken as it is, from whatever the box drew while it was let go.
+    if (!props.still) height.to.value = -1
+  }, [props.still, still, height])
+  const style = useAnimatedStyle(() =>
+    height.to.value < 0 ||
+    (still.value && height.to.value > 0 && height.done.value >= 1)
+      ? { height: 'auto', overflow: 'visible', opacity: unit(fade.value) }
+      : {
+          height: heightOf(height),
+          overflow: 'hidden',
+          opacity: unit(fade.value)
+        }
+  )
+  const onLayout = (event: LayoutChangeEvent): void => {
+    const layout = event.nativeEvent.layout
+    const across = layout.width
+    const turned =
+      width.current != null && Math.abs(across - width.current) > 0.5
+    width.current = across
+    if (!measured) setMeasured(true)
+    if (layout.height === height.to.value) return
+    const first = height.to.value <= 0
+    if ((first && !grows) || reduced || turned || height.to.value < 0) {
+      setHeight(height, layout.height)
+      if (first && grows && reduced)
+        fade.value = withTiming(1, {
+          duration: 120,
+          reduceMotion: ReduceMotion.Never
+        })
+      return
+    }
+    ease?.(layout.height - heightOf(height), OPEN_MS)
+    easeHeight(height, layout.height)
+  }
+  return (
+    <Animated.View style={style}>
+      <View onLayout={props.still && measured ? undefined : onLayout}>
+        {props.children}
+      </View>
+    </Animated.View>
+  )
+}
+
+/**
+ * `Smooth` for a piece that can still change, decided when it mounts;
+ * `still` once it no longer can.
+ */
+function Live(props: {
+  live: boolean
+  still: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const [live] = useState(props.live)
+  return live ? (
+    <Smooth still={props.still}>{props.children}</Smooth>
+  ) : (
+    <>{props.children}</>
+  )
+}
+/** A batter as the rosters know them: their account and their picture. */
+interface RosterFace {
+  userId: string
+  avatarUrl: string | null
+}
+
+/** Gumbo id → account and picture, from both teams' rosters; a refused read gives none. */
+function useRosterPhotos(
+  client: Pick<TeamStationClient, 'roster'>,
+  teamIds: string[],
+  enabled: boolean
+): ReadonlyMap<number, RosterFace> {
+  const [photos, setPhotos] = useState<ReadonlyMap<number, RosterFace>>(
+    () => new Map()
+  )
+  const key = teamIds.join(',')
+  useEffect(() => {
+    if (!enabled) return
+    let live = true
+    Promise.all(
+      key.split(',').map(async teamId => {
+        try {
+          return await client.roster(teamId)
+        } catch {
+          return []
+        }
+      })
+    )
+      .then(rosters => {
+        if (!live) return
+        const next = new Map<number, RosterFace>()
+        for (const entry of rosters.flat())
+          if (entry.gumboId != null)
+            next.set(entry.gumboId, {
+              userId: entry.userId,
+              avatarUrl: entry.avatarUrl
+            })
+        setPhotos(next)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [client, key, enabled])
+  return photos
+}
+
+type Styles = ReturnType<typeof getStyles>
+
+function Half(props: {
+  half: HalfInning
+  open: ReadonlySet<number>
+  photos: ReadonlyMap<number, RosterFace>
+  onToggle: (atBatIndex: number) => void
+  styles: Styles
+  theme: Theme
+}): React.ReactElement {
+  const { half, styles } = props
+  const motion = useStreamMotion()
+  const arrived = useArrivedLive()
+  const { View: HalfView } = pieces(arrived)
+  // The half being played, whose lines can still change in place.
+  const playing = half.summary == null
+  return (
+    <HalfView
+      style={styles.half}
+      testID={`plays-half-${half.key}`}
+      entering={arrived ? motion.entering : undefined}
+    >
+      <HalfHeader
+        label={half.label}
+        battingTeam={half.battingTeam}
+        styles={styles}
+      />
+      {half.lines.map(line => (
+        <Line
+          key={line.key}
+          line={line}
+          // The at-bat in progress shows its pitches as they come; once
+          // stored it is an ordinary line, shut unless the viewer opened it.
+          open={
+            line.inProgress ||
+            (line.expandable && props.open.has(line.atBatIndex))
+          }
+          face={
+            line.batter.gumboId == null
+              ? undefined
+              : props.photos.get(line.batter.gumboId)
+          }
+          playing={playing}
+          onToggle={props.onToggle}
+          styles={styles}
+          theme={props.theme}
+        />
+      ))}
+      {half.summary != null && (
+        <Summary
+          halfKey={half.key}
+          text={summaryText(half.summary)}
+          styles={styles}
+        />
+      )}
+    </HalfView>
+  )
+}
+
+/**
+ * A half's heading. It does not change once drawn, so it is drawn again
+ * only when its words or the theme do; arriving live, it opens and then
+ * holds still.
+ */
+const HalfHeader = memo(function HalfHeader(props: {
+  label: string
+  battingTeam: string
+  styles: Styles
+}): React.ReactElement {
+  const { styles } = props
+  const arrived = useArrivedLive()
+  return (
+    <Live live={arrived} still>
+      <View style={styles.halfHeader} accessibilityRole="header">
+        {/* A long team name wraps, as Box score's headings do. */}
+        <Text style={styles.halfTitle}>
+          <Text style={styles.halfLabel}>{props.label}</Text>
+          <Text style={styles.halfTeam}>{`  ${props.battingTeam}`}</Text>
+        </Text>
+      </View>
+    </Live>
+  )
+})
+
+/** A half's figures once it is over, drawn again only when they change. */
+const Summary = memo(function Summary(props: {
+  halfKey: string
+  text: string
+  styles: Styles
+}): React.ReactElement {
+  const motion = useStreamMotion()
+  const arrived = useArrivedLive()
+  const { Text: SummaryText } = pieces(arrived)
+  return (
+    <Live live={arrived} still>
+      <SummaryText
+        style={props.styles.summary}
+        testID={`plays-summary-${props.halfKey}`}
+        entering={arrived ? motion.entering : undefined}
+      >
+        {props.text}
+      </SummaryText>
+    </Live>
+  )
+})
+
+/** `Runs: 1, Hits: 2, Errors: 0, Left on base: 1`, leaving out what is unknown. */
+export function summaryText(summary: HalfSummary): string {
+  const parts: string[] = []
+  if (summary.runs != null)
+    parts.push(sprintf(lstrings.plays_half_runs, summary.runs))
+  if (summary.hits != null)
+    parts.push(sprintf(lstrings.plays_half_hits, summary.hits))
+  if (summary.errors != null)
+    parts.push(sprintf(lstrings.plays_half_errors, summary.errors))
+  if (summary.leftOnBase != null)
+    parts.push(sprintf(lstrings.plays_half_left_on_base, summary.leftOnBase))
+  return parts.join(lstrings.plays_half_joiner)
+}
+
+/** How long the pitches take to open, and to shut. */
+export const OPEN_MS = 260
+export const SHUT_MS = 200
+
+/**
+ * A line's openness, 0 shut to 1 open, run on the UI thread: the pitches'
+ * height and the chevron's turn both follow it. With Reduce Motion on it
+ * only cross-fades.
+ */
+function useOpenness(open: boolean): {
+  /** Made the first time the line opens: a shut line holds none. */
+  progress: SharedValue<number> | undefined
+  shown: boolean
+  reduced: boolean
+} {
+  const reduced = useReducedMotion()
+  const [progress, setProgress] = useState<SharedValue<number> | undefined>(
+    () => (open ? makeMutable(1) : undefined)
+  )
+  if (open && progress == null) setProgress(makeMutable(0))
+  useEffect(
+    () => () => {
+      if (progress != null) cancelAnimation(progress)
+    },
+    [progress]
+  )
+  // The pitches stay drawn while they shut, then go.
+  const [shown, setShown] = useState(open)
+  if (open && !shown) setShown(true)
+  // The openness a line mounts with is already where it is: only a change
+  // after that moves it.
+  const was = useRef(open)
+  useEffect(() => {
+    if (was.current === open || progress == null) return
+    was.current = open
+    if (open) {
+      progress.value = withTiming(1, {
+        duration: reduced ? 120 : OPEN_MS,
+        easing: Easing.out(Easing.cubic),
+        // Reduce Motion asks for the cross-fade, not for no change at all.
+        reduceMotion: ReduceMotion.Never
+      })
+      return
+    }
+    progress.value = withTiming(
+      0,
+      {
+        duration: reduced ? 100 : SHUT_MS,
+        easing: Easing.in(Easing.cubic),
+        reduceMotion: ReduceMotion.Never
+      },
+      finished => {
+        if (finished === true) scheduleOnRN(setShown, false)
+      }
+    )
+  }, [open, reduced, progress])
+  return { progress, shown, reduced }
+}
+
+/**
+ * The opened pitches of a line: their height grows from nothing to what
+ * they measure, pushing the lines below down as it goes, and shrinks back.
+ * A pitch added while open (the at-bat in progress) grows it the same way.
+ */
+function Disclosure(props: {
+  progress: SharedValue<number>
+  /** Open, or shutting: the openness follows it. */
+  open: boolean
+  reduced: boolean
+  /** The pitches arrive open (an at-bat in progress gets its first pitch). */
+  arrivesOpen: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const { progress, reduced } = props
+  const settled = useContext(Settled)
+  const ease = useContext(ContentEase)
+  // Fixed at mount: drawn with the stream, the pitches are simply there.
+  const [grows] = useState(() => settled.current && props.arrivesOpen)
+  const height = useEasedHeight(0)
+  // With Reduce Motion on, pitches arriving open fade in instead.
+  const fade = useSharedValue(grows && reduced ? 0 : 1)
+  const style = useAnimatedStyle(() => {
+    const open = unit(progress.value)
+    const full = heightOf(height)
+    return reduced
+      ? { height: open > 0 ? full : 0, opacity: open * unit(fade.value) }
+      : { height: full * open, opacity: 1 }
+  })
+  // A shut, or an open of pitches already measured, is told as it starts.
+  const wasOpen = useRef(props.open)
+  useEffect(() => {
+    if (wasOpen.current === props.open) return
+    wasOpen.current = props.open
+    const full = heightOf(height)
+    if (reduced || full <= 0) return
+    const now = unit(progress.value)
+    if (props.open) ease?.(full * (1 - now), OPEN_MS)
+    else ease?.(-full * now, SHUT_MS)
+  }, [props.open, reduced, progress, height, ease])
+  return (
+    <Animated.View style={[{ overflow: 'hidden' }, style]}>
+      <View
+        style={{ position: 'absolute', left: 0, right: 0, top: 0 }}
+        onLayout={event => {
+          const measured = event.nativeEvent.layout.height
+          if (measured === height.to.value) return
+          // The first measure of pitches drawn with the stream, or opened
+          // by the viewer (the openness grows those), is taken as it is.
+          // Pitches added later, or arriving open, grow to it.
+          const first = height.to.value === 0
+          if (first && !grows) {
+            setHeight(height, measured)
+            const now = unit(progress.value)
+            if (!reduced && now < 1) ease?.(measured * (1 - now), OPEN_MS)
+            return
+          }
+          if (reduced) {
+            // The list takes its new height at once. Only pitches that
+            // arrive open fade in as a whole; a pitch added to a drawn list
+            // fades in on its own (`Row`), and the pitches above stay still.
+            setHeight(height, measured)
+            if (first)
+              fade.value = withTiming(1, {
+                duration: 120,
+                reduceMotion: ReduceMotion.Never
+              })
+            return
+          }
+          ease?.((measured - heightOf(height)) * unit(progress.value), OPEN_MS)
+          easeHeight(height, measured)
+        }}
+      >
+        {props.children}
+      </View>
+    </Animated.View>
+  )
+}
+
+/**
+ * The line's disclosure chevron: turned by the openness while the line is
+ * open or shutting, and still (pointing right) otherwise, so a shut line
+ * runs nothing on the UI thread for it.
+ */
+function Chevron(props: {
+  progress: SharedValue<number> | undefined
+  moving: boolean
+  color: string
+}): React.ReactElement {
+  const icon = (
+    <ButtonIcon name="chevron_right" size={1.25} color={props.color} />
+  )
+  return props.moving && props.progress != null ? (
+    <TurningChevron progress={props.progress}>{icon}</TurningChevron>
+  ) : (
+    icon
+  )
+}
+
+function TurningChevron(props: {
+  progress: SharedValue<number>
+  children: React.ReactNode
+}): React.ReactElement {
+  const { progress } = props
+  const style = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${unit(progress.value) * 90}deg` }]
+  }))
+  return <Animated.View style={style}>{props.children}</Animated.View>
+}
+
+/** `Harbor Hawks 2, Canyon Owls 1`: both bold, the side that scored green. */
+function ScoreLine(props: {
+  line: PlayLine
+  styles: Styles
+  live: boolean
+  entering: StreamMotion['entering'] | undefined
+}): React.ReactElement | null {
+  const { line, styles } = props
+  if (line.score == null) return null
+  const sides = line.scoreSides
+  const { Text: ScoreText } = pieces(props.live)
+  return (
+    <ScoreText
+      entering={props.entering}
+      style={styles.score}
+      testID="plays-scoring"
+      accessibilityLabel={`${lstrings.plays_scoring}: ${line.score}`}
+    >
+      {sides == null
+        ? line.score
+        : sides.map((side, index) => (
+            <Text
+              key={index}
+              style={side.scored ? styles.scoreScored : undefined}
+            >
+              {`${index === 0 ? '' : ', '}${side.name} ${side.runs}`}
+            </Text>
+          ))}
+    </ScoreText>
+  )
+}
+
+interface LineProps {
+  line: PlayLine
+  open: boolean
+  face: RosterFace | undefined
+  /** In the half being played, so the line can still change in place. */
+  playing: boolean
+  onToggle: (atBatIndex: number) => void
+  styles: Styles
+  theme: Theme
+}
+
+/**
+ * One line of the stream. `playsStream` builds every line again on each
+ * change, so a line is drawn again only when what it shows changed: a
+ * pitch redraws the at-bat in progress, not the game.
+ */
+const Line = memo(function Line(props: LineProps): React.ReactElement {
+  const { line, open, face, playing, onToggle, styles, theme } = props
+  return line.kind === 'change' ? (
+    <ChangeLine line={line} playing={playing} styles={styles} />
+  ) : (
+    <AtBatLine
+      line={line}
+      open={open}
+      face={face}
+      playing={playing}
+      onToggle={onToggle}
+      styles={styles}
+      theme={theme}
+    />
+  )
+}, sameLineProps)
+
+function sameLineProps(a: LineProps, b: LineProps): boolean {
+  return (
+    a.open === b.open &&
+    a.face === b.face &&
+    a.playing === b.playing &&
+    a.onToggle === b.onToggle &&
+    a.styles === b.styles &&
+    a.theme === b.theme &&
+    samePlain(a.line, b.line)
+  )
+}
+
+/** Deep equality of plain data (objects, arrays and primitives). */
+export function samePlain(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || a == null || b == null)
+    return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const ak = Object.keys(a)
+  const bk = Object.keys(b)
+  if (ak.length !== bk.length) return false
+  const ar = a as Record<string, unknown>
+  const br = b as Record<string, unknown>
+  return ak.every(key => key in br && samePlain(ar[key], br[key]))
+}
+
+function ChangeLine(
+  props: Pick<LineProps, 'line' | 'playing' | 'styles'>
+): React.ReactElement {
+  const { line, styles } = props
+  const motion = useStreamMotion()
+  const arrived = useArrivedLive()
+  const [live] = useState(() => arrived || props.playing)
+  const { View: LineView } = pieces(arrived)
+  return (
+    <LineView
+      style={styles.line}
+      testID={`plays-change-${line.key}`}
+      entering={arrived ? motion.entering : undefined}
+    >
+      <Live live={live} still={!props.playing}>
+        <View style={styles.lineRow}>
+          <Emblem
+            icon={line.icon ?? 'sports_baseball'}
+            fallback=""
+            shape="circle"
+            size={EMBLEM_REM}
+          />
+          <View style={styles.lineText}>
+            <Text style={styles.changeLabel}>{line.label}</Text>
+            <Text style={styles.sentence}>{line.sentence}</Text>
+          </View>
+        </View>
+      </Live>
+    </LineView>
+  )
+}
+
+function AtBatLine(props: LineProps): React.ReactElement {
+  const { line, open, styles, theme } = props
+  const { progress, shown, reduced } = useOpenness(open)
+  const motion = useStreamMotion()
+  const arrived = useArrivedLive()
+  // Can still change in place: arrived live, in the half being played, or
+  // the at-bat in progress. Its pieces then fade in as they come (a pill
+  // when it is stored, an out, a score); a line that cannot change draws
+  // plain views.
+  const [live] = useState(() => arrived || props.playing || line.inProgress)
+  const { View: PieceView, Text: PieceText } = pieces(live)
+  const { View: LineView } = pieces(arrived)
+  // A piece fades in only when it comes after its line was drawn: what the
+  // line is drawn with is simply there (or comes with the line's own fade).
+  const drawn = useRef(false)
+  useEffect(() => {
+    drawn.current = true
+  }, [])
+  const entering = live && drawn.current ? motion.entering : undefined
+  const outs =
+    line.newOuts == null
+      ? null
+      : plural(line.newOuts, lstrings.plays_outs_one, lstrings.plays_outs_other)
+  const toggles = line.expandable && !line.inProgress
+  const body = (
+    <View style={styles.lineRow}>
+      <PersonEmblem
+        // A batter the rosters do not know is the theme's untinted tile.
+        userId={props.face?.userId ?? ''}
+        name={line.batter.name}
+        size={EMBLEM_REM}
+        uri={props.face?.avatarUrl}
+      />
+      <View style={styles.lineText}>
+        {line.outcome != null && (
+          <PieceView
+            style={styles.outcome}
+            testID="plays-outcome"
+            entering={entering}
+          >
+            <Text style={styles.outcomeText}>{line.outcome}</Text>
+          </PieceView>
+        )}
+        <Text style={styles.sentence}>
+          {line.lead != null && line.sentence.startsWith(line.lead) ? (
+            <>
+              <Text style={styles.lead}>{line.lead}</Text>
+              {line.sentence.slice(line.lead.length)}
+            </>
+          ) : (
+            line.sentence
+          )}
+        </Text>
+        {outs != null && (
+          <PieceText
+            style={styles.outs}
+            testID="plays-outs"
+            entering={entering}
+          >
+            {outs}
+          </PieceText>
+        )}
+        {line.detail != null && (
+          <PieceText
+            style={styles.detail}
+            testID="plays-detail"
+            entering={entering}
+          >
+            {line.detail}
+          </PieceText>
+        )}
+        <ScoreLine
+          line={line}
+          styles={styles}
+          live={live}
+          entering={entering}
+        />
+      </View>
+      {toggles && (
+        <Chevron
+          progress={progress}
+          moving={open || shown}
+          color={theme.secondaryTextColor}
+        />
+      )}
+    </View>
+  )
+  return (
+    <LineView
+      style={styles.line}
+      testID={`plays-line-${line.atBatIndex}`}
+      entering={arrived ? motion.entering : undefined}
+    >
+      <Live live={live} still={!(props.playing || line.inProgress)}>
+        {toggles ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: open }}
+            aria-expanded={open}
+            onPress={() => {
+              props.onToggle(line.atBatIndex)
+            }}
+          >
+            {body}
+          </Pressable>
+        ) : (
+          body
+        )}
+      </Live>
+      {line.rows.length > 0 && shown && progress != null && (
+        // The at-bat in progress is open in the same disclosure it keeps
+        // once stored, so storing it never redraws its pitches.
+        <Disclosure
+          progress={progress}
+          open={open}
+          reduced={reduced}
+          // The at-bat in progress: its pitches are open from the moment they come.
+          arrivesOpen={line.inProgress}
+        >
+          <Rows
+            rows={line.rows}
+            atBatIndex={line.atBatIndex}
+            styles={styles}
+            // With Reduce Motion on, the list does not grow: a pitch added
+            // to it fades in.
+            entering={reduced ? motion.entering : undefined}
+          />
+        </Disclosure>
+      )}
+    </LineView>
+  )
+}
+
+/**
+ * A line's pitches. Those it opens with are simply there (the disclosure
+ * moves them as a whole); only a pitch added while open gets `entering`.
+ */
+function Rows(props: {
+  rows: readonly PlayRow[]
+  atBatIndex: number
+  styles: Styles
+  entering?: StreamMotion['entering']
+}): React.ReactElement {
+  const { rows, styles } = props
+  const [first] = useState(rows.length)
+  return (
+    <View style={styles.rows} testID={`plays-rows-${props.atBatIndex}`}>
+      {rows.map((row, index) => (
+        <Row
+          key={index}
+          row={row}
+          styles={styles}
+          entering={index >= first ? props.entering : undefined}
+        />
+      ))}
+    </View>
+  )
+}
+
+function Row(props: {
+  row: PlayRow
+  styles: Styles
+  entering?: StreamMotion['entering']
+}): React.ReactElement {
+  const { row, styles, entering } = props
+  const { View: RowView, Text: RowText } = pieces(entering != null)
+  if (row.kind === 'event')
+    return (
+      <RowText style={styles.eventRow} entering={entering}>
+        {row.description}
+      </RowText>
+    )
+  const details = [
+    row.balls == null || row.strikes == null
+      ? null
+      : `${row.balls}-${row.strikes}`,
+    row.speed == null
+      ? null
+      : sprintf(lstrings.plays_pitch_speed, Math.round(row.speed)),
+    row.pitchType ?? null,
+    row.exitVelocity == null
+      ? null
+      : sprintf(lstrings.plays_exit_velocity, Math.round(row.exitVelocity))
+  ]
+    .filter(part => part != null)
+    .join(' · ')
+  return (
+    <RowView style={styles.pitchRow} testID="plays-pitch" entering={entering}>
+      <Text style={styles.pitchNumber}>{row.pitchNumber}</Text>
+      <View style={styles.pitchText}>
+        <Text style={styles.pitchCall}>{row.call}</Text>
+        <Text style={styles.meta}>{details}</Text>
+      </View>
+    </RowView>
+  )
+}
+
+/** The batter's tile and a change line's icon tile, in rem. */
+const EMBLEM_REM = 2.75
+
+/** The height of a play's result pill, its outline included. */
+const OUTCOME_PILL_REM = 1.5
+
+/** The size of the words in a play's result pill. */
+const OUTCOME_TEXT_REM = 0.9
+/**
+ * The width of a vertical stem of the bold face, as a share of its size
+ * (Space Grotesk Bold's `l` is 126 of 1000 units; the dark theme's
+ * Quicksand Bold, 120): the pill's outline is drawn this thick, so it
+ * matches the bold words it holds.
+ */
+const BOLD_STEM_EM = 0.126
+
+const getStyles = cacheStyles((theme: Theme) =>
+  StyleSheet.create({
+    centre: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: theme.rem(1)
+    },
+    // One column at every width, centred at reading width.
+    column: {
+      width: '100%',
+      maxWidth: theme.rem(theme.maxContentWidthRem),
+      alignSelf: 'center',
+      gap: theme.rem(theme.spaceMdRem),
+      paddingBottom: theme.rem(1)
+    },
+    failed: { padding: theme.rem(1), alignItems: 'center' },
+    failedText: {
+      color: theme.primaryTextColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(1),
+      textAlign: 'center'
+    },
+    half: {
+      borderWidth: 1,
+      borderColor: theme.defaultBorderColor,
+      borderRadius: theme.rem(theme.radiusRem),
+      backgroundColor: theme.cardBackgroundColor,
+      overflow: 'hidden'
+    },
+    halfHeader: {
+      paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+      paddingVertical: theme.rem(theme.spaceSmRem),
+      backgroundColor: theme.playsHalfBackground
+    },
+    halfTitle: {
+      color: theme.playsHalfTextColor,
+      fontSize: theme.rem(1.25)
+    },
+    halfLabel: {
+      color: theme.playsHalfTextColor,
+      fontFamily: theme.boldTextFont,
+      fontWeight: '700',
+      fontSize: theme.rem(1.25)
+    },
+    halfTeam: {
+      color: theme.playsHalfTextColor,
+      fontFamily: theme.regularTextFont,
+      fontWeight: '400',
+      fontSize: theme.rem(1.25)
+    },
+    line: {},
+    lineRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: theme.rem(theme.cardContentInsetRem),
+      paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+      paddingVertical: theme.rem(theme.spaceMdRem),
+      minHeight: 48
+    },
+    lineText: { flex: 1, minWidth: 0, gap: theme.rem(theme.spaceSmRem) },
+    outcome: {
+      alignSelf: 'flex-start',
+      // As thick as the bold words inside it: Space Grotesk Bold's stem,
+      // in whole points, since a browser floors a fractional border.
+      borderWidth: Math.max(
+        1,
+        Math.round(theme.rem(OUTCOME_TEXT_REM) * BOLD_STEM_EM)
+      ),
+      borderColor: theme.playsOutcomeColor,
+      borderRadius: theme.radiusPill,
+      // The shell's own height, and its ends' padding from it.
+      height: theme.rem(OUTCOME_PILL_REM),
+      justifyContent: 'center',
+      paddingHorizontal: pillPadding(theme.rem(OUTCOME_PILL_REM))
+    },
+    outcomeText: {
+      color: theme.playsOutcomeColor,
+      fontFamily: theme.boldTextFont,
+      fontWeight: '700',
+      fontSize: theme.rem(OUTCOME_TEXT_REM)
+    },
+    sentence: {
+      color: theme.primaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontSize: theme.rem(1.05),
+      // Whole points, so lines stack on whole pixels and the stream lays
+      // out the same on every run.
+      lineHeight: Math.round(theme.rem(1.45))
+    },
+    lead: { fontFamily: theme.boldTextFont, fontWeight: '700' },
+    outs: {
+      color: theme.cardDangerColor,
+      fontFamily: theme.boldTextFont,
+      fontWeight: '700',
+      fontSize: theme.rem(1.05)
+    },
+    detail: {
+      color: theme.secondaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontSize: theme.rem(0.875)
+    },
+    meta: {
+      color: theme.secondaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontSize: theme.rem(0.8)
+    },
+    score: {
+      color: theme.primaryTextColor,
+      fontFamily: theme.boldTextFont,
+      fontWeight: '700',
+      fontSize: theme.rem(1.2),
+      marginTop: theme.rem(theme.spaceXsRem)
+    },
+    scoreScored: { color: theme.playsScoredColor },
+    changeLabel: {
+      color: theme.secondaryTextColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(0.85)
+    },
+    rows: {
+      // Under the headline: past the inset, the batter's tile and the gap.
+      paddingLeft: theme.rem(2 * theme.cardContentInsetRem + EMBLEM_REM),
+      paddingRight: theme.rem(theme.cardContentInsetRem),
+      paddingBottom: theme.rem(theme.spaceSmRem),
+      gap: theme.rem(theme.spaceXsRem)
+    },
+    pitchRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: theme.rem(0.5)
+    },
+    pitchNumber: {
+      width: theme.rem(1.25),
+      color: theme.secondaryTextColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(0.8),
+      textAlign: 'right'
+    },
+    pitchText: { flex: 1, minWidth: 0 },
+    pitchCall: {
+      color: theme.primaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontSize: theme.rem(0.85)
+    },
+    eventRow: {
+      color: theme.secondaryTextColor,
+      fontFamily: theme.regularTextFont,
+      fontStyle: 'italic',
+      fontSize: theme.rem(0.8),
+      paddingLeft: theme.rem(1.75)
+    },
+    summary: {
+      color: theme.secondaryTextColor,
+      fontFamily: theme.semiBoldTextFont,
+      fontSize: theme.rem(0.8),
+      paddingHorizontal: theme.rem(theme.cardContentInsetRem),
+      paddingVertical: theme.rem(theme.spaceSmRem),
+      borderTopWidth: 1,
+      borderTopColor: theme.defaultBorderColor
+    }
+  })
+)

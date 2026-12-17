@@ -25,6 +25,9 @@ import ts from 'typescript'
  * game, changes nothing. `dictatedDepth` and `caughtFoul` read a dictated
  * sentence's words (how deep, which base, whether a caught foul is placed),
  * so the app and the server read them alike; they read text, nothing else.
+ * `linescore` works out a game's halves and line score from its plays, as the
+ * server does for `games.linescore`, so the Plays tab's half summaries agree
+ * with it; it reads copies and changes nothing.
  */
 export const APP_MAY_IMPORT = [
   'state',
@@ -44,7 +47,8 @@ export const APP_MAY_IMPORT = [
   'swapDocuments',
   'scoringEntry',
   'dictatedDepth',
-  'caughtFoul'
+  'caughtFoul',
+  'linescore'
 ]
 const LIBRARY = 'src/common/scoring'
 
@@ -68,17 +72,21 @@ function sources(dir) {
 // session's and the server's. `rosterAvailability`'s `gameRosterEntries`
 // reads a side's players back as roster rows. `readerNames`'
 // `withoutReaderNames` names a copy of a game by its players' public labels,
-// for a reader who may no longer read their full names.
+// for a reader who may no longer read their full names, and
+// `withReaderNames` names a copy with the full names its reader may read, as
+// the Plays tab names the plays a socket edit adds. `importedRecord`'s
+// `isTurnAtBat` tells a turn at bat from a lineup change or a placeholder.
 const READ_ONLY_EXPORTS = {
   // The cache inspects a stored play and compares accepted identities; it
   // never constructs a stored scoring record or applies scoring actions.
   gumbo: ['storedRecordOf', 'FINAL_INDEX'],
   scoringMutation: ['sameScoringMutation'],
   lineup: ['ordinal', 'begun', 'pitchThrown'],
-  readerNames: ['withoutReaderNames'],
+  readerNames: ['withoutReaderNames', 'withReaderNames'],
   rosterAvailability: ['gameRosterEntries'],
   lineupHistory: ['revealedSides', 'confirmedSides'],
-  storedNames: ['namesIn', 'withNames']
+  storedNames: ['namesIn', 'withNames'],
+  importedRecord: ['isTurnAtBat']
 }
 
 function imports(text) {

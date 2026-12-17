@@ -65,6 +65,7 @@ export type IconName =
   | 'lock'
   | 'key'
   | 'group'
+  | 'swap_horiz'
 
 export interface IconProps {
   name: IconName

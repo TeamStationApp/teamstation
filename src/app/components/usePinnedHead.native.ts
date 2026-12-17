@@ -20,6 +20,7 @@ import {
 
 import {
   anchored,
+  AT_END,
   AT_REST,
   cardOffset,
   type HeadState,
@@ -39,6 +40,11 @@ export type { PinnedHead, PinnedHeadOptions }
  * two and the room then shrinks to what it needs.
  */
 const PROVISIONAL_ROOM = 20000
+
+/** Where the last scroll left the page, as `onPosition` is told. */
+const UNPLACED = 0
+const AT_PAGE_END = 1
+const MOVED_UP = 2
 
 /** What the anchor needs to know, each from its own `onLayout`. */
 interface Measured {
@@ -71,6 +77,9 @@ interface Measured {
  * still: Android clamps a scroll view whose content shrinks under it and
  * reports that as a scroll, and that scroll must not move the card.
  */
+/** How long after the last ease the head sizes the page again. */
+const EASE_SETTLE_MS = 32
+
 export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const latest = useRef(options)
   latest.current = options
@@ -101,6 +110,22 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
    */
   const takenOver = useSharedValue(false)
   const scrollRef = useAnimatedRef<Animated.ScrollView>()
+  /**
+   * The page's end with no room kept after the content, for `onPosition`:
+   * -1 until a tab has been anchored. Only read while a screen asks where
+   * the page is (`reporting`).
+   */
+  const contentEnd = useSharedValue(-1)
+  const reporting = useSharedValue(options.onPosition != null)
+  /** The class of the last scroll `onPosition` was told of, and its end. */
+  const placed = useSharedValue(UNPLACED)
+  const placedEnd = useSharedValue(-1)
+  /**
+   * `scrollToEnd` let the room go: a page pulled back to its new end is not
+   * a shrink to undo. Until a finger takes the page, the room has gone, or
+   * the page stops following its end.
+   */
+  const releasing = useSharedValue(false)
 
   /** The head as a tab was selected, until that tab has been anchored. */
   const pending = useRef<HeadState | undefined>(AT_REST)
@@ -138,6 +163,10 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     anchorAgain.current()
     return true
   }, [holdRow])
+  /** `release`, for the callbacks written above it. */
+  const releaseRef = useRef<(animated: boolean) => void>(() => undefined)
+  /** A `scrollToEnd` asked for while a tab waited to be anchored. */
+  const endAfterAnchor = useRef<boolean | undefined>(undefined)
   /** Timers a jump leaves running; the next select, jump or unmount ends them. */
   const timers = useRef<Array<ReturnType<typeof setTimeout>>>([])
   const clearTimers = useCallback((): void => {
@@ -168,6 +197,59 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const notify = useCallback(() => {
     latest.current.onScroll()
   }, [])
+  const report = useCallback((at: number, end: number) => {
+    latest.current.onPosition?.({ y: at, end })
+  }, [])
+  useEffect(() => {
+    reporting.value = options.onPosition != null
+  })
+  // No longer following its end (a line opened to read): a release still
+  // settling no longer excuses a shrink, which is put back as any other,
+  // and where the page is is told again at the next scroll, so a page left
+  // at its end follows again when it is next scrolled there.
+  const followEnd = options.followEnd === true
+  // Whether the page follows its end now: the caller's live read where it
+  // gives one (a scroll up a moment ago, before it renders again), else the
+  // option as last rendered.
+  const followingEnd = (): boolean =>
+    latest.current.followsEnd?.() ?? latest.current.followEnd === true
+  useEffect(() => {
+    if (followEnd) return
+    releasing.value = false
+    placed.value = UNPLACED
+  }, [followEnd, placed, releasing])
+
+  /** When the last ease told by the content ends, and the timer for it. */
+  const easingUntil = useRef(0)
+  const easeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(
+    () => () => {
+      if (easeTimer.current != null) clearTimeout(easeTimer.current)
+    },
+    []
+  )
+  const easingNow = useCallback(
+    (): boolean => easeTimer.current != null && pending.current == null,
+    []
+  )
+  /**
+   * The content eases under a page that follows its end: each scroll,
+   * the content's own clamp included, is the page keeping up with it, not
+   * a shrink to put back.
+   */
+  const followEase = useSharedValue(false)
+  /** A release was held back for a finger on the page. */
+  const releaseHeld = useRef(false)
+
+  /**
+   * The finger has lifted from a page whose release it held back: a page
+   * still following its end goes to it now.
+   */
+  const afterDrag = useCallback((): void => {
+    if (!releaseHeld.current) return
+    releaseHeld.current = false
+    if (followingEnd() && !easingNow()) releaseRef.current(false)
+  }, [easingNow])
 
   /**
    * The page was pulled back from `back` by `lost` because its content shrank
@@ -178,6 +260,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   const restore = useCallback(
     (back: number, lost: number): void => {
       if (pending.current != null || growing.current != null) return
+      // Following its end: left at the new end, with no room under it; while
+      // the content eases, that is done once the ease is over.
+      if (followingEnd()) {
+        if (!easingNow()) releaseRef.current(false)
+        return
+      }
       const room = spaceNow.current + lost
       const jump = (): void => {
         growing.current = undefined
@@ -219,7 +307,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         }, 250)
       )
     },
-    [dragging, jumpTo, scrollRef]
+    [dragging, easingNow, jumpTo, scrollRef]
   )
 
   const onScroll = useAnimatedScrollHandler({
@@ -227,12 +315,18 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // A finger on the page: from here the page goes where it is taken.
       dragging.value = true
       touched.value = true
+      // The page goes where the finger takes it, and is told so: a drag up
+      // stops the following even while the content eases.
+      followEase.value = false
       holdRow.value = false
       jumpTo.value = -1
+      releasing.value = false
       if (holding.value) takenOver.value = true
     },
     onEndDrag: () => {
       dragging.value = false
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- as below
+      runOnJS(afterDrag)()
       // A drag with no fling after it ends here; a fling ends below.
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- as below
       if (roomAfterDrag.value) runOnJS(settleSoon)()
@@ -258,8 +352,13 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       const end = event.contentSize.height - event.layoutMeasurement.height
       const shrank = end < pageEnd.value - 1
       pageEnd.value = end
+      // The released room has gone, and the page is at its end.
+      if (releasing.value && end <= contentEnd.value + 1)
+        releasing.value = false
       if (
         shrank &&
+        !followEase.value &&
+        !releasing.value &&
         !holding.value &&
         !dragging.value &&
         next < y.value - 1 &&
@@ -269,6 +368,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         runOnJS(restore)(y.value, y.value - next)
         return
       }
+      const before = y.value
       if (holding.value) {
         y.value = next
       } else {
@@ -280,6 +380,33 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // told when.
       // eslint-disable-next-line @typescript-eslint/no-deprecated -- scheduleOnRN takes its arguments directly rather than returning a function, as in GameWatchLayout.native.tsx
       runOnJS(notify)()
+      // Where the page is, only as it changes class (at its end, moved up)
+      // or reaches an end that moved: a fling calls JS no more than that.
+      // A page keeping up with easing content is still at its end: the
+      // settle tells where it came to rest, once.
+      if (reporting.value && contentEnd.value >= 0 && !followEase.value) {
+        const last = contentEnd.value
+        // Up by more than a point in one event, or by any amount from an
+        // end that has not moved: a slow drag up from the end moves less
+        // than a point an event, and a release's own scroll down to a new
+        // end is neither.
+        const kind =
+          next >= last - AT_END
+            ? AT_PAGE_END
+            : next < before - 1 ||
+                (next < before && Math.abs(last - placedEnd.value) <= 1)
+              ? MOVED_UP
+              : placed.value
+        if (
+          kind !== placed.value ||
+          (kind === AT_PAGE_END && Math.abs(last - placedEnd.value) > 1)
+        ) {
+          placed.value = kind
+          placedEnd.value = last
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+          runOnJS(report)(next, last)
+        }
+      }
     }
   })
 
@@ -311,6 +438,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     if (pending.current != null || roomAfterDrag.value) return
     if (anchor == null || viewport == null || pin == null || content == null)
       return
+    // Following its end: the page goes to the new end, with no room kept.
+    if (followingEnd()) {
+      releaseRef.current(false)
+      return
+    }
     const { headerHeight, tail } = latest.current
     const contentBottom = headerHeight + content.y + content.height + tail
     lastAnchor.current = {
@@ -319,6 +451,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       contentBottom,
       viewport
     }
+    contentEnd.value = Math.max(anchor.offset + pin, contentBottom - viewport)
     // And room for where the page is, so shrinking content cannot pull it.
     setSpace(
       Math.max(
@@ -326,7 +459,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         spacerFor(y.value, contentBottom, viewport)
       )
     )
-  }, [reanchor, roomAfterDrag, y])
+  }, [contentEnd, reanchor, roomAfterDrag, y])
 
   /** The hand-off's ref, forwarded as it is now, whatever it was before. */
   const cardRef = useCallback((node: unknown): void => {
@@ -369,6 +502,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
         contentBottom,
         viewport
       }
+      contentEnd.value = Math.max(reach, contentBottom - viewport)
       // Held on its row until a finger takes the page, unless one already has.
       rowFrom.current = anchorOnRow && !takenOver.value ? from : undefined
       holdRow.value = rowFrom.current != null
@@ -448,6 +582,12 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       // caught up: one already where it belongs sent no scroll to say so.
       timers.current.push(setTimeout(notify, 1050))
       notify()
+      // A `scrollToEnd` asked for while the tab waited: now it has landed.
+      const toEnd = endAfterAnchor.current
+      if (toEnd != null) {
+        endAfterAnchor.current = undefined
+        releaseRef.current(toEnd)
+      }
     }
     const room = spacerFor(reach, contentBottom, viewport)
     // Room for the jump first, then the jump. Room within a pixel of what is
@@ -468,6 +608,7 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
   }, [
     clearTimers,
     collapse,
+    contentEnd,
     dragging,
     holdRow,
     holding,
@@ -483,6 +624,178 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
 
   anchorAgain.current = tryAnchor
 
+  /**
+   * The page sent to its end with only the room the anchor needs after the
+   * content: none kept for where the page was. The end is recorded as the
+   * head's, and a page pulled back to it as the room goes is not taken for a
+   * shrink to undo.
+   */
+  const release = useCallback(
+    (animated: boolean): void => {
+      // A finger on the page keeps it, and the head where it is: content
+      // growing under a drag up neither pulls the page back to the end nor
+      // records it as there. The drag's own scrolls say where it is.
+      if (dragging.value) {
+        releaseHeld.current = true
+        return
+      }
+      releaseHeld.current = false
+      const anchor = lastAnchor.current
+      const { viewport, pinAt: pin, content } = measured.current
+      if (anchor == null || viewport == null || pin == null || content == null)
+        return
+      const { headerHeight, tail } = latest.current
+      const contentBottom = headerHeight + content.y + content.height + tail
+      const reach = anchor.offset + pin
+      lastAnchor.current = {
+        offset: anchor.offset,
+        reach,
+        contentBottom,
+        viewport
+      }
+      const end = Math.max(reach, contentBottom - viewport)
+      contentEnd.value = end
+      rowFrom.current = undefined
+      holdRow.value = false
+      growing.current = undefined
+      clearTimers()
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+      runOnUI((to: number, smooth: boolean) => {
+        'worklet'
+        releasing.value = true
+        roomAfterDrag.value = false
+        placed.value = AT_PAGE_END
+        placedEnd.value = to
+        if (smooth) {
+          // Its own scrolls carry the head on, as a finger's would.
+          jumpTo.value = -1
+        } else {
+          const head = scrolled({ y: y.value, collapse: collapse.value }, to)
+          y.value = head.y
+          collapse.value = head.collapse
+          jumpTo.value = dragging.value ? -1 : to
+        }
+        // A finger on the page keeps it: content growing under a drag up
+        // does not pull it back to the end.
+        if (!dragging.value) scrollTo(scrollRef, 0, to, smooth)
+      })(end, animated)
+      setSpace(spacerFor(reach, contentBottom, viewport))
+      // Sent again while the room settles, in case the first was clamped.
+      for (const delay of [50, 150, 300, 600]) {
+        timers.current.push(
+          setTimeout(() => {
+            // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+            runOnUI(() => {
+              'worklet'
+              if (jumpTo.value >= 0) scrollTo(scrollRef, 0, jumpTo.value, false)
+            })()
+          }, delay)
+        )
+      }
+      timers.current.push(
+        setTimeout(() => {
+          // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+          runOnUI(() => {
+            'worklet'
+            jumpTo.value = -1
+            releasing.value = false
+          })()
+        }, 900)
+      )
+      notify()
+      report(end, end)
+    },
+    [
+      clearTimers,
+      collapse,
+      contentEnd,
+      dragging,
+      holdRow,
+      jumpTo,
+      notify,
+      placed,
+      placedEnd,
+      releasing,
+      report,
+      roomAfterDrag,
+      scrollRef,
+      y
+    ]
+  )
+  releaseRef.current = release
+
+  /**
+   * A box in the content starts to ease its height by `change` over `ms`.
+   * A shrink gets its room now, so the page is not pulled up under the
+   * viewer as the content goes; once the last ease ends, the room is sized
+   * once for where everything came to rest.
+   */
+  const easeContent = useCallback(
+    (change: number, ms: number): void => {
+      if (pending.current != null || lastAnchor.current == null) return
+      easingUntil.current = Math.max(easingUntil.current, Date.now() + ms)
+      const following = followingEnd()
+      if (change < 0 && !following) setSpace(spaceNow.current - change)
+      if (following) {
+        // A release's re-sends would take the page back to the end it knew.
+        clearTimers()
+        // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+        runOnUI(() => {
+          'worklet'
+          jumpTo.value = -1
+          followEase.value = true
+        })()
+      }
+      if (easeTimer.current != null) clearTimeout(easeTimer.current)
+      const settle = (): void => {
+        const left = easingUntil.current - Date.now()
+        if (left > 0) {
+          easeTimer.current = setTimeout(settle, left + EASE_SETTLE_MS)
+          return
+        }
+        easeTimer.current = undefined
+        followEase.value = false
+        tryAnchor()
+        resizeRoom()
+      }
+      easeTimer.current = setTimeout(
+        settle,
+        easingUntil.current - Date.now() + EASE_SETTLE_MS
+      )
+    },
+    [clearTimers, followEase, jumpTo, resizeRoom, tryAnchor]
+  )
+
+  /**
+   * During an ease the page's end is kept up to date, frame by frame, on the
+   * UI thread alone, and a page that follows its end is kept at it: no room
+   * is sized and nothing is told.
+   */
+  const followGrowth = useCallback((): void => {
+    const anchor = lastAnchor.current
+    const { viewport, pinAt: pin, content } = measured.current
+    if (anchor == null || viewport == null || pin == null || content == null)
+      return
+    const { headerHeight, tail } = latest.current
+    const contentBottom = headerHeight + content.y + content.height + tail
+    const end = Math.max(anchor.offset + pin, contentBottom - viewport)
+    lastAnchor.current = { ...anchor, contentBottom }
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+    runOnUI((to: number, follow: boolean) => {
+      'worklet'
+      contentEnd.value = to
+      if (follow && !dragging.value) scrollTo(scrollRef, 0, to, false)
+    })(end, followingEnd())
+  }, [contentEnd, dragging, scrollRef])
+
+  const scrollToEnd = useCallback((animated: boolean): void => {
+    if (pending.current != null) {
+      endAfterAnchor.current = animated
+      return
+    }
+    releaseRef.current(animated)
+  }, [])
+
   // A tab selected again, already laid out, needs no new layout to anchor;
   // the first load waits here for its data.
   useLayoutEffect(() => {
@@ -493,6 +806,11 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
     (tab: string): void => {
       pending.current = { y: y.value, collapse: collapse.value }
       holding.value = true
+      endAfterAnchor.current = undefined
+      // A new tab: where its page ends is not known until it is anchored.
+      contentEnd.value = -1
+      placed.value = UNPLACED
+      releasing.value = false
       takenOver.value = false
       roomAfterDrag.value = false
       holdRow.value = false
@@ -517,7 +835,18 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
       setSpace(y.value + PROVISIONAL_ROOM)
       setGeneration(generation => generation + 1)
     },
-    [clearTimers, collapse, holdRow, holding, roomAfterDrag, takenOver, y]
+    [
+      clearTimers,
+      collapse,
+      contentEnd,
+      holdRow,
+      holding,
+      placed,
+      releasing,
+      roomAfterDrag,
+      takenOver,
+      y
+    ]
   )
 
   return useMemo(
@@ -546,9 +875,17 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           const { y: top, height } = event.nativeEvent.layout
           measured.current.content = { y: top, height }
           measured.current.contentTab = latest.current.tab
+          // A box easing its height lays the content out on every frame:
+          // the page only keeps up with its end, and is sized once the
+          // ease is over.
+          if (easingNow()) {
+            followGrowth()
+            return
+          }
           tryAnchor()
           resizeRoom()
-        }
+        },
+        ease: easeContent
       },
       nextRow: {
         handleLayout: (event: LayoutChangeEvent) => {
@@ -574,17 +911,22 @@ export function usePinnedHead(options: PinnedHeadOptions): PinnedHead {
           }
         }
       },
-      select
+      select,
+      scrollToEnd
     }),
     [
       cardRef,
       cardStyle,
+      easeContent,
+      easingNow,
+      followGrowth,
       onScroll,
       pillStyle,
       pinAt,
       reanchor,
       resizeRoom,
       scrollRef,
+      scrollToEnd,
       select,
       space,
       tryAnchor

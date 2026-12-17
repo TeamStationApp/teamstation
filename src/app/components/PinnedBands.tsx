@@ -3,6 +3,7 @@ import { type LayoutChangeEvent, View } from 'react-native'
 import Animated from 'react-native-reanimated'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { ContentEase } from './contentEase'
 import { useContentInset } from './contentInset'
 import { useHeaderSlot } from './headerSlot'
 import type { PinnedHead } from './pinnedHead'
@@ -135,7 +136,7 @@ export function PinnedContent(props: {
       onLayout={onLayout}
       style={styles.tabContent}
     >
-      {children}
+      <ContentEase.Provider value={part.ease}>{children}</ContentEase.Provider>
     </View>
   )
 }

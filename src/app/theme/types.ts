@@ -208,6 +208,14 @@ export interface Theme {
   scoreboardMutedTextColor: string
   scoreboardAccentColor: string
 
+  /** A Plays tab half-inning's header band, and its words. */
+  playsHalfBackground: string
+  playsHalfTextColor: string
+  /** The outline and words of a play's result pill. */
+  playsOutcomeColor: string
+  /** The side that scored on a scoring play's score line. */
+  playsScoredColor: string
+
   // The watch path's own names
   highlightRowBackground: string
   highlightRowActiveBackground: string

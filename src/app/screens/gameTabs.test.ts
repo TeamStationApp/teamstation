@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
 import { asGameDetail, type GameDetail } from '../../common/api'
+import { defaultEventTab } from './eventTabPolicy'
 import { gameActions, gameTabs, heroCoachSides, heroReplay } from './gameTabs'
 
 function gameWith(fields: Partial<GameDetail>): GameDetail {
@@ -274,6 +275,7 @@ describe('the pills across a game', function () {
     expect(ids(gameTabs({ game, now: before }))).deep.equals([
       'boxScore',
       'watch',
+      'plays',
       'info'
     ])
   })
@@ -286,6 +288,7 @@ describe('the pills across a game', function () {
     })
     expect(ids(gameTabs({ game, now: before }))).deep.equals([
       'watch',
+      'plays',
       'boxScore',
       'info'
     ])
@@ -307,6 +310,88 @@ describe('the pills across a game', function () {
       'boxScore',
       'info'
     ])
+  })
+
+  describe('Plays', function () {
+    const scored = gameWith({ hasScoringEvents: true, startAt })
+
+    it('follows Videos once a pitch is recorded, as the pill nobody lands on', function () {
+      const pills = gameTabs({ game: scored, now: before })
+      expect(pills.find(pill => pill.id === 'plays')).deep.equals({
+        id: 'plays',
+        label: 'Plays'
+      })
+      expect(ids(gameTabs({ game: scored, now: before }))).deep.equals([
+        'boxScore',
+        'watch',
+        'plays',
+        'info'
+      ])
+      expect(defaultEventTab(scored, before)).not.equals('plays')
+    })
+
+    it('follows Videos once the game is over, and while it is scored on a live video', function () {
+      const final = { ...scored, status: 'final' as const, replayable: true }
+      expect(ids(gameTabs({ game: final, now: before }))).deep.equals([
+        'boxScore',
+        'watch',
+        'plays',
+        'info'
+      ])
+      expect(defaultEventTab(final, before)).equals('boxScore')
+      const scoring = {
+        ...scored,
+        status: 'inProgress' as const,
+        replayable: true,
+        videos: live
+      }
+      expect(ids(gameTabs({ game: scoring, now: atStart }))).deep.equals([
+        'watch',
+        'plays',
+        'boxScore',
+        'info'
+      ])
+      expect(defaultEventTab(scoring, atStart)).equals('watch')
+    })
+
+    it('is shown from a pitch of the at-bat in progress, which the server counts as scoring', function () {
+      // `hasScoringEvents` is the server's `ts_play_has_started` over the
+      // stored plays and `currentPlay`: one pitch in progress turns it on.
+      const game = gameWith({
+        status: 'inProgress',
+        hasScoringEvents: true,
+        startAt
+      })
+      expect(ids(gameTabs({ game, now: atStart }))).includes('plays')
+    })
+
+    it('is left out before the first pitch, on a final game with no pitch standing, and for an event', function () {
+      for (const game of [
+        gameWith({ startAt }),
+        gameWith({ startAt, hasScoringEvents: false, status: 'final' }),
+        gameWith({ startAt, status: 'final', replayable: true })
+      ])
+        expect(ids(gameTabs({ game, now: atStart }))).not.includes('plays')
+      expect(
+        ids(
+          gameTabs({
+            game: { ...scored, eventKind: 'event' },
+            now: atStart
+          })
+        )
+      ).deep.equals(['info'])
+    })
+
+    it('is never the section a reader lands on', function () {
+      for (const game of [
+        scored,
+        { ...scored, status: 'final' },
+        { ...scored, videos: live },
+        { ...scored, status: 'inProgress' }
+      ])
+        for (const now of [before, atStart, atStart + 1e9])
+          expect(defaultEventTab(game, now)).not.equals('plays')
+    })
   })
 
   describe('Live / Replay', function () {
