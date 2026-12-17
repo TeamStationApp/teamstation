@@ -1,26 +1,51 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import {
-  FlatList,
+  type FlatList,
+  type ListRenderItemInfo,
   Platform,
   Text,
   type TextInput,
   type TextInputKeyPressEvent,
   View
 } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PoolCandidate } from '../../common/assessmentEnrollment'
 import type { DraftTeamCandidate } from '../../common/leagueDrafts'
-import { SEARCH_TEXT_MAX, type SearchResult } from '../../common/search/types'
+import {
+  SEARCH_TEXT_MAX,
+  type SearchPersonResult,
+  type SearchResult
+} from '../../common/search/types'
 import type { SearchSocketStatus } from '../../common/searchSocket'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
 import { listGap } from '../components/listGap'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
+import {
+  EXIT_MS,
+  type StateMotion,
+  useLastDefined,
+  useStateMotion
+} from '../components/stateMotion'
 import { useSearchSocket } from '../hooks/searchSocketFactory'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
@@ -102,6 +127,173 @@ interface Row {
   label: string
 }
 
+/**
+ * A row of the list as it comes and goes (`ui-state-animation`): one that
+ * joins a list already showing fades in, and one whose red X was pressed
+ * fades out where it is before the rows below move up into its place
+ * (`itemLayoutAnimation`).
+ */
+function PoolRow(props: {
+  motion: StateMotion
+  /** Joined a list already showing. */
+  fresh: boolean
+  /** Its removal is staged; it fades out, then the list lets it go. */
+  leaving: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const { motion, fresh, leaving, children } = props
+  const shown = useSharedValue(1)
+  useEffect(() => {
+    // A row drawn whole stays as it is; nothing eases on mount.
+    if (leaving || shown.value !== 1)
+      shown.value = motion.timing(leaving ? 0 : 1)
+  }, [leaving, shown, motion])
+  const fade = useAnimatedStyle(() => ({ opacity: shown.value }))
+  // The entering fade and the leaving fade sit on separate views, so the
+  // layout animation never overwrites the opacity the row eases itself.
+  return (
+    <Animated.View entering={fresh ? motion.entering : undefined}>
+      <Animated.View
+        style={[fade, leaving && { pointerEvents: 'none' as const }]}
+      >
+        {children}
+      </Animated.View>
+    </Animated.View>
+  )
+}
+
+interface PoolListRowProps {
+  row: Row
+  motion: StateMotion
+  /** Joined a list already showing: it fades in as it mounts. */
+  fresh: boolean
+  /** Its removal is staged and it is fading out of the added list. */
+  going: boolean
+  selected: boolean
+  disabled: boolean
+  /** Whether it has its red X. */
+  removable: boolean
+  onChoose: (row: Row) => void
+  onRemove: (row: Row) => void
+}
+
+/**
+ * Whether a row draws the same: `fresh` only chooses the fade it mounts
+ * with, so once it is drawn a change of it alone redraws nothing.
+ */
+function sameRow(a: PoolListRowProps, b: PoolListRowProps): boolean {
+  return (
+    a.row === b.row &&
+    a.motion === b.motion &&
+    a.going === b.going &&
+    a.selected === b.selected &&
+    a.disabled === b.disabled &&
+    a.removable === b.removable &&
+    a.onChoose === b.onChoose &&
+    a.onRemove === b.onRemove
+  )
+}
+
+/**
+ * One row of the list, drawn again only when what it shows changes: a
+ * keyboard pick redraws the two rows whose `selected` flips, and a red X
+ * the one that fades, not every mounted row. `row` keeps its identity
+ * while its content does (`PoolSearch`'s row cache), and `onChoose` and
+ * `onRemove` are the same functions on every render.
+ */
+const PoolListRow = memo(function PoolListRow(
+  props: PoolListRowProps
+): React.ReactElement {
+  const { row, disabled, onChoose, onRemove } = props
+  return (
+    <PoolRow motion={props.motion} fresh={props.fresh} leaving={props.going}>
+      <SearchResultRow
+        result={row.result}
+        accessibilityLabel={row.label}
+        kindPill={false}
+        selected={props.selected}
+        disabled={disabled}
+        onAdd={() => {
+          onChoose(row)
+        }}
+        remove={
+          props.removable
+            ? {
+                accessibilityLabel: 'Remove ' + row.choice.name,
+                disabled,
+                onPress: () => {
+                  onRemove(row)
+                }
+              }
+            : undefined
+        }
+      />
+    </PoolRow>
+  )
+}, sameRow)
+
+/**
+ * Save, whose fill moves between the idle grey (disabled, at half) and the
+ * score colour as the staged set changes: the enabled button fades in over
+ * the idle one on the UI thread, so the change eases rather than swapping.
+ * The idle face is drawn only to be seen; it is hidden from assistive tech
+ * and takes no touch.
+ */
+function SaveAction(props: {
+  changed: boolean
+  busy: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const { changed, busy, onPress } = props
+  const theme = useTheme()
+  const motion = useStateMotion()
+  const on = useSharedValue(changed ? 1 : 0)
+  useEffect(() => {
+    on.value = motion.timing(changed ? 1 : 0)
+  }, [changed, on, motion])
+  const face = useAnimatedStyle(() => ({ opacity: on.value }))
+  return (
+    <View>
+      <View
+        aria-hidden
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{ pointerEvents: 'none' }}
+      >
+        <Button
+          compact
+          label="Save"
+          disabled
+          color={theme.idleActionColor}
+          onPress={() => undefined}
+        />
+      </View>
+      <Animated.View
+        style={[
+          {
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: changed ? 'auto' : 'none'
+          },
+          face
+        ]}
+      >
+        <Button
+          compact
+          label="Save"
+          disabled={!changed || busy}
+          busy={busy}
+          color={theme.scoreActionColor}
+          onPress={onPress}
+        />
+      </Animated.View>
+    </View>
+  )
+}
+
 /** A pool route's row: a draft team's carries what Search draws it with. */
 type Candidate = PoolCandidate &
   Partial<Pick<DraftTeamCandidate, 'imageUrl' | 'cityLine' | 'associations'>> &
@@ -151,22 +343,19 @@ function rowOfCandidate(item: Candidate, role: Role): Row {
   }
 }
 
-function rowOfResult(result: SearchResult): Row[] {
-  if (result.kind !== 'person') return []
-  return [
-    {
-      result,
-      choice: {
-        id: result.userId,
-        name: result.name,
-        avatarUrl: result.avatarUrl,
-        associations: result.associations
-      },
-      label: [result.name, result.associations]
-        .filter(line => line !== '')
-        .join(', ')
-    }
-  ]
+function rowOfResult(result: SearchPersonResult): Row {
+  return {
+    result,
+    choice: {
+      id: result.userId,
+      name: result.name,
+      avatarUrl: result.avatarUrl,
+      associations: result.associations
+    },
+    label: [result.name, result.associations]
+      .filter(line => line !== '')
+      .join(', ')
+  }
 }
 
 /**
@@ -204,6 +393,7 @@ export function PoolSearch({
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
+  const motion = useStateMotion()
   const [query, setQuery] = useState('')
   const [createdCount, setCreatedCount] = useState(0)
   // The row the keyboard picked, an index into those shown.
@@ -216,6 +406,8 @@ export function PoolSearch({
     ReadonlyMap<string, { choice: PoolChoice; on: boolean }>
   >(new Map())
   const [items, setItems] = useState<Candidate[]>([])
+  // The text `items` answer, null until the first page lands.
+  const [itemsFor, setItemsFor] = useState<string | null>(null)
   const [next, setNext] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -224,12 +416,38 @@ export function PoolSearch({
     warning: RemovalWarning
     changes: PoolChanges
   } | null>(null)
+  // What the removal warning showed, kept while it closes.
+  const shownWarning = useLastDefined(warning)
+  // The create dialog stays drawn, so it scales away when it closes.
+  const shownCreating = useLastDefined(creating)
+  // Rows whose red X was pressed, drawn until they have faded out. Their
+  // removal is staged at the press; only the drawing lags.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
+  const leaveTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = leaveTimers.current
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }, [])
+  const leave = (id: string): void => {
+    setLeaving(old => new Set(old).add(id))
+    const timer = setTimeout(() => {
+      leaveTimers.current.delete(timer)
+      setLeaving(old => {
+        const kept = new Set(old)
+        kept.delete(id)
+        return kept
+      })
+    }, EXIT_MS)
+    leaveTimers.current.add(timer)
+  }
   const working = useRef(false)
   const generation = useRef(0)
   const text = query.trim().slice(0, SEARCH_TEXT_MAX)
-  const socket = useSearchSocket(client)
-  // Undefined while it is being made: nothing is asked yet.
-  const peopleSocket = role === 'team' ? null : socket
+  // Teams come from the pool route, so their page opens no socket. Undefined
+  // while it is being made: nothing is asked yet.
+  const peopleSocket = useSearchSocket(client, role !== 'team')
   const viaHttp = peopleSocket === null
   const [status, setStatus] = useState<SearchSocketStatus>('connecting')
   const [answer, setAnswer] = useState<{
@@ -282,8 +500,12 @@ export function PoolSearch({
       for (const stop of stops) stop()
     }
   }, [peopleSocket, client])
+  // The socket is asked once typing pauses, as the pool route is. Text the
+  // field already held when it last paused (back after a clear, say) is
+  // asked at once, and so is a re-ask for the same text.
+  const pausedText = useDebouncedValue(text, CANDIDATE_DEBOUNCE_MS)
   useEffect(() => {
-    if (peopleSocket == null || text === '') return
+    if (peopleSocket == null || text === '' || text !== pausedText) return
     const seq = peopleSocket.search({
       text,
       location: null,
@@ -293,7 +515,7 @@ export function PoolSearch({
     })
     asked.current = { seq, text }
     setError('')
-  }, [peopleSocket, text, leagueId, role, createdCount])
+  }, [peopleSocket, text, pausedText, leagueId, role, createdCount])
   const fetchPage = useCallback(
     async (
       after?: string
@@ -309,7 +531,8 @@ export function PoolSearch({
   useEffect(() => {
     if (!viaHttp) return
     const id = ++generation.current
-    setItems([])
+    // The last page stays drawn until this one lands, so the rows that are
+    // in both stay mounted; only its cursor, which this text cannot use, goes.
     setNext(null)
     setError('')
     const timer = setTimeout(
@@ -319,6 +542,7 @@ export function PoolSearch({
             if (id === generation.current) {
               setItems(page.items)
               setNext(page.nextCursor)
+              setItemsFor(text)
             }
           })
           .catch((e: unknown) => {
@@ -353,8 +577,14 @@ export function PoolSearch({
       setNext(page.nextCursor)
     }
   }
-  const added = new Set(selected.map(choice => choice.id))
-  const isOn = (id: string): boolean => staged.get(id)?.on ?? added.has(id)
+  const added = useMemo(
+    () => new Set(selected.map(choice => choice.id)),
+    [selected]
+  )
+  const isOn = useCallback(
+    (id: string): boolean => staged.get(id)?.on ?? added.has(id),
+    [staged, added]
+  )
   const stage = (choice: PoolChoice, on: boolean): void => {
     setStaged(old => new Map(old).set(choice.id, { choice, on }))
   }
@@ -362,30 +592,116 @@ export function PoolSearch({
     ({ choice, on }) => on !== added.has(choice.id)
   )
   useUnsavedWarning(changed)
+  // Each row is built once for what it is drawn from (a found result, a
+  // pool route's item, or one added with the details read for it), so a
+  // row whose content is unchanged keeps its identity and its memoized
+  // component skips the render.
+  const built = useRef(new WeakMap<object, { extra: unknown; row: Row }>())
+  const rowFor = useCallback(
+    (from: object, extra: unknown, build: () => Row): Row => {
+      const was = built.current.get(from)
+      if (was != null && was.extra === extra) return was.row
+      const row = build()
+      built.current.set(from, { extra, row })
+      return row
+    },
+    []
+  )
   const answered = answer?.text === text
-  const found = viaHttp
-    ? items.map(item => rowOfCandidate(item, role))
-    : answered
-      ? answer.results.flatMap(rowOfResult)
-      : []
+  // The last answer stays drawn until the next one lands, as on the Search
+  // screen: a row in both stays mounted and redraws in place, and only one
+  // new to the list fades in. With the field empty the engine finds nobody.
+  const found = useMemo(
+    () =>
+      viaHttp
+        ? items.map(item =>
+            rowFor(item, role, () => rowOfCandidate(item, role))
+          )
+        : text === '' || answer == null
+          ? []
+          : answer.results.flatMap(result =>
+              result.kind === 'person'
+                ? [rowFor(result, null, () => rowOfResult(result))]
+                : []
+            ),
+    [viaHttp, items, role, text, answer, rowFor]
+  )
+  // Whether the list draws the answer to the text in the field.
+  const settled = viaHttp ? itemsFor === text : text === '' || answered
+  const listed = useMemo(
+    () => new Set(found.map(row => row.choice.id)),
+    [found]
+  )
   // With the field empty, those added, already or here, come first, drawn
   // with what they were found with or what `details` read for them.
-  const listed = new Set(found.map(row => row.choice.id))
-  const kept = new Map<string, PoolChoice>()
-  if (text === '')
-    for (const choice of [
-      ...selected,
-      ...[...staged.values()].map(change => change.choice)
-    ])
-      if (!listed.has(choice.id) && isOn(choice.id))
-        kept.set(choice.id, { ...choice, ...known.get(choice.id) })
-  const rows = [
-    ...[...kept.values()].map(choice =>
-      rowOfCandidate(candidateOf(choice), role)
-    ),
-    ...found
-  ]
+  const rows = useMemo(() => {
+    const kept = new Map<string, PoolChoice>()
+    if (text === '')
+      for (const choice of [
+        ...selected,
+        ...[...staged.values()].map(change => change.choice)
+      ])
+        if (
+          !listed.has(choice.id) &&
+          (isOn(choice.id) || leaving.has(choice.id))
+        )
+          kept.set(choice.id, choice)
+    return [
+      ...[...kept.values()].map(choice => {
+        const detail = known.get(choice.id)
+        return rowFor(choice, detail, () =>
+          rowOfCandidate(candidateOf({ ...choice, ...detail }), role)
+        )
+      }),
+      ...found
+    ]
+  }, [
+    text,
+    selected,
+    staged,
+    listed,
+    isOn,
+    leaving,
+    known,
+    found,
+    role,
+    rowFor
+  ])
   const pick = picked != null && picked < rows.length ? picked : null
+  // The list draws found rows or, with the field empty, those added. When it
+  // turns from one to the other it fades in afresh; within one, a row that
+  // joins it fades in. A list that has only just drawn fades in nothing.
+  const mode = text === '' ? 'added' : 'found'
+  const seen = useRef<{ mode: string; ids: ReadonlySet<string> } | null>(null)
+  // Read through a ref, so `fresh`, and with it `renderItem`, keeps its
+  // identity when the seen rows are replaced after each settled render. A
+  // row's memo ignores `fresh`; it matters only as a cell mounts, and the
+  // cell reads it in the same render this assignment is made in.
+  const before = useRef<ReadonlySet<string> | null>(null)
+  before.current = seen.current?.mode === mode ? seen.current.ids : null
+  const fresh = useCallback((id: string): boolean => {
+    const ids = before.current
+    return ids != null && !ids.has(id)
+  }, [])
+  useEffect(() => {
+    // Only a drawn answer counts as seen: rows kept from the last answer
+    // while the next is pending do not make the next one's rows fresh. A
+    // list that has just turned is seen as it first draws, so the rows of
+    // its first answer fade in.
+    if (settled || seen.current?.mode !== mode)
+      seen.current = { mode, ids: new Set(rows.map(row => row.choice.id)) }
+  })
+  // One list for both: when it turns, its contents are swapped and it fades
+  // in on the UI thread, so the rows in both keep their cells.
+  const listShown = useSharedValue(1)
+  const listMode = useRef(mode)
+  useLayoutEffect(() => {
+    if (listMode.current === mode) return
+    listMode.current = mode
+    listShown.value = 0
+    listShown.value = motion.timing(1)
+  }, [mode, listShown, motion])
+  const listFade = useAnimatedStyle(() => ({ opacity: listShown.value }))
   useEffect(() => {
     if (pick != null)
       list.current?.scrollToIndex({
@@ -399,9 +715,59 @@ export function PoolSearch({
   const choose = (row: Row): void => {
     if (!isOn(row.choice.id)) stage(row.choice, true)
     setQuery('')
+    setAnswer(undefined)
     setPicked(null)
     input.current?.focus()
   }
+  // The rows' handlers, the same on every render, reach the latest state.
+  const latest = useRef({ choose, stage, leave })
+  latest.current = { choose, stage, leave }
+  const onChoose = useCallback((row: Row): void => {
+    latest.current.choose(row)
+  }, [])
+  const onRemove = useCallback((row: Row): void => {
+    latest.current.stage(row.choice, false)
+    latest.current.leave(row.choice.id)
+  }, [])
+  const renderItem = useCallback(
+    (info: ListRenderItemInfo<Row>): React.ReactElement => {
+      const row = info.item
+      const id = row.choice.id
+      // Only a row the empty field lists for being added fades out when its
+      // X is pressed; one a search or the pool route lists stays, ready to
+      // add again.
+      const going =
+        mode === 'added' && !listed.has(id) && leaving.has(id) && !isOn(id)
+      const on = isOn(id) || going
+      return (
+        <PoolListRow
+          row={row}
+          motion={motion}
+          fresh={fresh(id)}
+          going={going}
+          selected={info.index === pick}
+          disabled={busy || going}
+          removable={on && (removable || !added.has(id))}
+          onChoose={onChoose}
+          onRemove={onRemove}
+        />
+      )
+    },
+    [
+      mode,
+      listed,
+      leaving,
+      isOn,
+      motion,
+      fresh,
+      pick,
+      busy,
+      removable,
+      added,
+      onChoose,
+      onRemove
+    ]
+  )
   const onKeyPress = (event: TextInputKeyPressEvent): void => {
     const { key } = event.nativeEvent
     if (key === 'ArrowDown' || key === 'ArrowUp') {
@@ -458,6 +824,8 @@ export function PoolSearch({
       onChangeText={next => {
         setQuery(next)
         setPicked(null)
+        // A search begun afresh draws no earlier search's rows.
+        if (next.trim() === '') setAnswer(undefined)
       }}
       inputRef={input}
       onKeyPress={Platform.OS === 'web' ? onKeyPress : undefined}
@@ -517,95 +885,76 @@ export function PoolSearch({
           disabled={busy}
           onPress={onBack}
         />
-        <Button
-          compact
-          label="Save"
-          disabled={!changed || busy}
-          busy={busy}
-          color={changed ? theme.scoreActionColor : theme.idleActionColor}
-          onPress={save}
-        />
+        <SaveAction changed={changed} busy={busy} onPress={save} />
       </View>
       {search.inline}
-      {offline && text !== '' && (
+      {/* Each line grows in and collapses, and the list below moves with
+          it. */}
+      <Expanding gap={theme.rem(0.45)} open={offline && text !== ''}>
         <Text accessibilityRole="alert" style={s.hint}>
           Search needs a connection.
         </Text>
-      )}
-      {error !== '' && (
+      </Expanding>
+      <Expanding gap={theme.rem(0.45)} open={error !== ''}>
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
-      )}
-      <FlatList
-        ref={list}
-        testID="pool-search-list"
-        data={rows}
-        keyExtractor={row => row.choice.id}
-        initialNumToRender={12}
-        windowSize={5}
-        ItemSeparatorComponent={ROW_GAP}
-        keyboardDismissMode="on-drag"
-        onScrollBeginDrag={search.handleScrollBeginDrag}
-        keyboardShouldPersistTaps="handled"
-        onScrollToIndexFailed={({ index, averageItemLength }) => {
-          list.current?.scrollToOffset({
-            offset: index * averageItemLength,
-            animated: false
-          })
-        }}
-        style={{ flex: 1 }}
-        ListHeaderComponent={
-          answered && text !== '' && found.length === 0 && error === '' ? (
-            <Text style={s.hint}>Nothing matches.</Text>
-          ) : undefined
-        }
-        renderItem={({ item: row, index }) => {
-          const on = isOn(row.choice.id)
-          return (
-            <SearchResultRow
-              result={row.result}
-              accessibilityLabel={row.label}
-              kindPill={false}
-              selected={index === pick}
-              disabled={busy}
-              onAdd={() => {
-                choose(row)
-              }}
-              remove={
-                on && (removable || !added.has(row.choice.id))
-                  ? {
-                      accessibilityLabel: 'Remove ' + row.choice.name,
-                      disabled: busy,
-                      onPress: () => {
-                        stage(row.choice, false)
-                      }
-                    }
-                  : undefined
-              }
-            />
-          )
-        }}
-        ListFooterComponent={
-          <>
-            {next != null && (
-              <Button
-                kind="text"
-                label="Show more"
-                busy={busy}
-                onPress={() => {
-                  act(more)
-                }}
-              />
-            )}
-            {search.clearance}
-          </>
-        }
-      />
+      </Expanding>
+      <Animated.View style={[{ flex: 1 }, listFade]}>
+        <Animated.FlatList
+          ref={list}
+          testID="pool-search-list"
+          data={rows}
+          keyExtractor={keyOf}
+          // The rows below one that comes or goes move to their places.
+          itemLayoutAnimation={motion.layout}
+          // A list that has just drawn fades in as one.
+          skipEnteringExitingAnimations
+          // React Native's own FlatList default, which Reanimated's raises.
+          scrollEventThrottle={50}
+          initialNumToRender={12}
+          windowSize={5}
+          ItemSeparatorComponent={ROW_GAP}
+          keyboardDismissMode="on-drag"
+          onScrollBeginDrag={search.handleScrollBeginDrag}
+          keyboardShouldPersistTaps="handled"
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            list.current?.scrollToOffset({
+              offset: index * averageItemLength,
+              animated: false
+            })
+          }}
+          style={{ flex: 1 }}
+          ListHeaderComponent={
+            answered && text !== '' && found.length === 0 && error === '' ? (
+              <Text style={s.hint}>Nothing matches.</Text>
+            ) : undefined
+          }
+          renderItem={renderItem}
+          ListFooterComponent={
+            <>
+              {next != null && (
+                <Button
+                  kind="text"
+                  label="Show more"
+                  busy={busy}
+                  onPress={() => {
+                    act(more)
+                  }}
+                />
+              )}
+              {search.clearance}
+            </>
+          }
+        />
+      </Animated.View>
       {search.dock}
-      {creating != null && onCreate != null && (
+      {shownCreating != null && onCreate != null && (
         <PlayerRegistrationDialog
+          // A fresh form for each creation, kept through its retries.
+          key={shownCreating}
           kind="create"
+          visible={creating != null}
           busy={busy}
           error={error}
           onClose={() => {
@@ -614,49 +963,65 @@ export function PoolSearch({
           }}
           onCreate={player => {
             act(async () => {
-              await onCreate(player, creating)
+              await onCreate(player, creating ?? shownCreating)
               setCreating(null)
               setCreatedCount(count => count + 1)
             })
           }}
         />
       )}
-      {warning != null && (
+      {shownWarning != null && (
         <PickerDialog
+          visible={warning != null}
           onClose={() => {
             if (!working.current) setWarning(null)
           }}
         >
           <DialogStack>
-            <UmpireHeading>{warning.warning.title}</UmpireHeading>
-            <Text style={s.text}>{warning.warning.message}</Text>
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              label="Remove"
-              color={theme.dangerColor}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await apply({
-                    ...warning.changes,
-                    confirmed: warning.warning.choices
+            <UmpireHeading>{shownWarning.warning.title}</UmpireHeading>
+            <Text style={s.text}>{shownWarning.warning.message}</Text>
+            {error !== '' && (
+              <Animated.Text
+                entering={motion.entering}
+                layout={motion.layout}
+                style={s.error}
+              >
+                {error}
+              </Animated.Text>
+            )}
+            <Animated.View layout={motion.layout}>
+              <Button
+                label="Remove"
+                color={theme.dangerColor}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await apply({
+                      ...shownWarning.changes,
+                      confirmed: shownWarning.warning.choices
+                    })
                   })
-                })
-              }}
-            />
-            <CancelAction
-              destructivePrimary
-              disabled={busy}
-              onPress={() => {
-                setWarning(null)
-              }}
-            />
+                }}
+              />
+            </Animated.View>
+            <Animated.View layout={motion.layout}>
+              <CancelAction
+                destructivePrimary
+                disabled={busy}
+                onPress={() => {
+                  setWarning(null)
+                }}
+              />
+            </Animated.View>
           </DialogStack>
         </PickerDialog>
       )}
     </View>
   )
 }
+
+/** A row's cell key: the person or team it is. */
+const keyOf = (row: Row): string => row.choice.id
 
 /** The space between the list's cards; the list ends at its last card. */
 const ROW_GAP = listGap(theme => theme.spaceSmRem)

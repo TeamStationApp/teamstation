@@ -2,7 +2,7 @@ import React from 'react'
 import { Switch, Text, View } from 'react-native'
 
 import type { DraftTeam } from '../../common/leagueDrafts'
-import { ListCard } from '../components'
+import { MotionListCard } from '../components/MotionListCard'
 import { RemoveBadge } from '../components/RemoveBadge'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
 import type { RosterPageScroll } from '../scoring/RosterDragContext'
@@ -28,7 +28,8 @@ function sameOrder(a: DraftTeam[], b: DraftTeam[]): boolean {
  * hands `onChange` the new order to save. While a row is held the page stands
  * still, and scrolls slowly under it at or past its top or bottom edge. A team with no Manager/Head Coach
  * has an "Allow proxy" switch beside its name, and each row a red remove
- * badge at its top right. Anyone else sees the order alone.
+ * badge at its top right. Anyone else sees the order alone. A team taken
+ * out fades and collapses, and the rows below move up into its place.
  */
 export function DraftTeamOrder({
   teams,
@@ -108,10 +109,9 @@ export function DraftTeamOrder({
         </View>
       </View>
     )
-    if (!editable) return <View key={team.teamId}>{row}</View>
+    if (!editable) return row
     return (
       <RosterDrag
-        key={team.teamId}
         playerId={index + 1}
         targetId={'draft-team-' + index}
         label={'Reorder ' + team.name}
@@ -137,7 +137,17 @@ export function DraftTeamOrder({
     )
   }
   const list = (
-    <ListCard testID="draft-team-order">{teams.map(teamRow)}</ListCard>
+    // A team that comes or goes grows or collapses, and the rows below and
+    // the card's edge move with it; a reorder moves nothing at its drop, as
+    // the drag has already opened the place it lands in, and a keyboard
+    // drop slides the rows it passes from where they were drawn.
+    <MotionListCard testID="draft-team-order">
+      {teams.map((team, index) => (
+        <React.Fragment key={team.teamId}>
+          {teamRow(team, index)}
+        </React.Fragment>
+      ))}
+    </MotionListCard>
   )
   return editable ? (
     <RosterDragGroup pageScroll={pageScroll}>{list}</RosterDragGroup>
