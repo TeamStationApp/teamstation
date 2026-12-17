@@ -23,6 +23,7 @@ import {
   SHOWN_OVERLAY,
   wallTimelineOf
 } from '../../test/overlayFixtures'
+import { fakeWindowSize } from '../../test/windowSize'
 import { type PaneFrame, PaneFrameProvider } from '../components/useBreakpoint'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
@@ -42,21 +43,16 @@ async function unmount(): Promise<void> {
     root?.unmount()
   })
   root = undefined
+  for (const restore of windowRestores.splice(0).reverse()) restore()
 }
+
+/** Each size the window was given, undone newest first to its own size. */
+const windowRestores: Array<() => void> = []
 
 /** The window, as React Native reads it in a browser. */
 async function windowSize(width: number, height: number): Promise<void> {
-  const html = document.documentElement
-  Object.defineProperty(html, 'clientWidth', {
-    configurable: true,
-    value: width
-  })
-  Object.defineProperty(html, 'clientHeight', {
-    configurable: true,
-    value: height
-  })
   await act(async () => {
-    window.dispatchEvent(new window.Event('resize'))
+    windowRestores.push(fakeWindowSize({ width, height }))
   })
 }
 

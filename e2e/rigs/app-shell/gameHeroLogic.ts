@@ -46,14 +46,19 @@ export const ACTION_COLOURS: Record<string, string> = {
 export interface RowMeasurement {
   /** The window's inner width. */
   width: number
+  /** The row's left edge in the window. */
+  left: number
   rowWidth: number
   /** The row's own left padding, the same as its right. */
   padding: number
   gap: number
-  /** Every slot of the row, buttons and the spaces that keep four, in order. */
+  /** Every child of the row, in order: the buttons, and nothing else. */
   slots: Array<{ top: number; width: number }>
   buttons: Array<{
     label: string
+    /** The button's left edge and top in the window. */
+    left: number
+    top: number
     width: number
     /** The label's own text, as laid out. */
     textWidth: number
@@ -65,17 +70,48 @@ export interface RowMeasurement {
 
 /** How many lines `tops` fall on, two tops within a pixel being one line. */
 export function lineCount(tops: readonly number[]): number {
-  const lines: number[] = []
-  for (const top of tops)
-    if (!lines.some(line => Math.abs(line - top) <= 1)) lines.push(top)
-  return lines.length
+  return linesOf(tops.map(top => ({ top }))).length
+}
+
+/** `items` by line, top to bottom, two tops within a pixel being one line. */
+function linesOf<T extends { top: number }>(items: readonly T[]): T[][] {
+  const lines: T[][] = []
+  for (const item of items) {
+    const line = lines.find(found => Math.abs(found[0].top - item.top) <= 1)
+    if (line == null) lines.push([item])
+    else line.push(item)
+  }
+  return lines.sort((a, b) => a[0].top - b[0].top)
+}
+
+/**
+ * The narrowest pill four actions to a row may have: 4.5 rem, the longest
+ * label and its half-height padding. `GameScreen` puts the actions two to
+ * a row where four of these and their gaps do not fit.
+ */
+export const ACTION_MIN_WIDTH = 72
+
+/**
+ * Each action's width in `row`, and how many go to a line: a quarter of the
+ * row inside its padding, less the gaps, the share each of all four takes;
+ * or, where four cannot fit, half the row less half the gap, two to a line.
+ */
+export function actionShare(row: RowMeasurement): {
+  width: number
+  perLine: number
+} {
+  const inside = row.rowWidth - 2 * row.padding
+  return inside >= 4 * ACTION_MIN_WIDTH + 3 * row.gap
+    ? { width: (inside - 3 * row.gap) / 4, perLine: 4 }
+    : { width: (inside - row.gap) / 2, perLine: 2 }
 }
 
 /**
  * What is wrong with a measured action row that should hold `labels`: the
- * actions, in order; each slot an equal share of the row inside its padding
- * (four to a line, or two to a line where four cannot fit); the whole label
- * inside its pill's padding; and the coloured actions in their colours.
+ * actions, in order, and nothing else in the row; each the share one of
+ * all four takes (`actionShare`), however few there are; as many to a line
+ * as fit, each line a group centred in the row; the whole label inside its
+ * pill's padding; and the coloured actions in their colours.
  */
 export function heroRowProblems(
   row: RowMeasurement,
@@ -87,22 +123,44 @@ export function heroRowProblems(
     problems.push(
       `the actions are ${JSON.stringify(shown)}, not ${JSON.stringify(labels)}`
     )
-  const lines = Math.max(1, lineCount(row.slots.map(slot => slot.top)))
-  const perLine = Math.ceil(row.slots.length / lines)
-  const slot =
-    perLine === 0
-      ? 0
-      : (row.rowWidth - 2 * row.padding - (perLine - 1) * row.gap) / perLine
+  if (row.slots.length !== row.buttons.length)
+    problems.push(
+      `the row holds ${row.slots.length} slots for ${row.buttons.length} actions`
+    )
+  const share = actionShare(row)
+  const name = share.perLine === 4 ? 'a quarter' : 'half'
   for (const button of row.buttons) {
-    if (Math.abs(button.width - slot) >= 1)
+    if (Math.abs(button.width - share.width) >= 1)
       problems.push(
-        `${button.label} is ${button.width} wide, not an equal share (${slot.toFixed(1)}) of the row`
+        `${button.label} is ${button.width} wide, not ${name} (${share.width.toFixed(1)}) of the row`
       )
     if (button.textWidth + 2 * button.padding > button.width + 1)
       problems.push(`${button.label} does not fit inside its pill's padding`)
     const colour = ACTION_COLOURS[button.label]
     if (colour != null && button.color !== colour)
       problems.push(`${button.label} is ${button.color}, not ${colour}`)
+  }
+  const lines = linesOf(row.buttons)
+  const sizes = lines.map(line => line.length)
+  const wanted: number[] = []
+  for (let left = row.buttons.length; left > 0; left -= share.perLine)
+    wanted.push(Math.min(left, share.perLine))
+  if (JSON.stringify(sizes) !== JSON.stringify(wanted))
+    problems.push(
+      `the actions lie ${JSON.stringify(sizes)} to a line, not ${JSON.stringify(wanted)}`
+    )
+  const start = row.left + row.padding
+  const end = row.left + row.rowWidth - row.padding
+  for (const line of lines) {
+    const ordered = [...line].sort((a, b) => a.left - b.left)
+    const first = ordered[0]
+    const last = ordered[ordered.length - 1]
+    const before = first.left - start
+    const after = end - (last.left + last.width)
+    if (Math.abs(before - after) >= 1)
+      problems.push(
+        `${ordered.map(button => button.label).join(', ')} sit ${before.toFixed(1)} from the row's left and ${after.toFixed(1)} from its right, not centred`
+      )
   }
   return problems
 }
@@ -196,18 +254,28 @@ export interface ShownAction {
   rect: Rect
 }
 
+/** The game's section pills, which the hero and its actions are above. */
+const SECTIONS = 'Game sections'
+
 /**
  * The hero's actions in a phone browser's hierarchy, by their names, in
  * reading order. A name can be on the button and on its text; the larger
- * of the two is the button.
+ * of the two is the button. Only what is above the game's section pills is
+ * the hero's: the page under them names people's roles, a coach "Coach".
  */
 export function shownActions(tree: TreeNode | undefined): ShownAction[] {
+  const nodes = flattenTree(tree)
+  const sections = nodes.find(
+    node => (node.accessibilityText ?? node.text ?? '').trim() === SECTIONS
+  )
+  const below = sections == null ? undefined : rectOf(sections)?.y
   const found = new Map<string, Rect>()
-  for (const node of flattenTree(tree)) {
+  for (const node of nodes) {
     const label = (node.accessibilityText ?? node.text ?? '').trim()
     if (!(HERO_ACTIONS as readonly string[]).includes(label)) continue
     const rect = rectOf(node)
     if (rect == null || rect.width <= 0 || rect.height <= 0) continue
+    if (below != null && rect.y >= below) continue
     const held = found.get(label)
     if (held == null || rect.width * rect.height > held.width * held.height)
       found.set(label, rect)
@@ -224,7 +292,10 @@ export function shownActions(tree: TreeNode | undefined): ShownAction[] {
 /**
  * What is wrong with the actions a phone browser shows, which should be
  * `labels`: in order, each a 48-point target on a screen `screenWidth`
- * wide, and all of one width (`width` when given, another person's).
+ * wide, all of one width (`width` when given, another person's), and each
+ * line of them a group centred on the screen, as the hero card is. The
+ * hierarchy gives whole points, each edge rounded on its own, so a width
+ * or a margin can read a point off another that is the same.
  */
 export function shownActionProblems(
   actions: readonly ShownAction[],
@@ -243,8 +314,21 @@ export function shownActionProblems(
     if (rect.height < 47) problems.push(`${label} is ${rect.height} high`)
     if (rect.x < 0 || rect.x + rect.width > screenWidth + 1)
       problems.push(`${label} leaves the screen`)
-    if (reference != null && Math.abs(rect.width - reference) >= 1)
+    if (reference != null && Math.abs(rect.width - reference) > 1)
       problems.push(`${label} is ${rect.width} wide, not ${reference}`)
+  }
+  for (const line of linesOf(
+    actions.map(action => ({ ...action, top: action.rect.y }))
+  )) {
+    const ordered = [...line].sort((a, b) => a.rect.x - b.rect.x)
+    const first = ordered[0].rect
+    const last = ordered[ordered.length - 1].rect
+    const before = first.x
+    const after = screenWidth - (last.x + last.width)
+    if (Math.abs(before - after) > 2)
+      problems.push(
+        `${ordered.map(action => action.label).join(', ')} sit ${before} from the screen's left and ${after} from its right, not centred`
+      )
   }
   return problems
 }

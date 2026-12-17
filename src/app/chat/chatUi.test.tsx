@@ -11,6 +11,7 @@ import type {
 import type { AttachmentRef } from '../../common/chatContent'
 import { HttpError } from '../../common/errors'
 import { userIdOfGumbo } from '../../common/userId'
+import { fakeWindowSize } from '../../test/windowSize'
 import { lstrings } from '../locales/strings'
 import { ThemeProvider } from '../theme/ThemeContext'
 import { AttachmentView } from './AttachmentView'
@@ -28,7 +29,6 @@ import { ChatLinks } from './ChatLinks'
 import { ChatListScreen } from './ChatListScreen'
 import {
   chat,
-  measureChatTestViewport,
   member,
   message,
   settleChatMessageActions,
@@ -88,7 +88,7 @@ const delay = async (ms: number): Promise<void> => {
 const text = (): string => document.body.textContent ?? ''
 
 async function render(element: React.ReactElement): Promise<void> {
-  restoreViewport ??= measureChatTestViewport()
+  restoreViewport ??= fakeWindowSize()
   if (!touchFixture) {
     oldMatchMedia = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia')
     Object.defineProperty(globalThis, 'matchMedia', {

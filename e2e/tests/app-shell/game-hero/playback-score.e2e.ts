@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
 import type { FixtureManifest } from '../../../core/fixtures'
+import { eventually } from '../../../core/readback'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
   type HeroWindow,
@@ -46,6 +47,48 @@ async function angles(
   return made
 }
 
+/**
+ * The watch page's pill band, and whether anything of the hero is drawn
+ * anywhere on the page.
+ */
+const BAND = `(() => {
+  const band = document.querySelector('[data-testid="event-pill-band"]');
+  const pills = document.querySelector('[aria-label="Game sections"]');
+  if (band === null || pills === null || !band.contains(pills)) return null;
+  const box = band.getBoundingClientRect();
+  const strip = pills.getBoundingClientRect();
+  return {
+    top: box.top,
+    height: box.height,
+    pillsTop: strip.top,
+    pillsHeight: strip.height,
+    text: band.textContent,
+    pillsText: pills.textContent,
+    videoTop: document.querySelector('[data-testid="gameVideoZones"]')?.getBoundingClientRect().top ?? null,
+    hero: document.querySelector('[data-testid="event-hero"]') !== null,
+    actions: document.querySelector('[data-testid="game-hero-actions"]') !== null,
+    replay: document.querySelector('[data-testid="game-hero-replay"]') !== null
+  };
+})()`
+
+interface Band {
+  top: number
+  height: number
+  pillsTop: number
+  pillsHeight: number
+  text: string
+  pillsText: string
+  videoTop: number | null
+  hero: boolean
+  actions: boolean
+  replay: boolean
+}
+
+/** The hero's actions, by label, as drawn inside its card. */
+const HERO_ACTIONS = `Array.from(document.querySelectorAll('[data-testid="event-hero"] [data-testid="game-hero-actions"] [role="button"]'))
+  .filter(node => { const box = node.getBoundingClientRect(); return box.width > 0 && box.height > 0; })
+  .map(node => node.getAttribute('aria-label'))`
+
 /** The page's video: whether it plays, where it is, and how ready. */
 const VIDEO = `(() => {
   const video = document.querySelector('video');
@@ -84,7 +127,7 @@ async function videoUntil(
 export default defineHarness({
   id: 'app-shell/game-hero/playback-score',
   title:
-    'Score from the hero leaves the video where it was, playing or paused, and a landscape page keeps its actions and a steady band',
+    'Score from the hero leaves the video where it was, playing or paused; held sideways, Videos has only the section pills, pegged and steady, and Info keeps the hero with its actions',
   kind: 'e2e',
   covers: [
     'src/app/screens/GameScreen.tsx',
@@ -208,31 +251,64 @@ export default defineHarness({
           link: `${originOf(ctx)}/games/${world.ids.liveGame}?tab=watch`
         })
         await waitForText(page, 'Alternate camera')
-        // Score and Coach both on screen, whole, in a short window.
-        for (const label of ['Score', 'Coach'])
-          await page.waitForFunction(
-            `Array.from(document.querySelectorAll('[aria-label="${label}"][role="button"]')).some(node => {
-              const box = node.getBoundingClientRect();
-              return box.width > 0 && box.height > 0 && box.top >= 0 && box.bottom <= innerHeight;
-            })`,
-            { timeout: 20000 }
+        // Held sideways on Videos there is no hero, and nothing of it: the
+        // strip is the section pills alone, pegged under the header.
+        await eventually(async () => {
+          const band = (await page.evaluate(BAND)) as Band | null
+          expect(band, 'the pill band').not.equals(null)
+          expect(band!.hero, 'no hero card').equals(false)
+          expect(band!.actions, 'no hero actions anywhere').equals(false)
+          expect(band!.replay, 'no Live / Replay anywhere').equals(false)
+          expect(band!.text, 'the band holds only the pills').equals(
+            band!.pillsText
           )
-        const heights: number[] = []
-        for (let sample = 0; sample < 12; ++sample) {
-          await new Promise(resolve => setTimeout(resolve, 100))
-          heights.push(
-            await page.$eval(
-              '[data-testid="event-pill-band"]',
-              node => node.getBoundingClientRect().height
-            )
-          )
-        }
-        await ctx.checkpoint('landscape-game-actions', {
-          expect: [{ text: '^Score$' }, { text: '^Coach$' }],
+        })
+        // Frame by frame, not by the clock: the band neither moves nor
+        // changes size while the page settles.
+        const frames = (await page.evaluate(`new Promise(resolve => {
+          const seen = [];
+          const step = () => {
+            const box = document.querySelector('[data-testid="event-pill-band"]').getBoundingClientRect();
+            seen.push([box.top, box.height]);
+            if (seen.length === 12) resolve(seen); else requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })`)) as Array<[number, number]>
+        const band = ((await page.evaluate(BAND)) as Band | null)!
+        await m.takeScreenshot(ctx.artifact('landscape-videos.png'))
+        await ctx.checkpoint('landscape-pills-only', {
+          expect: [
+            { id: 'event-pill-band' },
+            { id: 'game-hero-actions', absent: true },
+            { id: 'game-hero-replay', absent: true }
+          ],
           readBack: async () => {
-            expect(new Set(heights).size, 'a steady band').equals(1)
-            expect(heights[0]).greaterThan(100)
+            expect(
+              new Set(frames.map(frame => frame.join())).size,
+              'a steady band'
+            ).equals(1)
+            // One line of pills and the band's own padding, no more: the
+            // band is not taller than twice the pills it holds.
+            expect(band.height).lessThan(2 * band.pillsHeight)
+            expect(band.pillsTop).within(band.top, band.top + band.height)
+            // Pegged above the picture, which starts below it.
+            expect(band.top).at.least(0)
+            expect(band.videoTop).not.equals(null)
+            expect(band.videoTop!).at.least(band.top + band.height)
           }
+        })
+        // On Info the hero is drawn, sideways too, with its actions.
+        await m.openLink({
+          link: `${originOf(ctx)}/games/${world.ids.liveGame}?tab=info`
+        })
+        await eventually(async () => {
+          expect(await page.evaluate(HERO_ACTIONS)).deep.include.members([
+            'Score',
+            'Coach'
+          ])
+        })
+        await ctx.checkpoint('landscape-info-actions', {
+          expect: [{ id: 'event-hero' }, { id: 'game-hero-actions' }]
         })
         await m.tapOn({ text: 'Score', role: 'button' })
         await waitForText(page, 'Full game scoring')
