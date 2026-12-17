@@ -24,7 +24,7 @@ import {
 import { Badge } from '../components/Badge'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneReveals } from '../components/sceneShown'
-import { useMotionPreference } from '../components/useMotionPreference'
+import { useHeld, useLagged, useStateMotion } from '../components/stateMotion'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
@@ -55,24 +55,34 @@ export function moveSeason<T>(list: T[], from: number, to: number): T[] {
 
 /**
  * A season's drag handle, left of its icon in reorder mode. It slides in
- * from no width and fades in, or is simply there under Reduce Motion.
+ * from no width and fades in as reorder mode starts, and slides back out as
+ * it ends; under Reduce Motion it only fades.
  */
 function SeasonGrip({
   label,
   color,
+  shown,
   reduced
 }: {
   label: string
   color: string
+  /** Whether reorder mode is on: off, the grip slides away. */
+  shown: boolean
   reduced: boolean
 }): React.ReactElement {
-  const shown = useSharedValue(reduced ? 1 : 0)
+  const width = useSharedValue(reduced ? 1 : 0)
+  const opacity = useSharedValue(0)
   useEffect(() => {
-    shown.value = reduced ? 1 : withTiming(1, { duration: 200 })
-  }, [reduced, shown])
+    const duration = shown ? 200 : 160
+    width.value = reduced ? 1 : withTiming(shown ? 1 : 0, { duration })
+    opacity.value = withTiming(shown ? 1 : 0, {
+      duration: reduced ? 120 : duration
+    })
+  }, [shown, reduced, width, opacity])
   const style = useAnimatedStyle(() => ({
-    width: GRIP_WIDTH * shown.value,
-    opacity: shown.value
+    width: GRIP_WIDTH * width.value,
+    paddingLeft: 16 * width.value,
+    opacity: opacity.value
   }))
   return (
     <Animated.View
@@ -81,7 +91,6 @@ function SeasonGrip({
           alignSelf: 'stretch',
           justifyContent: 'center',
           overflow: 'hidden',
-          paddingLeft: 16,
           paddingVertical: 10
         },
         style
@@ -107,7 +116,8 @@ export function UmpireRequirementsScreen({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const reduced = useMotionPreference()
+  const motion = useStateMotion()
+  const reduced = motion.reducedMotion
   // The page, which scrolls the season list with it.
   const page = useRosterPageScroll('umpire-requirements-page')
   const { error, busy, run, live } = useUmpireWork(league)
@@ -122,6 +132,8 @@ export function UmpireRequirementsScreen({
   const [picker, setPicker] = useState<
     'level' | { typeId: string; count: 'required' | 'optional' }
   >()
+  // Kept drawn while its dialog scales away after Done or a tap outside.
+  const shownPicker = useHeld(picker)
   const pickerGeneration = useRef(0)
   const pickerRevision = pickerGeneration.current
   const changePicker = (next: typeof picker): void => {
@@ -166,6 +178,9 @@ export function UmpireRequirementsScreen({
   }, [client, league, live, run, firstSeasonId, reveals])
   const editing = seasonIds != null
   const reordering = order != null
+  // The rows are drawn for dragging once the checkboxes have faded out, and
+  // drawn plain again once the grips have slid away (`ui-state-animation`).
+  const dragRows = useLagged(reordering)
   const sortable = !editing && seasons.length >= 2
   const shownSeasons =
     order ?? seasons.filter(season => !editing || seasonIds.includes(season.id))
@@ -200,24 +215,26 @@ export function UmpireRequirementsScreen({
           </View>
         }
         end={
-          editing || reordering ? undefined : (
-            <Checkbox
-              hideLabel
-              label={`Select ${season.name}`}
-              checked={selected.includes(season.id)}
-              onPress={() => {
-                setSelected(ids =>
-                  ids.includes(season.id)
-                    ? ids.filter(id => id !== season.id)
-                    : [...ids, season.id]
-                )
-              }}
-            />
+          editing || reordering || dragRows ? undefined : (
+            <Animated.View entering={motion.entering} exiting={motion.exiting}>
+              <Checkbox
+                hideLabel
+                label={`Select ${season.name}`}
+                checked={selected.includes(season.id)}
+                onPress={() => {
+                  setSelected(ids =>
+                    ids.includes(season.id)
+                      ? ids.filter(id => id !== season.id)
+                      : [...ids, season.id]
+                  )
+                }}
+              />
+            </Animated.View>
           )
         }
       />
     )
-    if (!reordering) return <View key={season.id}>{row}</View>
+    if (!dragRows) return <View key={season.id}>{row}</View>
     return (
       <RosterDrag
         key={season.id}
@@ -260,6 +277,7 @@ export function UmpireRequirementsScreen({
               season.name
             )}
             color={theme.secondaryTextColor}
+            shown={reordering}
             reduced={reduced}
           />
           <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
@@ -383,78 +401,90 @@ export function UmpireRequirementsScreen({
             />
           </>
         )}
-        {reordering ? (
+        {dragRows ? (
           <RosterDragGroup pageScroll={page}>{list}</RosterDragGroup>
         ) : (
           list
         )}
         {reordering && (
-          <Button
-            label={lstrings.umpire_season_priority_save}
-            accessibilityLabel={lstrings.umpire_season_priority_save_named}
-            disabled={busy}
-            testID="season-priority-save"
+          <Animated.View
+            entering={motion.entering}
+            exiting={motion.exiting}
             style={{ alignSelf: 'flex-start' }}
-            onPress={() => {
-              const ids = order.map(season => season.id)
-              run(async () => {
-                const saved = await client.setUmpireSeasonPriority(league, ids)
-                if (live()) {
-                  setSeasons(saved)
-                  setOrder(undefined)
-                }
-              })
-            }}
-          />
+          >
+            <Button
+              label={lstrings.umpire_season_priority_save}
+              accessibilityLabel={lstrings.umpire_season_priority_save_named}
+              disabled={busy}
+              testID="season-priority-save"
+              style={{ alignSelf: 'flex-start' }}
+              onPress={() => {
+                const ids = order.map(season => season.id)
+                run(async () => {
+                  const saved = await client.setUmpireSeasonPriority(
+                    league,
+                    ids
+                  )
+                  if (live()) {
+                    setSeasons(saved)
+                    setOrder(undefined)
+                  }
+                })
+              }}
+            />
+          </Animated.View>
         )}
         {!editing && !reordering && selected.length > 0 && (
-          <TextWidthButton
-            label="Next"
-            color="#1565C0"
-            onPress={() => {
-              onNext(selected)
-            }}
-          />
+          <Animated.View entering={motion.entering} exiting={motion.exiting}>
+            <TextWidthButton
+              label="Next"
+              color="#1565C0"
+              onPress={() => {
+                onNext(selected)
+              }}
+            />
+          </Animated.View>
         )}
-        {picker != null && (
+        {shownPicker != null && (
           <PickerDialog
+            visible={picker != null}
             onClose={() => {
               changePicker(undefined)
             }}
           >
             <Wheel
               label={
-                picker === 'level'
+                shownPicker === 'level'
                   ? 'Required umpire level'
-                  : countTitle(picker.typeId, picker.count)
+                  : countTitle(shownPicker.typeId, shownPicker.count)
               }
               options={
-                picker === 'level'
+                shownPicker === 'level'
                   ? levels.map((_, i) => i)
                   : [0, 1, 2, 3, 4, 5, 6]
               }
               value={
-                picker === 'level'
+                shownPicker === 'level'
                   ? Math.max(
                       0,
                       levels.findIndex(l => l.id === levelId)
                     )
-                  : (counts.find(c => c.typeId === picker.typeId)?.[
-                      picker.count
+                  : (counts.find(c => c.typeId === shownPicker.typeId)?.[
+                      shownPicker.count
                     ] ?? 0)
               }
               format={n =>
-                picker === 'level' ? (levels[n]?.name ?? '') : String(n)
+                shownPicker === 'level' ? (levels[n]?.name ?? '') : String(n)
               }
               width={220}
               onChange={n => {
                 if (pickerGeneration.current !== pickerRevision) return
-                if (picker === 'level') setLevelId(levels[n].id)
+                if (shownPicker === 'level') setLevelId(levels[n].id)
                 else
                   setCounts(held =>
                     held.map(c =>
-                      c.typeId === picker.typeId
-                        ? { ...c, [picker.count]: n }
+                      c.typeId === shownPicker.typeId
+                        ? { ...c, [shownPicker.count]: n }
                         : c
                     )
                   )

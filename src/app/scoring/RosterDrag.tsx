@@ -3,11 +3,21 @@ import React, {
   useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState
 } from 'react'
 import { Text } from 'react-native'
+import Animated, {
+  Easing,
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming
+} from 'react-native-reanimated'
+import { scheduleOnRN } from 'react-native-worklets'
 
+import { MOVE_MS, REDUCED_MS, useStateMotion } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { RosterCardSlot, useRosterLifted } from './RosterCardSlot'
 import { RosterClipContext, useRosterGesture } from './RosterDragContext'
@@ -15,6 +25,56 @@ import type { RosterDragProps, RosterGripProps } from './rosterDragProps'
 import { RosterHold } from './rosterHold'
 import { ROSTER_CARD_GAP } from './rosterLayout'
 export { RosterDragGroup, RosterScrollArea } from './RosterDragContext'
+
+const easeOut = Easing.out(Easing.cubic)
+/**
+ * How long a keyboard drop waits for its list to take the new order, as a
+ * caller may first save it.
+ */
+const KEYBOARD_SLIDE_WAIT_MS = 2000
+/** A reorderable card, as its keyboard drop sees it. */
+interface KeyboardRow {
+  /** The card's own box, once drawn. */
+  node: () => HTMLElement | null
+  /**
+   * Remembers where the card is drawn, before a keyboard drop, and whether
+   * it is the card dropped.
+   */
+  remember: (dropped: boolean) => void
+  /** Forgets it, once the new order is laid out. */
+  forget: () => void
+}
+/** Each reorderable card of a drag group, by the group's gesture. */
+const keyboardRows = new WeakMap<object, Set<KeyboardRow>>()
+/** Every card of the group forgets the last keyboard drop. */
+const forgetKeyboardDrop = (engine: object): void => {
+  keyboardRows.get(engine)?.forEach(row => {
+    row.forget()
+  })
+}
+
+/**
+ * The outermost box around a card that holds no other card of its group:
+ * its place in the list, whose stacking puts it above or beneath the cards
+ * it passes. A list may wrap each card in boxes of its own, each stacked
+ * apart (`MotionListCard`'s rows), so the card's own box cannot rise past
+ * them.
+ */
+const placeOf = (node: HTMLElement, engine: object): HTMLElement => {
+  const others: HTMLElement[] = []
+  keyboardRows.get(engine)?.forEach(row => {
+    const other = row.node()
+    if (other != null && other !== node) others.push(other)
+  })
+  if (others.length === 0) return node
+  let place = node
+  while (
+    place.parentElement != null &&
+    !others.some(other => place.parentElement!.contains(other))
+  )
+    place = place.parentElement
+  return place
+}
 
 /**
  * The three bars at a roster card's left, over the card's whole height and
@@ -62,6 +122,34 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
   const cancelledGrabEscape = useRef(false)
   const [grab, setGrab] = useState<number>()
   const [hover, setHover] = useState<false | 'before' | 'after' | 'row'>(false)
+  // A keyboard drop moves no card before it, unlike a pointer drag, which
+  // has made room by then. So each card of the list remembers where it was
+  // drawn at the drop, and once the new order is laid out the cards that
+  // moved slide from there to their new places (`ui-state-animation`).
+  const motion = useStateMotion()
+  const slide = useSharedValue(0)
+  const slideFrom = useRef<{ top: number; until: number; dropped: boolean }>(
+    undefined
+  )
+  // While it slides, the dropped card is drawn above the cards it passes:
+  // otherwise a card later in the list is drawn over it where they overlap,
+  // hiding it. Once it rests it stacks as before.
+  const raised = useRef<{ place: HTMLElement; zIndex: string }>(undefined)
+  const slides = useRef(0)
+  const lower = useCallback((): void => {
+    const was = raised.current
+    if (was == null) return
+    raised.current = undefined
+    was.place.style.zIndex = was.zIndex
+  }, [])
+  const settle = useCallback(
+    (slideNumber: number): void => {
+      if (slideNumber === slides.current) lower()
+    },
+    [lower]
+  )
+  const ownRow = useRef<KeyboardRow>(undefined)
+  const slid = useAnimatedStyle(() => ({ top: slide.value }))
   const latest = useRef(props)
   latest.current = props
   const contact = useRef<{ pointer: number; kind: string } | null>(null)
@@ -96,6 +184,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         return
       const touch = event.touches[0]
       moved.current = false
+      // A drag makes its own room as it goes.
+      forgetKeyboardDrop(engine)
       contact.current = { pointer: touch.identifier, kind: 'touch' }
       hold.start({ x: touch.clientX, y: touch.clientY }, onGrip(event.target!))
     }
@@ -166,6 +256,74 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
       engine.sources.delete(source)
     }
   }, [engine, source, clip, props.playerId, props.children])
+  const reorders = props.onReorder != null
+  useEffect(() => {
+    if (!reorders) return
+    const row: KeyboardRow = {
+      node: () => node.current,
+      remember: dropped => {
+        if (node.current == null) return
+        slideFrom.current = {
+          top: node.current.getBoundingClientRect().top + slide.value,
+          until: Date.now() + KEYBOARD_SLIDE_WAIT_MS,
+          dropped
+        }
+      },
+      forget: () => {
+        slideFrom.current = undefined
+      }
+    }
+    const rows = keyboardRows.get(engine) ?? new Set<KeyboardRow>()
+    keyboardRows.set(engine, rows)
+    rows.add(row)
+    ownRow.current = row
+    return () => {
+      rows.delete(row)
+      row.forget()
+      if (ownRow.current === row) ownRow.current = undefined
+      lower()
+    }
+  }, [engine, reorders, slide, lower])
+  // After every commit, before it is drawn: a card that has moved since the
+  // keyboard drop is drawn where it was and eases to its place. A second
+  // drop starts from where the card is drawn, replacing the slide. Every
+  // card of the list moves in that one commit, so once it is drawn the
+  // cards that stayed forget the drop, and a later pointer drop, which
+  // makes its own room, slides nothing.
+  useLayoutEffect(() => {
+    const from = slideFrom.current
+    if (from == null || node.current == null) return
+    if (Date.now() > from.until) {
+      slideFrom.current = undefined
+      return
+    }
+    const shift = from.top - node.current.getBoundingClientRect().top
+    if (shift === 0) return
+    requestAnimationFrame(() => {
+      forgetKeyboardDrop(engine)
+    })
+    slideFrom.current = undefined
+    const slideNumber = ++slides.current
+    lower()
+    if (from.dropped) {
+      const place = placeOf(node.current, engine)
+      raised.current = { place, zIndex: place.style.zIndex }
+      place.style.zIndex = '1'
+    }
+    slide.value = shift
+    slide.value = withTiming(
+      0,
+      {
+        duration: motion.reducedMotion ? REDUCED_MS : MOVE_MS,
+        easing: easeOut,
+        reduceMotion: ReduceMotion.Never
+      },
+      () => {
+        // Ended or replaced: a later slide of this card has its own number.
+        scheduleOnRN(settle, slideNumber)
+      }
+    )
+  })
   const token = props.targetId
   useEffect(() => {
     if (token == null || props.onDropPlayer == null) return
@@ -282,6 +440,8 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         event.stopPropagation()
         moved.current = false
         releasing.current = false
+        // A drag makes its own room as it goes.
+        forgetKeyboardDrop(engine)
         contact.current = { pointer: event.pointerId, kind: event.pointerType }
         const point = { x: event.clientX, y: event.clientY }
         if (
@@ -380,6 +540,10 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
         if (props.onReorder == null) props.onTap?.()
         else if (grab == null) setGrab(0)
         else {
+          if (grab !== 0)
+            keyboardRows.get(engine)?.forEach(row => {
+              row.remember(row === ownRow.current)
+            })
           props.onReorder(grab)
           setGrab(undefined)
         }
@@ -387,6 +551,18 @@ export function RosterDrag(props: RosterDragProps): React.ReactElement {
     >
       {props.targetId === 'roster' ? (
         props.children
+      ) : reorders ? (
+        // Offset by `top`, not a transform, which would hold any fixed
+        // view inside the card and stack it apart from its list.
+        <Animated.View style={slid}>
+          <RosterCardSlot
+            source={source}
+            target={props.targetId}
+            player={props.playerId}
+          >
+            {props.children}
+          </RosterCardSlot>
+        </Animated.View>
       ) : (
         <RosterCardSlot
           source={source}

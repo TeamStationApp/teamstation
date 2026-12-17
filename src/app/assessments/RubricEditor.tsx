@@ -6,6 +6,7 @@ import {
   Text,
   View
 } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import {
   numericRating,
@@ -16,6 +17,8 @@ import {
 import type { AssessmentDetail } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ChoiceSheet } from '../components/ChoiceSheet'
+import { Expanding, useKept } from '../components/Expanding'
+import { useHeld, useStateMotion } from '../components/stateMotion'
 import { randomUuid } from '../stream/randomUuid'
 import { useTheme } from '../theme/ThemeContext'
 import {
@@ -35,7 +38,9 @@ import {
 const types: RatingType[] = ['integer', 'decimal', 'text', 'formula']
 const styles = {
   // A cell at rest keeps the box's room, so focusing one moves nothing.
-  restingCell: { borderColor: 'transparent' }
+  restingCell: { borderColor: 'transparent' },
+  // Min and Max, or Formula, or the dash: one slot that cross-fades.
+  typeCells: { flexDirection: 'row' as const }
 }
 const letters = Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ')
 const typeLabel = (type: RatingType): string =>
@@ -78,6 +83,11 @@ export function RubricEditor({
   const theme = useTheme()
   const [rows, setRows] = useState(() => assessment.rubric.map(editable))
   const [choosing, setChoosing] = useState<string | null>(null)
+  // The row whose type the sheet shows, kept while the sheet slides away.
+  const chosen = useHeld(choosing)
+  // Rows, cells and problem lines fade in and out, and what is below them
+  // moves to its new place (`ui-state-animation`).
+  const motion = useStateMotion()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [focused, setFocused] = useState('')
@@ -92,6 +102,13 @@ export function RubricEditor({
   const readOnly = assessment.rubricLocked || !assessment.canAdmin
   const cells = rubricCells(rows, readOnly)
   const nextLetter = letters.find(l => !rows.some(r => r.letter === l))
+  // A row taken away, and a problem line once fixed, stay drawn while they
+  // collapse; an added one grows open.
+  const keptRows = useKept(rows, r => r.id)
+  const keptProblems = useKept(
+    problems,
+    p => p.letter + '-' + p.field + '-' + p.message
+  )
   const proposed = (id: string, patch: Partial<EditRow>): void => {
     setError('')
     setRows(old => old.map(r => (r.id === id ? { ...r, ...patch } : r)))
@@ -286,11 +303,11 @@ export function RubricEditor({
           revise its setup.
         </Text>
       )}
-      {error !== '' && (
+      <Expanding gap={theme.rem(0.5)} open={error !== ''}>
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
-      )}
+      </Expanding>
       <>
         <AssessmentTable
           fixedHeading={
@@ -299,13 +316,16 @@ export function RubricEditor({
               {label('Name', 124)}
             </View>
           }
-          fixedRows={rows.map(r => (
-            <View key={r.id} style={headerStyle}>
-              <UmpireCell compact divided width={30}>
-                {r.letter}
-              </UmpireCell>
-              {input(r, 'name', 124)}
-            </View>
+          // Each row's two halves grow and collapse together.
+          fixedRows={keptRows.map(({ key, item: r, open, appear }) => (
+            <Expanding key={key} open={open} appear={appear}>
+              <View style={headerStyle}>
+                <UmpireCell compact divided width={30}>
+                  {r.letter}
+                </UmpireCell>
+                {input(r, 'name', 124)}
+              </View>
+            </Expanding>
           ))}
           headings={
             <View style={headerStyle}>
@@ -316,79 +336,97 @@ export function RubricEditor({
               {!readOnly && label('', 85)}
             </View>
           }
-          rows={rows.map(r => (
-            <View key={r.id} style={headerStyle}>
-              {input(r, 'description', 180)}
-              {/* The whole cell, padding included, opens the type sheet. */}
-              <Pressable
-                ref={register(r.letter + '-type')}
-                accessibilityRole="button"
-                accessibilityLabel={r.letter + ' type ' + typeLabel(r.type)}
-                testID={'rubric-' + r.letter + '-type'}
-                disabled={readOnly}
-                focusable={!readOnly}
-                onPress={() => {
-                  setChoosing(r.id)
-                }}
-                {...(readOnly
-                  ? {}
-                  : keys({ letter: r.letter, field: 'type' }, 'open'))}
-                style={({ pressed }) => [
-                  s.cell,
-                  s.compactCell,
-                  s.dividedCell,
-                  { width: 85 },
-                  pressed && { opacity: 0.6 }
-                ]}
-              >
-                <Text style={[s.text, { color: theme.linkTextColor }]}>
-                  {typeLabel(r.type)}
-                </Text>
-              </Pressable>
-              {numericRating(r) ? (
-                <>
-                  {input(r, 'minimum', 82)}
-                  {input(r, 'maximum', 82)}
-                </>
-              ) : r.type === 'formula' ? (
-                input(r, 'formula', 164)
-              ) : (
-                <UmpireCell width={164} compact divided>
-                  —
-                </UmpireCell>
-              )}
-              {!readOnly && (
-                <Button
-                  kind="text"
-                  compact
-                  accessibilityLabel={'Remove rating ' + r.letter}
-                  label="Remove"
-                  textColor={theme.dangerColor}
+          rows={keptRows.map(({ key, item: r, open, appear }) => (
+            <Expanding key={key} open={open} appear={appear}>
+              <View style={headerStyle}>
+                {input(r, 'description', 180)}
+                {/* The whole cell, padding included, opens the type sheet. */}
+                <Pressable
+                  ref={register(r.letter + '-type')}
+                  accessibilityRole="button"
+                  accessibilityLabel={r.letter + ' type ' + typeLabel(r.type)}
+                  testID={'rubric-' + r.letter + '-type'}
+                  disabled={readOnly}
+                  focusable={!readOnly}
                   onPress={() => {
-                    remove(r)
+                    setChoosing(r.id)
                   }}
-                />
-              )}
-            </View>
+                  {...(readOnly
+                    ? {}
+                    : keys({ letter: r.letter, field: 'type' }, 'open'))}
+                  style={({ pressed }) => [
+                    s.cell,
+                    s.compactCell,
+                    s.dividedCell,
+                    { width: 85 },
+                    pressed && { opacity: 0.6 }
+                  ]}
+                >
+                  <Text style={[s.text, { color: theme.linkTextColor }]}>
+                    {typeLabel(r.type)}
+                  </Text>
+                </Pressable>
+                {/* A new type cross-fades its cells in place of the old. */}
+                <Animated.View
+                  key={
+                    numericRating(r)
+                      ? 'bounds'
+                      : r.type === 'formula'
+                        ? 'formula'
+                        : 'none'
+                  }
+                  entering={motion.entering}
+                  exiting={motion.exiting}
+                  style={styles.typeCells}
+                >
+                  {numericRating(r) ? (
+                    <>
+                      {input(r, 'minimum', 82)}
+                      {input(r, 'maximum', 82)}
+                    </>
+                  ) : r.type === 'formula' ? (
+                    input(r, 'formula', 164)
+                  ) : (
+                    <UmpireCell width={164} compact divided>
+                      —
+                    </UmpireCell>
+                  )}
+                </Animated.View>
+                {!readOnly && (
+                  <Button
+                    kind="text"
+                    compact
+                    accessibilityLabel={'Remove rating ' + r.letter}
+                    label="Remove"
+                    textColor={theme.dangerColor}
+                    onPress={() => {
+                      remove(r)
+                    }}
+                  />
+                )}
+              </View>
+            </Expanding>
           ))}
         >
-          {problems.map((p, i) => (
-            <Pressable
-              key={i}
-              accessibilityRole="button"
-              onPress={() => {
-                focus(p.letter, p.field)
-              }}
-            >
-              <Text style={s.error}>
-                {p.letter} · {p.message}
-              </Text>
-            </Pressable>
+          {keptProblems.map(({ key, item: p, open, appear }) => (
+            <Expanding key={key} open={open} appear={appear}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  focus(p.letter, p.field)
+                }}
+              >
+                <Text style={s.error}>
+                  {p.letter} · {p.message}
+                </Text>
+              </Pressable>
+            </Expanding>
           ))}
         </AssessmentTable>
-        {nextLetter == null && (
+        <Expanding gap={theme.rem(0.5)} open={nextLetter == null}>
           <Text style={s.hint}>All 26 rating letters are in use.</Text>
-        )}
+        </Expanding>
+        {/* Moves with the rows and lines above as they grow and collapse. */}
         <View style={s.row}>
           {!readOnly && (
             <Button
@@ -424,14 +462,16 @@ export function RubricEditor({
           <Button kind="text" label="Back" onPress={onBack} />
         </View>
       </>
-      {choosing != null && (
+      {/* Kept drawn while it slides back down after it closes. */}
+      {chosen != null && (
         <ChoiceSheet
+          visible={choosing != null}
           title="Rating type"
           choices={types.map(type => ({
             label: typeLabel(type),
-            selected: rows.find(r => r.id === choosing)?.type === type,
+            selected: rows.find(r => r.id === chosen)?.type === type,
             onPress: () => {
-              chooseType(choosing, type)
+              chooseType(chosen, type)
             }
           }))}
           onClose={() => {
