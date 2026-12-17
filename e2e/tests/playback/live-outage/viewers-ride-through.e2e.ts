@@ -4,7 +4,16 @@ import { basename } from 'node:path'
 import { expect } from 'chai'
 
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { decodeFirstFrame } from '../../../core/video'
+import {
+  decodeFirstFrame,
+  MEDIA_COUNTERS_SCRIPT,
+  type MediaCounters,
+  mediaProblems,
+  PICTURE_STATE_SCRIPT,
+  type PictureState,
+  untilPicture,
+  videoCheck
+} from '../../../core/video'
 import {
   endLiveStream,
   liveCamera,
@@ -79,16 +88,28 @@ async function probe<T>(m: any, script: string): Promise<T> {
   return JSON.parse((await m.vars()).probe) as T
 }
 
-async function untilPage(
-  m: any,
-  script: string,
-  what: string,
-  ms = 90_000
-): Promise<void> {
-  await until(what, async () => await probe<boolean>(m, script), ms, 500)
+/**
+ * Waits for the page's picture to start. A player that never gets a frame
+ * throws `VideoCheckError` (the `video` layer), not a plain timeout.
+ */
+async function untilPictureOn(m: any, what: string): Promise<void> {
+  await untilPicture(
+    what,
+    async () =>
+      await probe<PictureState | null>(m, `return ${PICTURE_STATE_SCRIPT}`),
+    90_000
+  )
 }
 
-const PICTURE_READY = `const v = document.querySelector('video'); return v != null && v.readyState >= 2 && v.videoWidth > 0`
+/** The page's `<video>` counters; a page with none has stopped playing. */
+async function countersOn(m: any, what: string): Promise<MediaCounters> {
+  const counters = await probe<MediaCounters | null>(
+    m,
+    `return ${MEDIA_COUNTERS_SCRIPT}`
+  )
+  if (counters == null) throw new Error(`${what} has no video`)
+  return counters
+}
 
 /**
  * Logs every frame the page's player presents: the page's clock, the low
@@ -244,11 +265,30 @@ async function rideThrough(ctx: HarnessContext, sound: boolean): Promise<void> {
 
   await at(8)
   await pages.A.openLink({ link: watch })
-  await untilPage(pages.A, PICTURE_READY, 'page A showed the live picture')
+  await untilPictureOn(pages.A, 'page A showed the live picture')
   await probe(pages.A, HIDE_KEY)
   await probe(pages.A, FRAME_LOGGER)
   say('A: watching live, logging every frame')
+  // Page A's picture, and with sound its audio, go on decoding between each
+  // step: a frozen picture or a silent track is caught at the video layer.
+  const mediaA: Array<{ step: string; at: string } & MediaCounters> = []
+  const stepA = async (step: string): Promise<void> => {
+    const now = await countersOn(pages.A, 'page A')
+    const last = mediaA.at(-1)
+    mediaA.push({ step, at: iso(Date.now()), ...now })
+    writeFileSync(ctx.artifact('page-A-media.json'), JSON.stringify(mediaA))
+    if (last != null)
+      videoCheck(
+        mediaProblems(last, now, { expectAudio: sound }),
+        `page A, ${step}`
+      )
+  }
+  // Past the first segment, which a frozen stream still plays.
+  await at(20)
+  await stepA('live')
   const filmA = ctx.artifact('live-outage-viewer.mp4')
+  await at(OUTAGE_AT_SEC - 12)
+  await stepA('before the break')
   const filming = (async () => {
     await at(OUTAGE_AT_SEC - 10)
     await pages.A.startRecording({ path: filmA })
@@ -258,13 +298,15 @@ async function rideThrough(ctx: HarnessContext, sound: boolean): Promise<void> {
 
   await at(RETURN_SEC + 1)
   await pages.B.openLink({ link: watch })
-  await untilPage(pages.B, PICTURE_READY, 'page B showed a picture')
+  await untilPictureOn(pages.B, 'page B showed a picture')
   await probe(pages.B, FRAME_LOGGER)
   say('B: opened just after the publisher came back')
 
+  await at(RETURN_SEC + 15)
+  await stepA('after the break')
   await at(RETURN_SEC + 20)
   await pages.C.openLink({ link: watch })
-  await untilPage(pages.C, PICTURE_READY, 'page C showed a picture')
+  await untilPictureOn(pages.C, 'page C showed a picture')
   await probe(pages.C, FRAME_LOGGER)
   say('C: opened fresh after the break')
 
@@ -277,6 +319,7 @@ async function rideThrough(ctx: HarnessContext, sound: boolean): Promise<void> {
   )
   check(published.exit === 0, 'the broadcaster published every part')
   await filming
+  await stepA('to the end')
   // The viewers are some seconds behind the publisher.
   await pause(20_000)
   const back = published.events.find(
@@ -390,7 +433,7 @@ async function rideThrough(ctx: HarnessContext, sound: boolean): Promise<void> {
   )
   say('recorded')
   await pages.C.openLink({ link: watch })
-  await untilPage(pages.C, PICTURE_READY, 'page C showed the recording')
+  await untilPictureOn(pages.C, 'page C showed the recording')
   const total =
     segments[segments.length - 1].startSec +
     segments[segments.length - 1].durationSec
@@ -483,7 +526,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: ['frozen-video', 'no-audio'],
   manual: false,
   sendsNoMail: true,
   scenarios: {
