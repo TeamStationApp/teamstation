@@ -165,6 +165,7 @@
     "e2e.install": "npm ci --prefix e2e/runner && npm rebuild --prefix e2e/runner --ignore-scripts=false ffmpeg-static && node e2e/runner/installStamp.mjs",
     "e2e.ready": "node -r sucrase/register -e \"const cli = require('./e2e/core/cli'); cli.ensureRunnerInstalled(cli.defaultForwardDeps()).catch(error => { console.error(error.message); process.exit(2) })\"",
     "e2e-stack": "node e2e/runner/stacks/pool.mjs",
+    "motion-check": "node -r sucrase/register e2e/core/motionCli.ts",
     "e2e-fixtures": "node e2e/runner/fixtures/synthetic.mjs",
     "test.e2eRunner": "node --import ./e2e/runner/test/useTestSite.mjs --test 'e2e/runner/**/*.test.mjs'",
     "coverage.e2eRunner": "c8 --all --include 'e2e/runner/**/*.mjs' --exclude '**/*.test.mjs' --exclude 'e2e/runner/test/**' --report-dir coverage/e2eRunner --reporter=text --check-coverage --lines 90 node --import ./e2e/runner/test/useTestSite.mjs --test 'e2e/runner/**/*.test.mjs'",
