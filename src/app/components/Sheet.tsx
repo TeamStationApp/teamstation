@@ -1,15 +1,21 @@
-import React from 'react'
+import React, { useEffect } from 'react'
 import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+import { usePresence, useStateMotion } from './stateMotion'
 import { useMotionPreference } from './useMotionPreference'
 
 export interface SheetProps {
   /**
-   * Whether it is up; on by default. Hidden rather than unmounted, it slides
-   * back down the way it came, as the browser plays a hidden modal's way out.
+   * Whether it is up, for a caller that keeps it drawn while it leaves: it
+   * then slides up and back down over a backdrop that fades. Left out, the
+   * sheet is up while drawn and the `Modal` slides it in and out itself.
    */
   visible?: boolean
   /** Closes it: the backdrop, and Back on Android. */
@@ -41,9 +47,19 @@ export interface SheetProps {
  * backdrop closes: the frame `ChoiceSheet`, `WarningSheet` and the ask about
  * notifications are drawn in. With Reduce Motion on it fades in and out.
  */
-export function Sheet(props: SheetProps): React.ReactElement {
+export function Sheet({ visible, ...props }: SheetProps): React.ReactElement {
+  return visible === undefined ? (
+    <NativeSlideSheet {...props} />
+  ) : (
+    <KeptSheet {...props} visible={visible} />
+  )
+}
+
+/** Up while drawn; the `Modal`'s own slide brings it and takes it away. */
+function NativeSlideSheet(
+  props: Omit<SheetProps, 'visible'>
+): React.ReactElement {
   const {
-    visible = true,
     onClose,
     closeLabel,
     closeRole,
@@ -63,7 +79,7 @@ export function Sheet(props: SheetProps): React.ReactElement {
     <Modal
       transparent
       animationType={reduced ? 'fade' : 'slide'}
-      visible={visible}
+      visible
       claims={claims}
       onRequestClose={() => {
         close?.()
@@ -92,6 +108,78 @@ export function Sheet(props: SheetProps): React.ReactElement {
   )
 }
 
+/**
+ * Kept drawn while it leaves: the sheet slides up and back down while its
+ * backdrop fades (`ui-state-animation`), on the UI thread, and the modal
+ * goes once the sheet has had its exit.
+ */
+function KeptSheet(
+  props: Omit<SheetProps, 'visible'> & { visible: boolean }
+): React.ReactElement {
+  const {
+    visible,
+    onClose,
+    closeLabel,
+    closeRole,
+    closable = true,
+    claims,
+    bottom,
+    style,
+    testID,
+    children
+  } = props
+  const theme = useTheme()
+  const styles = getStyles(theme)
+  const insets = useInsets()
+  const close = closable ? onClose : undefined
+  const motion = useStateMotion()
+  const present = usePresence(visible)
+  const dim = useSharedValue(0)
+  useEffect(() => {
+    dim.value = motion.timing(visible ? 1 : 0)
+  }, [visible, dim, motion])
+  const dimmed = useAnimatedStyle(() => ({ opacity: dim.value }))
+  return (
+    <Modal
+      transparent
+      animationType="none"
+      visible={present}
+      claims={claims}
+      onRequestClose={() => {
+        close?.()
+      }}
+    >
+      <View style={styles.scrim}>
+        <Animated.View style={[styles.behind, dimmed]}>
+          <Pressable
+            accessibilityLabel={closeLabel}
+            accessibilityRole={closeRole}
+            style={styles.fill}
+            onPress={close}
+          />
+        </Animated.View>
+        {visible && (
+          <Animated.View
+            entering={motion.slideUp}
+            exiting={motion.slideDown}
+            style={[
+              styles.sheet,
+              style,
+              {
+                paddingBottom: Math.max(insets.bottom, bottom ?? theme.rem(1.5))
+              }
+            ]}
+            testID={testID}
+            accessibilityViewIsModal
+          >
+            {children}
+          </Animated.View>
+        )}
+      </View>
+    </Modal>
+  )
+}
+
 const getStyles = cacheStyles((theme: Theme) => ({
   scrim: { flex: 1, justifyContent: 'flex-end' },
   behind: {
@@ -102,6 +190,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     left: 0,
     backgroundColor: theme.overlayBackgroundColor
   },
+  fill: { flex: 1 },
   sheet: {
     width: '100%',
     maxWidth: theme.rem(36),

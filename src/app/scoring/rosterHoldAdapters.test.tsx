@@ -378,4 +378,86 @@ describe('roster hold platform adapters', function () {
       )
     }
   })
+  it('shows its hover from the engine’s previews with no timer, and keeps its target through a new drop callback', async () => {
+    const timers = globalThis as unknown as {
+      setInterval: typeof setInterval
+      clearInterval: typeof clearInterval
+    }
+    const set = timers.setInterval
+    const clear = timers.clearInterval
+    // The intervals started and not yet cleared, by delay.
+    const live = new Map<unknown, number>()
+    timers.setInterval = ((handler: () => void, ms?: number) => {
+      const id = set(handler, ms)
+      live.set(id, ms ?? 0)
+      return id
+    }) as unknown as typeof setInterval
+    timers.clearInterval = ((id: Parameters<typeof clearInterval>[0]) => {
+      live.delete(id)
+      clear(id)
+    }) as unknown as typeof clearInterval
+    const polls = (): number =>
+      [...live.values()].filter(delay => delay === 40).length
+    try {
+      const engine = new RosterGesture(() => undefined)
+      const drops: string[] = []
+      const host = document.createElement('div')
+      document.body.append(host)
+      root = createRoot(host)
+      const draw = async (name: string): Promise<void> => {
+        await act(async () => {
+          root!.render(
+            <ThemeProvider>
+              <RosterContext.Provider value={engine}>
+                <RosterDrag
+                  playerId={1}
+                  label="One"
+                  targetId="lineup-0"
+                  insertion="row"
+                  onDropPlayer={id => drops.push(name + ' ' + id)}
+                  onReorder={() => undefined}
+                >
+                  <span>One</span>
+                </RosterDrag>
+              </RosterContext.Provider>
+            </ThemeProvider>
+          )
+        })
+      }
+      await draw('first')
+      // Nothing held: the card polls nothing.
+      expect(polls()).equals(0)
+      const target = engine.targets.get('lineup-0')
+      // A parent's render hands a new arrow: the same target stays, and a
+      // drop reaches the latest arrow.
+      await draw('second')
+      expect(engine.targets.get('lineup-0')).equals(target)
+      target!.drop(3)
+      expect(drops).deep.equals(['second 3'])
+      const lines = (): number =>
+        host.querySelectorAll('[aria-label="Lineup insertion point"]').length
+      // The line appears as the preview reaches the card, at once.
+      const preview = {
+        x: 0,
+        y: 0,
+        label: 'Three',
+        target: 'lineup-0',
+        edge: 'before' as const
+      }
+      await act(async () => {
+        engine.preview = preview
+        for (const listener of engine.listeners) listener(preview)
+      })
+      expect(lines()).equals(1)
+      // And leaves with the engine's own clear at a cancel or drop.
+      await act(async () => {
+        engine.cancel()
+      })
+      expect(lines()).equals(0)
+      expect(polls()).equals(0)
+    } finally {
+      timers.setInterval = set
+      timers.clearInterval = clear
+    }
+  })
 })

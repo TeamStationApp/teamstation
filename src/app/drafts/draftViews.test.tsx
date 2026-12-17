@@ -22,13 +22,14 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { EXIT_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
 import { DraftPool } from './DraftPool'
 import { DraftPublication } from './DraftPublication'
 import { sortedPlayers, sortField } from './DraftSort'
-import { LeagueDraftScreen } from './LeagueDraftScreen'
+import { LeagueDraftScreen, sameBoard } from './LeagueDraftScreen'
 
 function board(): DraftBoard {
   const example = fieldExample()
@@ -254,6 +255,12 @@ describe('league draft screens', () => {
         target(id)!.click()
       })
     }
+    // An on/off setting is a switch: its own control takes the tap.
+    const toggle = async (id: string): Promise<void> => {
+      await act(async () => {
+        target(id)!.querySelector('input')!.click()
+      })
+    }
     const order = (): string =>
       [...document.querySelectorAll('[data-testid^="draft-pool-row-"]')]
         .map(el => el.getAttribute('data-testid')!.slice(-1))
@@ -271,10 +278,20 @@ describe('league draft screens', () => {
     await press('draft-sort-done')
     expect(order()).eq('102534')
     await press('draft-sort-options')
+    // The column is a switch, and each direction a value a tap turns over,
+    // which a screen reader hears with the row.
+    expect(
+      target('draft-age-column')!.querySelector('input')!.getAttribute('role')
+    ).eq('switch')
+    const direction = (label: string): HTMLElement | null =>
+      document.querySelector('[aria-label="' + label + '"]')
+    expect(direction('Secondary direction, Descending')).not.eq(null)
     await press('draft-sort-direction-2')
+    expect(direction('Secondary direction, Ascending')).not.eq(null)
+    expect(direction('Secondary direction, Descending')).eq(null)
     await press('draft-sort-direction-1')
     await press('draft-sort-direction-3')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await press('draft-sort-done')
     expect(order()).eq('320154')
     expect(target('draft-age-p0')).eq(null)
@@ -289,7 +306,7 @@ describe('league draft screens', () => {
     await click('Choose None')
     await press('draft-sort-field-1')
     await click('Choose League age')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await act(async () => {
       nativeProp<() => void>(target('draft-sort-done')!, 'onRequestClose')()
     })
@@ -1810,7 +1827,7 @@ describe('draft setup lists', () => {
     ).deep.eq([])
   })
 
-  it('saves the order once when a row is dropped or moved by the keyboard or a screen reader', async () => {
+  it('saves the order once when a row is dropped or moved by the keyboard or a screen reader, sliding the rows a keyboard drop passes', async () => {
     const f = setupDraft()
     await f.mount()
     const box = (index: number): DOMRect => {
@@ -1844,7 +1861,56 @@ describe('draft setup lists', () => {
         await new Promise(resolve => setTimeout(resolve, 20))
       })
     }
-    for (let i = 0; i < 2; i++) orderRow(i).getBoundingClientRect = () => box(i)
+    // Each row is laid out where the order puts it.
+    const rows = (): HTMLElement[] => [
+      ...document.querySelectorAll<HTMLElement>(
+        '[data-roster-target^="draft-team-"]'
+      )
+    ]
+    for (const row of rows())
+      row.getBoundingClientRect = () => box(rows().indexOf(row))
+    /**
+     * The teams whose rows are drawn above the rows beside them: some box
+     * around the row, inside the list, is stacked above its siblings.
+     */
+    const drawnAbove = (teamIds: string[]): string[] =>
+      teamIds.filter(teamId => {
+        const list = document.querySelector('[data-testid="draft-team-order"]')
+        for (
+          let box: HTMLElement | null = teamRow(teamId);
+          box != null && box !== list;
+          box = box.parentElement
+        )
+          if (Number(box.style.zIndex) > 0) return true
+        return false
+      })
+    /** The teams drawn above the rest, each frame `offsets` keeps. */
+    let above: string[][] = []
+    /**
+     * How far each team's row is drawn from its place, each frame from the
+     * first one that is not in place.
+     */
+    const offsets = async (teamIds: string[]): Promise<number[][]> => {
+      above = []
+      const slid = teamIds.map(teamId =>
+        teamRow(teamId).closest<HTMLElement>('[data-roster-target] > *')!
+      )
+      const seen: number[][] = []
+      await act(async () => {
+        const end = performance.now() + 400
+        while (performance.now() < end) {
+          const tops = slid.map(one =>
+            one.style.top === '' ? 0 : Number.parseFloat(one.style.top)
+          )
+          if (seen.length > 0 || tops.some(top => top !== 0)) {
+            seen.push(tops)
+            above.push(drawnAbove(teamIds))
+          }
+          await new Promise(resolve => requestAnimationFrame(resolve))
+        }
+      })
+      return teamIds.map((_, index) => seen.map(tops => tops[index]))
+    }
     // Foxes, the second, dropped on the top of the first row: first.
     const foxes = orderRow(1)
     await pointer(foxes, 'pointerdown', { x: 20, y: 88 })
@@ -1852,6 +1918,9 @@ describe('draft setup lists', () => {
     await pause()
     await pointer(foxes, 'pointermove', { x: 20, y: 4 })
     await pointer(foxes, 'pointerup', { x: 20, y: 4 })
+    // The drag made room as it went: nothing slides at the drop.
+    expect(await offsets(['foxes', 'comets'])).deep.eq([[], []])
+    expect(drawnAbove(['foxes', 'comets'])).deep.eq([])
     await pause()
     expect(f.writes).deep.eq([
       {
@@ -1871,6 +1940,26 @@ describe('draft setup lists', () => {
       action: 'teams',
       data: { teamIds: ['comets', 'foxes'], proxyTeamIds: [] }
     })
+    // Nothing made room for it, so Comets slides up from its old place and
+    // Foxes down from its own, each easing to a stop without overshooting.
+    const [up, down] = await offsets(['comets', 'foxes'])
+    expect(up[0]).greaterThan(0)
+    expect(up[0]).lessThanOrEqual(60)
+    expect(down[0]).lessThan(0)
+    expect(down[0]).greaterThanOrEqual(-60)
+    expect(up.at(-1)).eq(0)
+    expect(down.at(-1)).eq(0)
+    for (let i = 1; i < up.length; i++) {
+      expect(up[i]).within(0, up[i - 1])
+      expect(down[i]).within(down[i - 1], 0)
+    }
+    // While they pass, Comets, the row dropped, is drawn above Foxes, never
+    // beneath it, and once at rest both stack as before.
+    up.forEach((top, i) => {
+      if (top > 0) expect(above[i], 'frame ' + i).deep.eq(['comets'])
+    })
+    await pause()
+    expect(drawnAbove(['comets', 'foxes'])).deep.eq([])
     // A screen reader's Move down, as the native row's increment action.
     await act(async () => {
       nativeProp<(delta: number) => void>(orderRow(0), 'onReorder')(1)
@@ -2001,6 +2090,51 @@ describe('draft setup lists', () => {
     expect(f.writes).length(1)
   })
 
+  it('reads the board on no poll while a team row is held, and keeps a board read unchanged', async () => {
+    const realInterval = globalThis.setInterval
+    const refreshes: Array<() => void> = []
+    // The board's 4-second refresh, run by hand.
+    globalThis.setInterval = ((handler: () => void, ms?: number) => {
+      if (ms === 4000) {
+        refreshes.push(handler)
+        return 0
+      }
+      return realInterval(handler, ms)
+    }) as typeof setInterval
+    try {
+      const f = setupDraft()
+      await f.mount()
+      const poll = async (): Promise<void> => {
+        await act(async () => {
+          refreshes.at(-1)!()
+        })
+        await pause()
+      }
+      const before = f.boards()
+      const grip = orderRow(1).querySelector<HTMLElement>('[data-roster-grip]')!
+      await touch(grip, 'touchstart', 80)
+      expect(pageScrolls()).eq(false)
+      await poll()
+      expect(f.boards()).eq(before)
+      await touch(grip, 'touchcancel', 80)
+      expect(pageScrolls()).eq(true)
+      await poll()
+      expect(f.boards()).eq(before + 1)
+      expect(order()).deep.eq(['comets', 'foxes'])
+    } finally {
+      globalThis.setInterval = realInterval
+    }
+  })
+
+  it('takes a board read again with nothing changed as the same board', () => {
+    const b = board()
+    const copy = JSON.parse(JSON.stringify(b)) as DraftBoard
+    expect(sameBoard(b, copy)).eq(true)
+    expect(sameBoard(null, copy)).eq(false)
+    expect(sameBoard(b, { ...copy, version: copy.version + 1 })).eq(false)
+    expect(sameBoard(b, { ...copy, players: copy.players.slice(1) })).eq(false)
+  })
+
   it('confirms the remove badge with a red Remove team and saves the order without the team', async () => {
     const f = setupDraft()
     await f.mount()
@@ -2021,6 +2155,10 @@ describe('draft setup lists', () => {
         data: { teamIds: ['comets'], proxyTeamIds: [] }
       }
     ])
+    // The removed team's row collapses away before it is gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
     expect(order()).deep.eq(['comets'])
   })
 
@@ -2083,6 +2221,10 @@ describe('draft setup lists', () => {
     expect(added('Owls')).eq(false)
     await click('Owls, Spring')
     await click('Remove Foxes')
+    // The removed row fades out where it is, then leaves the list.
+    expect(searchRows()).contains('Foxes')
+    await pause()
+    expect(searchRows()).not.contains('Foxes')
     expect(added('Owls')).eq(true)
     expect(added('Foxes')).eq(false)
     await click('Save')
@@ -2362,5 +2504,79 @@ describe('draft setup lists', () => {
         playerIds: ['ted']
       }
     ])
+  })
+
+  it('draws only the flipped player again when a switch flips', async () => {
+    const b = board()
+    const saturday = { ...fieldExample().assessment, id: 'Saturday' }
+    const client = {
+      assessments: { list: async () => ({ assessments: [saturday] }) },
+      drafts: {
+        importPreview: async () => ({
+          sources: [saturday],
+          metrics: b.metrics,
+          players: b.players.map(p => ({
+            ...p,
+            inPool: false,
+            sources: [{ id: saturday.id, number: 10 }]
+          }))
+        }),
+        setup: async () => {}
+      }
+    } as unknown as TeamStationClient
+    close = await mountAssessment(
+      <DraftImports
+        client={client}
+        board={b}
+        onDone={async () => {}}
+        onCancel={() => {}}
+      />
+    )
+    await press(switchOf('Use Saturday tryouts'))
+    await click('Preview players')
+    /**
+     * Each player row's props as React last drew it, read from the tree it
+     * shows. A memoized row that was skipped keeps the props object it had.
+     */
+    interface Fiber {
+      memoizedProps: Record<string, unknown> | null
+      child: Fiber | null
+      sibling: Fiber | null
+      return: Fiber | null
+      stateNode: unknown
+    }
+    const rows = (): Map<string, unknown> => {
+      const node = switchOf('Import Ted Williams')
+      const key = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+      let fiber = (node as unknown as Record<string, Fiber>)[key]
+      while (fiber.return != null) fiber = fiber.return
+      const current = (fiber.stateNode as { current: Fiber }).current
+      const found = new Map<string, unknown>()
+      const visit = (one: Fiber | null): void => {
+        for (let child = one; child != null; child = child.sibling) {
+          const label = child.memoizedProps?.switchLabel
+          if (
+            typeof label === 'string' &&
+            label.startsWith('Import ') &&
+            typeof child.memoizedProps?.onToggle === 'function'
+          )
+            found.set(label, child.memoizedProps)
+          visit(child.child)
+        }
+      }
+      visit(current)
+      return found
+    }
+    const before = rows()
+    expect(before.size).eq(b.players.length)
+    expect(before.size).greaterThan(1)
+    await press(switchOf('Import Frank Thomas'))
+    expect(isOn('Import Frank Thomas')).eq(false)
+    const after = rows()
+    for (const [label, props] of after) {
+      if (label === 'Import Frank Thomas')
+        expect(props).not.eq(before.get(label))
+      else expect(props).eq(before.get(label))
+    }
   })
 })

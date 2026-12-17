@@ -84,19 +84,44 @@ async function openOrder(ctx: HarnessContext): Promise<Opened> {
   }
 }
 
-/** The season list's names, top to bottom. */
+/**
+ * The season list's names, top to bottom, as drawn once the rows are at
+ * rest. A keyboard drop lays the new order out at once and then slides the
+ * rows it passed from their old places (`RosterDrag`), so a row read while
+ * it slides is not yet where it rests and may still sit above the row it
+ * passed: read only once every row's box has stayed the same for five
+ * frames running.
+ */
 async function seasonNames(web: WebSession): Promise<string[]> {
-  return await web.page.evaluate(() =>
-    Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[data-testid^="season-requirements-"]'
+  return await web.page.evaluate(async () => {
+    const rows = (): HTMLElement[] =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '[data-testid^="season-requirements-"]'
+        )
       )
-    )
+    const tops = (): string =>
+      rows()
+        .map(row => row.getBoundingClientRect().top)
+        .join(';')
+    const frame = async (): Promise<void> => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    const deadline = Date.now() + 5000
+    let last = tops()
+    let alike = 0
+    while (alike < 5 && Date.now() < deadline) {
+      await frame()
+      const now = tops()
+      alike = now === last ? alike + 1 : 0
+      last = now
+    }
+    return rows()
       .sort(
         (a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
       )
       .map(n => (n.parentElement!.firstElementChild as HTMLElement).innerText)
-  )
+  })
 }
 
 async function priorities(
@@ -119,6 +144,38 @@ async function reorderMode(web: WebSession, seasons = 3): Promise<void> {
       document.querySelectorAll('[data-roster-grip]').length === count,
     seasons
   )
+  // Each grip slides in from no width once the rows can be dragged: press
+  // one only where it has come to rest, its box the same for a few frames.
+  await web.page.evaluate(async () => {
+    // The grip's own box, and the width of the slot it slides in with.
+    const grips = (): Element[] => [
+      ...document.querySelectorAll('[data-roster-grip]')
+    ]
+    const slot = (grip: Element): number =>
+      grip.parentElement === null
+        ? 0
+        : grip.parentElement.getBoundingClientRect().width
+    const boxes = (): string =>
+      grips()
+        .map(grip => {
+          const box = grip.getBoundingClientRect()
+          return [box.x, box.y, box.width, box.height, slot(grip)].join(',')
+        })
+        .join(';')
+    const open = (): boolean => grips().every(grip => slot(grip) > 10)
+    const frame = async (): Promise<void> => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    const deadline = Date.now() + 5000
+    let last = boxes()
+    let alike = 0
+    while ((alike < 5 || !open()) && Date.now() < deadline) {
+      await frame()
+      const now = boxes()
+      alike = now === last ? alike + 1 : 0
+      last = now
+    }
+  })
 }
 
 async function readMode(web: WebSession): Promise<void> {
