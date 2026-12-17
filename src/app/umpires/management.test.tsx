@@ -19,6 +19,7 @@ import {
   fixtureTypes
 } from '../../test/umpireTypes'
 import { Checkbox } from '../components/Checkbox'
+import { EXIT_MS } from '../components/stateMotion'
 import { ThemeProvider } from '../theme/ThemeContext'
 import {
   LeagueUmpiresScreen,
@@ -877,9 +878,19 @@ describe('management.test.tsx', () => {
         '[data-testid="season-priority-sort"]'
       )!
     }
+    /**
+     * Sort or Cancel, and the moment the rows take to be drawn the other
+     * way: the checkboxes fade out, or the grips slide away, first.
+     */
     async function sort(): Promise<void> {
       await act(async () => {
         sortButton().click()
+      })
+      await settle()
+    }
+    async function settle(): Promise<void> {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, EXIT_MS + 40))
       })
     }
     async function key(node: HTMLElement, name: string): Promise<void> {
@@ -987,7 +998,7 @@ describe('management.test.tsx', () => {
       )
       expect(document.body.textContent).contains('Next')
     })
-    it('slides the grips in when motion is not reduced', async () => {
+    it('slides the grips in when motion is not reduced, and out on Cancel', async () => {
       await threeSeasons('full')
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
@@ -995,6 +1006,16 @@ describe('management.test.tsx', () => {
         await new Promise(resolve => setTimeout(resolve, 300))
       })
       expect(target('Drag Spring').textContent).equals('≡')
+      // Cancel slides them back out before the rows are drawn plain, and the
+      // checkboxes fade in after.
+      await act(async () => {
+        sortButton().click()
+      })
+      expect(document.querySelectorAll('[data-roster-grip]')).length(3)
+      expect(document.querySelector('[aria-label^="Select "]')).equals(null)
+      await settle()
+      expect(document.querySelectorAll('[data-roster-grip]')).length(0)
+      expect(document.querySelectorAll('[aria-label^="Select "]')).length(3)
     })
     it('moves a season with the keyboard: Space, an arrow, Enter', async () => {
       const { saves } = await threeSeasons()
@@ -1248,6 +1269,10 @@ describe('management.test.tsx', () => {
       await press('Save the season order')
       expect(saves).deep.equals([['spring', 'fall', 'summer']])
       expect(names()).deep.equals(['Fall', 'Spring'])
+      // The grips slide away, then the rows are drawn plain.
+      expect(document.querySelectorAll('[data-roster-grip]')).length(2)
+      await settle()
+      expect(names()).deep.equals(['Fall', 'Spring'])
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
     })
@@ -1282,6 +1307,7 @@ describe('management.test.tsx', () => {
       await sort()
       expect(document.querySelectorAll('[data-roster-grip]')).length(3)
       await coverAndReveal()
+      await settle()
       expect(document.querySelectorAll('[data-roster-grip]')).length(0)
       expect(sortButton().textContent).equals('Sort')
       expect(names()).deep.equals(['Spring', 'Summer', 'Fall'])
