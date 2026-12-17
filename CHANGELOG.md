@@ -35,6 +35,7 @@
 - changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
+- fixed: Builds: the account deletion, chat age sheet and paged list unit tests no longer fail now and then on a busy machine, and one chat age failure no longer fails the app navigation tests run after it
 
 ## 1.6.0 (2026-12-11)
 
