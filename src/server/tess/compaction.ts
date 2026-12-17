@@ -187,7 +187,13 @@ export async function describeAttachments(
     ids ?? attachmentIdsOf((await loadConversation(deps.db, userId)).messages)
   )
   for (const row of attachments.values()) {
-    if (row.data == null) continue
+    if (
+      row.data == null ||
+      (row.registration_next_offset != null &&
+        row.registration_read_at != null &&
+        row.registration_read_at.getTime() > Date.now() - 86400000)
+    )
+      continue
     const response = await callModel(deps, userId, {
       system: [{ text: DESCRIBE_SYSTEM }],
       messages: [

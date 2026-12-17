@@ -1,6 +1,7 @@
 import React from 'react'
 import { Platform } from 'react-native'
 
+import { HorizontalWheel, type HorizontalWheelProps } from './HorizontalWheel'
 import { IosWheel } from './IosWheel'
 import { ScrollWheel } from './ScrollWheel'
 import type { WheelProps } from './wheelProps'
@@ -14,7 +15,10 @@ export type { WheelProps } from './wheelProps'
  * `<select>` as a menu), so a browser on iOS keeps the scrolling column too;
  * the time pop-up uses Safari's own time wheel instead (`TimePicker`).
  */
-export function Wheel(props: WheelProps): React.ReactElement {
+export function Wheel(
+  props: WheelProps | HorizontalWheelProps
+): React.ReactElement {
+  if ('orientation' in props) return <HorizontalWheel {...props} />
   return Platform.OS === 'ios' ? (
     <IosWheel {...props} />
   ) : (

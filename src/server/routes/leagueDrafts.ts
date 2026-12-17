@@ -1,0 +1,105 @@
+import type { Request, Router } from 'express'
+import type { Kysely } from 'kysely'
+
+import { unauthorized } from '../../common/errors'
+import { requestBody } from '../assessments/service'
+import type { Actor } from '../auth/sessions'
+import type { Database } from '../db/database'
+import { listDrafts, readDraftBoard } from '../drafts/board'
+import { placementAction } from '../drafts/publication'
+import { createDraft, editDraftSetup, previewImport } from '../drafts/setup'
+import { changeDraftState, confirmPick } from '../drafts/turns'
+import { requireActor } from '../middleware/withAuth'
+import { withAsync } from '../middleware/withErrors'
+
+export function registerLeagueDraftRoutes(
+  router: Router,
+  db: Kysely<Database>
+): void {
+  const collection = '/leagues/:leagueId/drafts'
+  const record = collection + '/:draftId'
+  const ctx = (
+    req: Request
+  ): { actor: Actor; leagueId: string; id: string } => {
+    if (req.actor == null) throw unauthorized()
+    return {
+      actor: req.actor,
+      leagueId: String(req.params.leagueId),
+      id: String(req.params.draftId)
+    }
+  }
+  router.get(
+    collection,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId } = ctx(req)
+      res.json(await listDrafts(db, actor, leagueId))
+    })
+  )
+  router.post(
+    collection,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId } = ctx(req)
+      res
+        .status(201)
+        .json(await createDraft(db, actor, leagueId, requestBody(req.body)))
+    })
+  )
+  router.get(
+    record,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(await readDraftBoard(db, actor, leagueId, id))
+    })
+  )
+  router.patch(
+    record,
+    requireActor,
+    withAsync(async (req, res) => {
+      const { actor, leagueId, id } = ctx(req)
+      res.json(
+        await editDraftSetup(db, actor, leagueId, id, requestBody(req.body))
+      )
+    })
+  )
+  for (const [suffix, handle] of [
+    ['/import-preview', previewImport],
+    ['/state', changeDraftState],
+    ['/picks', confirmPick]
+  ] as const) {
+    router.post(
+      record + suffix,
+      requireActor,
+      withAsync(async (req, res) => {
+        const { actor, leagueId, id } = ctx(req)
+        res.json(await handle(db, actor, leagueId, id, requestBody(req.body)))
+      })
+    )
+  }
+  for (const [suffix, mode, confirm] of [
+    ['/publication/preview', 'publish', false],
+    ['/publication/commit', 'publish', true],
+    ['/announcements/preview', 'announce', false],
+    ['/announcements/send', 'announce', true]
+  ] as const) {
+    router.post(
+      record + suffix,
+      requireActor,
+      withAsync(async (req, res) => {
+        const { actor, leagueId, id } = ctx(req)
+        res.json(
+          await placementAction(
+            db,
+            actor,
+            leagueId,
+            id,
+            mode,
+            confirm ? requestBody(req.body) : undefined
+          )
+        )
+      })
+    )
+  }
+}

@@ -80,6 +80,8 @@ import {
 } from './groupLinks'
 import { asGuests } from './guests'
 import { asCount, asCurrentPlay, asGumboPlay, asIsoTime } from './gumboPlay'
+import { leagueAssessmentClient } from './leagueAssessmentClient'
+import { leagueDraftClient } from './leagueDraftClient'
 import { asLocality, type Locality } from './locality'
 import {
   asNodeAccounts,
@@ -3351,6 +3353,8 @@ const TESS_TYPES: Readonly<Record<string, TessAttachmentKind>> = {
   'image/gif': 'image',
   'image/webp': 'image',
   'text/csv': 'csv',
+  'text/tab-separated-values': 'text',
+  'application/json': 'text',
   'text/plain': 'text',
   'text/markdown': 'markdown'
 }
@@ -3371,6 +3375,8 @@ const TESS_EXTENSIONS: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   webp: 'image/webp',
   csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  json: 'application/json',
   txt: 'text/plain',
   md: 'text/markdown',
   markdown: 'text/markdown'
@@ -4426,6 +4432,8 @@ export interface SponsorRowInput {
 }
 
 export class TeamStationClient {
+  readonly drafts = leagueDraftClient(this.request.bind(this))
+  readonly assessments = leagueAssessmentClient(this.request.bind(this))
   private readonly statisticsRequests = new Map<
     string,
     Promise<GameStatistics>
