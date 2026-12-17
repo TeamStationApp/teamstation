@@ -16,15 +16,22 @@ export const UNIT_SERVERS = {
 
 /**
  * Integration files that run last, alone: the FFmpeg writers and the change
- * feed timed against the wall clock, and the files that build the whole server or the app's test
- * bundles, which starve or stop beside other groups.
+ * feed timed against the wall clock, the reads held to a wall-clock budget
+ * (scaledBudgetMs: the notification tab's pages and the location pills'
+ * warm-up), and the files that build the whole server or the app's test
+ * bundles, which starve or stop beside other groups. A budgeted read beside
+ * fifteen starting groups measures the machine's load, not the read: once a
+ * group boundary put inboxPages first in a group, its 10000-row pages took
+ * 5 s on the gate against 0.9 s alone, at the same query count.
  */
 export const SERIAL = [
   'src/server/live/codecHold.integration.test.ts',
   'src/server/live/mismatchedPublish.integration.test.ts',
   'src/server/live/feedSync.integration.test.ts',
   'src/server/oauth/oauth.integration.test.ts',
-  'src/test/testRunner.integration.test.ts'
+  'src/test/testRunner.integration.test.ts',
+  'src/server/notifications/inboxPages.integration.test.ts',
+  'src/server/search/warmLocations.integration.test.ts'
 ]
 
 /**
