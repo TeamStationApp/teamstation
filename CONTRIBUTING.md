@@ -108,10 +108,19 @@ run it automatically. Keep that policy; run `prepare` explicitly. Git shares
 ```sh
 git config --get core.hooksPath   # .husky/_
 test -x .husky/_/pre-commit
-npm run precommit
 ```
 
-The commit gate runs lint, typecheck, `npm run e2e.ready`, `npm test` and
+The pre-commit hook runs no test: lint, typecheck and the test suites never
+run on the computer making the commit. They run on a Mason test machine, in
+the commit gate (`remotePrecommit.sh <worktree>` from the teamstation-commit-gate
+skill, which records `passed/<tree>` under
+`~/.local/state/teamstation-commit-gate/`), and in CI. The hook checks that the
+gate passed the tree being committed (through loop-kit's `kit gate commit`
+when it is installed, else that record), or that the commit is inside a round
+of a run on round gating, whose gate runs once on the round's combined tree.
+Without a pass it refuses the commit and names the gate to run.
+
+`npm run precommit`, which the gate and CI run, runs lint, typecheck, `npm run e2e.ready`, `npm test` and
 the end-to-end runner's own tests (`npm run test.e2eRunner`), stopping at the
 first failure. `e2e.ready` installs the runner's packages
 (`npm run e2e.install`, into `e2e/runner/node_modules`) when the clone has
