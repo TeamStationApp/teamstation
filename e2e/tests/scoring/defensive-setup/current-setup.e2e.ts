@@ -529,18 +529,22 @@ async function click(page: Page, label: string): Promise<void> {
       const box = nodes[nodes.length - 1].getBoundingClientRect()
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
     }, selector)
+  // At rest for 300 ms: a sheet that has not started its slide measures the
+  // same twice in a row, and a tap then lands where the slide moves it from.
   let point = await centre()
-  for (let tries = 0; tries < 30; tries++) {
+  let still = 0
+  for (let tries = 0; tries < 40; tries++) {
     await new Promise(resolve => setTimeout(resolve, 100))
     const next = await centre()
     if (next == null) {
       await present()
       point = null
+      still = 0
       continue
     }
-    const settled = next.x === point?.x && next.y === point?.y
+    still = next.x === point?.x && next.y === point?.y ? still + 1 : 0
     point = next
-    if (settled) break
+    if (still >= 3) break
   }
   // Then into view, as a scorer scrolls a short sheet to it; and of the
   // copies a sheet kept mounted under another may hold, the one a tap there

@@ -302,8 +302,10 @@ export function AllRulesSheet({
                     minHeight: 48
                   }}
                 >
+                  {/* Label and value share the row: a long value wraps
+                      rather than crushing its label. */}
                   <Text style={{ ...text, flex: 1 }}>{label}</Text>
-                  <Text style={{ ...text, flexShrink: 1, textAlign: 'right' }}>
+                  <Text style={{ ...text, flex: 1, textAlign: 'right' }}>
                     {value}
                   </Text>
                 </View>
