@@ -18,6 +18,8 @@ import {
   missedFrames,
   onTeam,
   people,
+  recordedChanges,
+  redrawnAfter,
   type ScreenBox,
   screenOf
 } from '../../../rigs/search/resultLines'
@@ -184,8 +186,7 @@ async function sample(
   await m.tapOn({ id: 'search-field-input' })
   await m.inputText({ text: newcomer.split(' ')[1] })
   await m.assertVisible({ text: `^${newcomer}(,.*)?$`, timeout: 30000 })
-  if (save) await m.tapOn({ text: `^${newcomer}(,.*)?$` })
-  else {
+  if (!save) {
     await m.tapOn({ text: `^Add ${newcomer}$` })
     for (let read = 0; ; read++) {
       const toggle = (await shown(m)).find(
@@ -195,20 +196,49 @@ async function sample(
       expect(read, 'the switch reads on').lt(20)
       await sleep(250)
     }
-    await m.tapOn({ text: '^Clear search$' })
   }
-  // From the field reading empty to the list's first added row drawn.
-  let empty: number | undefined
-  let drawn: number | undefined
-  for (let read = 0; drawn === undefined; read++) {
-    expect(read, 'the added list comes back').lt(120)
-    const nodes = await shown(m)
-    const now = performance.now()
-    if (empty === undefined && fieldEmpty(nodes)) empty = now
-    if (empty !== undefined && rowsOn(nodes).some(row => row.name === first))
-      drawn = now
+  // The list under the field, where the results give way to the added list.
+  const field = (await shown(m)).find(
+    node => node.id?.endsWith('search-field-input') === true
+  )
+  expect(field, 'the search field').not.eq(undefined)
+  const fieldBottom = field!.bounds!.y + field!.bounds!.height
+  const list = {
+    x: screen.x,
+    y: fieldBottom,
+    width: screen.width,
+    height: screen.y + screen.height - fieldBottom
   }
-  const shownMs = Math.round(drawn - empty!)
+  // Timed from the tap that empties the field (the result on a Save build,
+  // Clear search on a Done build) to the first frame of the added list, in
+  // the screen recording: a tap waits for the screen to settle before it
+  // answers, so no read after it can see the list arrive.
+  let tapped = 0
+  const { file, startedAtMs } = await recordScreen(
+    m,
+    ctx.runDir,
+    `large-pool-add-${at}`,
+    async () => {
+      await sleep(800)
+      tapped = Date.now()
+      await m.tapOn({
+        text: save ? `^${newcomer}(,.*)?$` : '^Clear search$'
+      })
+      for (let read = 0; ; read++) {
+        const nodes = await shown(m)
+        if (fieldEmpty(nodes) && rowsOn(nodes).some(row => row.name === first))
+          break
+        expect(read, 'the added list comes back').lt(120)
+      }
+      await sleep(800)
+    }
+  )
+  const shownMs = redrawnAfter(
+    frameTimes(file),
+    await recordedChanges(file, screen, list),
+    (tapped - startedAtMs) / 1000
+  )
+  expect(shownMs, 'the list redrawn in the recording').not.eq(undefined)
   await m.hideKeyboard()
   // Untimed: the newcomer is the last row.
   // Fast swipes down until the newcomer shows: 300 rows are past what one
@@ -238,7 +268,7 @@ async function sample(
     last === newcomer || last.startsWith(newcomer + ','),
     `${newcomer} is the last row, not ${last}`
   ).eq(true)
-  return `sample ${at}: ${save ? 'Save' : 'Done'} build, list shown ${shownMs} ms after the field emptied, scroll frames ${scroll.frames}, missed ${scroll.missed}`
+  return `sample ${at}: ${save ? 'Save' : 'Done'} build, list shown ${shownMs} ms after the tap that emptied the field, scroll frames ${scroll.frames}, missed ${scroll.missed}`
 }
 
 async function addedList(ctx: HarnessContext): Promise<void> {

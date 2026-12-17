@@ -1,6 +1,7 @@
 import { mintUserId } from '../../../src/server/users/mintUserId'
 import type { FixtureManifest } from '../../core/fixtures'
 import type { HarnessContext } from '../../core/spec'
+import { eachGrayFrame, videoSize } from '../../core/video'
 import { newId, type Sql, stackSql } from '../umpires/seed'
 import { moved } from '../umpires/session'
 
@@ -312,4 +313,85 @@ export function median(values: number[]): number {
   return sorted.length % 2 === 1
     ? sorted[mid]
     : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/**
+ * The mean luma change inside `box` between two grayscale frames of the same
+ * size, one byte a pixel, row by row.
+ */
+export function boxChange(
+  before: Uint8Array,
+  after: Uint8Array,
+  width: number,
+  box: ScreenBox
+): number {
+  const x0 = Math.max(0, Math.round(box.x))
+  const x1 = Math.min(width, Math.round(box.x + box.width))
+  const y0 = Math.max(0, Math.round(box.y))
+  const y1 = Math.round(box.y + box.height)
+  let sum = 0
+  let count = 0
+  for (let y = y0; y < y1; y++) {
+    const row = y * width
+    if (row + x1 > after.length) break
+    for (let x = x0; x < x1; x++) {
+      sum += Math.abs(after[row + x] - before[row + x])
+      count++
+    }
+  }
+  return count === 0 ? 0 : sum / count
+}
+
+/**
+ * How many milliseconds after `from` (seconds into a recording) a list was
+ * redrawn: to the first frame after `from` whose change from the frame
+ * before is at least half the largest change after `from`, and at least
+ * `STILL`. `changes[i]` compares frame `i + 1` with frame `i`, the frame
+ * `times[i + 1]` places. So a pressed row's small tint, or a cursor's blink,
+ * is not the redraw, and a list that fades in is timed from its first
+ * frame. Undefined when nothing changed after `from`.
+ */
+export function redrawnAfter(
+  times: number[],
+  changes: number[],
+  from: number
+): number | undefined {
+  const after = changes
+    .map((change, at) => ({ change, time: times[at + 1] }))
+    .filter(frame => frame.time !== undefined && frame.time >= from)
+  const largest = Math.max(0, ...after.map(frame => frame.change))
+  if (largest < STILL) return undefined
+  const first = after.find(
+    frame => frame.change >= Math.max(STILL, largest / 2)
+  )!
+  return Math.round((first.time - from) * 1000)
+}
+
+/**
+ * Each frame's change inside `box` (in the phone's own pixels, on a screen
+ * `screen`) from the frame before it, for a recording of that screen: entry
+ * `i` compares frame `i + 1` with frame `i`, as `frameTimes` orders them.
+ */
+export async function recordedChanges(
+  file: string,
+  screen: ScreenBox,
+  box: ScreenBox
+): Promise<number[]> {
+  const size = videoSize(file)
+  const sx = size.width / screen.width
+  const sy = size.height / screen.height
+  const scaled = {
+    x: (box.x - screen.x) * sx,
+    y: (box.y - screen.y) * sy,
+    width: box.width * sx,
+    height: box.height * sy
+  }
+  const changes: number[] = []
+  let before: Uint8Array | undefined
+  await eachGrayFrame(file, size, frame => {
+    if (before !== undefined)
+      changes.push(boxChange(before, frame.data, size.width, scaled))
+    before = Uint8Array.from(frame.data)
+  })
+  return changes
 }
