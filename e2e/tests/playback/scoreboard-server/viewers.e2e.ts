@@ -459,7 +459,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 3,
   guards: [],
-  faults: [],
+  faults: ['socket-drop'],
   manual: false,
   sendsNoMail: true,
   scenarios: {

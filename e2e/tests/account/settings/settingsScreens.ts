@@ -1,9 +1,11 @@
 /* eslint-disable @typescript-eslint/prefer-nullish-coalescing -- Code that runs in the page is serialized without the test transform's helpers, so it spells out `??` as a ternary. */
+import { AssertionError } from 'node:assert'
+
 import { expect } from 'chai'
 
 import type { Emulation } from '../../../core/browserCdp'
 import type { FixtureManifest } from '../../../core/fixtures'
-import { BlockedError } from '../../../core/result'
+import { BlockedError, isPageWaitTimeout } from '../../../core/result'
 import type {
   HarnessContext,
   StackControl,
@@ -110,12 +112,16 @@ export async function contains(
       text
     )
   } catch (error) {
+    // Only the wait running out is a check that failed: a closed page, a
+    // protocol error or a broken predicate is the test breaking, as it came.
+    if (!isPageWaitTimeout(error)) throw error
     const shown = await web.page
       .evaluate(() => document.body.innerText)
       .catch(() => '')
-    throw new Error(
-      `"${text}" never showed: ${String(error)}\n${shown.slice(0, 2000)}`
-    )
+    // Text that never showed is a check that failed, not the test breaking.
+    throw new AssertionError({
+      message: `"${text}" never showed: ${String(error)}\n${shown.slice(0, 2000)}`
+    })
   }
 }
 
