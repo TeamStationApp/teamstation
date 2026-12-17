@@ -20,6 +20,7 @@ import type { AppleAge } from './chat/declaredAge'
 import { AppleAgeOverride } from './chat/DeclaredAgeGate'
 import { DeviceApprovals } from './chat/deviceApprovals'
 import { ChatEngine, type ConversationListItem } from './chat/engine/engine'
+import { steppingBack } from './navigation/useAddressBar'
 
 const delay = async (ms = 80): Promise<void> => {
   await new Promise(resolve => setTimeout(resolve, ms))
@@ -101,6 +102,14 @@ describe('the app before and after the chat age sheet', function () {
     Object.defineProperties(proto, originals)
   })
   afterEach(async () => {
+    // A Not Now steps back in a later turn. One a failed case left in flight
+    // would land after the unmount with no shell to hear it, and the address
+    // bar would then write nothing for every case after it, in this file and
+    // the app files run beside it. Let it land while the shell is still up.
+    for (let tries = 0; tries < 80 && steppingBack(); tries += 1)
+      await act(async () => {
+        await delay(25)
+      })
     await act(async () => root?.unmount())
     Object.defineProperties(engine, engineOriginals)
     root = undefined
@@ -112,6 +121,10 @@ describe('the app before and after the chat age sheet', function () {
     account: 'unconfirmed' | 'confirmed',
     apple: AppleAge = 'none'
   ): Promise<void> => {
+    if (steppingBack())
+      throw new Error(
+        'An earlier case left a step back in flight: the address bar would write nothing'
+      )
     confirmed = account === 'confirmed' ? ADULT_AGE : NO_AGE
     writes.length = 0
     window.history.replaceState(null, '', path)
@@ -138,13 +151,21 @@ describe('the app before and after the chat age sheet', function () {
   // Not Now steps back with history.go, which lands after the render that
   // closed the sheet. Wait for the address, and do not sit out the wait when
   // it has already landed.
-  const untilPath = async (expected: string): Promise<void> => {
-    for (let tries = 0; tries < 40; tries += 1) {
-      if (path() === expected) return
+  const until = async (landed: () => boolean): Promise<void> => {
+    for (let tries = 0; tries < 80; tries += 1) {
+      if (landed()) return
       await act(async () => {
         await delay(25)
       })
     }
+  }
+  const untilPath = async (expected: string): Promise<void> => {
+    await until(() => path() === expected)
+  }
+  // The path with its query: a Chats pill taken back changes only the query,
+  // so its path alone has landed before the step back has.
+  const untilAddress = async (expected: string): Promise<void> => {
+    await until(() => path() + window.location.search === expected)
   }
   const navTab = (label: string): HTMLElement => {
     const tab = [
@@ -241,7 +262,7 @@ describe('the app before and after the chat age sheet', function () {
     await settle(() => {
       pressChatAge('close')
     })
-    await untilPath(address.split('?')[0])
+    await untilAddress(address)
     expect(path() + window.location.search).equals(address)
     expect(window.history.state?.tsRouteIndex).equals(depth)
     expect(chatAgeSheet()).equals(null)
@@ -264,7 +285,7 @@ describe('the app before and after the chat age sheet', function () {
         pressChatAge('close')
       })
       expect(chatAgeSheet()).equals(null)
-      await untilPath(page)
+      await untilAddress(page)
       expect(path()).equals(page)
       expect(window.location.search).not.contains('tab=chats')
       // No extra step: Back from here leaves the page, not its first tab.
@@ -322,6 +343,7 @@ describe('the app before and after the chat age sheet', function () {
       pressChatAge('close')
     })
     expect(chatAgeSheet()).equals(null)
+    await until(() => !window.location.search.includes('tab=chats'))
     expect(window.location.search).not.contains('tab=chats')
   })
 

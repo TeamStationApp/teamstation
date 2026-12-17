@@ -1578,8 +1578,10 @@ describe('Account settings screen', () => {
       { status: 409 }
     )
     await drag(SLIDE_TRAVEL)
+    await settled('the refusal shown', () =>
+      text().includes('Your account could not be deleted.')
+    )
     expect(deletes()).length(1)
-    expect(text()).includes('Your account could not be deleted.')
     expect(text()).includes(
       'Add another administrator to Demo Owls before deleting your account'
     )
@@ -1644,8 +1646,10 @@ describe('Account settings screen', () => {
     await drag(SLIDE_TRAVEL)
     // Whether this delete went through or the session ended first, it says
     // only that signing in again finishes it, and no longer offers the slide.
-    expect(text()).includes(
-      'Your session ended. Sign in again to finish deleting your account.'
+    await settled('the session-ended notice shown', () =>
+      text().includes(
+        'Your session ended. Sign in again to finish deleting your account.'
+      )
     )
     expect(text()).not.includes('could not be deleted')
     expect(slider('track')).equals(null)
@@ -1683,7 +1687,10 @@ describe('Account settings screen', () => {
     )
     await press('Delete account')
     await drag(SLIDE_TRAVEL)
-    expect(signedOut).equals(true)
+    // The delete, the key store's wipe and the leave run in turns of their
+    // own, and the sheet leaves only after the wipe, so once it has signed
+    // out the key store reads settled too.
+    await settled('the screen signed out', () => signedOut)
     expect(await keyStore.load(f.session.user.id)).equals(undefined)
     expect((await keyStore.load(otherId))?.deviceId).equals('cdv_kept')
     await act(async () => {
@@ -1759,10 +1766,20 @@ describe('Account settings screen', () => {
       released = !holdsStore(keyStore, userId)
       await wipe(userId)
     }
+    let signedOut = false
     try {
-      await render(<AccountScreen {...f} onSignOut={() => undefined} />)
+      await render(
+        <AccountScreen
+          {...f}
+          onSignOut={() => {
+            signedOut = true
+          }}
+        />
+      )
       await press('Delete account')
       await drag(SLIDE_TRAVEL)
+      // The sheet leaves only after the wipe and the legacy record's discard.
+      await settled('the screen signed out', () => signedOut)
       expect(released).equals(true)
       expect(await keyStore.load(f.session.user.id)).equals(undefined)
       expect((await keyStore.load(otherId))?.deviceId).equals('cdv_kept')
