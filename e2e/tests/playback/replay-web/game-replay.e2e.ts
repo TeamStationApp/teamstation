@@ -33,6 +33,7 @@ import {
 } from '../../../rigs/fieldPointer'
 import { stackControl } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { EMBLEMS } from '../../../rigs/tessWeb'
 
 /**
  * The replay in a browser at a phone's size (and a tablet's and a desktop's
@@ -327,6 +328,7 @@ async function firstCard(
 async function openGame(m: Device, gameId: string): Promise<void> {
   await m.openBrowser({ url: `${webOrigin()}/games/${gameId}` })
   await m.assertVisible({ text: 'Box score', timeout: 20000 })
+  await m.evalBrowserScript({ script: STEADY_HERO_DATE })
   await m.evalBrowserScript({ script: 'window.scrollTo(0, 0)' })
 }
 
@@ -556,23 +558,28 @@ async function sheetSettled(m: Device): Promise<void> {
 const HERO_MASK = [{ id: 'event-hero-date' }, { id: 'event-hero-time' }]
 
 /**
- * A hero golden: the date and time masked, and `mask` beside them. The
- * team emblems' and the account picture's colours follow the world's ids,
- * fresh each run, and have no selector of their own to mask: together about
- * 0.72% of a phone's window.
+ * A hero golden: the date and time masked, the team emblems and the account
+ * picture too (their colours follow the world's ids, fresh each run), and
+ * `mask` beside them.
  */
 const heroGolden = (
   mask: Array<Record<string, unknown>> = []
-): {
-  mask: Array<Record<string, unknown>>
-  maxDifferingPercent: number
-  reason: string
-} => ({
-  mask: [...HERO_MASK, ...mask],
-  maxDifferingPercent: 0.9,
-  reason:
-    "the team emblems' and the account picture's colours follow the world's fresh ids"
+): { mask: Array<Record<string, unknown>> } => ({
+  mask: [...HERO_MASK, ...EMBLEMS, ...mask]
 })
+
+/**
+ * Draws the hero's date and time on one line each. The world's games are set
+ * from the hour it is seeded, so a game's time runs over one line or two (a
+ * game that crosses midnight names both days); masked, the text is not
+ * compared, but a second line would move everything below it.
+ */
+const STEADY_HERO_DATE = `
+  const style = document.createElement('style');
+  style.textContent = '[data-testid="event-hero-date"], [data-testid="event-hero-time"] { white-space: nowrap !important; overflow: hidden !important; }';
+  document.head.appendChild(style);
+  return '';
+`
 
 /** The membership sheet's words for the live game and its replay. */
 const REPLAY_SHEET =
