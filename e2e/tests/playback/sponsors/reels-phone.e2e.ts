@@ -154,7 +154,7 @@ export default defineHarness({
   // The stack's broadcaster encodes the four cameras before they publish.
   minutes: 40,
   guards: [],
-  faults: ['blank-screen', 'hidden-element'],
+  faults: ['app-crash', 'blank-screen', 'hidden-element'],
   manual: false,
   scenarios: {
     layouts
