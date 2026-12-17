@@ -1,4 +1,5 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { checkMotion, type MotionPage, type MotionReport } from './motion'
@@ -158,6 +159,31 @@ export function parseArgs(argv: string[]): {
   }
 }
 
+/**
+ * How to launch the browser: headless, and without Chrome's sandbox when run
+ * as root (a test machine), which Chrome refuses otherwise.
+ */
+export function launchOptions(uid: number | undefined): {
+  headless: true
+  args: string[]
+} {
+  return { headless: true, args: uid === 0 ? ['--no-sandbox'] : [] }
+}
+
+/**
+ * Whether puppeteer's Chrome must be installed first: the checkout's
+ * `.npmrc` sets `ignore-scripts`, so `npm ci` never downloads it. A
+ * `PUPPETEER_EXECUTABLE_PATH` names a browser of its own.
+ */
+export function needsBrowser(
+  executable: string,
+  exists: (path: string) => boolean,
+  env: Record<string, string | undefined>
+): boolean {
+  if ((env.PUPPETEER_EXECUTABLE_PATH ?? '') !== '') return false
+  return !exists(executable)
+}
+
 /* c8 ignore start: the process entry, which launches a real Chrome. */
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
@@ -167,9 +193,20 @@ async function main(): Promise<void> {
   const loaded = require(args.job) as { default?: MotionJob }
   const job = loaded.default ?? (loaded as unknown as MotionJob)
   const { default: puppeteer } = await import('puppeteer')
-  const browser = (await puppeteer.launch({
-    headless: true
-  })) as unknown as JobBrowser
+  if (needsBrowser(await puppeteer.executablePath(), existsSync, process.env)) {
+    const installed = spawnSync(
+      'npx',
+      ['puppeteer', 'browsers', 'install', 'chrome'],
+      { stdio: 'inherit' }
+    )
+    if (installed.status !== 0)
+      throw new Error(
+        'could not install Chrome: npx puppeteer browsers install chrome'
+      )
+  }
+  const browser = (await puppeteer.launch(
+    launchOptions(process.getuid?.())
+  )) as unknown as JobBrowser
   mkdirSync(args.out, { recursive: true })
   try {
     const results = await runJob(job, browser, args.out, args.modes)
