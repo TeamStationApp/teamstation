@@ -1,4 +1,23 @@
-# Run the same gate as CI, including the database tests.
-# Tests create their own repositories; do not redirect their Git commands here.
-unset $(git rev-parse --local-env-vars)
-npm run precommit
+# TeamStation's checks (lint, typecheck, the unit suite, integration) never run
+# on the computer making the commit: they run on a Mason test machine, in the
+# commit gate (the teamstation-commit-gate skill's remotePrecommit.sh), and in
+# CI. This hook only checks that the gate has passed the tree being committed,
+# or, for a run on round gating, that the commit is inside a round (the gate
+# then runs once on the round's combined tree). It runs no test.
+#
+# The check is loop-kit's (`kit gate commit`, the one place it lives). Without
+# loop-kit, the gate's own record decides: passed/<tree> in its state directory.
+# The tree is the one this commit writes, from the index git hands the hook
+# (GIT_INDEX_FILE), so a `git commit -a` or a partial commit is checked as made.
+tree=$(git write-tree) || exit 1
+kit=${LOOP_KIT:-$HOME/.cursor/skills/loop-kit/kit.mjs}
+if [ -f "$kit" ]; then
+  exec node "$kit" gate commit --tree "$tree" --cwd "$PWD"
+fi
+state=${COMMIT_GATE_STATE:-$HOME/.local/state/teamstation-commit-gate}
+if [ -f "$state/passed/$tree" ]; then
+  echo "tree $tree has a gate pass ($state/passed/$tree)"
+  exit 0
+fi
+echo "not committed: tree $tree has no gate pass. Run the commit gate (remotePrecommit.sh <worktree>) on the staged tree, then commit again. This hook never runs the tests on this computer." >&2
+exit 1
