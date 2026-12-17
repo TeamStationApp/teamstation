@@ -336,21 +336,36 @@ export function atTop(
   )
 }
 
+/** A phone that can also tap a point, for the status bar. */
+export interface TopDevice extends StepDevice {
+  tapOn: (options: { point: string }) => Promise<unknown>
+}
+
 /**
- * Drags the page down to its top: a page that opens anchored (the umpire
+ * Brings the page to its top: a page that opens anchored (the umpire
  * schedule, at its next game) starts pinned, and the steps start from the
- * top.
+ * top. A tap on the status bar scrolls iOS's screen to its top at once;
+ * after it, drags in groups of `dragsPerRead` between hierarchy reads,
+ * since each read of a long table's source is slow and can time out.
  */
 export async function phoneToTop(
-  m: StepDevice,
+  m: TopDevice,
   screen: { width: number; height: number },
   name: string,
-  kind: GlassKind = 'band'
+  kind: GlassKind = 'band',
+  { dragsPerRead = 4, settleMs = 1200 } = {}
 ): Promise<void> {
+  const settle = async (): Promise<void> => {
+    await new Promise(resolve => setTimeout(resolve, settleMs))
+  }
+  await m.tapOn({ point: '50%,1%' })
+  await settle()
   let last = await phoneFrame(m, screen, name, kind)
-  for (let i = 0; i < 40; i++) {
-    await m.dragPath({ points: ['2%, 30%', '2%, 85%'], duration: 400 })
-    await new Promise(resolve => setTimeout(resolve, 1200))
+  for (let i = 0; i < 12; i++) {
+    for (let drag = 0; drag < dragsPerRead; drag++) {
+      await m.dragPath({ points: ['2%, 30%', '2%, 85%'], duration: 400 })
+    }
+    await settle()
     const frame = await phoneFrame(m, screen, name, kind)
     if (atTop(last, frame)) return
     last = frame

@@ -6,6 +6,7 @@ import {
   expectedPaneBottom,
   type GlassFrame,
   grownOf,
+  phoneToTop,
   pinAtOf,
   readHierarchy
 } from './glassGrowth'
@@ -62,5 +63,94 @@ describe('glassGrowth', () => {
     })
     expect(failed).equals('gone')
     expect(calls).equals(2)
+  })
+
+  it('taps the status bar, then reads once per group of drags to the top', async () => {
+    // A pinned umpire table: the band sits on the header until the tap
+    // scrolls the page to its top, where the band rests below it.
+    let bandTop = 100
+    const calls: string[] = []
+    const phone = {
+      tapOn: async ({ point }: { point: string }): Promise<unknown> => {
+        calls.push(`tap ${point}`)
+        bandTop = 160
+        return undefined
+      },
+      dragPath: async (): Promise<unknown> => {
+        calls.push('drag')
+        return undefined
+      },
+      hierarchy: async (): Promise<unknown> => {
+        calls.push('read')
+        return {
+          children: [
+            {
+              id: 'app-header',
+              bounds: { x: 0, y: 0, width: 400, height: 100 }
+            },
+            {
+              id: 'sticky-season-sections',
+              bounds: { x: 0, y: bandTop, width: 400, height: 50 },
+              children: [
+                {
+                  id: 'sticky-section-glass',
+                  bounds: { x: 0, y: 0, width: 400, height: 100 }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+    await phoneToTop(phone, { width: 400, height: 800 }, 'umpire', 'sticky', {
+      dragsPerRead: 3,
+      settleMs: 0
+    })
+    expect(calls).deep.equals([
+      'tap 50%,1%',
+      'read',
+      'drag',
+      'drag',
+      'drag',
+      'read'
+    ])
+  })
+
+  it('stops when the page never comes to its top', async () => {
+    let reads = 0
+    const stuck = {
+      tapOn: async (): Promise<unknown> => undefined,
+      dragPath: async (): Promise<unknown> => undefined,
+      hierarchy: async (): Promise<unknown> => {
+        reads++
+        return {
+          children: [
+            {
+              id: 'app-header',
+              bounds: { x: 0, y: 0, width: 400, height: 100 }
+            },
+            {
+              id: 'pill-band',
+              bounds: { x: 0, y: 100, width: 400, height: 50 },
+              children: [
+                {
+                  id: 'pill-band-glass',
+                  bounds: { x: 0, y: 0, width: 400, height: 150 }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+    let failed = ''
+    await phoneToTop(stuck, { width: 400, height: 800 }, 'event', 'band', {
+      dragsPerRead: 1,
+      settleMs: 0
+    }).catch((error: unknown) => {
+      failed = (error as Error).message
+    })
+    expect(failed).equals('event: the page never came to its top')
+    expect(reads).equals(13)
   })
 })
