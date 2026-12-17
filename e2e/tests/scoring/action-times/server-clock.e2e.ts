@@ -46,8 +46,15 @@ async function storedActions(
   token: string,
   gameId: string
 ): Promise<Stored[]> {
+  // The protocol this checkout's app names: without it the read is refused
+  // as an older app's.
+  const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } =
+    await import('../../../../src/common/gameSocket')
   const response = await fetch(`${api}/games/${gameId}/events`, {
-    headers: { authorization: `Bearer ${token}` }
+    headers: {
+      authorization: `Bearer ${token}`,
+      [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+    }
   })
   expect(response.status).equals(200)
   const game = (await response.json()) as StoredGame

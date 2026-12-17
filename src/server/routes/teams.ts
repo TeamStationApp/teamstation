@@ -6,16 +6,13 @@ import {
   badRequest,
   membersOnly,
   notFound,
+  replayOutdated,
   unauthorized,
   updateRequired
 } from '../../common/errors'
 import type { PlayerRsvpCounts } from '../../common/eventInfo'
-import {
-  MINIMUM_OVERRIDE_REPLAY_PROTOCOL,
-  PROTOCOL_HEADER
-} from '../../common/gameSocket'
+import { PROTOCOL_HEADER, replaysCurrent } from '../../common/gameSocket'
 import { scoreboardOpen } from '../../common/scoreboard'
-import { usesOverrideSlots } from '../../common/scoring/actions'
 import {
   SCORING_FEATURE_HEADER,
   supportsScoringRecords
@@ -1141,6 +1138,15 @@ export function teamRoutes(
       const actor = req.actor
       if (actor == null) throw unauthorized()
       const gameId = pathParam(req.params.gameId)
+      // Playback is the one view with replay source, which every older fold
+      // misreads. Refused before the game is read; board and line stay open.
+      if (
+        req.query.view === 'playback' &&
+        actor.apiKey == null &&
+        !isMachine(actor) &&
+        !replaysCurrent(req.header(PROTOCOL_HEADER))
+      )
+        throw replayOutdated('Update TeamStation to replay this game.')
       const scopes = await visibleScopes(db, actor.userId, actor.isAdmin)
 
       const game = await db
@@ -1170,25 +1176,18 @@ export function teamRoutes(
               : await gameStatistics(db, gameId, historical, {
                   reader: readerOf(actor)
                 })
-        // An old replay can poll after its socket is refused. Gate the action
-        // documents themselves while retaining server-rendered line/board views.
-        if ('source' in answer && actor.apiKey == null && !isMachine(actor)) {
-          const plays = [...answer.source.plays, answer.source.currentPlay]
-          if (
-            !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), plays) ||
-            (!(
-              Number(req.header(PROTOCOL_HEADER)) >=
-              MINIMUM_OVERRIDE_REPLAY_PROTOCOL
-            ) &&
-              plays.some(play => {
-                const actions = (
-                  play?.teamStation as { actions?: unknown } | undefined
-                )?.actions
-                return Array.isArray(actions) && actions.some(usesOverrideSlots)
-              }))
-          )
-            throw updateRequired('Update TeamStation to replay this game.')
-        }
+        // Replay source whose records need scoring features the reader
+        // lacks; the protocol gate already ran at the top.
+        if (
+          'source' in answer &&
+          actor.apiKey == null &&
+          !isMachine(actor) &&
+          !supportsScoringRecords(req.get(SCORING_FEATURE_HEADER), [
+            ...answer.source.plays,
+            answer.source.currentPlay
+          ])
+        )
+          throw updateRequired('Update TeamStation to replay this game.')
         res.json(answer)
         return
       }

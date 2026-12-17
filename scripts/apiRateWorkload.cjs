@@ -24,6 +24,9 @@ const { insertFixtureUsers } = require(
 )
 const { createSession } = require(path.join(root, 'src/server/auth/sessions'))
 const { userIdOfGumbo } = require(path.join(root, 'src/common/userId'))
+const { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } = require(
+  path.join(root, 'src/common/gameSocket')
+)
 const { CachingClient } = require(path.join(root, 'src/app/sync/cachingClient'))
 const { openCacheStore } = require(path.join(root, 'src/app/sync/cacheStore'))
 const { nodeSqliteExecutor } = require(
@@ -197,6 +200,9 @@ function reader(base, token, ip, journey) {
       headers: {
         'x-forwarded-for': ip,
         'x-fixture-journey': journey,
+        // The protocol the app names: a read of a game's plays without it is
+        // refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         ...(token ? { authorization: 'Bearer ' + token } : {}),
         ...(body ? { 'content-type': 'application/json' } : {})
       },

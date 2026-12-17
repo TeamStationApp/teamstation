@@ -15,6 +15,8 @@ import { tagTargets } from '../../common/eventTags'
 import { GAME_SOCKET_PROTOCOL, PROTOCOL_HEADER } from '../../common/gameSocket'
 import type { GumboPlay } from '../../common/gumboPlay'
 import { makeId } from '../../common/ids'
+import type { ScoringAction } from '../../common/scoring/actions'
+import { nextDecision } from '../../common/scoring/rules'
 import { ScoringSession } from '../../common/scoring/session'
 import { setupOf } from '../../common/scoring/state'
 import {
@@ -349,6 +351,124 @@ describe('the outbox against the server', function () {
       } finally {
         peer.close()
         await a.client.sessionRefused()
+        await b.client.sessionRefused()
+      }
+    })
+
+  for (const choice of [true, false])
+    it(`holds a fold-6 queued save only where a third-out fielder's choice was scored (${choice ? 'choice' : 'none'})`, async () => {
+      const context = await addScorableTeams(f.h.db, {
+        home: 'Owls',
+        away: 'Gulls'
+      })
+      const gameId = await addGame(f.h.db, {
+        homeTeamId: context.teams.home.id,
+        awayTeamId: context.teams.away.id,
+        startAt: new Date()
+      })
+      const ownDir = mkdtempSync(join(dir, 'fold-six-'))
+      const first = phoneOn(f, ownDir)
+      let a = first
+      const b = phoneOn(f, mkdtempSync(join(dir, 'fold-six-peer-')))
+      let peer: ScoringSession | undefined
+      let ours: ScoringSession | undefined
+      let firstRefused = false
+      // Every client this test opens is closed, whichever assertion fails.
+      try {
+        const open = async (client: CachingClient): Promise<ScoringSession> =>
+          await ScoringSession.open(
+            {
+              load: async id => await client.gameEvents(id),
+              save: async (id, change) =>
+                await client.saveGameEvents(id, change)
+            },
+            gameId,
+            { gamePk: gameId, ...context },
+            { setTimer: () => null, clearTimer: () => undefined }
+          )
+        const scorer = await open(b.client)
+        peer = scorer
+        const take = (action: ScoringAction): void => {
+          expect(
+            scorer.apply(action).problems,
+            JSON.stringify(action)
+          ).deep.equals([])
+          if (nextDecision(scorer.state) === 'close')
+            expect(
+              scorer.apply({ type: 'gameFlow', kind: 'closePlay' }).problems
+            ).deep.equals([])
+        }
+        const ball: ScoringAction = { type: 'pitch', call: 'B' }
+        const strike: ScoringAction = { type: 'pitch', call: 'C' }
+        // A walk and two strikeouts: two out, a runner on first.
+        for (const action of [ball, ball, ball, ball]) take(action)
+        for (const action of [strike, strike, strike, strike, strike, strike])
+          take(action)
+        if (choice) {
+          // A fielder's choice to short: the batter safe at first, the runner
+          // forced at second for the third out.
+          const line = peer.state.liveData.linescore
+          const runner = line.offense.first!.id
+          const batter = line.offense.batter!.id
+          const defense = peer.state.liveData.boxscore.teams.home.defense
+          take({ type: 'ballInPlay', contact: 'swing', fielder: defense.SS! })
+          take({ type: 'result', eventType: 'fielders_choice' })
+          take({ type: 'runnerMovement', runner: batter, to: '1B' })
+          take({
+            type: 'runnerMovement',
+            runner,
+            to: '2B',
+            out: true,
+            fielders: [defense.SS!, defense['2B']!]
+          })
+          expect(peer.state.liveData.linescore.isTopInning).equals(false)
+        }
+        await peer.flush()
+        await a.client.game(gameId)
+        await a.client.roster(context.teams.home.id)
+        await a.client.roster(context.teams.away.id)
+        ours = await open(a.client)
+        a.transport.held = true
+        expect(ours.apply(ball).problems).deep.equals([])
+        await ours.flush()
+        expect((await a.client.outboxSummary()).count).equals(1)
+        ours.close()
+        ours = undefined
+        await a.client.sessionRefused()
+        firstRefused = true
+        // The save was queued by a build that folds plays as fold 6 did.
+        const file = nodeSqliteExecutor(
+          join(ownDir, cacheFileName(userIdOfGumbo(101), f.h.origin))
+        )
+        try {
+          file.db.exec(
+            "UPDATE outbox SET fold_version = 6, body = json_remove(body, '$.scoringBase', '$.scoringMutation', '$.scoringHistory')"
+          )
+        } finally {
+          await file.close()
+        }
+        const before = await b.client.gameEvents(gameId)
+        a = phoneOn(f, ownDir)
+        a.client.wakeOutbox(true)
+        await a.client.drainOutbox()
+        const summary = await a.client.outboxSummary()
+        const sent = a.transport.posts.filter(post =>
+          post.path.endsWith('/events')
+        )
+        if (choice) {
+          expect(summary.count).equals(1)
+          expect(summary.games[gameId]?.state).equals('parked')
+          expect(sent).length(0)
+          expect(await b.client.gameEvents(gameId)).deep.equals(before)
+        } else {
+          expect(summary.count).equals(0)
+          expect(sent.map(post => post.status)).deep.equals([200])
+        }
+      } finally {
+        ours?.close()
+        peer?.close()
+        if (!firstRefused) await first.client.sessionRefused()
+        if (a !== first) await a.client.sessionRefused()
         await b.client.sessionRefused()
       }
     })

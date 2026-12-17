@@ -7,6 +7,10 @@ import { join } from 'node:path'
 import { expect } from 'chai'
 
 import { dictationModelOf } from '../../../../src/common/api'
+import {
+  GAME_SOCKET_PROTOCOL,
+  PROTOCOL_HEADER
+} from '../../../../src/common/gameSocket'
 import { ONE_CATEGORY_AT_A_TIME } from '../../../../src/common/scoring/rosterCommands'
 import {
   SCORING_FEATURE_HEADER,
@@ -151,7 +155,13 @@ async function storedLog(
   const read = async (path: string): Promise<any> =>
     await (
       await fetch(`${api}/games/${gameId}/${path}`, {
-        headers: { cookie: `ts_session=${encodeURIComponent(token)}` }
+        headers: {
+          cookie: `ts_session=${encodeURIComponent(token)}`,
+          // The records this checkout's app reads, and its protocol: the
+          // events read is refused to an older app's.
+          [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+          [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+        }
       })
     ).json()
   const events = await read('events')
@@ -1243,7 +1253,9 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       headers: {
         cookie: `ts_session=${encodeURIComponent(token)}`,
         // The records this checkout's app reads; without it a newer record is refused.
-        [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+        [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+        // Its protocol; without it the read is refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       }
     })
     const body = (await response.json()) as {
@@ -1451,7 +1463,9 @@ export function lineupScreen(ctx: HarnessContext): Suite {
       headers: {
         cookie: `ts_session=${encodeURIComponent(token)}`,
         // The records this checkout's app reads; without it a newer record is refused.
-        [SCORING_FEATURE_HEADER]: SCORING_FEATURES
+        [SCORING_FEATURE_HEADER]: SCORING_FEATURES,
+        // Its protocol; without it the read is refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
       }
     })
     const body = (await response.json()) as {

@@ -158,12 +158,66 @@ describe('scoring record versions at the events route', () => {
             }
           )
           expect(
-            await request(db, 'GET', SCORING_FEATURES, undefined, 'playback', 4)
+            await request(db, 'GET', SCORING_FEATURES, undefined, 'playback')
           ).deep.equals(answer)
         }
       )
       statisticsCall.mock.restore()
     }
+  })
+  it('refuses an events or playback read below protocol 7 before reading the game, and answers one at 7', async () => {
+    expect(GAME_SOCKET_PROTOCOL).equals(7)
+    mock.method(eventTags, 'eventTagsNeedRepair', async () => false)
+    mock.method(
+      naming,
+      'namedScoringGame',
+      async (_db: unknown, stored: unknown) => ({
+        game: stored,
+        names: { digest: 'names' }
+      })
+    )
+    const scopes = mock.method(access, 'visibleScopes', async () => ({
+      isAdmin: true
+    }))
+    const answer = { source: { plays: [final], currentPlay: null } }
+    const statisticsCall = mock.method(
+      statistics,
+      'gameStatistics',
+      async () => answer
+    )
+    let queries = 0
+    await withQueryReplies(
+      query => {
+        queries++
+        if (query.sql.includes('from "events"'))
+          return [{ id: 'final', gameId: 'g1', gumbo: final }]
+        if (query.sql.includes('from "games"')) return [row]
+        return []
+      },
+      async db => {
+        for (const resource of ['events', 'playback'] as const)
+          await assert.rejects(
+            request(db, 'GET', SCORING_FEATURES, undefined, resource, 6),
+            { status: 503, message: /Update TeamStation to replay/ }
+          )
+        // Refused on the header alone: nothing was read.
+        expect(queries).equals(0)
+        expect(scopes.mock.callCount()).equals(0)
+        expect(statisticsCall.mock.callCount()).equals(0)
+        const events = (await request(
+          db,
+          'GET',
+          SCORING_FEATURES,
+          undefined,
+          'events',
+          7
+        )) as { plays: Array<{ gumbo: GumboPlay }> }
+        expect(events.plays.map(play => play.gumbo)).deep.equals([final])
+        expect(
+          await request(db, 'GET', SCORING_FEATURES, undefined, 'playback', 7)
+        ).deep.equals(answer)
+      }
+    )
   })
   for (const [features, stored, supported] of [
     [previous, final, false],

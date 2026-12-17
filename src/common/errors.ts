@@ -145,6 +145,16 @@ export const forbidden = (
 export const updateRequired = (message: string): HttpError =>
   new HttpError('unavailable', message, { reason: 'updateRequired' })
 
+/**
+ * A replay of a game's stored actions refused to a build whose fold is older
+ * than the game needs: an `unavailable` whose reason is not `updateRequired`,
+ * so an older build that reads a game in the background (its offline set)
+ * fails that one read and keeps the rest of the app, with no update notice.
+ * Its saves still get `updateRequired`.
+ */
+export const replayOutdated = (message: string): HttpError =>
+  new HttpError('unavailable', message, { reason: 'replayOutdated' })
+
 /** A chat refusal for somebody who has given no age (`ageRequired`). */
 export function isAgeRequired(error: unknown): boolean {
   if (!(error instanceof HttpError) || error.code !== 'forbidden') return false

@@ -19,7 +19,11 @@ import { brotliDecompressSync, gunzipSync, inflateSync } from 'node:zlib'
 import { Agent, buildConnector, type Dispatcher } from 'undici'
 import { WebSocket } from 'ws'
 
-import { asPostedEdits, type PostedEdits } from '../../src/common/api'
+import {
+  asPostedEdits,
+  liveEventsBody,
+  type PostedEdits
+} from '../../src/common/api'
 import {
   GAME_SOCKET_PROTOCOL,
   PROTOCOL_HEADER,
@@ -297,12 +301,12 @@ export async function request(
       method,
       headers: {
         authorization: `Bearer ${account.token}`,
+        // Every request, as the app sends it: a read of a game's plays
+        // without it is refused as an older app's.
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL),
         ...(options.body === undefined
           ? {}
-          : {
-              'content-type': 'application/json',
-              [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
-            })
+          : { 'content-type': 'application/json' })
       },
       body:
         options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -552,21 +556,9 @@ export function httpStore(
           {
             route: '/games/:id/events',
             tally,
-            body: {
-              mode: 'live',
-              source: { system: 'teamstation' },
-              plays: change.plays,
-              remove: change.remove,
-              ...(change.currentPlay === undefined
-                ? {}
-                : { currentPlay: change.currentPlay }),
-              ...(change.lineupsBase === undefined
-                ? {}
-                : { lineupsBase: change.lineupsBase }),
-              ...(change.generation === undefined
-                ? {}
-                : { generation: change.generation })
-            }
+            // The body the app posts, built by the app's own function, so it
+            // carries the scoring base and every field the server requires.
+            body: liveEventsBody(change)
           }
         )
       } catch (error) {

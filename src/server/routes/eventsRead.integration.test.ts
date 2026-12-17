@@ -164,7 +164,10 @@ describe('reading a game without taking its row', function () {
 
   const read = async (id: string): Promise<Read> => {
     const response = await fetch(`${base}/games/${id}/events`, {
-      headers: { authorization: `Bearer ${TOKEN}` }
+      headers: {
+        authorization: `Bearer ${TOKEN}`,
+        [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+      }
     })
     const body = (await response.json()) as Omit<Read, 'status'>
     return { ...body, status: response.status }
@@ -387,7 +390,12 @@ describe('reading a game without taking its row', function () {
       const { port } = counted.address() as AddressInfo
       const response = await fetch(
         `http://127.0.0.1:${port}/api/v1/games/${id}/events`,
-        { headers: { authorization: `Bearer ${TOKEN}` } }
+        {
+          headers: {
+            authorization: `Bearer ${TOKEN}`,
+            [PROTOCOL_HEADER]: String(GAME_SOCKET_PROTOCOL)
+          }
+        }
       )
       const body = (await response.json()) as Omit<Read, 'status'>
       expect(response.status).equals(200)
