@@ -3350,7 +3350,16 @@ export default defineHarness({
   costUsd: 0,
   minutes: 12,
   guards: [],
-  faults: [],
+  faults: [
+    'api-500',
+    'api-hang',
+    'api-garbage',
+    'wrong-data',
+    'missing-font',
+    'layout-shift',
+    'hidden-element',
+    'blank-screen'
+  ],
   manual: false,
   sendsNoMail: true,
   quarantine: {
