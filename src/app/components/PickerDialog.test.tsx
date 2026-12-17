@@ -6,6 +6,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native'
 
 import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import { PickerDialog } from './PickerDialog'
+import { EXIT_MS, stateMotion } from './stateMotion'
 
 let root: Root | undefined
 
@@ -140,5 +141,78 @@ describe('the picker dialog', function () {
     const fibers = drawn()
     expect(widest(fibers)).equals(getTheme().rem(28))
     await close(fibers)
+  })
+
+  it('scales from its centre over a fading backdrop, and stays drawn while it leaves', async function () {
+    let shut: () => void = () => undefined
+    function Kept(): React.ReactElement {
+      const [open, setOpen] = useState(true)
+      shut = () => {
+        setOpen(false)
+      }
+      return (
+        <PickerDialog
+          visible={open}
+          onClose={() => {
+            setOpen(false)
+          }}
+        >
+          <Text testID="picked">A calendar</Text>
+        </PickerDialog>
+      )
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => {
+      root!.render(
+        <ThemeProvider>
+          <Kept />
+        </ThemeProvider>
+      )
+      await new Promise(resolve => setTimeout(resolve, 15))
+    })
+    const dialog = drawn().find(
+      one => one.memoizedProps?.accessibilityViewIsModal === true
+    )
+    // The body scales in and out; under Reduce Motion, which the test page
+    // prefers, it fades instead.
+    const name = (one: unknown): string =>
+      (one as { constructor: { name: string } }).constructor.name.replace(
+        /^_/,
+        ''
+      )
+    expect(name(dialog?.memoizedProps?.entering)).equals('FadeIn')
+    expect(name(dialog?.memoizedProps?.exiting)).equals('FadeOut')
+    expect(name(stateMotion(false).zoomIn)).equals('ZoomIn')
+    expect(name(stateMotion(false).zoomOut)).equals('ZoomOut')
+    // Closing takes the body away at the tap, and the modal under it once
+    // the body has had its exit.
+    await act(async () => {
+      shut()
+      await new Promise(resolve => setTimeout(resolve, 15))
+    })
+    const modal = (): Fiber | undefined => {
+      const found: Fiber[] = []
+      const visit = (one: Fiber | null): void => {
+        for (let child = one; child != null; child = child.sibling) {
+          found.push(child)
+          visit(child.child)
+        }
+      }
+      const key = Object.keys(host).find(one =>
+        one.startsWith('__reactContainer')
+      )!
+      visit((host as unknown as Record<string, Fiber>)[key])
+      return found.find(
+        one => typeof one.memoizedProps?.onRequestClose === 'function'
+      )
+    }
+    expect(modal()?.memoizedProps?.visible).equals(true)
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
+    expect(modal()?.memoizedProps?.visible).equals(false)
+    expect(document.body.textContent).not.contains('A calendar')
   })
 })

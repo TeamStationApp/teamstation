@@ -2,14 +2,16 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { AccessibilityInfo } from 'react-native'
 
 import type {
   SearchGroupResult,
   SearchPersonResult
 } from '../../common/search/types'
 import { userIdOfGumbo } from '../../common/userId'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { getTheme, ThemeProvider } from '../theme/ThemeContext'
 import {
+  clearOf,
   FOLLOW_HEIGHT_REM,
   FOLLOW_SLOP,
   kindLabel,
@@ -18,6 +20,8 @@ import {
   resultLines,
   SearchResultRow
 } from './SearchResultRow'
+import { REDUCED_MS } from './stateMotion'
+import { resetMotionPreference } from './useMotionPreference'
 
 let root: Root | undefined
 afterEach(async () => {
@@ -469,7 +473,7 @@ describe('a search result row', function () {
     expect(calls).deep.equals(['add', 'add', 'remove'])
   })
 
-  it('SR4: draws a keyboard pick in the pressed fill, marked selected', async function () {
+  it('SR4: draws a keyboard pick in the pressed fill, fading in and out, marked selected', async function () {
     const draw = async (selected: boolean): Promise<void> => {
       await act(async () => {
         root!.render(
@@ -488,11 +492,37 @@ describe('a search result row', function () {
     await draw(false)
     const target = (): HTMLElement => control('Mike Trout, Demo Hawks')!
     expect(target().getAttribute('aria-selected')).equals(null)
-    const rest = getComputedStyle(target()).backgroundColor
+    const fill = (): string => getComputedStyle(target()).backgroundColor
+    const lit = getTheme().highlightRowActiveBackground
+    const wait = async (ms: number): Promise<void> => {
+      await act(async () => {
+        await new Promise(resolve => setTimeout(resolve, ms))
+      })
+    }
+    // At rest the fill is the pick's colour with no alpha, so it fades in
+    // as its own hue.
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+    expect(lit).equals('#EDF2E7')
     await draw(true)
     expect(target().getAttribute('aria-selected')).equals('true')
-    expect(getComputedStyle(target()).backgroundColor).not.equals(rest)
-    expect(getComputedStyle(target()).backgroundColor).not.equals('')
+    // A few frames in it is part way, not swapped at once.
+    await wait(40)
+    expect(fill()).matches(/^rgba\(237, 242, 231, 0\.\d+\)$/)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgb(237, 242, 231)')
+    // And it fades out again when the pick moves on.
+    await draw(false)
+    await wait(REDUCED_MS + 80)
+    expect(fill()).equals('rgba(237, 242, 231, 0)')
+  })
+
+  it('reads a colour with no alpha for the fill to fade from', function () {
+    expect(clearOf('#EDF2E7')).equals('rgba(237, 242, 231, 0)')
+    expect(clearOf('#abc')).equals('rgba(170, 187, 204, 0)')
+    expect(clearOf('#11223344')).equals('rgba(17, 34, 51, 0)')
+    expect(clearOf('rgb(1, 2, 3)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('rgba(1,2,3,0.5)')).equals('rgba(1, 2, 3, 0)')
+    expect(clearOf('cream')).equals('transparent')
   })
 
   it('opens the result through its chevron row, with no X, when not choosing', async function () {
@@ -590,5 +620,84 @@ describe('a search result row', function () {
     expect(
       document.querySelector('[data-testid="search-result-name-rest"]')
     ).equals(null)
+  })
+
+  it('presses a row that only opens without animating it, and asks nothing of the motion preference', async function () {
+    /* eslint-disable @typescript-eslint/unbound-method -- restored below */
+    const query = AccessibilityInfo.isReduceMotionEnabled
+    const subscribe = AccessibilityInfo.addEventListener
+    /* eslint-enable @typescript-eslint/unbound-method */
+    let asked = 0
+    AccessibilityInfo.isReduceMotionEnabled = async () => {
+      asked++
+      return false
+    }
+    AccessibilityInfo.addEventListener = () => {
+      asked++
+      return { remove: () => undefined }
+    }
+    resetMotionPreference()
+    try {
+      const opened: string[] = []
+      await mount(
+        <SearchResultRow
+          result={{ ...team, associations: '' }}
+          accessibilityLabel="Open Demo Hawks"
+          onPress={result => opened.push(result.name)}
+        />
+      )
+      const open = control('Open Demo Hawks')!
+      expect(asked).equals(0)
+      expect(open.getAttribute('aria-selected')).equals(null)
+      // At rest it draws no fill at all, not a clear one waiting to fade.
+      expect(getComputedStyle(open).backgroundColor).not.equals(
+        'rgba(237, 242, 231, 0)'
+      )
+      await act(async () => {
+        open.click()
+      })
+      // The handler is given the row's result, so a list passes one for all.
+      expect(opened).deep.equals(['Demo Hawks'])
+    } finally {
+      AccessibilityInfo.isReduceMotionEnabled = query
+      AccessibilityInfo.addEventListener = subscribe
+      resetMotionPreference()
+    }
+  })
+
+  it('draws again only when what it shows changes', async function () {
+    let reads = 0
+    const watched = new Proxy(team, {
+      get(target, key, receiver) {
+        if (key === 'name') reads++
+        return Reflect.get(target, key, receiver) as unknown
+      }
+    })
+    const open = (): void => undefined
+    const toggle = (): void => undefined
+    const draw = async (follow: 'follow' | 'following'): Promise<void> => {
+      await act(async () => {
+        root!.render(
+          <ThemeProvider>
+            <SearchResultRow
+              result={watched}
+              accessibilityLabel="Open Demo Hawks"
+              onPress={open}
+              follow={follow}
+              onToggleFollow={toggle}
+            />
+          </ThemeProvider>
+        )
+      })
+    }
+    await mount(<></>)
+    await draw('follow')
+    expect(reads).greaterThan(0)
+    // The same props, as a keystroke elsewhere on the screen gives it.
+    reads = 0
+    await draw('follow')
+    expect(reads).equals(0)
+    await draw('following')
+    expect(reads).greaterThan(0)
   })
 })

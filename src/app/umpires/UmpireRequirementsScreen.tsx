@@ -24,11 +24,15 @@ import {
 import { Badge } from '../components/Badge'
 import { PickerDialog } from '../components/PickerDialog'
 import { useSceneReveals } from '../components/sceneShown'
-import { useMotionPreference } from '../components/useMotionPreference'
+import { useHeld, useLagged, useStateMotion } from '../components/stateMotion'
 import { Wheel } from '../components/Wheel'
 import { lstrings, sprintf } from '../locales/strings'
 import { RosterDrag, RosterDragGroup, RosterGrip } from '../scoring/RosterDrag'
-import { useRosterPageScroll } from '../scoring/RosterDragContext'
+import {
+  type RosterPageScroll,
+  useRosterPageHeld,
+  useRosterPageScroll
+} from '../scoring/RosterDragContext'
 import { useTheme } from '../theme/ThemeContext'
 import {
   UmpireError,
@@ -54,41 +58,105 @@ export function moveSeason<T>(list: T[], from: number, to: number): T[] {
 }
 
 /**
- * A season's drag handle, left of its icon in reorder mode. It slides in
- * from no width and fades in, or is simply there under Reduce Motion.
+ * A season row in reorder mode, its drag handle left of its icon. The grip
+ * slides in from the left and fades in as reorder mode starts, and the row
+ * slides right to make room for it; both slide back out as it ends. Under
+ * Reduce Motion the grip only fades. The grip's slot keeps its width: only
+ * transforms move, so no frame lays the season rows out again.
  */
-function SeasonGrip({
+function SeasonGripRow({
   label,
   color,
-  reduced
+  shown,
+  reduced,
+  testID,
+  background,
+  children
 }: {
   label: string
   color: string
+  /** Whether reorder mode is on: off, the grip slides away. */
+  shown: boolean
   reduced: boolean
+  testID: string
+  background: string
+  children: React.ReactNode
 }): React.ReactElement {
-  const shown = useSharedValue(reduced ? 1 : 0)
+  // 0 with the grip out of sight left of the row, 1 with it in its slot.
+  const slide = useSharedValue(reduced ? 1 : 0)
+  const opacity = useSharedValue(0)
   useEffect(() => {
-    shown.value = reduced ? 1 : withTiming(1, { duration: 200 })
-  }, [reduced, shown])
-  const style = useAnimatedStyle(() => ({
-    width: GRIP_WIDTH * shown.value,
-    opacity: shown.value
+    const duration = shown ? 200 : 160
+    slide.value = reduced ? 1 : withTiming(shown ? 1 : 0, { duration })
+    opacity.value = withTiming(shown ? 1 : 0, {
+      duration: reduced ? 120 : duration
+    })
+  }, [shown, reduced, slide, opacity])
+  const gripStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ translateX: -GRIP_WIDTH * (1 - slide.value) }]
+  }))
+  // The row starts where a plain row stands, over the grip's slot.
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: -GRIP_WIDTH * (1 - slide.value) }]
   }))
   return (
-    <Animated.View
-      style={[
-        {
-          alignSelf: 'stretch',
-          justifyContent: 'center',
-          overflow: 'hidden',
-          paddingLeft: 16,
-          paddingVertical: 10
-        },
-        style
-      ]}
+    <View
+      testID={testID}
+      style={{
+        flexDirection: 'row',
+        backgroundColor: background,
+        overflow: 'hidden'
+      }}
     >
-      <RosterGrip label={label} color={color} />
-    </Animated.View>
+      <Animated.View
+        style={[
+          {
+            width: GRIP_WIDTH,
+            alignSelf: 'stretch',
+            justifyContent: 'center',
+            paddingLeft: 16,
+            paddingVertical: 10
+          },
+          gripStyle
+        ]}
+      >
+        <RosterGrip label={label} color={color} />
+      </Animated.View>
+      <Animated.View
+        style={[
+          { flex: 1, minWidth: 0, backgroundColor: background },
+          rowStyle
+        ]}
+      >
+        {children}
+      </Animated.View>
+    </View>
+  )
+}
+
+/**
+ * The page's `Screen`, which holds still while a season is held. Only this
+ * re-renders at a lift and a drop; the page's content is passed down as is.
+ */
+function SeasonPage({
+  page,
+  children
+}: {
+  page: RosterPageScroll
+  children: React.ReactNode
+}): React.ReactElement {
+  const held = useRosterPageHeld(page)
+  const { ref, onLayout, onContentSizeChange } = page.scrollProps
+  return (
+    <Screen
+      scrollRef={ref}
+      onLayout={onLayout}
+      onContentSizeChange={onContentSizeChange}
+      scrollEnabled={!held}
+    >
+      {children}
+    </Screen>
   )
 }
 
@@ -107,7 +175,8 @@ export function UmpireRequirementsScreen({
 }): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
-  const reduced = useMotionPreference()
+  const motion = useStateMotion()
+  const reduced = motion.reducedMotion
   // The page, which scrolls the season list with it.
   const page = useRosterPageScroll('umpire-requirements-page')
   const { error, busy, run, live } = useUmpireWork(league)
@@ -122,6 +191,8 @@ export function UmpireRequirementsScreen({
   const [picker, setPicker] = useState<
     'level' | { typeId: string; count: 'required' | 'optional' }
   >()
+  // Kept drawn while its dialog scales away after Done or a tap outside.
+  const shownPicker = useHeld(picker)
   const pickerGeneration = useRef(0)
   const pickerRevision = pickerGeneration.current
   const changePicker = (next: typeof picker): void => {
@@ -166,6 +237,9 @@ export function UmpireRequirementsScreen({
   }, [client, league, live, run, firstSeasonId, reveals])
   const editing = seasonIds != null
   const reordering = order != null
+  // The rows are drawn for dragging once the checkboxes have faded out, and
+  // drawn plain again once the grips have slid away (`ui-state-animation`).
+  const dragRows = useLagged(reordering)
   const sortable = !editing && seasons.length >= 2
   const shownSeasons =
     order ?? seasons.filter(season => !editing || seasonIds.includes(season.id))
@@ -200,24 +274,26 @@ export function UmpireRequirementsScreen({
           </View>
         }
         end={
-          editing || reordering ? undefined : (
-            <Checkbox
-              hideLabel
-              label={`Select ${season.name}`}
-              checked={selected.includes(season.id)}
-              onPress={() => {
-                setSelected(ids =>
-                  ids.includes(season.id)
-                    ? ids.filter(id => id !== season.id)
-                    : [...ids, season.id]
-                )
-              }}
-            />
+          editing || reordering || dragRows ? undefined : (
+            <Animated.View entering={motion.entering} exiting={motion.exiting}>
+              <Checkbox
+                hideLabel
+                label={`Select ${season.name}`}
+                checked={selected.includes(season.id)}
+                onPress={() => {
+                  setSelected(ids =>
+                    ids.includes(season.id)
+                      ? ids.filter(id => id !== season.id)
+                      : [...ids, season.id]
+                  )
+                }}
+              />
+            </Animated.View>
           )
         }
       />
     )
-    if (!reordering) return <View key={season.id}>{row}</View>
+    if (!dragRows) return <View key={season.id}>{row}</View>
     return (
       <RosterDrag
         key={season.id}
@@ -247,44 +323,29 @@ export function UmpireRequirementsScreen({
           )
         }}
       >
-        <View
+        <SeasonGripRow
           testID={`season-priority-row-${season.id}`}
-          style={{
-            flexDirection: 'row',
-            backgroundColor: theme.cardBackgroundColor
-          }}
+          background={theme.cardBackgroundColor}
+          label={sprintf(
+            lstrings.umpire_season_priority_drag_named,
+            season.name
+          )}
+          color={theme.secondaryTextColor}
+          shown={reordering}
+          reduced={reduced}
         >
-          <SeasonGrip
-            label={sprintf(
-              lstrings.umpire_season_priority_drag_named,
-              season.name
-            )}
-            color={theme.secondaryTextColor}
-            reduced={reduced}
-          />
-          <View style={{ flex: 1, minWidth: 0 }}>{row}</View>
-        </View>
+          {row}
+        </SeasonGripRow>
       </RosterDrag>
     )
   }
-  const {
-    ref: pageRef,
-    onLayout: handlePageLayout,
-    onContentSizeChange: handlePageContentSize,
-    scrollEnabled: pageScrolls
-  } = page.scrollProps
   const list = (
     <ListCard testID="season-priority-list">
       {shownSeasons.map(seasonRow)}
     </ListCard>
   )
   return (
-    <Screen
-      scrollRef={pageRef}
-      onLayout={handlePageLayout}
-      onContentSizeChange={handlePageContentSize}
-      scrollEnabled={pageScrolls}
-    >
+    <SeasonPage page={page}>
       <View style={s.listPage}>
         <UmpireHeading>
           {editing
@@ -383,78 +444,90 @@ export function UmpireRequirementsScreen({
             />
           </>
         )}
-        {reordering ? (
+        {dragRows ? (
           <RosterDragGroup pageScroll={page}>{list}</RosterDragGroup>
         ) : (
           list
         )}
         {reordering && (
-          <Button
-            label={lstrings.umpire_season_priority_save}
-            accessibilityLabel={lstrings.umpire_season_priority_save_named}
-            disabled={busy}
-            testID="season-priority-save"
+          <Animated.View
+            entering={motion.entering}
+            exiting={motion.exiting}
             style={{ alignSelf: 'flex-start' }}
-            onPress={() => {
-              const ids = order.map(season => season.id)
-              run(async () => {
-                const saved = await client.setUmpireSeasonPriority(league, ids)
-                if (live()) {
-                  setSeasons(saved)
-                  setOrder(undefined)
-                }
-              })
-            }}
-          />
+          >
+            <Button
+              label={lstrings.umpire_season_priority_save}
+              accessibilityLabel={lstrings.umpire_season_priority_save_named}
+              disabled={busy}
+              testID="season-priority-save"
+              style={{ alignSelf: 'flex-start' }}
+              onPress={() => {
+                const ids = order.map(season => season.id)
+                run(async () => {
+                  const saved = await client.setUmpireSeasonPriority(
+                    league,
+                    ids
+                  )
+                  if (live()) {
+                    setSeasons(saved)
+                    setOrder(undefined)
+                  }
+                })
+              }}
+            />
+          </Animated.View>
         )}
         {!editing && !reordering && selected.length > 0 && (
-          <TextWidthButton
-            label="Next"
-            color="#1565C0"
-            onPress={() => {
-              onNext(selected)
-            }}
-          />
+          <Animated.View entering={motion.entering} exiting={motion.exiting}>
+            <TextWidthButton
+              label="Next"
+              color="#1565C0"
+              onPress={() => {
+                onNext(selected)
+              }}
+            />
+          </Animated.View>
         )}
-        {picker != null && (
+        {shownPicker != null && (
           <PickerDialog
+            visible={picker != null}
             onClose={() => {
               changePicker(undefined)
             }}
           >
             <Wheel
               label={
-                picker === 'level'
+                shownPicker === 'level'
                   ? 'Required umpire level'
-                  : countTitle(picker.typeId, picker.count)
+                  : countTitle(shownPicker.typeId, shownPicker.count)
               }
               options={
-                picker === 'level'
+                shownPicker === 'level'
                   ? levels.map((_, i) => i)
                   : [0, 1, 2, 3, 4, 5, 6]
               }
               value={
-                picker === 'level'
+                shownPicker === 'level'
                   ? Math.max(
                       0,
                       levels.findIndex(l => l.id === levelId)
                     )
-                  : (counts.find(c => c.typeId === picker.typeId)?.[
-                      picker.count
+                  : (counts.find(c => c.typeId === shownPicker.typeId)?.[
+                      shownPicker.count
                     ] ?? 0)
               }
               format={n =>
-                picker === 'level' ? (levels[n]?.name ?? '') : String(n)
+                shownPicker === 'level' ? (levels[n]?.name ?? '') : String(n)
               }
               width={220}
               onChange={n => {
                 if (pickerGeneration.current !== pickerRevision) return
-                if (picker === 'level') setLevelId(levels[n].id)
+                if (shownPicker === 'level') setLevelId(levels[n].id)
                 else
                   setCounts(held =>
                     held.map(c =>
-                      c.typeId === picker.typeId
-                        ? { ...c, [picker.count]: n }
+                      c.typeId === shownPicker.typeId
+                        ? { ...c, [shownPicker.count]: n }
                         : c
                     )
                   )
@@ -470,6 +543,6 @@ export function UmpireRequirementsScreen({
         )}
         <UmpireError error={error} />
       </View>
-    </Screen>
+    </SeasonPage>
   )
 }
