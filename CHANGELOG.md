@@ -20,6 +20,7 @@
 - added: League administrators can use a venue or field for scheduling without claiming it: a venue with one field has a Use this venue for scheduling switch, a venue with two or more has one on each field, and a field's screen has its own.
 - added: A venue's owners' games and practices take priority on its fields: another league's builds keep off them while free time is left and book over them only when none is, each such game's Info says which league booked over which, a game outside the owners' times for a field says so, and a league's times for a field it does not own start as a copy of the owners' times.
 - added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
+- added: Test infrastructure: a scenario switched off for a known app bug can be switched off on some surfaces only, and each run there finishes blocked naming the bug; phone playback's one-angle rows are switched off in Safari on iPhone until its seek bug is fixed
 - changed: Search with an API key answers as signed out: leagues, seasons and teams, no people
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
 - changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
@@ -36,8 +37,13 @@
 - changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
 - fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 - changed: Scoring: an app older than this release must update to save or replay a scored game, and an older TV app shows no game statistics; until then score on the web
+- changed: Test infrastructure: the phone playback tests judge the player's own picture (its frame counter, the angle name it shows and how it moves) and report a step whose start the screenshots could not see as not measured rather than as a pass or a fail
+- changed: Test infrastructure: the live grid tests start each game's cameras as one broadcast group, so every angle shares one start time; a board-overlay or display-lag row whose browser draws too few frames per second to judge is blocked as the test bench's shortfall, unless a check the frame rate cannot explain already failed
+- changed: Test infrastructure: the sponsors TV test is manual, a person at the TV confirms the logo, the highlight reel and the volume
+- changed: Test infrastructure: the screen goldens approved or accepted on evidence are pinned for the branch's rows
 - fixed: Scoring: a fielder's choice that makes the third out records the batter reaching base, so the game's player stats build
 - fixed: Imported games: a half ended after a steal of home keeps the steal and its run on the play
+- fixed: Test infrastructure: the watch playback test lines each camera's recording up at its own at-bat, and the correction window test reads each countdown edge on its own frame
 
 ## 1.6.0 (2026-12-11)
 
