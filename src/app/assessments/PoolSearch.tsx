@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  FlatList,
+  type FlatList,
   Platform,
   Text,
   type TextInput,
   type TextInputKeyPressEvent,
   View
 } from 'react-native'
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue
+} from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type { PoolCandidate } from '../../common/assessmentEnrollment'
@@ -15,11 +19,18 @@ import { SEARCH_TEXT_MAX, type SearchResult } from '../../common/search/types'
 import type { SearchSocketStatus } from '../../common/searchSocket'
 import { Button } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
 import { listGap } from '../components/listGap'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { RoundIconButton } from '../components/RoundIconButton'
 import { SEARCH_FIELD_HEIGHT, SearchField } from '../components/SearchField'
 import { SearchResultRow } from '../components/SearchResultRow'
+import {
+  EXIT_MS,
+  type StateMotion,
+  useLastDefined,
+  useStateMotion
+} from '../components/stateMotion'
 import { useSearchSocket } from '../hooks/searchSocketFactory'
 import { CANDIDATE_DEBOUNCE_MS } from '../hooks/useRosterCandidates'
 import { randomUuid } from '../stream/randomUuid'
@@ -100,6 +111,103 @@ interface Row {
   result: SearchResult
   choice: PoolChoice
   label: string
+}
+
+/**
+ * A row of the list as it comes and goes (`ui-state-animation`): one that
+ * joins a list already showing fades in, and one whose red X was pressed
+ * fades out where it is before the rows below move up into its place
+ * (`itemLayoutAnimation`).
+ */
+function PoolRow(props: {
+  motion: StateMotion
+  /** Joined a list already showing. */
+  fresh: boolean
+  /** Its removal is staged; it fades out, then the list lets it go. */
+  leaving: boolean
+  children: React.ReactNode
+}): React.ReactElement {
+  const { motion, fresh, leaving, children } = props
+  const shown = useSharedValue(1)
+  useEffect(() => {
+    // A row drawn whole stays as it is; nothing eases on mount.
+    if (leaving || shown.value !== 1)
+      shown.value = motion.timing(leaving ? 0 : 1)
+  }, [leaving, shown, motion])
+  const fade = useAnimatedStyle(() => ({ opacity: shown.value }))
+  // The entering fade and the leaving fade sit on separate views, so the
+  // layout animation never overwrites the opacity the row eases itself.
+  return (
+    <Animated.View entering={fresh ? motion.entering : undefined}>
+      <Animated.View
+        style={[fade, leaving && { pointerEvents: 'none' as const }]}
+      >
+        {children}
+      </Animated.View>
+    </Animated.View>
+  )
+}
+
+/**
+ * Save, whose fill moves between the idle grey (disabled, at half) and the
+ * score colour as the staged set changes: the enabled button fades in over
+ * the idle one on the UI thread, so the change eases rather than swapping.
+ * The idle face is drawn only to be seen; it is hidden from assistive tech
+ * and takes no touch.
+ */
+function SaveAction(props: {
+  changed: boolean
+  busy: boolean
+  onPress: () => void
+}): React.ReactElement {
+  const { changed, busy, onPress } = props
+  const theme = useTheme()
+  const motion = useStateMotion()
+  const on = useSharedValue(changed ? 1 : 0)
+  useEffect(() => {
+    on.value = motion.timing(changed ? 1 : 0)
+  }, [changed, on, motion])
+  const face = useAnimatedStyle(() => ({ opacity: on.value }))
+  return (
+    <View>
+      <View
+        aria-hidden
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{ pointerEvents: 'none' }}
+      >
+        <Button
+          compact
+          label="Save"
+          disabled
+          color={theme.idleActionColor}
+          onPress={() => undefined}
+        />
+      </View>
+      <Animated.View
+        style={[
+          {
+            position: 'absolute',
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+            pointerEvents: changed ? 'auto' : 'none'
+          },
+          face
+        ]}
+      >
+        <Button
+          compact
+          label="Save"
+          disabled={!changed || busy}
+          busy={busy}
+          color={theme.scoreActionColor}
+          onPress={onPress}
+        />
+      </Animated.View>
+    </View>
+  )
 }
 
 /** A pool route's row: a draft team's carries what Search draws it with. */
@@ -204,6 +312,7 @@ export function PoolSearch({
 }: Props): React.ReactElement {
   const s = useUmpireStyles()
   const theme = useTheme()
+  const motion = useStateMotion()
   const [query, setQuery] = useState('')
   const [createdCount, setCreatedCount] = useState(0)
   // The row the keyboard picked, an index into those shown.
@@ -224,6 +333,32 @@ export function PoolSearch({
     warning: RemovalWarning
     changes: PoolChanges
   } | null>(null)
+  // What the removal warning showed, kept while it closes.
+  const shownWarning = useLastDefined(warning)
+  // The create dialog stays drawn, so it scales away when it closes.
+  const shownCreating = useLastDefined(creating)
+  // Rows whose red X was pressed, drawn until they have faded out. Their
+  // removal is staged at the press; only the drawing lags.
+  const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set())
+  const leaveTimers = useRef(new Set<ReturnType<typeof setTimeout>>())
+  useEffect(() => {
+    const timers = leaveTimers.current
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }, [])
+  const leave = (id: string): void => {
+    setLeaving(old => new Set(old).add(id))
+    const timer = setTimeout(() => {
+      leaveTimers.current.delete(timer)
+      setLeaving(old => {
+        const kept = new Set(old)
+        kept.delete(id)
+        return kept
+      })
+    }, EXIT_MS)
+    leaveTimers.current.add(timer)
+  }
   const working = useRef(false)
   const generation = useRef(0)
   const text = query.trim().slice(0, SEARCH_TEXT_MAX)
@@ -377,7 +512,7 @@ export function PoolSearch({
       ...selected,
       ...[...staged.values()].map(change => change.choice)
     ])
-      if (!listed.has(choice.id) && isOn(choice.id))
+      if (!listed.has(choice.id) && (isOn(choice.id) || leaving.has(choice.id)))
         kept.set(choice.id, { ...choice, ...known.get(choice.id) })
   const rows = [
     ...[...kept.values()].map(choice =>
@@ -386,6 +521,16 @@ export function PoolSearch({
     ...found
   ]
   const pick = picked != null && picked < rows.length ? picked : null
+  // The list draws found rows or, with the field empty, those added. When it
+  // turns from one to the other the two cross-fade; within one, a row that
+  // joins it fades in. A list that has only just drawn fades in nothing.
+  const mode = text === '' ? 'added' : 'found'
+  const seen = useRef<{ mode: string; ids: ReadonlySet<string> } | null>(null)
+  const before = seen.current?.mode === mode ? seen.current.ids : null
+  const fresh = (id: string): boolean => before != null && !before.has(id)
+  useEffect(() => {
+    seen.current = { mode, ids: new Set(rows.map(row => row.choice.id)) }
+  })
   useEffect(() => {
     if (pick != null)
       list.current?.scrollToIndex({
@@ -517,95 +662,119 @@ export function PoolSearch({
           disabled={busy}
           onPress={onBack}
         />
-        <Button
-          compact
-          label="Save"
-          disabled={!changed || busy}
-          busy={busy}
-          color={changed ? theme.scoreActionColor : theme.idleActionColor}
-          onPress={save}
-        />
+        <SaveAction changed={changed} busy={busy} onPress={save} />
       </View>
       {search.inline}
-      {offline && text !== '' && (
+      {/* Each line grows in and collapses, and the list below moves with
+          it. */}
+      <Expanding gap={theme.rem(0.45)} open={offline && text !== ''}>
         <Text accessibilityRole="alert" style={s.hint}>
           Search needs a connection.
         </Text>
-      )}
-      {error !== '' && (
+      </Expanding>
+      <Expanding gap={theme.rem(0.45)} open={error !== ''}>
         <Text accessibilityRole="alert" style={s.error}>
           {error}
         </Text>
-      )}
-      <FlatList
-        ref={list}
-        testID="pool-search-list"
-        data={rows}
-        keyExtractor={row => row.choice.id}
-        initialNumToRender={12}
-        windowSize={5}
-        ItemSeparatorComponent={ROW_GAP}
-        keyboardDismissMode="on-drag"
-        onScrollBeginDrag={search.handleScrollBeginDrag}
-        keyboardShouldPersistTaps="handled"
-        onScrollToIndexFailed={({ index, averageItemLength }) => {
-          list.current?.scrollToOffset({
-            offset: index * averageItemLength,
-            animated: false
-          })
-        }}
+      </Expanding>
+      <Animated.View
+        key={mode}
+        entering={motion.entering}
+        exiting={motion.exiting}
         style={{ flex: 1 }}
-        ListHeaderComponent={
-          answered && text !== '' && found.length === 0 && error === '' ? (
-            <Text style={s.hint}>Nothing matches.</Text>
-          ) : undefined
-        }
-        renderItem={({ item: row, index }) => {
-          const on = isOn(row.choice.id)
-          return (
-            <SearchResultRow
-              result={row.result}
-              accessibilityLabel={row.label}
-              kindPill={false}
-              selected={index === pick}
-              disabled={busy}
-              onAdd={() => {
-                choose(row)
-              }}
-              remove={
-                on && (removable || !added.has(row.choice.id))
-                  ? {
-                      accessibilityLabel: 'Remove ' + row.choice.name,
-                      disabled: busy,
-                      onPress: () => {
-                        stage(row.choice, false)
-                      }
-                    }
-                  : undefined
-              }
-            />
-          )
-        }}
-        ListFooterComponent={
-          <>
-            {next != null && (
-              <Button
-                kind="text"
-                label="Show more"
-                busy={busy}
-                onPress={() => {
-                  act(more)
-                }}
-              />
-            )}
-            {search.clearance}
-          </>
-        }
-      />
+      >
+        <Animated.FlatList
+          ref={list}
+          testID="pool-search-list"
+          data={rows}
+          keyExtractor={row => row.choice.id}
+          // The rows below one that comes or goes move to their places.
+          itemLayoutAnimation={motion.layout}
+          // A list that has just drawn, or is going, moves as one.
+          skipEnteringExitingAnimations
+          // React Native's own FlatList default, which Reanimated's raises.
+          scrollEventThrottle={50}
+          initialNumToRender={12}
+          windowSize={5}
+          ItemSeparatorComponent={ROW_GAP}
+          keyboardDismissMode="on-drag"
+          onScrollBeginDrag={search.handleScrollBeginDrag}
+          keyboardShouldPersistTaps="handled"
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            list.current?.scrollToOffset({
+              offset: index * averageItemLength,
+              animated: false
+            })
+          }}
+          style={{ flex: 1 }}
+          ListHeaderComponent={
+            answered && text !== '' && found.length === 0 && error === '' ? (
+              <Text style={s.hint}>Nothing matches.</Text>
+            ) : undefined
+          }
+          renderItem={({ item: row, index }) => {
+            // Only a row the empty field lists for being added fades out
+            // when its X is pressed; one a search or the pool route lists
+            // stays, ready to add again.
+            const going =
+              mode === 'added' &&
+              !listed.has(row.choice.id) &&
+              leaving.has(row.choice.id) &&
+              !isOn(row.choice.id)
+            const on = isOn(row.choice.id) || going
+            return (
+              <PoolRow
+                motion={motion}
+                fresh={fresh(row.choice.id)}
+                leaving={going}
+              >
+                <SearchResultRow
+                  result={row.result}
+                  accessibilityLabel={row.label}
+                  kindPill={false}
+                  selected={index === pick}
+                  disabled={busy || going}
+                  onAdd={() => {
+                    choose(row)
+                  }}
+                  remove={
+                    on && (removable || !added.has(row.choice.id))
+                      ? {
+                          accessibilityLabel: 'Remove ' + row.choice.name,
+                          disabled: busy || going,
+                          onPress: () => {
+                            stage(row.choice, false)
+                            leave(row.choice.id)
+                          }
+                        }
+                      : undefined
+                  }
+                />
+              </PoolRow>
+            )
+          }}
+          ListFooterComponent={
+            <>
+              {next != null && (
+                <Button
+                  kind="text"
+                  label="Show more"
+                  busy={busy}
+                  onPress={() => {
+                    act(more)
+                  }}
+                />
+              )}
+              {search.clearance}
+            </>
+          }
+        />
+      </Animated.View>
       {search.dock}
-      {creating != null && onCreate != null && (
+      {shownCreating != null && onCreate != null && (
         <PlayerRegistrationDialog
           kind="create"
+          visible={creating != null}
           busy={busy}
           error={error}
           onClose={() => {
@@ -614,43 +783,56 @@ export function PoolSearch({
           }}
           onCreate={player => {
             act(async () => {
-              await onCreate(player, creating)
+              await onCreate(player, creating ?? shownCreating)
               setCreating(null)
               setCreatedCount(count => count + 1)
             })
           }}
         />
       )}
-      {warning != null && (
+      {shownWarning != null && (
         <PickerDialog
+          visible={warning != null}
           onClose={() => {
             if (!working.current) setWarning(null)
           }}
         >
           <DialogStack>
-            <UmpireHeading>{warning.warning.title}</UmpireHeading>
-            <Text style={s.text}>{warning.warning.message}</Text>
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              label="Remove"
-              color={theme.dangerColor}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await apply({
-                    ...warning.changes,
-                    confirmed: warning.warning.choices
+            <UmpireHeading>{shownWarning.warning.title}</UmpireHeading>
+            <Text style={s.text}>{shownWarning.warning.message}</Text>
+            {error !== '' && (
+              <Animated.Text
+                entering={motion.entering}
+                layout={motion.layout}
+                style={s.error}
+              >
+                {error}
+              </Animated.Text>
+            )}
+            <Animated.View layout={motion.layout}>
+              <Button
+                label="Remove"
+                color={theme.dangerColor}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await apply({
+                      ...shownWarning.changes,
+                      confirmed: shownWarning.warning.choices
+                    })
                   })
-                })
-              }}
-            />
-            <CancelAction
-              destructivePrimary
-              disabled={busy}
-              onPress={() => {
-                setWarning(null)
-              }}
-            />
+                }}
+              />
+            </Animated.View>
+            <Animated.View layout={motion.layout}>
+              <CancelAction
+                destructivePrimary
+                disabled={busy}
+                onPress={() => {
+                  setWarning(null)
+                }}
+              />
+            </Animated.View>
           </DialogStack>
         </PickerDialog>
       )}

@@ -12,6 +12,8 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { Expanding } from '../components/Expanding'
+import { EXIT_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { AssessmentEntry } from './AssessmentEntry'
 import { AssessmentResultsView } from './AssessmentResultsView'
@@ -656,6 +658,11 @@ describe('defining ratings from the keyboard and saving them directly', () => {
     expect(page()).contains('Rating type')
     await click('Decimal')
     expect(cellOf('A-type').getAttribute('aria-label')).eq('A type Decimal')
+    // The sheet has slid away, and its modal with it.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
+    expect(page()).not.contains('Rating type')
     cellOf('A-type').focus()
     expect(await key('A-type', 'Tab')).eq(true)
     expect(focusedCell()).eq('rubric-A-minimum')
@@ -730,6 +737,76 @@ describe('defining ratings from the keyboard and saving them directly', () => {
     expect(type.getAttribute('aria-disabled')).eq('true')
     cellOf('A-name').focus()
     expect(await key('A-name', 'Tab')).eq(false)
+  })
+  it('grows and collapses rows and problem lines, cross-fades type cells, and moves what is below (Q3)', async () => {
+    /** The nearest component above a node that was given a prop. */
+    const motionOf = (node: Element, name: string): string => {
+      const at = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+      let fiber = (node as unknown as Record<string, any>)[at]
+      while (fiber != null && fiber.memoizedProps?.[name] === undefined)
+        fiber = fiber.return
+      if (fiber == null) throw Error('Missing ' + name)
+      return (fiber.memoizedProps[name].constructor.name as string).replace(
+        /^_/,
+        ''
+      )
+    }
+    /** The `Expanding` a node is drawn in: whether it is open, and grew in. */
+    const expandingOf = (
+      node: Element
+    ): { open: boolean; appear?: boolean } => {
+      const at = Object.keys(node).find(k => k.startsWith('__reactFiber'))!
+      let fiber = (node as unknown as Record<string, any>)[at]
+      while (fiber != null && fiber.type !== Expanding) fiber = fiber.return
+      if (fiber == null) throw Error('Not in an Expanding')
+      return fiber.memoizedProps
+    }
+    await editor()
+    // Both halves of a row grow and collapse, each in its own Expanding,
+    // and what the screen first drew does not grow in.
+    for (const cell of ['A-name', 'A-description']) {
+      expect(expandingOf(cellOf(cell)).open, cell).eq(true)
+      expect(expandingOf(cellOf(cell)).appear, cell).eq(false)
+    }
+    // Min and Max sit in one slot that cross-fades with the Formula cell.
+    const slot = (cell: string): Element =>
+      cellOf(cell).closest('[data-testid]')!.parentElement!.parentElement!
+    expect(slot('A-minimum')).eq(slot('A-maximum'))
+    expect(slot('A-minimum').contains(cellOf('A-description'))).eq(false)
+    expect(motionOf(cellOf('A-minimum'), 'entering')).eq('FadeIn')
+    expect(motionOf(cellOf('A-minimum'), 'exiting')).eq('FadeOut')
+    // A problem line grows in under the rows.
+    await changeField('B minimum', '9')
+    const line = [
+      ...document.querySelectorAll<HTMLElement>('[role="button"]')
+    ].find(n => n.textContent?.startsWith('B · ') === true)!
+    expect(expandingOf(line).open).eq(true)
+    expect(expandingOf(line).appear).eq(true)
+    // Add rating grows a row in; Remove collapses it, still drawn until it
+    // has gone.
+    await click('Add rating')
+    expect(cellOf('E-name')).not.eq(null)
+    expect(expandingOf(cellOf('E-name')).appear).eq(true)
+    await click('Remove rating E')
+    expect(cellOf('E-name')).not.eq(null)
+    expect(expandingOf(cellOf('E-name')).open).eq(false)
+    expect(expandingOf(cellOf('E-description')).open).eq(false)
+    await wait(EXIT_MS + 120)
+    expect(document.querySelector('[data-testid="rubric-E-name"]')).eq(null)
+  })
+
+  it('says when every rating letter is in use, and adds no more (Q36)', async () => {
+    await editor()
+    for (let added = 0; !page().includes('All 26 rating letters'); added++) {
+      expect(added, 'rows added').lt(26)
+      await click('Add rating')
+    }
+    expect(cellOf('Z-name')).not.eq(null)
+    expect(button('Add rating').getAttribute('aria-disabled')).eq('true')
+    // Removing one frees its letter, and the line collapses.
+    await click('Remove rating Z')
+    await wait(EXIT_MS + 120)
+    expect(page()).not.contains('All 26 rating letters')
   })
 })
 
@@ -925,6 +1002,8 @@ describe('assessment rubric corrections and result filters', () => {
     await click('Text')
     expect(page()).contains('Correct the reference to A')
     await click('Remove rating E')
+    // Gone once it has collapsed.
+    await wait(EXIT_MS + 120)
     expect(document.querySelector('[aria-label="E name"]')).eq(null)
     await click('Save ratings')
     expect(saved).length(1)

@@ -119,6 +119,38 @@ async function reorderMode(web: WebSession, seasons = 3): Promise<void> {
       document.querySelectorAll('[data-roster-grip]').length === count,
     seasons
   )
+  // Each grip slides in from no width once the rows can be dragged: press
+  // one only where it has come to rest, its box the same for a few frames.
+  await web.page.evaluate(async () => {
+    // The grip's own box, and the width of the slot it slides in with.
+    const grips = (): Element[] => [
+      ...document.querySelectorAll('[data-roster-grip]')
+    ]
+    const slot = (grip: Element): number =>
+      grip.parentElement === null
+        ? 0
+        : grip.parentElement.getBoundingClientRect().width
+    const boxes = (): string =>
+      grips()
+        .map(grip => {
+          const box = grip.getBoundingClientRect()
+          return [box.x, box.y, box.width, box.height, slot(grip)].join(',')
+        })
+        .join(';')
+    const open = (): boolean => grips().every(grip => slot(grip) > 10)
+    const frame = async (): Promise<void> => {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    const deadline = Date.now() + 5000
+    let last = boxes()
+    let alike = 0
+    while ((alike < 5 || !open()) && Date.now() < deadline) {
+      await frame()
+      const now = boxes()
+      alike = now === last ? alike + 1 : 0
+      last = now
+    }
+  })
 }
 
 async function readMode(web: WebSession): Promise<void> {

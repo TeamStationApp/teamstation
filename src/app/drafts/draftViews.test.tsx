@@ -22,6 +22,7 @@ import {
   mountAssessment,
   nativeProp
 } from '../../test/assessmentUiHarness'
+import { EXIT_MS } from '../components/stateMotion'
 import { getTheme } from '../theme/ThemeContext'
 import { DraftImports } from './DraftImports'
 import { DraftMetrics } from './DraftMetrics'
@@ -254,6 +255,12 @@ describe('league draft screens', () => {
         target(id)!.click()
       })
     }
+    // An on/off setting is a switch: its own control takes the tap.
+    const toggle = async (id: string): Promise<void> => {
+      await act(async () => {
+        target(id)!.querySelector('input')!.click()
+      })
+    }
     const order = (): string =>
       [...document.querySelectorAll('[data-testid^="draft-pool-row-"]')]
         .map(el => el.getAttribute('data-testid')!.slice(-1))
@@ -271,10 +278,20 @@ describe('league draft screens', () => {
     await press('draft-sort-done')
     expect(order()).eq('102534')
     await press('draft-sort-options')
+    // The column is a switch, and each direction a value a tap turns over,
+    // which a screen reader hears with the row.
+    expect(
+      target('draft-age-column')!.querySelector('input')!.getAttribute('role')
+    ).eq('switch')
+    const direction = (label: string): HTMLElement | null =>
+      document.querySelector('[aria-label="' + label + '"]')
+    expect(direction('Secondary direction, Descending')).not.eq(null)
     await press('draft-sort-direction-2')
+    expect(direction('Secondary direction, Ascending')).not.eq(null)
+    expect(direction('Secondary direction, Descending')).eq(null)
     await press('draft-sort-direction-1')
     await press('draft-sort-direction-3')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await press('draft-sort-done')
     expect(order()).eq('320154')
     expect(target('draft-age-p0')).eq(null)
@@ -289,7 +306,7 @@ describe('league draft screens', () => {
     await click('Choose None')
     await press('draft-sort-field-1')
     await click('Choose League age')
-    await press('draft-age-column')
+    await toggle('draft-age-column')
     await act(async () => {
       nativeProp<() => void>(target('draft-sort-done')!, 'onRequestClose')()
     })
@@ -1950,6 +1967,10 @@ describe('draft setup lists', () => {
         data: { teamIds: ['comets'], proxyTeamIds: [] }
       }
     ])
+    // The removed team's row collapses away before it is gone.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, EXIT_MS + 30))
+    })
     expect(order()).deep.eq(['comets'])
   })
 
@@ -2012,6 +2033,10 @@ describe('draft setup lists', () => {
     expect(added('Owls')).eq(false)
     await click('Owls, Spring')
     await click('Remove Foxes')
+    // The removed row fades out where it is, then leaves the list.
+    expect(searchRows()).contains('Foxes')
+    await pause()
+    expect(searchRows()).not.contains('Foxes')
     expect(added('Owls')).eq(true)
     expect(added('Foxes')).eq(false)
     await click('Save')
