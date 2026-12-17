@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, ScrollView, Text, View } from 'react-native'
+import Animated from 'react-native-reanimated'
 
 import type { TeamStationClient } from '../../common/api'
 import type {
@@ -22,8 +23,11 @@ import {
   TextWidthButton
 } from '../components'
 import { CancelAction } from '../components/CancelAction'
+import { Expanding } from '../components/Expanding'
+import { MotionListCard } from '../components/MotionListCard'
 import { DialogStack, PickerDialog } from '../components/PickerDialog'
 import { useSceneShown } from '../components/sceneShown'
+import { useHeld, usePresence, useStateMotion } from '../components/stateMotion'
 import { TextField } from '../components/TextField'
 import { searchFieldOnTop } from '../screens/SearchFieldDock'
 import { randomUuid } from '../stream/randomUuid'
@@ -37,7 +41,12 @@ import {
   PlayerRegistrationDialog,
   RegistrationMatchRows
 } from './PlayerRegistrationDialog'
-import { type PoolChoice, PoolSearch, type RemovalWarning } from './PoolSearch'
+import {
+  type PoolChoice,
+  type PoolDetail,
+  PoolSearch,
+  type RemovalWarning
+} from './PoolSearch'
 import { RubricEditor } from './RubricEditor'
 import { shareAssessmentCsv } from './shareAssessmentCsv'
 
@@ -51,7 +60,7 @@ export type AssessmentPage =
   | 'playersAdd'
   | 'assessorsAdd'
 
-/** A player opened from the Players screen, with his league registration. */
+/** A player opened from the Players screen, with their league registration. */
 interface PlayerEdit {
   id: string
   name: string
@@ -108,7 +117,7 @@ export function LeagueAssessmentsScreen({
     kind: 'players' | 'assessors'
     id: string
     name: string
-    /** A player with saved ratings or notes: removing him deletes them. */
+    /** A player with saved ratings or notes: removing them deletes those. */
     warning?: RemovalWarning | null
   } | null>(null)
   const [rename, setRename] = useState<string | null>(null)
@@ -123,6 +132,33 @@ export function LeagueAssessmentsScreen({
     rows: RegistrationRow[]
     review: EnrollmentReview
   } | null>(null)
+  // What appears, leaves or moves on the overview fades and slides into
+  // place, and each dialog stays drawn while it scales away, showing what it
+  // showed (`ui-state-animation`).
+  const motion = useStateMotion()
+  const shownMatch = useHeld(matchChoice)
+  const shownCreate = useHeld(create)
+  const shownPlayer = useHeld(player)
+  const shownRename = useHeld(rename)
+  const shownRemove = useHeld(remove)
+  const startShown = usePresence(starting)
+  const closeShown = usePresence(closing)
+  /** A dialog's error line, growing in above what it pushes down. */
+  const dialogError = (): React.ReactNode =>
+    error !== '' && (
+      <Animated.Text
+        entering={motion.entering}
+        exiting={motion.exiting}
+        layout={motion.layout}
+        style={s.error}
+      >
+        {error}
+      </Animated.Text>
+    )
+  /** What sits under a line that comes and goes, moving with it. */
+  const moves = (node: React.ReactNode): React.ReactElement => (
+    <Animated.View layout={motion.layout}>{node}</Animated.View>
+  )
   const alive = useRef(true)
   const seq = useRef(0)
   const load = useCallback(async () => {
@@ -178,16 +214,55 @@ export function LeagueAssessmentsScreen({
         e instanceof Error ? e.message : 'Could not load the assessment.'
       )
   }, [])
+  // On Add players and Add assessors, the added people's pictures and lines
+  // are read beside the assessment, not after it: PoolSearch's `details`
+  // takes this read, started once with the page.
+  const peopleRead = useRef<{
+    key: string
+    read: Promise<ReadonlyMap<string, PoolDetail>>
+  } | null>(null)
+  const readPeople = useCallback(async (): Promise<
+    ReadonlyMap<string, PoolDetail>
+  > => {
+    const role = page === 'playersAdd' ? 'player' : 'assessor'
+    const key = JSON.stringify([leagueId, recordId, role])
+    if (peopleRead.current?.key !== key) {
+      const read = api
+        .people(leagueId, recordId ?? '', role)
+        .then(
+          ({ people }): ReadonlyMap<string, PoolDetail> =>
+            new Map(
+              people.map(p => [
+                p.userId,
+                { avatarUrl: p.avatarUrl, associations: p.associations }
+              ])
+            )
+        )
+      peopleRead.current = { key, read }
+      // A failed read is not kept: the next ask reads again.
+      read.catch(() => {
+        if (peopleRead.current?.read === read) peopleRead.current = null
+      })
+    }
+    return await peopleRead.current.read
+  }, [api, leagueId, recordId, page])
   useEffect(() => {
     alive.current = true
     if (shown) {
       load().catch(fail)
+      if (
+        recordId != null &&
+        (page === 'playersAdd' || page === 'assessorsAdd')
+      )
+        readPeople().catch(() => {
+          // PoolSearch reads the failure; its rows draw names alone.
+        })
     }
     return () => {
       alive.current = false
       seq.current++
     }
-  }, [fail, load, shown])
+  }, [fail, load, shown, recordId, page, readPeople])
   const liveResults =
     shown && page === 'results' && info != null && info.state !== 'closed'
   useEffect(() => {
@@ -344,14 +419,20 @@ export function LeagueAssessmentsScreen({
     assessmentId: string,
     removed: PoolChoice[]
   ): Promise<RemovalWarning | null> => {
-    const results = await api.results(leagueId, assessmentId)
-    const rated = removed.filter(p =>
-      results.players.some(
-        r =>
-          r.userId === p.id &&
-          r.observations.some(o => Object.keys(o.versions).length > 0)
-      )
+    // Only the removed players' rows are read, not the whole pool's.
+    const results = await api.results(
+      leagueId,
+      assessmentId,
+      removed.map(p => p.id)
     )
+    const withEntries = new Set(
+      results.players
+        .filter(r =>
+          r.observations.some(o => Object.keys(o.versions).length > 0)
+        )
+        .map(r => r.userId)
+    )
+    const rated = removed.filter(p => withEntries.has(p.id))
     if (rated.length === 0) return null
     return rated.length === 1
       ? {
@@ -544,19 +625,7 @@ export function LeagueAssessmentsScreen({
           id: p.userId,
           name: p.name
         }))}
-        details={async () => {
-          const { people } = await api.people(
-            leagueId,
-            recordId,
-            isPlayer ? 'player' : 'assessor'
-          )
-          return new Map(
-            people.map(p => [
-              p.userId,
-              { avatarUrl: p.avatarUrl, associations: p.associations }
-            ])
-          )
-        }}
+        details={readPeople}
         onBack={onBack}
         onDone={async ({ added, removed, confirmed }) => {
           // Each write moves the assessment on a version.
@@ -573,7 +642,7 @@ export function LeagueAssessmentsScreen({
               version = (
                 await api.participant(leagueId, recordId, kind, p.id, true, {
                   version,
-                  // Confirmed: his ratings and notes go with him.
+                  // Confirmed: their ratings and notes go with them.
                   ...(confirmed.some(c => c.id === p.id)
                     ? { discardEntries: true }
                     : {})
@@ -719,7 +788,13 @@ export function LeagueAssessmentsScreen({
         contentContainerStyle={{ gap: theme.rem(0.7) }}
       >
         <UmpireHeading>{info.name}</UmpireHeading>
-        <Text style={s.hint}>
+        {/* A new state's hint cross-fades with the old one. */}
+        <Animated.Text
+          key={info.state}
+          entering={motion.entering}
+          exiting={motion.exiting}
+          style={s.hint}
+        >
           {info.state[0].toUpperCase() + info.state.slice(1)}
           {info.closedAt == null
             ? ''
@@ -727,28 +802,37 @@ export function LeagueAssessmentsScreen({
               info.closedBy +
               ' · ' +
               new Date(info.closedAt).toLocaleString()}
-        </Text>
+        </Animated.Text>
         {info.canAdmin && (
-          <ListCard>
-            {active &&
-              row('Rename assessment', () => {
-                setRename(info.name)
-              })}
-            {row(
-              'Ratings',
-              () => {
-                open('rubric')
-              },
-              info.rubric.length + ' definitions'
+          // Rename grows in and collapses with the assessment's state, and
+          // the cards below move with the card's edge.
+          <MotionListCard>
+            {active && (
+              <React.Fragment key="rename">
+                {row('Rename assessment', () => {
+                  setRename(info.name)
+                })}
+              </React.Fragment>
             )}
-            {row('Duplicate setup', () => {
-              setCreate({
-                id: randomUuid(),
-                name: info.name + ' copy',
-                copyFrom: info.id
-              })
-            })}
-          </ListCard>
+            <React.Fragment key="ratings">
+              {row(
+                'Ratings',
+                () => {
+                  open('rubric')
+                },
+                info.rubric.length + ' definitions'
+              )}
+            </React.Fragment>
+            <React.Fragment key="duplicate">
+              {row('Duplicate setup', () => {
+                setCreate({
+                  id: randomUuid(),
+                  name: info.name + ' copy',
+                  copyFrom: info.id
+                })
+              })}
+            </React.Fragment>
+          </MotionListCard>
         )}
         <ListCard>
           {row('Players · ' + info.players.length, () => {
@@ -758,9 +842,10 @@ export function LeagueAssessmentsScreen({
             open('assessors')
           })}
         </ListCard>
-        <ListCard>
+        <MotionListCard>
           {info.assigned && info.state === 'open' && (
             <ListRow
+              key="entry"
               title="Do player assessments"
               subtitle="Start or continue assessing chosen players."
               subtitleNumberOfLines={2}
@@ -770,25 +855,41 @@ export function LeagueAssessmentsScreen({
               }}
             />
           )}
-          {row('View assessment results', () => {
-            open('results')
-          })}
-        </ListCard>
-        {info.assigned &&
-          info.state === 'open' &&
-          info.myRatedPlayerCount != null && (
-            <Text style={s.hint}>
-              Your progress · {info.myRatedPlayerCount} of {info.playerCount}{' '}
-              {info.playerCount === 1 ? 'player' : 'players'} rated by you
-            </Text>
-          )}
+          <React.Fragment key="results">
+            {row('View assessment results', () => {
+              open('results')
+            })}
+          </React.Fragment>
+        </MotionListCard>
+        <Expanding
+          gap={theme.rem(0.7)}
+          open={
+            info.assigned &&
+            info.state === 'open' &&
+            info.myRatedPlayerCount != null
+          }
+        >
+          <Text style={s.hint}>
+            Your progress · {info.myRatedPlayerCount} of {info.playerCount}{' '}
+            {info.playerCount === 1 ? 'player' : 'players'} rated by you
+          </Text>
+        </Expanding>
+        <Expanding
+          gap={theme.rem(0.7)}
+          open={info.canAdmin && info.state === 'setup' && needsNumeric}
+        >
+          <Text style={s.hint}>
+            Define at least one numeric rating before starting.
+          </Text>
+        </Expanding>
+        {/* The green action cross-fades from Start to Complete, and fades
+away once the assessment is closed. */}
         {info.canAdmin && info.state === 'setup' && (
-          <>
-            {needsNumeric && (
-              <Text style={s.hint}>
-                Define at least one numeric rating before starting.
-              </Text>
-            )}
+          <Animated.View
+            key="start"
+            entering={motion.entering}
+            exiting={motion.exiting}
+          >
             <TextWidthButton
               label="Start assessments"
               color={theme.addActionColor}
@@ -798,17 +899,23 @@ export function LeagueAssessmentsScreen({
                 setStarting(true)
               }}
             />
-          </>
+          </Animated.View>
         )}
         {info.canAdmin && info.state === 'open' && (
-          <TextWidthButton
-            label="Complete and finalize assessment"
-            color={theme.addActionColor}
-            onPress={() => {
-              setError('')
-              setClosing(true)
-            }}
-          />
+          <Animated.View
+            key="finalize"
+            entering={motion.entering}
+            exiting={motion.exiting}
+          >
+            <TextWidthButton
+              label="Complete and finalize assessment"
+              color={theme.addActionColor}
+              onPress={() => {
+                setError('')
+                setClosing(true)
+              }}
+            />
+          </Animated.View>
         )}
       </ScrollView>
     )
@@ -837,12 +944,12 @@ export function LeagueAssessmentsScreen({
         </View>
       )}
       {content}
-      {matchChoice != null && (
-        <PickerDialog onClose={dismissMatch}>
+      {shownMatch != null && (
+        <PickerDialog visible={matchChoice != null} onClose={dismissMatch}>
           <DialogStack>
             <UmpireHeading>Choose the player to enroll</UmpireHeading>
             <RegistrationMatchRows
-              matches={matchChoice.review.matches}
+              matches={shownMatch.review.matches}
               disabled={m =>
                 busy ||
                 (enrollment.current?.chunk != null &&
@@ -865,58 +972,64 @@ export function LeagueAssessmentsScreen({
                 chooseMatch('create')
               }}
             />
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <CancelAction disabled={busy} onPress={dismissMatch} />
+            {dialogError()}
+            {moves(<CancelAction disabled={busy} onPress={dismissMatch} />)}
           </DialogStack>
         </PickerDialog>
       )}
-      {create != null && (
+      {shownCreate != null && (
         <PickerDialog
+          visible={create != null}
           onClose={() => {
             setCreate(null)
           }}
         >
           <DialogStack>
             <UmpireHeading>
-              {create.copyFrom == null
+              {shownCreate.copyFrom == null
                 ? 'Create assessment'
                 : 'Duplicate setup'}
             </UmpireHeading>
             <TextField
               label="Assessment name"
-              value={create.name}
+              value={shownCreate.name}
               onChangeText={name => {
-                setCreate({ ...create, name })
+                setCreate({ ...shownCreate, name })
               }}
             />
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              label="Create"
-              disabled={create.name.trim() === ''}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  const made = await api.create(leagueId, create)
+            {dialogError()}
+            {moves(
+              <Button
+                label="Create"
+                disabled={shownCreate.name.trim() === ''}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    const made = await api.create(leagueId, shownCreate)
+                    setCreate(null)
+                    onOpen(made.id, 'overview')
+                  })
+                }}
+              />
+            )}
+            {moves(
+              <CancelAction
+                onPress={() => {
                   setCreate(null)
-                  onOpen(made.id, 'overview')
-                })
-              }}
-            />
-            <CancelAction
-              onPress={() => {
-                setCreate(null)
-              }}
-            />
+                }}
+              />
+            )}
           </DialogStack>
         </PickerDialog>
       )}
-      {player != null && info != null && (
+      {shownPlayer != null && info != null && (
         <PlayerRegistrationDialog
+          visible={player != null}
           kind="edit"
-          playerName={player.name}
-          number={player.number == null ? '' : String(player.number)}
-          savedDate={player.birthDate}
-          pendingDate={player.pendingDate}
+          playerName={shownPlayer.name}
+          number={shownPlayer.number == null ? '' : String(shownPlayer.number)}
+          savedDate={shownPlayer.birthDate}
+          pendingDate={shownPlayer.pendingDate}
           busy={busy}
           error={error}
           onClose={() => {
@@ -925,12 +1038,12 @@ export function LeagueAssessmentsScreen({
           }}
           onSave={details => {
             act(async () => {
-              await savePlayer(info, player, details)
+              await savePlayer(info, shownPlayer, details)
             })
           }}
           onRemove={() => {
             act(async () => {
-              const choice = { id: player.id, name: player.name }
+              const choice = { id: shownPlayer.id, name: shownPlayer.name }
               setRemove({
                 kind: 'players',
                 ...choice,
@@ -941,8 +1054,9 @@ export function LeagueAssessmentsScreen({
           }}
         />
       )}
-      {rename != null && info != null && (
+      {shownRename != null && info != null && (
         <PickerDialog
+          visible={rename != null}
           onClose={() => {
             setRename(null)
           }}
@@ -951,107 +1065,118 @@ export function LeagueAssessmentsScreen({
             <UmpireHeading>Rename assessment</UmpireHeading>
             <TextField
               label="Assessment name"
-              value={rename}
+              value={shownRename}
               onChangeText={setRename}
             />
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              label="Save name"
-              disabled={rename.trim() === ''}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await api.update(leagueId, info.id, {
-                    name: rename.trim(),
-                    version: info.version
+            {dialogError()}
+            {moves(
+              <Button
+                label="Save name"
+                disabled={shownRename.trim() === ''}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await api.update(leagueId, info.id, {
+                      name: shownRename.trim(),
+                      version: info.version
+                    })
+                    setRename(null)
+                    await load()
                   })
+                }}
+              />
+            )}
+            {moves(
+              <CancelAction
+                onPress={() => {
                   setRename(null)
-                  await load()
-                })
-              }}
-            />
-            <CancelAction
-              onPress={() => {
-                setRename(null)
-              }}
-            />
+                }}
+              />
+            )}
           </DialogStack>
         </PickerDialog>
       )}
-      {remove != null && info != null && (
+      {shownRemove != null && info != null && (
         <PickerDialog
+          visible={remove != null}
           onClose={() => {
             setRemove(null)
           }}
         >
           <DialogStack>
             <UmpireHeading>
-              {remove.warning?.title ??
-                'Remove ' + remove.name + ' from this assessment?'}
+              {shownRemove.warning?.title ??
+                'Remove ' + shownRemove.name + ' from this assessment?'}
             </UmpireHeading>
-            {remove.warning != null && (
-              <Text style={s.text}>{remove.warning.message}</Text>
+            {shownRemove.warning != null && (
+              <Text style={s.text}>{shownRemove.warning.message}</Text>
             )}
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              label="Remove"
-              color={theme.dangerColor}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await api.participant(
-                    leagueId,
-                    info.id,
-                    remove.kind,
-                    remove.id,
-                    true,
-                    {
-                      version: info.version,
-                      ...(remove.warning == null
-                        ? {}
-                        : { discardEntries: true })
-                    }
-                  )
+            {dialogError()}
+            <Animated.View layout={motion.layout}>
+              <Button
+                label="Remove"
+                color={theme.dangerColor}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await api.participant(
+                      leagueId,
+                      info.id,
+                      shownRemove.kind,
+                      shownRemove.id,
+                      true,
+                      {
+                        version: info.version,
+                        ...(shownRemove.warning == null
+                          ? {}
+                          : { discardEntries: true })
+                      }
+                    )
+                    setRemove(null)
+                    await load()
+                  })
+                }}
+              />
+            </Animated.View>
+            {moves(
+              <CancelAction
+                destructivePrimary
+                onPress={() => {
                   setRemove(null)
-                  await load()
-                })
-              }}
-            />
-            <CancelAction
-              destructivePrimary
-              onPress={() => {
-                setRemove(null)
-              }}
-            />
+                }}
+              />
+            )}
           </DialogStack>
         </PickerDialog>
       )}
-      {starting && (
-        <PickerDialog onClose={dismissStart}>
+      {startShown && (
+        <PickerDialog visible={starting} onClose={dismissStart}>
           <DialogStack>
             <UmpireHeading>Start this assessment?</UmpireHeading>
             <Text style={s.text}>
               Once it starts, its ratings are locked and can't be changed.
               Assessors can then rate the chosen players.
             </Text>
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              testID="assessment-start-confirm"
-              label="Start assessments"
-              color={theme.addActionColor}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await state('open')
-                })
-              }}
-            />
-            <CancelAction disabled={busy} onPress={dismissStart} />
+            {dialogError()}
+            <Animated.View layout={motion.layout}>
+              <Button
+                testID="assessment-start-confirm"
+                label="Start assessments"
+                color={theme.addActionColor}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await state('open')
+                  })
+                }}
+              />
+            </Animated.View>
+            {moves(<CancelAction disabled={busy} onPress={dismissStart} />)}
           </DialogStack>
         </PickerDialog>
       )}
-      {closing && (
-        <PickerDialog onClose={dismissClosure}>
+      {closeShown && (
+        <PickerDialog visible={closing} onClose={dismissClosure}>
           <DialogStack>
             <UmpireHeading>
               Completing this assessment is permanent
@@ -1061,20 +1186,22 @@ export function LeagueAssessmentsScreen({
               and inclusion will become read-only. This assessment cannot be
               reopened.
             </Text>
-            {error !== '' && <Text style={s.error}>{error}</Text>}
-            <Button
-              small
-              testID="assessment-finalize-confirm"
-              label="Complete and finalize assessment"
-              color={theme.addActionColor}
-              busy={busy}
-              onPress={() => {
-                act(async () => {
-                  await state('closed')
-                })
-              }}
-            />
-            <CancelAction disabled={busy} onPress={dismissClosure} />
+            {dialogError()}
+            <Animated.View layout={motion.layout}>
+              <Button
+                small
+                testID="assessment-finalize-confirm"
+                label="Complete and finalize assessment"
+                color={theme.addActionColor}
+                busy={busy}
+                onPress={() => {
+                  act(async () => {
+                    await state('closed')
+                  })
+                }}
+              />
+            </Animated.View>
+            {moves(<CancelAction disabled={busy} onPress={dismissClosure} />)}
           </DialogStack>
         </PickerDialog>
       )}

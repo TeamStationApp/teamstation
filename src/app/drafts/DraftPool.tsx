@@ -6,6 +6,7 @@ import { assessmentReadingText } from '../../common/leagueAssessments'
 import type { DraftBoard } from '../../common/leagueDrafts'
 import { Button, ListCard, ListRow } from '../components'
 import { PickerDialog } from '../components/PickerDialog'
+import { useHeld } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { UmpireCell, UmpireHeading, useUmpireStyles } from '../umpires/shared'
 import { ageField, DraftSort, sortedPlayers, sortField } from './DraftSort'
@@ -135,7 +136,9 @@ export function DraftPool({
       </Text>
     </Pressable>
   )
-  const selected = board.players.find(p => p.userId === detail)
+  const chosen = board.players.find(p => p.userId === detail)
+  // Kept drawn while its dialog scales away after it closes.
+  const selected = useHeld(chosen)
   const fields = board.metrics.flatMap(metric => metric.sources)
   return (
     <View style={{ gap: 6 }}>
@@ -246,6 +249,7 @@ export function DraftPool({
       {rows.length === 0 && <Text style={s.hint}>No matching players.</Text>}
       {selected != null && (
         <PickerDialog
+          visible={chosen != null}
           scrollable={false}
           onClose={() => {
             setDetail(null)

@@ -2,12 +2,13 @@ import { expect } from 'chai'
 import { afterEach, describe, it } from 'mocha'
 import React, { act } from 'react'
 import { type LayoutChangeEvent, Platform, Text, View } from 'react-native'
-import Animated from 'react-native-reanimated'
 
 import { mountAssessment } from '../../test/assessmentUiHarness'
+import { slideEasing } from './RosterDrag'
 import {
   RosterDragGroup,
   type RosterPageScroll,
+  RosterPageScrollView,
   useRosterGesture,
   useRosterPageScroll
 } from './RosterDragContext'
@@ -34,12 +35,12 @@ function Page({
   const page = useRosterPageScroll('test-page')
   onPage(page)
   return (
-    <Animated.ScrollView {...page.scrollProps} testID="test-page">
+    <RosterPageScrollView page={page} testID="test-page">
       <RosterDragGroup pageScroll={page}>
         <Text>Rows</Text>
       </RosterDragGroup>
       <Text style={{ height: 2000 }}>Below</Text>
-    </Animated.ScrollView>
+    </RosterPageScrollView>
   )
 }
 
@@ -47,12 +48,15 @@ describe('a drag list’s page scroll', function () {
   async function mount(): Promise<{
     page: () => RosterPageScroll
     node: HTMLElement
+    renders: () => number
   }> {
     let latest: RosterPageScroll | undefined
+    let renders = 0
     close = await mountAssessment(
       <Page
         onPage={page => {
           latest = page
+          renders++
         }}
       />
     )
@@ -69,8 +73,11 @@ describe('a drag list’s page scroll', function () {
       latest!.scrollProps.onLayout(layout as unknown as LayoutChangeEvent)
       latest!.scrollProps.onContentSizeChange(390, 2000)
     })
-    return { page: () => latest!, node }
+    return { page: () => latest!, node, renders: () => renders }
   }
+  /** Whether the page can be swiped: RNW hides its overflow when not. */
+  const scrolls = (node: HTMLElement): boolean =>
+    getComputedStyle(node).overflowY !== 'hidden'
 
   it('measures the page, and steps it within its content', async function () {
     const { page, node } = await mount()
@@ -106,7 +113,7 @@ describe('a drag list’s page scroll', function () {
 
   it('glides at the speed it is given only while a row is held, and stops on letting go', async function () {
     const { page, node } = await mount()
-    expect(page().scrollProps.scrollEnabled).equals(true)
+    expect(scrolls(node)).equals(true)
     page().scroll.setVelocity?.(150)
     await pause(200)
     // Not held: no frame moves it.
@@ -114,7 +121,8 @@ describe('a drag list’s page scroll', function () {
     await act(async () => {
       page().setHeld(true)
     })
-    expect(page().scrollProps.scrollEnabled).equals(false)
+    expect(page().isHeld()).equals(true)
+    expect(scrolls(node)).equals(false)
     page().scroll.setVelocity?.(150)
     await pause(400)
     const glided = page().scroll.offset?.() ?? 0
@@ -132,7 +140,33 @@ describe('a drag list’s page scroll', function () {
     const left = page().scroll.offset?.() ?? 0
     await pause(200)
     expect(page().scroll.offset?.()).equals(left)
-    expect(page().scrollProps.scrollEnabled).equals(true)
+    expect(page().isHeld()).equals(false)
+    expect(scrolls(node)).equals(true)
+  })
+
+  it('holds the page still at a lift without drawing the page again', async function () {
+    const { page, node, renders } = await mount()
+    const before = renders()
+    await act(async () => {
+      page().setHeld(true)
+    })
+    // Only the scroll view hears the lift: the page and its rows are not
+    // drawn again.
+    expect(scrolls(node)).equals(false)
+    expect(renders()).equals(before)
+    let told = 0
+    const stop = page().subscribeHeld(() => {
+      told++
+    })
+    await act(async () => {
+      page().setHeld(true)
+      page().setHeld(false)
+    })
+    stop()
+    // Told once, of the drop: a second lift of a held page changes nothing.
+    expect(told).equals(1)
+    expect(scrolls(node)).equals(true)
+    expect(renders()).equals(before)
   })
 
   it('glides on the UI thread on the phone apps, within the page’s content', async function () {
@@ -164,6 +198,21 @@ describe('a drag list’s page scroll', function () {
     }
   })
 })
+
+/** Where a lifted card's transform puts it, from its group's corner. */
+function placed(card: HTMLElement | null | undefined): {
+  x: number
+  y: number
+} {
+  const transform = card?.style.transform ?? ''
+  const read = (axis: 'X' | 'Y'): number => {
+    const found = new RegExp(`translate${axis}\\((-?[\\d.]+)px\\)`).exec(
+      transform
+    )
+    return Number(found?.[1] ?? NaN)
+  }
+  return { x: read('X'), y: read('Y') }
+}
 
 describe('a drag list without a page', function () {
   /** Every component React drew under `node`, newest props first. */
@@ -234,11 +283,14 @@ describe('a drag list without a page', function () {
       engine!.begin(1, 'Card', { x: 30, y: 70 }, 'card')
       await new Promise(resolve => setTimeout(resolve, 20))
     })
-    await pause(20)
+    await pause(50)
     expect(
-      document.querySelector<HTMLElement>('[data-testid="Roster dragged card"]')
-        ?.style.left
-    ).equals(`${30 - 12 - 10}px`)
+      placed(
+        document.querySelector<HTMLElement>(
+          '[data-testid="Roster dragged card"]'
+        )
+      )
+    ).deep.equals({ x: 30 - 12 - 10, y: 70 - 40 - 10 })
     await act(async () => {
       engine!.cancel()
     })
@@ -252,16 +304,52 @@ describe('a drag list without a page', function () {
       engine!.begin(1, 'Card', { x: 30, y: 70 }, 'card')
       await new Promise(resolve => setTimeout(resolve, 20))
     })
-    await pause(20)
+    await pause(50)
     const lifted = document.querySelector<HTMLElement>(
       '[data-testid="Roster dragged card"]'
     )
     expect(lifted?.textContent).equals('Lifted')
     // At the grab point, from the group's measured corner.
-    expect(lifted?.style.left).equals(`${30 - 16 - 10}px`)
-    expect(lifted?.style.top).equals(`${70 - 44 - 10}px`)
+    expect(placed(lifted)).deep.equals({ x: 30 - 16 - 10, y: 70 - 44 - 10 })
+    // Placed by its transform alone, from the group's own corner.
+    expect(lifted?.style.left).equals('0px')
+    expect(lifted?.style.top).equals('0px')
+    // A move places the same card where the point has gone, at the same
+    // grab.
+    const drawn = lifted?.textContent
+    await act(async () => {
+      await engine!.move({ x: 90, y: 150 })
+    })
+    await pause(50)
+    expect(placed(lifted)).deep.equals({ x: 90 - 16 - 10, y: 150 - 44 - 10 })
+    expect(
+      document.querySelector('[data-testid="Roster dragged card"]')
+    ).equals(lifted)
+    expect(lifted?.textContent).equals(drawn)
     await act(async () => {
       engine!.cancel()
     })
+    expect(
+      document.querySelector('[data-testid="Roster dragged card"]')
+    ).equals(null)
+  })
+})
+
+describe('the keyboard-drop slide easing', function () {
+  it('keeps every frame between the old and new places, even for a frame stamped before the slide started', function () {
+    // A timing stepped on an earlier frame's stamp hands the easing a negative
+    // time; unclamped, the ease-out of that is negative and throws the rows
+    // past their old places for a frame (Q52).
+    for (const t of [-0.5, -0.1, -0.01]) expect(slideEasing(t)).equals(0)
+    expect(slideEasing(1.2)).equals(1)
+    let last = 0
+    for (let i = 0; i <= 20; i++) {
+      const v = slideEasing(i / 20)
+      expect(v).to.be.at.least(last)
+      expect(v).to.be.within(0, 1)
+      last = v
+    }
+    expect(slideEasing(0)).equals(0)
+    expect(slideEasing(1)).equals(1)
   })
 })
