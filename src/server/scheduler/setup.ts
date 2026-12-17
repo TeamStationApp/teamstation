@@ -1,7 +1,8 @@
 import { isDeepStrictEqual } from 'node:util'
 
-import { type Kysely, sql } from 'kysely'
+import { type Kysely, sql, type Transaction } from 'kysely'
 
+import { asTimedBlackouts } from '../../common/blackouts'
 import { badRequest, conflict, notFound } from '../../common/errors'
 import type { WindowPeriod } from '../../common/fieldAvailability'
 import { calendarDateText } from '../../common/groupCreation'
@@ -16,13 +17,14 @@ import {
   type SetupField,
   windowRange
 } from '../../common/seasonScheduling'
-import { asFieldSize } from '../../common/venues'
+import { asFieldSize, type VenueUse } from '../../common/venues'
 import { lockKeys } from '../db/advisoryLocks'
 import { atomic } from '../db/atomic'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { seasonParticipants } from '../stats/seasonTeams'
-import { claimCounts } from '../venues/ownership'
+import { byVenueSql } from '../venues/mainFields'
+import { claimCounts, leagueNames } from '../venues/ownership'
 import { datesOf } from '../venues/venues'
 
 type Db = Kysely<Database>
@@ -198,7 +200,8 @@ export async function settingsOf(
                 calendarDateText(row.starts_on)!,
                 calendarDateText(row.ends_on)!
               ),
-              blackouts: datesOf(row.blackouts)
+              blackouts: datesOf(row.blackouts),
+              timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? [])
             }
           }
         ]
@@ -256,13 +259,19 @@ async function writeSeasonScheduleSettings(
       ? []
       : await db
           .selectFrom('venue_fields')
-          .select(['id', 'venue_id', 'sizes', 'deleted_at'])
+          .select(['id', 'name', 'venue_id', 'sizes', 'deleted_at'])
           .where('id', 'in', chosen)
           .execute()
   // A stored field deleted or changed since is dropped quietly, so other
   // edits still save; only a field added in this request must be usable.
   const stored = new Set(previous.settings.fieldIds ?? [])
   const live = fields.filter(field => field.deleted_at == null)
+  const practiceOnly = live.find(
+    field =>
+      field.sizes.length === 0 && settings.fieldIds?.includes(field.id) === true
+  )
+  if (practiceOnly != null)
+    throw badRequest(`${practiceOnly.name} is for practices only`)
   if (
     chosen.some(id => !stored.has(id) && !live.some(field => field.id === id))
   )
@@ -352,6 +361,9 @@ async function writeSeasonScheduleSettings(
     starts_on: dates.startsOn,
     ends_on: dates.endsOn,
     blackouts: settings.blackouts,
+    ...(settings.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(settings.timedBlackouts) }),
     windows: JSON.stringify(windows),
     updated_at: new Date()
   }
@@ -480,7 +492,7 @@ async function venueOwners(
   return owners
 }
 
-async function setupFields(
+export async function setupFields(
   db: Db,
   leagueId: string,
   where: { venueIds: string[]; fieldIds: string[]; addedFieldIds: string[] },
@@ -503,7 +515,8 @@ async function setupFields(
       'venue_fields.sizes',
       'venue_fields.starts_on',
       'venue_fields.ends_on',
-      'venue_fields.deleted_at'
+      'venue_fields.deleted_at',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where(eb =>
       eb.or([
@@ -552,7 +565,8 @@ async function setupFields(
       ours: owning.some(owner => owner.id === leagueId),
       ownerNames: owning
         .map(owner => owner.name)
-        .sort((a, b) => a.localeCompare(b))
+        .sort((a, b) => a.localeCompare(b)),
+      byVenue: row.by_venue === true
     }
   })
 }
@@ -616,17 +630,37 @@ export async function scheduleSetup(
     },
     clock
   )
+  // A venue can become practice-only after a league saved its game choices.
+  // Keep it in the registry for practices, and drop the stale game selections.
+  const sendRows =
+    seasons.length === 0
+      ? []
+      : await db
+          .selectFrom('season_schedule_sends')
+          .selectAll()
+          .where(
+            'season_id',
+            'in',
+            seasons.map(s => s.id)
+          )
+          .execute()
+  const sends = new Map(sendRows.map(row => [row.season_id, row]))
+  const practiceOnlyIds = new Set(
+    fields.filter(field => field.sizes.length === 0).map(field => field.id)
+  )
   return {
     leagueId,
     avoidHeadCoachConflicts: chosen?.avoid_head_coach_conflicts ?? true,
     seasonIds,
-    fieldIds: (chosen?.field_ids ?? []).filter(id =>
-      fields.some(field => field.id === id)
+    fieldIds: (chosen?.field_ids ?? []).filter(
+      id => !practiceOnlyIds.has(id) && fields.some(field => field.id === id)
     ),
     // A deleted field is no longer one to add back, so it is not listed as
     // added, and a save that resends the list needs no change to it.
-    addedFieldIds: (chosen?.added_field_ids ?? []).filter(id =>
-      fields.some(field => field.id === id && !field.deleted)
+    addedFieldIds: (chosen?.added_field_ids ?? []).filter(
+      id =>
+        !practiceOnlyIds.has(id) &&
+        fields.some(field => field.id === id && !field.deleted)
     ),
     seasons: await Promise.all(
       seasons.map(async season => {
@@ -635,13 +669,20 @@ export async function scheduleSetup(
         return {
           id: season.id,
           name: season.name,
+          changedAt: sends.get(season.id)?.changed_at?.toISOString() ?? null,
+          sentAt: sends.get(season.id)?.sent_at?.toISOString() ?? null,
           year: season.year,
           timezone: season.timezone,
           participants: teams.filter(team => !team.exhibition).length,
           exhibitionTeams: teams.filter(team => team.exhibition).length,
           teams,
           saved: found.saved,
-          settings: found.settings,
+          settings: {
+            ...found.settings,
+            fieldIds: found.settings.fieldIds?.filter(
+              id => !practiceOnlyIds.has(id)
+            )
+          },
           seasonDates: {
             startsOn:
               calendarDateText(season.starts_on) ?? `${season.year}-01-01`,
@@ -697,7 +738,7 @@ async function writeScheduleSetup(
   // change can't drop that admin's field; an older one sends the whole list.
   const before = await db
     .selectFrom('league_schedule_setups')
-    .select('added_field_ids')
+    .select(['added_field_ids', 'field_ids'])
     .where('league_id', '=', leagueId)
     .executeTakeFirst()
   const removed = choice.removedFieldIds ?? []
@@ -713,26 +754,67 @@ async function writeScheduleSetup(
   // The chosen fields must exist. The added ones are remembered rows, not a
   // choice: their owners can delete them while the setup is open, and every
   // save resends the list, so a deleted or unknown one is dropped instead.
-  const listed = [...new Set([...(choice.fieldIds ?? []), ...(added ?? [])])]
-  const live = new Set(
+  // The list held before is read too, for the practice-only fields in it.
+  const kept = before?.added_field_ids ?? []
+  const listed = [
+    ...new Set([
+      ...(choice.fieldIds ?? []),
+      ...(added ?? []),
+      ...(added == null ? [] : kept)
+    ])
+  ]
+  const fields =
     listed.length === 0
       ? []
-      : (
-          await db
-            .selectFrom('venue_fields')
-            .select('id')
-            .where('id', 'in', listed)
-            .where('deleted_at', 'is', null)
-            .execute()
-        ).map(field => field.id)
+      : await db
+          .selectFrom('venue_fields')
+          .select(['id', 'name', 'sizes', 'venue_id'])
+          .where('id', 'in', listed)
+          .where('deleted_at', 'is', null)
+          .execute()
+  // A field with no sizes takes no games, so no run chooses it; the list
+  // of added fields holds it, for practices.
+  const practiceOnly = fields.find(
+    field =>
+      field.sizes.length === 0 && choice.fieldIds?.includes(field.id) === true
   )
+  if (practiceOnly != null)
+    throw badRequest(`${practiceOnly.name} is for practices only`)
+  const live = new Set(fields.map(field => field.id))
   if (choice.fieldIds?.some(id => !live.has(id)) === true)
     throw badRequest('Choose fields that exist')
+  // An older client sends the whole list as the setup answered it, which
+  // leaves practice-only fields out, so the ones already listed stay.
+  const keptPracticeOnly =
+    choice.removedFieldIds == null
+      ? kept.filter(id =>
+          fields.some(field => field.id === id && field.sizes.length === 0)
+        )
+      : []
+  // A client that names its changes chooses for the run only what the setup
+  // offers it: the league's own fields, the run already chosen, and the
+  // list this save leaves. Another venue's field in none of them is stale,
+  // from a screen that read before another admin turned it off, and stays
+  // out of the run, so that screen cannot turn it back on.
+  const run = before?.field_ids ?? []
+  const unlisted =
+    choice.removedFieldIds == null || added == null
+      ? []
+      : choice.fieldIds.filter(id => !run.includes(id) && !added.includes(id))
+  const owned =
+    unlisted.length > 0 || removed.length > 0
+      ? await ownedVenueIds(db, leagueId, clock)
+      : []
+  const stale = fields
+    .filter(
+      field => unlisted.includes(field.id) && !owned.includes(field.venue_id)
+    )
+    .map(field => field.id)
   // A field named as taken off the list is no season's any more, so no
-  // other season keeps scheduling on a field the setup no longer shows. A
-  // field of the league's own venues stays listed, and stays chosen.
+  // other season keeps scheduling or practising on a field the setup no
+  // longer shows. A field of the league's own venues stays listed, and
+  // stays chosen.
   if (removed.length > 0) {
-    const owned = await ownedVenueIds(db, leagueId, clock)
     const dropped = (
       await db
         .selectFrom('venue_fields')
@@ -742,35 +824,24 @@ async function writeScheduleSetup(
     )
       .filter(field => !owned.includes(field.venue_id))
       .map(field => field.id)
-    if (dropped.length > 0)
-      await db
-        .updateTable('season_schedule_settings')
-        .set({
-          field_ids: sql<
-            string[]
-          >`array(select id from unnest(field_ids) as id where id <> all(${dropped}::text[]))`
-        })
-        .where(
-          'season_id',
-          'in',
-          db
-            .selectFrom('seasons')
-            .select('id')
-            .where('league_id', '=', leagueId)
-        )
-        .execute()
+    await dropFromSeasons(db, leagueId, dropped)
   }
   const values = {
     ...(choice.seasonIds == null
       ? {}
-      : { season_ids: choice.seasonIds, field_ids: choice.fieldIds }),
+      : {
+          season_ids: choice.seasonIds,
+          field_ids: choice.fieldIds.filter(id => !stale.includes(id))
+        }),
     ...(choice.avoidHeadCoachConflicts == null
       ? {}
       : { avoid_head_coach_conflicts: choice.avoidHeadCoachConflicts }),
     ...(added == null
       ? {}
       : {
-          added_field_ids: [...new Set(added)].filter(id => live.has(id))
+          added_field_ids: [...new Set([...added, ...keptPracticeOnly])].filter(
+            id => live.has(id)
+          )
         }),
     updated_at: new Date()
   }
@@ -780,4 +851,193 @@ async function writeScheduleSetup(
     .onConflict(oc => oc.column('league_id').doUpdateSet(values))
     .execute()
   return await scheduleSetup(db, leagueId, clock)
+}
+
+/**
+ * Takes fields off every season of the league: its game choices and its
+ * practice fields, one statement each whatever the league's history. Each
+ * rewrites only the seasons whose choices hold one of the fields.
+ */
+async function dropFromSeasons(
+  db: Db,
+  leagueId: string,
+  fieldIds: string[]
+): Promise<void> {
+  if (fieldIds.length === 0) return
+  const without = sql<
+    string[]
+  >`array(select id from unnest(field_ids) as id where id <> all(${fieldIds}::text[]))`
+  const seasons = db
+    .selectFrom('seasons')
+    .select('id')
+    .where('league_id', '=', leagueId)
+  await db
+    .updateTable('season_schedule_settings')
+    .set({ field_ids: without })
+    .where('season_id', 'in', seasons)
+    .where(sql<boolean>`field_ids && ${fieldIds}::text[]`)
+    .execute()
+  await db
+    .updateTable('season_practice_settings')
+    .set({ field_ids: without })
+    .where('season_id', 'in', seasons)
+    .where(sql<boolean>`field_ids && ${fieldIds}::text[]`)
+    .execute()
+}
+
+/**
+ * Turns a venue's fields on and off for a league's scheduling, on a venue
+ * whose claims do not count for it. The change, not the venue's whole list,
+ * so a screen that read before another admin's change, or before a field
+ * joined the list another way, cannot undo it: a field turned on joins the
+ * league's added fields, a field turned off leaves them and the run choice,
+ * and every other field of the venue stays as it is. A field turned off,
+ * listed or not, also leaves every season's game and practice choices, so a
+ * season that chose it before the list held it stops using it too. It never
+ * reads the setup whole: a fixed handful of statements under the league's
+ * setup lock.
+ */
+export async function saveVenueUse(
+  db: Db,
+  leagueId: string,
+  venueId: string,
+  change: { addedFieldIds: string[]; removedFieldIds: string[] },
+  clock: Clock = realClock
+): Promise<VenueUse> {
+  const { addedFieldIds, removedFieldIds } = change
+  return await atomic(db, async trx => {
+    await lockKeys(trx, [setupLock(leagueId, '')])
+    // An owner's fields are its own already: its list never holds them, and
+    // taking one off would drop it from the seasons that schedule on it.
+    const claims = await trx
+      .selectFrom('venue_claims')
+      .selectAll()
+      .where('venue_id', '=', venueId)
+      .where('league_id', '=', leagueId)
+      .where('status', 'in', ['pending', 'approved'])
+      .execute()
+    if (claims.some(claim => claimCounts(claim, clock)))
+      throw conflict('This venue is already your league’s.')
+    const rows = await trx
+      .selectFrom('venues')
+      .leftJoin('venue_fields', join =>
+        join
+          .onRef('venue_fields.venue_id', '=', 'venues.id')
+          .on('venue_fields.deleted_at', 'is', null)
+      )
+      .select('venue_fields.id as field_id')
+      .where('venues.id', '=', venueId)
+      .orderBy('venue_fields.name')
+      .orderBy('venue_fields.id')
+      .execute()
+    if (rows.length === 0) throw notFound('Choose a venue')
+    const venueFields = rows.flatMap(row =>
+      row.field_id == null ? [] : [row.field_id]
+    )
+    if (
+      [...addedFieldIds, ...removedFieldIds].some(
+        id => !venueFields.includes(id)
+      )
+    )
+      throw badRequest('Choose fields of this venue')
+    const setup = await trx
+      .selectFrom('league_schedule_setups')
+      .select(['added_field_ids', 'field_ids'])
+      .where('league_id', '=', leagueId)
+      .executeTakeFirst()
+    const added = setup?.added_field_ids ?? []
+    const run = setup?.field_ids ?? []
+    const values = {
+      added_field_ids: [
+        ...added.filter(id => !removedFieldIds.includes(id)),
+        ...venueFields.filter(
+          id => addedFieldIds.includes(id) && !added.includes(id)
+        )
+      ],
+      // The run's choice can hold another venue's field, chosen before the
+      // list was the league's: a field taken off leaves it too.
+      field_ids: run.filter(id => !removedFieldIds.includes(id)),
+      updated_at: clock.now()
+    }
+    // Neither list answers the use as it stands, writing nothing.
+    if (addedFieldIds.length > 0 || removedFieldIds.length > 0)
+      await trx
+        .insertInto('league_schedule_setups')
+        .values({ league_id: leagueId, ...values })
+        .onConflict(oc => oc.column('league_id').doUpdateSet(values))
+        .execute()
+    await dropFromSeasons(trx, leagueId, removedFieldIds)
+    const listed = [...values.added_field_ids, ...values.field_ids]
+    const [league] = await leagueNames(trx, [leagueId])
+    return {
+      leagueId,
+      leagueName: league.name,
+      fieldIds: venueFields.filter(id => listed.includes(id))
+    }
+  })
+}
+
+/**
+ * Lists in a league's added fields the venue's live fields its seasons
+ * choose, for games or practices, that neither of its lists holds yet: run
+ * in the transaction that ends the league's last claim on the venue that
+ * counts. While the venue was the league's, its fields joined neither list,
+ * so its use switches would read off while its seasons still schedule on
+ * them. Every id already listed stays. Under the league's setup lock, taken
+ * after the venue lock its caller holds: every path that holds both takes
+ * the venue's first (a save of a league's times for a field too), so the two
+ * cannot deadlock. A fixed handful of statements, whatever
+ * the league's history, and no write when no season chooses one.
+ */
+export async function listChosenVenueFields(
+  trx: Transaction<Database>,
+  leagueId: string,
+  venueId: string,
+  clock: Clock = realClock
+): Promise<void> {
+  await lockKeys(trx, [setupLock(leagueId, '')])
+  const fields = (
+    await trx
+      .selectFrom('venue_fields')
+      .select('id')
+      .where('venue_id', '=', venueId)
+      .where('deleted_at', 'is', null)
+      .orderBy('name')
+      .orderBy('id')
+      .execute()
+  ).map(field => field.id)
+  const chosen = new Set<string>()
+  for (const table of [
+    'season_schedule_settings',
+    'season_practice_settings'
+  ] as const) {
+    const { rows } = await sql<{ field_id: string }>`
+      select distinct chosen.field_id
+        from ${sql.table(table)}, unnest(field_ids) as chosen(field_id)
+       where season_id in (select id from seasons where league_id = ${leagueId})
+         and field_ids && ${fields}::text[]
+         and chosen.field_id = any(${fields}::text[])`.execute(trx)
+    for (const row of rows) chosen.add(row.field_id)
+  }
+  if (chosen.size === 0) return
+  const setup = await trx
+    .selectFrom('league_schedule_setups')
+    .select(['added_field_ids', 'field_ids'])
+    .where('league_id', '=', leagueId)
+    .executeTakeFirst()
+  const added = setup?.added_field_ids ?? []
+  const run = setup?.field_ids ?? []
+  const joining = fields.filter(
+    id => chosen.has(id) && !added.includes(id) && !run.includes(id)
+  )
+  if (joining.length === 0) return
+  const values = {
+    added_field_ids: [...added, ...joining],
+    updated_at: clock.now()
+  }
+  await trx
+    .insertInto('league_schedule_setups')
+    .values({ league_id: leagueId, ...values })
+    .onConflict(oc => oc.column('league_id').doUpdateSet(values))
+    .execute()
 }

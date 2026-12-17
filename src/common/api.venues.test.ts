@@ -14,6 +14,7 @@ const detail: VenueDetail = {
   defaultHours: [],
   defaultWindows: [],
   defaultBlackouts: [],
+  defaultTimedBlackouts: [],
   photoUrl: null,
   photoLargeUrl: null,
   owners: [],
@@ -21,6 +22,7 @@ const detail: VenueDetail = {
   fields: [],
   rights: {
     canEdit: true,
+    owns: true,
     claimLeagues: [],
     canClaim: false,
     canRequest: false,
@@ -33,7 +35,8 @@ const detail: VenueDetail = {
     latitude: 40,
     longitude: -75,
     googleMapsApiKey: undefined
-  }
+  },
+  uses: []
 }
 const summary: VenueSummary = {
   id: null,
@@ -135,4 +138,104 @@ describe('api client venues', () => {
       ['DELETE', '/api/v1/venues/ven%2F1/fields/fld%2F1', undefined]
     ])
   })
+
+  it('reads a league’s use of each venue, none from an older server, and sets it on the league', async () => {
+    const use = { leagueId: 'lea/a', leagueName: 'Demo League', fieldIds: [] }
+    const { uses, ...older } = detail
+    expect(uses).deep.equals([])
+    expect((await client(older).api.venue('ven/1')).uses).deep.equals([])
+    expect(
+      (await client({ ...detail, uses: [use] }).api.venue('ven/1')).uses
+    ).deep.equals([use])
+    const { api, calls } = client({ ...use, fieldIds: ['fld/1'] })
+    const change = { addedFieldIds: ['fld/1'], removedFieldIds: ['fld/2'] }
+    expect(await api.saveVenueUse('lea/a', 'ven/1', change)).deep.equals({
+      ...use,
+      fieldIds: ['fld/1']
+    })
+    expect(calls.map(call => [call.method, call.url, call.body])).deep.equals([
+      ['PUT', '/api/v1/leagues/lea%2Fa/venues/ven%2F1/use', change]
+    ])
+  })
+
+  it('reads every league’s times for a field, and the league a screen asks about', async () => {
+    const times = {
+      fieldName: 'Field 1',
+      venueName: 'Example Park',
+      byVenue: false,
+      fieldWindows: [
+        {
+          from: '2027-03-01',
+          hours: [{ weekday: 2, start: '17:00', end: '20:00' }]
+        }
+      ],
+      leagues: [
+        {
+          leagueId: 'lea/1',
+          name: 'Demo League',
+          imageUrl: null,
+          owner: true,
+          canEdit: true,
+          windows: null,
+          blackouts: ['2027-04-17'],
+          timedBlackouts: [],
+          // A key the app does not read is left out.
+          extra: true
+        }
+      ],
+      viewerLeagues: [{ leagueId: 'lea/2', name: 'Other League', owner: false }]
+    }
+    const { extra, ...cleaned } = times.leagues[0]
+    expect(extra).equals(true)
+    const listed = client(times)
+    expect(await listed.api.leagueTimes('ven/1', 'fld/1')).deep.equals({
+      ...times,
+      leagues: [cleaned],
+      asked: undefined
+    })
+    const asked = {
+      leagueId: 'lea/1',
+      name: 'Demo League',
+      imageUrl: null,
+      owner: true
+    }
+    const named = client({ ...times, asked })
+    expect(
+      (await named.api.leagueTimes('ven/1', 'fld/1', 'lea/1')).asked
+    ).deep.equals(asked)
+    const unknown = client({ ...times, asked: null })
+    expect(
+      (await unknown.api.leagueTimes('ven/1', 'fld/1', 'lea/9')).asked
+    ).equals(null)
+    expect(
+      [...listed.calls, ...named.calls, ...unknown.calls].map(call => [
+        call.method,
+        call.url
+      ])
+    ).deep.equals([
+      ['GET', '/api/v1/venues/ven%2F1/fields/fld%2F1/league-times'],
+      [
+        'GET',
+        '/api/v1/venues/ven%2F1/fields/fld%2F1/league-times?leagueId=lea%2F1'
+      ],
+      [
+        'GET',
+        '/api/v1/venues/ven%2F1/fields/fld%2F1/league-times?leagueId=lea%2F9'
+      ]
+    ])
+    await assertRejects(
+      client({
+        ...times,
+        viewerLeagues: [{ leagueId: 'lea/2' }]
+      }).api.leagueTimes('ven/1', 'fld/1')
+    )
+  })
 })
+
+async function assertRejects(promise: Promise<unknown>): Promise<void> {
+  let failed = false
+  await promise.catch(() => {
+    failed = true
+  })
+  expect(failed, 'a malformed answer is refused').equals(true)
+}

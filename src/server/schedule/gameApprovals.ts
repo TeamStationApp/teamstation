@@ -94,6 +94,7 @@ import {
   umpireRechecker
 } from '../umpires/assignments'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { byVenueSql } from '../venues/mainFields'
 import { seasonGameConsent } from './seasonGameConsent'
 
 type GameRow = Selectable<GamesTable>
@@ -389,25 +390,23 @@ async function notifyProposalChange(
   if (id == null) return
   await notifyGameChange(db, { game: id, kind: 'game' })
   noteScopeChange(db, { gameId: id })
-  noteProposedGame(db, terms)
+  if (terms.gameId == null) noteProposalScheduleScopes(db, terms)
 }
 
-/**
- * A proposed new game has no `games` row, so a notice naming its id reaches
- * nobody's Home or Schedule, which list it all the same: its teams and
- * seasons are told instead.
- */
-function noteProposedGame(db: Kysely<Database>, terms: GameRequestTerms): void {
-  if (terms.gameId != null) return
+/** Tell every team and season whose schedule shows this proposal. */
+export function noteProposalScheduleScopes(
+  db: Kysely<Database>,
+  terms: GameRequestTerms
+): void {
   const teams = new Set([
     terms.game.homeTeamId,
     terms.game.awayTeamId,
-    ...terms.affectedTeamIds
+    ...(terms.affectedTeamIds ?? [])
   ])
   for (const teamId of teams) noteScopeChange(db, { teamId })
   const seasons = new Set([
     ...(terms.game.seasonId == null ? [] : [terms.game.seasonId]),
-    ...terms.hostSeasonIds
+    ...(terms.hostSeasonIds ?? [])
   ])
   for (const seasonId of seasons) noteScopeChange(db, { seasonId })
 }
@@ -459,6 +458,7 @@ async function fieldPlace(
           'venues.longitude'
         ])
         .where('venue_fields.id', '=', fieldId)
+        .$if(db.isTransaction, qb => qb.forShare('venue_fields'))
         .executeTakeFirst()
   )
   return field == null
@@ -507,12 +507,35 @@ async function placeOnField(
   }
 }
 
-/** Refreshes the warnings around a game: its field's, and its own. */
+/**
+ * The league a held proposal publishes for: its season's, or the league
+ * sending it; none for a team's.
+ */
+async function senderLeague(
+  trx: Transaction<Database>,
+  sender: { kind: string; id: string } | null
+): Promise<string | null> {
+  if (sender?.kind === 'league') return sender.id
+  if (sender?.kind !== 'season') return null
+  const season = await trx
+    .selectFrom('seasons')
+    .select('league_id')
+    .where('id', '=', sender.id)
+    .executeTakeFirst()
+  return season?.league_id ?? null
+}
+
+/**
+ * Refreshes the warnings around a game: its field's, and its own. A held
+ * game (`publishing` names its sender) is recorded for its own league's
+ * staff and told to any other league's whose game it lands on.
+ */
 async function refreshAroundGame(
   trx: Transaction<Database>,
   gameId: string,
   clock: Clock,
-  otherFieldIds: Array<string | null | undefined> = []
+  otherFieldIds: Array<string | null | undefined> = [],
+  publishing: { kind: string; id: string } | null = null
 ): Promise<void> {
   const game = await trx
     .selectFrom('games')
@@ -523,7 +546,9 @@ async function refreshAroundGame(
     trx,
     [game?.field_id, ...otherFieldIds],
     clock,
-    game == null ? [] : [gameId]
+    game == null ? [] : [gameId],
+    publishing == null ? 'notify' : 'record',
+    publishing == null ? null : await senderLeague(trx, publishing)
   )
 }
 
@@ -908,7 +933,11 @@ export async function finishGameRequest(
   await recheckUmpireAssignments(trx, gameId)
   await trx
     .updateTable('group_requests')
-    .set({ status: 'accepted', game_id: gameId, resolved_at: clock.now() })
+    .set({
+      status: 'accepted',
+      game_id: gameId,
+      resolved_at: clock.now()
+    })
     .where('id', '=', id)
     .execute()
   if (terms.gameId != null)
@@ -926,7 +955,18 @@ export async function finishGameRequest(
     .set({ game_id: gameId })
     .where('request_id', '=', id)
     .execute()
-  await refreshAroundGame(trx, gameId, clock, [previousFieldId])
+  await refreshAroundGame(
+    trx,
+    gameId,
+    clock,
+    [previousFieldId],
+    request.held
+      ? {
+          kind: request.sender_scope_type ?? '',
+          id: request.sender_scope_id ?? ''
+        }
+      : null
+  )
   await notifyGameChange(trx, { game: gameId, kind: 'game' })
   // Published or changed: its season's row and its teams' lists.
   await noteGameFigures(trx, gameId, before)
@@ -1168,7 +1208,8 @@ function requestRow(
   body: GameProposal,
   proposal: ProposalTerms,
   id: string,
-  sent: Date
+  sent: Date,
+  hold = false
 ): Insertable<GroupRequestsTable> {
   return {
     id,
@@ -1177,8 +1218,11 @@ function requestRow(
     sender_scope_type: body.sender.kind,
     sender_scope_id: body.sender.id,
     terms: proposal.terms,
+    held: hold,
     sent_at: sent,
-    expires_at: new Date(sent.getTime() + 7 * 24 * 3600 * 1000),
+    expires_at: hold
+      ? new Date('9999-12-31T00:00:00Z')
+      : new Date(sent.getTime() + 7 * 24 * 3600 * 1000),
     game_id: proposal.terms.gameId,
     initiating_team_id: proposal.initiatingTeamId
   }
@@ -1223,8 +1267,8 @@ export async function senderName(
 }
 
 /** The sender's own notice of a request it sent. */
-function sentNotice(
-  fresh: Actor,
+export function sentNotice(
+  fresh: Pick<Actor, 'userId'>,
   id: string,
   organization: string,
   sent: Date
@@ -1248,6 +1292,8 @@ export async function proposeGame(
   clock: Clock = realClock,
   resumingRequestId?: string,
   options: {
+    /** When the scheduler sends its requests in a later administrator action. */
+    hold?: boolean
     /** Server-only: the Auto-Scheduler preview publishing this game. */
     schedulePreviewId?: string
     /**
@@ -1382,15 +1428,17 @@ export async function proposeGame(
     }
     await trx
       .insertInto('group_requests')
-      .values(requestRow(fresh, body, proposal, id, sent))
+      .values(requestRow(fresh, body, proposal, id, sent, options.hold))
       .execute()
     for (const side of await sideRows(trx, fresh, terms, id, sent))
       await trx.insertInto('group_request_sides').values(side).execute()
-    await trx
-      .insertInto('notification_events')
-      .values(sentNotice(fresh, id, await senderName(trx, body.sender), sent))
-      .execute()
-    await snapshotRequestInformation(trx, id)
+    if (options.hold !== true) {
+      await trx
+        .insertInto('notification_events')
+        .values(sentNotice(fresh, id, await senderName(trx, body.sender), sent))
+        .execute()
+      await snapshotRequestInformation(trx, id)
+    }
     await trx
       .insertInto('creation_idempotency')
       .values({
@@ -1402,11 +1450,19 @@ export async function proposeGame(
       .execute()
     if ((await finishGameRequest(trx, id, clock)) && terms.gameId != null)
       acceptedGame = terms.gameId
-    // A proposal left pending holds its field too.
-    await refreshFieldWarnings(trx, [game.fieldId, old?.field_id], clock)
+    // A proposal left pending holds its field too. The game it places or
+    // moves is named, so a game it lands on was there first.
+    await refreshFieldWarnings(
+      trx,
+      [game.fieldId, old?.field_id],
+      clock,
+      [(terms.gameId ?? terms.proposedGameId)!],
+      options.hold === true ? 'record' : 'notify',
+      options.hold === true ? await senderLeague(trx, body.sender) : null
+    )
     await notifyGameChange(trx, { game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
-    noteProposedGame(trx, terms)
+    if (terms.gameId == null) noteProposalScheduleScopes(trx, terms)
     return await requestById(trx, id)
   })
   if (acceptedGame != null) options.onAccepted?.(acceptedGame)
@@ -1447,7 +1503,7 @@ export async function proposeGames(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock = realClock,
-  options: { schedulePreviewId?: string } = {}
+  options: { schedulePreviewId?: string; hold?: boolean } = {}
 ): Promise<StoredRequest[]> {
   if (
     bodies.some(body => body.gameId != null) ||
@@ -1476,7 +1532,7 @@ async function sendProposals(
   actor: Actor,
   bodies: GameProposal[],
   clock: Clock,
-  options: { schedulePreviewId?: string }
+  options: { schedulePreviewId?: string; hold?: boolean }
 ): Promise<StoredRequest[]> {
   await lockKeys(trx, [
     'creation:parent-graph',
@@ -1531,7 +1587,8 @@ async function sendProposals(
   const sending = answers.filter(
     (answer): answer is Sending => 'proposal' in answer
   )
-  if (sending.length > 0) await sendAll(trx, fresh, sending, clock)
+  if (sending.length > 0)
+    await sendAll(trx, fresh, sending, clock, options.hold === true)
   return answers.map(answer =>
     'proposal' in answer ? answer.request! : answer
   )
@@ -1542,7 +1599,8 @@ async function sendAll(
   trx: Transaction<Database>,
   fresh: Actor,
   sending: Sending[],
-  clock: Clock
+  clock: Clock,
+  hold: boolean
 ): Promise<void> {
   const byId = new Map(sending.map(each => [each.id, each]))
   for (const run of runsOf(sending))
@@ -1550,7 +1608,7 @@ async function sendAll(
       .insertInto('group_requests')
       .values(
         run.map(each =>
-          requestRow(fresh, each.body, each.proposal, each.id, each.sent)
+          requestRow(fresh, each.body, each.proposal, each.id, each.sent, hold)
         )
       )
       .returningAll()
@@ -1567,7 +1625,7 @@ async function sendAll(
   // Each sender's notice, with the names its text reads frozen as
   // `snapshotRequestInformation` freezes them.
   const notices: Array<Insertable<NotificationEventsTable>> = []
-  for (const each of sending) {
+  for (const each of hold ? [] : sending) {
     const notice = sentNotice(fresh, each.id, each.organization, each.sent)
     notices.push({
       ...notice,
@@ -1633,12 +1691,15 @@ async function sendAll(
       .execute())
       byId.get(row.id)!.request = row
   }
-  // A proposal left pending holds its field too.
+  // A proposal left pending holds its field too. Every game sent is named,
+  // pending ones included, so a game one lands on was there first.
   await refreshFieldWarnings(
     trx,
     sending.map(each => each.proposal.game.fieldId),
     clock,
-    published.map(each => each.gameId!)
+    sending.map(each => each.proposal.terms.proposedGameId!),
+    hold ? 'record' : 'notify',
+    hold ? await senderLeague(trx, sending[0].body.sender) : null
   )
   // Each published game's umpire recheck, as `finishGameRequest` makes it,
   // from one read of the assignments and the games they could touch.
@@ -1661,7 +1722,7 @@ async function sendAll(
     }
     told.push({ game: terms.proposedGameId!, kind: 'game' })
     noteScopeChange(trx, { gameId: terms.proposedGameId! })
-    noteProposedGame(trx, terms)
+    if (terms.gameId == null) noteProposalScheduleScopes(trx, terms)
   }
   await notifyGameChanges(trx, told)
 }
@@ -1680,6 +1741,7 @@ export async function decideGameRequest(
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
     const request = await requestById(trx, id)
+    if (request.held) throw notFound()
     const terms = request.terms as GameRequestTerms
     if (decision === 'accept') await lockForSwap(trx, terms.gameId, terms.game)
     const permitted = []
@@ -1862,48 +1924,53 @@ export async function hideDeclinedGame(
   })
 }
 
+/** A sender or a scheduler for a consenting team may withdraw the request. */
+export async function canWithdrawGameRequest(
+  db: Kysely<Database>,
+  actor: Actor,
+  request: Pick<
+    StoredRequest,
+    'id' | 'kind' | 'sender_id' | 'sender_scope_type' | 'sender_scope_id'
+  >
+): Promise<boolean> {
+  if (
+    request.sender_id === actor.userId ||
+    (request.sender_scope_type != null &&
+      request.sender_scope_id != null &&
+      (await canScheduleFor(db, actor, {
+        kind: request.sender_scope_type,
+        id: request.sender_scope_id
+      })))
+  )
+    return true
+  if (request.kind !== 'game' && request.kind !== 'gameChange') return false
+  const approved = await db
+    .selectFrom('group_request_sides')
+    .select('scope_id')
+    .where('request_id', '=', request.id)
+    .where('scope_type', '=', 'team')
+    .where('approved_by', 'is not', null)
+    .execute()
+  for (const side of approved)
+    if (await canScheduleFor(db, actor, { kind: 'team', id: side.scope_id }))
+      return true
+  return false
+}
+
 export async function withdrawGameRequest(
   db: Kysely<Database>,
   actor: Actor,
   id: string,
   clock: Clock = realClock,
   /** Set by `resendGameRequest`: the game stays proposed, as a new request. */
-  options: { resending?: boolean } = {}
+  options: { resending?: boolean; rejectingPreviewGame?: boolean } = {}
 ): Promise<StoredRequest> {
   return await atomic(db, async trx => {
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
     const request = await requestById(trx, id)
-    const sides = await trx
-      .selectFrom('group_request_sides')
-      .selectAll()
-      .where('request_id', '=', id)
-      .where('scope_type', '=', 'team')
-      .execute()
-    const representedConsent =
-      (request.kind === 'game' || request.kind === 'gameChange') &&
-      (
-        await Promise.all(
-          sides
-            .filter(side => side.approved_by != null)
-            .map(
-              async side =>
-                await canScheduleFor(trx, fresh, {
-                  kind: 'team',
-                  id: side.scope_id
-                })
-            )
-        )
-      ).some(Boolean)
-    if (
-      request.sender_id !== fresh.userId &&
-      !representedConsent &&
-      !(await canScheduleFor(trx, fresh, {
-        kind: request.sender_scope_type!,
-        id: request.sender_scope_id!
-      }))
-    )
-      throw forbidden()
+    if (request.held && options.rejectingPreviewGame !== true) throw notFound()
+    if (!(await canWithdrawGameRequest(trx, fresh, request))) throw forbidden()
     if (request.status === 'accepted')
       throw conflict(
         'This game is already published. A team administrator can withdraw from the game.'
@@ -1926,7 +1993,7 @@ export async function withdrawGameRequest(
         .where('request_id', '=', id)
         .where('rejected_at', 'is not', null)
         .executeTakeFirst()
-      if (options.resending !== true && rejected == null)
+      if (!request.held && options.resending !== true && rejected == null)
         await requestNeedsAttention(trx, request, 'withdrawn', fresh.userId)
     }
     await refreshFieldWarnings(
@@ -1957,6 +2024,7 @@ export async function resendGameRequest(
     ])
     const fresh = await currentActor(trx, actor)
     const original = await requestById(trx, id)
+    if (original.held) throw notFound()
     await requireScheduler(trx, fresh, {
       kind: original.sender_scope_type!,
       id: original.sender_scope_id!
@@ -2096,6 +2164,7 @@ export async function scheduleProposals(
       )
     )
     .where('group_requests.kind', '=', 'game')
+    .where('group_requests.held', '=', false)
     .where('group_requests.status', 'in', [
       'pending',
       'declined',
@@ -2219,7 +2288,7 @@ export async function schedulingGame(
 }
 
 /** A game's field as the game form names it. */
-async function fieldSummary(
+export async function fieldSummary(
   db: Kysely<Database>,
   fieldId: string | null,
   size: string | null
@@ -2232,7 +2301,8 @@ async function fieldSummary(
       'venues.id as venue_id',
       'venues.name as venue_name',
       'venues.address',
-      'venue_fields.name as field_name'
+      'venue_fields.name as field_name',
+      byVenueSql('venue_fields').as('by_venue')
     ])
     .where('venue_fields.id', '=', fieldId)
     .executeTakeFirst()
@@ -2244,7 +2314,8 @@ async function fieldSummary(
         fieldId,
         fieldName: field.field_name,
         size,
-        address: field.address
+        address: field.address,
+        byVenue: field.by_venue === true
       }
 }
 

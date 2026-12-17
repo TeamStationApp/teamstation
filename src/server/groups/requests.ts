@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 
-import { type Kysely, type Selectable, sql } from 'kysely'
+import { type Kysely, type Selectable, sql, type Transaction } from 'kysely'
 
 import { badRequest, conflict, forbidden, notFound } from '../../common/errors'
 import type { GameRequestTerms } from '../../common/gameApprovals'
@@ -428,6 +428,23 @@ export function requestStatus(
     : request.status
 }
 
+/** Only sent relationship invitations can be acted on through this workflow. */
+export async function relationshipRequestForUpdate(
+  trx: Transaction<Database>,
+  id: string
+): Promise<StoredRequest> {
+  const request = await trx
+    .selectFrom('group_requests')
+    .selectAll()
+    .where('id', '=', id)
+    .where('kind', 'not in', ['game', 'gameChange'])
+    .where('held', '=', false)
+    .forUpdate()
+    .executeTakeFirst()
+  if (request == null) throw notFound()
+  return request
+}
+
 export async function withdrawRelationshipRequest(
   db: Kysely<Database>,
   actor: Actor,
@@ -437,13 +454,7 @@ export async function withdrawRelationshipRequest(
   return await atomic(db, async trx => {
     await lockKeys(trx, ['creation:parent-graph', `request:${id}`])
     const fresh = await currentActor(trx, actor)
-    const request = await trx
-      .selectFrom('group_requests')
-      .selectAll()
-      .where('id', '=', id)
-      .forUpdate()
-      .executeTakeFirst()
-    if (request == null) throw notFound()
+    const request = await relationshipRequestForUpdate(trx, id)
     if (
       request.sender_id !== fresh.userId &&
       !(await speaksForSender(trx, fresh, request))
@@ -1320,13 +1331,7 @@ export async function decideRelationshipRequest(
       .executeTakeFirst()
     if (kind?.kind === 'playerAdd') await lockPlayerEdits(trx)
     const fresh = await currentActor(trx, actor)
-    const request = await trx
-      .selectFrom('group_requests')
-      .selectAll()
-      .where('id', '=', id)
-      .forUpdate()
-      .executeTakeFirst()
-    if (request == null) throw notFound()
+    const request = await relationshipRequestForUpdate(trx, id)
     // An add made with a notice is decided by its own rules: rejecting it
     // undoes it, within its 90 days.
     if (request.kind === 'playerAdd')

@@ -3,12 +3,15 @@ import type { Kysely } from 'kysely'
 
 import { badRequest, gone, notFound, unauthorized } from '../../common/errors'
 import { isRecord } from '../../common/groupCreation'
+import { asClearSelection } from '../../common/scheduleClearing'
 import {
   asPreviewEditsBody,
   asPreviewRequest,
   asPreviewResult
 } from '../../common/schedulePreviews'
+import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import type { Actor } from '../auth/sessions'
+import { clearSchedule } from '../autoScheduler/clear'
 import {
   completePreview,
   discardPreparation,
@@ -18,8 +21,10 @@ import {
   previewFor,
   previewView
 } from '../autoScheduler/previews'
+import { requireScheduleSendSupport } from '../autoScheduler/propose'
 import { publishPreview } from '../autoScheduler/publish'
 import { gamesToReschedule } from '../autoScheduler/reschedule'
+import { sendSchedules } from '../autoScheduler/send'
 import type { Database } from '../db/database'
 import { type Clock, realClock } from '../groups/requests'
 import { requireGroupAdmin } from '../groups/rights'
@@ -59,8 +64,61 @@ export function schedulePreviewRoutes(
   } = {}
 ): Router {
   const router = Router()
+  router.post(
+    '/leagues/:leagueId/schedule-clearings',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (req.query.dryRun !== undefined && req.query.dryRun !== '1')
+        throw badRequest('Use dryRun=1 to count a clearing')
+      const choice = clean(asClearSelection, req.body)
+      const dryRun = req.query.dryRun === '1'
+      const token =
+        isRecord(req.body) && typeof req.body.reviewToken === 'string'
+          ? req.body.reviewToken
+          : undefined
+      if (!dryRun && (token == null || token === ''))
+        throw badRequest(
+          'Review the clearing in the updated app or on the web before confirming.'
+        )
+      res.json(
+        await clearSchedule(
+          db,
+          actor(req),
+          param(req.params.leagueId),
+          choice,
+          dryRun ? undefined : token,
+          clock
+        )
+      )
+    })
+  )
   const clock = options.clock ?? realClock
   const testSettings = options.testSettings === true
+  router.post(
+    '/leagues/:leagueId/schedule-sends',
+    requireActor,
+    withAsync(async (req, res) => {
+      if (
+        !isRecord(req.body) ||
+        !Array.isArray(req.body.seasonIds) ||
+        req.body.seasonIds.length === 0 ||
+        req.body.seasonIds.length > MAX_SETUP_SEASONS ||
+        !req.body.seasonIds.every(
+          (id: unknown) => typeof id === 'string' && id.length > 0
+        )
+      )
+        throw badRequest('Choose the seasons to send')
+      res.json(
+        await sendSchedules(
+          db,
+          actor(req),
+          param(req.params.leagueId),
+          req.body.seasonIds,
+          clock
+        )
+      )
+    })
+  )
   // Builds were once made here, on the server; the device makes them now,
   // from a preparation. An app from before that is told to update instead
   // of being sent a reply it cannot read.
@@ -157,7 +215,8 @@ export function schedulePreviewRoutes(
           actor(req),
           param(req.params.previewId),
           body,
-          clock
+          clock,
+          isRecord(req.body) && req.body.supportsScheduleSend === true
         )
       )
     })
@@ -174,6 +233,9 @@ export function schedulePreviewRoutes(
           ? body.option
           : undefined
       if (option == null) throw badRequest('Choose the option to publish')
+      requireScheduleSendSupport(
+        isRecord(body) && body.supportsScheduleSend === true
+      )
       res.json(
         await publishPreview(
           db,

@@ -22,12 +22,20 @@ export function daysBetween(from: string, to: string): number {
   )
 }
 
+// Made once: a card or a row writes several dates each time it draws.
+const MONTH_DAY = new Intl.DateTimeFormat('en', {
+  timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric'
+})
+const MONTH_DAY_YEAR = new Intl.DateTimeFormat('en', {
+  timeZone: 'UTC',
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric'
+})
+
 /** "2027-03-01" as "Mar 1", or as "Mar 1, 2027" with its year. */
 export function monthDay(date: string, withYear = false): string {
-  return new Intl.DateTimeFormat('en', {
-    timeZone: 'UTC',
-    month: 'short',
-    day: 'numeric',
-    ...(withYear ? { year: 'numeric' } : {})
-  }).format(noonOf(date))
+  return (withYear ? MONTH_DAY_YEAR : MONTH_DAY).format(noonOf(date))
 }

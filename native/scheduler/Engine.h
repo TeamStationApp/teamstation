@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -99,12 +100,17 @@ struct Season {
 };
 
 struct Booking {
+  std::string fieldTimezone;  // nonempty: team hold on fields in this zone only
+  bool holdsManager = true;
   bool managerOnly = false;
   int field = -1;  // -1: on no field of the run
   int size = -1;   // -1: not known
   std::vector<int> teams;
   Instant start = 0;
   Instant end = 0;
+  // The run may place a game over its field hold where no free time is left.
+  // Its teams and head coaches stay held.
+  bool soft = false;
 };
 
 struct FixedGame {
@@ -258,7 +264,12 @@ struct SeasonContext {
   int lastDay = 0;
   std::vector<FixedPoint> fixed;
   std::vector<WeeklyPoint> weeklyGames;
+  // Per slot: 1 where its field is free of hard holds.
   std::vector<uint8_t> fieldFree;
+  // Per slot: 1 where it runs into a soft booking's field hold.
+  std::vector<uint8_t> fieldSoft;
+  // Whether any slot does.
+  bool hasSoft = false;
   // Per team id; empty for a team the season does not know.
   std::vector<std::vector<uint8_t>> teamFree;
 
@@ -305,6 +316,7 @@ struct Hold {
   Instant end = 0;
   int size = -1;
   Instant bufferMs = -1;  // -1: outside the run
+  std::string_view fieldTimezone{};  // backed by the run's immutable booking
 };
 
 class DayBuckets {
@@ -323,7 +335,11 @@ constexpr int64_t kPlacedId = 1'000'000'000;
 class Occupancy {
  public:
   explicit Occupancy(const RunContext& context);
+  // Whether the field is free of hard holds; soft ones never keep a game out.
   bool fieldFits(const SeasonContext& season, const Slot& slot) const;
+  // Whether the slot runs into a soft hold, with the buffer and switch time a
+  // hard one keeps.
+  bool fieldSoft(const SeasonContext& season, const Slot& slot) const;
   uint8_t teamAvailability(const SeasonContext& season, int team,
                            const Slot& slot) const;
   bool fits(const SeasonContext& season, int home, int away,
@@ -337,11 +353,14 @@ class Occupancy {
  private:
   void managerHolds(const std::vector<int>& teams, const Hold& hold, bool add);
   DayBuckets& bucketsOf(std::unordered_map<int, DayBuckets>& map, int key);
+  bool runsInto(const std::unordered_map<int, DayBuckets>& holds,
+                const SeasonContext& season, const Slot& slot) const;
   void count(std::unordered_map<int, std::unordered_map<int64_t, int>>& counts,
              const SeasonContext& season, int team, int day, int by);
 
   const RunContext& context_;
   std::unordered_map<int, DayBuckets> fields_;
+  std::unordered_map<int, DayBuckets> softFields_;
   std::unordered_map<int, DayBuckets> managers_;
   std::unordered_map<int, DayBuckets> teams_;
   std::unordered_map<int, std::unordered_map<int64_t, int>> dayCounts_;
@@ -463,7 +482,9 @@ constexpr int kSpacing = 3;
 constexpr int kWeekday = 4;
 constexpr int kScarcity = 5;
 constexpr int kPreference = 6;
-constexpr int kTerms = 7;
+// Games on another league's soft bookings: only an unplaced game is worse.
+constexpr int kBookedOver = 7;
+constexpr int kTerms = 8;
 using Score = std::array<double, kTerms>;
 using Order = std::vector<int>;
 extern const Order kTrueOrder;
@@ -508,8 +529,8 @@ class SeasonLedger {
  public:
   SeasonLedger(const RunContext& context, const SeasonContext& season,
                int games, const std::unordered_map<int, int>& planned);
-  void add(int home, int away, const GamePoint& point, int scarcity);
-  void remove(int home, int away, const GamePoint& point, int scarcity);
+  void add(int home, int away, const Slot& slot);
+  void remove(int home, int away, const Slot& slot);
   Score score();
   TeamTally* tally(int team);
 
@@ -517,6 +538,7 @@ class SeasonLedger {
   int games;
   int placed = 0;
   int scarcity = 0;
+  int bookedOver = 0;
   // In the season's team order.
   std::vector<std::pair<int, TeamTally>> tallies;
 
@@ -539,6 +561,9 @@ std::optional<Placement> placeFrom(const RunContext& context,
                                    const std::vector<Matchup>& matchups,
                                    const std::vector<const Slot*>& slots,
                                    uint32_t seed, const Order& order);
+// The best of the candidates, then the next best that places as many games,
+// books over no more, and differs enough from each already chosen.
+std::vector<const Placement*> chooseOptions(const std::vector<Placement>& candidates);
 
 // ------------------------------------------------------------- the model
 
@@ -563,14 +588,19 @@ struct Model {
   std::vector<double> rowLower, rowUpper;
   std::vector<int> rowStart, rowIndex;
   std::vector<double> rowValue;
+  // A solution to start from, a value per column; empty for none. A solve
+  // stopped at its time limit answers the best it found, never worse than
+  // this.
+  std::vector<double> start;
 };
 
 struct SolveResult {
   SolveStatus status = SolveStatus::Error;
   double objective = 0;
   std::vector<double> colValue;
-  // False when the admin took the incumbent at the time limit: the answer
-  // is a schedule, not proven the best.
+  // False when the solve stopped at a time limit with its incumbent (the
+  // admin took it, or the model had a start): the answer is a schedule, not
+  // proven the best.
   bool proven = true;
 };
 
@@ -703,6 +733,11 @@ struct ExactOptions {
 
 // The least time a cause solve gets, however little the session has left.
 constexpr double kCauseMinimumMs = 5'000;
+
+// The most time the solve for fewer games on soft time gets, however much the
+// session has left: it only improves on an answer the placement already
+// gives, so a longer search costs the build more than it can win.
+constexpr double kSoftTimeMaximumMs = 5'000;
 
 // Settles and places a run exactly: targets and placement for a full or
 // partial build (regular and exhibition games), or the most of the

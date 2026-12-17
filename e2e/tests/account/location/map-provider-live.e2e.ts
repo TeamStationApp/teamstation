@@ -3,6 +3,11 @@ import { expect } from 'chai'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
 import {
+  type LivePlacesFixture,
+  PLACES_PROBE,
+  STAND_IN_PROBE_ID
+} from '../../../fixtures/livePlaces'
+import {
   coachToken,
   controlOf,
   directions,
@@ -18,15 +23,17 @@ import {
 
 /**
  * The event map with the stack's Maps web key (the `google-maps` service,
- * from the caller's `googleMaps`), and live Google search (the old
+ * from the caller's `googleMaps`). Only live-places also needs the stack's
+ * googlePlaces.apiKey on Google's endpoint, and e2eLivePlaces.json beside
+ * the server config with address, query and bounds {south, north, west, east} (the old
  * `src/app/googleProviderConsistency.e2e.ts`'s E28 map, E30 and `--live`
  * E31). The event map draws Google's map, pans and gives directions; when
  * the Maps script fails (authentication, network, initialisation, or a map
- * that never settles), the page falls back to OpenStreetMap and still pans
- * and gives directions, and the next load draws Google's again. Each
- * failure is the old module's controlled script, answered for the Maps
- * script's address by maestro-d's `mockNetwork` (`blockNetwork` for the
- * network failure).
+ * that never settles), the location card shows its address with no map, no
+ * spinner and no error, directions still open, and the next load draws
+ * Google's again. Each failure is the old module's controlled script,
+ * answered for the Maps script's address by maestro-d's `mockNetwork`
+ * (`blockNetwork` for the network failure).
  */
 
 type MapMode = 'authentication' | 'network' | 'initialization' | 'timeout'
@@ -55,16 +62,6 @@ function sdk(mode: MapMode): string {
   })();`
 }
 
-/**
- * Blocks `live-places` before it reaches Google: its lookups need a stack
- * service that sends them with the caller's key, which lane 0 has not added.
- */
-function placesServiceMissing(): never {
-  throw new BlockedError(
-    'waiting on lane 0: no stack service sends Places lookups to Google with a caller key (google-maps sets only the web map key); E31 searched "park Austin Texas" live for venues and looked up Austin, Texas at latitude 29–31'
-  )
-}
-
 async function eventPage(ctx: HarnessContext): Promise<{
   web: Awaited<ReturnType<HarnessContext['browser']>>
   origin: string
@@ -90,8 +87,8 @@ async function eventPage(ctx: HarnessContext): Promise<{
   return { web, origin, event }
 }
 
-/** The page falls back to OpenStreetMap when the Maps script fails as `mode` says. */
-async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
+/** The card shows no map when the Maps script fails as `mode` says. */
+async function noMap(ctx: HarnessContext, mode: MapMode): Promise<void> {
   const { web, origin, event } = await eventPage(ctx)
   if (mode === 'network') await web.m.blockNetwork({ patterns: [MAPS_SCRIPT] })
   else
@@ -104,14 +101,32 @@ async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
         body: sdk(mode)
       }
     })
-  await openMap(web, origin, event)
-  await mapProvider(web.page, 'openstreetmap')
-  await pan(web)
+  // Not openMap, which waits to see a frame that may leave within a second.
+  await web.m.openLink({ link: `${origin}/games/${encodeURIComponent(event)}` })
+  await web.m.assertVisible({ id: 'event-location', timeout: 20000 })
+  // In the middle, so the frame is on screen and its deadline runs.
+  await web.m.scrollUntilVisible({
+    element: { id: 'event-location' },
+    direction: 'DOWN',
+    centerElement: true
+  })
+  await ctx.checkpoint(
+    'event-without-map',
+    {
+      expect: [
+        { id: 'event-address', timeout: 20000 },
+        { text: 'Loading map', absent: true, timeout: 20000 },
+        { id: 'event-location-map', absent: true, timeout: 30000 },
+        { text: 'Retry map', absent: true },
+        { text: 'The address could not be located.*', absent: true },
+        { id: 'pin-map-unavailable', absent: true }
+      ]
+    },
+    web.m
+  )
+  if (mode === 'authentication')
+    await web.m.takeScreenshot(ctx.artifact('sdk-failure-after.png'))
   await directions(web)
-  if (mode === 'timeout') {
-    await new Promise(resolve => setTimeout(resolve, 2500))
-    await mapProvider(web.page, 'openstreetmap')
-  }
   await web.m.clearNetworkMocks()
   await openMap(web, origin, event)
   await mapProvider(web.page, 'google')
@@ -120,13 +135,14 @@ async function fallsBack(ctx: HarnessContext, mode: MapMode): Promise<void> {
 export default defineHarness({
   id: 'account/location/map-provider-live',
   title:
-    "An event's map draws Google's map with the stack's key, falls back to OpenStreetMap when it fails, and Google's live search answers",
+    "An event's map draws Google's map with the stack's key, shows none when Google's script fails, and Google's live search answers",
   kind: 'e2e',
   covers: [
     'src/app/components/EventMap.tsx',
     'src/app/components/MapFrame.tsx',
     'src/app/components/googleMapDocument.ts',
     'src/app/components/eventMapDocument.ts',
+    'src/app/screens/EventInfoTab.tsx',
     'src/server/location/googlePlaces.ts',
     'src/server/routes/eventInfo.ts'
   ],
@@ -152,30 +168,95 @@ export default defineHarness({
       await pan(web)
       await directions(web)
     },
-    'sdk-authentication-falls-back': async ctx => {
-      await fallsBack(ctx, 'authentication')
+    'sdk-authentication-no-map': async ctx => {
+      await noMap(ctx, 'authentication')
     },
-    'sdk-network-falls-back': async ctx => {
-      await fallsBack(ctx, 'network')
+    'sdk-network-no-map': async ctx => {
+      await noMap(ctx, 'network')
     },
-    'sdk-initialization-falls-back': async ctx => {
-      await fallsBack(ctx, 'initialization')
+    'sdk-initialization-no-map': async ctx => {
+      await noMap(ctx, 'initialization')
     },
-    'sdk-timeout-falls-back': async ctx => {
-      await fallsBack(ctx, 'timeout')
+    'sdk-timeout-no-map': async ctx => {
+      await noMap(ctx, 'timeout')
     },
     'live-places': async ctx => {
-      placesServiceMissing()
-      // The old `--live`: Google's real Text Search and a coordinate
-      // lookup, through the server's own client, with the caller's key.
-      const { googlePlaces } =
-        await import('../../../../src/server/location/googlePlaces')
-      const live = googlePlaces({ apiKey: ctx.secret('googleMaps') })
-      const venues = await live.eventPlaces('park Austin Texas', 'venue')
-      expect(venues.length).greaterThan(0)
-      const point = await live.coordinates('Austin, Texas, United States')
-      expect(point.latitude).greaterThan(29)
-      expect(point.latitude).lessThan(31)
+      const profile = await controlOf(ctx).call('GET', 'map-providers/profile')
+      if (profile.live !== true)
+        throw new BlockedError(
+          'live-places requires the product server to use Google’s Places endpoint with its own API key'
+        )
+      const fixture: LivePlacesFixture | null = profile.fixture
+      if (fixture == null)
+        throw new BlockedError(
+          'live-places requires e2eLivePlaces.json with an address, query and south, north, west, east bounds on the stack'
+        )
+      const world = await ctx.fixture('team-with-roster')
+      const web = await ctx.browser(PHONE)
+      const origin = ctx.stack.origin.replace(/\/+$/, '')
+      await web.m.openLink({ link: origin + '/sign-in' })
+      await ctx.signIn('coach', web.m)
+      const token = await coachToken(ctx, world.accounts.coach)
+      // An API process still using the stand-in receives its distinctive answer.
+      const probe = await fetch(
+        origin +
+          '/api/v1/locations?kind=venue&query=' +
+          encodeURIComponent(PLACES_PROBE),
+        {
+          headers: { authorization: 'Bearer ' + token }
+        }
+      )
+      const lookup = (await probe.json()) as {
+        provider?: string
+        places?: Array<{ id: string }>
+      }
+      if (
+        !probe.ok ||
+        lookup.provider !== 'google' ||
+        lookup.places === undefined ||
+        lookup.places.some(p => p.id === 'google:' + STAND_IN_PROBE_ID)
+      )
+        throw new BlockedError(
+          'The running API did not reach live Google Places'
+        )
+      const event = await teamDinner(
+        ctx,
+        token,
+        world.ids.team,
+        '2037-04-10T18:00:00.000Z',
+        fixture.address
+      )
+      // Both calls go through the product server, which owns the Places key.
+      const results = await web.page.evaluate(
+        async ({ id, query }: { id: string; query: string }) => {
+          const venues = await fetch(
+            '/api/v1/locations?kind=venue&query=' + encodeURIComponent(query)
+          )
+          const location = await fetch(
+            '/api/v1/events/' + encodeURIComponent(id) + '/location'
+          )
+          const found = await venues.json()
+          const point = await location.json()
+          return {
+            searchStatus: venues.status,
+            pointStatus: location.status,
+            provider: found.provider,
+            places: found.places,
+            latitude: point.latitude,
+            longitude: point.longitude
+          }
+        },
+        { id: event, query: fixture.query }
+      )
+      expect(results.searchStatus).equals(200)
+      expect(results.provider).equals('google')
+      expect(results.places.length).greaterThan(0)
+      expect(results.pointStatus).equals(200)
+      expect(results.latitude).within(
+        fixture.bounds.south,
+        fixture.bounds.north
+      )
+      expect(results.longitude).within(fixture.bounds.west, fixture.bounds.east)
     }
   }
 })

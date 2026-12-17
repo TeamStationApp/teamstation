@@ -1,3 +1,4 @@
+import { MAX_SETUP_SEASONS } from '../../common/seasonScheduling'
 import { FIELD_SIZES } from '../../common/venues'
 
 /** The Auto-Scheduler preview paths, merged into `openApiDocument`. */
@@ -48,6 +49,116 @@ export function schedulePreviewPaths(
     }
   }
   return {
+    '/leagues/{leagueId}/schedule-clearings': {
+      post: {
+        summary: 'Count or clear games and practices for selected seasons',
+        description:
+          'Review with dryRun=1. Confirm with its reviewToken and the same selection. If the records changed, the server returns 409 and the administrator must review again.',
+        security: [{ bearer: [] }],
+        parameters: [
+          pathId('leagueId'),
+          {
+            name: 'dryRun',
+            in: 'query',
+            required: false,
+            schema: { type: 'string', enum: ['1'] }
+          }
+        ],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['seasonIds', 'from', 'until', 'games', 'practices'],
+          properties: {
+            seasonIds: { type: 'array', items: { type: 'string' } },
+            from: { type: 'string', format: 'date' },
+            until: { type: 'string', format: 'date' },
+            games: { type: 'boolean' },
+            practices: { type: 'boolean' },
+            reviewToken: {
+              type: 'string',
+              description: 'Required on confirmation'
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description:
+              'Counts of cleared and kept games, and deleted practices.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'games',
+                    'practices',
+                    'pendingRequests',
+                    'reviewToken'
+                  ],
+                  properties: {
+                    pendingRequests: { type: 'integer', minimum: 0 },
+                    reviewToken: { type: 'string' },
+                    games: {
+                      type: 'object',
+                      required: ['cleared', 'kept'],
+                      properties: {
+                        cleared: { type: 'integer', minimum: 0 },
+                        kept: { type: 'integer', minimum: 0 }
+                      }
+                    },
+                    practices: {
+                      type: 'object',
+                      required: ['deleted'],
+                      properties: { deleted: { type: 'integer', minimum: 0 } }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          ...errors
+        }
+      }
+    },
+    '/leagues/{leagueId}/schedule-sends': {
+      post: {
+        summary:
+          'Send season schedule summaries and release waiting game requests',
+        security: [{ bearer: [] }],
+        description:
+          'A league administrator can send again to repeat the summaries. Each waiting approval is released once.',
+        parameters: [pathId('leagueId')],
+        requestBody: jsonBody({
+          type: 'object',
+          required: ['seasonIds'],
+          properties: {
+            seasonIds: {
+              type: 'array',
+              minItems: 1,
+              maxItems: MAX_SETUP_SEASONS,
+              items: { type: 'string', minLength: 1 }
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description:
+              'The number of teams notified and approval requests released by this send.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['teams', 'released'],
+                  properties: {
+                    teams: { type: 'integer', minimum: 0 },
+                    released: { type: 'integer', minimum: 0 }
+                  }
+                }
+              }
+            }
+          },
+          ...errors
+        }
+      }
+    },
     '/leagues/{leagueId}/schedule-previews': {
       post: {
         summary: 'Retired: build a schedule preview on the server',
@@ -187,18 +298,19 @@ export function schedulePreviewPaths(
         summary: 'Reject and add games of one option',
         security: [{ bearer: [] }],
         description:
-          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed.',
+          'On an open preview, records the edits against the option: rejected games are left out, and added games, checked against the hard rules, join it. On a published preview both act at once: rejected games come off the schedules or have their proposals withdrawn, and added games are proposed. Adding or rejecting games on a published preview requires supportsScheduleSend.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',
           required: ['option'],
           properties: {
             option: { type: 'integer', minimum: 0, maximum: 2 },
+            supportsScheduleSend: { type: 'boolean' },
             rejectedGameKeys: { type: 'array', items: { type: 'string' } },
             addedGames: { type: 'array', maxItems: 50, items: addedGame }
           }
         }),
-        responses: { 200: preview, ...errors }
+        responses: { 200: preview, 410: errorResponse, ...errors }
       }
     },
     '/schedule-previews/{previewId}/publications': {
@@ -206,18 +318,22 @@ export function schedulePreviewPaths(
         summary: 'Publish one option of a preview',
         security: [{ bearer: [] }],
         description:
-          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its season through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval.',
+          'Once per preview; a retry answers with what was published. Rechecks every game first and answers 409 with details.stale when something changed. With Replace, the replaced games are canceled as rescheduled. Each game is proposed as its season through the usual approval rules, which decide whether it is scheduled at once or waits for a team’s approval. Publication is silent. Clients must support the separate schedule-sends action which notifies teams and releases approvals.',
         parameters: [pathId('previewId')],
         requestBody: jsonBody({
           type: 'object',
-          required: ['option'],
-          properties: { option: { type: 'integer', minimum: 0, maximum: 2 } }
+          required: ['option', 'supportsScheduleSend'],
+          properties: {
+            option: { type: 'integer', minimum: 0, maximum: 2 },
+            supportsScheduleSend: { type: 'boolean', enum: [true] }
+          }
         }),
         responses: {
           200: {
             description:
               '{ preview, scheduled, awaiting, removed }: the published preview and its counts'
           },
+          410: errorResponse,
           ...errors
         }
       }

@@ -110,6 +110,7 @@ export async function pendingSchedule(
     .selectFrom('group_requests')
     .select(['id', 'terms', 'game_id', 'sender_scope_type', 'sender_scope_id'])
     .where('kind', '=', 'game')
+    .where('held', '=', false)
     .where('status', '=', 'pending')
     .where('expires_at', '>', now)
     .where(sql<boolean>`(${sql.join(alternatives, sql` or `)})`)

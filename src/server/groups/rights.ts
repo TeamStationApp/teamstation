@@ -201,6 +201,36 @@ export async function schedulingRecipients(
 ): Promise<string[]> {
   return await groupRecipients(db, refs, true)
 }
+/**
+ * `schedulingRecipients` for each of many lists of refs, each distinct ref's
+ * found once: a refresh tells both teams of a game of each of its warnings,
+ * and the same teams play many of the games it tells. Each list's
+ * recipients come in the order `schedulingRecipients` gives them.
+ */
+export async function schedulingRecipientsEach(
+  db: Kysely<Database>,
+  lists: GroupRef[][]
+): Promise<string[][]> {
+  const users = await readOnce(
+    db,
+    'users:scheduling:candidates',
+    async () => await recipientCandidates(db, true)
+  )
+  const order = new Map(users.map((user, i) => [user.id, i]))
+  const byRef = new Map<string, Set<string>>()
+  for (const ref of lists.flat()) {
+    const key = `${ref.kind}\u0000${ref.id}`
+    if (!byRef.has(key))
+      byRef.set(key, new Set(await groupRecipients(db, [ref], true)))
+  }
+  return lists.map(refs =>
+    [
+      ...new Set(
+        refs.flatMap(ref => [...byRef.get(`${ref.kind}\u0000${ref.id}`)!])
+      )
+    ].sort((a, b) => order.get(a)! - order.get(b)!)
+  )
+}
 async function groupRecipients(
   db: Kysely<Database>,
   refs: GroupRef[],

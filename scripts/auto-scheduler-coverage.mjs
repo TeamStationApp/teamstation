@@ -59,8 +59,47 @@ if (!unitOnly && process.env.TS_MANAGER_COACH_COVERAGE !== '1') {
 
 /** The `.test.ts` suites, run together under mocha. */
 const tsSuites = [
+  'src/server/autoScheduler/send.unit.test.ts',
+  'src/server/groups/requestDecisions.unit.test.ts',
+  'src/server/schedule/pendingProjection.unit.test.ts',
+  'src/server/notifications/inbox.unit.test.ts',
+  'src/server/notifications/pendingRequests.test.ts',
+  'src/server/notifications/inboxProjection.test.ts',
+  'src/migrate/practiceSchedulingMigrations.unit.test.ts',
+  'src/common/api.test.ts',
+  'src/common/practiceScheduler/device.test.ts',
+  'src/server/venues/teamEventHolds.unit.test.ts',
+  'src/server/autoScheduler/clear.unit.test.ts',
+  'src/server/autoScheduler/managerDecisions.test.ts',
+  'src/server/schedule/visibleGames.unit.test.ts',
+  'src/server/routes/schedulePreviewRoutes.unit.test.ts',
+  'src/common/gameApprovals.test.ts',
+  'src/server/autoScheduler/practices.unit.test.ts',
+  'src/server/autoScheduler/practiceInput.unit.test.ts',
+  'src/server/routes/practicePreviewRoutes.unit.test.ts',
+  'src/server/middleware/apiRateLimits.test.ts',
+  'src/server/routes/eventInfoWarnings.unit.test.ts',
+  'src/server/events/teamEventSeasons.unit.test.ts',
+  'src/common/practiceSettings.test.ts',
+  'src/common/practiceScheduler/buildPractices.test.ts',
+  // Practice Scheduling 2: the week of schedule blocks' geometry.
+  'src/app/components/weekScheduleGeometry.test.ts',
+  'src/server/scheduler/practiceSettings.unit.test.ts',
+  'src/common/blackouts.test.ts',
+  'src/common/leagueFieldWindows.test.ts',
+  'src/common/clockText.test.ts',
+  // Practice Scheduling 2: the week of schedule blocks' draft and its bursts.
+  'src/app/components/weekScheduleDraft.test.ts',
+  'src/server/venues/leagueFieldWindows.unit.test.ts',
+  'src/server/routes/schedulingSetupRoutes.unit.test.ts',
+  'src/server/autoScheduler/blackoutBookings.unit.test.ts',
+  'src/server/venues/fieldWarnings.unit.test.ts',
+  'src/server/venues/venues.unit.test.ts',
   // M1: the venue registry, availability and ownership.
   'src/migrate/migrations/077venues.integration.test.ts',
+  'src/migrate/migrations/141venueMainFields.integration.test.ts',
+  'src/migrate/migrations/142openByDefault.integration.test.ts',
+  'src/server/venues/mainFields.unit.test.ts',
   'src/app/web/mapFrame.test.ts',
   'src/common/fieldAvailability.test.ts',
   'src/common/calendarDates.test.ts',
@@ -71,6 +110,15 @@ const tsSuites = [
   'src/server/routes/venues.integration.test.ts',
   'src/server/notifications/venueNotifications.integration.test.ts',
   'src/server/location/googlePlaces.test.ts',
+  // No map and no suggestions while Google Places is down, and the
+  // geocoder's own busy refusal kept apart from it.
+  'src/server/location/eventGeocoder.unit.test.ts',
+  'src/server/routes/eventLocation.unit.test.ts',
+  'src/server/routes/location.unit.test.ts',
+  // A phone keeps an event's point through a Google outage.
+  'src/app/sync/cachingClient.test.ts',
+  // A Google outage reported to crash reporting at a slow rate.
+  'src/server/location/googleOutage.unit.test.ts',
   'src/server/media/images.integration.test.ts',
   'src/server/openapi.test.ts',
   'src/server/jsonBody.integration.test.ts',
@@ -107,6 +155,7 @@ const tsSuites = [
   'src/server/auth/apiKeyFamilies.test.ts',
   'src/server/autoScheduler/devicePreview.unit.test.ts',
   'src/server/scheduler/deviceSettings.unit.test.ts',
+  'src/server/scheduler/managerSetup.unit.test.ts',
   'src/server/routes/devicePreviews.unit.test.ts',
   'src/common/deviceScheduling.test.ts',
   'src/common/observability/errors.test.ts',
@@ -122,6 +171,8 @@ const tsSuites = [
   'src/app/components/iconFont.test.ts',
   // Fixes M8: the pin map's Google-only document.
   'src/app/components/pinMapDocument.test.ts',
+  // Practice Scheduling 4: an event's map with no OpenStreetMap fallback.
+  'src/app/components/googleMapDocument.test.ts',
   // Fixes M9: the field on a game's Info tab, and directions to its point.
   'src/common/eventInfo.test.ts',
   'src/app/platform/eventDirections.test.ts',
@@ -150,7 +201,30 @@ const tsSuites = [
   'src/server/schedule/proposeGames.unit.test.ts',
   // The umpire recheck for many published games from one read.
   'src/server/umpires/assignments.unit.test.ts',
-  'src/server/umpires/revalidation.integration.test.ts'
+  'src/server/umpires/revalidation.integration.test.ts',
+  // Practice Scheduling 3: the dark button's colours, and the address a
+  // season's date range once had.
+  'src/app/theme/tokens.test.ts',
+  'src/app/navigation/routes.test.ts',
+  // Practice Scheduling 4: who owns a venue, and a season's practice saves
+  // waited for before their count is read back.
+  'src/server/venues/ownership.unit.test.ts',
+  'src/app/screens/practiceSettingsWrites.test.ts',
+  // Practice Scheduling 6: practices that share a slot, built, published and
+  // sent, and the practice settings' share_teams column.
+  'src/server/autoScheduler/practices.integration.test.ts',
+  'src/migrate/migrations/137practiceSettings.integration.test.ts',
+  // Practice Scheduling 7: a venue's owners' bookings first on its fields,
+  // the warnings for a game booked over and the times other leagues keep.
+  'src/common/practicePreviews.test.ts',
+  'src/server/autoScheduler/snapshot.unit.test.ts',
+  'src/server/venues/occupancy.unit.test.ts',
+  'src/server/autoScheduler/publishBatched.integration.test.ts',
+  'src/migrate/migrations/138practiceRuns.integration.test.ts',
+  // Practice Scheduling 7: every league's times for a field, read by anyone
+  // signed in and given in short.
+  'src/common/leagueTimesSummary.test.ts',
+  'src/server/routes/leagueTimesRoutes.unit.test.ts'
 ]
 
 if (unitOnly) {
@@ -167,12 +241,19 @@ const appSuites = [
   'src/app/screens/FieldScreen.test.tsx',
   'src/app/components/PinMap.test.tsx',
   'src/app/components/MapFrame.test.tsx',
-  'src/app/components/WeeklyHoursEditor.test.tsx',
-  'src/app/components/TimeWindowsEditor.test.tsx',
+  // Practice Scheduling 4: an event's map draws nothing when Google's cannot.
+  'src/app/components/EventMap.test.tsx',
+  'src/app/components/EventMap.native.test.tsx',
+  'src/app/components/EventMap.android.test.tsx',
+  'src/app/components/DateWindowsEditor.test.tsx',
+  // Practice Scheduling 2: the week of schedule blocks.
+  'src/app/components/WeekScheduleBlocks.test.tsx',
   'src/app/platform/currentPosition.native.test.tsx',
   // M4: the game form's Field row and the Info tab's warnings.
   'src/app/screens/GameFormScreen.fieldPicker.test.tsx',
   'src/app/screens/EventInfoTab.test.tsx',
+  // The event page hands the Info tab's notices to the shell's toast.
+  'src/app/screens/GameScreen.eventInfo.test.tsx',
   'src/app/screens/GameFormScreen.create.test.tsx',
   'src/app/screens/GameFormScreen.edit.test.tsx',
   'src/app/components/EventVenueFields.test.tsx',
@@ -180,12 +261,23 @@ const appSuites = [
   'src/app/screens/AutoSchedulerScreen.test.tsx',
   'src/app/screens/SeasonScheduleGrid.test.tsx',
   'src/app/screens/ScheduleSeasonScreen.test.tsx',
+  'src/app/screens/PracticePreviewScreen.test.tsx',
+  'src/app/screens/SeasonPracticesScreen.test.tsx',
+  'src/app/components/EventScheduleFields.test.tsx',
   // M6: the preview screen.
   'src/app/screens/SchedulePreviewScreen.test.tsx',
   // Fixes M1: the league page's Auto-Scheduler row and the grid's cells.
   'src/app/components/GridNumberCell.test.tsx',
   'src/app/components/WideTable.test.tsx',
+  'src/app/hooks/useLatestSave.test.tsx',
   'src/app/components/VerticalToggle.test.tsx',
+  // Practice Scheduling 2: the week of schedule blocks' frame and track.
+  'src/app/components/WeekScheduleFrame.test.tsx',
+  'src/app/components/WeekScheduleTrack.test.tsx',
+  'src/app/components/WeekScheduleTrack.native.test.tsx',
+  // Practice Scheduling 2: Search, whose drag dismissal Screen's browser
+  // scroll change leaves to the apps.
+  'src/app/App.searchTab.test.tsx',
   'src/app/screens/LeaguePage.test.tsx',
   // Fixes M4: blackout ranges.
   'src/app/components/BlackoutDatesEditor.test.tsx',
@@ -197,7 +289,32 @@ const appSuites = [
   'src/app/components/PillTabs.test.tsx',
   'src/app/components/pillGeometry.test.tsx',
   // Exact only M8: the schedule build modal.
-  'src/app/components/ScheduleBuildModal.test.tsx'
+  'src/app/components/ScheduleBuildModal.test.tsx',
+  // Practice Scheduling 3: one Dates row and its calendar, the add pills, and
+  // the screens that choose a date range.
+  'src/app/components/DateRangeRow.test.tsx',
+  'src/app/components/DateRangePicker.test.tsx',
+  'src/app/components/BluePillButton.test.tsx',
+  'src/app/components/Button.test.tsx',
+  'src/app/components/AddEventCard.test.tsx',
+  'src/app/screens/ScheduleClearSheet.test.tsx',
+  'src/app/screens/GroupSettingsScreen.test.tsx',
+  'src/app/App.teamRoutes.test.tsx',
+  'src/app/screens/groupCreation.test.tsx',
+  // Practice Scheduling 4: numbered step headers, the size rows and photos
+  // changed in place.
+  'src/app/components/StepHeader.test.tsx',
+  'src/app/components/SectionHeader.test.tsx',
+  'src/app/components/CheckRow.test.tsx',
+  'src/app/components/EditBadge.test.tsx',
+  'src/app/components/PlacePhoto.test.tsx',
+  // Practice Scheduling 7: the field's list of every league's times, and a
+  // league's own screen for them.
+  'src/app/screens/LeagueTimeWindowsList.test.tsx',
+  'src/app/screens/LeagueFieldTimesScreen.test.tsx',
+  // Their sections' motion, and the shell's toast.
+  'src/app/components/Reveal.test.tsx',
+  'src/app/components/SuccessToast.test.tsx'
 ]
 
 if (process.env.TS_MANAGER_COACH_COVERAGE === '1') {

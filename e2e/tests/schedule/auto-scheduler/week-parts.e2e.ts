@@ -86,7 +86,7 @@ export default defineHarness({
           }
         ).settings
       await visit(ctx, admin, screen)
-      await shown(page, 'SELECT SEASONS TO AUTO SCHEDULE.')
+      await shown(page, 'Step 2: Select season schedule constraints')
       await ctx.checkpoint(
         'default-maximums',
         {
@@ -286,7 +286,7 @@ export default defineHarness({
         m,
         'POST',
         `/schedule-previews/${preview.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       const blocked = await build()
       await ctx.checkpoint(
@@ -309,7 +309,7 @@ export default defineHarness({
         m,
         'POST',
         `/schedule-previews/${preview.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       await ctx.checkpoint(
         'restored-maximums-publish',

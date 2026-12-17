@@ -2,8 +2,8 @@ import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
-import { ButtonIcon } from './ButtonIcon'
 import { Card } from './Card'
+import { EditBadge } from './EditBadge'
 import { GroupEmblem } from './GroupEmblem'
 import { PersonEmblem, type PersonEmblemProps } from './PersonEmblem'
 import type { GroupTileSource } from './teamTile'
@@ -66,9 +66,7 @@ export function HeroCard({
           style={styles.emblem}
         >
           {emblem}
-          <View style={styles.pencil}>
-            <ButtonIcon name="edit" size={1} />
-          </View>
+          <EditBadge style={styles.pencil} />
         </Pressable>
       )}
       <View style={styles.identity}>
@@ -86,17 +84,7 @@ const getStyles = cacheStyles((theme: Theme) => ({
     gap: theme.rem(1)
   },
   emblem: { position: 'relative' as const },
-  pencil: {
-    position: 'absolute' as const,
-    right: -theme.rem(0.125),
-    bottom: -theme.rem(0.125),
-    width: theme.rem(1.5),
-    height: theme.rem(1.5),
-    borderRadius: theme.radiusPill,
-    backgroundColor: theme.cardBackgroundColor,
-    alignItems: 'center' as const,
-    justifyContent: 'center' as const
-  },
+  pencil: { right: -theme.rem(0.125), bottom: -theme.rem(0.125) },
   identity: { flex: 1, gap: theme.rem(0.25) },
   name: {
     fontFamily: theme.semiBoldTextFont,

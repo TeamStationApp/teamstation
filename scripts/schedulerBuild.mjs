@@ -7,8 +7,10 @@
 //                                              # scheduler.wasm and scheduler.js,
 //                                              # with Asyncify for the time
 //                                              # limit's pause
-//   node scripts/schedulerBuild.mjs coverage   # this Mac: line coverage of
-//                                              # native/scheduler/*.cpp, 90% or more
+//   node scripts/schedulerBuild.mjs coverage   # macOS and Linux: line coverage of
+//                                              # native/scheduler/*.cpp, 90% or more,
+//                                              # and as much of the lines of them
+//                                              # changed since TS_COVERAGE_BASE
 //   node scripts/schedulerBuild.mjs node test wasm
 //
 // `node` is the Node-API addon the tests and scripts load
@@ -21,15 +23,19 @@
 // it, as the chat crypto module is. src/build.mjs copies it beside the
 // bundle as scheduler-<hash>.wasm. `coverage` builds the doctest runner and the addon with
 // -fprofile-instr-generate -fcoverage-mapping, runs doctest and the engine's
-// mocha suites through that addon, merges with `xcrun llvm-profdata` and
-// reports with `xcrun llvm-cov`.
+// mocha suites through that addon, merges with llvm-profdata and
+// reports with llvm-cov from the same LLVM toolchain as clang++. It then
+// binds the same counters, as LCOV, to the sources the run was built from
+// (scripts/llvm-changed-line-counts.cjs) and holds the lines of them this
+// branch changed to the same minimum (scripts/changed-line-check.cjs), from
+// TS_COVERAGE_BASE or, without one, the merge base with origin/develop.
 //
 // HiGHS is built once per checkout into native/highs/vendor/build-scheduler
 // (position-independent, so it links into the addon) and, for the web,
 // native/highs/vendor/build-wasm, and the engine into
 // native/scheduler/build/<variant>; both are ignored by git and rebuilt only
 // as their sources change.
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import {
   copyFileSync,
   existsSync,
@@ -268,9 +274,10 @@ export async function buildNode() {
 }
 
 /**
- * The packed league's request (src/test/packedLeagueRun.ts, with its zones'
+ * The packed league's requests (src/test/packedLeagueRun.ts, with its zones'
  * offsets), written into a build directory for the doctest cases that run
- * it, which find it through SCHEDULER_PACKED_REQUEST.
+ * them, as the environment those find them through: the league as it is, and
+ * with another league's soft bookings on its fields.
  */
 export function packedRequest(build) {
   const require = createRequire(import.meta.url)
@@ -281,16 +288,28 @@ export function packedRequest(build) {
   const { packedLeagueRun } = require(
     join(root, 'src', 'test', 'packedLeagueRun.ts')
   )
-  const file = join(build, 'packedLeague.request.json')
-  writeFileSync(file, JSON.stringify(wireRequest({ input: packedLeagueRun() })))
-  return file
+  const written = (name, input) => {
+    const file = join(build, name)
+    writeFileSync(file, JSON.stringify(wireRequest({ input })))
+    return file
+  }
+  return {
+    SCHEDULER_PACKED_REQUEST: written(
+      'packedLeague.request.json',
+      packedLeagueRun()
+    ),
+    SCHEDULER_PACKED_SOFT_REQUEST: written(
+      'packedLeague.soft.request.json',
+      packedLeagueRun({ softBookings: true })
+    )
+  }
 }
 
 export async function runTests() {
   const build = await buildEngine('release', ['scheduler_tests'])
   run(join(build, 'scheduler_tests'), [], {
     cwd: root,
-    env: { ...process.env, SCHEDULER_PACKED_REQUEST: packedRequest(build) }
+    env: { ...process.env, ...packedRequest(build) }
   })
   return join(build, 'scheduler_tests')
 }
@@ -303,9 +322,65 @@ export function engineSources() {
     .map(name => join(engine, name))
 }
 
+/** What the changed lines are counted from: the branch's base. */
+export function coverageBase(
+  env = process.env,
+  git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
+) {
+  const given = env.TS_COVERAGE_BASE
+  return given != null && given !== ''
+    ? given
+    : git(['merge-base', 'origin/develop', 'HEAD']).trim()
+}
+
+/**
+ * The changed-line check's command line for the engine's own sources, whose
+ * measured counters are in `counts`. Only they are built with coverage
+ * mapping: the tests and the addon's, the web's and the phones' wrappers
+ * have no counters, and a header's declarations none of their own. A branch
+ * that changes none of the engine has nothing to hold to the minimum.
+ */
+export function changedLineCheck(counts, base) {
+  return [
+    join(root, 'scripts', 'changed-line-check.cjs'),
+    '--counts',
+    counts,
+    '--base',
+    base,
+    '--ext',
+    '.cpp',
+    '--allow-empty',
+    ...['test', 'node', 'wasm', 'phone'].flatMap(folder => [
+      '--exclude',
+      `native/scheduler/${folder}`
+    ]),
+    'native/scheduler'
+  ]
+}
+
 export async function runCoverage() {
-  if (process.platform !== 'darwin')
-    throw new Error('scheduler coverage runs on a Mac (xcrun llvm-cov)')
+  // Before the build, so a source edited during the run fails the check.
+  const manifest = join(engine, 'build', 'coverage.sources.json')
+  const lineCounts = join(root, 'scripts', 'llvm-changed-line-counts.cjs')
+  mkdirSync(dirname(manifest), { recursive: true })
+  rmSync(manifest, { force: true })
+  run(
+    process.execPath,
+    [
+      lineCounts,
+      '--root',
+      root,
+      '--source',
+      'native/scheduler',
+      '--snapshot',
+      manifest
+    ],
+    { cwd: root }
+  )
+  const llvmTool = name =>
+    process.platform === 'darwin'
+      ? execFileSync('xcrun', ['--find', name], { encoding: 'utf8' }).trim()
+      : name
   const build = await buildEngine('coverage', [
     'scheduler_tests',
     'scheduler_node'
@@ -319,7 +394,7 @@ export async function runCoverage() {
     cwd: root,
     env: {
       ...process.env,
-      SCHEDULER_PACKED_REQUEST: packedRequest(build),
+      ...packedRequest(build),
       LLVM_PROFILE_FILE: join(profiles, 'doctest-%p.profraw')
     }
   })
@@ -347,23 +422,38 @@ export async function runCoverage() {
   const raw = readdirSync(profiles)
     .filter(name => name.endsWith('.profraw'))
     .map(name => join(profiles, name))
-  run('xcrun', ['llvm-profdata', 'merge', '-sparse', ...raw, '-o', merged])
+  run(llvmTool('llvm-profdata'), ['merge', '-sparse', ...raw, '-o', merged])
   const sources = engineSources()
   const objects = [tests, '-object', addon, '-instr-profile', merged]
-  run('xcrun', ['llvm-cov', 'report', ...objects, ...sources])
-  const exported = spawnSync(
-    'xcrun',
-    ['llvm-cov', 'export', '-summary-only', ...objects, ...sources],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
-  )
-  if (exported.status !== 0) throw new Error(exported.stderr)
-  const lines = JSON.parse(exported.stdout).data[0].totals.lines
+  const llvmCov = llvmTool('llvm-cov')
+  run(llvmCov, ['report', ...objects, ...sources])
+  const exported = kind => {
+    const result = spawnSync(
+      llvmCov,
+      ['export', kind, ...objects, ...sources],
+      { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }
+    )
+    if (result.status !== 0) throw new Error(result.stderr)
+    return result.stdout
+  }
+  const lines = JSON.parse(exported('-summary-only')).data[0].totals.lines
   const percent = lines.percent
   console.log(
     `scheduler C++ line coverage: ${percent.toFixed(2)}% (${lines.covered}/${lines.count} lines of native/scheduler/*.cpp)`
   )
   if (percent < MINIMUM)
     throw new Error(`scheduler C++ line coverage is under ${MINIMUM}%`)
+  const lcov = join(profiles, 'engine.lcov')
+  const counts = join(profiles, 'changed-line-counts.json')
+  writeFileSync(lcov, exported('-format=lcov'))
+  run(
+    process.execPath,
+    [lineCounts, '--manifest', manifest, '--lcov', lcov, '--out', counts],
+    { cwd: root }
+  )
+  run(process.execPath, changedLineCheck(counts, coverageBase()), {
+    cwd: root
+  })
   return percent
 }
 

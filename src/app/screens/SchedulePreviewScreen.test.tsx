@@ -16,6 +16,7 @@ import type {
   SchedulePreview
 } from '../../common/schedulePreviews'
 import { EngineFailureError } from '../../common/scheduler/wire'
+import { MAIN_FIELD } from '../../common/venues'
 import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
 import {
   chooseCalendarDate,
@@ -163,6 +164,7 @@ function previewOf(overrides: Partial<SchedulePreview> = {}): SchedulePreview {
         id: 'fld_one',
         name: 'Field 1',
         venueName: 'Example Park',
+        byVenue: false,
         sizes: ['46/60', '50/70'],
         timezone: 'America/New_York'
       }
@@ -509,6 +511,7 @@ describe('a schedule preview', () => {
             id: 'fld_two',
             name: 'TB1',
             venueName: 'Morley Field Sports Complex',
+            byVenue: false,
             sizes: ['46/60'],
             timezone: 'America/Los_Angeles'
           }
@@ -591,6 +594,7 @@ describe('a schedule preview', () => {
           id: 'fld_two',
           name: 'TB1',
           venueName: 'Morley Field Sports Complex',
+          byVenue: false,
           sizes: ['46/60'],
           timezone: 'America/Los_Angeles'
         }
@@ -726,8 +730,9 @@ describe('a schedule preview', () => {
     // Cancel keeps the game.
     await tapLabel(label)
     expect(text()).includes('Reject this game?')
+    // The game's field, named with its venue.
     expect(text()).includes(
-      'Recalculate places it again; everything else stays.'
+      ', Example Park/Field 1. Recalculate places it again; everything else stays.'
     )
     await tapText('Cancel')
     await settle(20)
@@ -761,7 +766,7 @@ describe('a schedule preview', () => {
     await settle(20)
     expect(fake.publishes).deep.equals([0])
     expect(text()).includes(
-      '1 game scheduled, 1 game waiting for a team’s approval, 2 games replaced.'
+      '1 game scheduled, 1 game waiting for a team’s approval, 2 games replaced. Choose Send notifications in the Auto-Scheduler'
     )
     expect(text()).includes('Published schedule')
     expect(text()).includes('Waiting for approval')
@@ -848,8 +853,50 @@ describe('a schedule preview', () => {
     await show(fake.client)
     await tapText('Add game')
     await tapLabel('Field: Choose')
-    expect(hasLabel('Field 1, Example Park')).equals(true)
-    expect(hasLabel('Field 2, Example Park')).equals(false)
+    expect(hasLabel('Example Park/Field 1')).equals(true)
+    expect(hasLabel('Example Park/Field 2')).equals(false)
+  })
+  it('names a venue’s only Main field by the venue alone, in the boxes, the filter and the forms', async () => {
+    const base = previewOf()
+    await show(
+      fakeClient(
+        previewOf({
+          fields: [
+            {
+              ...base.fields[0],
+              name: MAIN_FIELD,
+              venueName: 'Bayside Lot',
+              byVenue: true
+            }
+          ]
+        })
+      ).client
+    )
+    expect(
+      [
+        ...document.querySelectorAll<HTMLElement>(
+          '[aria-label="Fields"] [role="tab"]'
+        )
+      ].map(tab => tab.textContent)
+    ).deep.equals(['All fields', 'BYSD LT'])
+    expect(
+      document.querySelector('[data-testid="preview-game"]')!.textContent
+    ).includes('BYSD LT · ')
+    expect(text()).not.includes(MAIN_FIELD)
+    await tapLabel(
+      document
+        .querySelector<HTMLElement>('[aria-label^="Reject "]')!
+        .getAttribute('aria-label')!
+    )
+    expect(text()).includes(', Bayside Lot. Recalculate places it again')
+    await tapText('Cancel')
+    await settle(20)
+    await tapText('Add game')
+    await tapLabel('Field: Choose')
+    await press('Bayside Lot')
+    expect(hasLabel('Field: Bayside Lot')).equals(true)
+    expect(text()).includes('The date and start are local to Bayside Lot.')
+    expect(text()).not.includes(MAIN_FIELD)
   })
   it('adds a game by hand, and says when it breaks a rule', async () => {
     const fake = fakeClient(previewOf(), { failEdit: true })
@@ -863,7 +910,8 @@ describe('a schedule preview', () => {
     await tapLabel('Away: Choose')
     await press('Demo Owls')
     await tapLabel('Field: Choose')
-    await press('Field 1, Example Park')
+    await press('Example Park/Field 1')
+    expect(hasLabel('Field: Example Park/Field 1')).equals(true)
     await tapLabel('Size: Choose')
     await press('50/70')
     await tapLabel('Date: Choose')

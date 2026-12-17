@@ -34,6 +34,7 @@ import { onboardingRoutes } from '../server/routes/onboarding'
 import { peopleRoutes } from '../server/routes/people'
 import { pictureRoutes } from '../server/routes/pictures'
 import { playerRoutes } from '../server/routes/players'
+import { practicePreviewRoutes } from '../server/routes/practicePreviews'
 import { pushRoutes } from '../server/routes/push'
 import { scheduleRoutes } from '../server/routes/schedule'
 import { schedulePreviewRoutes } from '../server/routes/schedulePreviews'
@@ -168,6 +169,7 @@ export function apiRoutes(): string[] {
     ...routesOf(venueRoutes(db, media)),
     ...routesOf(schedulingSetupRoutes(db)),
     ...routesOf(schedulePreviewRoutes(db)),
+    ...routesOf(practicePreviewRoutes(db)),
     ...routesOf(playerRoutes(db, media)),
     ...routesOf(scoreboardRoutes(db, store)),
     ...routesOf(tessRoutes(db, { settings: null, origin: () => '' }))

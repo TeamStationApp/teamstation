@@ -95,7 +95,7 @@ import { ModalPresenceProvider } from './components/modalPresence'
 import { NavCompactProvider, useNavScroll } from './components/navCompact'
 import { OfflineBanner } from './components/OfflineBanner'
 import { useSidebarWidth } from './components/sidebarLayout'
-import { type SuccessNotice, SuccessToast } from './components/SuccessToast'
+import { ChannelToast, noticeChannel } from './components/SuccessToast'
 import { UpdateRequiredNotice } from './components/UpdateRequiredNotice'
 import { ChatBench } from './dev/chatBench'
 import { StandaloneField } from './field/StandaloneField'
@@ -122,6 +122,7 @@ import {
   type Route,
   routePath,
   safeNext,
+  venueLeagueContext,
   type When
 } from './navigation/routes'
 import {
@@ -215,6 +216,7 @@ import { GroupSettingsScreen } from './screens/GroupSettingsScreen'
 import { clearHomeListExpanded } from './screens/homeListExpanded'
 import { HomeScreen } from './screens/HomeScreen'
 import { JoinScreen } from './screens/JoinScreen'
+import { LeagueFieldTimesScreen } from './screens/LeagueFieldTimesScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { NewApiKeyScreen } from './screens/NewApiKeyScreen'
 import { NodeAdministrationScreen } from './screens/NodeAdministrationScreen'
@@ -227,12 +229,13 @@ import { OnboardingScreen } from './screens/OnboardingScreen'
 import { PersonProfileScreen } from './screens/PersonProfileScreen'
 import { PlayerScreen } from './screens/PlayerScreen'
 import { PlayingTimeRulesScreen } from './screens/PlayingTimeRulesScreen'
+import { PracticePreviewScreen } from './screens/PracticePreviewScreen'
 import { PromoteExternalScreen } from './screens/PromoteExternalScreen'
 import { SchedulePreviewScreen } from './screens/SchedulePreviewScreen'
 import { ScheduleSeasonScreen } from './screens/ScheduleSeasonScreen'
 import { SearchScreen, type SearchSocketFactory } from './screens/SearchScreen'
+import { SeasonPracticesScreen } from './screens/SeasonPracticesScreen'
 import { SeasonScreen } from './screens/SeasonScreen'
-import { SeasonTimeFrameScreen } from './screens/SeasonTimeFrameScreen'
 import { SignInLinkScreen } from './screens/SignInLinkScreen'
 import { TeamPage } from './screens/TeamPage'
 import {
@@ -722,7 +725,21 @@ function Shell(props: AppProps): React.ReactElement {
   // The address bar is the state, not a copy of it: the app starts on
   // whatever was linked to, and every move writes the new address.
   const [tab, setTab] = useState<NavTabId>(() => tabOf(currentRoute()))
-  const [successNotice, setSuccessNotice] = useState<SuccessNotice>()
+  // The toast's notices, kept out of the shell's state: a notice, such as
+  // each answered save on the venue, field and season screens, draws only
+  // the toast, not the shell and both stack scenes.
+  const [notices] = useState(noticeChannel)
+  const setSuccessNotice = notices.show
+  /**
+   * A screen's passing notice, in the shell's toast over the page; a failure
+   * comes with the error tone.
+   */
+  const notify = useCallback(
+    (message: string, tone?: 'error'): void => {
+      notices.show({ id: Date.now(), message, tone })
+    },
+    [notices]
+  )
   /**
    * The address the app is on, as state rather than as a reading.
    *
@@ -2994,9 +3011,19 @@ function Shell(props: AppProps): React.ReactElement {
             })
             .catch(() => undefined)
         }}
+        onOpenPracticePreview={previewId => {
+          push({ name: 'practicePreview', leagueId: top.leagueId, previewId })
+        }}
         onOpenPreview={previewId => {
           push({ name: 'schedulePreview', leagueId: top.leagueId, previewId })
         }}
+      />
+    ) : top.name === 'practicePreview' ? (
+      <PracticePreviewScreen
+        key={top.previewId}
+        client={client}
+        previewId={top.previewId}
+        onDiscarded={pop}
       />
     ) : top.name === 'schedulePreview' ? (
       <SchedulePreviewScreen
@@ -3012,22 +3039,37 @@ function Shell(props: AppProps): React.ReactElement {
           })
         }}
       />
-    ) : top.name === 'scheduleSeason' ? (
-      <ScheduleSeasonScreen
+    ) : top.name === 'seasonPractices' ? (
+      <SeasonPracticesScreen
         key={top.seasonId}
         client={client}
         leagueId={top.leagueId}
         seasonId={top.seasonId}
+      />
+    ) : top.name === 'scheduleSeason' ? (
+      <ScheduleSeasonScreen
+        onOpenPractices={() => {
+          push({
+            name: 'seasonPractices',
+            leagueId: top.leagueId,
+            seasonId: top.seasonId
+          })
+        }}
+        key={top.seasonId}
+        client={client}
+        leagueId={top.leagueId}
+        seasonId={top.seasonId}
+        onNotice={notify}
       />
     ) : top.name === 'fieldManager' ? (
       <FieldManagerScreen
         key={top.leagueId}
         client={client}
         onOpenVenue={venueId => {
-          push({ name: 'venue', venueId })
+          push({ name: 'venue', venueId, leagueId: top.leagueId })
         }}
         onOpenPlace={placeId => {
-          push({ name: 'venuePlace', placeId })
+          push({ name: 'venuePlace', placeId, leagueId: top.leagueId })
         }}
       />
     ) : top.name === 'venue' || top.name === 'venuePlace' ? (
@@ -3036,12 +3078,24 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         venueId={top.name === 'venue' ? top.venueId : undefined}
         placeId={top.name === 'venuePlace' ? top.placeId : undefined}
-        onOpenField={(venueId, fieldId) => {
-          push({ name: 'venueField', venueId, fieldId })
+        leagueId={top.leagueId}
+        onOpenField={(venueId, fieldId, leagueId) => {
+          // The field acts for the league the venue acts for.
+          push({
+            name: 'venueField',
+            venueId,
+            fieldId,
+            ...venueLeagueContext(leagueId)
+          })
         }}
         onClaimed={venueId => {
-          replace({ name: 'venue', venueId })
+          replace({
+            name: 'venue',
+            venueId,
+            ...venueLeagueContext(top.leagueId)
+          })
         }}
+        onNotice={notify}
       />
     ) : top.name === 'venueField' ? (
       <FieldScreen
@@ -3049,17 +3103,27 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         venueId={top.venueId}
         fieldId={top.fieldId}
-        onGone={pop}
-      />
-    ) : top.name === 'seasonTimeFrame' ? (
-      <SeasonTimeFrameScreen
-        key={top.id}
-        client={client}
-        id={top.id}
-        onSaved={() => {
-          freshSettings(sceneKeyOf(stack.length - 2))
-          pop()
+        leagueId={top.leagueId}
+        signedIn={session != null}
+        onOpenLeagueTimes={leagueId => {
+          push({
+            name: 'leagueFieldTimes',
+            venueId: top.venueId,
+            fieldId: top.fieldId,
+            leagueId
+          })
         }}
+        onGone={pop}
+        onNotice={notify}
+      />
+    ) : top.name === 'leagueFieldTimes' ? (
+      <LeagueFieldTimesScreen
+        key={`${top.venueId}:${top.fieldId}:${top.leagueId}`}
+        client={client}
+        venueId={top.venueId}
+        fieldId={top.fieldId}
+        leagueId={top.leagueId}
+        onNotice={notify}
       />
     ) : top.name === 'playingTimeRules' ? (
       <PlayingTimeRulesScreen
@@ -3338,9 +3402,6 @@ function Shell(props: AppProps): React.ReactElement {
             id: teamId,
             teamReturn: top.teamReturn
           })
-        }}
-        onOpenTimeFrame={group => {
-          push({ name: 'seasonTimeFrame', kind: 'season', id: group.id })
         }}
         onOpenPlayingTime={group => {
           push({ name: 'playingTimeRules', kind: group.kind, id: group.id })
@@ -4026,6 +4087,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         gameId={top.gameId}
         onOpenPerson={openPerson}
+        onNotice={notify}
         onSettings={() => {
           push({ name: 'gameSettings', gameId: top.gameId })
         }}
@@ -4119,6 +4181,7 @@ function Shell(props: AppProps): React.ReactElement {
         client={client}
         gameId={top.gameId}
         onOpenPerson={openPerson}
+        onNotice={notify}
         onSettings={() => {
           push({ name: 'gameSettings', gameId: top.gameId })
         }}
@@ -4534,8 +4597,8 @@ function Shell(props: AppProps): React.ReactElement {
                   {tessPanel}
                   {/* Over an immersive scene (the scorer) the chrome, and the
                   banner in it, is not drawn: nothing to clear. */}
-                  <SuccessToast
-                    notice={successNotice}
+                  <ChannelToast
+                    channel={notices}
                     navigationHeight={navigationHeight}
                     bannerHeight={immersiveTop ? 0 : bottomBanner}
                   />
@@ -4712,7 +4775,9 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
   if (
     route.name === 'autoScheduler' ||
     route.name === 'fieldManager' ||
+    route.name === 'seasonPractices' ||
     route.name === 'scheduleSeason' ||
+    route.name === 'practicePreview' ||
     route.name === 'schedulePreview'
   ) {
     const league = {
@@ -4724,16 +4789,41 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
       name: 'autoScheduler' as const,
       leagueId: route.leagueId
     }
+    // A season's practices open from its last step, so they sit over it.
     return {
       [tab]:
         route.name === 'autoScheduler'
           ? [league, scheduler]
-          : [league, scheduler, route]
+          : route.name === 'seasonPractices'
+            ? [
+                league,
+                scheduler,
+                {
+                  name: 'scheduleSeason' as const,
+                  leagueId: route.leagueId,
+                  seasonId: route.seasonId
+                },
+                route
+              ]
+            : [league, scheduler, route]
     }
   }
   if (route.name === 'venueField')
     return {
       [tab]: [{ name: 'venue' as const, venueId: route.venueId }, route]
+    }
+  // Back from a league's times goes to their field, then its venue.
+  if (route.name === 'leagueFieldTimes')
+    return {
+      [tab]: [
+        { name: 'venue' as const, venueId: route.venueId },
+        {
+          name: 'venueField' as const,
+          venueId: route.venueId,
+          fieldId: route.fieldId
+        },
+        route
+      ]
     }
   if (
     route.name === 'groupLocation' ||
@@ -4750,18 +4840,7 @@ function stackFor(route: Route): Partial<Record<NavTabId, Pushed[]>> {
     }
     return { [tab]: [...stackFor(settings)[tab]!, route] }
   }
-  if (route.name === 'seasonTimeFrame') {
-    // Opened by its address too, the season's settings are underneath, so
-    // Save and the back button land there.
-    const settings = {
-      name: 'groupSettings' as const,
-      kind: 'season' as const,
-      id: route.id
-    }
-    return { [tab]: [...stackFor(settings)[tab]!, route] }
-  }
   if (route.name === 'playingTimeRules') {
-    // As the date range is: the settings it was opened from are underneath.
     const settings = {
       name: 'groupSettings' as const,
       kind: route.kind,

@@ -2,7 +2,9 @@
 // it, on a clock of the test's own and on the packed league at a 1 s limit.
 // The packed league's request is written by scripts/schedulerBuild.mjs
 // (test, coverage) from src/test/packedLeagueRun.ts, and named by
-// SCHEDULER_PACKED_REQUEST.
+// SCHEDULER_PACKED_REQUEST; the same league with another league's soft
+// bookings, which leave it too little free time, by
+// SCHEDULER_PACKED_SOFT_REQUEST.
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -65,8 +67,8 @@ struct Heard {
   }
 };
 
-std::string packedRequest(double limitMs) {
-  const char* path = std::getenv("SCHEDULER_PACKED_REQUEST");
+std::string packedRequest(double limitMs, const char* name = "SCHEDULER_PACKED_REQUEST") {
+  const char* path = std::getenv(name);
   REQUIRE_MESSAGE(path != nullptr, "run the tests through scripts/schedulerBuild.mjs test");
   std::ifstream in(path, std::ios::binary);
   std::string request((std::istreambuf_iterator<char>(in)), {});
@@ -80,6 +82,14 @@ std::vector<int> targetsOf(const json::Value& result) {
   std::vector<int> out;
   for (const json::Value& season : result.find("targets")->array)
     out.push_back(static_cast<int>(fixtures::number(season.find("regular"))));
+  return out;
+}
+
+// The games each option places over soft bookings.
+std::vector<int> bookedOver(const json::Value& result) {
+  std::vector<int> out;
+  for (const json::Value& option : result.find("options")->array)
+    out.push_back(static_cast<int>(option.find("score")->array[kBookedOver].number));
   return out;
 }
 
@@ -240,8 +250,26 @@ TEST_CASE("the packed league at a 1 s limit: continuing until proven reaches the
   CHECK(targetsOf(result) == std::vector<int>{10, 10, 12, 14, 16, 16});
   CHECK(result.find("provenOptimal")->boolean);
   CHECK(result.find("options")->array[0].find("games")->array.size() == 338);
-  // Causes get at least 5 s each, the limit long spent, and never pause.
-  CHECK(causeRules(result) == std::vector<std::string>{"fieldTime", "weekParts"});
+  // A cause solve has its own deadline after the target is proven. If it
+  // exhausts that budget, the engine reports its field capacity estimate.
+  const std::vector<std::string> bindingRules{"fieldTime", "weekParts"};
+  const auto rules = causeRules(result);
+  std::vector<double> causeMs;
+  for (const auto& event : heard.events) {
+    if (fixtures::text(event.find("kind")) == "phase" && fixtures::text(event.find("phase")) == "cause")
+      causeMs.push_back(fixtures::number(event.find("ms")));
+  }
+  REQUIRE(rules.size() == bindingRules.size());
+  REQUIRE(causeMs.size() == rules.size());
+  for (size_t i = 0; i < rules.size(); ++i) {
+    CAPTURE(i);
+    CAPTURE(rules[i]);
+    CAPTURE(causeMs[i]);
+    if (rules[i] == "capacity")
+      CHECK(causeMs[i] >= kCauseMinimumMs);
+    else
+      CHECK(rules[i] == bindingRules[i]);
+  }
   CHECK(heard.kinds("phase", "phase") ==
         std::vector<std::string>{"context", "model", "targets", "placement", "cause", "cause",
                                  "polish", "options"});
@@ -281,6 +309,99 @@ TEST_CASE("the packed league at a 1 s limit: use takes the incumbent, then a pla
   CHECK(std::find(phases.begin(), phases.end(), "cause") == phases.end());
   CHECK(!result.find("options")->array[0].find("games")->array.empty());
   for (const std::string& rule : causeRules(result)) CHECK(rule == "timeLimit");
+}
+
+namespace {
+
+// The soft packed league under a limit no solve reaches by itself, with
+// every solve seen: whether it is the one for the fewest games on soft time,
+// whose model has a start.
+struct SoftBuild {
+  Heard heard;
+  int fewest = 0;
+  // The time limit the solve for the fewest was given, in seconds.
+  double fewestSeconds = 0;
+  // The placement reaches the limit holding its schedule. HiGHS finds this
+  // league's only as it proves it, so the solve is let finish, then pauses
+  // as one stopped just before that does.
+  bool lateAtPlacement = false;
+  json::Value result;
+
+  void run() {
+    const double limitMs = 300'000;
+    const std::string text = packedRequest(limitMs, "SCHEDULER_PACKED_SOFT_REQUEST");
+    const Reporter reporter = heard.reporter();
+    Session session(&reporter, limitMs);
+    const Solver highs = highsSolver(1, &session);
+    const Solver solve = [this, &highs, &session](const Model& model, const Limits& limits) {
+      // No solve after the placement needs more than its least here.
+      if (model.start.empty() && limits.stage == Stage::Cause)
+        return highs(model, kCauseMinimumMs / 1000);
+      if (model.start.empty()) {
+        SolveResult result = highs(model, limits);
+        if (!lateAtPlacement || limits.stage != Stage::Placement) return result;
+        const auto placed = std::count_if(result.colValue.begin(),
+                                          result.colValue.begin() + limits.gameColumns,
+                                          [](double value) { return value > 0.5; });
+        const int games = static_cast<int>(placed);
+        CHECK(session.pause(limits.stage, games, games) == Decision::Use);
+        result.proven = false;
+        return result;
+      }
+      ++fewest;
+      fewestSeconds = limits.seconds;
+      return highs(model, kCauseMinimumMs / 1000);
+    };
+    ExactOptions options;
+    options.session = &session;
+    result = fixtures::result(buildSchedule(text, solve, &options));
+    REQUIRE(fixtures::text(result.find("kind")) == "options");
+  }
+};
+
+}  // namespace
+
+TEST_CASE("the packed league with soft bookings: every game placed, then one more solve, with no pause") {
+  SoftBuild built;
+  built.heard.answers = {Decision::Cancel};
+  built.run();
+  // The counts of the league without them, which the free time alone cannot hold.
+  CHECK(targetsOf(built.result) == std::vector<int>{10, 10, 12, 14, 16, 16});
+  CHECK(built.result.find("options")->array[0].find("games")->array.size() == 338);
+  CHECK(built.result.find("provenOptimal")->boolean);
+  CHECK(built.fewest == 1);
+  // A third of the 300 s session would be most of 100 s: it gets its most,
+  // less the moments the clock moved before the solve began.
+  CHECK(built.fewestSeconds <= kSoftTimeMaximumMs / 1000);
+  CHECK(built.fewestSeconds == doctest::Approx(kSoftTimeMaximumMs / 1000).epsilon(0.01));
+  const std::vector<int> over = bookedOver(built.result);
+  CHECK(over.front() > 0);
+  for (const int games : over) CHECK(games == over.front());
+  // The second solve is part of the placement's step, and asks nothing.
+  CHECK(built.heard.asked == 0);
+  CHECK(built.heard.steps() ==
+        std::vector<std::string>{"+model", "-model", "+targets", "-targets", "+placement",
+                                 "-placement", "+cause S5", "-cause S5", "+cause S6",
+                                 "-cause S6"});
+}
+
+TEST_CASE("the packed league with soft bookings: use at the placement's pause keeps its answer, with no second solve") {
+  SoftBuild used;
+  used.lateAtPlacement = true;
+  // Were there a second pause, it would cancel the build.
+  used.heard.answers = {Decision::Use, Decision::Cancel};
+  used.run();
+  const auto limits = used.heard.limits();
+  REQUIRE(limits.size() == 1);
+  CHECK(used.heard.asked == 1);
+  CHECK(fixtures::text(limits[0]->find("stage")) == "placement");
+  CHECK(fixtures::number(limits[0]->find("bestGames")) == 338);
+  CHECK(used.fewest == 0);
+  CHECK(!used.result.find("provenOptimal")->boolean);
+  CHECK(used.result.find("options")->array[0].find("games")->array.size() == 338);
+  const std::vector<int> over = bookedOver(used.result);
+  for (const int games : over) CHECK(games == over.front());
+  for (const std::string& rule : causeRules(used.result)) CHECK(rule == "timeLimit");
 }
 
 TEST_CASE("the packed league at a 1 s limit: cancel answers the canceled failure") {
@@ -402,4 +523,39 @@ TEST_CASE("use with no schedule yet waits one more limit for the first, then is 
   CHECK(!session.canceled());
   // Without a session the same model solves to its optimum.
   CHECK(highsSolver(1)(knapsacks(), 30).status == SolveStatus::Optimal);
+}
+
+TEST_CASE("a model with a start answers at its time limit with the best it found, never worse") {
+  const SolveResult best = highsSolver(1)(knapsacks(), 30);
+  REQUIRE(best.status == SolveStatus::Optimal);
+  CHECK(best.proven);
+  // From the first five items that fit, with no time to speak of.
+  Model model = knapsacks();
+  model.start.assign(model.colCost.size(), 0);
+  double started = 0;
+  for (int i = 0; i < 5; ++i) {
+    model.start[i] = 1;
+    started += model.colCost[i];
+  }
+  const SolveResult stopped = highsSolver(1)(model, 1e-9);
+  REQUIRE(stopped.status == SolveStatus::Optimal);
+  REQUIRE(stopped.colValue.size() == model.colCost.size());
+  CHECK(stopped.objective >= started);
+  CHECK(stopped.objective <= best.objective);
+  CHECK((!stopped.proven || stopped.objective == best.objective));
+  // With time, the optimum, proven, from the start too.
+  const SolveResult solved = highsSolver(1)(model, 30);
+  CHECK(solved.objective == doctest::Approx(best.objective));
+  CHECK(solved.proven);
+  // Canceled, it has no answer, though it holds one.
+  {
+    const std::atomic<bool> stop{true};
+    const CancelScope scope(&stop);
+    CHECK(highsSolver(1)(model, 30).status == SolveStatus::Error);
+  }
+  // Without a start there is nothing to answer: the time limit.
+  CHECK(highsSolver(1)(knapsacks(), 1e-9).status == SolveStatus::TimeLimit);
+  // A start of another length is no start, and the model is refused.
+  model.start.resize(3);
+  CHECK(highsSolver(1)(model, 30).status == SolveStatus::Error);
 }

@@ -173,11 +173,11 @@ describe('stack scene keys (U1)', function () {
     ).not.equals(identityOf({ name: 'venueField', venueId: 'a', fieldId: '2' }))
   })
 
-  it('tells two seasons’ date ranges apart', function () {
+  it('tells two seasons’ Playing Time Rules apart', function () {
     expect(
-      identityOf({ name: 'seasonTimeFrame', kind: 'season', id: 'a' })
+      identityOf({ name: 'playingTimeRules', kind: 'season', id: 'a' })
     ).not.equals(
-      identityOf({ name: 'seasonTimeFrame', kind: 'season', id: 'b' })
+      identityOf({ name: 'playingTimeRules', kind: 'season', id: 'b' })
     )
   })
 

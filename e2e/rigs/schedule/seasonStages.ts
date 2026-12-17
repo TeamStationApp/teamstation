@@ -22,7 +22,7 @@ export const WORLD = 'auto-scheduler-season'
  * Field 1) and `setup` (+ exhibition teams, the Regular season's settings and
  * the league's setup). The legacy full pass called them E0, E2, E3, E5, E7.
  */
-export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup'
+export type Stage = 'base' | 'park' | 'fields' | 'games' | 'setup' | 'practice'
 
 /** The phone-sized window the legacy web scenarios ran in. */
 export const PHONE = { width: 402, height: 874 }
@@ -406,6 +406,15 @@ export async function tapLast(
   await tapUncovered(web.m, `[${TAP_MARK}="tap"]`, timeout)
 }
 
+/**
+ * Opens a season's practices from the last step of its constraints. The
+ * row's name carries its subtitle once that is read, so it is matched by
+ * its start.
+ */
+export async function openPractices(web: WebSession): Promise<void> {
+  await tapUncovered(web.m, '[role="button"][aria-label^="Schedule practices"]')
+}
+
 /** A button, radio or tab with exactly this text or label: the last one. */
 export async function tapText(web: WebSession, text: string): Promise<void> {
   await tapLast(web, '[role="button"], [role="radio"], [role="tab"]', text)
@@ -559,6 +568,59 @@ export async function nodesOf(m: {
   hierarchy: () => Promise<unknown>
 }): Promise<Node[]> {
   return flatten((await m.hierarchy()) as Node)
+}
+
+/**
+ * Scrolls a phone's screen until the first node `matches` finds sits in its
+ * middle fifth, or wholly on the screen where a swipe no longer moves it
+ * (the top or end of the page), by slow swipes along the left margin. A
+ * swipe from the middle of the screen, as `scrollUntilVisible` makes, can
+ * land on a map, which pans, or on a week of schedule blocks, which holds
+ * the press.
+ */
+export async function centerOnPhone(
+  m: {
+    hierarchy: () => Promise<unknown>
+    swipe: (options: {
+      start: string
+      end: string
+      duration: number
+    }) => Promise<unknown>
+    waitForAnimationToEnd: () => Promise<unknown>
+  },
+  matches: (node: Node) => boolean,
+  name: string
+): Promise<void> {
+  let last: number | undefined
+  for (let swipe = 0; swipe < 16; swipe++) {
+    const all = await nodesOf(m)
+    const screen = all[0].bounds!
+    const node = all.find(item => item.bounds != null && matches(item))
+    const off =
+      node == null
+        ? screen.height
+        : node.bounds!.y + node.bounds!.height / 2 - screen.height / 2
+    if (Math.abs(off) <= screen.height / 10) return
+    const box = node?.bounds
+    if (
+      box != null &&
+      box.y >= 0 &&
+      box.y + box.height <= screen.height &&
+      box.y === last
+    )
+      return
+    last = box?.y
+    const along = Math.min(0.3, Math.max(0.08, Math.abs(off) / screen.height))
+    const from = off > 0 ? 0.5 + along / 2 : 0.5 - along / 2
+    const to = off > 0 ? 0.5 - along / 2 : 0.5 + along / 2
+    await m.swipe({
+      start: `3%,${Math.round(from * 100)}%`,
+      end: `3%,${Math.round(to * 100)}%`,
+      duration: 1000
+    })
+    await m.waitForAnimationToEnd()
+  }
+  throw new Error(`Could not bring ${name} to the middle of the screen`)
 }
 
 /** A stage opened in the iPhone or iPad app, signed in as its admin. */

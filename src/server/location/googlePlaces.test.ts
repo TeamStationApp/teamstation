@@ -6,7 +6,7 @@ import {
   googlePlacesStub,
   MORE_PARKS
 } from '../../test/googlePlacesStub'
-import { googlePlaces } from './googlePlaces'
+import { googlePlaces, GoogleUnavailable } from './googlePlaces'
 
 describe('Google city lookup', () => {
   let stub: Awaited<ReturnType<typeof googlePlacesStub>>
@@ -135,6 +135,64 @@ describe('Google city lookup', () => {
         expect.fail('must reject')
       } catch (error) {
         expect(error).property('code', 'unavailable')
+        expect(String(error)).not.includes('placeholder-key')
+      }
+    }
+  })
+  it('keeps the kind of each failure for the outage report, and never sends it to API clients (3.harness-review.2)', async () => {
+    const client = googlePlaces({
+      apiKey: 'placeholder-key',
+      baseUrl: stub.baseUrl,
+      timeoutMs: 25
+    })
+    const city = 'City lookup is unavailable'
+    // Each failure's kind, how the stub makes it, and the message a venue
+    // search and a map lookup answer with it (none: the search succeeds).
+    const kinds: Array<
+      [string, Partial<typeof stub.controls>, string | undefined, string]
+    > = [
+      ['status 403', { fail: true, failStatus: 403 }, city, city],
+      ['status 500', { fail: true, failStatus: 500 }, city, city],
+      ['timeout', { delay: 100 }, city, city],
+      ['no answer', { hangUp: true }, city, city],
+      ['unreadable reply', { garbled: true }, city, city],
+      [
+        'unreadable reply',
+        { malformed: true },
+        'Place lookup is unavailable',
+        'Map lookup is unavailable'
+      ],
+      [
+        'invalid coordinates',
+        { invalidCoordinates: true },
+        undefined,
+        'The map provider returned invalid coordinates'
+      ]
+    ]
+    const calm = { ...stub.controls }
+    for (const [failure, controls, placesMessage, mapMessage] of kinds) {
+      Object.assign(stub.controls, calm, controls)
+      const lookups: Array<[() => Promise<unknown>, string]> = [
+        [async () => await client.coordinates('1 Demo Way'), mapMessage]
+      ]
+      if (placesMessage != null)
+        lookups.push([
+          async () => await client.eventPlaces('Harbor', 'venue'),
+          placesMessage
+        ])
+      for (const [lookup, message] of lookups) {
+        const error = await lookup().then(
+          () => expect.fail(`must reject on ${failure}`),
+          (e: unknown) => e
+        )
+        expect(error, failure).instanceOf(GoogleUnavailable)
+        expect((error as GoogleUnavailable).failure).equals(failure)
+        // What an API client is sent: the code and the message as before,
+        // and no failure, details or key.
+        expect((error as GoogleUnavailable).toApiError(), failure).deep.equals({
+          code: 'unavailable',
+          message
+        })
         expect(String(error)).not.includes('placeholder-key')
       }
     }

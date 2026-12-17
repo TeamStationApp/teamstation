@@ -1,0 +1,221 @@
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+import React from 'react'
+
+import { TeamStationClient } from '../../common/api'
+import type { PracticePreview } from '../../common/practicePreviews'
+import { mount, press, settle, text, unmount } from '../../test/gameFormDom'
+import { PracticePreviewScreen } from './PracticePreviewScreen'
+
+const open: PracticePreview = {
+  id: 'preview',
+  leagueId: 'league',
+  status: 'open',
+  seasonNames: { s: 'Spring' },
+  teamNames: { a: 'Hawks', b: 'Bears' },
+  fieldNames: { f: 'North diamond' },
+  timezones: { s: 'America/New_York' },
+  practices: [
+    {
+      key: '1',
+      seasonId: 's',
+      teamId: 'a',
+      fieldId: 'f',
+      startAt: '2027-03-08T00:00:00.000Z',
+      endAt: '2027-03-08T01:30:00.000Z'
+    },
+    {
+      key: '2',
+      seasonId: 's',
+      teamId: 'b',
+      fieldId: 'f',
+      startAt: '2027-03-03T21:00:00.000Z',
+      endAt: '2027-03-03T22:30:00.000Z'
+    },
+    {
+      key: '3',
+      seasonId: 's',
+      teamId: 'b',
+      fieldId: 'f',
+      startAt: '2027-03-08T21:00:00.000Z',
+      endAt: '2027-03-08T22:30:00.000Z'
+    }
+  ],
+  shortfalls: [
+    {
+      teamId: 'a',
+      seasonId: 's',
+      weekOf: '2027-03-01',
+      part: 'weekdays',
+      wanted: 2,
+      placed: 1,
+      cause: 'noFieldTime'
+    }
+  ],
+  joinedTeamIds: {}
+}
+/** Each practice row's subtitle after its field, in page order. */
+const afterField = (): string[] =>
+  [...document.querySelectorAll('[dir="auto"]')]
+    .map(node => node.textContent ?? '')
+    .filter(line => line.includes(' · North diamond'))
+    .map(line => line.slice(line.indexOf(' · North diamond') + 16))
+async function show(
+  overrides: Partial<TeamStationClient> = {},
+  onDiscarded = (): void => {}
+): Promise<void> {
+  const client = Object.assign(new TeamStationClient({ baseUrl: '/api/v1' }), {
+    practicePreview: async () => open,
+    ...overrides
+  })
+  await mount(
+    <PracticePreviewScreen
+      client={client}
+      previewId="preview"
+      onDiscarded={onDiscarded}
+    />
+  )
+  await settle(5)
+}
+describe('practice preview screen', () => {
+  afterEach(unmount)
+  it('lists practices by season-local week and team, with times, fields and named shortfalls', async () => {
+    await show()
+    const page = text()
+    for (const label of [
+      '3 practices',
+      'SHORTFALLS',
+      '1 of 2 weekday practices (no field time)',
+      'WEEK OF MAR 1',
+      'WEEK OF MAR 8',
+      'Sunday, March 7',
+      'EST · North diamond',
+      'North diamond',
+      'Hawks',
+      'Bears'
+    ])
+      expect(page).includes(label)
+    expect(page.indexOf('WEEK OF MAR 8')).greaterThan(
+      page.indexOf('Sunday, March 7')
+    )
+  })
+  it('names the other teams in each shared slot, and the published practices a practice joins', async () => {
+    const at = (
+      key: string,
+      teamId: string,
+      day: string
+    ): PracticePreview['practices'][number] => ({
+      key,
+      seasonId: 's',
+      teamId,
+      fieldId: 'f',
+      startAt: `2027-03-${day}T21:00:00.000Z`,
+      endAt: `2027-03-${day}T22:30:00.000Z`
+    })
+    const shared: PracticePreview = {
+      ...open,
+      teamNames: { a: 'Hawks', b: 'Bears', c: 'Owls', d: 'Terns' },
+      practices: [
+        at('a1', 'a', '08'),
+        at('b1', 'b', '08'),
+        at('c1', 'c', '08'),
+        at('a2', 'a', '09'),
+        at('b2', 'b', '10')
+      ],
+      shortfalls: [],
+      // Bears' second practice joins the Terns' published one.
+      joinedTeamIds: { b2: ['d'] }
+    }
+    await show({ practicePreview: async () => shared })
+    // Bears, then Hawks, then Owls, each by time.
+    expect(afterField()).deep.equals([
+      ' · Shared with Hawks, Owls',
+      ' · Shared with Terns',
+      ' · Shared with Bears, Owls',
+      '',
+      ' · Shared with Bears, Hawks'
+    ])
+  })
+  it('says a practice booked over another league’s game or practice, after its field and any shared teams', async () => {
+    const at = (
+      key: string,
+      teamId: string,
+      day: string
+    ): PracticePreview['practices'][number] => ({
+      key,
+      seasonId: 's',
+      teamId,
+      fieldId: 'f',
+      startAt: `2027-03-${day}T21:00:00.000Z`,
+      endAt: `2027-03-${day}T22:30:00.000Z`
+    })
+    await show({
+      practicePreview: async () => ({
+        ...open,
+        practices: [
+          at('a1', 'a', '08'),
+          at('b1', 'b', '08'),
+          at('a2', 'a', '09')
+        ],
+        shortfalls: [],
+        bookedOver: {
+          a1: { league: 'Demo League A', kind: 'game' },
+          a2: { league: 'Demo League B', kind: 'practice' }
+        }
+      })
+    })
+    // Bears, then Hawks, each by time.
+    expect(afterField()).deep.equals([
+      ' · Shared with Hawks',
+      ' · Shared with Bears · Booked over Demo League A’s game: no free time was left',
+      ' · Booked over Demo League B’s practice: no free time was left'
+    ])
+  })
+  it('publishes and displays the saved status without offering to publish it again', async () => {
+    const writes: string[] = []
+    await show({
+      publishPracticePreview: async id => {
+        writes.push(id)
+        return { ...open, status: 'published' }
+      }
+    })
+    await press('Publish practices')
+    expect(writes).deep.equals(['preview'])
+    expect(text()).includes('3 practices published')
+    expect(text()).not.includes('Discard preview')
+  })
+  it('reports a publication conflict and still lets the administrator discard the open preview', async () => {
+    let closed = 0
+    const discarded: string[] = []
+    await show(
+      {
+        publishPracticePreview: async () => {
+          throw new Error('The practice schedule has changed.')
+        },
+        discardPracticePreview: async id => {
+          discarded.push(id)
+        }
+      },
+      () => {
+        closed++
+      }
+    )
+    await press('Publish practices')
+    expect(text()).includes('The practice schedule has changed.')
+    await press('Discard preview')
+    expect(discarded).deep.equals(['preview'])
+    expect(closed).equals(1)
+  })
+  it('can retry after a failed load and shows an empty build', async () => {
+    let attempts = 0
+    await show({
+      practicePreview: async () => {
+        if (attempts++ === 0) throw new Error('Unable to open the preview.')
+        return { ...open, practices: [], shortfalls: [] }
+      }
+    })
+    expect(text()).includes('Unable to open the preview.')
+    await press('Retry')
+    expect(text()).includes('0 practices')
+  })
+})

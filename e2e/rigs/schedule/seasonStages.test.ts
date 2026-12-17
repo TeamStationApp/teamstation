@@ -8,6 +8,7 @@ import {
   apiCall,
   cellSelected,
   cellTyped,
+  centerOnPhone,
   cssString,
   EXAMPLE_PARK_POINT,
   FIELD_ONE_PIN,
@@ -523,6 +524,59 @@ describe('seasonStages', () => {
     )
     // Its own wait, with no sleep handed in.
     await refuseLocation(m(['Home']), 1)
+  })
+
+  it('centres a node on a phone by swipes along its left margin', async () => {
+    // A page 3000 points tall on an 844-point screen, scrolled by each swipe
+    // as far as it travels, and no further than the page's top or end.
+    const phone = (target: number, scroll = 0): any => {
+      const swipes: string[] = []
+      return {
+        swipes,
+        scroll: () => scroll,
+        hierarchy: async () => ({
+          bounds: { x: 0, y: 0, width: 390, height: 844 },
+          children: [
+            {
+              text: 'Target',
+              bounds: { x: 16, y: target - scroll, width: 358, height: 49 }
+            }
+          ]
+        }),
+        swipe: async ({ start, end }: { start: string; end: string }) => {
+          swipes.push(start)
+          const at = (point: string): number =>
+            Number(point.split(',')[1].replace('%', '')) / 100
+          scroll = Math.max(
+            0,
+            Math.min(3000 - 844, scroll + (at(start) - at(end)) * 844)
+          )
+        },
+        waitForAnimationToEnd: async () => undefined
+      }
+    }
+    const target = (node: { text?: string }): boolean => node.text === 'Target'
+    const below = phone(1900)
+    await centerOnPhone(below, target, 'the target')
+    const middle = 1900 + 49 / 2 - below.scroll()
+    expect(Math.abs(middle - 422)).at.most(84.4)
+    expect(below.swipes.length).greaterThan(1)
+    expect(
+      below.swipes.every((start: string) => start.startsWith('3%,'))
+    ).equals(true)
+    // Above: swiped down, to the top of the page, where it stays.
+    const above = phone(120, 1200)
+    await centerOnPhone(above, target, 'the target')
+    expect(above.scroll()).equals(0)
+    let error: Error | undefined
+    await centerOnPhone(phone(1900), () => false, 'nothing').catch(
+      (thrown: unknown) => {
+        error = thrown as Error
+      }
+    )
+    expect(error?.message).equals(
+      'Could not bring nothing to the middle of the screen'
+    )
   })
 
   it('opens a stage in the app, signed in, and visits its pages', async () => {

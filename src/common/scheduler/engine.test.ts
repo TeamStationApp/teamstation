@@ -601,7 +601,7 @@ describe('the C++ engine: building options', function () {
       )
       expect(split.sort((a, b) => (a ?? 0) - (b ?? 0))).deep.equals([3, 4])
       expect(option.games).length(19)
-      expect(option.score).length(7)
+      expect(option.score).length(8)
       expect(replay(run, option.games).violations).deep.equals([])
     }
   })

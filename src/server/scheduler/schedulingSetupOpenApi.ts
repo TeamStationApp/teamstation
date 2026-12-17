@@ -1,4 +1,87 @@
-import { FIELD_SIZES } from '../../common/venues'
+import { FIELD_SIZES, MAX_VENUE_USE_FIELDS } from '../../common/venues'
+import { timedBlackoutsSchema } from '../venues/venuesOpenApi'
+
+export const weeklyHours = {
+  type: 'array',
+  description:
+    'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in local time.',
+  items: {
+    type: 'object',
+    required: ['weekday', 'start', 'end'],
+    properties: {
+      weekday: { type: 'integer', minimum: 0, maximum: 6 },
+      start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
+      end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
+    }
+  }
+}
+
+const practiceSettings = {
+  type: 'object',
+  properties: {
+    fieldIds: { type: 'array', items: { type: 'string' }, default: [] },
+    practiceMinutes: {
+      type: 'integer',
+      minimum: 30,
+      maximum: 240,
+      multipleOf: 30,
+      default: 90
+    },
+    sameSlot: { type: 'boolean', default: true },
+    shareTeams: {
+      type: 'integer',
+      description:
+        'How many other teams of the season may share one practice slot.',
+      minimum: 0,
+      maximum: 4,
+      default: 0
+    },
+    blocks: {
+      type: 'array',
+      maxItems: 20,
+      items: {
+        type: 'object',
+        required: [
+          'from',
+          'until',
+          'hours',
+          'weekdayPractices',
+          'weekendPractices'
+        ],
+        properties: {
+          from: { type: 'string', format: 'date' },
+          until: { type: 'string', format: 'date' },
+          hours: {
+            ...weeklyHours,
+            description: 'Practice hours use 30-minute steps in local time.'
+          },
+          weekdayPractices: { type: 'integer', minimum: 0, maximum: 7 },
+          weekendPractices: { type: 'integer', minimum: 0, maximum: 2 }
+        }
+      }
+    },
+    blackouts: {
+      type: 'array',
+      items: { type: 'string', format: 'date' },
+      maxItems: 366,
+      default: []
+    },
+    timedBlackouts: { ...timedBlackoutsSchema, default: [] }
+  }
+}
+
+export const savedPractices = {
+  ...practiceSettings,
+  required: [
+    'fieldIds',
+    'practiceMinutes',
+    'sameSlot',
+    'shareTeams',
+    'blocks',
+    'blackouts',
+    'timedBlackouts'
+  ]
+}
 
 /** The Auto-Scheduler setup's paths, merged into `openApiDocument`. */
 export function schedulingSetupPaths(
@@ -21,20 +104,6 @@ export function schedulingSetupPaths(
     required: true,
     content: { 'application/json': { schema } }
   })
-  const weeklyHours = {
-    type: 'array',
-    description:
-      'At most one range per weekday (0 is Sunday); times are HH:MM on 5-minute steps, in the season’s time zone.',
-    items: {
-      type: 'object',
-      required: ['weekday', 'start', 'end'],
-      properties: {
-        weekday: { type: 'integer', minimum: 0, maximum: 6 },
-        start: { type: 'string', pattern: '^\\d{2}:\\d{2}$' },
-        end: { type: 'string', pattern: '^\\d{2}:\\d{2}$' }
-      }
-    }
-  }
   const settings = {
     type: 'object',
     required: [
@@ -99,6 +168,7 @@ export function schedulingSetupPaths(
       },
       startsOn: { type: 'string', format: 'date' },
       endsOn: { type: 'string', format: 'date' },
+      timedBlackouts: timedBlackoutsSchema,
       blackouts: {
         type: 'array',
         items: { type: 'string', format: 'date' },
@@ -126,10 +196,88 @@ export function schedulingSetupPaths(
       }
     }
   }
+  const fieldIdString = { type: 'string' }
+  const savedField = {
+    type: 'object',
+    required: [
+      'id',
+      'name',
+      'venueId',
+      'venueName',
+      'sizes',
+      'startsOn',
+      'endsOn',
+      'deleted',
+      'ours',
+      'ownerNames',
+      'byVenue'
+    ],
+    properties: {
+      id: fieldIdString,
+      name: fieldIdString,
+      venueId: fieldIdString,
+      venueName: fieldIdString,
+      sizes: {
+        type: 'array',
+        items: { type: 'string', enum: [...FIELD_SIZES] }
+      },
+      startsOn: { type: ['string', 'null'], format: 'date' },
+      endsOn: { type: ['string', 'null'], format: 'date' },
+      deleted: { type: 'boolean' },
+      ours: { type: 'boolean' },
+      ownerNames: { type: 'array', items: fieldIdString },
+      byVenue: { type: 'boolean' }
+    }
+  }
+  const practiceResponse = (schema: unknown): unknown => ({
+    200: {
+      description: 'The season’s saved practice settings.',
+      content: { 'application/json': { schema } }
+    },
+    ...errors
+  })
+  const practiceReadResponse = practiceResponse({
+    ...savedPractices,
+    required: [...savedPractices.required, 'selectedFields'],
+    properties: {
+      ...practiceSettings.properties,
+      selectedFields: {
+        type: 'array',
+        items: savedField,
+        description:
+          'Registry details for saved fields, including those outside the league’s game setup.'
+      }
+    }
+  })
+  const leagueHourProperties = {
+    windows: {
+      ...settings.properties.windows,
+      type: ['array', 'null'],
+      description:
+        'Weekly hours in the field’s time zone, limited to each period’s dates. Null keeps the shared field hours. An empty list closes the field for this league.'
+    },
+    blackouts: settings.properties.blackouts,
+    timedBlackouts: timedBlackoutsSchema
+  }
+  const leagueHoursResponse = {
+    200: {
+      description: 'The league’s saved hours and closures on this field.',
+      content: {
+        'application/json': {
+          schema: {
+            type: 'object',
+            required: ['fieldId', 'windows', 'blackouts', 'timedBlackouts'],
+            properties: { fieldId: { type: 'string' }, ...leagueHourProperties }
+          }
+        }
+      }
+    },
+    ...errors
+  }
   const setup = {
     200: {
       description:
-        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings and team counts, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, and ownerNames, the leagues whose claims on the venue count, by name'
+        '{ leagueId, seasonIds, fieldIds, addedFieldIds, avoidHeadCoachConflicts (default true), seasons, fields }: the chosen seasons and fields, the fields added from other venues, none deleted, every season of the league with its settings, team counts, and nullable changedAt and sentAt timestamps, and the fields of the league’s venues, every added field and any other chosen field; each field has ours, true when the league owns its venue, ownerNames, the leagues whose claims on the venue count, by name, and byVenue, true while the field is its venue’s only live field and still named Main field, so the venue’s name alone names it'
     },
     ...errors
   }
@@ -140,7 +288,82 @@ export function schedulingSetupPaths(
     },
     ...errors
   }
+  const venueUse = {
+    type: 'object',
+    required: ['leagueId', 'leagueName', 'fieldIds'],
+    properties: {
+      leagueId: { type: 'string' },
+      leagueName: { type: 'string' },
+      fieldIds: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'The venue’s live fields the league uses, in the venue’s order'
+      }
+    }
+  }
   return {
+    '/leagues/{leagueId}/venues/{venueId}/use': {
+      put: {
+        summary: 'Turn a venue’s fields on or off for the league’s scheduling',
+        security: [{ bearer: [] }],
+        description:
+          'For a league admin, on a venue whose claims do not count for the league (409 otherwise: its fields are the league’s already). The change, not the venue’s whole list, so a list read before another admin’s change cannot undo it: addedFieldIds join the league’s added fields, removedFieldIds leave them and the league’s run choice, and every other field of the venue stays as the league has it. A removed field, listed or not, also leaves every season’s game and practice fields. Each field must be a live field of this venue, and none in both lists; with neither, it answers the use as it stands.',
+        parameters: [pathId('leagueId'), pathId('venueId')],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            addedFieldIds: {
+              type: 'array',
+              maxItems: MAX_VENUE_USE_FIELDS,
+              items: { type: 'string' },
+              description: 'The venue’s fields the league turns on'
+            },
+            removedFieldIds: {
+              type: 'array',
+              maxItems: MAX_VENUE_USE_FIELDS,
+              items: { type: 'string' },
+              description: 'The venue’s fields the league turns off'
+            }
+          }
+        }),
+        responses: {
+          200: {
+            description: 'The league’s use of the venue.',
+            content: { 'application/json': { schema: venueUse } }
+          },
+          ...errors
+        }
+      }
+    },
+    '/seasons/{seasonId}/practice-settings': {
+      get: {
+        summary: 'Read a season’s practice settings',
+        security: [{ bearer: [] }],
+        parameters: [pathId('seasonId')],
+        responses: practiceReadResponse
+      },
+      put: {
+        summary: 'Replace a season’s practice settings',
+        security: [{ bearer: [] }],
+        description:
+          'For an admin of the season’s league. A chosen field of a venue the league does not own joins the league’s added fields. With addedFieldIds, such a field that the league lists nowhere, the season does not practise on, and addedFieldIds does not name is left out as stale, from a screen that read before another admin turned it off; the answer is the settings as saved, without it.',
+        parameters: [pathId('seasonId')],
+        requestBody: jsonBody({
+          ...practiceSettings,
+          properties: {
+            ...practiceSettings.properties,
+            addedFieldIds: {
+              type: 'array',
+              items: { type: 'string' },
+              description:
+                'The fields the caller added since its last answer, which join the league’s list. Not stored. Left out, every chosen field joins it.'
+            }
+          }
+        }),
+        responses: practiceResponse(savedPractices)
+      }
+    },
     '/seasons/{seasonId}/schedule-settings': {
       get: {
         summary: 'Read a season’s scheduling settings',
@@ -159,6 +382,67 @@ export function schedulingSetupPaths(
         responses: seasonSettings
       }
     },
+    '/leagues/{leagueId}/fields/{fieldId}/league-hours': {
+      get: {
+        summary: 'Read a league’s hours and closures on a field',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        responses: leagueHoursResponse
+      },
+      put: {
+        summary: 'Set a league’s hours and closures on a field',
+        description:
+          'For an admin of the league. A league that keeps the field’s own times (it owns the venue, or holds its first pending claim while no claim counts) narrows them for its games and practices; any other league’s windows are its own times on the field, in place of the owners’, and null windows read as the owners’. With usesFieldTimes, a save is refused with 409 when the league’s role on the field has changed since it was opened: open the times again with a POST to this path.',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        requestBody: jsonBody({
+          type: 'object',
+          properties: {
+            ...leagueHourProperties,
+            usesFieldTimes: {
+              type: 'boolean',
+              description:
+                'Whether the league kept the field’s times when its times were opened, as the POST to this path answered. Left out, no check is made.'
+            }
+          }
+        }),
+        responses: leagueHoursResponse
+      },
+      post: {
+        summary: 'Open a league’s times for a field',
+        description:
+          'For an admin of the league. A league that does not keep the field’s own times (it neither owns the venue nor holds its first pending claim while no claim counts) and has no windows of its own for the field gets a frozen copy of the owners’ times stored first: its windows, with the field’s dates folded in, and with no row also the field’s blackouts; a row’s own blackouts are kept. A league that keeps the field’s times stores nothing, and with no row is answered null windows and no blackouts. Answers the league’s times with stored, true when this call stored them, and usesFieldTimes, true when the league keeps the field’s times.',
+        security: [{ bearer: [] }],
+        parameters: [pathId('leagueId'), pathId('fieldId')],
+        responses: {
+          200: {
+            description: 'The league’s hours and closures on this field.',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: [
+                    'fieldId',
+                    'windows',
+                    'blackouts',
+                    'timedBlackouts',
+                    'stored',
+                    'usesFieldTimes'
+                  ],
+                  properties: {
+                    fieldId: { type: 'string' },
+                    ...leagueHourProperties,
+                    stored: { type: 'boolean' },
+                    usesFieldTimes: { type: 'boolean' }
+                  }
+                }
+              }
+            }
+          },
+          ...errors
+        }
+      }
+    },
     '/leagues/{leagueId}/schedule-setup': {
       get: {
         summary: 'Read the league’s Auto-Scheduler setup',
@@ -171,7 +455,7 @@ export function schedulingSetupPaths(
         summary: 'Choose the seasons and fields of the league’s next schedule',
         security: [{ bearer: [] }],
         description:
-          'For a league admin. Seasons must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every season of the league (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it. With addedFieldIds alone, as older clients send it, the list is replaced. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
+          'For a league admin. Seasons must belong to the league; chosen fields must exist and not be deleted, at any venue, claimed or not. With removedFieldIds, addedFieldIds adds to the fields added from other venues and removedFieldIds takes fields off that list and off every season of the league, its game and practice fields alike (a field of the league’s own venues stays chosen), so a list read before another admin’s change cannot undo it: a field in fieldIds of a venue the league does not own that is neither in the run already nor on the list the save leaves is left out of the run, as one turned off since. With addedFieldIds alone, as older clients send it, the list is replaced, keeping the practice-only fields (no sizes) already in it, which the setup leaves out of the addedFieldIds it answers. A practice-only field may be added, for practices, but not chosen in fieldIds. Deleted or unknown added fields are dropped; listed fields stay in the setup whether chosen or not. Left out, they are kept.',
         parameters: [pathId('leagueId')],
         requestBody: jsonBody({
           type: 'object',
@@ -217,7 +501,7 @@ export function schedulingSetupPaths(
               maxItems: 100,
               items: { type: 'string' },
               description:
-                'Added fields to take off the list and off the league’s seasons. Given, addedFieldIds only adds.'
+                'Added fields to take off the list and off the game and practice fields of the league’s seasons. Given, addedFieldIds only adds.'
             }
           }
         }),

@@ -290,6 +290,31 @@ describe('venue ownership', function () {
     ])
   })
 
+  it('is owned by site administrators and the admins of leagues whose claims count', async () => {
+    const owns = async (who: typeof site): Promise<boolean> =>
+      (await venueRights(f.h.db, who, VENUE, f.clock)).owns
+    const claim = await fileClaim(f.h.db, actor(101), VENUE, f.leagueA, f.clock)
+    // A first claimant still waiting edits the venue and does not own it.
+    const waiting = await venueRights(f.h.db, actor(101), VENUE, f.clock)
+    expect([waiting.canEdit, waiting.owns]).deep.equals([true, false])
+    expect(await owns(site)).equals(true)
+    await decideClaim(f.h.db, site, VENUE, claim.id, 'approve', f.clock)
+    expect(await owns(actor(101))).equals(true)
+    expect(await owns(actor(102))).equals(false)
+    const request = await fileClaim(
+      f.h.db,
+      actor(102),
+      VENUE,
+      f.leagueB,
+      f.clock
+    )
+    expect(await owns(actor(102))).equals(false)
+    await decideClaim(f.h.db, actor(101), VENUE, request.id, 'approve', f.clock)
+    expect(await owns(actor(102))).equals(true)
+    // A place with no venue yet has no owner, a site administrator included.
+    expect((await venueRights(f.h.db, site, null, f.clock)).owns).equals(false)
+  })
+
   it('serializes two concurrent claims under the venue lock', async () => {
     const results = await Promise.allSettled([
       fileClaim(f.h.db, actor(101), VENUE, f.leagueA, f.clock),

@@ -2,6 +2,7 @@
 lib/
 dist/
 /serverConfig.json
+/e2eLivePlaces.json
 # A deployment's settings for an app build (team, link host) and the xcconfig
 # made from them; never committed.
 /clientConfig.json

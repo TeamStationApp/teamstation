@@ -206,6 +206,15 @@ describe('GET /seasons', function () {
           id: makeId('game'),
           season_id: harbor,
           home_team_id: herons,
+          away_team_id: sealions,
+          start_at: new Date('2026-05-03T17:00:00Z'),
+          status: 'cancelled',
+          cancellation_reason: 'cleared'
+        },
+        {
+          id: makeId('game'),
+          season_id: harbor,
+          home_team_id: herons,
           away_team_id: gulls,
           start_at: new Date('2026-05-09T17:00:00Z')
         },

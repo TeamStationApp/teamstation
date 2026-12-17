@@ -191,8 +191,14 @@ void readInput(Input& input, const Value& value) {
   }
   for (const Value& entry : list(member(value, "bookings"), "bookings")) {
     Booking booking;
+    if (const Value* zone = optional(entry, "fieldTimezone"))
+      booking.fieldTimezone = text(*zone, "fieldTimezone");
+    if (const Value* holds = optional(entry, "holdsManager"))
+      booking.holdsManager = flag(*holds, "holdsManager");
     if (const Value* only = optional(entry, "managerOnly"))
       booking.managerOnly = flag(*only, "managerOnly");
+    if (const Value* soft = optional(entry, "soft"))
+      booking.soft = flag(*soft, "soft");
     booking.field = readField(input, optional(entry, "fieldId"));
     booking.size = readSize(input, optional(entry, "size"));
     booking.teams = readTeams(input, member(entry, "teamIds"));

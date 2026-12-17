@@ -1,7 +1,9 @@
 import type {
+  EngineBooking,
   EngineField,
   EngineInput,
-  EngineSeason
+  EngineSeason,
+  PlannedGame
 } from '../common/autoScheduler/types'
 import type { WeekdayHours } from '../common/venues'
 import type { WindowPeriod } from '../common/windowPeriods'
@@ -73,6 +75,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f1',
     name: 'F1',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['T-ball'],
     availability: lit('18:30', '18:30'),
     switchMinutes: 0
@@ -81,6 +84,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f2',
     name: 'F2',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: unlit(),
     switchMinutes: 0
@@ -89,6 +93,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f3',
     name: 'F3',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: lit('19:30', '19:30'),
     switchMinutes: 0
@@ -97,6 +102,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f4',
     name: 'F4',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: unlit(),
     switchMinutes: 0
@@ -105,6 +111,7 @@ const FIELDS: EngineField[] = [
     id: 'fld_f5',
     name: 'F5',
     venueName: 'Park',
+    byVenue: false,
     sizes: ['46/60'],
     availability: lit('20:00', '19:30'),
     switchMinutes: 0
@@ -238,9 +245,107 @@ const BLACKOUTS = [
 export const teamId = (season: number, team: number): string =>
   `tem_s${season + 1}t${team}`
 
-/** The synthetic packed league as an engine input, every season in the run. */
+/** The season `shortCount` asks one game more of, settled at its request. */
+const SHORT_SEASON = 'S4'
+
+interface WeeklyBooking {
+  field: string
+  /** The first date, and how many weeks it repeats. */
+  from: string
+  weeks: number
+  /** Los Angeles wall times. */
+  start: string
+  end: string
+}
+
+/**
+ * Another league's weekly bookings on two of the fields. F3's take the first
+ * of its four Saturday games, which leaves S4 less free time than its games
+ * need; F5's take one of its five weekday evenings, which S6 can do without.
+ */
+const SOFT_WEEKS: WeeklyBooking[] = [
+  {
+    field: 'fld_f3',
+    from: '2027-02-27',
+    weeks: 11,
+    start: '09:00',
+    end: '11:00'
+  },
+  {
+    field: 'fld_f5',
+    from: '2027-03-03',
+    weeks: 10,
+    start: '17:30',
+    end: '19:30'
+  }
+]
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** The weekly bookings, one by one, each soft and holding no team of the run. */
+function softWeeks(): EngineBooking[] {
+  return SOFT_WEEKS.flatMap(({ field, from, weeks, start, end }) =>
+    Array.from({ length: weeks }, (_, week): EngineBooking => {
+      const day = new Date(Date.parse(`${from}T00:00:00Z`) + week * 7 * DAY_MS)
+        .toISOString()
+        .slice(0, 10)
+      const offset = day < '2027-03-14' ? '-08:00' : '-07:00'
+      return {
+        key: `soft:${field}:${day}`,
+        fieldId: field,
+        size: '46/60',
+        teamIds: [],
+        start: Date.parse(`${day}T${start}:00${offset}`),
+        end: Date.parse(`${day}T${end}:00${offset}`),
+        soft: true
+      }
+    })
+  )
+}
+
+/**
+ * The games placed over a soft booking's field hold, with the season's
+ * buffer kept around it as around a hard one. For fields that need no time
+ * between sizes, as the packed league's do.
+ */
+export function gamesBookedOver(
+  input: EngineInput,
+  games: PlannedGame[]
+): PlannedGame[] {
+  const buffers = new Map(
+    input.seasons.map(season => [
+      season.id,
+      season.settings.bufferMinutes * 60 * 1000
+    ])
+  )
+  return games.filter(game => {
+    const buffer = buffers.get(game.seasonId) ?? 0
+    const start = Date.parse(game.startAt)
+    const end = Date.parse(game.endAt)
+    return input.bookings.some(
+      booking =>
+        booking.soft === true &&
+        booking.managerOnly !== true &&
+        booking.fieldId === game.fieldId &&
+        booking.start < end + buffer &&
+        start < booking.end + buffer
+    )
+  })
+}
+
+/**
+ * The synthetic packed league as an engine input, every season in the run.
+ * `softBookings` adds another league's bookings on two of its fields, which
+ * the run may book over: its counts stay as they are, and not every game
+ * fits in the free time. `shortCount` asks one more game of a season that
+ * settles at its request, one more than its field time holds.
+ */
 export function packedLeagueRun(
-  overrides: { seasons?: (season: EngineSeason) => EngineSeason } = {}
+  overrides: {
+    seasons?: (season: EngineSeason) => EngineSeason
+    softBookings?: boolean
+    shortCount?: boolean
+  } = {}
 ): EngineInput {
   const teamNames: Record<string, string> = {}
   const headCoaches: Record<string, string> = {}
@@ -265,7 +370,10 @@ export function packedLeagueRun(
         fieldSize: shape.size,
         gameMinutes: shape.game,
         bufferMinutes: shape.buffer,
-        regularGames: shape.requested,
+        regularGames:
+          overrides.shortCount === true && shape.name === SHORT_SEASON
+            ? shape.requested + 1
+            : shape.requested,
         exhibitionGames: 0,
         doubleheaders: 'never',
         maxGamesOnWeekdays: shape.weekdayMax,
@@ -284,7 +392,7 @@ export function packedLeagueRun(
     headCoaches,
     seasons: seasons.map(overrides.seasons ?? (season => season)),
     fields: FIELDS.map(field => ({ ...field })),
-    bookings: [],
+    bookings: overrides.softBookings === true ? softWeeks() : [],
     fixed: [],
     weeklyGames: [],
     teamNames,

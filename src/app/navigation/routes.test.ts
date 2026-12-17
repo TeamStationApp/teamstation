@@ -260,20 +260,15 @@ describe('addresses', function () {
         parseRoute(`/groups/${kind}/g1/settings/create-player`, '')
       ).deep.include({ name: 'groupSettings', kind, id: 'g1' })
   })
-  it('round-trips a season’s date-range screen, which no team or league has', () => {
-    const route: Route = {
-      name: 'seasonTimeFrame',
-      kind: 'season',
-      id: 'sea 1'
-    }
-    expect(routePath(route)).equals(
-      '/groups/season/sea%201/settings/time-frame'
-    )
-    expect(roundTrip(route)).deep.equals(route)
+  it('opens a season’s settings at the address its date range once had', () => {
+    // Older apps and answers still link it; the dates are a row there now.
+    expect(
+      parseRoute('/groups/season/sea%201/settings/time-frame', '')
+    ).deep.equals({ name: 'groupSettings', kind: 'season', id: 'sea 1' })
     // A team return is a team's; a season carries none.
     expect(
       parseRoute('/groups/season/sea1/settings/time-frame', 'team=alias')
-    ).deep.equals({ name: 'seasonTimeFrame', kind: 'season', id: 'sea1' })
+    ).deep.equals({ name: 'groupSettings', kind: 'season', id: 'sea1' })
     for (const kind of ['team', 'league'] as const)
       expect(
         parseRoute(`/groups/${kind}/g1/settings/time-frame`, '')
@@ -573,6 +568,47 @@ describe('addresses', function () {
     for (const route of routes) {
       expect(roundTrip(route), routePath(route)).deep.equals(route)
     }
+  })
+
+  it('reads and writes a league’s times for a field beneath the field’s own address', function () {
+    const route = {
+      name: 'leagueFieldTimes',
+      venueId: 'ven/1',
+      fieldId: 'fld 1',
+      leagueId: 'lea/1'
+    } as const
+    expect(routePath(route)).equals(
+      '/venues/ven%2F1/fields/fld%201/leagues/lea%2F1'
+    )
+    expect(roundTrip(route)).deep.equals(route)
+    // Read ahead of the field's branch, which takes any longer address.
+    expect(parseRoute('/venues/ven_1/fields/fld_1/leagues/lea_1')).deep.equals({
+      name: 'leagueFieldTimes',
+      venueId: 'ven_1',
+      fieldId: 'fld_1',
+      leagueId: 'lea_1'
+    })
+    // The field's own address, and one naming no league, open the field.
+    for (const path of [
+      '/venues/ven_1/fields/fld_1',
+      '/venues/ven_1/fields/fld_1/leagues'
+    ])
+      expect(parseRoute(path), path).deep.equals({
+        name: 'venueField',
+        venueId: 'ven_1',
+        fieldId: 'fld_1'
+      })
+    expect(
+      parseRoute('/venues/ven_1/fields/fld_1', 'leagueId=lea_1')
+    ).deep.equals({
+      name: 'venueField',
+      venueId: 'ven_1',
+      fieldId: 'fld_1',
+      leagueId: 'lea_1'
+    })
+    expect(screenIdentity(route)).not.equals(
+      screenIdentity({ ...route, leagueId: 'lea_2' })
+    )
   })
 
   it('reads and writes Create API key at /account/api-keys/new', function () {

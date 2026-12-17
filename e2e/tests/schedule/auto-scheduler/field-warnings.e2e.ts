@@ -7,6 +7,7 @@ import {
   byLabel,
   element,
   holds,
+  leaveWeek,
   pageApiOk,
   pageText,
   scrollTo,
@@ -16,8 +17,10 @@ import {
   STEP_MS,
   tapLabel,
   tapLast,
+  typeTime,
   until,
   visit,
+  weekSaved,
   WORLD,
   worldNames
 } from '../../../rigs/schedule/schedulerSteps'
@@ -84,10 +87,10 @@ export default defineHarness({
       await shown(admin.page, 'Swap home and away')
       await tapLabel(admin.m, 'Field: none chosen')
       await shown(admin.page, 'Choose field')
+      // Example Park has one live field, so its venue goes straight to sizes.
       await admin.m.tapOn({ text: named.park, timeout: STEP_MS })
-      await admin.m.tapOn({ text: 'Field 1', timeout: STEP_MS })
       await tapLabel(admin.m, 'Use 50/70')
-      await element(admin.page, byLabel(`Field: ${named.park}, Field 1, 50/70`))
+      await element(admin.page, byLabel(`Field: ${named.park}/Field 1, 50/70`))
       // Game Settings scrolled to its venue fields, once the form has loaded.
       await until(
         admin.page,
@@ -228,24 +231,22 @@ export default defineHarness({
         admin,
         `/venues/${ids.gamesVenue}/fields/${ids.gamesField}`
       )
-      await tapLabel(
-        admin.m,
-        'Field hours from Existing hours: Saturday, 8:00 AM – 6:00 PM'
-      )
-      await tapLabel(admin.m, 'Closes 6:00 PM')
-      await tapLabel(admin.m, 'Hour 11')
-      await tapLabel(admin.m, 'Period AM')
-      await admin.m.tapOn({ text: 'Use time', timeout: STEP_MS })
-      await admin.m.tapOn({ text: 'Done', timeout: STEP_MS })
+      const week = 'Field hours from Existing hours'
+      await typeTime(admin.m, admin.page, `${week}: Saturday ends`, '11am')
+      await leaveWeek(admin.m)
       await ctx.checkpoint(
         'saturday-cut',
         {
           readBack: async () => {
-            await shown(admin.page, '8:00 AM – 11:00 AM')
+            await element(
+              admin.page,
+              `[data-testid="week-block-sat"]${byLabel(`${week}: Saturday, 8:00 AM to 11:00 AM`)}`
+            )
           }
         },
         admin.m
       )
+      await weekSaved(admin.page)
       await visit(ctx, admin, `/games/${ids.gamesG1}?tab=info`)
       await ctx.checkpoint(
         'upcoming-warns',

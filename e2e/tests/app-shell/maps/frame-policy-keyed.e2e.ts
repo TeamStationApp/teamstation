@@ -2,7 +2,6 @@ import { expect } from 'chai'
 
 import { defineHarness } from '../../../core/spec'
 import {
-  APP_PANEL,
   EVENT_MAP,
   openMaps,
   pin,
@@ -12,19 +11,22 @@ import {
 } from '../../../rigs/app-shell/mapFrames'
 import { mapPaths } from '../../../rigs/app-shell/mapFramesLogic'
 
+/** An event's location card: its address, and its map when there is one. */
+const LOCATION_CARD = '[data-testid="event-location"]'
+
 /**
  * The web maps on a stack with a Google key of its own (`google-maps`), in
  * the stack's own build under its real Content-Security-Policy: the event
- * map is Google's, and the Leaflet it falls back to when Google refuses the
- * key; the field's pin map shows its panel for a refused key, and Retry draws
- * it again. Google's script is answered per scenario by maestro-d's mocks,
+ * map is Google's, and when Google refuses the key the event shows its
+ * address with no map; the field's pin map shows its panel for a refused key,
+ * and Retry draws it again. Google's script is answered per scenario by maestro-d's mocks,
  * with its stand-in or a refusal, so the key never reaches Google.
  */
 
 export default defineHarness({
   id: 'app-shell/maps/frame-policy-keyed',
   title:
-    "With a Google key the event map draws Google's map, falls back to Leaflet when refused, and a refused pin map retries",
+    "With a Google key the event map draws Google's map, shows none when refused, and a refused pin map retries",
   kind: 'e2e',
   covers: [
     'src/app/components/MapFrame.tsx',
@@ -55,15 +57,13 @@ export default defineHarness({
   sendsNoMail: true,
   scenarios: {
     'event-map-google': async ctx => {
-      // Google's map, then the Leaflet it falls back to for a refused key.
+      // Google's map, then no map at all for a refused key.
       const run = await openMaps(ctx)
       try {
         const { page } = run
         const { game } = mapPaths(run.world.ids)
         const { inMapFrame, waitInMapFrame } =
           await import('../../../../src/test/mapFrameProbe')
-        const { MAP_FRAME_READY_MS } =
-          await import('../../../../src/app/components/pinMapDocument')
         await run.visit(game)
         await waitInMapFrame(
           page,
@@ -82,26 +82,30 @@ export default defineHarness({
         run.answers.google = 'refuses'
         await run.answer()
         await run.visit(game)
-        await waitInMapFrame(
-          page,
-          `document.querySelector('.leaflet-container')!=null`
+        // The page loads afresh, and shows Loading map until the location
+        // answers: the map has been drawn and has gone only once the card
+        // holds the address and neither that nor the map.
+        await page.waitForFunction(
+          () => {
+            const card = document.querySelector(
+              '[data-testid="event-location"]'
+            )
+            if (card === null) return false
+            return (
+              card.querySelector('[data-testid="event-address"]') !== null &&
+              card.querySelector('[aria-label="Loading map"]') === null &&
+              card.querySelector('[data-testid="event-location-map"]') === null
+            )
+          },
+          { timeout: 30000 }
         )
-        await new Promise(resolve =>
-          setTimeout(resolve, MAP_FRAME_READY_MS + 1000)
-        )
-        expect(await page.$(APP_PANEL), 'the panel over the fallback').equals(
-          null
-        )
-        expect(
-          await inMapFrame(
-            page,
-            `document.querySelector('.leaflet-container')!=null`
-          )
-        ).equals(true)
-        await scrollToMiddle(run, EVENT_MAP)
-        await ctx.checkpoint('event-fallback', {
+        await scrollToMiddle(run, LOCATION_CARD)
+        await ctx.checkpoint('event-no-map', {
           expect: [
-            { id: 'event-location-map' },
+            { id: 'event-address' },
+            { text: 'Loading map', absent: true, timeout: 20000 },
+            { id: 'event-location-map', absent: true },
+            { text: 'Retry map', absent: true },
             { id: 'pin-map-unavailable', absent: true }
           ]
         })

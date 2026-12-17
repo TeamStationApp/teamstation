@@ -365,14 +365,21 @@ export const asEventField = asObject({
   name: asString,
   size: asFieldSize,
   latitude: asNumber,
-  longitude: asNumber
+  longitude: asNumber,
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 export type EventField = ReturnType<typeof asEventField>
 export interface EventInfo extends ReturnType<typeof asInfo> {
   /** On a game linked to a registry field: the field. */
+  practiceFieldName?: string
   field?: EventField
   /** On a game linked to a registry field: what is wrong with it. */
   fieldWarnings?: EventFieldWarning[]
+  practiceWarnings?: Array<{ eventId: string; message: string }>
   notes?: string | null
   arrivalTimeDelta?: number | null
   eventType?: EventType
@@ -381,6 +388,8 @@ export interface EventInfo extends ReturnType<typeof asInfo> {
 export const asEventInfo: Cleaner<EventInfo> = raw => {
   const answer: EventInfo = asInfo(raw)
   if (isRecord(raw)) {
+    if (raw.practiceFieldName !== undefined)
+      answer.practiceFieldName = asString(raw.practiceFieldName)
     if (raw.notes !== undefined) answer.notes = nullableText(raw.notes)
     if (raw.arrivalTimeDelta !== undefined)
       answer.arrivalTimeDelta = arrivalMinutes(raw.arrivalTimeDelta)
@@ -401,6 +410,10 @@ export const asEventInfo: Cleaner<EventInfo> = raw => {
         message: asString
       })
     )(raw.fieldWarnings)
+  if (isRecord(raw) && raw.practiceWarnings !== undefined)
+    answer.practiceWarnings = asArray(
+      asObject({ eventId: asString, message: asString })
+    )(raw.practiceWarnings)
   if (isRecord(raw) && raw.attendanceTeams !== undefined)
     answer.attendanceTeams = asArray(
       asObject({
@@ -418,11 +431,22 @@ const asLocation = asObject({
 })
 export interface EventLocation extends ReturnType<typeof asLocation> {
   googleMapsApiKey?: string
+  /** Google Places is unavailable, so the event has no map for now. */
+  mapUnavailable?: boolean
+  /**
+   * The text the point (or the outage) was resolved from: the address, or
+   * the venue with the team's locality. An older server sends none.
+   */
+  resolvedFrom?: string
 }
 export const asEventLocation: Cleaner<EventLocation> = raw => {
   const answer: EventLocation = asLocation(raw)
   if (isRecord(raw) && raw.googleMapsApiKey !== undefined)
     answer.googleMapsApiKey = asString(raw.googleMapsApiKey)
+  if (isRecord(raw) && raw.resolvedFrom !== undefined)
+    answer.resolvedFrom = asString(raw.resolvedFrom)
+  if (isRecord(raw) && raw.mapUnavailable !== undefined)
+    answer.mapUnavailable = asBoolean(raw.mapUnavailable)
   return answer
 }
 

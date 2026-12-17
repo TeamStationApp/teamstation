@@ -48,13 +48,27 @@ describe('dated scheduling availability', () => {
     )
     expect(asVenueField(base).windows).equals(undefined)
   })
-  it('inherits windows, honors explicit closure and combines blackouts', () => {
+  it('inherits windows, opens a field with none all day, honors a window that closes every day and combines blackouts', () => {
     expect(
       fieldWindows(effectiveAvailability(venue, inherited), '2027-03-06')
     ).length(1)
     expect(
       fieldWindows(
         effectiveAvailability(venue, { ...inherited, windows: [] }),
+        '2027-03-06'
+      )
+    ).deep.equals([
+      {
+        start: Date.parse('2027-03-06T00:00:00Z'),
+        end: Date.parse('2027-03-07T00:00:00Z')
+      }
+    ])
+    expect(
+      fieldWindows(
+        effectiveAvailability(venue, {
+          ...inherited,
+          windows: weeklyWindow([])
+        }),
         '2027-03-06'
       )
     ).deep.equals([])

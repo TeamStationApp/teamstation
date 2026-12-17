@@ -11,6 +11,11 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import {
+  asTimedBlackouts,
+  MAX_BLACKOUT_DAYS,
+  type TimedBlackout
+} from './blackouts'
 import { addDays } from './calendarDates'
 import { asCalendarDate, isRecord } from './groupCreation'
 import { asWeeklyHours, type WeekdayHours } from './weeklyHours'
@@ -51,14 +56,54 @@ export function fieldSizeLabel(size: FieldSize): string {
 
 /** A field's sizes, as one line. */
 export function sizesLabel(sizes: readonly FieldSize[]): string {
-  return sizes.map(fieldSizeLabel).join(' · ')
+  return sizes.length === 0
+    ? 'Practice only'
+    : sizes.map(fieldSizeLabel).join(' · ')
+}
+
+/**
+ * The field a venue with no other field has, so every booking names a field:
+ * made with the venue, it keeps this name until an owner renames it.
+ */
+export const MAIN_FIELD = 'Main field'
+
+/** A field named with its venue, and whether the venue's name alone names it. */
+export interface PlaceName {
+  name: string
+  venueName: string
+  byVenue: boolean
+}
+
+/**
+ * Whether the venue's name alone names `field`: it is the venue's only live
+ * field (`fields`, the venue's live fields) and is still `Main field`.
+ */
+export function namedByVenue(
+  field: { id: string; name: string },
+  fields: ReadonlyArray<{ id: string }>
+): boolean {
+  return (
+    field.name === MAIN_FIELD &&
+    fields.length === 1 &&
+    fields[0].id === field.id
+  )
+}
+
+/** A field as a label: `<venue>/<field>`, or the venue alone. */
+export function placeLabel(place: PlaceName): string {
+  return place.byVenue ? place.venueName : `${place.venueName}/${place.name}`
+}
+
+/** A field in a sentence: `<field> at <venue>`, or the venue alone. */
+export function placeWhere(place: PlaceName): string {
+  return place.byVenue ? place.venueName : `${place.name} at ${place.venueName}`
 }
 
 /** The longest a size switch may take, in minutes. */
 export const MAX_SIZE_SWITCH_MINUTES = 240
 
 /** The most days the blackouts of a season, venue or field can cover. */
-export const MAX_BLACKOUT_DAYS = 366
+export { MAX_BLACKOUT_DAYS }
 
 /** The blackout days: distinct calendar dates, earliest first. */
 export function asBlackouts(raw: unknown): string[] {
@@ -135,6 +180,7 @@ export interface VenueChanges {
   sizeSwitchMinutes?: number
   defaultHours?: WeekdayHours[]
   defaultWindows?: WindowPeriod[]
+  defaultTimedBlackouts?: TimedBlackout[]
   defaultBlackouts?: string[]
   photo?: PhotoUpload
 }
@@ -161,6 +207,8 @@ export function asVenueChanges(raw: unknown): VenueChanges {
     changes.defaultWindows = asWindowPeriods(raw.defaultWindows)
   if (raw.defaultHours !== undefined)
     changes.defaultHours = asWeeklyHours(raw.defaultHours)
+  if (raw.defaultTimedBlackouts !== undefined)
+    changes.defaultTimedBlackouts = asTimedBlackouts(raw.defaultTimedBlackouts)
   if (raw.defaultBlackouts !== undefined)
     changes.defaultBlackouts = asBlackouts(raw.defaultBlackouts)
   if (raw.photo !== undefined) changes.photo = asPhotoUpload(raw.photo)
@@ -189,6 +237,7 @@ export interface FieldChanges {
   dates?: { startsOn: string; endsOn: string } | null
   hours?: WeekdayHours[] | null
   windows?: WindowPeriod[] | null
+  timedBlackouts?: TimedBlackout[]
   blackouts?: string[]
   photo?: PhotoUpload
 }
@@ -198,8 +247,8 @@ export function asFieldChanges(raw: unknown, creating: boolean): FieldChanges {
   if (raw.name !== undefined || creating)
     changes.name = asName('field name', 100)(raw.name)
   if (raw.sizes !== undefined || creating) {
-    if (!Array.isArray(raw.sizes) || raw.sizes.length === 0)
-      throw new TypeError('Choose at least one field size')
+    if (!Array.isArray(raw.sizes))
+      throw new TypeError('Provide the list of game sizes for this field')
     const sizes = new Set(raw.sizes.map(asFieldSizeChoice))
     changes.sizes = FIELD_SIZES.filter(size => sizes.has(size))
   }
@@ -221,6 +270,8 @@ export function asFieldChanges(raw: unknown, creating: boolean): FieldChanges {
     changes.windows = raw.windows === null ? null : asWindowPeriods(raw.windows)
   if (raw.hours !== undefined)
     changes.hours = raw.hours === null ? null : asWeeklyHours(raw.hours)
+  if (raw.timedBlackouts !== undefined)
+    changes.timedBlackouts = asTimedBlackouts(raw.timedBlackouts)
   if (raw.blackouts !== undefined)
     changes.blackouts = asBlackouts(raw.blackouts)
   if (raw.photo !== undefined) changes.photo = asPhotoUpload(raw.photo)
@@ -264,6 +315,7 @@ export const asVenueField = asObject({
   hours: asNullable(asArray(asWeekdayHours)),
   windows: asEither(asNull, asOptional(asWindowPeriods)),
   blackouts: asArray(asString),
+  timedBlackouts: asOptional(asTimedBlackouts, []),
   photoUrl: asNullable(asString),
   photoLargeUrl: asNullable(asString)
 })
@@ -297,6 +349,12 @@ export type VenueMap = ReturnType<typeof asVenueMap>
 
 export const asVenueRights = asObject({
   canEdit: asBoolean,
+  /**
+   * Whether the caller runs the venue: a site administrator, or an admin of
+   * a league whose claim counts. A first claimant still waiting may edit it
+   * and does not own it. An answer cached before this was sent reads false.
+   */
+  owns: asOptional(asBoolean, false),
   /** The caller's leagues that may claim it, or ask to co-own it. */
   claimLeagues: asArray(asObject({ id: asString, name: asString })),
   canClaim: asBoolean,
@@ -309,6 +367,125 @@ export const asVenueRights = asObject({
 })
 export type VenueRights = ReturnType<typeof asVenueRights>
 
+/**
+ * A league's use of a venue it does not own: the venue's live fields it
+ * lists for scheduling, in its added fields or its run's chosen fields.
+ */
+export const asVenueUse = asObject({
+  leagueId: asString,
+  leagueName: asString,
+  fieldIds: asArray(asString)
+})
+export type VenueUse = ReturnType<typeof asVenueUse>
+
+/** Leagues' uses of a venue, by the league's name. */
+export function byLeagueName(uses: readonly VenueUse[]): VenueUse[] {
+  return [...uses].sort((a, b) => {
+    const byName = a.leagueName.localeCompare(b.leagueName)
+    return byName !== 0 ? byName : a.leagueId.localeCompare(b.leagueId)
+  })
+}
+
+/**
+ * The league whose use of a venue a screen shows and writes: the one it was
+ * opened from, or, opened from no league, the one chosen among the person's,
+ * the first by name until they choose. None for a league that owns the
+ * venue, or a person who runs no league that does not.
+ */
+export function actingUse(
+  uses: readonly VenueUse[],
+  routeLeagueId: string | undefined,
+  chosenLeagueId: string | undefined
+): VenueUse | undefined {
+  if (routeLeagueId != null)
+    return uses.find(use => use.leagueId === routeLeagueId)
+  return (
+    uses.find(use => use.leagueId === chosenLeagueId) ?? byLeagueName(uses)[0]
+  )
+}
+
+/** A venue with one league's use of it as answered. */
+export function withUse<Venue extends { uses: VenueUse[] }>(
+  venue: Venue,
+  use: VenueUse
+): Venue {
+  return {
+    ...venue,
+    uses: venue.uses.map(item => (item.leagueId === use.leagueId ? use : item))
+  }
+}
+
+/**
+ * Each league's last use answer, kept apart from a screen's record of the
+ * venue, which a request read before the use was saved can answer with the
+ * old use. Every request that answers the venue is stamped as it goes, and
+ * the record it answers takes each use answer that came after it went; a
+ * request that went after an answer came read after that use was saved.
+ */
+export interface KeptUses {
+  /** A request that answers the venue goes: its stamp. */
+  stamp: () => number
+  /** A league's use as a use write answered it. */
+  keep: (use: VenueUse) => void
+  /** The venue a request stamped `went` answered, every later use laid over. */
+  over: <Venue extends { uses: VenueUse[] }>(
+    venue: Venue,
+    went: number
+  ) => Venue
+}
+
+/** A screen's kept use answers, none yet. */
+export function keptUses(): KeptUses {
+  let gone = 0
+  const kept = new Map<string, { use: VenueUse; came: number }>()
+  return {
+    stamp: () => ++gone,
+    keep: use => {
+      kept.set(use.leagueId, { use, came: gone })
+    },
+    over: (venue, went) => {
+      let next = venue
+      for (const { use, came } of kept.values())
+        if (went <= came) next = withUse(next, use)
+      return next
+    }
+  }
+}
+
+/** The most fields one venue use names, on and off each. */
+export const MAX_VENUE_USE_FIELDS = 100
+
+/**
+ * What `PUT /leagues/:leagueId/venues/:venueId/use` takes: the venue's
+ * fields the league turns on and those it turns off, each at most once and
+ * none in both. Every other field of the venue stays as the league has it;
+ * neither answers the use as it stands.
+ */
+export function asVenueUseChoice(raw: unknown): {
+  addedFieldIds: string[]
+  removedFieldIds: string[]
+} {
+  if (!isRecord(raw)) throw new TypeError('Choose the venue’s fields to use')
+  const list = (value: unknown): string[] => {
+    if (value === undefined) return []
+    if (
+      !Array.isArray(value) ||
+      value.some(id => typeof id !== 'string' || id === '')
+    )
+      throw new TypeError('Choose the venue’s fields to use')
+    if (value.length > MAX_VENUE_USE_FIELDS)
+      throw new TypeError(
+        `Choose at most ${MAX_VENUE_USE_FIELDS} fields of the venue`
+      )
+    return [...new Set(value as string[])]
+  }
+  const addedFieldIds = list(raw.addedFieldIds)
+  const removedFieldIds = list(raw.removedFieldIds)
+  if (addedFieldIds.some(id => removedFieldIds.includes(id)))
+    throw new TypeError('Turn each field on or off, not both')
+  return { addedFieldIds, removedFieldIds }
+}
+
 export const asVenueDetail = asObject({
   id: asNullable(asString),
   placeId: asString,
@@ -319,12 +496,19 @@ export const asVenueDetail = asObject({
   defaultHours: asArray(asWeekdayHours),
   defaultWindows: asOptional(asWindowPeriods),
   defaultBlackouts: asArray(asString),
+  defaultTimedBlackouts: asOptional(asTimedBlackouts, []),
   photoUrl: asNullable(asString),
   photoLargeUrl: asNullable(asString),
   owners: asArray(asVenueOwner),
   claims: asArray(asVenueClaim),
   fields: asArray(asVenueField),
   rights: asVenueRights,
-  map: asVenueMap
+  map: asVenueMap,
+  /**
+   * For each league the caller administers that does not own the venue, by
+   * name, its use of the venue's fields. An answer from before it was sent
+   * reads none.
+   */
+  uses: asOptional(asArray(asVenueUse), [])
 })
 export type VenueDetail = ReturnType<typeof asVenueDetail>

@@ -565,7 +565,10 @@ export async function candidateRequests(
     )
       refs.push({ kind: 'team', id: team.id })
   let authority: InboxAuthorityFacts | undefined
-  let rows = db.selectFrom('group_requests').selectAll()
+  let rows = db
+    .selectFrom('group_requests')
+    .selectAll()
+    .where('held', '=', false)
   if (!scopes.isAdmin) {
     // A guardian request asks the player's side: so the player's guardians,
     // and while there are none its coaching staff.
@@ -796,6 +799,7 @@ export async function notificationDetail(
   const request = await db
     .selectFrom('group_requests')
     .selectAll()
+    .where('held', '=', false)
     .where('id', '=', id)
     .executeTakeFirst()
   if (request == null) {

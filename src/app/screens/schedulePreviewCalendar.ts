@@ -2,6 +2,7 @@ import type { PlannedGame } from '../../common/autoScheduler/types'
 import { addDays, daysBetween, monthDay } from '../../common/calendarDates'
 import { weekdayOf } from '../../common/fieldAvailability'
 import type { SchedulePreview } from '../../common/schedulePreviews'
+import { placeLabel, type PlaceName } from '../../common/venues'
 import { placeholderTeamName } from '../scoring/placeholderPlayers'
 
 /**
@@ -24,12 +25,13 @@ export const ALL_GAMES: PreviewFilter = {
  * A field as its pill names it: the venue shortened the way a team's name
  * is for its roster placeholders, then the field, with no spaces around the
  * slash. `Morley Field Sports Complex` and `TB1` read `MFS/TB1`.
+ * A venue's only Main field reads the shortened venue alone: `MFS`.
  */
-export function fieldPillLabel(field: {
-  name: string
-  venueName: string
-}): string {
-  return `${placeholderTeamName(field.venueName)}/${field.name}`
+export function fieldPillLabel(field: PlaceName): string {
+  return placeLabel({
+    ...field,
+    venueName: placeholderTeamName(field.venueName)
+  })
 }
 
 /**
@@ -37,10 +39,10 @@ export function fieldPillLabel(field: {
  * would read the same (two venues sharing the shortened name), or the venue
  * has nothing to shorten (no letter or digit, or only "The", which the
  * shortener reads as a placeholder "Team"); those read in full,
- * `venue/field`.
+ * `venue/field`, or the venue alone.
  */
 export function fieldLabels(
-  fields: Array<{ id: string; name: string; venueName: string }>
+  fields: Array<PlaceName & { id: string }>
 ): Map<string, string> {
   const short = fields.map(field => fieldPillLabel(field))
   return new Map(
@@ -51,10 +53,7 @@ export function fieldLabels(
         !/[\p{L}\p{N}]/u.test(field.venueName) ||
         (placeholderTeamName(field.venueName) === 'TEAM' &&
           field.venueName.trim().toUpperCase() !== 'TEAM')
-      return [
-        field.id,
-        clashes || nothingToShorten ? `${field.venueName}/${field.name}` : label
-      ]
+      return [field.id, clashes || nothingToShorten ? placeLabel(field) : label]
     })
   )
 }

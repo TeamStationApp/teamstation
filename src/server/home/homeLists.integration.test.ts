@@ -181,6 +181,18 @@ describe('GET /me/home', function () {
     fx.seasonMember = await season('Member Season')
     await seasonMember(flags.id, fx.seasonMember)
     await play(ball, '2026-05-01T15:00:00Z', fx.seasonMember)
+    await database()
+      .insertInto('games')
+      .values({
+        id: makeId('game'),
+        home_team_id: ball,
+        away_team_id: fx.foes,
+        season_id: fx.seasonMember,
+        start_at: new Date('2026-05-01T17:00:00Z'),
+        status: 'cancelled',
+        cancellation_reason: 'cleared'
+      })
+      .execute()
     fx.leagueMember = await league('Member League')
     await leagueMember(flags.id, fx.leagueMember)
     fx.seasonFollow = await season('Followed Season')

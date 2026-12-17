@@ -24,6 +24,7 @@ const context = (others: Holding[]): RuleContext => ({
       {
         name: 'Field 1',
         venueName: 'Demo Park',
+        byVenue: false,
         sizes: ['50/70'],
         availability: {
           startsOn: null,
@@ -76,6 +77,52 @@ const tooClose = (
 }
 
 describe('the scheduler’s hard rules', () => {
+  it('names a field with its venue, or by the venue alone for its only Main field', () => {
+    const checked = {
+      ...game('candidate', 'sea_a', '14:00', '15:00', ['home', 'away']),
+      size: '60/90' as const
+    }
+    const ctx = context([])
+    expect(ruleProblem(checked, ctx)).equals(
+      'Field 1 at Demo Park can’t be set up as 60/90.'
+    )
+    const field = ctx.fields.get('fld_one')!
+    ctx.fields.set('fld_one', { ...field, name: 'Main field', byVenue: true })
+    expect(ruleProblem(checked, ctx)).equals(
+      'Demo Park can’t be set up as 60/90.'
+    )
+    const closed = game('closed', 'sea_a', '14:00', '15:00', ['home', 'away'])
+    ctx.fields.get('fld_one')!.availability.hours = []
+    expect(ruleProblem(closed, ctx)).equals(
+      'Demo Park is not open for all of this game.'
+    )
+    const other = game('other', 'sea_b', '14:30', '15:30', ['a', 'b'])
+    expect(
+      ruleProblem(
+        game('near', 'sea_a', '14:00', '15:00', ['c', 'd']),
+        context([other])
+      )
+    ).equals('Another game on Field 1 at Demo Park is too close to this one.')
+  })
+  it('applies a season blackout to the game’s field-local date and only its own season', () => {
+    const ctx = context([])
+    const availability = ctx.fields.get('fld_one')!.availability
+    availability.timezone = 'America/Los_Angeles'
+    availability.hours = [{ weekday: 5, start: '00:00', end: '24:00' }]
+    const candidate = game('candidate', 'sea_a', '02:00', '03:00', [
+      'home',
+      'away'
+    ])
+    const season = ctx.seasons.get('sea_a')!
+    season.blackouts = new Set(['2027-03-06'])
+    expect(ruleProblem(candidate, ctx)).equals(null)
+    season.blackouts = new Set(['2027-03-05'])
+    expect(ruleProblem(candidate, ctx)).equals(
+      'The season is closed on this date.'
+    )
+    expect(ruleProblem({ ...candidate, seasonId: 'sea_b' }, ctx)).equals(null)
+  })
+
   it('uses the selected season field zone for unlocated fixed games and weekly caps', () => {
     const checked = game('candidate', 'sea_a', '18:00', '19:00', [
       'home',
@@ -164,6 +211,13 @@ describe('the scheduler’s hard rules', () => {
       'visitor',
       'home'
     ])
+    expect(
+      ruleProblem(overlap, {
+        ...rules,
+        others: [{ ...outside, holdsManager: false }]
+      })
+    ).equals(null)
+    expect(ruleProblem({ ...overlap, holdsManager: false }, rules)).equals(null)
     expect(ruleProblem(overlap, rules)).equals(
       'A Manager/Head Coach already has a game at this time.'
     )
@@ -325,6 +379,7 @@ describe('the scheduler’s hard rules', () => {
           {
             name: each.name,
             venueName: each.venueName,
+            byVenue: each.byVenue,
             sizes: each.sizes,
             availability: each.availability,
             switchMs: 0
@@ -379,5 +434,67 @@ describe('the scheduler’s hard rules', () => {
     expect(ruleProblem(checked, { ...rules, others: [saturdayInLa] })).equals(
       'This season has no doubleheaders, and a team already plays that day.'
     )
+  })
+
+  describe('another league’s holding on the field', () => {
+    const checked = game('candidate', 'sea_a', '14:00', '15:00', [
+      'home',
+      'away'
+    ])
+    const other = (leagueId: string | null, teamIds = ['a', 'b']): Holding => ({
+      ...game('other', 'sea_b', '14:00', '15:00', teamIds),
+      seasonId: null,
+      leagueId
+    })
+    const asRun = (
+      leagueId: string,
+      owners: string[],
+      holding: Holding
+    ): string | null =>
+      ruleProblem(checked, {
+        ...context([holding]),
+        leagueId,
+        owners: new Map([['fld_one', owners]])
+      })
+    const busy =
+      'Another game on Field 1 at Demo Park is too close to this one.'
+
+    it('passes over a holding of a league that does not own the venue for an owner, and refuses a co-owner’s', () => {
+      expect(asRun('lea_own', ['lea_own', 'lea_co'], other('lea_x'))).equals(
+        null
+      )
+      expect(asRun('lea_own', ['lea_own', 'lea_co'], other('lea_co'))).equals(
+        busy
+      )
+      expect(asRun('lea_own', ['lea_own'], other(null))).equals(busy)
+    })
+
+    it('lets a league that does not own the venue book over another league’s holding, never its own league’s or one of no league', () => {
+      for (const league of ['lea_own', 'lea_y'])
+        expect(asRun('lea_x', ['lea_own'], other(league))).equals(null)
+      expect(asRun('lea_x', ['lea_own'], other('lea_x'))).equals(busy)
+      expect(asRun('lea_x', ['lea_own'], other(null))).equals(busy)
+      // With no role read, every holding holds the field, as before.
+      expect(ruleProblem(checked, context([other('lea_y')]))).equals(busy)
+    })
+
+    it('keeps a team or head coach in both leagues held either way', () => {
+      const team = 'A team already plays at this time.'
+      expect(asRun('lea_own', ['lea_own'], other('lea_x', ['home']))).equals(
+        team
+      )
+      expect(asRun('lea_x', ['lea_own'], other('lea_own', ['away']))).equals(
+        team
+      )
+      const coached = {
+        ...context([other('lea_own')]),
+        leagueId: 'lea_x',
+        owners: new Map([['fld_one', ['lea_own']]]),
+        headCoaches: { home: 'usr_coach', a: 'usr_coach' }
+      }
+      expect(ruleProblem(checked, coached)).equals(
+        'A Manager/Head Coach already has a game at this time.'
+      )
+    })
   })
 })

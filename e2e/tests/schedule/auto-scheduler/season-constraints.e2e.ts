@@ -1,11 +1,13 @@
 import { expect } from 'chai'
 
+import { eventually } from '../../../core/readback'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { gone } from '../../../rigs/schedule/schedulerSteps'
 import {
   labelCss,
   labelled,
@@ -29,7 +31,7 @@ import {
  * range; the season's page sets its field size, disabling a field that size
  * cannot use, and its fields, with none chosen stopping a run; its title
  * hands off to the header. On an iPad the weekly maximum takes a number from
- * the keyboard and the season's page adds a dated window period.
+ * the keyboard and the season's page moves a date window's start.
  */
 
 /** Waits for a grid cell to be open with all of its number selected. */
@@ -56,16 +58,20 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   const paths = stagePaths(ids)
   const fieldId = must(ids.field, 'Field 1')
   const regular = names.regular
-  const fieldOne = `Field 1, ${names.park}`
+  const fieldOne = `${names.park}/Field 1`
   const constraints = paths.season(ids.season)
   // Each screen the change touched opens on what it now shows.
   for (const [name, path, word] of [
-    ['scheduler', paths.scheduler, 'SELECT SEASONS TO AUTO SCHEDULE.'],
+    [
+      'scheduler',
+      paths.scheduler,
+      'Step 2: Select season schedule constraints'
+    ],
     // The season's own page: its windows, blackout days, size and fields;
     // its weekday limits are the grid's since a86703d7e.
     ['constraints', constraints, 'Times are local to each field.'],
-    ['venue', paths.venue, 'Time Windows'],
-    ['field', paths.field, 'AVAILABILITY']
+    ['venue', paths.venue, 'Step 2: Date windows'],
+    ['field', paths.field, 'Step 3: Date windows']
   ]) {
     await visit(path)
     await pageHolds(web, word)
@@ -73,12 +79,14 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
     await web.m.takeScreenshot(ctx.artifact(`${name}-after.png`))
   }
   await visit(paths.scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('one-table', {
     readBack: async () => {
-      const body = await web.page.evaluate(() => document.body.textContent)
-      expect(body).not.includes('FIELDS FOR THIS RUN')
-      expect(body).not.includes('SCHEDULE SETTINGS')
+      const body = String(
+        await web.page.evaluate(() => document.body.textContent)
+      ).toLowerCase()
+      expect(body).not.includes('fields for this run')
+      expect(body).not.includes('schedule settings')
       expect(
         await web.page.evaluate(
           () =>
@@ -172,10 +180,14 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
       ).equals('true')
     }
   })
+  // Each save's notice is the toast over the page, which fades: a notice
+  // the next save repeats is waited out first, so the one read is its own.
+  await gone(web.page, 'Field size saved.')
   await tapLabel(web, 'Required field size 50/70')
   await pageHolds(web, 'Field size saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
+  await gone(web.page, 'Fields saved.')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('no-field-chosen', {
@@ -189,7 +201,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   await visit(paths.scheduler)
   await pageHolds(web, 'no chosen field')
   await visit(constraints)
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await tapLabel(web, fieldOne)
   await pageHolds(web, 'Fields saved.')
   await ctx.checkpoint('field-chosen-again', {
@@ -221,7 +233,7 @@ async function webConstraints(ctx: HarnessContext): Promise<void> {
   // The Auto-Scheduler wide, as a desk shows it.
   await web.resize({ width: 1200, height: 900 })
   await visit(paths.scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('scheduler-wide', { readBack: async () => undefined })
   await web.m.takeScreenshot(ctx.artifact('scheduler-wide.png'))
 }
@@ -257,16 +269,23 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
   await m.takeScreenshot(ctx.artifact('constraints-ios-after.png'))
   const settings = await storedSettings(ctx, ids.season)
   expect(settings?.maxGamesOnWeekdays).equals(2)
+  // The season's second window is moved to start a day later.
+  const dates = {
+    text: literal('Dates of Windows from Tuesday, June 1, 2027: ') + '.*'
+  }
   await m.scrollUntilVisible({
-    element: { text: 'Add another time window' },
+    element: dates,
     centerElement: true,
     timeout: 20000
   })
-  await tap('Add another time window')
-  await m.assertVisible({ text: 'Use date', timeout: 30000 })
-  await tap('Choose 2027-06-02')
+  await m.tapOn({ ...dates, timeout: 20000 })
+  await m.waitForAnimationToEnd()
+  await m.assertVisible({ text: 'Use this range', timeout: 30000 })
+  await tap('2027-06-02')
+  await tap('Next month')
+  await tap('2027-07-31')
   await m.takeScreenshot(ctx.artifact('constraints-ios-date.png'))
-  await tap('Use date')
+  await tap('Use this range')
   await ctx.checkpoint(
     'dated-period-added',
     {
@@ -278,8 +297,15 @@ async function tabletConstraints(ctx: HarnessContext): Promise<void> {
         { text: 'Season Scheduling Constraints' }
       ],
       readBack: async () => {
-        const after = await storedSettings(ctx, ids.season)
-        expect(after?.windows.length).greaterThan(settings!.windows.length)
+        // The screen shows the window from the tap, before its save
+        // answers: read until it is stored.
+        await eventually(async () => {
+          const after = await storedSettings(ctx, ids.season)
+          expect(after?.windows.length, 'stored windows').equals(
+            settings!.windows.length
+          )
+          expect(after?.windows[1].from).equals('2027-06-02')
+        })
       }
     },
     m
@@ -296,7 +322,7 @@ export default defineHarness({
     'src/app/screens/SeasonScheduleGrid.tsx',
     'src/app/screens/ScheduleSeasonScreen.tsx',
     'src/app/screens/AutoSchedulerScreen.tsx',
-    'src/app/components/TimeWindowsEditor.tsx',
+    'src/app/components/DateWindowsEditor.tsx',
     'src/common/seasonScheduling.ts',
     'src/server/routes/schedulingSetup.ts'
   ],

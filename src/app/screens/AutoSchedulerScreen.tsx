@@ -33,19 +33,27 @@ import {
   ListCard,
   ListRow,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   useBreakpoint,
   usePaneWidth
 } from '../components'
+import { CardThemeScope } from '../components/ActionRow'
 import { ChoiceSheet } from '../components/ChoiceSheet'
-import type { NumberColumn } from '../components/GridNumberCell'
+import {
+  type NumberColumn,
+  scrollPageToKeyboard
+} from '../components/GridNumberCell'
 import { useSceneReveals } from '../components/sceneShown'
 import { useScheduleBuild } from '../components/ScheduleBuildModal'
 import { useLatestRequest } from '../hooks/useLatestRequest'
 import { edgeMarginRem } from '../layout/margins'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { waitForPracticeSettings } from './practiceSettingsWrites'
+import { ScheduleClearSheet } from './ScheduleClearSheet'
 import { gameTimeLabel } from './SchedulePreviewScreen'
+import { ScheduleSendSheet } from './ScheduleSendSheet'
 import {
   type GridColumn,
   SeasonScheduleGrid,
@@ -73,6 +81,9 @@ export function latestLabel(latest: LatestPreview): string {
     : `Built ${BUILT_AT.format(new Date(latest.createdAt))}`
 }
 
+/** The screen's steps, which it always shows. */
+const STEPS = stepNumbers(['fields', 'seasons'])
+
 /** The run's chosen seasons, in the league's order. */
 export function chosenSeasons(setup: ScheduleSetup): SetupSeason[] {
   return setup.seasons.filter(season => setup.seasonIds.includes(season.id))
@@ -91,16 +102,18 @@ export function AutoSchedulerScreen({
   onFieldManager,
   onOpenSeason,
   onOpenSeasonPage,
+  onOpenPracticePreview,
   onOpenPreview
 }: {
   client: TeamStationClient
   leagueId: string
   leagueName?: string
   onFieldManager: () => void
-  /** Opens a season's other scheduling constraints. */
+  /** Opens a season's scheduling constraints. */
   onOpenSeason: (seasonId: string) => void
   /** Opens a season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
+  onOpenPracticePreview: (previewId: string) => void
   onOpenPreview: (previewId: string) => void
 }): React.ReactElement {
   const theme = useTheme()
@@ -115,6 +128,9 @@ export function AutoSchedulerScreen({
   /** The last read failed, so what the grid shows may be out of date. */
   const [stale, setStale] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [clearing, setClearing] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sentForLeague, setSentForLeague] = useState<string>()
   const [editing, setEditing] = useState<{
     seasonId: string
     column: GridColumn
@@ -200,7 +216,9 @@ export function AutoSchedulerScreen({
    * that already have upcoming games asks whether to replace them or work
    * around them.
    */
-  const build = async (request: PreviewRequest): Promise<void> => {
+  const build = async (
+    request: PreviewRequest | 'practices'
+  ): Promise<void> => {
     if (readyingRef.current) return
     readyingRef.current = true
     setReadying(true)
@@ -215,7 +233,7 @@ export function AutoSchedulerScreen({
         await Promise.allSettled(pending)
       }
       // The checks again, on what those saves stored.
-      if (request.mode === 'full' && setup != null) {
+      if (request !== 'practices' && request.mode === 'full' && setup != null) {
         const seasons = chosenSeasons(setup).map(item => ({
           ...item,
           ...stored.current.get(item.id)
@@ -223,11 +241,21 @@ export function AutoSchedulerScreen({
         const fields = selectedFields(setup.fields, seasons)
         if (!buildable(schedulingChecks(seasons, fields))) return
       }
-      const run = scheduleBuild.run(request)
+      const seasonIds =
+        setup == null ? [] : chosenSeasons(setup).map(season => season.id)
+      if (request === 'practices')
+        await waitForPracticeSettings(client, seasonIds)
+      const run =
+        request === 'practices'
+          ? scheduleBuild.runPractices(seasonIds)
+          : scheduleBuild.run(request)
       readyingRef.current = false
       setReadying(false)
       const preview = await run
-      if (preview != null) onOpenPreview(preview.id)
+      if (preview != null) {
+        if (request === 'practices') onOpenPracticePreview(preview.id)
+        else onOpenPreview(preview.id)
+      }
     } catch (failure) {
       const details =
         failure instanceof HttpError && isRecord(failure.details)
@@ -481,14 +509,20 @@ export function AutoSchedulerScreen({
             Auto-Scheduler
           </Text>
           {leagueName != null && <Text style={styles.meta}>{leagueName}</Text>}
-          <ListCard>
-            <ListRow
-              title="Field Manager"
-              subtitle="Find, claim and set up the venues and fields your league plays on"
-              emblemIcon="stadium"
-              onPress={openFieldManager}
-            />
-          </ListCard>
+          <StepHeader
+            step={STEPS.fields}
+            title="Select fields to use in your schedule"
+          />
+          <CardThemeScope>
+            <ListCard>
+              <ListRow
+                title="Field Manager"
+                subtitle="Find, claim and set up the venues and fields your league plays on"
+                emblemIcon="stadium"
+                onPress={openFieldManager}
+              />
+            </ListCard>
+          </CardThemeScope>
           {error !== '' && (
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
@@ -513,7 +547,10 @@ export function AutoSchedulerScreen({
               : [styles.section, styles.tableSection]
           }
         >
-          <SectionHeader title="Select seasons to auto schedule." />
+          <StepHeader
+            step={STEPS.seasons}
+            title="Select season schedule constraints"
+          />
           {setup.seasons.length === 0 ? (
             <Text style={styles.meta}>This league has no seasons yet.</Text>
           ) : (
@@ -555,43 +592,34 @@ export function AutoSchedulerScreen({
               }}
               onOpenSeason={openSeason}
               onOpenSeasonPage={openSeasonPage}
-              scrollToKeyboard={(input, gap) => {
-                // React Native's sum takes the scroll view to start at the
-                // window's top; the measured top keeps it right if not.
-                const view = page.current
-                view?.measureInWindow((_x, top) => {
-                  view.scrollResponderScrollNativeHandleToKeyboard(
-                    input,
-                    gap + top,
-                    true
-                  )
-                })
-              }}
+              scrollToKeyboard={scrollPageToKeyboard(page)}
             />
           )}
         </View>
         <View style={narrow}>
-          <SectionHeader title="Other Constraints" />
-          <ListCard>
-            <ListRow
-              title="Avoid manager/head coach double bookings"
-              titleNumberOfLines={0}
-              end={
-                <Switch
-                  accessibilityLabel="Avoid manager/head coach double bookings"
-                  value={setup.avoidHeadCoachConflicts ?? true}
-                  disabled={busy}
-                  onValueChange={value => {
-                    choose(
-                      { avoidHeadCoachConflicts: value },
-                      setup.avoidHeadCoachConflicts ?? true
-                    ).catch(() => undefined)
-                  }}
-                />
-              }
-            />
-          </ListCard>
-          <SectionHeader title="Early warnings" note={String(checks.length)} />
+          <StepHeader title="Other constraints" />
+          <CardThemeScope>
+            <ListCard>
+              <ListRow
+                title="Avoid manager/head coach double bookings"
+                titleNumberOfLines={0}
+                end={
+                  <Switch
+                    accessibilityLabel="Avoid manager/head coach double bookings"
+                    value={setup.avoidHeadCoachConflicts ?? true}
+                    disabled={busy}
+                    onValueChange={value => {
+                      choose(
+                        { avoidHeadCoachConflicts: value },
+                        setup.avoidHeadCoachConflicts ?? true
+                      ).catch(() => undefined)
+                    }}
+                  />
+                }
+              />
+            </ListCard>
+          </CardThemeScope>
+          <StepHeader title="Early warnings" note={String(checks.length)} />
           {checks.length === 0 ? (
             <Text style={styles.meta}>No early warnings.</Text>
           ) : (
@@ -626,23 +654,55 @@ export function AutoSchedulerScreen({
               build({ mode: 'full' }).catch(() => undefined)
             }}
           />
+          <Button
+            label="Build practices"
+            disabled={busy || building || stale || seasons.length === 0}
+            kind="secondary"
+            onPress={() => {
+              build('practices').catch(() => undefined)
+            }}
+          />
+          <Button
+            label="Clear games and practices…"
+            kind="secondary"
+            disabled={busy || building || stale || setup.seasons.length === 0}
+            onPress={() => {
+              setClearing(true)
+            }}
+          />
+          <Button
+            label="Send notifications…"
+            kind="secondary"
+            disabled={busy || building || stale || setup.seasons.length === 0}
+            onPress={() => {
+              setSentForLeague(undefined)
+              setSending(true)
+            }}
+          />
+          {sentForLeague === leagueId && (
+            <Text accessibilityLiveRegion="polite" style={styles.meta}>
+              Schedule notifications sent.
+            </Text>
+          )}
           {toReschedule.length > 0 && (
             <>
-              <SectionHeader
+              <StepHeader
                 title="Needs rescheduling"
                 note={String(toReschedule.length)}
               />
               <View testID="needs-rescheduling">
-                <ListCard>
-                  {toReschedule.map(game => (
-                    <ListRow
-                      key={`${game.previewId}:${game.gameKey}`}
-                      title={`${game.awayTeamName} at ${game.homeTeamName}`}
-                      subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
-                      subtitleNumberOfLines={3}
-                    />
-                  ))}
-                </ListCard>
+                <CardThemeScope>
+                  <ListCard>
+                    {toReschedule.map(game => (
+                      <ListRow
+                        key={`${game.previewId}:${game.gameKey}`}
+                        title={`${game.awayTeamName} at ${game.homeTeamName}`}
+                        subtitle={`${rescheduleReasonLabel(game.reason)}\n${gameTimeLabel(game, game.timezone)}`}
+                        subtitleNumberOfLines={3}
+                      />
+                    ))}
+                  </ListCard>
+                </CardThemeScope>
               </View>
               <Button
                 label="Recalculate just these teams"
@@ -675,6 +735,37 @@ export function AutoSchedulerScreen({
         </View>
       </View>
       {scheduleBuild.modal}
+      {clearing && (
+        <ScheduleClearSheet
+          key={leagueId}
+          client={client}
+          leagueId={leagueId}
+          setup={setup}
+          onClose={() => {
+            setClearing(false)
+          }}
+          onCleared={() => {
+            setClearing(false)
+            setRevision(value => value + 1)
+          }}
+        />
+      )}
+      {sending && (
+        <ScheduleSendSheet
+          key={leagueId}
+          client={client}
+          leagueId={leagueId}
+          setup={setup}
+          onClose={() => {
+            setSending(false)
+          }}
+          onSent={() => {
+            setSending(false)
+            setSentForLeague(leagueId)
+            setRevision(value => value + 1)
+          }}
+        />
+      )}
       {asking != null && (
         <ChoiceSheet
           title={`These seasons already have ${asking.existing === 1 ? 'an upcoming game' : `${asking.existing} upcoming games`}`}

@@ -9,11 +9,19 @@ import {
   asVenueChanges,
   asVenueDetail,
   asVenueMap,
+  asVenueUseChoice,
   asWeeklyHours,
   blackoutRanges,
   FIELD_SIZES,
   fieldSizeLabel,
+  keptUses,
+  MAIN_FIELD,
+  namedByVenue,
+  placeLabel,
+  type PlaceName,
+  placeWhere,
   rangeDates,
+  sizesLabel,
   wallMinutes,
   wallTimeOf
 } from './venues'
@@ -184,11 +192,13 @@ describe('venue cleaners', () => {
       )
     ).deep.equals({ name: 'Field 1', sizes: ['46/60', '50/70'] })
     fails(() => asFieldChanges({ sizes: ['50/70'] }, true), 'field name')
-    fails(() => asFieldChanges({ name: 'Field 1' }, true), 'at least one')
-    fails(
-      () => asFieldChanges({ name: 'Field 1', sizes: [] }, true),
-      'at least one'
-    )
+    fails(() => asFieldChanges({ name: 'Field 1' }, true), 'list of game sizes')
+    expect(
+      asFieldChanges({ name: 'Practice area', sizes: [] }, true)
+    ).deep.equals({ name: 'Practice area', sizes: [] })
+    expect(asFieldChanges({ sizes: [] }, false)).deep.equals({ sizes: [] })
+    expect(sizesLabel([])).equals('Practice only')
+    expect(sizesLabel(['50/70', '60/90'])).equals('50/70 · 60/90')
     fails(() => asFieldChanges(7, false), 'Enter the field details')
     expect(asFieldChanges({}, false)).deep.equals({})
     expect(
@@ -236,6 +246,38 @@ describe('venue cleaners', () => {
     )
   })
 
+  it('names a field by its venue alone only while it is the venue’s only Main field', () => {
+    const main = { id: 'fld_main', name: MAIN_FIELD }
+    const renamed = { id: 'fld_main', name: 'North diamond' }
+    const other = { id: 'fld_two', name: 'Field 2' }
+    // Its venue's only live field, still Main field.
+    expect(namedByVenue(main, [main])).equals(true)
+    // Renamed, or beside another live field.
+    expect(namedByVenue(renamed, [renamed])).equals(false)
+    expect(namedByVenue(main, [main, other])).equals(false)
+    // A list that does not hold it.
+    expect(namedByVenue(main, [other])).equals(false)
+    expect(namedByVenue(main, [])).equals(false)
+    const at = (name: string, byVenue: boolean): PlaceName => ({
+      name,
+      venueName: 'Example Park',
+      byVenue
+    })
+    expect(placeLabel(at(MAIN_FIELD, true))).equals('Example Park')
+    expect(placeWhere(at(MAIN_FIELD, true))).equals('Example Park')
+    expect(placeLabel(at('North diamond', false))).equals(
+      'Example Park/North diamond'
+    )
+    expect(placeWhere(at('North diamond', false))).equals(
+      'North diamond at Example Park'
+    )
+    // A Main field beside another reads as any field.
+    expect(placeLabel(at(MAIN_FIELD, false))).equals('Example Park/Main field')
+    expect(placeWhere(at(MAIN_FIELD, false))).equals(
+      'Main field at Example Park'
+    )
+  })
+
   it('reads a venue detail from the API', () => {
     const detail = asVenueDetail({
       id: null,
@@ -263,11 +305,83 @@ describe('venue cleaners', () => {
       map: { latitude: 40, longitude: -75 }
     })
     expect(detail.rights.claimBlocked).equals(null)
+    // An answer cached before the server sent it.
+    expect(detail.rights.owns).equals(false)
+    expect(detail.uses).deep.equals([])
     expect(detail.map).deep.equals({
       latitude: 40,
       longitude: -75,
       googleMapsApiKey: undefined
     })
+  })
+
+  it('reads the fields of a venue a league turns on and off, once each', () => {
+    const none = { addedFieldIds: [], removedFieldIds: [] }
+    expect(asVenueUseChoice({})).deep.equals(none)
+    expect(
+      asVenueUseChoice({ addedFieldIds: [], removedFieldIds: [] })
+    ).deep.equals(none)
+    expect(
+      asVenueUseChoice({ addedFieldIds: ['fld_one', 'fld_two', 'fld_one'] })
+    ).deep.equals({
+      addedFieldIds: ['fld_one', 'fld_two'],
+      removedFieldIds: []
+    })
+    expect(
+      asVenueUseChoice({
+        addedFieldIds: ['fld_one'],
+        removedFieldIds: ['fld_two', 'fld_two']
+      })
+    ).deep.equals({ addedFieldIds: ['fld_one'], removedFieldIds: ['fld_two'] })
+    for (const body of [
+      null,
+      { addedFieldIds: 'fld_one' },
+      { removedFieldIds: [1] },
+      { addedFieldIds: [''] },
+      { addedFieldIds: null }
+    ])
+      fails(() => asVenueUseChoice(body), 'Choose the venue’s fields to use')
+    const many = Array.from({ length: 101 }, (_, i) => `fld_${i}`)
+    for (const body of [{ addedFieldIds: many }, { removedFieldIds: many }])
+      fails(
+        () => asVenueUseChoice(body),
+        'Choose at most 100 fields of the venue'
+      )
+    fails(
+      () =>
+        asVenueUseChoice({
+          addedFieldIds: ['fld_one', 'fld_two'],
+          removedFieldIds: ['fld_two']
+        }),
+      'Turn each field on or off, not both'
+    )
+  })
+
+  it('lays each league’s last use answer over a venue read before it came, and over none read after', () => {
+    const kept = keptUses()
+    const venue = {
+      uses: [
+        { leagueId: 'lea_a', leagueName: 'Demo League A', fieldIds: [] },
+        { leagueId: 'lea_b', leagueName: 'Demo League B', fieldIds: [] }
+      ]
+    }
+    const before = kept.stamp()
+    // No answer kept yet: the venue as it was read.
+    expect(kept.over(venue, before)).equals(venue)
+    const during = kept.stamp()
+    const a = { ...venue.uses[0], fieldIds: ['fld_one'] }
+    kept.keep(a)
+    const after = kept.stamp()
+    for (const went of [before, during])
+      expect(kept.over(venue, went).uses).deep.equals([a, venue.uses[1]])
+    expect(kept.over(venue, after)).equals(venue)
+    // A later answer of the same league replaces it; another league's joins.
+    const off = { ...a, fieldIds: [] }
+    const b = { ...venue.uses[1], fieldIds: ['fld_two'] }
+    kept.keep(off)
+    kept.keep(b)
+    expect(kept.over(venue, after).uses).deep.equals([off, b])
+    expect(kept.over(venue, kept.stamp())).equals(venue)
   })
 
   it('reads the venue map as a point and Google’s key, with no tiles', () => {
@@ -287,4 +401,16 @@ describe('venue cleaners', () => {
     })
     expect(() => asVenueMap({ latitude: 40.01 })).throws()
   })
+})
+
+it('accepts and validates timed blackout changes to a venue or field', () => {
+  const spans = [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+  expect(asVenueChanges({ defaultTimedBlackouts: spans })).deep.equals({
+    defaultTimedBlackouts: spans
+  })
+  expect(asFieldChanges({ timedBlackouts: spans }, false)).deep.equals({
+    timedBlackouts: spans
+  })
+  expect(() => asFieldChanges({ timedBlackouts: false }, false)).throws()
+  expect(() => asVenueChanges({ defaultTimedBlackouts: null })).throws()
 })

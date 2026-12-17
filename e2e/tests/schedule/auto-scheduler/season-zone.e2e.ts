@@ -98,7 +98,7 @@ async function localToField(ctx: HarnessContext): Promise<void> {
   // In the Auto-Scheduler, the playoffs join the run and save a number.
   const regularGames = `${names.playoffs} Regular-season games`
   await visit(paths.scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   // The season's checkbox, "Auto-schedule <season>" (a86703d7e).
   await tapLabel(web, `Auto-schedule ${names.playoffs}`)
   await labelled(web, `${regularGames}: 0`)
@@ -142,7 +142,7 @@ async function builtInFieldTime(ctx: HarnessContext): Promise<void> {
   )
   expect(await storedZone(stage, ids.season)).equals('UTC')
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await tapText(web, 'Build schedule')
   await pageHolds(web, 'These seasons already have 2 upcoming games')
   await tapLabel(web, 'Work around them')
@@ -187,7 +187,7 @@ async function builtInFieldTime(ctx: HarnessContext): Promise<void> {
   await tapText(web, 'Add game')
   await pageHolds(web, 'The date and start are local to the field you choose.')
   await tapLabel(web, 'Field: Choose')
-  await tapText(web, `Field 1, ${names.park}`)
+  await tapText(web, `${names.park}/Field 1`)
   await pageHolds(
     web,
     `The date and start are local to Field 1 at ${names.park}.`

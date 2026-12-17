@@ -1,33 +1,63 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import {
+  type NativeSyntheticEvent,
+  Platform,
+  Pressable,
+  Text,
+  View
+} from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { ButtonIcon } from './ButtonIcon'
 
-/** A row that is checked or not: one of several that may each be chosen. */
+/**
+ * A row that is checked or not: one of several that may each be chosen, or,
+ * as a `radio`, of which one is.
+ */
 export function CheckRow({
   label,
+  accessibilityLabel = label,
   detail,
   checked,
   onToggle,
-  disabled = false
+  disabled = false,
+  role = 'checkbox'
 }: {
   label: string
+  /** Its name to a screen reader, when the label alone does not say enough. */
+  accessibilityLabel?: string
   detail?: string
   checked: boolean
   onToggle: () => void
   disabled?: boolean
+  role?: 'checkbox' | 'radio'
 }): React.ReactElement {
   const styles = getStyles(useTheme())
   return (
     <Pressable
-      accessibilityRole="checkbox"
+      accessibilityRole={role}
       accessibilityState={{ checked, disabled }}
       // react-native-web does not render `aria-checked` from the state above.
       aria-checked={checked}
-      accessibilityLabel={label}
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled}
       onPress={onToggle}
+      // react-native-web presses only a button on Space: the row takes Space
+      // itself, as a checkbox or radio input does, once a press. A held key's
+      // repeats are taken too, so the page does not scroll, and toggle nothing.
+      {...(Platform.OS === 'web'
+        ? {
+            onKeyDown: (event: NativeSyntheticEvent<unknown>) => {
+              const { key, repeat } = event.nativeEvent as {
+                key?: string
+                repeat?: boolean
+              }
+              if (key !== ' ') return
+              event.preventDefault()
+              if (!disabled && repeat !== true) onToggle()
+            }
+          }
+        : {})}
       style={styles.row}
     >
       <View style={[styles.box, checked && styles.boxOn]}>

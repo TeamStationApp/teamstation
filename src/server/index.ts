@@ -48,6 +48,7 @@ import { jsonBody } from './jsonBody'
 import { DIRECTOR_CLAIM_LABEL } from './live/streamKeys'
 import { livingWorkers } from './livingWorkers'
 import { eventGeocoder } from './location/eventGeocoder'
+import { eventPlaceSearch } from './location/eventPlaces'
 import { googlePlaces } from './location/googlePlaces'
 import {
   answerIpLookup,
@@ -123,6 +124,7 @@ import { onboardingRoutes } from './routes/onboarding'
 import { peopleRoutes } from './routes/people'
 import { pictureRoutes } from './routes/pictures'
 import { playerRoutes } from './routes/players'
+import { practicePreviewRoutes } from './routes/practicePreviews'
 import { pushRoutes } from './routes/push'
 import { scheduleRoutes } from './routes/schedule'
 import { schedulePreviewRoutes } from './routes/schedulePreviews'
@@ -935,7 +937,10 @@ function runWorker(): void {
   app.use(
     '/api/v1',
     eventInfoRoutes(db, mediaContext, {
-      geocoder: eventGeocoder(db, { googlePlaces: placesProvider })
+      geocoder: eventGeocoder(db, {
+        googlePlaces: placesProvider,
+        url: serverConfig.eventGeocoderUrl
+      })
     })
   )
   app.use(
@@ -1028,13 +1033,14 @@ function runWorker(): void {
   app.use('/api/v1', onboardingRoutes(db, mediaContext))
   app.use(
     '/api/v1',
-    locationRoutes(undefined, {
+    locationRoutes(eventPlaceSearch({ url: serverConfig.eventGeocoderUrl }), {
       db,
       googlePlaces: placesProvider
     })
   )
   app.use('/api/v1', venueRoutes(db, mediaContext, { places: placesProvider }))
   app.use('/api/v1', schedulingSetupRoutes(db))
+  app.use('/api/v1', practicePreviewRoutes(db))
   app.use(
     '/api/v1',
     schedulePreviewRoutes(db, { testSettings: serverConfig.testSettings })

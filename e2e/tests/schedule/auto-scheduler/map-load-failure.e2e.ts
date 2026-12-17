@@ -56,7 +56,7 @@ async function failedThenRetry(ctx: HarnessContext): Promise<void> {
   const path = stagePaths(ids).field
   await control.call('PUT', 'google-maps', { refuse: true })
   await visit(path)
-  await pageHolds(web, 'WHERE IT IS')
+  await pageHolds(web, 'Step 1: Where it is')
   await waitInMapFrame(web.page, `${PANEL}.shown`)
   await ctx.checkpoint('map-failed-panel', {
     readBack: async () => {

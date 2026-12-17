@@ -4,10 +4,14 @@ import { coversGame } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { gameWeekPart, weekPartMaximum } from '../../common/gameWeekPart'
 import type { Doubleheaders } from '../../common/seasonScheduling'
-import { type FieldSize, fieldSizeLabel } from '../../common/venues'
+import { type FieldSize, fieldSizeLabel, placeWhere } from '../../common/venues'
+import { bookingHold } from '../venues/ownership'
 
 /** A game to check, or something already holding a field or teams. */
 export interface Holding {
+  /** Restrict this participant hold to games on fields in this time zone. */
+  fieldTimezone?: string
+  holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
   key: string
@@ -15,17 +19,30 @@ export interface Holding {
   size: string | null
   teamIds: string[]
   seasonId: string | null
+  /** The league whose booking it is; absent for the run's own and for none. */
+  leagueId?: string | null
   start: number
   end: number
 }
 
 export interface RuleContext {
   headCoaches?: Record<string, string>
+  /**
+   * The run's league: with each field's `owners`, which holdings on a field
+   * hold it against the run. Absent, every holding does.
+   */
+  leagueId?: string
+  owners?: ReadonlyMap<string, readonly string[]>
   fields: Map<
     string,
     {
       name: string
       venueName: string
+      /**
+       * True while the field is its venue's only live field and still named
+       * Main field, so the venue's name alone names it.
+       */
+      byVenue: boolean
       sizes: readonly string[]
       availability: Availability
       switchMs: number
@@ -35,6 +52,7 @@ export interface RuleContext {
     string,
     {
       fieldIds?: string[]
+      blackouts?: ReadonlySet<string>
       bufferMinutes: number
       doubleheaders: Doubleheaders
       maxGamesOnWeekdays?: number
@@ -52,7 +70,10 @@ export interface RuleContext {
 // A holding's local day by zone and start: checking many games reads the same holdings again.
 const holdingDays = new WeakMap<Holding, Map<string, string>>()
 
-type ManagerBooking = Pick<Holding, 'key' | 'start' | 'end' | 'teamIds'>
+type ManagerBooking = Pick<
+  Holding,
+  'key' | 'start' | 'end' | 'teamIds' | 'holdsManager'
+>
 
 export function managerConflict(
   game: ManagerBooking,
@@ -60,6 +81,8 @@ export function managerConflict(
   managers?: Record<string, string>
 ): boolean {
   return (
+    other.holdsManager !== false &&
+    game.holdsManager !== false &&
     managers != null &&
     game.key !== other.key &&
     game.start < other.end &&
@@ -75,8 +98,9 @@ export function managerConflict(
 /**
  * Why a game breaks one of the scheduler's hard rules, or null when it keeps
  * them all: its field is chosen and takes its size and is open for all of
- * it; nothing else on the field is closer than the later game's season's
- * time between games, plus the size switch time when the sizes differ;
+ * it; nothing else holding the field against the run is closer than the
+ * later game's season's time between games, plus the size switch time when
+ * the sizes differ;
  * neither team is busy then; and in a season with no doubleheaders, neither
  * team already plays that day.
  */
@@ -86,7 +110,7 @@ export function ruleProblem(
 ): string | null {
   const field = context.fields.get(game.fieldId)
   if (field == null) return 'Choose one of this run’s fields.'
-  const where = `${field.name} at ${field.venueName}`
+  const where = placeWhere(field)
   if (!field.sizes.includes(game.size))
     return `${where} can’t be set up as ${fieldSizeLabel(game.size)}.`
   if (
@@ -129,6 +153,8 @@ export function ruleProblem(
   }
   const partOf = (holding: Holding): ReturnType<typeof gameWeekPart> =>
     gameWeekPart(Math.round(Date.parse(`${day(holding)}T00:00:00Z`) / 86400000))
+  if (season?.blackouts?.has(day(game)) === true)
+    return 'The season is closed on this date.'
   const portion = partOf(game)
   const counts = new Map<string, number>()
   for (const other of context.others) {
@@ -136,7 +162,17 @@ export function ruleProblem(
     if (managerConflict(game, other, context.headCoaches))
       return 'A Manager/Head Coach already has a game at this time.'
     if (other.managerOnly === true) continue
-    if (other.fieldId === game.fieldId) {
+    // An owner passes over the bookings of leagues that do not own the
+    // venue, and any other league may book over another league's, which
+    // the game then carries as a warning; their teams still hold them.
+    if (
+      other.fieldId === game.fieldId &&
+      bookingHold(
+        context.owners?.get(game.fieldId) ?? [],
+        context.leagueId,
+        other.leagueId
+      ) === 'hard'
+    ) {
       const switching =
         other.size != null && other.size !== game.size ? field.switchMs : 0
       // The later game's season sets the time between them, as the engine
@@ -153,7 +189,12 @@ export function ruleProblem(
     }
     const shared = other.teamIds.filter(id => game.teamIds.includes(id))
     if (shared.length === 0) continue
-    if (game.start < other.end && other.start < game.end)
+    if (
+      (other.fieldTimezone === undefined ||
+        other.fieldTimezone === field.availability.timezone) &&
+      game.start < other.end &&
+      other.start < game.end
+    )
       return 'A team already plays at this time.'
     if (
       season?.doubleheaders === 'never' &&

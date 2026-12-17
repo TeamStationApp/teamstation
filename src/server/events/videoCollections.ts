@@ -7,6 +7,7 @@ import { visibleGamesWhere, visibleScopes } from '../access'
 import { onePerson, survivorsOf } from '../admin/people'
 import type { Actor } from '../auth/sessions'
 import type { Database } from '../db/database'
+import { visibleScheduleGame } from '../schedule/visibleGames'
 import { gameLineups } from './teamLineups'
 
 export interface VideoCollectionFilter {
@@ -119,12 +120,7 @@ export async function accessibleVideoGames(
         eb('videos.duration_sec', '>', 0)
       ])
     )
-    .where(eb =>
-      eb.or([
-        eb('games.cancellation_reason', 'is', null),
-        eb('games.cancellation_reason', '!=', 'rescheduled')
-      ])
-    )
+    .where(visibleScheduleGame())
   const visible = visibleGamesWhere(scopes)
   if (visible !== undefined) query = query.where(visible)
   if (filter.team !== undefined)

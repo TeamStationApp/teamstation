@@ -3,31 +3,52 @@ import { after, afterEach, before, describe, it } from 'mocha'
 import React, { act } from 'react'
 
 import type { TeamStationClient } from '../../common/api'
+import type { PracticeSettings } from '../../common/practiceSettings'
 import type {
   ScheduleSettings,
   ScheduleSetup,
   SetupField,
   SetupSeason
 } from '../../common/seasonScheduling'
+import { FIELD_SIZES, MAIN_FIELD } from '../../common/venues'
 import {
+  find,
   mount,
   press,
-  rowTextColor,
   settle,
   text,
   unmount
 } from '../../test/gameFormDom'
+import { lineOf } from '../../test/sectionHeadersDom'
 import {
-  chooseCalendarDate,
+  addDateWindow,
   chooseDateRange,
+  datesRow,
   hasLabel,
+  openDates,
+  redate,
   tapLabel,
   tapText,
   venueDetail,
   venueField
 } from '../../test/venueDom'
+import {
+  dayHours,
+  dayOn,
+  keyboardScrolls,
+  setHours,
+  toggleDay,
+  typeTime,
+  weekBusy,
+  weekProps
+} from '../../test/weekDom'
+import { SceneShownProvider } from '../components/sceneShown'
 import { ScopedThemeProvider } from '../theme/ThemeContext'
 import { tsDark } from '../theme/tsDark'
+import {
+  savePracticeDraft,
+  waitForPracticeSettings
+} from './practiceSettingsWrites'
 import { ScheduleSeasonScreen } from './ScheduleSeasonScreen'
 
 const SEASON: SetupSeason = {
@@ -56,6 +77,12 @@ const SEASON: SetupSeason = {
   }
 }
 
+/** The week a window is added with. */
+const ALL_DAY = [0, 1, 2, 3, 4, 5, 6].map(weekday => ({
+  weekday,
+  start: '00:00',
+  end: '24:00'
+}))
 const EVENINGS = [{ weekday: 2, start: '17:30', end: '21:00' }]
 const LATER = [{ weekday: 2, start: '18:00', end: '21:00' }]
 
@@ -75,6 +102,14 @@ const PLAYOFFS: SetupSeason = {
   participants: 0,
   exhibitionTeams: 0,
   settings: { ...SEASON.settings, endsOn: '2027-05-31' }
+}
+
+const PLAYOFFS_WITH_WINDOWS: SetupSeason = {
+  ...PLAYOFFS,
+  settings: {
+    ...PLAYOFFS.settings,
+    windows: [{ from: '2027-03-01', until: '2027-05-31', hours: LATER }]
+  }
 }
 
 function fakeClient(
@@ -131,15 +166,98 @@ function fakeClient(
   return record
 }
 
+/** One write the screen sent, answered or refused when the test says. */
+interface Held<Body> {
+  body: Body
+  answer: (failure?: Error) => Promise<void>
+}
+
+/**
+ * A client whose season loads at once and whose settings saves and team
+ * flags wait for the test; a save answers the settings it was sent.
+ */
+function heldClient(
+  season: SetupSeason,
+  others: SetupSeason[] = []
+): {
+  client: TeamStationClient
+  saves: Array<Held<ScheduleSettings>>
+  flags: Array<Held<[string, boolean]>>
+} {
+  const saves: Array<Held<ScheduleSettings>> = []
+  const flags: Array<Held<[string, boolean]>> = []
+  const hold = async <Body, Answer>(
+    list: Array<Held<Body>>,
+    body: Body,
+    answer: Answer
+  ): Promise<Answer> =>
+    await new Promise((resolve, reject) => {
+      list.push({
+        body,
+        answer: async failure => {
+          await act(async () => {
+            if (failure != null) reject(failure)
+            else resolve(answer)
+          })
+          await settle(0)
+        }
+      })
+    })
+  const { client } = fakeClient(season, { others })
+  client.saveScheduleSettings = async (seasonId, settings) =>
+    await hold(saves, settings, { seasonId, saved: true, settings })
+  client.setExhibitionTeam = async (_seasonId, teamId, exhibition) => {
+    await hold(flags, [teamId, exhibition], undefined)
+  }
+  return { client, saves, flags }
+}
+
+/** The season's one window, from March 1, of Tuesday evenings. */
+const TUESDAYS: SetupSeason = {
+  ...SEASON,
+  settings: {
+    ...SEASON.settings,
+    windows: [{ from: '2027-03-01', until: '2027-07-31', hours: EVENINGS }]
+  }
+}
+
+/** The week of the window from March 1. */
+const WEEK = 'Windows from Monday, March 1, 2027'
+
+/** A day of the window from March 1: its times, or Closed. */
+const day = (name: string): string =>
+  dayOn(WEEK, name) ? dayHours(WEEK, name) : 'Closed'
+
+/**
+ * Turns a closed day of the window from March 1 open, types 5:00 PM to
+ * 9:00 PM into it and leaves the week, so its save is asked.
+ */
+async function openDay(name: string): Promise<void> {
+  await setHours(WEEK, name, '5pm', '9pm')
+}
+
+const evening = (weekday: number): (typeof EVENINGS)[number] => ({
+  weekday,
+  start: '17:00',
+  end: '21:00'
+})
+
+/** The notices the screen shown last handed the shell's toast, in order. */
+let notices: string[] = []
+
 const show = async (
   client: TeamStationClient,
   seasonId = 'sea_a'
 ): Promise<void> => {
+  notices = []
   await mount(
     <ScheduleSeasonScreen
       client={client}
       leagueId="lea_a"
       seasonId={seasonId}
+      onNotice={message => {
+        notices.push(message)
+      }}
     />
   )
   await settle(50)
@@ -164,6 +282,7 @@ describe('a season of the next schedule', () => {
         name: 'Field 1',
         venueId: 'ven_demo',
         venueName: 'Example Park',
+        byVenue: false,
         sizes: ['50/70'],
         startsOn: null,
         endsOn: null,
@@ -176,6 +295,7 @@ describe('a season of the next schedule', () => {
         name: 'Field 2',
         venueId: 'ven_demo',
         venueName: 'Example Park',
+        byVenue: false,
         sizes: ['60/90'],
         startsOn: null,
         endsOn: null,
@@ -188,18 +308,22 @@ describe('a season of the next schedule', () => {
     const original = record.client.scheduleSetup.bind(record.client)
     record.client.scheduleSetup = async id => ({
       ...(await original(id)),
-      fields
+      fields: [
+        ...fields,
+        { ...fields[0], id: 'fld_practice', name: 'Practice area', sizes: [] }
+      ]
     })
     await show(record.client)
+    expect(text()).not.includes('Practice area')
     expect(text()).includes('Season Scheduling Constraints')
-    expect(text()).includes('CHOOSE REQUIRED FIELD SIZE')
+    expect(text()).includes('Step 3: Choose required field size')
     const incompatible = document.querySelector(
-      '[aria-label="Field 2, Example Park"]'
+      '[aria-label="Example Park/Field 2"]'
     )!
     expect(incompatible.getAttribute('aria-disabled')).equals('true')
-    await tapLabel('Field 2, Example Park')
+    await tapLabel('Example Park/Field 2')
     expect(record.saves).length(0)
-    await tapLabel('Field 1, Example Park')
+    await tapLabel('Example Park/Field 1')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_one'])
     await act(async () => {
       document
@@ -210,11 +334,11 @@ describe('a season of the next schedule', () => {
     expect(record.saves.at(-1)).includes({ fieldSize: '60/90' })
     expect(record.saves.at(-1)?.fieldIds).deep.equals([])
     expect(
-      document.querySelector<HTMLInputElement>(
-        '[aria-label="Required field size 50/70"]'
-      )!.checked
-    ).equals(false)
-    await tapLabel('Field 2, Example Park')
+      document
+        .querySelector('[aria-label="Required field size 50/70"]')!
+        .getAttribute('aria-checked')
+    ).equals('false')
+    await tapLabel('Example Park/Field 2')
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_two'])
   })
 
@@ -225,7 +349,12 @@ describe('a season of the next schedule', () => {
       name: 'Harbor Diamond',
       sizes: ['50/70']
     })
-    const venue = venueDetail({ fields: [chosen] })
+    const venue = venueDetail({
+      fields: [
+        chosen,
+        venueField({ id: 'fld_practice', name: 'Practice area', sizes: [] })
+      ]
+    })
     record.client.venues = async () => [
       {
         ...venue,
@@ -253,6 +382,7 @@ describe('a season of the next schedule', () => {
             name: 'Gone Field',
             venueId: venue.id!,
             venueName: venue.name,
+            byVenue: false,
             deleted: true,
             ours: true,
             ownerNames: []
@@ -261,6 +391,7 @@ describe('a season of the next schedule', () => {
             ...chosen,
             venueId: venue.id!,
             venueName: venue.name,
+            byVenue: false,
             deleted: false,
             ours: false,
             ownerNames: []
@@ -271,13 +402,13 @@ describe('a season of the next schedule', () => {
     await show(record.client)
     await tapLabel('Add a field from the registry')
     await settle()
+    // The venue offers one field with a size, so its tap adds that field.
     await press(`${venue.name}, ${venue.address}`)
     await settle()
-    await press('Harbor Diamond, 50/70')
-    await settle()
+    expect(text()).not.includes('Practice area')
     expect(added).deep.equals(['fld_harbor'])
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['fld_harbor'])
-    await tapLabel(`Remove Harbor Diamond, ${venue.name} from the list`)
+    await tapLabel(`Remove ${venue.name}/Harbor Diamond from the list`)
     await settle()
     expect(added).deep.equals([])
     expect(listed).deep.equals([])
@@ -298,6 +429,7 @@ describe('a season of the next schedule', () => {
       name: 'Old Field',
       venueId: 'venue',
       venueName: 'Park',
+      byVenue: false,
       sizes: ['50/70'],
       startsOn: null,
       endsOn: null,
@@ -329,15 +461,21 @@ describe('a season of the next schedule', () => {
     await show(record.client)
     expect(
       document
-        .querySelector('[aria-label="Old Field, Park"]')!
+        .querySelector('[aria-label="Park/Old Field"]')!
         .getAttribute('aria-disabled')
     ).equals('true')
-    await tapLabel('Remove unavailable selection Old Field')
+    await tapLabel('Remove unavailable selection Park/Old Field')
     await settle()
     expect(record.saves.at(-1)?.fieldIds).deep.equals(['valid'])
-    expect(hasLabel('Remove unavailable selection Old Field')).equals(false)
-    expect(hasLabel('Remove unavailable selection Old Field 2')).equals(false)
-    expect(hasLabel('Remove unavailable selection Large Field')).equals(false)
+    expect(hasLabel('Remove unavailable selection Park/Old Field')).equals(
+      false
+    )
+    expect(hasLabel('Remove unavailable selection Park/Old Field 2')).equals(
+      false
+    )
+    expect(hasLabel('Remove unavailable selection Park/Large Field')).equals(
+      false
+    )
   })
 
   it('leaves the weekly maximums and preferred days to the Auto-Scheduler’s table', async () => {
@@ -363,7 +501,9 @@ describe('a season of the next schedule', () => {
       </ScopedThemeProvider>
     )
     await settle(50)
-    expect(rowTextColor('Starts')).equals('rgb(31, 36, 24)')
+    const [title] = datesRow(WEEK).querySelectorAll<HTMLElement>('[dir="auto"]')
+    expect(title.textContent).equals('Dates')
+    expect(getComputedStyle(title).color).equals('rgb(31, 36, 24)')
   })
 
   it('loads after a failure, and says when the season has left the league', async () => {
@@ -380,33 +520,44 @@ describe('a season of the next schedule', () => {
   it('adds window periods with end dates, sets their hours, and removes one', async () => {
     const fake = fakeClient(SEASON)
     await show(fake.client)
-    expect(text()).includes('No time windows. No games can be scheduled.')
-    await tapText('Add another time window')
+    const empty = 'No date windows. No games can be scheduled.'
+    expect(text()).includes(empty)
+    // Drawn as the Blackout dates step's empty line beneath it.
+    const line = getComputedStyle(lineOf(empty))
+    const blackouts = getComputedStyle(
+      lineOf('No blackout days. Games may be played any day of the season.')
+    )
+    for (const property of ['fontFamily', 'fontSize', 'color'] as const)
+      expect(line[property], property).equals(blackouts[property])
+    await addDateWindow('2027-03-01', '2027-07-31')
     await settle(20)
-    // A season's first window runs to its last day; every window ends.
+    // Every day is on, all day, until its hours are set.
     expect(fake.saves.at(-1)?.windows).deep.equals([
-      { from: '2027-03-01', until: '2027-07-31', hours: [] }
+      { from: '2027-03-01', until: '2027-07-31', hours: ALL_DAY }
     ])
-    await press('Windows from Monday, March 1, 2027: Saturday, Closed')
-    await tapText('Open')
-    await tapText('Done')
-    await settle(20)
-    const open = [{ weekday: 6, start: '17:00', end: '21:00' }]
+    expect(text()).not.includes(empty)
+    expect(day('Saturday')).equals('12:00 AM to 12:00 AM')
+    // A day turned off is saved after the idle.
+    await toggleDay(WEEK, 'Saturday')
+    await settle(1600)
+    const open = ALL_DAY.filter(hours => hours.weekday !== 6)
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-07-31', hours: open }
     ])
-    expect(text()).includes('Time windows saved.')
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-01')
+    expect(notices.at(-1)).equals('Time windows saved.')
+    // A window over another is refused, and splits nothing.
+    await addDateWindow('2027-06-01', '2027-07-31')
     await settle(20)
-    // The new period starts as a copy of the one it splits.
+    expect(text()).includes('Periods of game windows can’t overlap.')
+    expect(fake.saves).length(2)
+    await redate(WEEK, '2027-03-01', '2027-05-31')
+    await addDateWindow('2027-06-01', '2027-07-31')
+    await settle(20)
+    expect(text()).not.includes('can’t overlap')
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-05-31', hours: open },
-      { from: '2027-06-01', until: '2027-07-31', hours: open }
+      { from: '2027-06-01', until: '2027-07-31', hours: ALL_DAY }
     ])
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-01')
-    expect(text()).includes('A period already starts on that date.')
     await tapLabel('Remove Windows from Monday, March 1, 2027')
     await settle(20)
     expect(fake.saves.at(-1)?.windows.map(period => period.from)).deep.equals([
@@ -414,7 +565,7 @@ describe('a season of the next schedule', () => {
     ])
   })
 
-  it('splits a dated period when a period is added from a date inside it', async () => {
+  it('refuses a window added inside a dated one', async () => {
     const dated = [
       { from: '2027-03-01', until: '2027-05-31', hours: EVENINGS },
       PERIODS[1]
@@ -424,19 +575,14 @@ describe('a season of the next schedule', () => {
       settings: { ...SEASON.settings, windows: dated }
     })
     await show(fake.client)
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-04-15')
+    await addDateWindow('2027-04-15', '2027-05-31')
     await settle(20)
-    expect(text()).not.includes('can’t overlap')
-    expect(fake.saves.at(-1)?.windows).deep.equals([
-      { from: '2027-03-01', until: '2027-04-14', hours: EVENINGS },
-      { from: '2027-04-15', until: '2027-05-31', hours: EVENINGS },
-      // An older open window gets the season's last day as its end.
-      { ...PERIODS[1], until: '2027-07-31' }
-    ])
-    expect(text()).includes('Mar 1 – Apr 14')
-    expect(text()).includes('Apr 15 – May 31')
-    expect(text()).includes('Time windows saved.')
+    expect(text()).includes('Periods of game windows can’t overlap.')
+    expect(fake.saves).deep.equals([])
+    expect(notices).deep.equals([])
+    expect(text()).includes('Mar 1 – May 31')
+    expect(text()).includes('From Jun 1')
+    expect(text()).not.includes('Apr 15')
   })
 
   it('moves a period’s end, and has no way to leave one without an end', async () => {
@@ -451,35 +597,29 @@ describe('a season of the next schedule', () => {
     await show(fake.client)
     expect(text()).includes('Mar 1 – May 31')
     expect(text()).includes('Jun 1 – Jul 31')
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    expect(hasLabel('Choose 2027-05-31')).equals(true)
+    await openDates(WEEK)
+    // Its calendar opens on the window's own dates.
+    expect(hasLabel('2027-03-01')).equals(true)
+    expect(text().split('Mar 1, 2027 – May 31, 2027')).length(3)
     // A season's window always ends.
     expect(text()).not.includes('No end date')
-    await chooseCalendarDate('2027-05-20')
+    await chooseDateRange('2027-03-01', '2027-05-20')
     await settle(20)
     expect(fake.saves.at(-1)?.windows).deep.equals([
       { from: '2027-03-01', until: '2027-05-20', hours: EVENINGS },
       bounded[1]
     ])
     expect(text()).includes('Mar 1 – May 20')
-    expect(text()).includes('Thursday, May 20, 2027')
-    expect(text()).includes('Time windows saved.')
+    expect(text()).includes('Mar 1, 2027 – May 20, 2027')
+    expect(notices).deep.equals(['Time windows saved.'])
     // An end date on or after the next period's start is refused here.
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-06-01')
+    await redate(WEEK, '2027-03-01', '2027-06-01')
     await settle(20)
     expect(fake.saves).length(1)
     expect(text()).includes('Periods of game windows can’t overlap.')
-    // So is one before the period's start.
-    await tapLabel('Change the end of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-02-27')
-    expect(text()).includes(
-      'End each period of game windows on or after the day it starts.'
-    )
-    expect(fake.saves).length(1)
-    // The last period's calendar opens on its own last day.
-    await tapLabel('Change the end of Windows from Tuesday, June 1, 2027')
-    expect(hasLabel('Choose 2027-07-31')).equals(true)
+    // The last period's calendar opens on its own first month.
+    await openDates('Windows from Tuesday, June 1, 2027')
+    expect(hasLabel('2027-06-01')).equals(true)
     await tapText('Cancel')
     expect(fake.saves).length(1)
   })
@@ -498,27 +638,22 @@ describe('a season of the next schedule', () => {
     })
     await show(fake.client)
     expect(text()).includes('Dec 20 – Jan 10, 2028')
-    await tapLabel('Change the start of Windows from Monday, March 1, 2027')
-    await chooseCalendarDate('2027-03-08')
+    expect(text()).includes('From Mar 1')
+    await redate(WEEK, '2027-03-08', '2027-12-19')
     await settle(20)
-    expect(fake.saves.at(-1)?.windows.map(period => period.from)).deep.equals([
-      '2027-03-08',
-      '2027-12-20'
+    expect(
+      fake.saves
+        .at(-1)
+        ?.windows.map(({ from, until, hours }) => [from, until, hours])
+    ).deep.equals([
+      ['2027-03-08', '2027-12-19', EVENINGS],
+      ['2027-12-20', '2028-01-10', LATER]
     ])
-    expect(text()).includes('Time windows saved.')
-    // The window that had no end now ends before the next one starts.
-    expect(fake.saves.at(-1)?.windows[0].until).equals('2027-12-19')
-    // A start past its own end is refused.
-    await tapLabel('Change the start of Windows from Monday, March 8, 2027')
-    await chooseCalendarDate('2028-01-20')
-    await settle(20)
-    expect(text()).includes(
-      'End each period of game windows on or after the day it starts.'
-    )
-    expect(fake.saves).length(1)
+    expect(notices).deep.equals(['Time windows saved.'])
+    expect(text()).includes('Mar 8 – Dec 19')
   })
 
-  it('runs a window added after the last one to the season’s own last day', async () => {
+  it('adds a window to the season’s own last day', async () => {
     const fake = fakeClient({
       ...SEASON,
       seasonDates: { startsOn: '2027-03-01', endsOn: '2027-08-31' },
@@ -530,13 +665,28 @@ describe('a season of the next schedule', () => {
       }
     })
     await show(fake.client)
-    await tapText('Add another time window')
-    await chooseCalendarDate('2027-06-15')
+    await addDateWindow('2027-06-15', '2027-08-31')
     await settle(20)
     expect(fake.saves.at(-1)?.windows.at(-1)).deep.includes({
       from: '2027-06-15',
       until: '2027-08-31'
     })
+  })
+
+  it('offers a copy from another season centred under the pill that adds a window', async () => {
+    await show(fakeClient(TUESDAYS, { others: [PLAYOFFS_WITH_WINDOWS] }).client)
+    const [pill, copy] = ['Add date window', 'Copy from another season'].map(
+      label =>
+        [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+          node => node.textContent === label
+        )!
+    )
+    const row = copy.parentElement!
+    expect(getComputedStyle(row).alignItems).equals('center')
+    // Its row follows the editor's, whose last part is the pill's row.
+    const editor = pill.parentElement!.parentElement!
+    expect(editor.lastElementChild).equals(pill.parentElement)
+    expect(editor.nextElementSibling).equals(row)
   })
 
   it('replaces a short window with a longer copy, bounded by the season’s own dates', async () => {
@@ -615,7 +765,7 @@ describe('a season of the next schedule', () => {
       { from: '2027-03-01', until: '2027-05-20', hours: EVENINGS }
     ])
     expect(fake.extras.at(-1)).deep.equals([])
-    expect(text()).includes('Game windows copied from Demo Regular.')
+    expect(notices).deep.equals(['Game windows copied from Demo Regular.'])
     expect(text()).includes('Mar 1 – May 20')
     // Over windows the season has, the copy asks first.
     await tapText('Copy from another season')
@@ -720,7 +870,7 @@ describe('a season of the next schedule', () => {
         'time zone'
       ])
         expect(text(), timezone).not.includes(named)
-      await tapText('Add another time window')
+      await addDateWindow('2027-03-01', '2027-07-31')
       await settle(20)
       await press('Add blackout dates')
       await chooseDateRange('2027-04-17', '2027-04-17')
@@ -731,6 +881,22 @@ describe('a season of the next schedule', () => {
       expect(fake.extras, timezone).deep.equals([[], []])
       await unmount()
     }
+  })
+
+  it('saves timed season blackouts alongside the existing whole-day closures', async () => {
+    const fake = fakeClient({
+      ...SEASON,
+      settings: {
+        ...SEASON.settings,
+        blackouts: ['2027-04-11'],
+        timedBlackouts: [{ date: '2027-04-04', start: '09:00', end: '13:00' }]
+      }
+    })
+    await show(fake.client)
+    await press('Remove blackout Sunday, April 4, 2027, 9:00 AM – 1:00 PM')
+    await settle(20)
+    expect(fake.saves.at(-1)?.timedBlackouts).deep.equals([])
+    expect(fake.saves.at(-1)?.blackouts).deep.equals(['2027-04-11'])
   })
 
   it('sets blackout days and exhibition teams', async () => {
@@ -750,7 +916,7 @@ describe('a season of the next schedule', () => {
     await tapLabel('Demo Hawks')
     await settle(20)
     expect(fake.flags).deep.equals([['tem_hawks', true]])
-    expect(text()).includes('Demo Hawks saved.')
+    expect(notices).deep.equals(['Blackout days saved.', 'Demo Hawks saved.'])
     await tapLabel('Demo Owls')
     await settle(20)
     expect(fake.flags.at(-1)).deep.equals(['tem_owls', false])
@@ -765,5 +931,752 @@ describe('a season of the next schedule', () => {
     await unmount()
     await show(fakeClient({ ...SEASON, teams: [] }).client)
     expect(text()).includes('This season has no teams yet.')
+  })
+
+  it('sends one windows save at a time, joining those asked meanwhile, and shows each change at once', async () => {
+    const { client, saves } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    await openDay('Sunday')
+    await openDay('Monday')
+    expect(saves).length(1)
+    expect(saves[0].body.windows[0].hours).deep.equals([
+      ...EVENINGS,
+      evening(6)
+    ])
+    expect(day('Monday')).equals('5:00 PM to 9:00 PM')
+    expect(text()).includes('Step 1: Date windows1')
+    expect(weekProps(WEEK).saving).equals(true)
+    expect(weekBusy(WEEK)).equals(true)
+    await saves[0].answer()
+    // The two asked meanwhile go as one save after it.
+    expect(saves).length(2)
+    expect(saves[1].body.windows[0].hours).deep.equals([
+      evening(0),
+      evening(1),
+      ...EVENINGS,
+      evening(6)
+    ])
+    await saves[1].answer()
+    // Each answer's notice goes to the shell's toast, over the page: no line
+    // of the screen's own moves the week while it is worked in.
+    expect(notices).deep.equals(['Time windows saved.', 'Time windows saved.'])
+    expect(text()).not.includes('Time windows saved.')
+    expect(day('Sunday')).equals('5:00 PM to 9:00 PM')
+    expect(weekProps(WEEK).saving).equals(false)
+    expect(weekBusy(WEEK)).equals(false)
+  })
+
+  it('keeps an exhibition team toggled during a windows save, whichever answers last', async () => {
+    const { client, saves, flags } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    // A windows save sets no busy: the exhibition rows stay usable.
+    expect(
+      document
+        .querySelector('[aria-label="Demo Hawks"]')!
+        .getAttribute('aria-disabled')
+    ).not.equals('true')
+    await tapLabel('Demo Hawks')
+    expect(flags.map(each => each.body)).deep.equals([['tem_hawks', true]])
+    await flags[0].answer()
+    expect(notices).deep.equals(['Demo Hawks saved.'])
+    await saves[0].answer()
+    expect(notices).deep.equals(['Demo Hawks saved.', 'Time windows saved.'])
+    expect(day('Saturday')).equals('5:00 PM to 9:00 PM')
+    expect(
+      document
+        .querySelector('[aria-label="Demo Hawks"]')!
+        .getAttribute('aria-checked')
+    ).equals('true')
+    expect(text()).includes('Step 5: Select exhibition teams2')
+  })
+
+  it('still sends a windows save waiting when the screen closes', async () => {
+    const { client, saves } = heldClient(TUESDAYS)
+    await show(client)
+    await openDay('Saturday')
+    await openDay('Sunday')
+    // The screen's own effect cleanup runs: it is no longer active.
+    await unmount()
+    await saves[0].answer()
+    expect(saves).length(2)
+    expect(saves[1].body.windows[0].hours).deep.equals([
+      evening(0),
+      ...EVENINGS,
+      evening(6)
+    ])
+    await saves[1].answer()
+    expect(saves).length(2)
+  })
+
+  it('asks a copy from another season through the windows’ queue, over a change still waiting, and remounts the editor', async () => {
+    const summer: SetupSeason = {
+      ...SEASON,
+      id: 'sea_summer',
+      name: 'Demo Summer',
+      settings: {
+        ...SEASON.settings,
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+      }
+    }
+    const { client, saves } = heldClient(TUESDAYS, [summer])
+    await show(client)
+    const copy = async (): Promise<void> => {
+      await tapText('Copy from another season')
+      await tapLabel('Demo Summer')
+      await tapLabel('Replace game windows')
+    }
+    await openDay('Saturday')
+    await openDay('Sunday')
+    const dates = datesRow(WEEK)
+    await copy()
+    // The copy takes the place of the change still waiting, shown at once
+    // in an editor drawn anew.
+    expect(saves).length(1)
+    expect(dates.isConnected).equals(false)
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(day('Sunday')).equals('Closed')
+    await saves[0].answer()
+    expect(saves[1].body.windows).deep.equals(summer.settings.windows)
+    // Refused, it leaves the windows as last saved, with its error.
+    await saves[1].answer(new Error('Copy refused'))
+    // The failure stays on the page, and no notice goes with it.
+    expect(text()).includes('Copy refused')
+    expect(notices).deep.equals(['Time windows saved.'])
+    expect(day('Saturday')).equals('5:00 PM to 9:00 PM')
+    expect(day('Tuesday')).equals('5:30 PM to 9:00 PM')
+    expect(weekProps(WEEK).saving).equals(false)
+    await copy()
+    await saves[2].answer()
+    expect(notices.at(-1)).equals('Game windows copied from Demo Summer.')
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(day('Saturday')).equals('Closed')
+  })
+
+  it('drops a time still being typed when a copy replaces the windows, then and on leaving', async () => {
+    const summer: SetupSeason = {
+      ...SEASON,
+      id: 'sea_summer',
+      name: 'Demo Summer',
+      settings: {
+        ...SEASON.settings,
+        windows: [{ from: '2027-03-01', until: '2027-07-31', hours: LATER }]
+      }
+    }
+    const { client, saves } = heldClient(TUESDAYS, [summer])
+    await show(client)
+    // A phone's order: the press on Copy leaves the typed field focused.
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await tapText('Copy from another season')
+    await tapLabel('Demo Summer')
+    await tapLabel('Replace game windows')
+    expect(day('Tuesday')).equals('6:00 PM to 9:00 PM')
+    expect(saves.map(save => save.body.windows)).deep.equals([
+      summer.settings.windows
+    ])
+    await saves[0].answer()
+    expect(notices).deep.equals(['Game windows copied from Demo Summer.'])
+    await unmount()
+    await settle(0)
+    expect(saves).length(1)
+  })
+
+  it('passes the week the screen’s scroll', async () => {
+    await show(fakeClient(TUESDAYS).client)
+    expect(await keyboardScrolls(WEEK)).deep.equals([
+      [
+        document.querySelector(`input[aria-label="${WEEK}: Monday starts"]`),
+        16,
+        true
+      ]
+    ])
+  })
+
+  it('saves the week’s burst pending as the screen goes, typed or toggled', async () => {
+    const fake = fakeClient(TUESDAYS)
+    // A typed time, its field still focused.
+    await show(fake.client)
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await unmount()
+    await settle(0)
+    expect(fake.saves.map(save => save.windows[0].hours)).deep.equals([
+      [{ weekday: 2, start: '17:30', end: '22:00' }]
+    ])
+    // A day turned off, within the idle.
+    await show(fake.client)
+    await toggleDay(WEEK, 'Tuesday')
+    await unmount()
+    await settle(0)
+    expect(fake.saves).length(2)
+    expect(fake.saves[1].windows[0].hours).deep.equals([])
+  })
+
+  it('drops a burst in a window removed while its field has the focus', async () => {
+    const fake = fakeClient(TUESDAYS)
+    await show(fake.client)
+    await typeTime(WEEK, 'Tuesday', 'ends', '10pm')
+    await tapLabel('Remove Windows from Monday, March 1, 2027')
+    await settle(20)
+    expect(fake.saves.map(save => save.windows)).deep.equals([[]])
+  })
+})
+
+/** Two fields of the league's, one of the season's size and one larger. */
+const FIELDS: SetupField[] = [
+  {
+    id: 'fld_one',
+    name: 'Field 1',
+    venueId: 'ven_demo',
+    venueName: 'Example Park',
+    byVenue: false,
+    sizes: ['50/70'],
+    startsOn: null,
+    endsOn: null,
+    deleted: false,
+    ours: true,
+    ownerNames: []
+  },
+  {
+    id: 'fld_two',
+    name: 'Field 2',
+    venueId: 'ven_demo',
+    venueName: 'Example Park',
+    byVenue: false,
+    sizes: ['60/90'],
+    startsOn: null,
+    endsOn: null,
+    deleted: false,
+    ours: true,
+    ownerNames: []
+  }
+]
+
+/** A practice field with no size, which the season's list leaves out. */
+const PRACTICE_AREA: SetupField = {
+  ...FIELDS[0],
+  id: 'fld_practice',
+  name: 'Practice area',
+  sizes: []
+}
+
+/**
+ * The field another venue was made with, its only one: no size, so the
+ * season's list leaves it out too, and named by its venue alone.
+ */
+const MAIN: SetupField = {
+  ...FIELDS[0],
+  id: 'fld_main',
+  name: MAIN_FIELD,
+  venueId: 'ven_lot',
+  venueName: 'Bayside Lot',
+  byVenue: true,
+  sizes: [],
+  ours: false
+}
+
+/**
+ * The season's practice settings, with `windows` practice date windows and
+ * `shareTeams` other teams to a practice slot.
+ */
+const practices = (windows: number, shareTeams = 0): PracticeSettings => ({
+  fieldIds: [],
+  practiceMinutes: 60,
+  sameSlot: false,
+  shareTeams,
+  blocks: Array.from({ length: windows }, (_, index) => ({
+    from: `2027-0${3 + index}-01`,
+    until: `2027-0${3 + index}-28`,
+    hours: EVENINGS,
+    weekdayPractices: 1,
+    weekendPractices: 0
+  })),
+  blackouts: [],
+  timedBlackouts: []
+})
+
+/** One practice settings read the screen asked, answered when the test says. */
+interface HeldRead {
+  answer: (settings: PracticeSettings | Error) => Promise<void>
+}
+
+/**
+ * A client whose season loads at once with the fields given, and whose
+ * practice settings hold what was last saved. Reads answer at once unless
+ * `holdReads` is set, and each practice save waits for the test.
+ */
+function practicesClient(
+  windows: number,
+  fields: SetupField[] = []
+): {
+  client: TeamStationClient
+  stored: PracticeSettings
+  reads: number
+  holdReads: boolean
+  failReads: boolean
+  held: HeldRead[]
+  saves: Array<Held<PracticeSettings>>
+} {
+  const { client } = fakeClient(SEASON)
+  const loaded = client.scheduleSetup.bind(client)
+  client.scheduleSetup = async id => ({ ...(await loaded(id)), fields })
+  const record = {
+    client,
+    stored: practices(windows),
+    reads: 0,
+    holdReads: false,
+    failReads: false,
+    held: [] as HeldRead[],
+    saves: [] as Array<Held<PracticeSettings>>
+  }
+  client.practiceSettings = async () => {
+    record.reads++
+    const settings = record.holdReads
+      ? await new Promise<PracticeSettings>((resolve, reject) => {
+          record.held.push({
+            answer: async answer => {
+              await act(async () => {
+                if (answer instanceof Error) reject(answer)
+                else resolve(answer)
+              })
+              await settle(0)
+            }
+          })
+        })
+      : record.stored
+    if (record.failReads) throw new Error('down')
+    return { ...settings, selectedFields: [] }
+  }
+  client.savePracticeSettings = async (_seasonId, settings) =>
+    await new Promise((resolve, reject) => {
+      record.saves.push({
+        body: settings,
+        answer: async failure => {
+          await act(async () => {
+            if (failure != null) reject(failure)
+            else {
+              record.stored = settings
+              resolve(settings)
+            }
+          })
+          await settle(0)
+        }
+      })
+    })
+  return record
+}
+
+/** Shows or covers the screen, as a screen pushed over it and popped does. */
+let setShown: (shown: boolean) => void = () => undefined
+
+function Revealing({
+  children
+}: {
+  children: React.ReactNode
+}): React.ReactElement {
+  const [shown, set] = React.useState(true)
+  setShown = set
+  return <SceneShownProvider value={shown}>{children}</SceneShownProvider>
+}
+
+/** Schedule Practices pushed over the screen. */
+const cover = async (): Promise<void> => {
+  await act(async () => {
+    setShown(false)
+  })
+}
+
+/** Schedule Practices popped, the screen shown again. */
+const uncover = async (): Promise<void> => {
+  await act(async () => {
+    setShown(true)
+  })
+  await settle(0)
+}
+
+/** The screen as the app opens it, with its way to Schedule Practices. */
+const showSteps = async (
+  client: TeamStationClient,
+  onOpenPractices: () => void = () => undefined,
+  dark = false
+): Promise<void> => {
+  const screen = (
+    <Revealing>
+      <ScheduleSeasonScreen
+        client={client}
+        leagueId="lea_a"
+        seasonId="sea_a"
+        onOpenPractices={onOpenPractices}
+      />
+    </Revealing>
+  )
+  await mount(
+    dark ? (
+      <ScopedThemeProvider theme={tsDark}>{screen}</ScopedThemeProvider>
+    ) : (
+      screen
+    )
+  )
+  await settle(50)
+}
+
+/** The step headers, top to bottom. */
+const steps = (): string[] =>
+  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')]
+    .map(node => node.textContent ?? '')
+    .filter(words => /^Step \d+: /.test(words))
+
+/** The header row titled `title`. */
+const headerRow = (title: string): HTMLElement =>
+  [...document.querySelectorAll<HTMLElement>('[dir="auto"]')].find(
+    node => node.textContent === title
+  )!.parentElement!
+
+/** Step 6's row's accessible name: its title, then its subtitle if it has one. */
+const practicesRow = (): string | null | undefined =>
+  find('Schedule practices')?.getAttribute('aria-label')
+
+/** The colour of the text reading `words` inside `control`. */
+const colourIn = (control: Element, words: string): string =>
+  getComputedStyle(
+    [...control.querySelectorAll<HTMLElement>('*')].find(
+      node => node.childElementCount === 0 && node.textContent === words
+    )!
+  ).color
+
+/** The control named `name`. */
+const named = (name: string): HTMLElement =>
+  document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!
+
+/**
+ * Whether a hairline divider sits between each two of the rows named, which
+ * share one card: a theme scope around the rows inside the card would leave
+ * the card one child, and no divider.
+ */
+const divided = (names: string[]): boolean => {
+  const rows = names.map(named)
+  let card = rows[0].parentElement!
+  while (!rows.every(row => card.contains(row))) card = card.parentElement!
+  const inCard = rows.map(row => {
+    let child = row
+    while (child.parentElement !== card) child = child.parentElement!
+    return child
+  })
+  return inCard.slice(1).every((row, index) => {
+    const between = row.previousElementSibling as HTMLElement | null
+    return (
+      between?.previousElementSibling === inCard[index] &&
+      between.childElementCount === 0 &&
+      getComputedStyle(between).height === '1px'
+    )
+  })
+}
+
+describe('a season’s steps', () => {
+  afterEach(unmount)
+
+  it('numbers its six steps in order, and opens the season’s practices from the last', async () => {
+    let opened = 0
+    await showSteps(practicesClient(1).client, () => {
+      opened++
+    })
+    expect(steps()).deep.equals([
+      'Step 1: Date windows',
+      'Step 2: Blackout dates',
+      'Step 3: Choose required field size',
+      'Step 4: Select fields to use',
+      'Step 5: Select exhibition teams',
+      'Step 6: Schedule practices'
+    ])
+    // The row that sat between the blackouts and the field size is gone.
+    expect(find('Practices')).equals(undefined)
+    await press('Schedule practices')
+    expect(opened).equals(1)
+  })
+
+  it('has no practices step, and reads no practices, with no way to them', async () => {
+    const record = practicesClient(1)
+    await show(record.client)
+    expect(steps()).deep.equals([
+      'Step 1: Date windows',
+      'Step 2: Blackout dates',
+      'Step 3: Choose required field size',
+      'Step 4: Select fields to use',
+      'Step 5: Select exhibition teams'
+    ])
+    expect(find('Schedule practices')).equals(undefined)
+    expect(record.reads).equals(0)
+  })
+
+  it('chooses one field size of several, and saves nothing for the one already chosen', async () => {
+    const record = fakeClient(SEASON)
+    await show(record.client)
+    const sizes = [
+      ...document.querySelectorAll<HTMLElement>('[role="radio"]')
+    ].map(row => [
+      row.getAttribute('aria-label'),
+      row.getAttribute('aria-checked')
+    ])
+    expect(sizes).deep.equals(
+      FIELD_SIZES.map(size => [
+        `Required field size ${size}`,
+        String(size === '50/70')
+      ])
+    )
+    await tapLabel('Required field size 50/70')
+    expect(record.saves).deep.equals([])
+    await tapLabel('Required field size 55/80')
+    await settle(20)
+    expect(record.saves.map(save => save.fieldSize)).deep.equals(['55/80'])
+    expect(notices).deep.equals(['Field size saved.'])
+    expect(
+      [...document.querySelectorAll('[role="radio"][aria-checked="true"]')].map(
+        row => row.getAttribute('aria-label')
+      )
+    ).deep.equals(['Required field size 55/80'])
+  })
+
+  it('adds a field with a pill under an empty list, and with the header’s action over a list', async () => {
+    await show(practicesClient(0, [PRACTICE_AREA, MAIN]).client)
+    // The practice area and the sizeless Main field draw no row, so the list
+    // has none.
+    expect(text()).not.includes('Practice area')
+    expect(text()).not.includes('Bayside Lot')
+    expect(text()).not.includes(MAIN_FIELD)
+    const adds = document.querySelectorAll(
+      '[aria-label="Add a field from the registry"]'
+    )
+    expect(adds).length(1)
+    expect(adds[0].textContent).equals('Add Field')
+    // The pill sits directly under the header, with no empty card between
+    // it and the next step.
+    const header = headerRow('Step 4: Select fields to use')
+    expect(header.querySelector('[role="button"]')).equals(null)
+    expect(header.nextElementSibling!.contains(adds[0])).equals(true)
+    expect(header.nextElementSibling!.nextElementSibling).equals(
+      headerRow('Step 5: Select exhibition teams')
+    )
+    await unmount()
+    await show(practicesClient(0, [...FIELDS, PRACTICE_AREA]).client)
+    const action = document.querySelectorAll(
+      '[aria-label="Add a field from the registry"]'
+    )
+    expect(action).length(1)
+    expect(action[0].textContent).equals('Add field')
+    expect(
+      headerRow('Step 4: Select fields to use').contains(action[0])
+    ).equals(true)
+    expect(text()).not.includes('Add Field')
+  })
+
+  it('names a venue’s only Main field by the venue alone, in its row and its removes', async () => {
+    const record = fakeClient({
+      ...SEASON,
+      settings: { ...SEASON.settings, fieldIds: ['fld_one', 'fld_main'] }
+    })
+    const loaded = record.client.scheduleSetup.bind(record.client)
+    record.client.scheduleSetup = async id => ({
+      ...(await loaded(id)),
+      addedFieldIds: ['fld_main'],
+      // Given a size the season does not use, so it stays chosen, unavailable.
+      fields: [FIELDS[0], { ...MAIN, sizes: ['60/90'] }]
+    })
+    await show(record.client)
+    expect(named('Bayside Lot').getAttribute('aria-disabled')).equals('true')
+    expect(hasLabel('Remove unavailable selection Bayside Lot')).equals(true)
+    expect(hasLabel('Remove Bayside Lot from the list')).equals(true)
+    expect(text()).not.includes(MAIN_FIELD)
+    // A field beside others at its venue names both.
+    expect(named('Example Park/Field 1').getAttribute('aria-checked')).equals(
+      'true'
+    )
+  })
+
+  it('unchecks a chosen field in the card', async () => {
+    const record = fakeClient({
+      ...SEASON,
+      settings: { ...SEASON.settings, fieldIds: ['fld_one'] }
+    })
+    const loaded = record.client.scheduleSetup.bind(record.client)
+    record.client.scheduleSetup = async id => ({
+      ...(await loaded(id)),
+      fields: FIELDS
+    })
+    await show(record.client)
+    expect(named('Example Park/Field 1').getAttribute('aria-checked')).equals(
+      'true'
+    )
+    await tapLabel('Example Park/Field 1')
+    await settle(20)
+    expect(record.saves.map(save => save.fieldIds)).deep.equals([[]])
+    expect(notices).deep.equals(['Fields saved.'])
+  })
+
+  it('counts the season’s practice date windows in Step 6’s row', async () => {
+    const counted: Array<string | null | undefined> = []
+    for (const windows of [0, 1, 3]) {
+      await showSteps(practicesClient(windows).client)
+      counted.push(practicesRow())
+      await unmount()
+    }
+    expect(counted).deep.equals([
+      'Schedule practices, No date windows yet',
+      'Schedule practices, 1 date window',
+      'Schedule practices, 3 date windows'
+    ])
+  })
+
+  it('says how many teams a slot holds in Step 6’s row when the season’s teams share practice slots', async () => {
+    const said: Array<string | null | undefined> = []
+    for (const [windows, shareTeams] of [
+      [2, 1],
+      [0, 4],
+      [2, 0]
+    ]) {
+      const record = practicesClient(windows)
+      record.stored = practices(windows, shareTeams)
+      await showSteps(record.client)
+      said.push(practicesRow())
+      await unmount()
+    }
+    expect(said).deep.equals([
+      'Schedule practices, 2 date windows · 2 teams per slot',
+      'Schedule practices, No date windows yet · 5 teams per slot',
+      'Schedule practices, 2 date windows'
+    ])
+  })
+
+  it('shows Step 6’s title alone while its read is out and after it fails, and reads again on each reveal', async () => {
+    const record = practicesClient(1)
+    record.holdReads = true
+    await showSteps(record.client)
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals('Schedule practices')
+    await record.held[0].answer(practices(1))
+    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    // A read that fails.
+    record.holdReads = false
+    record.failReads = true
+    await cover()
+    await uncover()
+    expect(record.reads).equals(2)
+    expect(practicesRow()).equals('Schedule practices')
+    // A reveal reads again.
+    record.failReads = false
+    record.stored = practices(3)
+    await cover()
+    await uncover()
+    expect(record.reads).equals(3)
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+  })
+
+  it('keeps the newer read’s count over an older one that answers after it, and changes nothing once gone', async () => {
+    const record = practicesClient(1)
+    record.holdReads = true
+    await showSteps(record.client)
+    await cover()
+    await uncover()
+    expect(record.held).length(2)
+    await record.held[1].answer(practices(3))
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    await record.held[0].answer(practices(1))
+    expect(practicesRow()).equals('Schedule practices, 3 date windows')
+    // A read out as the screen goes answers into nothing.
+    await cover()
+    await uncover()
+    await unmount()
+    await record.held[2].answer(practices(2))
+    expect(text()).equals('')
+  })
+
+  it('counts from the answer of a practice save still on its way, without reading again', async () => {
+    const record = practicesClient(0)
+    await showSteps(record.client)
+    expect(practicesRow()).equals('Schedule practices, No date windows yet')
+    // Schedule Practices pops with its save still out.
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(2, 1))
+    await uncover()
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals('Schedule practices')
+    await record.saves[0].answer()
+    await saving
+    expect(record.reads).equals(1)
+    expect(practicesRow()).equals(
+      'Schedule practices, 2 date windows · 2 teams per slot'
+    )
+  })
+
+  it('reads nothing for a screen left while a practice save was on its way', async () => {
+    const record = practicesClient(1)
+    await showSteps(record.client)
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(2))
+    saving.catch(() => undefined)
+    await uncover()
+    await unmount()
+    await record.saves[0].answer(
+      new Error('Practice settings could not be saved')
+    )
+    expect(record.reads).equals(1)
+    // The failure is still there for the next reader.
+    let thrown: unknown
+    await waitForPracticeSettings(record.client, ['sea_a']).catch(
+      (failure: unknown) => {
+        thrown = failure
+      }
+    )
+    expect((thrown as Error).message).equals(
+      'Practice settings could not be saved'
+    )
+  })
+
+  it('shows the stored count after a practice save fails, and leaves the failure for the next reader', async () => {
+    const record = practicesClient(1)
+    await showSteps(record.client)
+    await cover()
+    const saving = savePracticeDraft(record.client, 'sea_a', practices(4))
+    saving.catch(() => undefined)
+    await uncover()
+    await record.saves[0].answer(
+      new Error('Practice settings could not be saved')
+    )
+    expect(record.reads).equals(2)
+    expect(practicesRow()).equals('Schedule practices, 1 date window')
+    let thrown: unknown
+    await waitForPracticeSettings(record.client, ['sea_a']).catch(
+      (failure: unknown) => {
+        thrown = failure
+      }
+    )
+    expect((thrown as Error).message).equals(
+      'Practice settings could not be saved'
+    )
+  })
+
+  it('keeps its size, field, exhibition and practices rows readable on a dark shared card', async () => {
+    await showSteps(practicesClient(1, FIELDS).client, undefined, true)
+    const readable = 'rgb(31, 36, 24)'
+    expect(colourIn(named('Required field size 50/70'), '50/70')).equals(
+      readable
+    )
+    expect(
+      colourIn(named('Example Park/Field 1'), 'Example Park/Field 1')
+    ).equals(readable)
+    expect(colourIn(named('Demo Hawks'), 'Demo Hawks')).equals(readable)
+    expect(colourIn(find('Schedule practices')!, 'Schedule practices')).equals(
+      readable
+    )
+  })
+
+  it('draws a divider between each two rows of the size, field and exhibition cards', async () => {
+    await showSteps(practicesClient(1, FIELDS).client)
+    expect(
+      divided(FIELD_SIZES.map(size => `Required field size ${size}`))
+    ).equals(true)
+    expect(divided(['Example Park/Field 1', 'Example Park/Field 2'])).equals(
+      true
+    )
+    expect(divided(['Demo Hawks', 'Demo Owls'])).equals(true)
   })
 })

@@ -6,7 +6,34 @@
 - added: On a game being scored, a new line on the Plays tab opens into place and fades in, pushing the lines below it down; with Reduce Motion on it only fades
 - added: On a game being scored, the Plays tab follows each new pitch and play down the page; after scrolling up, a Latest play button takes you back
 - added: Test infrastructure: two stream faults, `frozen-video` and `no-audio`, freeze a player's picture or take its sound away, and the account, schedule, umpires and playback specs each name the faults they catch, so a fault run shows which check turned it red; a scenario that runs past its ceiling now ends with a result and its fault cleared, and what it asks after that is refused
+- added: League administrators can send team schedule summaries and release interleague approval requests when their schedules are ready. The Auto-Scheduler shows which seasons have unsent changes.
+- added: League administrators can clear games and practices by season and date, review the counts before confirming, and keep games already played or started.
+- added: League administrators can preview and publish practices for selected seasons. The preview explains weekly shortfalls, and games account for published practices.
+- added: Practice schedules can keep a team’s weekly slot or rotate early and late practices around games and shared coaches.
+- added: League administrators can choose practice fields, length and weekly frequency for each season, with hours for each practice date window and one list of practice blackout dates.
+- added: Venue owners can create practice-only fields by leaving every game size unchecked.
+- added: League administrators can narrow a field’s hours and blackout dates for their league’s schedule.
+- added: Venue, field and season blackout calendars let administrators close part of a day in 30-minute steps.
+- added: Games respect timed blackout periods on venues, fields and seasons.
+- added: Every venue has at least one field: a new venue starts with a Main field, which can be renamed once the venue is claimed, and a venue's last field cannot be deleted.
+- added: League administrators can let up to four other teams of a season share a practice slot and its field, set in Step 2 of Schedule Practices: a team joins a taken slot only when no free one is left that week, and the practice preview, the season's practices step and each team's schedule summary name the teams it shares with.
+- added: League administrators can use a venue or field for scheduling without claiming it: a venue with one field has a Use this venue for scheduling switch, a venue with two or more has one on each field, and a field's screen has its own.
+- added: A venue's owners' games and practices take priority on its fields: another league's builds keep off them while free time is left and book over them only when none is, each such game's Info says which league booked over which, a game outside the owners' times for a field says so, and a league's times for a field it does not own start as a copy of the owners' times.
+- added: A field's screen lists every league's time windows for it, the venue's owners first, to anyone signed in; each league's times open on their own screen, which the league's admins change and everyone else reads, and a league with no times there yet adds them from the list.
 - changed: Builds: every npm package installs from the public npm registry, so an install no longer depends on a second registry being up
+- changed: Event maps: while Google Places is down, an event's Info tab shows its address with no map and no error, and the venue and address fields offer no suggestions; OpenStreetMap answers only a server with no Google Places key
+- changed: An event's Info tab shows its notices (address copied, directions unavailable or not opening) over the page and fades them out, failures in red, instead of pushing the page down
+- changed: Venue, field, league, season game and practice hours are set in one week, Monday to Sunday: type a time such as 4pm or 1630, or drag a day's block; a day turned on is open all day.
+- changed: The venue, field and season screens confirm a change, such as hours or time windows saved or a field added, in a notice over the page that fades out, instead of a line that pushes the page down and back up while you work
+- changed: Venues, fields, seasons and practices ask for dates the same way: date windows first, each a card with its dates, Remove and its week, then blackout dates as cards; every single date range is one Dates row, and every calendar starts its weeks on Monday.
+- changed: A season's time frame is changed from its row in the season's settings, which reads the season, such as Fall 2026, or its dates; tapping it opens a calendar with the four seasons above it.
+- changed: The Auto-Scheduler, a season's scheduling constraints, practices, venues and fields number their steps; each season's constraints open from a Set button in the season grid, and its practices from the last step of its constraints; venue and field photos are added and changed in place.
+- changed: When Google's map cannot load, an event shows its address with no map instead of an OpenStreetMap map; OpenStreetMap is used only on the web and on iPhone and iPad where no Google Maps key is set.
+- changed: Choosing a venue with one field to offer in a field picker chooses that field, and a field shown with its venue reads Venue/Field, or the venue's name alone for a venue's only Main field.
+- changed: The practice settings screen is titled Schedule Practices, and its switch reads Prefer same day each week.
+- changed: A venue or field with no date windows is open all day, every day, and each date windows section says what an empty list means for it.
+- changed: A notice at the bottom of the screen rises into place and sinks away when it is done, or fades in and out with Reduce Motion on, rather than appearing all at once.
+- fixed: In a browser, a scroll of the page no longer takes the focus out of the field being typed in, so Tab reaches a field below the bottom of the window, such as a day's end time in a week of hours, instead of leaving nothing focused
 
 ## 1.6.0 (2026-12-11)
 

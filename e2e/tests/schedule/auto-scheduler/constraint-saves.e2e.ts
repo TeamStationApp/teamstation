@@ -12,9 +12,9 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { chooseRange } from '../../../rigs/schedule/schedulerSteps'
 import {
   api,
-  fillLabel,
   labelCss,
   labelled,
   must,
@@ -22,7 +22,6 @@ import {
   pageHolds,
   stagePaths,
   storedSettings,
-  tapLabel,
   tapText
 } from '../../../rigs/schedule/seasonStages'
 
@@ -65,7 +64,7 @@ async function failedSaveRetries(ctx: HarnessContext): Promise<void> {
   if (control == null) throw new BlockedError('this stack has no fault routes')
   const weekend = `${names.regular} Most games a team plays on the weekend in a week`
   await visit(stagePaths(ids).scheduler)
-  await pageHolds(web, 'SELECT SEASONS TO AUTO SCHEDULE.')
+  await pageHolds(web, 'Step 2: Select season schedule constraints')
   await ctx.checkpoint('scheduler-open', {
     expect: [{ text: 'Build schedule' }]
   })
@@ -104,14 +103,17 @@ async function venueAndFieldWindows(ctx: HarnessContext): Promise<void> {
   const venueId = must(ids.venue, 'venue')
   const fieldId = must(ids.field, 'Field 1')
   const venuePath = `/venues/${encodeURIComponent(venueId)}`
+  // The park is made with no date windows, which is open all day. The new
+  // period keeps the hours before it, so the venue is given its one undated
+  // window, every day off, as a venue saved with no hours held one.
+  await api(web, 'PUT', venuePath, {
+    defaultWindows: [{ from: '0001-01-01', hours: [] }]
+  })
   await visit(paths.venue)
-  await pageHolds(web, 'Time Windows')
-  await tapText(web, 'Add another time window')
-  await fillLabel(web, 'Year', '2027')
-  await web.m.tapOn({ css: '[aria-label^="Choose month:"]', timeout: 15000 })
-  await tapLabel(web, 'June')
-  await tapLabel(web, 'Choose 2027-06-01')
-  await tapText(web, 'Use date')
+  await pageHolds(web, 'Step 2: Date windows')
+  await tapText(web, 'Add date window')
+  await chooseRange(web.m, web.page, '2027-06-01')
+  await tapText(web, 'No end date')
   await pageHolds(web, 'Hours saved.')
   let venueWindows: VenueDetail['defaultWindows']
   await ctx.checkpoint('venue-period-added', {

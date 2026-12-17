@@ -7,11 +7,13 @@ import {
   type CheckedSeason,
   schedulingChecks
 } from './schedulingChecks'
+import { MAIN_FIELD } from './venues'
 
 const FIELD: CheckedField = {
   id: 'fld_one',
   name: 'Field 1',
   venueName: 'Demo Park',
+  byVenue: false,
   sizes: ['50/70'],
   startsOn: null,
   endsOn: null,
@@ -158,6 +160,23 @@ describe('schedulingChecks', () => {
       ).map(check => check.message)
     ).deep.equals([
       'Field 1 at Demo Park is open Apr 1 to Oct 31, not all of Demo Regular.'
+    ])
+    // A venue's only Main field is named by its venue alone.
+    expect(
+      schedulingChecks(
+        [season()],
+        [
+          {
+            ...FIELD,
+            name: MAIN_FIELD,
+            byVenue: true,
+            startsOn: '2027-04-01',
+            endsOn: '2027-10-31'
+          }
+        ]
+      ).map(check => check.message)
+    ).deep.equals([
+      'Demo Park is open Apr 1 to Oct 31, not all of Demo Regular.'
     ])
     expect(
       kinds(

@@ -1,5 +1,6 @@
 // The build end to end, the seeded generator and matchups, the polish, the
 // scores and the options, and the failures that replace the search.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <set>
@@ -66,6 +67,21 @@ TEST_CASE("names compare as localeCompare orders plain names") {
 TEST_CASE("scores: mixes, tallies, spacing and the comparison") {
   CHECK(compareScores({0, 0, 0, 0, 0, 0, 2}, {1, 0, 0, 0, 0, 0, 0}, kTrueOrder) == -1);
   CHECK(compareScores({0, 0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 1e-12}, kTrueOrder) == 0);
+  // A game on soft time is worse than any other fault but an unplaced game,
+  // in every order.
+  Score unplaced{};
+  unplaced[kUnplaced] = 1;
+  Score over{};
+  over[kBookedOver] = 1;
+  Score others;
+  others.fill(100);
+  others[kUnplaced] = others[kBookedOver] = 0;
+  CHECK(kTrueOrder.size() == kTerms);
+  for (const Order& order : kWeightings) {
+    CHECK(compareScores(over, others, order) == 1);
+    CHECK(compareScores(over, unplaced, order) == -1);
+    CHECK(std::set<int>(order.begin(), order.end()).size() == kTerms);
+  }
   const int counts[] = {1, 1};
   const int supply[] = {1, 3};
   CHECK(mixDeviation(counts, 2, 2, supply, 4) == doctest::Approx(0.5));
@@ -112,6 +128,275 @@ TEST_CASE("placing from given slots: the polish keeps every game, and a slot tha
   CHECK_THROWS_AS(placeFrom(*context, {stray}, {nullptr}, 5, kTrueOrder), Failure);
 }
 
+namespace {
+
+const std::vector<int> kEveryDay{0, 1, 2, 3, 4, 5, 6};
+
+struct Open {
+  std::string date;
+  std::string start;
+  std::string end;
+};
+
+// Hawks against Owls, `games` times, in these openings of the field only:
+// 90 minutes fit one game, 190 two.
+Run openings(const std::vector<Open>& open, int games = 1) {
+  Run run;
+  run.seasons[0].participants = {"tem_hawks", "tem_owls"};
+  run.seasons[0].regularGames = games;
+  run.seasons[0].windows.clear();
+  for (const Open& each : open)
+    run.seasons[0].windows.push_back(
+        {each.date, each.date, {{kEveryDay, each.start, each.end}}});
+  run.fields[0].hours = {{kEveryDay, "08:00", "21:00"}};
+  return run;
+}
+
+// The Saturday, 08:00 to 09:30 in Chicago, and a weekday evening after it.
+const Open kSaturday{"2027-03-06", "08:00", "09:30"};
+const Open kWednesday{"2027-03-10", "17:30", "19:00"};
+const Open kFriday{"2027-03-12", "17:30", "19:00"};
+const int64_t kSaturdayStart = fixtures::at("2027-03-06T14:00:00Z");
+const int64_t kSaturdayEnd = fixtures::at("2027-03-06T15:30:00Z");
+
+const Slot* slotAt(const SeasonContext& season, int64_t start) {
+  for (const Slot& slot : season.slots)
+    if (slot.start == start) return &slot;
+  FAIL("no slot then");
+  return nullptr;
+}
+
+// Hawks against Owls in each of the slots given (0: in none), polished by
+// every weighting from several seeds: each answer, or none where a slot
+// breaks a hard rule.
+std::vector<std::optional<Placement>> polished(const RunContext& context,
+                                               const std::vector<int64_t>& starts) {
+  const Input& input = *context.input;
+  std::vector<Matchup> games;
+  std::vector<const Slot*> slots;
+  for (const int64_t start : starts) {
+    games.push_back({"g" + std::to_string(games.size()), "sea_demo", input.teams.find("tem_hawks"),
+                     input.teams.find("tem_owls"), false});
+    slots.push_back(start == 0 ? nullptr : slotAt(context.seasons[0], start));
+  }
+  std::vector<std::optional<Placement>> out;
+  for (uint32_t seed = 1; seed <= 4; ++seed)
+    for (const Order& order : kWeightings)
+      out.push_back(placeFrom(context, games, slots, seed, order));
+  return out;
+}
+
+// When each game of the build's first option starts.
+std::vector<std::string> startsOf(const json::Value& built) {
+  std::vector<std::string> out;
+  for (const json::Value& game : fixtures::games(built))
+    out.push_back(fixtures::text(game.find("startAt")));
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+// The games the build's first option places over soft bookings.
+int bookedOver(const json::Value& built) {
+  const auto& options = built.find("options")->array;
+  REQUIRE(!options.empty());
+  return static_cast<int>(options[0].find("score")->array[kBookedOver].number);
+}
+
+}  // namespace
+
+TEST_CASE("a soft booking marks its field time and leaves it open; its teams and head coach stay held") {
+  Run run;
+  run.headCoaches = {{"tem_owls", "coach"}, {"tem_outside", "coach"}};
+  run.bookings = {{"fld_one", {"tem_hawks", "tem_outside"}, false,
+                   fixtures::at("2027-03-13T17:00:00Z"), fixtures::at("2027-03-13T18:00:00Z")}};
+  // Another size, so the switch time counts too.
+  run.bookings[0].size = "46/60";
+  const auto hardly = fixtures::context(run);
+  run.bookings[0].soft = true;
+  const auto softly = fixtures::context(run);
+  run.bookings[0].managerOnly = true;
+  const auto managers = fixtures::context(run);
+  run.bookings.clear();
+  const auto unbooked = fixtures::context(run);
+  const SeasonContext& hard = hardly->seasons[0];
+  const SeasonContext& soft = softly->seasons[0];
+  const SeasonContext& none = unbooked->seasons[0];
+  CHECK(soft.hasSoft);
+  CHECK(!hard.hasSoft);
+  CHECK(!none.hasSoft);
+  CHECK(!managers->seasons[0].hasSoft);
+  REQUIRE(soft.slots.size() == hard.slots.size());
+  int over = 0;
+  for (size_t i = 0; i < soft.slots.size(); ++i) {
+    CAPTURE(i);
+    CHECK(soft.fieldFree[i] == 1);
+    CHECK(hard.fieldSoft[i] == 0);
+    // Soft exactly where the same booking, hard, keeps every game out.
+    CHECK(soft.fieldSoft[i] == 1 - hard.fieldFree[i]);
+    over += soft.fieldSoft[i];
+  }
+  CHECK(over > 0);
+  const Slot* held = slotAt(soft, fixtures::at("2027-03-13T17:00:00Z"));
+  for (const auto& [team, busy] : std::vector<std::pair<const char*, uint8_t>>{
+           {"tem_hawks", kBusy}, {"tem_owls", kManagerBusy}, {"tem_foxes", kFree}}) {
+    const int id = softly->input->teams.find(team);
+    CHECK(*soft.freeOf(id) == *hard.freeOf(id));
+    CHECK((*soft.freeOf(id))[held->index] == busy);
+  }
+  // The capacity counts soft time as open.
+  CHECK(fieldCapacity(*softly, soft) == fieldCapacity(*unbooked, none));
+  CHECK(fieldCapacity(*hardly, hard) < fieldCapacity(*unbooked, none));
+}
+
+TEST_CASE("the polish takes a game off soft time where there is free time, and never puts one there") {
+  Run run = openings({kSaturday, kWednesday});
+  run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
+  const auto context = fixtures::context(run);
+  REQUIRE(context->seasons[0].slots.size() == 2);
+  const int64_t evening = context->seasons[0].slots[1].start;
+  // The season prefers weekends: the free weekday still comes first.
+  for (const int64_t given : {kSaturdayStart, evening})
+    for (const auto& placed : polished(*context, {given})) {
+      REQUIRE(placed);
+      REQUIRE(placed->slots[0] != nullptr);
+      CHECK(placed->slots[0]->start == evening);
+      CHECK(placed->score[kBookedOver] == 0);
+      CHECK(placed->score[kPreference] == 2);
+    }
+
+  // A game with no slot yet goes to free time too.
+  run.seasons[0].windows = openings({kSaturday, kWednesday, kFriday}).seasons[0].windows;
+  for (const auto& placed : polished(*fixtures::context(run), {evening, 0})) {
+    REQUIRE(placed);
+    CHECK(placed->score[kUnplaced] == 0);
+    CHECK(placed->score[kBookedOver] == 0);
+  }
+
+  // A second game the same day, only if necessary, comes before soft time.
+  Run twice = openings({{"2027-03-06", "08:00", "11:10"}, {"2027-03-13", "08:00", "09:30"}}, 2);
+  const int64_t later = fixtures::at("2027-03-13T14:00:00Z");
+  twice.bookings = {fixtures::softly(later, later + 90 * 60'000)};
+  for (const auto& placed : polished(*fixtures::context(twice), {kSaturdayStart, later})) {
+    REQUIRE(placed);
+    CHECK(placed->score[kUnplaced] == 0);
+    CHECK(placed->score[kBookedOver] == 0);
+    CHECK(placed->score[kDoubleheaders] == 2);
+  }
+
+  // Soft and free time in one morning: the free part of it.
+  Run morning = openings({{"2027-03-06", "08:00", "12:00"}});
+  morning.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
+  for (const auto& placed : polished(*fixtures::context(morning), {kSaturdayStart})) {
+    REQUIRE(placed);
+    CHECK(placed->score[kBookedOver] == 0);
+    CHECK(placed->slots[0]->start >= kSaturdayEnd + 10 * 60'000);
+  }
+}
+
+TEST_CASE("the polish books over a soft booking only when no free time is left, a hard one never") {
+  // Two games, and free time for one: the other placed on soft time, or
+  // given no slot yet.
+  Run run = openings({kSaturday, kWednesday});
+  run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
+  const auto soft = fixtures::context(run);
+  const int64_t evening = soft->seasons[0].slots[1].start;
+  for (const int64_t given : {kSaturdayStart, int64_t{0}})
+    for (const auto& placed : polished(*soft, {evening, given})) {
+      REQUIRE(placed);
+      CHECK(placed->score[kUnplaced] == 0);
+      CHECK(placed->score[kBookedOver] == 1);
+    }
+  run.bookings[0].soft = false;
+  const auto hard = fixtures::context(run);
+  for (const auto& placed : polished(*hard, {evening, kSaturdayStart})) CHECK(!placed);
+  for (const auto& placed : polished(*hard, {evening, 0})) {
+    REQUIRE(placed);
+    CHECK(placed->score[kUnplaced] == 1);
+    CHECK(placed->score[kBookedOver] == 0);
+    for (const Slot* slot : placed->slots)
+      if (slot != nullptr) CHECK(slot->start == evening);
+  }
+  // A soft booking's teams and head coach keep the game off its time.
+  run.bookings[0].soft = true;
+  run.headCoaches = {{"tem_owls", "coach"}, {"tem_outside", "coach"}};
+  for (const char* team : {"tem_hawks", "tem_outside"}) {
+    CAPTURE(team);
+    run.bookings[0].teams = {team};
+    const auto held = fixtures::context(run);
+    for (const auto& placed : polished(*held, {evening, kSaturdayStart})) CHECK(!placed);
+    for (const auto& placed : polished(*held, {evening, 0})) {
+      REQUIRE(placed);
+      CHECK(placed->score[kUnplaced] == 1);
+    }
+  }
+}
+
+TEST_CASE("no option books over more games than the first, or places fewer") {
+  const auto context = fixtures::context(openings({kSaturday, kWednesday, kFriday}));
+  const std::vector<Slot>& slots = context->seasons[0].slots;
+  REQUIRE(slots.size() == 3);
+  // One game each, all in different slots, so only the scores decide.
+  std::vector<Placement> candidates(3);
+  for (size_t i = 0; i < candidates.size(); ++i) candidates[i].slots = {&slots[i]};
+  candidates[2].score[kPreference] = 2;
+  const auto chosen = [&candidates] {
+    std::vector<size_t> out;
+    for (const Placement* option : chooseOptions(candidates))
+      out.push_back(static_cast<size_t>(option - candidates.data()));
+    return out;
+  };
+  CHECK(chosen() == std::vector<size_t>{0, 1, 2});
+  for (const int term : {kBookedOver, kUnplaced}) {
+    CAPTURE(term);
+    candidates[1].score = {};
+    candidates[1].score[term] = 1;
+    CHECK(chosen() == std::vector<size_t>{0, 2});
+  }
+  // As many as the first are no reason to leave one out.
+  for (Placement& candidate : candidates) candidate.score[kBookedOver] = 4;
+  candidates[1].score[kUnplaced] = 0;
+  CHECK(chosen() == std::vector<size_t>{0, 1, 2});
+}
+
+TEST_CASE("the build books over a soft booking only when no free time is left, a hard one never") {
+  // Free time on a day the season does not prefer, then a doubleheader.
+  Run run = openings({kSaturday, kWednesday});
+  run.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
+  const auto preferred = fixtures::build(run);
+  CHECK(startsOf(preferred) == std::vector<std::string>{"2027-03-10T23:30:00.000Z"});
+  CHECK(bookedOver(preferred) == 0);
+  Run twice = openings({{"2027-03-06", "08:00", "11:10"}, {"2027-03-13", "08:00", "09:30"}}, 2);
+  const int64_t later = fixtures::at("2027-03-13T14:00:00Z");
+  twice.bookings = {fixtures::softly(later, later + 90 * 60'000)};
+  const auto doubled = fixtures::build(twice);
+  CHECK(startsOf(doubled) ==
+        std::vector<std::string>{"2027-03-06T14:00:00.000Z", "2027-03-06T15:40:00.000Z"});
+  CHECK(bookedOver(doubled) == 0);
+
+  // None free: over it, at the full count. Hard, the run is blocked.
+  Run only = openings({kSaturday});
+  only.bookings = {fixtures::softly(kSaturdayStart, kSaturdayEnd)};
+  const auto over = fixtures::build(only);
+  REQUIRE(over.find("blocking")->isNull());
+  CHECK(startsOf(over) == std::vector<std::string>{"2027-03-06T14:00:00.000Z"});
+  CHECK(bookedOver(over) == 1);
+  CHECK(fixtures::regular(over) == 1);
+  CHECK(over.find("options")->array[0].find("unmet")->array.empty());
+  only.bookings[0].soft = false;
+  const auto blocked = fixtures::build(only);
+  CHECK(blocked.find("options")->array.empty());
+  CHECK(fixtures::text(blocked.find("blocking")->find("rule")) == "capacity");
+
+  // Its teams and their head coach are held all the same.
+  only.bookings[0].soft = true;
+  only.bookings[0].teams = {"tem_hawks"};
+  CHECK(fixtures::build(only).find("options")->array.empty());
+  only.bookings[0].teams = {"tem_outside"};
+  CHECK(bookedOver(fixtures::build(only)) == 1);
+  only.headCoaches = {{"tem_owls", "coach"}, {"tem_outside", "coach"}};
+  CHECK(fixtures::build(only).find("options")->array.empty());
+}
+
 TEST_CASE("the build: options, fairness, reasons and unmet lines in the result") {
   Run run;
   run.seasons[0].participants = {"tem_hawks", "tem_owls", "tem_foxes", "tem_bears",
@@ -134,7 +419,7 @@ TEST_CASE("the build: options, fairness, reasons and unmet lines in the result")
   REQUIRE(options.size() == 3);
   CHECK(options[0].find("reasons")->array.empty());
   CHECK(!options[1].find("reasons")->array.empty());
-  CHECK(options[0].find("score")->array.size() == 7);
+  CHECK(options[0].find("score")->array.size() == 8);
   const auto& fairness = options[0].find("fairness")->array;
   CHECK(fairness.size() == 7);
   for (const auto& row : fairness)
@@ -343,6 +628,45 @@ TEST_CASE("occupancy: fixed games on no run field, size switches and manager-onl
   DayBuckets buckets;
   buckets.remove({1, 0, 10, -1, -1});
   CHECK(buckets.near(0).empty());
+}
+
+TEST_CASE("season closures reserve participants without occupying their coach or field") {
+  Run run;
+  run.headCoaches = {{"tem_hawks", "coach"}, {"tem_owls", "coach"}};
+  const auto start = fixtures::at("2027-03-13T14:00:00Z");
+  run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false}};
+  const auto context = fixtures::context(run);
+  const auto& season = context->seasons[0];
+  Occupancy occupancy(*context);
+  const auto slot = std::find_if(season.slots.begin(), season.slots.end(),
+                                 [&](const Slot& value) { return value.start == start; });
+  REQUIRE(slot != season.slots.end());
+  CHECK(occupancy.fieldFits(season, *slot));
+  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_hawks"), *slot) == kBusy);
+  CHECK(occupancy.teamAvailability(season, context->input->teams.find("tem_owls"), *slot) == kFree);
+}
+
+TEST_CASE("a season closure holds its participant only on fields in the booking's zone") {
+  Run run;
+  auto utc = run.fields.front();
+  utc.id = "fld_east";
+  utc.timezone = "UTC";
+  run.fields.push_back(utc);
+  run.seasons.front().fieldIds.push_back(utc.id);
+  const auto start = fixtures::at("2027-03-06T15:00:00Z");
+  run.bookings = {{"", {"tem_hawks"}, false, start, start + 3600000, false, "America/Chicago"}};
+  const auto context = fixtures::context(run);
+  const auto& season = context->seasons[0];
+  Occupancy occupancy(*context);
+  const int hawks = context->input->teams.find("tem_hawks");
+  int checked = 0;
+  for (const Slot& slot : season.slots) {
+    if (slot.start != start) continue;
+    CHECK(occupancy.teamAvailability(season, hawks, slot) ==
+          (slot.field == context->input->fieldNames.find(utc.id) ? kFree : kBusy));
+    ++checked;
+  }
+  CHECK(checked == 2);
 }
 
 TEST_CASE("cancel: a build asked to stop answers the canceled failure") {

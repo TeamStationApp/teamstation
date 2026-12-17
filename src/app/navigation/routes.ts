@@ -92,8 +92,6 @@ export type CreationRoute =
       kind: 'team' | 'league'
       id: string
     } & SettingsContext)
-  /** A season's date range, set from its settings. */
-  | { name: 'seasonTimeFrame'; kind: 'season'; id: string }
   /** A season's or a team's Playing Time Rules, set from its settings. */
   | { name: 'playingTimeRules'; kind: 'season' | 'team'; id: string }
   | { name: 'nodeAdministration' }
@@ -133,13 +131,22 @@ export type CreationRoute =
   | { name: 'autoScheduler'; leagueId: string }
   | { name: 'fieldManager'; leagueId: string }
   /** One season of a league's next schedule. */
+  | { name: 'seasonPractices'; leagueId: string; seasonId: string }
   | { name: 'scheduleSeason'; leagueId: string; seasonId: string }
   /** A preview of a league's schedule. */
+  | { name: 'practicePreview'; leagueId: string; previewId: string }
   | { name: 'schedulePreview'; leagueId: string; previewId: string }
   /** A venue in the registry, or a Google place not yet in it. */
-  | { name: 'venue'; venueId: string }
-  | { name: 'venuePlace'; placeId: string }
-  | { name: 'venueField'; venueId: string; fieldId: string }
+  | { name: 'venue'; venueId: string; leagueId?: string }
+  | { name: 'venuePlace'; placeId: string; leagueId?: string }
+  | { name: 'venueField'; venueId: string; fieldId: string; leagueId?: string }
+  /** One league's times for a field: its own screen, opened from the field's list. */
+  | {
+      name: 'leagueFieldTimes'
+      venueId: string
+      fieldId: string
+      leagueId: string
+    }
 
 export function isCreationRoute(route: {
   name: string
@@ -164,7 +171,6 @@ export function isCreationRoute(route: {
     'group',
     'groupSettings',
     'groupLocation',
-    'seasonTimeFrame',
     'playingTimeRules',
     'groupAddPeople',
     'groupInvites',
@@ -179,11 +185,14 @@ export function isCreationRoute(route: {
     'gameSettings',
     'autoScheduler',
     'fieldManager',
+    'seasonPractices',
     'scheduleSeason',
+    'practicePreview',
     'schedulePreview',
     'venue',
     'venuePlace',
-    'venueField'
+    'venueField',
+    'leagueFieldTimes'
   ].includes(route.name)
 }
 function groupKind(value: string | null | undefined): value is GroupKind {
@@ -384,6 +393,13 @@ function peopleRoute(
   return { name: 'league', leagueId: id }
 }
 
+/** Public venue links carry a league only when opened in a league’s scheduler. */
+export function venueLeagueContext(leagueId?: string | null): {
+  leagueId?: string
+} {
+  return leagueId == null || leagueId === '' ? {} : { leagueId }
+}
+
 /** `/games/g1?video=v1&t=734` → the game, the video, and where in it. */
 export function parseRoute(path: string, search = ''): Route {
   if (path === '/node') return { name: 'nodeAdministration' }
@@ -529,10 +545,10 @@ export function parseRoute(path: string, search = ''): Route {
           return { name: 'teamAddPlayer', kind: id, id: groupId, ...context }
         if (parts[4] === 'location' && id !== 'season')
           return { name: 'groupLocation', kind: id, id: groupId, ...context }
-        if (parts[4] === 'time-frame' && id === 'season')
-          return { name: 'seasonTimeFrame', kind: 'season', id: groupId }
         if (parts[4] === 'playing-time' && id !== 'league')
           return { name: 'playingTimeRules', kind: id, id: groupId }
+        // An address with no page of its own opens the settings: a season's
+        // `time-frame`, still linked by older apps, is a row there.
         return { name: 'groupSettings', kind: id, id: groupId, ...context }
       }
       if (parts[3] === 'scheduler' && id === 'league')
@@ -540,13 +556,21 @@ export function parseRoute(path: string, search = ''): Route {
           ? { name: 'fieldManager', leagueId: groupId }
           : parts[4] === 'seasons' && parts[5] != null && parts[5] !== ''
             ? {
-                name: 'scheduleSeason',
+                name:
+                  parts[6] === 'practices'
+                    ? 'seasonPractices'
+                    : 'scheduleSeason',
                 leagueId: groupId,
                 seasonId: decodeURIComponent(parts[5])
               }
-            : parts[4] === 'previews' && parts[5] != null && parts[5] !== ''
+            : (parts[4] === 'previews' || parts[4] === 'practice-previews') &&
+                parts[5] != null &&
+                parts[5] !== ''
               ? {
-                  name: 'schedulePreview',
+                  name:
+                    parts[4] === 'practice-previews'
+                      ? 'practicePreview'
+                      : 'schedulePreview',
                   leagueId: groupId,
                   previewId: decodeURIComponent(parts[5])
                 }
@@ -683,19 +707,40 @@ export function parseRoute(path: string, search = ''): Route {
             ? undefined
             : whenOf(query.get('when'), 'past')
       }
-    case 'venues':
+    case 'venues': {
+      const context = venueLeagueContext(query.get('leagueId'))
       if (id == null) return { name: 'home' }
       if (id === 'place')
         return parts[2] == null
           ? { name: 'home' }
-          : { name: 'venuePlace', placeId: decodeURIComponent(parts[2]) }
+          : {
+              name: 'venuePlace',
+              placeId: decodeURIComponent(parts[2]),
+              ...context
+            }
+      // A league's own times for a field, read ahead of the field it is on,
+      // whose branch takes any longer address too.
+      if (
+        parts[2] === 'fields' &&
+        parts[3] != null &&
+        parts[4] === 'leagues' &&
+        parts[5] != null
+      )
+        return {
+          name: 'leagueFieldTimes',
+          venueId: decodeURIComponent(id),
+          fieldId: decodeURIComponent(parts[3]),
+          leagueId: decodeURIComponent(parts[5])
+        }
       if (parts[2] === 'fields' && parts[3] != null)
         return {
           name: 'venueField',
           venueId: decodeURIComponent(id),
-          fieldId: decodeURIComponent(parts[3])
+          fieldId: decodeURIComponent(parts[3]),
+          ...context
         }
-      return { name: 'venue', venueId: decodeURIComponent(id) }
+      return { name: 'venue', venueId: decodeURIComponent(id), ...context }
+    }
     case 'leagues':
       if (id == null) return { name: 'home' }
       if (parts[2] != null) return peopleRoute('league', id, parts)
@@ -933,24 +978,33 @@ export function routePath(route: Route): string {
       return settingsChildPath(route, 'add-player')
     case 'groupLocation':
       return settingsChildPath(route, 'location')
-    case 'seasonTimeFrame':
-      return settingsChildPath(route, 'time-frame')
     case 'playingTimeRules':
       return settingsChildPath(route, 'playing-time')
     case 'autoScheduler':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler`
     case 'fieldManager':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/fields`
+    case 'seasonPractices':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}/practices`
     case 'scheduleSeason':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/seasons/${encodeURIComponent(route.seasonId)}`
+    case 'practicePreview':
+      return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/practice-previews/${encodeURIComponent(route.previewId)}`
     case 'schedulePreview':
       return `/groups/league/${encodeURIComponent(route.leagueId)}/scheduler/previews/${encodeURIComponent(route.previewId)}`
     case 'venue':
-      return `/venues/${encodeURIComponent(route.venueId)}`
     case 'venuePlace':
-      return `/venues/place/${encodeURIComponent(route.placeId)}`
-    case 'venueField':
-      return `/venues/${encodeURIComponent(route.venueId)}/fields/${encodeURIComponent(route.fieldId)}`
+    case 'venueField': {
+      const path =
+        route.name === 'venuePlace'
+          ? `/venues/place/${encodeURIComponent(route.placeId)}`
+          : `/venues/${encodeURIComponent(route.venueId)}${route.name === 'venueField' ? '/fields/' + encodeURIComponent(route.fieldId) : ''}`
+      return route.leagueId == null
+        ? path
+        : `${path}?leagueId=${encodeURIComponent(route.leagueId)}`
+    }
+    case 'leagueFieldTimes':
+      return `/venues/${encodeURIComponent(route.venueId)}/fields/${encodeURIComponent(route.fieldId)}/leagues/${encodeURIComponent(route.leagueId)}`
     case 'groupLink':
       return `/groups/${route.kind}/${encodeURIComponent(route.id)}/link?target=${route.targetKind}&relationship=${route.relationship}&direction=${route.direction}`
     case 'createGroup': {

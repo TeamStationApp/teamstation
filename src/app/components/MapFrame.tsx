@@ -32,9 +32,9 @@ const realReadyTimer: ReadyTimer = {
  *
  * The frame says when it is ready and is sent the document. One that has not
  * said so within `readyMs` of starting gives way to the panel, but goes on
- * loading beneath it, so a slow connection still gets its map. A document may
- * rewrite itself after that, as Google's falls back to Leaflet, and is left to
- * it: only a remount, from Retry in either panel, restarts the frame.
+ * loading beneath it, so a slow connection still gets its map. What a document
+ * does after that, as Google's telling its host it cannot draw, is left to it
+ * and its host: only a remount, from Retry in either panel, restarts the frame.
  */
 export function MapFrame({
   html,

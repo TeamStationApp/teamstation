@@ -334,7 +334,11 @@ export function Screen(props: ScreenProps): React.ReactElement {
       // there is nothing to scroll and no blank area to tap, and the control
       // you need is behind it. `handled` above is deliberately kept, so a tap
       // still reaches a button first time; this covers everything else.
-      keyboardDismissMode="on-drag"
+      // Not in a browser, whose keyboard has its own way down: there
+      // react-native-web blurs the focused field on every scroll, the
+      // browser's own included, so a field reached by Tab or `focus()` below
+      // the fold lost the focus as the page scrolled it into view.
+      keyboardDismissMode={Platform.OS === 'web' ? 'none' : 'on-drag'}
       // And the keyboard insets the content rather than covering it. iOS does
       // that for a scroll view when asked and not otherwise; Android resizes
       // the window instead, which `adjustResize` in the manifest already asks

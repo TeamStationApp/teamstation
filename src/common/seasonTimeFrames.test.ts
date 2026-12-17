@@ -1,3 +1,5 @@
+import { mock } from 'node:test'
+
 import { expect } from 'chai'
 import { describe, it } from 'mocha'
 
@@ -38,6 +40,29 @@ describe('reference season time frames', () => {
     expect(formatDateRange(null, null)).equals('Time frame not set')
     expect(formatDateRange('2027-12-31', '2027-12-31')).includes('Dec 31, 2027')
     expect(formatDateRange('2027-12-31', '2028-01-01')).includes('Jan 1, 2028')
+  })
+  it('writes a range in English whatever the device’s own language, as the dates beside it are', () => {
+    // A device set to British English would write `1 Mar 2027` here.
+    const british = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'UTC',
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric'
+    })
+    const device = mock.method(
+      Date.prototype,
+      'toLocaleDateString',
+      function (this: Date) {
+        return british.format(this)
+      }
+    )
+    try {
+      expect(formatDateRange('2027-03-01', '2027-05-31')).equals(
+        'Mar 1, 2027 – May 31, 2027'
+      )
+    } finally {
+      device.mock.restore()
+    }
   })
   it('names a season by its time frame whenever dates match a preset, including leap-year winters', () => {
     expect(seasonPeriodLabel('2026-03-01', '2026-05-31')).equals('Spring 2026')

@@ -9,6 +9,7 @@ import {
 } from '../../common/seasonScheduling'
 import { fieldSizeLabel } from '../../common/venues'
 import { useBreakpoint, WideTable } from '../components'
+import { BluePillButton } from '../components/BluePillButton'
 import { CheckBox } from '../components/CheckRow'
 import {
   isNumberColumn,
@@ -20,6 +21,7 @@ import {
   type VerticalToggleOption
 } from '../components/VerticalToggle'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { changesNotSent } from './ScheduleSendSheet'
 
 type TextInputInstance = React.ComponentRef<typeof TextInput>
 
@@ -50,6 +52,13 @@ export function teamsLabel(season: SetupSeason): string {
     ? teams
     : `${teams} and ${season.exhibitionTeams} exhibition ${season.exhibitionTeams === 1 ? 'team' : 'teams'}`
 }
+
+/**
+ * The Constraints column's width. Its head, CONSTRAINTS, is about 79 px at
+ * the header's 0.75 rem; with the cell's padding it needs 91 px, so the next
+ * quarter rem up.
+ */
+const CONSTRAINTS_WIDTH_REM = 5.75
 
 export const GRID_COLUMNS: Column[] = [
   {
@@ -165,9 +174,10 @@ export interface SeasonScheduleGridHandle {
 
 /**
  * One row per chosen season and a column per setting, wider than a phone,
- * so it scrolls sideways beside the season names, which stay put. The number
- * columns are edited in place, like a spreadsheet's cells; tapping any other
- * cell opens that value's editor, and tapping a name opens the season's page.
+ * so it scrolls sideways beside the season names, which stay put. Each row's
+ * Set opens the season's constraints. The number columns are edited in
+ * place, like a spreadsheet's cells; tapping any other cell opens that
+ * value's editor, and tapping a name opens the season's page.
  */
 export function SeasonScheduleGrid({
   seasons,
@@ -193,7 +203,7 @@ export function SeasonScheduleGrid({
     column: NumberColumn,
     value: number
   ) => Promise<string | null>
-  /** Opens the season's other constraints. */
+  /** Opens the season's constraints. */
   onOpenSeason: (seasonId: string) => void
   /** Opens the season's own page. */
   onOpenSeasonPage: (seasonId: string) => void
@@ -226,6 +236,7 @@ export function SeasonScheduleGrid({
   // level with its cells.
   const head = [styles.row, styles.head]
   const row = [styles.row, styles.body]
+  const constraintsWidth = { width: theme.rem(CONSTRAINTS_WIDTH_REM) }
   return (
     <View style={styles.card} testID="season-schedule-grid">
       <View style={styles.table}>
@@ -248,6 +259,9 @@ export function SeasonScheduleGrid({
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${season.name}`}
+                accessibilityHint={
+                  changesNotSent(season) ? 'Changes not sent' : undefined
+                }
                 style={({ pressed }) => [
                   styles.nameLink,
                   pressed && styles.pressed
@@ -262,6 +276,9 @@ export function SeasonScheduleGrid({
                 >
                   {season.name}
                 </Text>
+                {changesNotSent(season) && (
+                  <Text style={styles.sendStatus}>Changes not sent</Text>
+                )}
               </Pressable>
             </View>
           ))}
@@ -269,6 +286,9 @@ export function SeasonScheduleGrid({
         <View style={styles.cells}>
           <WideTable>
             <View style={head}>
+              <Text style={[styles.cell, styles.headText, constraintsWidth]}>
+                Constraints
+              </Text>
               {GRID_COLUMNS.map(column => (
                 <Text
                   key={column.id}
@@ -281,14 +301,22 @@ export function SeasonScheduleGrid({
                   {column.title}
                 </Text>
               ))}
-              <Text
-                style={[styles.cell, styles.headText, { width: theme.rem(10) }]}
-              >
-                Other Constraints
-              </Text>
             </View>
             {seasons.map(season => (
               <View key={season.id} style={row}>
+                <View
+                  testID={`grid-constraints-${season.id}`}
+                  style={[styles.cell, constraintsWidth]}
+                >
+                  <BluePillButton
+                    compact
+                    label="Set"
+                    accessibilityLabel={`${season.name}: Set constraints`}
+                    onPress={() => {
+                      onOpenSeason(season.id)
+                    }}
+                  />
+                </View>
                 {GRID_COLUMNS.map(column => {
                   const value = column.value(season)
                   const width = { width: theme.rem(column.widthRem) }
@@ -351,16 +379,6 @@ export function SeasonScheduleGrid({
                     </Pressable>
                   )
                 })}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`${season.name}: Change other constraints`}
-                  style={[styles.cell, { width: theme.rem(10) }]}
-                  onPress={() => {
-                    onOpenSeason(season.id)
-                  }}
-                >
-                  <Text style={[styles.value, styles.link]}>Change</Text>
-                </Pressable>
               </View>
             ))}
           </WideTable>
@@ -421,6 +439,11 @@ const getStyles = cacheStyles((theme: Theme) => ({
   seasonName: {
     fontFamily: theme.semiBoldTextFont,
     fontSize: theme.rem(1)
+  },
+  sendStatus: {
+    fontFamily: theme.regularTextFont,
+    fontSize: theme.rem(0.75),
+    color: theme.secondaryTextColor
   },
   name: { paddingHorizontal: theme.rem(1) },
   cell: {

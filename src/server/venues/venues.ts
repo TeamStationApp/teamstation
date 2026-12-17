@@ -1,5 +1,6 @@
 import { type Kysely, type Selectable, sql } from 'kysely'
 
+import { asTimedBlackouts, type TimedBlackout } from '../../common/blackouts'
 import {
   badRequest,
   conflict,
@@ -7,25 +8,27 @@ import {
   unavailable,
   unsupportedMedia
 } from '../../common/errors'
-import { periodOn } from '../../common/fieldAvailability'
+import { periodOn, weekWindows } from '../../common/fieldAvailability'
 import { gameCalendarDay } from '../../common/gameTime'
 import { calendarDateText } from '../../common/groupCreation'
 import { makeId } from '../../common/ids'
 import {
   asWeeklyHours,
+  byLeagueName,
   type FieldChanges,
   type FieldSize,
+  MAIN_FIELD,
   type PhotoUpload,
   type VenueChanges,
   type VenueDetail,
   type VenueField,
   type VenueSummary,
+  type VenueUse,
   type WeekdayHours
 } from '../../common/venues'
 import {
   asWindowPeriods,
   LEGACY_WINDOW_START,
-  weeklyWindow,
   type WindowPeriod
 } from '../../common/windowPeriods'
 import { adminScopes } from '../access'
@@ -48,16 +51,21 @@ import { spaceConfigured } from '../media/spacesHls'
 import { notifyGameChange } from '../socket/gameChanges'
 import { noteScopeChange } from '../socket/syncRevision'
 import { asPictureBody } from '../teams/storeTeamPictures'
+import { ensureMainField } from './mainFields'
+import { occupancy } from './occupancy'
 import {
   type ClaimRow,
   decideClaim,
   describeClaims,
   endClaim,
   fileClaim,
+  hasMaturedClaim,
+  leagueNames,
   liveClaims,
   ownershipOf,
   requireVenueEditor,
   settleClaims,
+  venueOwnership,
   venueRights
 } from './ownership'
 import { noticeClaimDecided, noticeClaimFiled } from './venueNotices'
@@ -146,6 +154,7 @@ export function fieldOf(
           : hoursOf(row.hours),
     windows,
     blackouts: datesOf(row.blackouts),
+    timedBlackouts: asTimedBlackouts(row.timed_blackouts ?? []),
     photoUrl: imageUrl(media.space, row.photo_path, 640),
     photoLargeUrl: imageUrl(media.space, row.photo_path, 1280)
   }
@@ -159,6 +168,7 @@ export function venueDefaults(
   defaultWindows: WindowPeriod[]
   defaultHours: WeekdayHours[]
   defaultBlackouts: string[]
+  defaultTimedBlackouts: TimedBlackout[]
   timezone: string
 } {
   const defaultWindows = asWindowPeriods(row.default_windows)
@@ -169,21 +179,30 @@ export function venueDefaults(
         : hoursIn(defaultWindows, today),
     defaultWindows,
     defaultBlackouts: datesOf(row.default_blackouts),
+    defaultTimedBlackouts: asTimedBlackouts(row.default_timed_blackouts ?? []),
     timezone: row.timezone
   }
 }
 
 /**
  * Settles the venue's matured claims and tells their leagues, before
- * anything reads or changes the venue.
+ * anything reads or changes the venue. Writing a claim down can end a
+ * league's keeping of the fields' times, which `settleClaims` freezes, and
+ * changes who owns the venue, which its fields' warnings follow, so it all
+ * runs in one transaction under the venue's key. A plain read first, so a
+ * venue with nothing to settle takes no lock.
  */
-async function settle(
+export async function settle(
   db: Kysely<Database>,
   venueId: string,
   clock: Clock
 ): Promise<void> {
-  for (const claim of await settleClaims(db, venueId, clock))
-    await noticeClaimDecided(db, claim, false)
+  if (!(await hasMaturedClaim(db, venueId, clock))) return
+  await atomic(db, async trx => {
+    await lockKeys(trx, [`venue:${venueId}`])
+    for (const claim of await settleClaims(trx, venueId, clock))
+      await noticeClaimDecided(trx, claim, false)
+  })
 }
 
 async function venueRow(
@@ -207,9 +226,7 @@ export async function venueDetail(
   services: VenueServices
 ): Promise<VenueDetail> {
   const clock = services.clock ?? realClock
-  await atomic(db, async trx => {
-    await settle(trx, venueId, clock)
-  })
+  await settle(db, venueId, clock)
   const venue = await venueRow(db, venueId)
   const today = venueToday(venue, clock)
   const fields = await db
@@ -225,6 +242,10 @@ export async function venueDetail(
     await liveClaims(db, [venueId]),
     clock
   )
+  let users: string[] = []
+  const rights = await venueRights(db, actor, venueId, clock, leagueIds => {
+    users = leagueIds
+  })
   return {
     id: venue.id,
     placeId: venue.google_place_id,
@@ -237,9 +258,47 @@ export async function venueDetail(
     owners,
     claims,
     fields: fields.map(field => fieldOf(field, services.media, today)),
-    rights: await venueRights(db, actor, venueId, clock),
-    map: mapAt(venue, services)
+    rights,
+    map: mapAt(venue, services),
+    uses: await venueUses(
+      db,
+      users,
+      fields.map(field => field.id)
+    )
   }
+}
+
+/**
+ * Each league's use of a venue it does not own, by the league's name: the
+ * venue's live fields (`fieldIds`, in the venue's order) listed in its added
+ * fields or its run's chosen fields, the two lists its setup takes a field
+ * from besides the seasons' own choices.
+ */
+export async function venueUses(
+  db: Kysely<Database>,
+  leagueIds: string[],
+  fieldIds: string[]
+): Promise<VenueUse[]> {
+  if (leagueIds.length === 0) return []
+  const setups = await db
+    .selectFrom('league_schedule_setups')
+    .select(['league_id', 'added_field_ids', 'field_ids'])
+    .where('league_id', 'in', leagueIds)
+    .execute()
+  return byLeagueName(
+    (await leagueNames(db, leagueIds)).map(league => {
+      const setup = setups.find(row => row.league_id === league.id)
+      const listed = new Set([
+        ...(setup?.added_field_ids ?? []),
+        ...(setup?.field_ids ?? [])
+      ])
+      return {
+        leagueId: league.id,
+        leagueName: league.name,
+        fieldIds: fieldIds.filter(id => listed.has(id))
+      }
+    })
+  )
 }
 
 /**
@@ -299,13 +358,15 @@ export async function placeDetail(
     defaultHours: [],
     defaultWindows: [],
     defaultBlackouts: [],
+    defaultTimedBlackouts: [],
     photoUrl: null,
     photoLargeUrl: null,
     owners: [],
     claims: [],
     fields: [],
     rights: await venueRights(db, fresh, null, services.clock),
-    map: mapAt(place, services)
+    map: mapAt(place, services),
+    uses: []
   }
 }
 
@@ -486,8 +547,8 @@ export async function searchVenues(
 }
 
 /**
- * Adds a Google place to the registry if it is not there, then files the
- * league's claim on it.
+ * Adds a Google place to the registry if it is not there, with its Main
+ * field, then files the league's claim on it.
  */
 export async function claimPlace(
   db: Kysely<Database>,
@@ -530,13 +591,17 @@ export async function claimPlace(
           timezone: place.timezone
         })
         .execute()
+      await ensureMainField(trx, created)
       return created
     })
   }
   return await claimVenue(db, fresh, venueId, leagueId, services)
 }
 
-/** Files a league's claim, or its request to co-own, and announces it. */
+/**
+ * Files a league's claim, or its request to co-own, and announces it. A
+ * venue still without a field gets its Main field here.
+ */
 export async function claimVenue(
   db: Kysely<Database>,
   actor: Actor,
@@ -548,6 +613,7 @@ export async function claimVenue(
   await atomic(db, async trx => {
     await settle(trx, venueId, clock)
     const claim = await fileClaim(trx, actor, venueId, leagueId, clock)
+    await ensureMainField(trx, venueId)
     const owners = ownershipOf(await liveClaims(trx, [venueId]), clock).owners
     await noticeClaimFiled(
       trx,
@@ -710,8 +776,14 @@ export async function updateVenue(
           ? {}
           : {
               default_hours: JSON.stringify(changes.defaultHours),
-              default_windows: JSON.stringify(
-                weeklyWindow(changes.defaultHours)
+              // An empty week, from an older client too, means open.
+              default_windows: JSON.stringify(weekWindows(changes.defaultHours))
+            }),
+        ...(changes.defaultTimedBlackouts === undefined
+          ? {}
+          : {
+              default_timed_blackouts: JSON.stringify(
+                changes.defaultTimedBlackouts
               )
             }),
         ...(changes.defaultBlackouts == null
@@ -752,6 +824,7 @@ export async function updateVenue(
       (changes.sizeSwitchMinutes != null ||
         changes.defaultWindows !== undefined ||
         changes.defaultHours != null ||
+        changes.defaultTimedBlackouts !== undefined ||
         changes.defaultBlackouts != null)
     )
       await fieldsChanged(
@@ -780,6 +853,7 @@ function fieldValues(
   ends_on: string | null
   windows: string | null
   hours: string | null
+  timed_blackouts: string
   blackouts: string[]
 }> {
   return {
@@ -812,8 +886,11 @@ function fieldValues(
           windows:
             changes.hours == null
               ? null
-              : JSON.stringify(weeklyWindow(changes.hours))
+              : JSON.stringify(weekWindows(changes.hours))
         }),
+    ...(changes.timedBlackouts === undefined
+      ? {}
+      : { timed_blackouts: JSON.stringify(changes.timedBlackouts) }),
     ...(changes.blackouts == null ? {} : { blackouts: changes.blackouts })
   }
 }
@@ -863,7 +940,8 @@ export async function createField(
 async function liveField(
   db: Kysely<Database>,
   venueId: string,
-  fieldId: string
+  fieldId: string,
+  lock = false
 ): Promise<FieldRow> {
   const field = await db
     .selectFrom('venue_fields')
@@ -871,6 +949,7 @@ async function liveField(
     .where('id', '=', fieldId)
     .where('venue_id', '=', venueId)
     .where('deleted_at', 'is', null)
+    .$if(lock, qb => qb.forUpdate())
     .executeTakeFirst()
   if (field == null) throw notFound('Choose a field')
   return field
@@ -896,7 +975,38 @@ export async function updateField(
   await namingUploaded(db, services.media.space, photo?.path, async trx => {
     await lockKeys(trx, [`venue:${venueId}`])
     await requireVenueEditor(trx, actor, venueId, clock)
-    const current = await liveField(trx, venueId, fieldId)
+    const practiceOnly = changes.sizes?.length === 0
+    const current = await liveField(trx, venueId, fieldId, practiceOnly)
+    // Nobody renames a venue's Main field until a claim on the venue counts,
+    // a site administrator and the league whose first claim is pending
+    // included: the name is the owners' to choose.
+    if (
+      changes.name != null &&
+      changes.name !== current.name &&
+      current.name === MAIN_FIELD &&
+      !(await venueOwnership(trx, venueId, clock)).claimed
+    )
+      throw conflict('Main field can be renamed once this venue is claimed.')
+    if (practiceOnly && current.sizes.length > 0) {
+      const booked = await trx
+        .selectFrom('games')
+        .select('id')
+        .where('field_id', '=', fieldId)
+        .where('status', '=', 'scheduled')
+        .where('start_at', '>', clock.now())
+        .limit(1)
+        .executeTakeFirst()
+      const now = clock.now()
+      if (
+        booked != null ||
+        (await occupancy(trx, { fieldIds: [fieldId], from: now }, clock)).some(
+          hold => hold.pending && hold.start > now.getTime()
+        )
+      )
+        throw conflict(
+          'Move the upcoming games to another field before making this field practice only.'
+        )
+    }
     if (
       changes.hours != null &&
       changes.windows === undefined &&
@@ -939,6 +1049,7 @@ export async function updateField(
         changes.dates !== undefined ||
         changes.hours !== undefined ||
         changes.windows !== undefined ||
+        changes.timedBlackouts !== undefined ||
         changes.blackouts != null)
     )
       await fieldsChanged(trx, [fieldId])
@@ -946,7 +1057,10 @@ export async function updateField(
   return await venueDetail(db, actor, venueId, services)
 }
 
-/** Deletes a field. Games on it stay, and upcoming ones are warned. */
+/**
+ * Deletes a field. Games on it stay, and upcoming ones are warned. A venue's
+ * last live field stays, so every venue has one to book.
+ */
 export async function deleteField(
   db: Kysely<Database>,
   actor: Actor,
@@ -960,6 +1074,18 @@ export async function deleteField(
     await lockKeys(trx, [`venue:${venueId}`])
     await requireVenueEditor(trx, actor, venueId, clock)
     await liveField(trx, venueId, fieldId)
+    const sibling = await trx
+      .selectFrom('venue_fields')
+      .select('id')
+      .where('venue_id', '=', venueId)
+      .where('id', '<>', fieldId)
+      .where('deleted_at', 'is', null)
+      .limit(1)
+      .executeTakeFirst()
+    if (sibling == null)
+      throw conflict(
+        'A venue needs at least one field. Add another field before deleting this one.'
+      )
     await trx
       .updateTable('venue_fields')
       .set({ deleted_at: clock.now(), updated_at: clock.now() })

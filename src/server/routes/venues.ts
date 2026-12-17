@@ -18,6 +18,7 @@ import { requireActor } from '../middleware/withAuth'
 import { withAsync } from '../middleware/withErrors'
 import { serverConfig } from '../serverConfig'
 import { refreshFieldWarnings } from '../venues/fieldWarnings'
+import { leagueTimesOf } from '../venues/leagueTimes'
 import {
   asNear,
   claimPlace,
@@ -270,6 +271,28 @@ export function venueRoutes(
           clean(raw => asFieldChanges(raw, false), req.body),
           services,
           fieldsChanged
+        )
+      )
+    })
+  )
+  router.get(
+    '/venues/:venueId/fields/:fieldId/league-times',
+    requireActor,
+    withAsync(async (req, res) => {
+      const leagueId = req.query.leagueId
+      if (leagueId != null && (typeof leagueId !== 'string' || leagueId === ''))
+        throw badRequest('leagueId is one league')
+      res.json(
+        await leagueTimesOf(
+          db,
+          actor(req),
+          param(req.params.venueId),
+          param(req.params.fieldId),
+          {
+            askedLeagueId: leagueId ?? undefined,
+            clock: services.clock,
+            space: media.space
+          }
         )
       )
     })

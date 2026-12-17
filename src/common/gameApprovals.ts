@@ -84,7 +84,12 @@ const asGameFieldSummary = asObject({
   fieldId: asString,
   fieldName: asString,
   size: asString,
-  address: asString
+  address: asString,
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 /** A game's registry field, as its form names it. */
 export type GameFieldSummary = ReturnType<typeof asGameFieldSummary>
@@ -291,7 +296,8 @@ export function asGameProposal(raw: unknown): GameProposal {
 export const SYSTEM_CANCELLATIONS = [
   'withdrawal',
   'replacement',
-  'rescheduled'
+  'rescheduled',
+  'cleared'
 ] as const
 
 export function systemCancelled(reason: string | null | undefined): boolean {

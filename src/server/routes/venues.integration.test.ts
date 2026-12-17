@@ -1,6 +1,8 @@
 import { expect } from 'chai'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import { openAllDay } from '../../common/fieldAvailability'
+import type { LeagueTimes } from '../../common/leagueTimesSummary'
 import { userIdOfGumbo } from '../../common/userId'
 import type { VenueDetail, VenueSummary } from '../../common/venues'
 import { accountTestPicture } from '../../test/accountHarness'
@@ -97,6 +99,10 @@ describe('venue routes', function () {
     ).deep.equals([])
     const venue = await claim()
     expect(venue.id).matches(/^ven_/)
+    // A venue comes into the registry with its sizeless Main field.
+    expect(venue.fields.map(field => [field.name, field.sizes])).deep.equals([
+      ['Main field', []]
+    ])
     // A registry venue's map carries the tile address as well.
     expect((venue.map as { tileUrl?: unknown }).tileUrl).a('string')
     expect(venue).include({
@@ -488,6 +494,7 @@ describe('venue routes', function () {
       .selectFrom('venue_fields')
       .select(['name', 'photo_path'])
       .where('venue_id', '=', id)
+      .where('id', '=', field.id)
       .execute()
     expect(photos).deep.equals([{ name: 'Field 1', photo_path: null }])
   })
@@ -559,7 +566,7 @@ describe('venue routes', function () {
     expect(field.hours).equals(null)
     expect(field.photoUrl).includes('-640.png')
     for (const bad of [
-      { name: 'Field 2', sizes: [] },
+      { name: 'Field 2' },
       { name: 'Field 2', sizes: ['70/100'] },
       { name: 'Field 2', sizes: ['50/70'], pin: { latitude: 40 } },
       {
@@ -611,16 +618,395 @@ describe('venue routes', function () {
     const deleted = await json<VenueDetail>(
       await f.h.request('DELETE', `/venues/${id}/fields/${field.id}`)
     )
-    expect(deleted.fields).deep.equals([])
+    // The venue's Main field is left.
+    expect(deleted.fields.map(each => each.name)).deep.equals(['Main field'])
     const kept = await f.h.db
       .selectFrom('venue_fields')
       .select(['id', 'deleted_at'])
+      .where('id', '=', field.id)
       .executeTakeFirstOrThrow()
     expect(kept.id).equals(field.id)
     expect(kept.deleted_at).not.equals(null)
+    const practice = await json<VenueDetail>(
+      await f.h.request('POST', `/venues/${id}/fields`, {
+        name: 'Practice area',
+        sizes: []
+      }),
+      201
+    )
+    const area = (detail: VenueDetail): VenueDetail['fields'][number] =>
+      detail.fields.find(each => each.name === 'Practice area')!
+    expect(practice.fields.map(each => each.name)).deep.equals([
+      'Main field',
+      'Practice area'
+    ])
+    expect(area(practice).sizes).deep.equals([])
+    const resized = await json<VenueDetail>(
+      await f.h.request('PUT', `/venues/${id}/fields/${area(practice).id}`, {
+        sizes: ['50/70']
+      })
+    )
+    expect(area(resized).sizes).deep.equals(['50/70'])
+    const cleared = await json<VenueDetail>(
+      await f.h.request('PUT', `/venues/${id}/fields/${area(practice).id}`, {
+        sizes: []
+      })
+    )
+    expect(area(cleared).sizes).deep.equals([])
     expect(
       (await f.h.request('DELETE', `/venues/${id}/fields/${field.id}`)).status
     ).equals(404)
+  })
+
+  describe('every league’s times for a field', () => {
+    const DATED = [
+      {
+        from: '2027-03-01',
+        until: '2027-06-30',
+        hours: [{ weekday: 2, start: '17:00', end: '20:00' }]
+      }
+    ]
+    const timesOf = async (
+      path: string,
+      user: number | null = 104
+    ): Promise<LeagueTimes> =>
+      await json<LeagueTimes>(
+        await f.h.request('GET', `${path}/league-times`, undefined, user)
+      )
+    /** A league's times for a field, stored as its admins save them. */
+    const keep = async (
+      leagueId: string,
+      fieldId: string,
+      windows: unknown
+    ): Promise<void> => {
+      await f.h.db
+        .insertInto('league_field_windows')
+        .values({
+          league_id: leagueId,
+          field_id: fieldId,
+          windows: windows == null ? null : JSON.stringify(windows),
+          blackouts: ['2027-04-17'],
+          timed_blackouts: '[]'
+        })
+        .execute()
+    }
+    /** A venue owned by league A, with Field 1 beside its Main field. */
+    const owned = async (): Promise<{
+      id: string
+      main: string
+      field: string
+    }> => {
+      const venue = await claim()
+      const id = venue.id!
+      // League A's claim counts once its seven days pass.
+      f.advance(WEEK)
+      const added = await json<VenueDetail>(
+        await f.h.request('POST', `/venues/${id}/fields`, {
+          name: 'Field 1',
+          sizes: []
+        }),
+        201
+      )
+      return {
+        id,
+        main: venue.fields[0].id,
+        field: added.fields.find(each => each.name === 'Field 1')!.id
+      }
+    }
+
+    it('answers each league with times, owners first with their pictures, and the viewer’s leagues with none, to anyone signed in', async () => {
+      const { id, main, field } = await owned()
+      await f.h.db
+        .insertInto('leagues')
+        .values([
+          { id: 'lea_valley', name: 'Demo League C' },
+          { id: 'lea_ridge', name: 'Demo League D' }
+        ])
+        .execute()
+      // League B's admin runs league D too, which has no times here.
+      await f.h.db
+        .insertInto('scope_roles')
+        .values({
+          id: 'scr_ridge',
+          user_id: userIdOfGumbo(102),
+          scope_type: 'league',
+          scope_id: 'lea_ridge',
+          role: 'admin',
+          granted_by: userIdOfGumbo(102)
+        })
+        .execute()
+      await f.h.db
+        .updateTable('leagues')
+        .set({ logo_path: 'fixtures/demo-league-a' })
+        .where('id', '=', f.leagueA)
+        .execute()
+      await keep('lea_valley', field, [])
+      await keep(f.leagueB, field, DATED)
+      await keep(f.leagueA, field, null)
+      // Another field's times are not this field's.
+      await keep('lea_ridge', main, DATED)
+      const path = `/venues/${id}/fields/${field}`
+      // Someone who runs no league reads every league's times.
+      const read = await timesOf(path)
+      expect(read).include({
+        fieldName: 'Field 1',
+        venueName: EXAMPLE_PARK.name,
+        byVenue: false
+      })
+      // Nobody gave the field or its venue windows: open all day.
+      expect(read.fieldWindows).deep.equals(openAllDay())
+      expect('asked' in read).equals(false)
+      expect(
+        read.leagues.map(league => [league.name, league.owner, league.canEdit])
+      ).deep.equals([
+        ['Demo League A', true, false],
+        ['Demo League B', false, false],
+        ['Demo League C', false, false]
+      ])
+      const [a, b, valley] = read.leagues
+      expect(
+        new URL(a.imageUrl!).pathname.endsWith('/fixtures/demo-league-a-96.png')
+      ).equals(true)
+      expect([b.imageUrl, valley.imageUrl]).deep.equals([null, null])
+      expect(a).include({ leagueId: f.leagueA, windows: null })
+      expect(b).deep.include({
+        leagueId: f.leagueB,
+        windows: DATED,
+        blackouts: ['2027-04-17'],
+        timedBlackouts: []
+      })
+      expect(valley.windows).deep.equals([])
+      expect(read.viewerLeagues).deep.equals([])
+      // Each admin may change their own league's, and is offered the leagues
+      // they run with none.
+      const asA = await timesOf(path, 101)
+      expect(asA.leagues.map(league => league.canEdit)).deep.equals([
+        true,
+        false,
+        false
+      ])
+      expect(asA.viewerLeagues).deep.equals([])
+      const asB = await timesOf(path, 102)
+      expect(asB.leagues.map(league => league.canEdit)).deep.equals([
+        false,
+        true,
+        false
+      ])
+      expect(asB.viewerLeagues).deep.equals([
+        { leagueId: 'lea_ridge', name: 'Demo League D', owner: false }
+      ])
+      // A site administrator runs none of them.
+      const asSite = await timesOf(path, 105)
+      expect(asSite.leagues.map(league => league.canEdit)).deep.equals([
+        false,
+        false,
+        false
+      ])
+      expect(asSite.viewerLeagues).deep.equals([])
+      // An owner with no times is offered its own, marked as the owner.
+      await f.h.db
+        .deleteFrom('league_field_windows')
+        .where('league_id', '=', f.leagueA)
+        .execute()
+      expect((await timesOf(path, 101)).viewerLeagues).deep.equals([
+        { leagueId: f.leagueA, name: 'Demo League A', owner: true }
+      ])
+      expect(
+        (await f.h.request('GET', `${path}/league-times`, undefined, null))
+          .status
+      ).equals(401)
+    })
+
+    it('answers the league a screen asks about, in neither list, null for none, and refuses a field gone or elsewhere', async () => {
+      const { id, field } = await owned()
+      const path = `/venues/${id}/fields/${field}`
+      // Neither league has times, and the reader runs neither.
+      const asked = async (leagueId: string): Promise<unknown> =>
+        (
+          await json<LeagueTimes>(
+            await f.h.request(
+              'GET',
+              `${path}/league-times?leagueId=${encodeURIComponent(leagueId)}`,
+              undefined,
+              104
+            )
+          )
+        ).asked
+      expect(await asked(f.leagueA)).deep.equals({
+        leagueId: f.leagueA,
+        name: 'Demo League A',
+        imageUrl: null,
+        owner: true
+      })
+      expect(await asked(f.leagueB)).deep.equals({
+        leagueId: f.leagueB,
+        name: 'Demo League B',
+        imageUrl: null,
+        owner: false
+      })
+      expect(await asked('lea_missing')).equals(null)
+      // A field on another venue is not this venue's.
+      await f.h.db
+        .insertInto('venues')
+        .values({
+          id: 'ven_elsewhere',
+          google_place_id: 'place-elsewhere',
+          name: 'Demo Park Elsewhere',
+          latitude: 40,
+          longitude: -75,
+          timezone: 'America/New_York'
+        })
+        .execute()
+      expect(
+        (
+          await f.h.request(
+            'GET',
+            `/venues/ven_elsewhere/fields/${field}/league-times`,
+            undefined,
+            104
+          )
+        ).status
+      ).equals(404)
+      await json(
+        await f.h.request(
+          'DELETE',
+          `/venues/${id}/fields/${field}`,
+          undefined,
+          101
+        )
+      )
+      expect(
+        (await f.h.request('GET', `${path}/league-times`, undefined, 104))
+          .status
+      ).equals(404)
+    })
+
+    it('names the field by its venue only while it is the venue’s only field, still Main field', async () => {
+      const venue = await claim()
+      const id = venue.id!
+      const path = `/venues/${id}/fields/${venue.fields[0].id}`
+      expect(await timesOf(path)).include({
+        fieldName: 'Main field',
+        byVenue: true
+      })
+      f.advance(WEEK)
+      await json(await f.h.request('PUT', path, { name: 'North diamond' }))
+      expect(await timesOf(path)).include({
+        fieldName: 'North diamond',
+        byVenue: false
+      })
+      await json(await f.h.request('PUT', path, { name: 'Main field' }))
+      expect((await timesOf(path)).byVenue).equals(true)
+      await json(
+        await f.h.request('POST', `/venues/${id}/fields`, {
+          name: 'Field 1',
+          sizes: []
+        }),
+        201
+      )
+      expect((await timesOf(path)).byVenue).equals(false)
+    })
+  })
+})
+
+describe('a venue’s Main field', function () {
+  this.timeout(120000)
+  let stub: Awaited<ReturnType<typeof googlePlacesStub>>
+  let f: GroupFixture
+  const json = async <T>(response: Response, status = 200): Promise<T> => {
+    const text = await response.text()
+    expect(response.status, text).equals(status)
+    return JSON.parse(text) as T
+  }
+  beforeEach(async () => {
+    stub = await googlePlacesStub()
+    f = await groupFixture(
+      undefined,
+      undefined,
+      undefined,
+      googlePlaces({ apiKey: 'placeholder-key', baseUrl: stub.baseUrl })
+    )
+  })
+  afterEach(async () => {
+    await f?.h.close()
+    await stub?.close()
+  })
+
+  it('keeps its name until a claim counts and its id through a rename, and is never deleted while it is the last field', async () => {
+    const venue = await json<VenueDetail>(
+      await f.h.request('POST', '/venues', {
+        placeId: EXAMPLE_PARK.id,
+        leagueId: f.leagueA
+      }),
+      201
+    )
+    const id = venue.id!
+    const [main] = venue.fields
+    expect(main).include({ name: 'Main field' })
+    expect(main.sizes).deep.equals([])
+    const fieldPath = `/venues/${id}/fields/${main.id}`
+
+    // The last field stays.
+    const last = await f.h.request('DELETE', fieldPath)
+    expect(last.status).equals(409)
+    expect(await last.text()).includes(
+      'A venue needs at least one field. Add another field before deleting this one.'
+    )
+    expect(
+      (await json<VenueDetail>(await f.h.request('GET', `/venues/${id}`)))
+        .fields
+    ).deep.equals(venue.fields)
+
+    // While the claim is pending nobody renames it, a site administrator
+    // included, but its sizes can be set.
+    for (const user of [101, 105]) {
+      const renamed = await f.h.request(
+        'PUT',
+        fieldPath,
+        { name: 'North diamond' },
+        user
+      )
+      expect(renamed.status, `as ${user}`).equals(409)
+      expect(await renamed.text()).includes(
+        'Main field can be renamed once this venue is claimed.'
+      )
+    }
+    const sized = await json<VenueDetail>(
+      await f.h.request('PUT', fieldPath, {
+        name: 'Main field',
+        sizes: ['50/70']
+      })
+    )
+    expect(
+      sized.fields.map(each => [each.id, each.name, each.sizes])
+    ).deep.equals([[main.id, 'Main field', ['50/70']]])
+
+    // Once the claim's seven days pass it counts, and the owner renames it.
+    f.advance(WEEK)
+    await json<VenueDetail>(
+      await f.h.request('PUT', fieldPath, { name: 'North diamond' })
+    )
+    const read = await json<VenueDetail>(
+      await f.h.request('GET', `/venues/${id}`)
+    )
+    expect(read.fields.map(each => [each.id, each.name])).deep.equals([
+      [main.id, 'North diamond']
+    ])
+
+    // With a second field, the first can go.
+    const added = await json<VenueDetail>(
+      await f.h.request('POST', `/venues/${id}/fields`, {
+        name: 'South diamond',
+        sizes: []
+      }),
+      201
+    )
+    expect(added.fields.map(each => each.name)).deep.equals([
+      'North diamond',
+      'South diamond'
+    ])
+    const left = await json<VenueDetail>(await f.h.request('DELETE', fieldPath))
+    expect(left.fields.map(each => each.name)).deep.equals(['South diamond'])
   })
 })
 

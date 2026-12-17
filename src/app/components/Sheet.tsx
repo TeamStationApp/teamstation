@@ -4,8 +4,14 @@ import { Pressable, type StyleProp, View, type ViewStyle } from 'react-native'
 import { useInsets } from '../platform/safeArea'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { Modal } from './Modal'
+import { useMotionPreference } from './useMotionPreference'
 
 export interface SheetProps {
+  /**
+   * Whether it is up; on by default. Hidden rather than unmounted, it slides
+   * back down the way it came, as the browser plays a hidden modal's way out.
+   */
+  visible?: boolean
   /** Closes it: the backdrop, and Back on Android. */
   onClose: () => void
   /** What the backdrop says it does to a screen reader. */
@@ -33,10 +39,11 @@ export interface SheetProps {
 /**
  * A sheet that slides up from the bottom over a dimmed screen, which the
  * backdrop closes: the frame `ChoiceSheet`, `WarningSheet` and the ask about
- * notifications are drawn in.
+ * notifications are drawn in. With Reduce Motion on it fades in and out.
  */
 export function Sheet(props: SheetProps): React.ReactElement {
   const {
+    visible = true,
     onClose,
     closeLabel,
     closeRole,
@@ -51,11 +58,12 @@ export function Sheet(props: SheetProps): React.ReactElement {
   const styles = getStyles(theme)
   const insets = useInsets()
   const close = closable ? onClose : undefined
+  const reduced = useMotionPreference(true)
   return (
     <Modal
       transparent
-      animationType="slide"
-      visible
+      animationType={reduced ? 'fade' : 'slide'}
+      visible={visible}
       claims={claims}
       onRequestClose={() => {
         close?.()

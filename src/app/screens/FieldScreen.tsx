@@ -1,37 +1,133 @@
-import React, { useCallback, useEffect, useState } from 'react'
-import { ActivityIndicator, Pressable, Text, View } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ActivityIndicator, type ScrollView, Text, View } from 'react-native'
 
+import type { AccountPicture } from '../../common/accountSettings'
 import type { TeamStationClient } from '../../common/api'
+import type { TimedBlackout } from '../../common/blackouts'
 import {
+  actingUse,
+  byLeagueName,
   FIELD_SIZES,
+  type FieldSize,
   fieldSizeLabel,
+  keptUses,
+  MAIN_FIELD,
   type VenueDetail,
-  type VenueField
+  type VenueField,
+  type VenueUse,
+  withUse
 } from '../../common/venues'
-import { weeklyWindow } from '../../common/windowPeriods'
+import { weeklyWindow, type WindowPeriod } from '../../common/windowPeriods'
 import {
   Button,
-  ButtonIcon,
   Card,
   ListCard,
   Screen,
-  SectionHeader,
+  StepHeader,
+  stepNumbers,
   TextField
 } from '../components'
+import { CardThemeScope } from '../components/ActionRow'
 import {
   BlackoutDatesEditor,
   BlackoutRangeList
 } from '../components/BlackoutDatesEditor'
 import { CheckRow } from '../components/CheckRow'
-import { DateRangePicker } from '../components/DateRangePicker'
-import { PickerDialog } from '../components/PickerDialog'
+import { DateRangeDialog, DateRangeRow } from '../components/DateRangeRow'
+import { DateWindowsEditor } from '../components/DateWindowsEditor'
+import { scrollPageToKeyboard } from '../components/GridNumberCell'
 import { PinMap } from '../components/PinMap'
 import { PlacePhoto } from '../components/PlacePhoto'
 import { SegmentedPill } from '../components/SegmentedPill'
-import { TimeWindowsEditor } from '../components/TimeWindowsEditor'
+import { SettingChoiceRow } from '../components/settings/SettingChoiceRow'
+import { SettingToggleRow } from '../components/settings/SettingToggleRow'
 import { useLatestRequest } from '../hooks/useLatestRequest'
+import { useLatestSave } from '../hooks/useLatestSave'
 import { pickAccountPhoto } from '../platform/pickAccountPhoto'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
+import { LeagueTimeWindowsList } from './LeagueTimeWindowsList'
+
+/** A change of the field, as `updateField` takes it. */
+type FieldChange = Partial<{
+  name: string
+  sizes: FieldSize[]
+  pin: { latitude: number; longitude: number }
+  photo: AccountPicture
+  startsOn: string | null
+  endsOn: string | null
+  /** Null takes the venue's hours. */
+  windows: WindowPeriod[] | null
+  blackouts: string[]
+  timedBlackouts: TimedBlackout[]
+}>
+
+/**
+ * The part of the venue a field's save writes: its answers set only this,
+ * and a load's or a use write's only the rest.
+ */
+const FIELD_PARTS: ReadonlyArray<keyof VenueDetail> = ['fields']
+
+/** The venue with a change of one field made; a photo shows once saved. */
+function withField(
+  venue: VenueDetail,
+  fieldId: string,
+  change: FieldChange
+): VenueDetail {
+  const { photo, ...shown } = change
+  return {
+    ...venue,
+    fields: venue.fields.map(field =>
+      field.id === fieldId ? { ...field, ...shown } : field
+    )
+  }
+}
+
+/** Whether a field keeps hours of its own, rather than the venue's. */
+function ownsHours(field: VenueField): boolean {
+  return field.windows !== undefined
+    ? field.windows != null
+    : field.hours != null
+}
+
+/**
+ * The field's Dates card and the calendar its row opens, kept here so
+ * opening and closing the calendar draws this card alone. The calendar sits
+ * beside the card's theme, not in it: the dialog has the screen's background.
+ */
+function FieldDates({
+  range,
+  disabled
+}: {
+  range: Omit<React.ComponentProps<typeof DateRangeDialog>, 'onClose'>
+  disabled: boolean
+}): React.ReactElement {
+  const [dating, setDating] = useState(false)
+  return (
+    <>
+      <CardThemeScope>
+        <ListCard>
+          <DateRangeRow
+            title="Dates"
+            {...range}
+            emptyText="Open all year"
+            disabled={disabled}
+            onOpen={() => {
+              setDating(true)
+            }}
+          />
+        </ListCard>
+      </CardThemeScope>
+      {dating && (
+        <DateRangeDialog
+          {...range}
+          onClose={() => {
+            setDating(false)
+          }}
+        />
+      )}
+    </>
+  )
+}
 
 /**
  * One field: its photo, where it is on the map, the sizes it can be set up
@@ -42,67 +138,112 @@ export function FieldScreen({
   client,
   venueId,
   fieldId,
+  leagueId,
+  signedIn = true,
+  onOpenLeagueTimes,
   onGone,
+  onNotice,
   pickPhoto = pickAccountPhoto
 }: {
   client: TeamStationClient
   venueId: string
   fieldId: string
+  leagueId?: string
+  /** Signed out, the field shows no league's times. */
+  signedIn?: boolean
+  /** Opens a league's own times for the field, from its row or the Add. */
+  onOpenLeagueTimes?: (leagueId: string) => void
   /** The field is not there any more. */
   onGone?: () => void
+  /** A save went through: the shell's notice over the page. */
+  onNotice?: (message: string) => void
   pickPhoto?: typeof pickAccountPhoto
 }): React.ReactElement {
   const theme = useTheme()
   const styles = getStyles(theme)
-  const [venue, setVenue] = useState<VenueDetail>()
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-  const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [name, setName] = useState('')
-  const [choosingDates, setChoosingDates] = useState(false)
+  const [savingName, setSavingName] = useState(false)
+  // The field's use write, shown from the press, outside the field's queue.
+  const [usingWrite, setUsingWrite] = useState<VenueUse | null>(null)
+  // Each league's last use answer, laid over a load's answer to a request
+  // that went before it came.
+  const [kept] = useState(keptUses)
+  const [chosenLeague, setChosenLeague] = useState<string>()
+  // The shell's opener is new with each of its renders: the list is handed
+  // one that is not, so neither those nor the field's own state draw it.
+  const opener = useRef(onOpenLeagueTimes)
+  opener.current = onOpenLeagueTimes
+  const openLeagueTimes = useCallback((id: string) => {
+    opener.current?.(id)
+  }, [])
+  // Every write of the field, one at a time, over the venue it answers.
+  const queue = useLatestSave<VenueDetail, FieldChange>({
+    keys: FIELD_PARTS,
+    apply: (record, change) => withField(record, fieldId, change),
+    send: async change => await client.updateField(venueId, fieldId, change),
+    onSend: () => {
+      setError('')
+    },
+    onAnswer: notice => {
+      if (notice !== '') onNotice?.(notice)
+    },
+    onFailure: failure => {
+      setError(
+        failure instanceof Error && failure.message !== ''
+          ? failure.message
+          : 'That could not be saved. Try again.'
+      )
+    }
+  })
+  const { mark, outside, snapshot } = queue
+  // A week's field low on the screen scrolls above a phone's keyboard.
+  const page = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const scrollToKeyboard = useMemo(() => scrollPageToKeyboard(page), [])
+  const save = (change: FieldChange, done: string): void => {
+    queue.save(change, done).catch(() => undefined)
+  }
   const begin = useLatestRequest()
   useEffect(() => {
     const current = begin()
     setError('')
+    const since = mark()
+    const went = kept.stamp()
     client.venue(venueId).then(
       found => {
         if (!current()) return
-        setVenue(found)
+        outside(kept.over(found, went), since)
         setName(found.fields.find(field => field.id === fieldId)?.name ?? '')
       },
       () => {
         if (current()) setError('The field could not load. Try again.')
       }
     )
-  }, [client, venueId, fieldId, revision, begin])
-  const save = useCallback(
-    async (changes: Record<string, unknown>, done: string): Promise<void> => {
-      setBusy(true)
-      setError('')
-      setNotice('')
-      try {
-        const next = await client.updateField(venueId, fieldId, changes)
-        setVenue(next)
-        setNotice(done)
-      } catch (failure) {
-        setError(
-          failure instanceof Error && failure.message !== ''
-            ? failure.message
-            : 'That could not be saved. Try again.'
-        )
-      } finally {
-        setBusy(false)
-      }
-    },
-    [client, venueId, fieldId]
-  )
+  }, [client, venueId, fieldId, revision, begin, mark, outside, kept])
+  const venue = queue.latest
   const field: VenueField | undefined = venue?.fields.find(
     item => item.id === fieldId
   )
+  // The field's hours as windows, the same array while their parts are:
+  // each week keeps its hours, and draws nothing, as the name is typed.
+  const ownWindows = field?.windows
+  const ownHourList = field?.hours
+  const venueWindows = venue?.defaultWindows
+  const venueHours = venue?.defaultHours
+  const fieldWindows = useMemo(
+    () =>
+      ownWindows ??
+      (ownWindows === undefined && ownHourList != null
+        ? weeklyWindow(ownHourList)
+        : (venueWindows ?? weeklyWindow(venueHours ?? []))),
+    [ownWindows, ownHourList, venueWindows, venueHours]
+  )
   if (venue == null || field == null)
     return (
-      <Screen>
+      // The loaded screen's own Screen, which keeps the scroll ref it
+      // mounted with.
+      <Screen scrollRef={page}>
         {venue != null ? (
           <View style={styles.page}>
             <Text style={styles.sentence}>
@@ -130,56 +271,137 @@ export function FieldScreen({
       </Screen>
     )
   const editable = venue.rights.canEdit
+  // The field a venue is made with keeps its name until a claim on the venue
+  // counts: nobody renames it before then.
+  const nameLocked = field.name === MAIN_FIELD && venue.owners.length === 0
   const pin = field.pin ?? {
     latitude: venue.map.latitude,
     longitude: venue.map.longitude
   }
-  const ownHours =
-    field.windows !== undefined ? field.windows != null : field.hours != null
+  const ownHours = ownsHours(field)
+  // The league the field acts for, as its venue would: the route's, else the
+  // one its League row shows. None for a league that owns the venue.
+  const acting = actingUse(venue.uses, leagueId, chosenLeague)
+  const leagueRow = leagueId == null && venue.uses.length > 1
+  const usedIds =
+    usingWrite != null && usingWrite.leagueId === acting?.leagueId
+      ? usingWrite.fieldIds
+      : (acting?.fieldIds ?? [])
+  // The switch sends this field turned on or off, never the list it read,
+  // so a field of the venue another admin listed since stays listed.
+  const setFieldUsed = (on: boolean): void => {
+    if (acting == null) return
+    const asked = {
+      ...acting,
+      fieldIds: venue.fields
+        .map(item => item.id)
+        .filter(id => (id === fieldId ? on : usedIds.includes(id)))
+    }
+    setUsingWrite(asked)
+    setError('')
+    client
+      .saveVenueUse(acting.leagueId, venueId, {
+        addedFieldIds: on ? [fieldId] : [],
+        removedFieldIds: on ? [] : [fieldId]
+      })
+      .then(
+        answer => {
+          // Kept for a load read before it, and taken over the record held
+          // now. A field save in flight sets only the fields when it
+          // answers, so it never puts the old use back.
+          kept.keep(answer)
+          const held = snapshot()
+          if (held != null) outside(withUse(held, answer), mark())
+          setUsingWrite(null)
+        },
+        (failure: unknown) => {
+          setUsingWrite(null)
+          setError(
+            failure instanceof Error && failure.message !== ''
+              ? failure.message
+              : 'That could not be saved. Try again.'
+          )
+        }
+      )
+  }
+  // An owner sets the field up in steps; anyone else sees the same sections
+  // unnumbered.
+  const steps = stepNumbers(
+    venue.rights.owns
+      ? (['place', 'sizes', 'windows', 'blackouts'] as const)
+      : []
+  )
+  const changePhoto = (): void => {
+    pickPhoto().then(
+      picture => {
+        if (picture != null) save({ photo: picture }, 'Photo saved.')
+      },
+      (failure: unknown) => {
+        setError(
+          failure instanceof Error
+            ? failure.message
+            : 'That photo could not be read.'
+        )
+      }
+    )
+  }
+  // The field's dates, as its Dates row shows them and its calendar sets them.
+  const range = {
+    startsOn: field.startsOn,
+    endsOn: field.endsOn,
+    onChoose: ({ startsOn, endsOn }: { startsOn: string; endsOn: string }) => {
+      save({ startsOn, endsOn }, 'Dates saved.')
+    },
+    onClear:
+      field.startsOn == null && field.endsOn == null
+        ? undefined
+        : () => {
+            save({ startsOn: null, endsOn: null }, 'Dates cleared.')
+          }
+  }
   return (
-    <Screen>
+    <Screen scrollRef={page}>
       <View style={styles.page}>
         <Card style={styles.hero}>
-          <PlacePhoto uri={field.photoUrl} label={`${field.name} photo`} />
+          <PlacePhoto
+            uri={field.photoUrl}
+            name={field.name}
+            onChangePhoto={editable ? changePhoto : undefined}
+          />
           <Text accessibilityRole="header" style={styles.name}>
             {field.name}
           </Text>
           <Text style={styles.sentence}>{venue.name}</Text>
-          {editable && (
-            <Button
-              label={field.photoUrl == null ? 'Add photo' : 'Change photo'}
-              kind="secondary"
-              small
-              disabled={busy}
-              onPress={() => {
-                pickPhoto().then(
-                  picture => {
-                    if (picture != null)
-                      save({ photo: picture }, 'Photo saved.').catch(
-                        () => undefined
-                      )
-                  },
-                  (failure: unknown) => {
-                    setError(
-                      failure instanceof Error
-                        ? failure.message
-                        : 'That photo could not be read.'
-                    )
-                  }
-                )
-              }}
-            />
-          )}
         </Card>
-        {notice !== '' && (
-          <Text accessibilityRole="alert" style={styles.notice}>
-            {notice}
-          </Text>
-        )}
         {error !== '' && (
           <Text accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
+        )}
+        {acting != null && (
+          // The venue's use card, for this field: no header, not a step.
+          <CardThemeScope>
+            <ListCard>
+              {leagueRow && (
+                <SettingChoiceRow
+                  label="League"
+                  options={byLeagueName(venue.uses).map(use => ({
+                    id: use.leagueId,
+                    label: use.leagueName
+                  }))}
+                  selected={acting.leagueId}
+                  disabled={usingWrite != null}
+                  onSelect={setChosenLeague}
+                />
+              )}
+              <SettingToggleRow
+                label="Use this field for scheduling"
+                value={usedIds.includes(fieldId)}
+                disabled={usingWrite != null}
+                onChange={setFieldUsed}
+              />
+            </ListCard>
+          </CardThemeScope>
         )}
         {editable && (
           <View style={styles.section}>
@@ -189,22 +411,38 @@ export function FieldScreen({
               onChangeText={setName}
               maxLength={100}
               autoCapitalize="words"
+              locked={nameLocked}
             />
-            {name.trim() !== field.name && name.trim() !== '' && (
-              <Button
-                label="Save name"
-                busy={busy}
-                onPress={() => {
-                  save({ name: name.trim() }, 'Name saved.').catch(
-                    () => undefined
-                  )
-                }}
-              />
+            {nameLocked && (
+              <Text style={styles.lockedNote}>
+                This field can be renamed once the venue is claimed.
+              </Text>
             )}
+            {!nameLocked &&
+              (savingName ||
+                (name.trim() !== field.name && name.trim() !== '')) && (
+                <Button
+                  label="Save name"
+                  busy={savingName}
+                  onPress={() => {
+                    // In view and busy until its own change answers, though
+                    // the field shows the new name from the press.
+                    setSavingName(true)
+                    queue.save({ name: name.trim() }, 'Name saved.').then(
+                      () => {
+                        setSavingName(false)
+                      },
+                      () => {
+                        setSavingName(false)
+                      }
+                    )
+                  }}
+                />
+              )}
           </View>
         )}
         <View style={styles.section}>
-          <SectionHeader title="Where it is" />
+          <StepHeader step={steps.place} title="Where it is" />
           <Text style={styles.sentence}>
             {editable
               ? 'Drag the pin onto the field itself, so teams find the right diamond.'
@@ -219,66 +457,47 @@ export function FieldScreen({
               editable
             }}
             onMove={moved => {
-              save({ pin: moved }, 'Pin saved.').catch(() => undefined)
+              save({ pin: moved }, 'Pin saved.')
             }}
           />
         </View>
         <View style={styles.section}>
-          <SectionHeader title="Field sizes" />
-          <ListCard>
-            {FIELD_SIZES.map(size => (
-              <CheckRow
-                key={size}
-                label={fieldSizeLabel(size)}
-                checked={field.sizes.includes(size)}
-                disabled={
-                  !editable ||
-                  busy ||
-                  (field.sizes.length === 1 && field.sizes.includes(size))
-                }
-                onToggle={() => {
-                  const next = field.sizes.includes(size)
-                    ? field.sizes.filter(item => item !== size)
-                    : [...field.sizes, size]
-                  save({ sizes: next }, 'Sizes saved.').catch(() => undefined)
-                }}
-              />
-            ))}
-          </ListCard>
+          <StepHeader step={steps.sizes} title="Field sizes" />
+          {field.sizes.length === 0 && (
+            <Text style={styles.sentence}>Practice only</Text>
+          )}
+          <CardThemeScope>
+            <ListCard>
+              {FIELD_SIZES.map(size => (
+                <CheckRow
+                  key={size}
+                  label={fieldSizeLabel(size)}
+                  checked={field.sizes.includes(size)}
+                  disabled={!editable}
+                  onToggle={() => {
+                    const next = field.sizes.includes(size)
+                      ? field.sizes.filter(item => item !== size)
+                      : [...field.sizes, size]
+                    save({ sizes: next }, 'Sizes saved.')
+                  }}
+                />
+              ))}
+            </ListCard>
+          </CardThemeScope>
         </View>
         <View style={styles.section}>
-          <SectionHeader title="Availability" />
-          <ListCard>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Dates: ${datesLabel(field)}`}
-              disabled={!editable || busy}
-              onPress={() => {
-                setChoosingDates(true)
-              }}
-              style={styles.row}
-            >
-              <Text style={styles.rowLabel}>Dates</Text>
-              <Text style={styles.rowValue}>{datesLabel(field)}</Text>
-              {editable && <ButtonIcon name="chevron_right" size={1.25} />}
-            </Pressable>
-          </ListCard>
-          {editable && (field.startsOn != null || field.endsOn != null) && (
-            <Button
-              label="Open all year"
-              kind="text"
-              small
-              onPress={() => {
-                save({ startsOn: null, endsOn: null }, 'Dates cleared.').catch(
-                  () => undefined
-                )
-              }}
-            />
+          <StepHeader step={steps.windows} title="Date windows" />
+          {!editable && (
+            // Why its date controls below are dimmed.
+            <Text style={styles.sentence}>
+              Only the venue’s owners change this field’s dates, hours and
+              blackout days.
+            </Text>
           )}
+          <FieldDates range={range} disabled={!editable} />
           <Text style={styles.sentence}>
             Dates do not repeat: set them again each year.
           </Text>
-          <Text style={styles.subhead}>Time Windows</Text>
           {editable && (
             <SegmentedPill
               options={[
@@ -288,6 +507,8 @@ export function FieldScreen({
               selected={ownHours ? 'own' : 'venue'}
               onSelect={id => {
                 if ((id === 'own') === ownHours) return
+                // In the field's one queue: it follows a save of the week
+                // asked before it, and is the field's last.
                 save(
                   {
                     windows:
@@ -299,31 +520,40 @@ export function FieldScreen({
                   id === 'own'
                     ? 'This field now keeps its own hours.'
                     : 'This field now uses the venue’s hours.'
-                ).catch(() => undefined)
+                )
               }}
               accessibilityLabel="Venue hours or its own"
             />
           )}
-          <TimeWindowsEditor
+          <DateWindowsEditor
             label="Field hours"
-            value={
-              field.windows ??
-              (field.windows === undefined && field.hours != null
-                ? weeklyWindow(field.hours)
-                : (venue.defaultWindows ?? weeklyWindow(venue.defaultHours)))
-            }
-            disabled={!editable || !ownHours || busy}
+            value={fieldWindows}
+            empty="No date windows: open every day, all day."
+            disabled={!editable || !ownHours}
+            readOnly={!editable || !ownHours}
+            saving={queue.pending != null && 'windows' in queue.pending}
+            scrollToKeyboard={scrollToKeyboard}
             onChange={windows => {
-              save({ windows }, 'Time windows saved.').catch(() => undefined)
+              // Once the field is on the venue's hours, a save its week
+              // asks is dropped.
+              const now = snapshot()?.fields.find(item => item.id === fieldId)
+              if (now == null || !ownsHours(now)) return
+              save({ windows }, 'Time windows saved.')
             }}
           />
-          <Text style={styles.subhead}>Blackout days</Text>
-          {venue.defaultBlackouts.length > 0 && (
+        </View>
+        <View style={styles.section}>
+          <StepHeader step={steps.blackouts} title="Blackout dates" />
+          {(venue.defaultBlackouts.length > 0 ||
+            venue.defaultTimedBlackouts.length > 0) && (
             <>
               <Text style={styles.sentence}>
                 The venue is also closed on these days:
               </Text>
-              <BlackoutRangeList dates={venue.defaultBlackouts} />
+              <BlackoutRangeList
+                dates={venue.defaultBlackouts}
+                timedValue={venue.defaultTimedBlackouts}
+              />
               <Text style={styles.sentence}>
                 This field’s own blackout days:
               </Text>
@@ -331,59 +561,27 @@ export function FieldScreen({
           )}
           <BlackoutDatesEditor
             value={field.blackouts}
-            disabled={!editable || busy}
+            timedValue={field.timedBlackouts}
+            onTimedChange={timedBlackouts => {
+              save({ timedBlackouts }, 'Blackout days saved.')
+            }}
+            disabled={!editable}
             empty="No blackout days for this field."
             onChange={dates => {
-              save({ blackouts: dates }, 'Blackout days saved.').catch(
-                () => undefined
-              )
+              save({ blackouts: dates }, 'Blackout days saved.')
             }}
           />
         </View>
+        <LeagueTimeWindowsList
+          client={client}
+          venueId={venueId}
+          fieldId={fieldId}
+          signedIn={signedIn}
+          onOpenLeague={openLeagueTimes}
+        />
       </View>
-      {choosingDates && (
-        <PickerDialog
-          onClose={() => {
-            setChoosingDates(false)
-          }}
-        >
-          <DateRangePicker
-            initial={
-              field.startsOn == null || field.endsOn == null
-                ? undefined
-                : { startsOn: field.startsOn, endsOn: field.endsOn }
-            }
-            onChoose={range => {
-              setChoosingDates(false)
-              save(
-                { startsOn: range.startsOn, endsOn: range.endsOn },
-                'Dates saved.'
-              ).catch(() => undefined)
-            }}
-            onCancel={() => {
-              setChoosingDates(false)
-            }}
-          />
-        </PickerDialog>
-      )}
     </Screen>
   )
-}
-
-/** A field's dates as its row reads them. */
-export function datesLabel(field: {
-  startsOn: string | null
-  endsOn: string | null
-}): string {
-  if (field.startsOn == null || field.endsOn == null) return 'Open all year'
-  const day = (date: string): string =>
-    new Intl.DateTimeFormat('en', {
-      timeZone: 'UTC',
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric'
-    }).format(new Date(`${date}T12:00:00Z`))
-  return `${day(field.startsOn)} – ${day(field.endsOn)}`
 }
 
 const getStyles = cacheStyles((theme: Theme) => ({
@@ -395,42 +593,20 @@ const getStyles = cacheStyles((theme: Theme) => ({
     color: theme.primaryTextColor
   },
   section: { gap: theme.rem(0.75) },
-  subhead: {
-    fontFamily: theme.boldTextFont,
-    fontSize: theme.rem(1.0625),
-    color: theme.primaryTextColor
-  },
   sentence: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.secondaryTextColor
   },
-  notice: {
+  // A read-only value's reason, as the game form's venue fields give theirs.
+  lockedNote: {
     fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.successColor
+    fontSize: theme.rem(0.8125),
+    color: theme.secondaryTextColor
   },
   error: {
     fontFamily: theme.regularTextFont,
     fontSize: theme.rem(0.9375),
     color: theme.dangerColor
-  },
-  row: {
-    flexDirection: 'row' as const,
-    alignItems: 'center' as const,
-    minHeight: theme.rem(3),
-    paddingHorizontal: theme.rem(1),
-    gap: theme.rem(0.5)
-  },
-  rowLabel: {
-    flex: 1,
-    fontFamily: theme.semiBoldTextFont,
-    fontSize: theme.rem(1),
-    color: theme.primaryTextColor
-  },
-  rowValue: {
-    fontFamily: theme.regularTextFont,
-    fontSize: theme.rem(0.9375),
-    color: theme.primaryTextColor
   }
 }))

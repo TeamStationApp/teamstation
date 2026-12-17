@@ -106,4 +106,65 @@ describe('native event map adapter', () => {
       await Promise.resolve()
     })
   })
+  it('draws nothing, frame and all, once Google says its map cannot draw', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const keyed = {
+      latitude: 34,
+      longitude: 12,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      googleMapsApiKey: 'placeholder-key'
+    }
+    await act(async () => {
+      root!.render(<EventMap location={keyed} />)
+    })
+    const stub = (): Element | null =>
+      host.querySelector('[data-testid="native-event-map-test"]')
+    // Anything else the document posts leaves the map.
+    for (const data of ['not json', '{"type":"teamstation:pinMoved"}', '7'])
+      await act(async () => {
+        webViewProps.onMessage!({ nativeEvent: { data } })
+      })
+    expect(stub()).not.equals(null)
+    await act(async () => {
+      webViewProps.onMessage!({
+        nativeEvent: { data: '{"type":"teamstation:mapUnavailable"}' }
+      })
+    })
+    expect(host.childElementCount).equals(0)
+    // Another place is another document, and draws again.
+    await act(async () => {
+      root!.render(<EventMap location={{ ...keyed, latitude: 35 }} />)
+    })
+    expect(stub()).not.equals(null)
+  })
+
+  it('draws another place in another WebView, so the replaced document posts to nothing', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+    const keyed = {
+      latitude: 34,
+      longitude: 12,
+      tileUrl: 'https://example.test/{z}/{x}/{y}',
+      googleMapsApiKey: 'placeholder-key'
+    }
+    await act(async () => {
+      root!.render(<EventMap location={keyed} />)
+    })
+    const stub = (): Element | null =>
+      host.querySelector('[data-testid="native-event-map-test"]')
+    const first = stub()
+    // The same place again is the same WebView.
+    await act(async () => {
+      root!.render(<EventMap location={{ ...keyed }} />)
+    })
+    expect(stub()).equals(first)
+    await act(async () => {
+      root!.render(<EventMap location={{ ...keyed, latitude: 35 }} />)
+    })
+    expect(stub()).not.equals(null)
+    expect(stub()).not.equals(first)
+  })
 })

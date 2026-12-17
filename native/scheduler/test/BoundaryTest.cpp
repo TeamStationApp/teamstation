@@ -77,6 +77,27 @@ TEST_CASE("calendar dates and wall times") {
   CHECK(floorDiv(6, 3) == 2);
 }
 
+TEST_CASE("field and season hours close again during the repeated hour") {
+  for (const bool narrowField : {true, false}) {
+    fixtures::Run run;
+    auto& season = run.seasons.front();
+    season.startsOn = season.endsOn = "2026-11-01";
+    season.gameMinutes = 30;
+    const fixtures::Hours narrow{{0}, "01:30", "02:30"};
+    const fixtures::Hours broad{{0}, "00:00", "04:00"};
+    season.windows = {{season.startsOn, season.endsOn, {narrowField ? broad : narrow}}};
+    run.fields.front().hours = {narrowField ? narrow : broad};
+    const auto context = fixtures::context(run);
+    const auto& slots = context->seasons.front().slots;
+    REQUIRE_FALSE(slots.empty());
+    CHECK(slots.front().start == fixtures::at("2026-11-01T06:30:00Z"));
+    CHECK(slots.back().end == fixtures::at("2026-11-01T08:30:00Z"));
+    for (const Slot& slot : slots)
+      CHECK((slot.end <= fixtures::at("2026-11-01T07:00:00Z") ||
+             slot.start >= fixtures::at("2026-11-01T07:30:00Z")));
+  }
+}
+
 TEST_CASE("wall times read through a zone's offsets, across a daylight-saving change") {
   ZoneOffsets chicago;
   chicago.from = {1788220800000, 1793516400000, 1805011200000, 1825570800000};
@@ -107,7 +128,8 @@ TEST_CASE("a request that is not an EngineRequest is a broken failure") {
         R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": []})",
         R"({"input": {"fields": [], "seasons": [], "bookings": [], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {"Z": []}})",
         R"({"input": {"fields": [], "seasons": [], "bookings": [{"teamIds": [1]}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
-        R"({"input": {"fields": [], "seasons": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
+        R"({"input": {"fields": [], "seasons": [], "bookings": [{"managerOnly": 1, "teamIds": []}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})",
+        R"({"input": {"fields": [], "seasons": [], "bookings": [{"soft": 1, "teamIds": [], "start": 0, "end": 1}], "fixed": [], "teamNames": {}, "notBefore": 0, "seed": 1}, "offsets": {}})"}) {
     const json::Value answer = fixtures::result(buildSchedule(bad));
     CHECK(fixtures::text(answer.find("kind")) == "failure");
     CHECK(fixtures::text(answer.find("failure")) == "broken");
@@ -136,6 +158,19 @@ TEST_CASE("a request that is not an EngineRequest is a broken failure") {
     CHECK(fixtures::text(answer.find("failure")) == "broken");
     CHECK(fixtures::text(answer.find("message")).find("bufferMinutes") != std::string::npos);
   }
+}
+
+TEST_CASE("a booking is soft only where the request says so") {
+  fixtures::Run run;
+  run.bookings = {fixtures::softly(0, 1), {"fld_one", {}, false, 0, 1}};
+  std::string request = fixtures::request(run);
+  const auto read = [&request] { return readRequest(json::parse(request)).input->bookings; };
+  REQUIRE(read().size() == 2);
+  CHECK(read()[0].soft);
+  CHECK(!read()[1].soft);
+  const std::string flag = "\"soft\":true";
+  request.replace(request.find(flag), flag.size(), "\"soft\":false");
+  CHECK(!read()[0].soft);
 }
 
 TEST_CASE("the request's optional parts: weekly games, no head coaches, the UTC fallback") {

@@ -1,0 +1,376 @@
+import assert from 'node:assert/strict'
+import { mock } from 'node:test'
+
+import { expect } from 'chai'
+import { afterEach, describe, it } from 'mocha'
+
+import { forbidden } from '../../common/errors'
+import { asPracticeSettings } from '../../common/practiceSettings'
+import { withQueryReplies } from '../../test/queryReplies'
+import * as rights from '../groups/rights'
+import { practiceSettingsOf, savePracticeSettings } from './practiceSettings'
+import * as setup from './setup'
+
+const admin = { userId: 'owner', isAdmin: false, scopes: [] }
+const chosen = asPracticeSettings({
+  fieldIds: ['practice-area', 'diamond'],
+  practiceMinutes: 120,
+  sameSlot: false,
+  shareTeams: 2,
+  blocks: [
+    {
+      from: '2027-01-02',
+      until: '2027-02-28',
+      hours: [],
+      weekdayPractices: 1,
+      weekendPractices: 0
+    }
+  ],
+  blackouts: ['2027-01-18', '2027-01-19'],
+  timedBlackouts: [{ date: '2027-02-01', start: '16:00', end: '17:30' }]
+})
+
+describe('practice settings storage', () => {
+  afterEach(() => {
+    mock.restoreAll()
+  })
+  it('reads defaults without a row and the saved configuration with one', async () => {
+    for (const saved of [false, true]) {
+      await withQueryReplies(
+        query => {
+          expect(query.parameters).deep.equals(['season'])
+          expect(query.sql).includes('"blackouts", "timed_blackouts"')
+          expect(query.sql).includes('"same_slot", "share_teams"')
+          return saved
+            ? [
+                {
+                  field_ids: chosen.fieldIds,
+                  practice_minutes: chosen.practiceMinutes,
+                  same_slot: false,
+                  share_teams: 2,
+                  blocks: chosen.blocks,
+                  // A date column can answer with dates, in any order.
+                  blackouts: [new Date(2027, 0, 19), '2027-01-18'],
+                  timed_blackouts: chosen.timedBlackouts
+                }
+              ]
+            : []
+        },
+        async db => {
+          expect(await practiceSettingsOf(db, 'season')).deep.equals(
+            saved ? chosen : asPracticeSettings({})
+          )
+        }
+      )
+    }
+  })
+  it('locks the league, checks live fields including practice-only fields, and upserts one whole configuration', async () => {
+    const check = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    for (const selected of [chosen, asPracticeSettings({})]) {
+      const steps: string[] = []
+      await withQueryReplies(
+        query => {
+          if (query.sql.includes('from "seasons"'))
+            return [{ id: 'season', league_id: 'league' }]
+          if (query.sql.includes('pg_advisory_xact_lock')) {
+            expect(query.parameters).deep.includes(['schedule-setup:league'])
+            steps.push('lock')
+            return []
+          }
+          if (query.sql.includes('from "venue_fields"')) {
+            expect(query.sql).includes('"deleted_at" is null')
+            expect(query.sql).includes('for share')
+            expect(query.sql).includes('"venue_id"')
+            expect(query.sql).not.includes('sizes')
+            steps.push('fields')
+            return selected.fieldIds.map(id => ({ id, venue_id: 'ven_park' }))
+          }
+          if (query.sql.includes('from "venue_claims"')) {
+            steps.push('claims')
+            return []
+          }
+          if (query.sql.includes('from "league_schedule_setups"')) {
+            steps.push('setup')
+            return [{ added_field_ids: ['diamond'] }]
+          }
+          if (query.sql.startsWith('insert into "league_schedule_setups"')) {
+            steps.push('join')
+            return []
+          }
+          if (query.sql.startsWith('insert into "season_practice_settings"')) {
+            expect(query.sql).includes('on conflict ("season_id") do update')
+            expect(query.parameters).includes(JSON.stringify(selected.blocks))
+            // Both blackout lists and the share are written whole, an empty
+            // list and no share too, in a new row and over a stored one alike.
+            const lists = {
+              share_teams: selected.shareTeams,
+              blackouts: selected.blackouts,
+              timed_blackouts: JSON.stringify(selected.timedBlackouts)
+            }
+            const [inserted, updated] = query.sql.split('do update set')
+            const columns = /\(([^)]+)\) values/.exec(inserted)![1]
+            expect(
+              Object.fromEntries(
+                columns
+                  .split(', ')
+                  .map((name, i) => [
+                    name.replaceAll('"', ''),
+                    query.parameters[i]
+                  ])
+              )
+            ).deep.includes(lists)
+            expect(
+              Object.fromEntries(
+                [...updated.matchAll(/"(\w+)" = \$(\d+)/g)].map(
+                  ([, name, at]) => [name, query.parameters[Number(at) - 1]]
+                )
+              )
+            ).deep.includes(lists)
+            steps.push('write')
+            return []
+          }
+          throw new Error(query.sql)
+        },
+        async db => {
+          expect(
+            await savePracticeSettings(db, admin, 'season', selected)
+          ).deep.equals(selected)
+          expect(check.mock.calls.at(-1)?.arguments.slice(1)).deep.equals([
+            admin,
+            { kind: 'league', id: 'league' }
+          ])
+        }
+      )
+      expect(steps).deep.equals(
+        selected === chosen
+          ? ['lock', 'fields', 'claims', 'setup', 'join', 'write']
+          : ['lock', 'write']
+      )
+    }
+  })
+  it('refuses non-admins, deleted or missing fields and invalid input without writing', async () => {
+    const check = mock.method(
+      rights,
+      'requireGroupAdmin',
+      async () => undefined
+    )
+    for (const reason of ['permission', 'missing', 'invalid']) {
+      if (reason === 'permission')
+        check.mock.mockImplementationOnce(async () => {
+          throw forbidden('League admin required')
+        })
+      await withQueryReplies(
+        query => {
+          if (query.sql.includes('from "seasons"'))
+            return [{ id: 'season', league_id: 'league' }]
+          if (
+            query.sql.includes('pg_advisory_xact_lock') ||
+            query.sql.includes('from "venue_fields"')
+          )
+            return []
+          throw new Error(query.sql)
+        },
+        async db => {
+          await assert.rejects(
+            savePracticeSettings(
+              db,
+              admin,
+              'season',
+              reason === 'invalid' ? { practiceMinutes: 25 } : chosen
+            ),
+            reason === 'permission'
+              ? /League admin required/
+              : reason === 'missing'
+                ? /available fields/
+                : /practice length/
+          )
+        }
+      )
+    }
+  })
+
+  it('lists a chosen field of a venue the league does not own, by key, whatever the league’s history', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const saveSetup = mock.method(setup, 'saveScheduleSetup')
+    const readSetup = mock.method(setup, 'scheduleSetup')
+    const now = new Date('2027-01-01T00:00:00Z')
+    const clock = { now: () => now }
+    // Harbor's field is nobody's; the park is the league's, by a claim that
+    // counts; Bayside's is listed already.
+    const fields = [
+      { id: 'fld_harbor', venue_id: 'ven_harbor' },
+      { id: 'fld_park', venue_id: 'ven_park' },
+      { id: 'fld_bay', venue_id: 'ven_bay' }
+    ]
+    const save = async (
+      fieldIds: string[],
+      seasons: number
+    ): Promise<{ statements: string[]; joined?: unknown[] }> => {
+      const statements: string[] = []
+      let joined: unknown[] | undefined
+      await withQueryReplies(
+        query => {
+          statements.push(query.sql.split(' where ')[0])
+          if (query.sql.includes('from "seasons"')) {
+            // The league's seasons, of which the save reads its own alone.
+            const all = Array.from({ length: seasons }, (_, i) => ({
+              id: i === 0 ? 'season' : `season_${i}`,
+              league_id: 'league'
+            }))
+            return query.sql.includes('"id" = $1') ? all.slice(0, 1) : all
+          }
+          if (query.sql.includes('from "venue_fields"'))
+            return fields.filter(field => fieldIds.includes(field.id))
+          if (query.sql.includes('from "venue_claims"')) {
+            expect(query.parameters).includes('league')
+            return [
+              {
+                venue_id: 'ven_park',
+                league_id: 'league',
+                status: 'pending',
+                approves_at: new Date('2026-12-25T00:00:00Z')
+              }
+            ]
+          }
+          if (query.sql.startsWith('select "added_field_ids"')) {
+            expect(query.sql).includes('where "league_id" = $1')
+            return [{ added_field_ids: ['fld_other', 'fld_bay'] }]
+          }
+          if (query.sql.startsWith('insert into "league_schedule_setups"')) {
+            expect(query.sql).includes('on conflict ("league_id") do update')
+            joined = query.parameters[1] as unknown[]
+            return []
+          }
+          return []
+        },
+        async db => {
+          await savePracticeSettings(
+            db,
+            admin,
+            'season',
+            { ...chosen, fieldIds },
+            clock
+          )
+        }
+      )
+      return { statements, joined }
+    }
+    const one = await save(['fld_harbor', 'fld_park', 'fld_bay'], 1)
+    expect(one.joined).deep.equals(['fld_other', 'fld_bay', 'fld_harbor'])
+    const ten = await save(['fld_harbor', 'fld_park', 'fld_bay'], 10)
+    expect(ten.statements).deep.equals(one.statements)
+    expect(one.statements.filter(sql => sql.includes('"seasons"'))).length(1)
+    // A field already listed, or one of the league's own venues, leaves the
+    // row as it was: nothing more is written.
+    const listed = await save(['fld_bay', 'fld_park'], 1)
+    expect(listed.joined).equals(undefined)
+    expect(listed.statements).length(one.statements.length - 1)
+    expect(saveSetup.mock.callCount()).equals(0)
+    expect(readSetup.mock.callCount()).equals(0)
+  })
+
+  it('leaves out a field turned off since the screen read, and lists the fields the screen added', async () => {
+    mock.method(rights, 'requireGroupAdmin', async () => undefined)
+    const clock = { now: () => new Date('2027-01-01T00:00:00Z') }
+    // The screen read before Harbor's field was turned off, and its Add
+    // field chose Bayside's since. The league's run chose the cove's; the
+    // season practises on the lake's already; the park is the league's.
+    const fields = [
+      { id: 'fld_bay', venue_id: 'ven_bay' },
+      { id: 'fld_cove', venue_id: 'ven_cove' },
+      { id: 'fld_harbor', venue_id: 'ven_harbor' },
+      { id: 'fld_lake', venue_id: 'ven_lake' },
+      { id: 'fld_park', venue_id: 'ven_park' }
+    ]
+    const save = async (
+      fieldIds: string[],
+      body: Record<string, unknown>
+    ): Promise<{
+      answer: unknown
+      joined?: unknown
+      stored?: unknown
+      seasonReads: number
+    }> => {
+      let joined: unknown
+      let stored: unknown
+      let seasonReads = 0
+      let answer: unknown
+      await withQueryReplies(
+        query => {
+          const { sql } = query
+          if (sql.includes('from "seasons"'))
+            return [{ id: 'season', league_id: 'league' }]
+          if (sql.includes('from "venue_fields"'))
+            return fields.filter(field => query.parameters.includes(field.id))
+          if (sql.includes('from "venue_claims"'))
+            return [
+              {
+                venue_id: 'ven_park',
+                league_id: 'league',
+                status: 'approved',
+                approves_at: new Date('2026-12-01T00:00:00Z')
+              }
+            ]
+          if (sql.startsWith('select "added_field_ids", "field_ids"'))
+            return [{ added_field_ids: [], field_ids: ['fld_cove'] }]
+          if (
+            sql.startsWith('select "field_ids" from "season_practice_settings"')
+          ) {
+            expect(query.parameters).deep.equals(['season'])
+            seasonReads++
+            return [{ field_ids: ['fld_lake'] }]
+          }
+          if (sql.startsWith('insert into "league_schedule_setups"'))
+            joined = query.parameters[1]
+          if (sql.startsWith('insert into "season_practice_settings"'))
+            stored = query.parameters[1]
+          return []
+        },
+        async db => {
+          answer = await savePracticeSettings(
+            db,
+            admin,
+            'season',
+            { ...chosen, fieldIds, ...body },
+            clock
+          )
+        }
+      )
+      return { answer, joined, stored, seasonReads }
+    }
+    const all = ['fld_harbor', 'fld_park', 'fld_bay', 'fld_cove', 'fld_lake']
+    const kept = ['fld_park', 'fld_bay', 'fld_cove', 'fld_lake']
+    const named = await save(all, { addedFieldIds: ['fld_bay'] })
+    expect(named.answer).deep.equals({ ...chosen, fieldIds: kept })
+    expect(named.stored).deep.equals(kept)
+    expect(named.joined).deep.equals(['fld_bay', 'fld_cove', 'fld_lake'])
+    expect(named.seasonReads).equals(1)
+    // Each field named, listed or chosen: the season is not read.
+    const listed = await save(['fld_bay', 'fld_cove', 'fld_park'], {
+      addedFieldIds: ['fld_bay']
+    })
+    expect(listed.stored).deep.equals(['fld_bay', 'fld_cove', 'fld_park'])
+    expect(listed.seasonReads).equals(0)
+    // A direct caller that names nothing lists every chosen field, as before.
+    for (const body of [{}, { addedFieldIds: null }]) {
+      const direct = await save(all, body)
+      expect(direct.answer).deep.equals({ ...chosen, fieldIds: all })
+      expect(direct.joined).deep.equals([
+        'fld_bay',
+        'fld_cove',
+        'fld_harbor',
+        'fld_lake'
+      ])
+      expect(direct.seasonReads).equals(0)
+    }
+    for (const addedFieldIds of ['all', [''], [3]])
+      await assert.rejects(
+        save(all, { addedFieldIds }),
+        /Choose added practice fields/
+      )
+  })
+})

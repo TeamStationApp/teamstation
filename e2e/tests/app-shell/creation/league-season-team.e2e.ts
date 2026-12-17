@@ -35,7 +35,10 @@ const CALENDAR = {
   timeZone: 'America/Los_Angeles'
 }
 
-/** The colours and corners of the range 8 to 20 October, read off the page. */
+/**
+ * The colours and corners of the range 8 to 20 October, read off the page.
+ * Weeks start on Monday, so it wraps from Sunday the 11th to Monday the 12th.
+ */
 async function rangeStyle(page: any): Promise<RangeStyle> {
   return (await page.evaluate(() => {
     const style = (day: string): CSSStyleDeclaration =>
@@ -43,8 +46,8 @@ async function rangeStyle(page: any): Promise<RangeStyle> {
     return {
       blue: style('2026-10-08').backgroundColor,
       left: style('2026-10-08').borderTopLeftRadius,
-      cutoff: style('2026-10-10').borderTopRightRadius,
-      continuation: style('2026-10-11').borderTopLeftRadius,
+      cutoff: style('2026-10-11').borderTopRightRadius,
+      continuation: style('2026-10-12').borderTopLeftRadius,
       white: getComputedStyle(
         document.querySelector('[aria-label="2026-10-12"]')!.firstElementChild!
       ).color
@@ -130,7 +133,7 @@ export default defineHarness({
       await press(web, 'Create Season')
       await fill(web, 'Season name', season)
       await press(web, 'Continue')
-      await press(web, 'Custom time frame')
+      await press(web, 'Dates: Not set')
       await press(web, '2026-10-08')
       await press(web, '2026-10-20')
       const range = await rangeStyle(web.page)

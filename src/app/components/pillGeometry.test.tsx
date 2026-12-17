@@ -111,7 +111,7 @@ describe('pill label clearance', () => {
     expect(pillPadding(48)).equals(24)
     expect(pillPadding(36)).equals(18)
   })
-  for (const kind of ['primary', 'secondary', 'text'] as ButtonKind[])
+  for (const kind of ['primary', 'secondary', 'dark', 'text'] as ButtonKind[])
     for (const compact of [false, true])
       it(`${kind} ${compact ? 'compact' : 'regular'} keeps a long label between its arcs`, async () => {
         let presses = 0

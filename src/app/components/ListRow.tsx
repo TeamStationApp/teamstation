@@ -36,6 +36,12 @@ export interface ListRowProps {
   title: string
   /** Defaults to one line; zero allows a setting label to wrap. */
   titleNumberOfLines?: number
+  /**
+   * The title keeps its own width, up to half the row, and `end` gives way
+   * first: for a short title beside a value that can run long. `end` sets its
+   * own left margin to `auto` to stay at the right edge.
+   */
+  keepTitle?: boolean
   subtitle?: string
   subtitleNumberOfLines?: number
   /** A short glyph or initials in the leading tile. */
@@ -88,7 +94,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
     onPress
   } = props
   const theme = useTheme()
-  const styles = getStyles(theme)
+  const styles = getListRowStyles(theme)
 
   const content = (
     <>
@@ -107,7 +113,7 @@ export function ListRow(props: ListRowProps): React.ReactElement {
             />
           )
         ))}
-      <View style={styles.text}>
+      <View style={props.keepTitle === true ? styles.keptText : styles.text}>
         <Text
           style={[styles.title, props.muted === true && styles.muted]}
           numberOfLines={props.titleNumberOfLines ?? 1}
@@ -177,7 +183,8 @@ export function ListRow(props: ListRowProps): React.ReactElement {
   )
 }
 
-const getStyles = cacheStyles((theme: Theme) => ({
+/** A row's styles; exported for the kept title column's test. */
+export const getListRowStyles = cacheStyles((theme: Theme) => ({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -205,6 +212,17 @@ const getStyles = cacheStyles((theme: Theme) => ({
   text: {
     flex: 1,
     minWidth: 0,
+    gap: theme.rem(0.125)
+  },
+  // Grow, shrink and basis set apart, with no `flex`: beside `flex`, Yoga in
+  // the apps reads an `auto` basis as 0 and the title gets only what is left.
+  // Whole up to half the row: past that, at the largest text sizes, the title
+  // gives way so that what the row holds keeps room to read.
+  keptText: {
+    flexGrow: 1,
+    flexShrink: 0,
+    flexBasis: 'auto',
+    maxWidth: '50%',
     gap: theme.rem(0.125)
   },
   title: {

@@ -1,5 +1,22 @@
 import { FIELD_SIZES } from '../../common/venues'
 
+export const timedBlackoutsSchema = {
+  type: 'array',
+  maxItems: 366,
+  items: {
+    type: 'object',
+    required: ['date', 'start', 'end'],
+    properties: {
+      date: { type: 'string', format: 'date' },
+      start: { type: 'string', pattern: '^(?:[01][0-9]|2[0-3]):(?:00|30)$' },
+      end: {
+        type: 'string',
+        pattern: '^(?:(?:[01][0-9]|2[0-3]):(?:00|30)|24:00)$'
+      }
+    }
+  }
+}
+
 /** The venue registry's paths, merged into `openApiDocument`. */
 export function venuePaths(errorResponse: unknown): Record<string, unknown> {
   const errors = {
@@ -39,7 +56,7 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
     type: 'array',
     maxItems: 20,
     description:
-      'Dated weekly hours, ordered by start. An omitted end lasts until the next start; gaps are closed.',
+      'Dated weekly hours, ordered by start. An omitted end lasts until the next start; gaps are closed, and a window with every day off closes its dates. An empty list is open 00:00–24:00 every day.',
     items: {
       type: 'object',
       required: ['from', 'hours'],
@@ -70,7 +87,6 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
   }
   const sizes = {
     type: 'array',
-    minItems: 1,
     items: { type: 'string', enum: [...FIELD_SIZES] }
   }
   const field = {
@@ -90,23 +106,29 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
       windows: {
         ...windows,
         type: ['array', 'null'],
-        description: 'Null inherits venue windows; an empty list is closed.'
+        description:
+          'Null inherits the venue’s windows; an empty list is open 00:00–24:00 every day.'
       },
       hours: {
         ...weeklyHours,
         type: ['array', 'null'],
-        description: 'Null uses the venue’s default hours.'
+        description:
+          'Null uses the venue’s default hours; an empty week is open 00:00–24:00 every day.'
       },
       blackouts: dates,
+      timedBlackouts: timedBlackoutsSchema,
       photo
     }
   }
+  // What a full venue answers, read or written.
+  const venueParts =
+    'The venue: fields, owners, claims, rights and map, and uses: for each league the caller administers whose claims do not count on it (their own leagues, never every league for a site administrator), by name, { leagueId, leagueName, fieldIds }, the venue’s live fields that league lists for scheduling, in its added fields or its run’s chosen fields'
   const detail = {
-    200: { description: 'The venue: fields, owners, claims, rights and map' },
+    200: { description: venueParts },
     ...errors
   }
   const created = {
-    201: { description: 'The venue: fields, owners, claims, rights and map' },
+    201: { description: venueParts },
     ...errors
   }
   return {
@@ -183,9 +205,13 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
           properties: {
             name: { type: 'string', maxLength: 200 },
             sizeSwitchMinutes: { type: 'integer', minimum: 0, maximum: 240 },
-            defaultHours: weeklyHours,
+            defaultHours: {
+              ...weeklyHours,
+              description: `${weeklyHours.description} An empty week is open 00:00–24:00 every day.`
+            },
             defaultWindows: windows,
             defaultBlackouts: dates,
+            defaultTimedBlackouts: timedBlackoutsSchema,
             photo
           }
         }),
@@ -257,6 +283,32 @@ export function venuePaths(errorResponse: unknown): Record<string, unknown> {
           'Games on the field stay; upcoming ones are warned that the field was deleted.',
         parameters: [pathId('venueId'), pathId('fieldId')],
         responses: detail
+      }
+    },
+    '/venues/{venueId}/fields/{fieldId}/league-times': {
+      get: {
+        summary: 'Read every league’s times for a field',
+        security: [{ bearer: [] }],
+        description:
+          'For anyone signed in. Each league with times of its own for the field (date windows, which null leaves on the field’s own, blackout dates or timed blackouts), the venue’s owners first, oldest claim first, then the rest by name; canEdit when the caller administers the league. viewerLeagues are the leagues the caller administers (their own, never every league for a site administrator) that have set no times for it. A deleted field, or one not on this venue, is not found. Changes go through the league’s league-hours route.',
+        parameters: [
+          pathId('venueId'),
+          pathId('fieldId'),
+          {
+            name: 'leagueId',
+            in: 'query',
+            schema: { type: 'string' },
+            description:
+              'A league to answer as asked, listed or not; omitted, asked is absent.'
+          }
+        ],
+        responses: {
+          200: {
+            description:
+              '{ fieldName, venueName, byVenue, fieldWindows, leagues: [{ leagueId, name, imageUrl, owner, canEdit, windows, blackouts, timedBlackouts }], viewerLeagues: [{ leagueId, name, owner }], asked }: byVenue when the venue’s name alone names the field; fieldWindows the field’s effective date windows; asked { leagueId, name, imageUrl, owner }, or null for no such league'
+          },
+          ...errors
+        }
       }
     }
   }

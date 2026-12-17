@@ -186,6 +186,16 @@ describe('what an API key may call', function () {
     expect(keyNeeds('PUT', '/leagues/lea_1/umpire-notifications')).equals(
       'umpire:write'
     )
+    // A league's use of a venue writes its setup's lists, as the setup's
+    // own save does: a schedule key's write, on the league's route.
+    expect(routes).includes('PUT /leagues/{leagueId}/venues/{venueId}/use')
+    expect(keyNeeds('PUT', '/leagues/lea_1/venues/ven_1/use')).equals(
+      'schedule:write'
+    )
+    expect(keyNeeds('PUT', '/leagues/lea_1/schedule-setup')).equals(
+      'schedule:write'
+    )
+    expect(keyNeeds('GET', '/leagues/lea_1/venues/ven_1/use')).equals(null)
   })
 
   it('matches as Express does: any case, one trailing slash, one segment a parameter', function () {

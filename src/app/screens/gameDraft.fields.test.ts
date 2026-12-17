@@ -23,7 +23,8 @@ const field = {
   fieldId: 'fld_one',
   fieldName: 'Field 1',
   size: '50/70',
-  address: '1 Example Way'
+  address: '1 Example Way',
+  byVenue: false
 }
 const loaded = (withField: boolean): LoadedGame => ({
   game: {

@@ -16,7 +16,10 @@ import {
   asPublicGame,
   asPublicGroup
 } from '../../common/publicGroups'
-import { seasonTimeFrames } from '../../common/seasonTimeFrames'
+import {
+  formatDateRange,
+  seasonTimeFrames
+} from '../../common/seasonTimeFrames'
 import { userIdOfGumbo } from '../../common/userId'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { reachEnd } from '../../test/PagedListStandIn'
@@ -25,7 +28,8 @@ import { NoticesProvider, ScreenNotices } from '../../test/screenNotices'
 import { DateRangePicker } from '../components/DateRangePicker'
 import { GroupPictureChooser } from '../components/GroupPictureChooser'
 import { seasonParticipantDestination } from '../navigation/seasonParticipant'
-import { ThemeProvider } from '../theme/ThemeContext'
+import { ScopedThemeProvider, ThemeProvider } from '../theme/ThemeContext'
+import { tsDark } from '../theme/tsDark'
 import { CreateGroupScreen } from './CreateGroupScreen'
 import { GroupLinkScreen } from './GroupLinkScreen'
 import { GroupScreen } from './GroupScreen'
@@ -901,7 +905,7 @@ describe('creation and organization interface behavior', () => {
     )
     await fill('Season name', 'Demo Classic')
     await press('Continue')
-    await press('Custom time frame')
+    await press('Dates: Not set')
     await press('Cancel')
     await press(seasonTimeFrames()[0].label)
     await press('Continue')
@@ -929,6 +933,129 @@ describe('creation and organization interface behavior', () => {
     await press('Create Season')
     expect(saved).equals('Demo Classic')
     expect(completed).equals(true)
+  })
+  it('gives a new season a time frame by a preset or its Dates row, reading the range once', async () => {
+    const api = client()
+    const created: unknown[] = []
+    api.createGroup = async fields => {
+      created.push([fields.startsOn, fields.endsOn])
+      return {
+        id: 'season_demo',
+        kind: 'season',
+        name: fields.name,
+        imageUrl: null
+      }
+    }
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="season"
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Season name', 'Demo Classic')
+    await press('Continue')
+    const named = (label: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => (node.getAttribute('aria-label') ?? node.textContent) === label
+      )
+    const body = (): string => document.body.textContent ?? ''
+    expect(body()).includes(
+      'Choose a reference time frame. Games can still be scheduled outside it.'
+    )
+    const presets = seasonTimeFrames()
+    for (const { label } of presets) expect(named(label)).not.equals(undefined)
+    expect(named('Custom time frame')).equals(undefined)
+    expect(named('Continue')!.getAttribute('aria-disabled')).equals('true')
+
+    // A preset's range, read once, in the row under the presets.
+    const [preset] = presets
+    await press(preset.label)
+    const range = formatDateRange(preset.startsOn, preset.endsOn)
+    expect(named(`Dates: ${range}`)).not.equals(undefined)
+    expect(body().split(range).length - 1).equals(1)
+    expect(body().split(preset.label).length - 1).equals(1)
+    const page = [...document.querySelectorAll('*')]
+    expect(page.indexOf(named(`Dates: ${range}`)!)).greaterThan(
+      page.indexOf(named(presets[3].label)!)
+    )
+
+    // Its calendar opens on the range's first month, over the step.
+    await press(`Dates: ${range}`)
+    const month = preset.startsOn.slice(0, 8)
+    await press(`${month}05`)
+    await press(`${month}20`)
+    await press('Use this range')
+    const custom = formatDateRange(`${month}05`, `${month}20`)
+    expect(named(`Dates: ${custom}`)).not.equals(undefined)
+    expect(body()).not.includes(range)
+    await press('Continue')
+    await press('Use initials')
+    await press('Create Season')
+    expect(created).deep.equals([[`${month}05`, `${month}20`]])
+  })
+  it('keeps a new season’s Dates card readable on a dark theme, and its calendar in the screen’s own', async () => {
+    await mount(
+      <ScopedThemeProvider theme={tsDark}>
+        <CreateGroupScreen
+          client={client()}
+          kind="season"
+          onCreated={() => {}}
+          onCancel={() => {}}
+        />
+      </ScopedThemeProvider>
+    )
+    await fill('Season name', 'Demo Classic')
+    await press('Continue')
+    const dates = [...document.querySelectorAll<HTMLElement>('*')].find(
+      node => node.children.length === 0 && node.textContent === 'Dates'
+    )!
+    // The card's own light surface, under its dark text.
+    expect(getComputedStyle(dates).color).equals('rgb(31, 36, 24)')
+    await press('Dates: Not set')
+    const month = document.querySelector(
+      '[aria-label="Next month"]'
+    )!.previousElementSibling!
+    const [red, green, blue] = [1, 3, 5].map(at =>
+      parseInt(tsDark.primaryTextColor.slice(at, at + 2), 16)
+    )
+    expect(getComputedStyle(month).color).equals(
+      `rgb(${red}, ${green}, ${blue})`
+    )
+    await press('Cancel')
+    expect(document.querySelector('[aria-label="Next month"]')).equals(null)
+  })
+  it('holds a season back until its league’s details load, and retries them', async () => {
+    const api = client()
+    let reads = 0
+    api.group = async () => {
+      reads++
+      if (reads === 1) throw new Error('League offline')
+      return detail
+    }
+    await mount(
+      <CreateGroupScreen
+        client={api}
+        kind="season"
+        parent={{ kind: 'league', id: 'league_demo' }}
+        onCreated={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    await fill('Season name', 'Demo Classic')
+    const alert = (): string | null | undefined =>
+      document.querySelector('[role="alert"]')?.textContent
+    const next = (): HTMLElement =>
+      [...document.querySelectorAll<HTMLElement>('[role="button"]')].find(
+        node => node.textContent === 'Continue'
+      )!
+    expect(alert()).equals('League offline')
+    expect(next().getAttribute('aria-disabled')).equals('true')
+    await press('Retry parent details')
+    expect(reads).equals(2)
+    expect(alert()).equals(undefined)
+    expect(next().getAttribute('aria-disabled')).not.equals('true')
   })
   it('recovers search after the connection returns and opens only the selected public group', async () => {
     const api = client()

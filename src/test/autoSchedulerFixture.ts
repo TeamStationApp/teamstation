@@ -1,4 +1,5 @@
 import { userIdOfGumbo } from '../common/userId'
+import { MAIN_FIELD } from '../common/venues'
 import { deviceSchedulerResponse } from './deviceSchedulerClient'
 import { EXAMPLE_PARK } from './googlePlacesStub'
 import { demoLocality, type GroupFixture, groupFixture } from './groupFixtures'
@@ -223,16 +224,27 @@ export const FIELD_ONE_PIN = {
   longitude: Number((EXAMPLE_PARK.location.longitude + 0.0009).toFixed(6))
 }
 
-/** Field 1 as E2 leaves it, and Field 2 deleted; returns Field 1's id. */
+/**
+ * Field 1 as E2 leaves it, made from the Main field the park was created
+ * with, so the venue's one live field is Field 1, and Field 2 deleted;
+ * returns Field 1's id.
+ */
 export async function seedFields(
   fx: AutoSchedulerFixture,
   venueId: string
 ): Promise<string> {
+  const venue = await api<{ fields: Array<{ id: string; name: string }> }>(
+    fx,
+    101,
+    'GET',
+    `/venues/${venueId}`
+  )
+  const main = venue.fields.find(field => field.name === MAIN_FIELD)!
   const withOne = await api<{ fields: Array<{ id: string; name: string }> }>(
     fx,
     101,
-    'POST',
-    `/venues/${venueId}/fields`,
+    'PUT',
+    `/venues/${venueId}/fields/${main.id}`,
     {
       name: 'Field 1',
       sizes: ['46/60', '50/70'],
@@ -327,7 +339,8 @@ export async function seedThrough(
   )
   if (order < 9) return { venueId, fieldId, previewId: preview.id }
   await api(fx, 101, 'POST', `/schedule-previews/${preview.id}/publications`, {
-    option: 0
+    option: 0,
+    supportsScheduleSend: true
   })
   return { venueId, fieldId, previewId: preview.id }
 }

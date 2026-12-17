@@ -99,7 +99,7 @@ it('offers a name first for every group and updates chosen initials after return
     await fill(label, 'Demo First')
     await press('Continue')
     if (kind === 'season') {
-      await press('Custom time frame')
+      await press('Dates: Not set')
       await press('Cancel')
       continue
     }
@@ -186,8 +186,9 @@ it('highlights a wrapped inclusive calendar range with square continuations and 
     window.getComputedStyle(button(day))
   expect(css('2026-10-08').backgroundColor).equals('rgb(23, 105, 210)')
   expect(css('2026-10-08').borderTopLeftRadius).not.oneOf(['', '0', '0px'])
-  expect(css('2026-10-10').borderTopRightRadius).oneOf(['', '0', '0px'])
-  expect(css('2026-10-11').borderTopLeftRadius).oneOf(['', '0', '0px'])
+  // Weeks start on Monday: the range runs on from Sunday the 11th.
+  expect(css('2026-10-11').borderTopRightRadius).oneOf(['', '0', '0px'])
+  expect(css('2026-10-12').borderTopLeftRadius).oneOf(['', '0', '0px'])
   expect(css('2026-10-20').borderTopRightRadius).not.oneOf(['', '0', '0px'])
   expect(
     window.getComputedStyle(button('2026-10-12').firstElementChild!).color
@@ -196,6 +197,8 @@ it('highlights a wrapped inclusive calendar range with square continuations and 
   await press('Next month')
   await press('2026-11-04')
   expect(css('2026-11-01').borderTopLeftRadius).oneOf(['', '0', '0px'])
+  expect(css('2026-11-01').borderTopRightRadius).oneOf(['', '0', '0px'])
+  expect(css('2026-11-02').borderTopLeftRadius).oneOf(['', '0', '0px'])
   await press('2026-11-07')
   await press('2026-11-07')
   expect(css('2026-11-07').borderTopLeftRadius).not.oneOf(['', '0', '0px'])

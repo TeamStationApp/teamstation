@@ -1,5 +1,5 @@
 import React from 'react'
-import { Pressable, Text, View } from 'react-native'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
 import { CancelAction } from './CancelAction'
@@ -21,58 +21,82 @@ export interface ChoiceSheetProps {
   }>
   /** Cancel stays in the link colour, as it does under a destructive choice. */
   linkCancel?: boolean
+  scrollable?: boolean
+  /**
+   * Whether it is up; on by default. A host that keeps it drawn while
+   * hidden lets it leave along the path it came by.
+   */
+  visible?: boolean
   onClose: () => void
 }
 
 /** A short list of choices that slides up, e.g. what `Create` should make. */
 export function ChoiceSheet(props: ChoiceSheetProps): React.ReactElement {
-  const { title, choices, linkCancel, onClose } = props
+  const {
+    title,
+    choices,
+    linkCancel,
+    scrollable = false,
+    visible,
+    onClose
+  } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const rows = choices.map(choice => (
+    <Pressable
+      key={choice.label}
+      accessibilityRole="button"
+      accessibilityLabel={choice.label}
+      accessibilityState={
+        choice.selected == null ? undefined : { selected: choice.selected }
+      }
+      aria-selected={choice.selected}
+      onPress={() => {
+        onClose()
+        choice.onPress()
+      }}
+      style={({ pressed }) => [
+        styles.choice,
+        choice.selected != null && styles.marked,
+        pressed && styles.pressed
+      ]}
+    >
+      <View style={styles.words}>
+        <Text
+          style={[
+            styles.label,
+            choice.link === true && styles.link,
+            choice.destructive === true && styles.destructive
+          ]}
+        >
+          {choice.label}
+        </Text>
+        {choice.detail != null && (
+          <Text style={styles.detail}>{choice.detail}</Text>
+        )}
+      </View>
+      {choice.selected != null && <RadioMark on={choice.selected} />}
+    </Pressable>
+  ))
   return (
     <Sheet
+      visible={visible}
       onClose={onClose}
       closeLabel="Close"
       bottom={theme.rem(2)}
-      style={styles.sheet}
+      style={[styles.sheet, scrollable && styles.limited]}
     >
       <Text style={styles.title}>{title}</Text>
-      {choices.map(choice => (
-        <Pressable
-          key={choice.label}
-          accessibilityRole="button"
-          accessibilityLabel={choice.label}
-          accessibilityState={
-            choice.selected == null ? undefined : { selected: choice.selected }
-          }
-          aria-selected={choice.selected}
-          onPress={() => {
-            onClose()
-            choice.onPress()
-          }}
-          style={({ pressed }) => [
-            styles.choice,
-            choice.selected != null && styles.marked,
-            pressed && styles.pressed
-          ]}
+      {scrollable ? (
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.choices}
         >
-          <View style={styles.words}>
-            <Text
-              style={[
-                styles.label,
-                choice.link === true && styles.link,
-                choice.destructive === true && styles.destructive
-              ]}
-            >
-              {choice.label}
-            </Text>
-            {choice.detail != null && (
-              <Text style={styles.detail}>{choice.detail}</Text>
-            )}
-          </View>
-          {choice.selected != null && <RadioMark on={choice.selected} />}
-        </Pressable>
-      ))}
+          {rows}
+        </ScrollView>
+      ) : (
+        rows
+      )}
       <CancelAction
         destructivePrimary={
           linkCancel === true ||
@@ -93,6 +117,9 @@ const getStyles = cacheStyles((theme: Theme) => ({
     padding: theme.rem(theme.spaceLgRem),
     gap: theme.rem(theme.spaceSmRem)
   },
+  limited: { maxHeight: '95%' as const },
+  scroll: { flexShrink: 1, flexGrow: 0 },
+  choices: { gap: theme.rem(theme.spaceSmRem) },
   title: {
     fontFamily: theme.boldTextFont,
     fontSize: theme.rem(1.125),

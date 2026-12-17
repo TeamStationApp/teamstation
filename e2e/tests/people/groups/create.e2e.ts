@@ -154,7 +154,8 @@ async function season(ctx: HarnessContext): Promise<void> {
       page.m
     )
     await page.press('Fall 2026')
-    await page.press('Custom time frame')
+    // The preset's own dates, whose first month the calendar opens on.
+    await page.press('Dates: Sep 1, 2026 – Nov 30, 2026')
     for (const month of ['October 2026', 'November 2026', 'December 2026']) {
       await page.press('Next month')
       await page.text(month)

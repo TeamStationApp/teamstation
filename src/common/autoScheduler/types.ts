@@ -30,6 +30,11 @@ export interface EngineField {
   id: string
   name: string
   venueName: string
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it.
+   */
+  byVenue: boolean
   sizes: FieldSize[]
   availability: Availability
   /** Time a field needs between games of different sizes. */
@@ -42,8 +47,23 @@ export interface EngineField {
  * another season. It only blocks time.
  */
 export interface EngineBooking {
+  /** Restrict this participant hold to games on fields in this time zone. */
+  fieldTimezone?: string
+  /** False when a team is unavailable but its coach is free. */
+  holdsManager?: boolean
   /** Published or proposed interval retained only for the manager while another move is pending. */
   managerOnly?: boolean
+  /**
+   * The run may place a game over this booking's field hold, where no free
+   * time is left for it. Its teams and head coaches stay held. Left out, the
+   * field hold is as hard as a game of the run.
+   */
+  soft?: boolean
+  /**
+   * The league the booking belongs to, when it belongs to one: the server's
+   * own record of whose time it is, never sent to a device.
+   */
+  leagueId?: string | null
   key: string
   /** The field it holds, if it is on a chosen field. */
   fieldId: string | null

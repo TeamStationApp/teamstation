@@ -2,6 +2,7 @@ import { expect } from 'chai'
 import { sql } from 'kysely'
 import { afterEach, beforeEach, describe, it } from 'mocha'
 
+import type { PracticeSettings } from '../../common/practiceSettings'
 import type {
   ScheduleSettings,
   ScheduleSetup,
@@ -27,6 +28,7 @@ const SETTINGS: ScheduleSettings = {
   startsOn: '2027-03-01',
   endsOn: '2027-05-31',
   blackouts: ['2027-04-04'],
+  timedBlackouts: [{ date: '2027-04-11', start: '09:00', end: '12:00' }],
   windows: [
     {
       from: '2027-04-01',
@@ -120,6 +122,171 @@ describe('scheduling setup routes', function () {
   })
   afterEach(async () => {
     await f?.h.close()
+  })
+
+  it('round-trips practice-only fields and blocks independently of game settings for a league admin', async () => {
+    const path = `/seasons/${f.seasonA}/practice-settings`
+    const defaults = {
+      fieldIds: [],
+      practiceMinutes: 90,
+      sameSlot: true,
+      shareTeams: 0,
+      blocks: [],
+      blackouts: [],
+      timedBlackouts: []
+    }
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ ...defaults, selectedFields: [] })
+    const fieldId = await venue('practice-area', null)
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ sizes: [] })
+      .where('id', '=', fieldId)
+      .execute()
+    const saved: PracticeSettings = {
+      fieldIds: [fieldId],
+      practiceMinutes: 60,
+      sameSlot: false,
+      shareTeams: 2,
+      blocks: [
+        {
+          from: '2026-12-01',
+          until: '2026-12-31',
+          weekdayPractices: 2,
+          weekendPractices: 1,
+          hours: [{ weekday: 2, start: '16:00', end: '19:00' }]
+        }
+      ],
+      blackouts: ['2026-12-25'],
+      timedBlackouts: [{ date: '2026-12-08', start: '16:00', end: '17:30' }]
+    }
+    expect(await json(await f.h.request('PUT', path, saved, 101))).deep.equals(
+      saved
+    )
+    const { selectedFields, ...read } = await json<
+      PracticeSettings & {
+        selectedFields: Array<{ id: string; sizes: string[] }>
+      }
+    >(await f.h.request('GET', path, undefined, 101))
+    expect(read).deep.equals(saved)
+    expect(
+      await f.h.db
+        .selectFrom('season_practice_settings')
+        .select('share_teams')
+        .where('season_id', '=', f.seasonA)
+        .executeTakeFirstOrThrow()
+    ).deep.equals({ share_teams: 2 })
+    expect(selectedFields).length(1)
+    expect(selectedFields[0]).deep.includes({ id: fieldId, sizes: [] })
+    expect((await f.h.request('GET', path, undefined, 102)).status).equals(403)
+    expect((await f.h.request('PUT', path, defaults, 102)).status).equals(403)
+    expect(
+      (
+        await f.h.request(
+          'PUT',
+          path,
+          { ...saved, blocks: [...saved.blocks, ...saved.blocks] },
+          101
+        )
+      ).status
+    ).equals(400)
+    // A slot holds the team and at most four others.
+    const tooMany = await f.h.request(
+      'PUT',
+      path,
+      { ...saved, shareTeams: 5 },
+      101
+    )
+    expect(tooMany.status).equals(400)
+    expect(await tooMany.text()).includes(
+      'Choose from 0 to 4 other teams to share a practice'
+    )
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ ...saved, selectedFields })
+    // Each save replaces both blackout lists: an empty one clears what was
+    // stored, and so does one left out.
+    const { blackouts, timedBlackouts, ...unlisted } = saved
+    const cleared = { ...saved, blackouts: [], timedBlackouts: [] }
+    for (const body of [cleared, unlisted]) {
+      expect(
+        await json(await f.h.request('PUT', path, saved, 101))
+      ).deep.includes({ blackouts, timedBlackouts })
+      expect(await json(await f.h.request('PUT', path, body, 101))).deep.equals(
+        cleared
+      )
+      expect(
+        await json(await f.h.request('GET', path, undefined, 101))
+      ).deep.equals({ ...cleared, selectedFields })
+    }
+  })
+
+  it('answers whether the venue alone names each chosen field: its only live field, still named Main field', async () => {
+    const path = `/seasons/${f.seasonA}/practice-settings`
+    const main = await venue('main', f.leagueA)
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ name: 'Main field', sizes: [] })
+      .where('id', '=', main)
+      .execute()
+    const other = await venue('other', null)
+    await json(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          fieldIds: [main, other],
+          practiceMinutes: 90,
+          sameSlot: true,
+          blocks: [],
+          blackouts: [],
+          timedBlackouts: []
+        },
+        101
+      )
+    )
+    const byVenue = async (): Promise<Record<string, boolean>> =>
+      Object.fromEntries(
+        (
+          await json<{
+            selectedFields: Array<{ id: string; byVenue: boolean }>
+          }>(await f.h.request('GET', path, undefined, 101))
+        ).selectedFields.map(field => [field.id, field.byVenue])
+      )
+    expect(await byVenue()).deep.equals({ [main]: true, [other]: false })
+    // The league's own venue's fields in its setup answer it the same way.
+    const setup = await json<{
+      fields: Array<{ id: string; byVenue: boolean }>
+    }>(
+      await f.h.request(
+        'GET',
+        `/leagues/${f.leagueA}/schedule-setup`,
+        undefined,
+        101
+      )
+    )
+    expect(setup.fields.find(field => field.id === main)?.byVenue).equals(true)
+    // A live field beside it names it with its venue again; a deleted one
+    // does not.
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({ id: 'fld_beside', venue_id: 'main', name: 'Beside', sizes: [] })
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: false, [other]: false })
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ deleted_at: f.clock.now() })
+      .where('id', '=', 'fld_beside')
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: true, [other]: false })
+    // Renamed, the only field is named with its venue.
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ name: 'North diamond' })
+      .where('id', '=', main)
+      .execute()
+    expect(await byVenue()).deep.equals({ [main]: false, [other]: false })
   })
 
   it('saves weekly portion caps, preserves omitted fields, and validates new values', async () => {
@@ -248,6 +415,7 @@ describe('scheduling setup routes', function () {
         startsOn: '2027-03-01',
         endsOn: '2027-05-31',
         blackouts: [],
+        timedBlackouts: [],
         windows: []
       }
     })
@@ -592,6 +760,579 @@ describe('scheduling setup routes', function () {
     }
   })
 
+  /** A second live field of a venue the `venue` helper made. */
+  const secondField = async (
+    venueId: string,
+    name = 'Harbor Annex',
+    sizes = ['50/70', '60/90']
+  ): Promise<string> => {
+    const id = `fld_${venueId}_2`
+    await f.h.db
+      .insertInto('venue_fields')
+      .values({ id, venue_id: venueId, name, sizes })
+      .execute()
+    return id
+  }
+  /** A league's use of a venue, as its admin `user` changes it. */
+  const saveUse = async (
+    venueId: string,
+    change: unknown,
+    user = 101,
+    leagueId = f.leagueA
+  ): Promise<Response> =>
+    await f.h.request(
+      'PUT',
+      `/leagues/${leagueId}/venues/${venueId}/use`,
+      change,
+      user
+    )
+  const setupOf = async (
+    leagueId = f.leagueA,
+    user = 101
+  ): Promise<ScheduleSetup> =>
+    await json<ScheduleSetup>(
+      await f.h.request(
+        'GET',
+        `/leagues/${leagueId}/schedule-setup`,
+        undefined,
+        user
+      )
+    )
+  const usesOf = async (
+    venueId: string,
+    user: number
+  ): Promise<Array<{ leagueId: string; fieldIds: string[] }>> =>
+    (
+      await json<{ uses: Array<{ leagueId: string; fieldIds: string[] }> }>(
+        await f.h.request('GET', `/venues/${venueId}`, undefined, user)
+      )
+    ).uses
+  /** A season's practice settings with these fields and nothing else. */
+  const practiceOn = (fieldIds: string[]): Record<string, unknown> => ({
+    fieldIds,
+    practiceMinutes: 90,
+    sameSlot: true,
+    blocks: [],
+    blackouts: [],
+    timedBlackouts: []
+  })
+  /** A season's games and practices both on these fields. */
+  const chooseFields = async (
+    season: string,
+    fieldIds: string[]
+  ): Promise<void> => {
+    const settingsPath = `/seasons/${season}/schedule-settings`
+    const { settings } = await json<SeasonScheduleSettings>(
+      await f.h.request('GET', settingsPath, undefined, 101)
+    )
+    await json(
+      await f.h.request('PUT', settingsPath, { ...settings, fieldIds }, 101)
+    )
+    await json(
+      await f.h.request(
+        'PUT',
+        `/seasons/${season}/practice-settings`,
+        practiceOn(fieldIds),
+        101
+      )
+    )
+  }
+  /** A season's game fields, then its practice fields. */
+  const chosenFields = async (season: string): Promise<string[][]> => {
+    const { settings } = await json<SeasonScheduleSettings>(
+      await f.h.request(
+        'GET',
+        `/seasons/${season}/schedule-settings`,
+        undefined,
+        101
+      )
+    )
+    const practice = await json<PracticeSettings>(
+      await f.h.request(
+        'GET',
+        `/seasons/${season}/practice-settings`,
+        undefined,
+        101
+      )
+    )
+    return [settings.fieldIds ?? [], practice.fieldIds]
+  }
+
+  it('uses a venue the league does not own through its fields, for that league’s admin, and answers each admin’s use on the venue', async () => {
+    const diamond = await venue('ven_harbor', null)
+    const annex = await secondField('ven_harbor')
+    const answer = await json(
+      await saveUse('ven_harbor', { addedFieldIds: [annex, diamond] })
+    )
+    expect(answer).deep.equals({
+      leagueId: f.leagueA,
+      leagueName: 'Demo League A',
+      fieldIds: [diamond, annex]
+    })
+    const both = await setupOf()
+    expect(both.addedFieldIds).deep.equals([diamond, annex])
+    expect(both.fields.map(field => field.id)).deep.equals([diamond, annex])
+    // One turned off: the setup lists the other alone.
+    expect(
+      await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }))
+    ).deep.include({ fieldIds: [annex] })
+    const one = await setupOf()
+    expect(one.addedFieldIds).deep.equals([annex])
+    expect(one.fields.map(field => field.id)).deep.equals([annex])
+    // Each admin reads their own league's use; nobody reads another's.
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [annex] }
+    ])
+    expect(await usesOf('ven_harbor', 102)).deep.equals([
+      { leagueId: f.leagueB, leagueName: 'Demo League B', fieldIds: [] }
+    ])
+    // Not the league's admin; another venue's field, on or off; a deleted
+    // one; a field turned both on and off.
+    expect((await saveUse('ven_harbor', {}, 102)).status).equals(403)
+    const elsewhere = await venue('ven_elsewhere', null)
+    for (const change of [
+      { addedFieldIds: [elsewhere] },
+      { removedFieldIds: [elsewhere] }
+    ]) {
+      const refused = await saveUse('ven_harbor', change)
+      expect(refused.status).equals(400)
+      expect(await refused.text()).includes('Choose fields of this venue')
+    }
+    const contrary = await saveUse('ven_harbor', {
+      addedFieldIds: [annex],
+      removedFieldIds: [annex]
+    })
+    expect(contrary.status).equals(400)
+    expect(await contrary.text()).includes(
+      'Turn each field on or off, not both'
+    )
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ deleted_at: new Date() })
+      .where('id', '=', diamond)
+      .execute()
+    for (const change of [
+      { addedFieldIds: [diamond] },
+      { removedFieldIds: [diamond] }
+    ])
+      expect((await saveUse('ven_harbor', change)).status).equals(400)
+    expect((await saveUse('ven_missing', {})).status).equals(404)
+    expect(
+      (await saveUse('ven_harbor', { addedFieldIds: 'all' })).status
+    ).equals(400)
+    expect((await setupOf()).addedFieldIds).deep.equals([annex])
+  })
+
+  it('leaves every other field of the venue as the league has it, so a field listed after a screen read survives another field’s switch', async () => {
+    const diamond = await venue('ven_harbor', null)
+    const annex = await secondField('ven_harbor')
+    // A screen reads the venue with neither field used.
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [] }
+    ])
+    // Another admin adds the annex through the setup's Add field.
+    await json(
+      await f.h.request(
+        'PUT',
+        `/leagues/${f.leagueA}/schedule-setup`,
+        {
+          seasonIds: [],
+          fieldIds: [],
+          addedFieldIds: [annex],
+          removedFieldIds: []
+        },
+        105
+      )
+    )
+    // The screen turns the diamond on, then off: the annex stays listed.
+    expect(
+      await json(await saveUse('ven_harbor', { addedFieldIds: [diamond] }))
+    ).deep.include({ fieldIds: [diamond, annex] })
+    expect(
+      await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }))
+    ).deep.include({ fieldIds: [annex] })
+    expect((await setupOf()).addedFieldIds).deep.equals([annex])
+    // Neither list answers the use as it stands.
+    expect(await json(await saveUse('ven_harbor', {}))).deep.include({
+      fieldIds: [annex]
+    })
+  })
+
+  it('refuses a venue the league owns, by a claim that counts, leaving its lists and its seasons as they were', async () => {
+    const own = await venue('ven_own', f.leagueA)
+    const settingsPath = `/seasons/${f.seasonA}/schedule-settings`
+    const { settings } = await json<SeasonScheduleSettings>(
+      await f.h.request('GET', settingsPath, undefined, 101)
+    )
+    await json(
+      await f.h.request(
+        'PUT',
+        settingsPath,
+        { ...settings, fieldIds: [own] },
+        101
+      )
+    )
+    const refused = await saveUse('ven_own', { removedFieldIds: [own] })
+    expect(refused.status).equals(409)
+    expect(await refused.text()).includes(
+      'This venue is already your league’s.'
+    )
+    expect(await usesOf('ven_own', 101)).deep.equals([])
+    const { settings: after } = await json<SeasonScheduleSettings>(
+      await f.h.request('GET', settingsPath, undefined, 101)
+    )
+    expect(after.fieldIds).deep.equals([own])
+    // A first claim still waiting does not make it the league's.
+    const waiting = await venue('ven_waiting', f.leagueA, 'pending')
+    expect(
+      await json(await saveUse('ven_waiting', { addedFieldIds: [waiting] }))
+    ).deep.include({ fieldIds: [waiting] })
+  })
+
+  it('reads a venue’s fields its seasons chose while the league owned it as used once the league leaves its claim', async () => {
+    const diamond = await venue('ven_own', f.leagueA)
+    const annex = await secondField('ven_own')
+    // One season practises on the diamond, another plays games on the
+    // annex, both chosen while the venue was the league's: neither list
+    // holds them.
+    await json(
+      await f.h.request(
+        'PUT',
+        `/seasons/${f.seasonA}/practice-settings`,
+        practiceOn([diamond]),
+        101
+      )
+    )
+    const settingsPath = `/seasons/${f.playoffs}/schedule-settings`
+    const { settings } = await json<SeasonScheduleSettings>(
+      await f.h.request('GET', settingsPath, undefined, 101)
+    )
+    await json(
+      await f.h.request(
+        'PUT',
+        settingsPath,
+        { ...settings, fieldIds: [annex] },
+        101
+      )
+    )
+    expect(await usesOf('ven_own', 101)).deep.equals([])
+    const left = await json<{
+      uses: Array<{ leagueId: string; fieldIds: string[] }>
+    }>(
+      await f.h.request(
+        'DELETE',
+        '/venues/ven_own/claims/vcl_ven_own',
+        undefined,
+        101
+      )
+    )
+    const both = [
+      {
+        leagueId: f.leagueA,
+        leagueName: 'Demo League A',
+        fieldIds: [diamond, annex]
+      }
+    ]
+    expect(left.uses).deep.equals(both)
+    expect(await usesOf('ven_own', 101)).deep.equals(both)
+    expect(await chosenFields(f.seasonA)).deep.equals([[], [diamond]])
+    expect(await chosenFields(f.playoffs)).deep.equals([[annex], []])
+    // Turned off through its switch, a field leaves the seasons, as before.
+    expect(
+      await json(await saveUse('ven_own', { removedFieldIds: [diamond] }))
+    ).deep.include({ fieldIds: [annex] })
+    expect(await chosenFields(f.seasonA)).deep.equals([[], []])
+    expect(await chosenFields(f.playoffs)).deep.equals([[annex], []])
+  })
+
+  it('lists a sizeless Main field turned on for practices only, and keeps it through later setup saves', async () => {
+    const main = await venue('ven_bay', null)
+    await f.h.db
+      .updateTable('venue_fields')
+      .set({ name: 'Main field', sizes: [] })
+      .where('id', '=', main)
+      .execute()
+    await json(await saveUse('ven_bay', { addedFieldIds: [main] }))
+    const listed = async (): Promise<void> => {
+      const setup = await setupOf()
+      // Among the fields for practices, and offered for no game.
+      expect(setup.fields.find(field => field.id === main)).deep.include({
+        sizes: [],
+        byVenue: true
+      })
+      expect(setup.addedFieldIds).not.includes(main)
+      expect(await usesOf('ven_bay', 101)).deep.equals([
+        { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [main] }
+      ])
+    }
+    await listed()
+    const settingsPath = `/seasons/${f.seasonA}/schedule-settings`
+    const { settings } = await json<SeasonScheduleSettings>(
+      await f.h.request('GET', settingsPath, undefined, 101)
+    )
+    const games = await f.h.request(
+      'PUT',
+      settingsPath,
+      { ...settings, fieldIds: [main] },
+      101
+    )
+    expect(games.status).equals(400)
+    expect(await games.text()).includes('Main field is for practices only')
+    // A save that names its removals, and an older client's whole list,
+    // which never held it, both keep it.
+    const path = `/leagues/${f.leagueA}/schedule-setup`
+    for (const body of [
+      { seasonIds: [], fieldIds: [], addedFieldIds: [], removedFieldIds: [] },
+      { seasonIds: [], fieldIds: [], addedFieldIds: [] }
+    ]) {
+      await json(await f.h.request('PUT', path, body, 101))
+      await listed()
+    }
+  })
+
+  it('takes a field turned off off every season’s game and practice choices', async () => {
+    const diamond = await venue('ven_harbor', null)
+    const annex = await secondField('ven_harbor')
+    await json(await saveUse('ven_harbor', { addedFieldIds: [diamond, annex] }))
+    for (const season of [f.seasonA, f.playoffs])
+      await chooseFields(season, [diamond, annex])
+    await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }))
+    for (const season of [f.seasonA, f.playoffs])
+      expect(await chosenFields(season), season).deep.equals([[annex], [annex]])
+  })
+
+  it('takes a field turned off that the list never held off every season’s game and practice choices', async () => {
+    const diamond = await venue('ven_harbor', null)
+    await json(await saveUse('ven_harbor', { addedFieldIds: [diamond] }))
+    for (const season of [f.seasonA, f.playoffs])
+      await chooseFields(season, [diamond])
+    // Chosen before the league's list held what its seasons practise on:
+    // the list holds it nowhere, and its switch reads off.
+    await f.h.db
+      .updateTable('league_schedule_setups')
+      .set({ added_field_ids: [], field_ids: [] })
+      .where('league_id', '=', f.leagueA)
+      .execute()
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [] }
+    ])
+    for (const season of [f.seasonA, f.playoffs])
+      expect(await chosenFields(season), season).deep.equals([
+        [diamond],
+        [diamond]
+      ])
+    expect(
+      await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }))
+    ).deep.include({ fieldIds: [] })
+    for (const season of [f.seasonA, f.playoffs])
+      expect(await chosenFields(season), season).deep.equals([[], []])
+  })
+
+  it('rewrites only the seasons whose game or practice choices hold a field taken off', async () => {
+    const diamond = await venue('ven_harbor', null)
+    const annex = await secondField('ven_harbor')
+    await json(await saveUse('ven_harbor', { addedFieldIds: [diamond, annex] }))
+    await chooseFields(f.seasonA, [diamond, annex])
+    await chooseFields(f.playoffs, [annex])
+    /** Each of a season's two rows, by its list, with its row version. */
+    const versions = async (
+      season: string
+    ): Promise<Array<{ list: string; version: string }>> =>
+      (
+        await sql<{ list: string; version: string }>`
+          select 'games' as list, xmin::text as version
+            from season_schedule_settings where season_id = ${season}
+          union all
+          select 'practices', xmin::text
+            from season_practice_settings where season_id = ${season}
+          order by 1`.execute(f.h.db)
+      ).rows
+    const chose = await versions(f.seasonA)
+    const kept = await versions(f.playoffs)
+    expect(kept.map(row => row.list)).deep.equals(['games', 'practices'])
+    await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }))
+    // The playoffs never chose the diamond: neither row is written.
+    expect(await versions(f.playoffs)).deep.equals(kept)
+    const rewritten = await versions(f.seasonA)
+    for (const [i, row] of rewritten.entries())
+      expect(row.version, row.list).not.equals(chose[i].version)
+    expect(await chosenFields(f.seasonA)).deep.equals([[annex], [annex]])
+  })
+
+  it('takes a field removed by name off every season’s practice fields as well as its game choice', async () => {
+    const path = `/leagues/${f.leagueA}/schedule-setup`
+    const added = await venue('ven_added', null)
+    const own = await venue('ven_mine', f.leagueA)
+    await json(
+      await f.h.request(
+        'PUT',
+        path,
+        { seasonIds: [], fieldIds: [], addedFieldIds: [added] },
+        101
+      )
+    )
+    const practicePath = `/seasons/${f.seasonA}/practice-settings`
+    await json(
+      await f.h.request('PUT', practicePath, practiceOn([added, own]), 101)
+    )
+    await json(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          seasonIds: [],
+          fieldIds: [],
+          addedFieldIds: [],
+          removedFieldIds: [added, own]
+        },
+        101
+      )
+    )
+    const practice = await json<PracticeSettings>(
+      await f.h.request('GET', practicePath, undefined, 101)
+    )
+    expect(practice.fieldIds).deep.equals([own])
+  })
+
+  it('adds a field of a venue the league does not own, chosen for practices, to the setup’s added fields', async () => {
+    const unclaimed = await venue('ven_none', null)
+    const own = await venue('ven_own', f.leagueA)
+    const practicePath = `/seasons/${f.seasonA}/practice-settings`
+    await json(
+      await f.h.request('PUT', practicePath, practiceOn([unclaimed, own]), 101)
+    )
+    const setup = await setupOf()
+    expect(setup.addedFieldIds).deep.equals([unclaimed])
+    expect(await usesOf('ven_none', 101)).deep.equals([
+      {
+        leagueId: f.leagueA,
+        leagueName: 'Demo League A',
+        fieldIds: [unclaimed]
+      }
+    ])
+    // Saved again, nothing is added twice.
+    await json(
+      await f.h.request('PUT', practicePath, practiceOn([unclaimed]), 101)
+    )
+    expect(
+      (
+        await f.h.db
+          .selectFrom('league_schedule_setups')
+          .select('added_field_ids')
+          .where('league_id', '=', f.leagueA)
+          .executeTakeFirstOrThrow()
+      ).added_field_ids
+    ).deep.equals([unclaimed])
+  })
+
+  it('keeps a field turned off out of the run that a setup screen read before resends, and lets one it adds join', async () => {
+    const path = `/leagues/${f.leagueA}/schedule-setup`
+    const diamond = await venue('ven_harbor', null)
+    const own = await venue('ven_own', f.leagueA)
+    await json(await saveUse('ven_harbor', { addedFieldIds: [diamond] }))
+    const change = { addedFieldIds: [], removedFieldIds: [] }
+    // A screen chooses the diamond for the run, and holds what it read.
+    const read = await json<ScheduleSetup>(
+      await f.h.request(
+        'PUT',
+        path,
+        { ...change, seasonIds: [], fieldIds: [diamond, own] },
+        101
+      )
+    )
+    expect(read.fieldIds).deep.equals([diamond, own])
+    // Another admin turns the diamond off on the venue.
+    await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }, 105))
+    // The screen ticks a season, resending the run as it read it.
+    const ticked = await json<ScheduleSetup>(
+      await f.h.request(
+        'PUT',
+        path,
+        { ...change, seasonIds: [f.seasonA], fieldIds: read.fieldIds },
+        101
+      )
+    )
+    expect(ticked.seasonIds).deep.equals([f.seasonA])
+    expect(ticked.fieldIds).deep.equals([own])
+    expect((await setupOf()).fieldIds).deep.equals([own])
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [] }
+    ])
+    // Chosen anew through Add field, it joins the run and the list.
+    const added = await json<ScheduleSetup>(
+      await f.h.request(
+        'PUT',
+        path,
+        {
+          ...change,
+          seasonIds: [f.seasonA],
+          fieldIds: [own, diamond],
+          addedFieldIds: [diamond]
+        },
+        101
+      )
+    )
+    expect(added.fieldIds).deep.equals([own, diamond])
+    expect(added.addedFieldIds).deep.equals([diamond])
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [diamond] }
+    ])
+  })
+
+  it('keeps a field turned off out of a season’s practices that a practices screen read before resends, and lists one it adds', async () => {
+    const diamond = await venue('ven_harbor', null)
+    const lake = await venue('ven_lake', null)
+    await json(await saveUse('ven_harbor', { addedFieldIds: [diamond] }))
+    const practicePath = `/seasons/${f.seasonA}/practice-settings`
+    const practised = async (): Promise<string[]> =>
+      (
+        await json<PracticeSettings>(
+          await f.h.request('GET', practicePath, undefined, 101)
+        )
+      ).fieldIds
+    // A practices screen saves the diamond, and holds what it saved.
+    await json(
+      await f.h.request(
+        'PUT',
+        practicePath,
+        { ...practiceOn([diamond]), addedFieldIds: [] },
+        101
+      )
+    )
+    // Another admin turns the diamond off on the venue.
+    await json(await saveUse('ven_harbor', { removedFieldIds: [diamond] }, 105))
+    expect(await practised()).deep.equals([])
+    // The screen changes the practice length, resending the diamond, and
+    // its Add field chooses the lake.
+    const saved = await json<PracticeSettings>(
+      await f.h.request(
+        'PUT',
+        practicePath,
+        {
+          ...practiceOn([diamond, lake]),
+          practiceMinutes: 60,
+          addedFieldIds: [lake]
+        },
+        101
+      )
+    )
+    expect(saved.fieldIds).deep.equals([lake])
+    expect(saved.practiceMinutes).equals(60)
+    expect(await practised()).deep.equals([lake])
+    expect((await setupOf()).addedFieldIds).deep.equals([lake])
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [] }
+    ])
+    // A direct caller that names nothing lists every field it chooses.
+    const direct = await json<PracticeSettings>(
+      await f.h.request('PUT', practicePath, practiceOn([diamond, lake]), 101)
+    )
+    expect(direct.fieldIds).deep.equals([diamond, lake])
+    expect(await usesOf('ven_harbor', 101)).deep.equals([
+      { leagueId: f.leagueA, leagueName: 'Demo League A', fieldIds: [diamond] }
+    ])
+  })
+
   it('saves only the constraint after another administrator changes the run', async () => {
     const path = `/leagues/${f.leagueA}/schedule-setup`
     const field = await venue('new-selection', f.leagueA)
@@ -773,5 +1514,48 @@ describe('scheduling setup routes', function () {
         )
       ).status
     ).equals(404)
+  })
+
+  it('still refuses another league’s admin a league’s hours for a field, read or saved', async () => {
+    const field = await venue('ven_hours', f.leagueA)
+    const path = `/leagues/${f.leagueA}/fields/${field}/league-hours`
+    const hours = {
+      windows: [
+        {
+          from: '2027-03-15',
+          until: '2027-06-30',
+          hours: [{ weekday: 2, start: '17:00', end: '20:00' }]
+        }
+      ],
+      blackouts: ['2027-04-17'],
+      timedBlackouts: []
+    }
+    const saved = await json<Record<string, unknown>>(
+      await f.h.request('PUT', path, hours, 101)
+    )
+    expect(saved).deep.equals({ fieldId: field, ...hours })
+    // League B's admin, and someone who runs no league, may do neither.
+    for (const user of [102, 103]) {
+      expect(
+        (await f.h.request('GET', path, undefined, user)).status,
+        `read as ${user}`
+      ).equals(403)
+      expect(
+        (
+          await f.h.request(
+            'PUT',
+            path,
+            { windows: null, blackouts: [], timedBlackouts: [] },
+            user
+          )
+        ).status,
+        `saved as ${user}`
+      ).equals(403)
+    }
+    expect((await f.h.request('GET', path, undefined, null)).status).equals(401)
+    // League A's times are as its admin saved them.
+    expect(
+      await json(await f.h.request('GET', path, undefined, 101))
+    ).deep.equals({ fieldId: field, ...hours })
   })
 })

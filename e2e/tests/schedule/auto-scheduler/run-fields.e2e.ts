@@ -47,32 +47,29 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   const { web, ids, names, visit } = await openStageWeb(ctx, 'setup')
   const paths = stagePaths(ids)
   const diamond = must(ids.harborDiamond, 'Harbor Diamond')
-  const harbor = `Harbor Diamond, ${names.harbor}`
-  const fieldOne = `Field 1, ${names.park}`
+  const harbor = `${names.harbor}/Harbor Diamond`
+  const fieldOne = `${names.park}/Field 1`
   const settingsPath = `/seasons/${encodeURIComponent(ids.season)}/schedule-settings`
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await pageHolds(web, fieldOne)
   expect(await labelText(web, harbor)).equals(null)
-  // Add field opens the picker in field mode: a venue, then its field. The
-  // stack holds every seed's Harbor Field, so the search names this one.
+  // Add field opens the picker in field mode. Harbor Field offers one game
+  // field, so tapping the venue chooses Harbor Diamond. The stack holds every
+  // seed's Harbor Field, so the search names this one.
   await tapLabel(web, 'Add a field from the registry')
   await pageHolds(web, 'Choose field')
   await fillLabel(web, 'Search venues', names.harbor)
   await tapLabel(web, `${names.harbor}, ${HARBOR_ADDRESS}`)
-  await pageHolds(web, 'Harbor Diamond')
-  await tapLabel(web, 'Harbor Diamond, 50/70')
   await web.page.waitForFunction(
     () => document.querySelector('[data-testid="field-picker"]') === null,
     { timeout: 15000 }
   )
-  await pageHolds(web, `${names.harbor} · unclaimed`)
+  await pageHolds(web, '50/70 · unclaimed')
   await pageHolds(web, 'Field added.')
   await ctx.checkpoint('unclaimed-field-added', {
     readBack: async () => {
-      expect(await labelText(web, harbor)).equals(
-        `✓${harbor}50/70 · ${names.harbor} · unclaimed`
-      )
+      expect(await labelText(web, harbor)).equals(`✓${harbor}50/70 · unclaimed`)
     }
   })
   // Field 1 leaves the run, so every game goes to Harbor Diamond.
@@ -149,20 +146,18 @@ async function unclaimedField(ctx: HarnessContext): Promise<void> {
   // Unchecked, the added field stays listed after the admin leaves the
   // screen and comes back, with its Remove action.
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
+  await pageHolds(web, 'Step 4: Select fields to use')
   await tapLabel(web, harbor)
   await unchecked(web, harbor)
   await visit(paths.league)
   await labelled(web, AUTO_SCHEDULER)
   await visit(paths.season(ids.season))
-  await pageHolds(web, 'SELECT FIELDS TO USE')
-  await pageHolds(web, `${names.harbor} · unclaimed`)
+  await pageHolds(web, 'Step 4: Select fields to use')
+  await pageHolds(web, '50/70 · unclaimed')
   await labelled(web, `Remove ${harbor} from the list`)
   await ctx.checkpoint('unchecked-field-kept', {
     readBack: async () => {
-      expect(await labelText(web, harbor)).equals(
-        `${harbor}50/70 · ${names.harbor} · unclaimed`
-      )
+      expect(await labelText(web, harbor)).equals(`${harbor}50/70 · unclaimed`)
       expect(
         (
           await api<{ settings: { fieldIds: string[] } }>(

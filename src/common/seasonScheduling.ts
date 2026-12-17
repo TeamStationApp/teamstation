@@ -9,6 +9,7 @@ import {
 } from 'cleaners'
 
 import { asLiteral } from './asLiteral'
+import { asTimedBlackouts, type TimedBlackout } from './blackouts'
 import { daysBetween } from './calendarDates'
 import { addDays, type WindowPeriod } from './fieldAvailability'
 import { asCalendarDate, isRecord } from './groupCreation'
@@ -58,6 +59,7 @@ export interface ScheduleSettings {
   startsOn: string
   endsOn: string
   blackouts: string[]
+  timedBlackouts?: TimedBlackout[]
   /**
    * The weekly game windows, each period in force from its `from` date
    * through its `until`, or until the next period or the season's end.
@@ -95,34 +97,6 @@ function asGameCount(what: string): Cleaner<number> {
       throw new TypeError(`Choose ${what} from 0 to ${MAX_GAMES}`)
     return raw
   }
-}
-
-/**
- * The periods with one more starting on `date`, a copy of the weekly hours
- * of the period before it. A date inside a dated period splits it: that
- * period ends the day before, and the new one ends where it did. Otherwise
- * the new period has no end date. A date no period comes before starts
- * with no hours.
- */
-export function addWindowPeriod(
-  windows: readonly WindowPeriod[],
-  date: string
-): WindowPeriod[] {
-  const before = [...windows].reverse().find(period => period.from < date)
-  const hours = (before?.hours ?? []).map(day => ({ ...day }))
-  const until = before?.until
-  const splits = until != null && until >= date
-  const added: WindowPeriod = splits
-    ? { from: date, until, hours }
-    : { from: date, hours }
-  return [
-    ...windows.map(period =>
-      splits && period === before
-        ? { ...period, until: addDays(date, -1) }
-        : period
-    ),
-    added
-  ].sort((a, b) => a.from.localeCompare(b.from))
 }
 
 /**
@@ -225,6 +199,9 @@ export function asScheduleSettings(raw: unknown): ScheduleSettings {
     startsOn,
     endsOn,
     blackouts: asBlackouts(raw.blackouts ?? []),
+    ...(raw.timedBlackouts === undefined
+      ? {}
+      : { timedBlackouts: asTimedBlackouts(raw.timedBlackouts) }),
     windows: asWindowPeriods(raw.windows ?? [])
   }
 }
@@ -269,6 +246,7 @@ export function defaultScheduleSettings(season: {
     startsOn: season.startsOn ?? `${season.year}-01-01`,
     endsOn: season.endsOn ?? `${season.year}-12-31`,
     blackouts: [],
+    timedBlackouts: [],
     windows: []
   }
 }
@@ -301,6 +279,7 @@ const asWireSettings: Cleaner<ScheduleSettings> = asObject({
   startsOn: asString,
   endsOn: asString,
   blackouts: asArray(asString),
+  timedBlackouts: asOptional(asTimedBlackouts, []),
   windows: asArray(asWirePeriod)
 })
 
@@ -313,8 +292,15 @@ export const asSeasonScheduleSettings = asObject({
 })
 export type SeasonScheduleSettings = ReturnType<typeof asSeasonScheduleSettings>
 
+/** Older setups omit a stamp; a season with no recorded change or send has null. */
+function asScheduleStamp(raw: unknown): string | null | undefined {
+  return raw === undefined ? undefined : asNullableString(raw)
+}
+
 /** One of the league's seasons, as the setup lists them. */
 const asWireSetupSeason = asObject({
+  changedAt: asScheduleStamp,
+  sentAt: asScheduleStamp,
   id: asString,
   name: asString,
   year: asNumber,
@@ -337,13 +323,22 @@ const asWireSetupSeason = asObject({
 })
 export type SetupSeason = Omit<
   ReturnType<typeof asWireSetupSeason>,
-  'seasonDates'
-> & { seasonDates?: { startsOn: string; endsOn: string } }
+  'seasonDates' | 'changedAt' | 'sentAt'
+> & {
+  changedAt?: string | null
+  sentAt?: string | null
+  seasonDates?: { startsOn: string; endsOn: string }
+}
 
-/** A season of the setup; one from a server without its own dates has none. */
+/** Keep missing fields absent on setup responses from older servers. */
 export function asSetupSeason(raw: unknown): SetupSeason {
-  const { seasonDates, ...season } = asWireSetupSeason(raw)
-  return seasonDates == null ? season : { ...season, seasonDates }
+  const { seasonDates, changedAt, sentAt, ...season } = asWireSetupSeason(raw)
+  return {
+    ...season,
+    ...(seasonDates == null ? {} : { seasonDates }),
+    ...(changedAt === undefined ? {} : { changedAt }),
+    ...(sentAt === undefined ? {} : { sentAt })
+  }
 }
 
 /** A field in the registry the run may use, and whose venue it is. */
@@ -360,7 +355,12 @@ export const asSetupField = asObject({
   /** True when this league is among the venue's owners. */
   ours: asBoolean,
   /** The leagues whose claims on the venue count, by name; empty if none. */
-  ownerNames: asArray(asString)
+  ownerNames: asArray(asString),
+  /**
+   * True while the field is its venue's only live field and still named
+   * Main field, so the venue's name alone names it. False when absent.
+   */
+  byVenue: asOptional(asBoolean, false)
 })
 export type SetupField = ReturnType<typeof asSetupField>
 
@@ -483,7 +483,7 @@ export function liveFieldIds(setup: ScheduleSetup): string[] {
 
 /**
  * A run field's detail: its sizes, and, for a field of a venue the league
- * doesn't own, the venue and who owns it.
+ * doesn't own, who owns it. The venue is in the row's label.
  */
 export function setupFieldDetail(field: SetupField): string {
   if (field.deleted) return 'Deleted. Uncheck it to leave it out.'
@@ -493,5 +493,5 @@ export function setupFieldDetail(field: SetupField): string {
     field.ownerNames.length === 0
       ? 'unclaimed'
       : `claimed by ${field.ownerNames.join(', ')}`
-  return `${sizes} · ${field.venueName} · ${owners}`
+  return `${sizes} · ${owners}`
 }

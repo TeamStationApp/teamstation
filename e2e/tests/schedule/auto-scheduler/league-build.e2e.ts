@@ -14,6 +14,7 @@ import {
   chooseDate,
   DESKTOP,
   disabled,
+  element,
   FIELD_ONE_HOURS,
   firstRejectLabel,
   gone,
@@ -463,7 +464,7 @@ export default defineHarness({
                   game.away_team_id === ids.setupTeamVisitors
               )
             ).equals(true)
-            // One notice for each of the season's nine teams.
+            // Publication is silent until the administrator sends the season.
             expect(
               await notices(
                 ctx,
@@ -471,7 +472,7 @@ export default defineHarness({
                 'seasonId',
                 ids.setupSeason
               )
-            ).equals(9)
+            ).equals(0)
           }
         },
         admin.m
@@ -501,10 +502,20 @@ export default defineHarness({
       await admin.m.takeScreenshot(
         ctx.artifact('season-schedule-published.png')
       )
+      const sent = await pageApiOk(
+        admin.m,
+        'POST',
+        '/leagues/' + ids.setupLeague + '/schedule-sends',
+        { seasonIds: [ids.setupSeason] }
+      )
+      expect(sent.teams).equals(9)
+      expect(
+        await notices(ctx, 'schedulePublished', 'seasonId', ids.setupSeason)
+      ).equals(9)
       const outside = await signedIn(ctx, 'outsideAdmin')
       await visit(ctx, outside, '/notifications')
       await tapText(outside.m, 'History')
-      const told = `${named.regular} schedule updated for ${named.team('Visitors')}`
+      const told = `Schedule for ${named.team('Visitors')}`
       // History lists oldest first and draws only the rows near the window:
       // the publication's game invitations come before its notice, so the
       // notice is at the end, where a person scrolls to it.
@@ -600,8 +611,8 @@ export default defineHarness({
         ).rows
       const before = await scheduled()
       await visit(ctx, admin, `/groups/league/${ids.setupLeague}/scheduler`)
-      await shown(page, 'NEEDS RESCHEDULING')
-      await scrollTo(m, { text: 'NEEDS RESCHEDULING' }, 'start')
+      await shown(page, 'Needs rescheduling')
+      await scrollTo(m, { text: 'Needs rescheduling' }, 'start')
       await m.takeScreenshot(ctx.artifact('needs-rescheduling.png'))
       await tapText(m, 'Recalculate just these teams')
       const partialId = await openPreview(admin)
@@ -627,6 +638,8 @@ export default defineHarness({
       )[0]
       await tapLabel(m, await firstRejectLabel(page))
       await shown(page, 'Reject this game?')
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('reject-detail-after.png'))
       await tapLast(m, 'Reject')
       await shown(page, 'Game rejected.')
       expect(await disabled(page, 'Recalculate')).equals(false)
@@ -644,7 +657,12 @@ export default defineHarness({
       await tapLabel(m, 'Away: Choose')
       await tapLastLabel(m, nameOf(rejected.awayTeamId))
       await tapLabel(m, 'Field: Choose')
-      await tapLabel(m, `Field 1, ${named.park}`)
+      await element(page, byLabel(`${named.park}/Field 1`))
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('add-game-field-choices-after.png'))
+      await tapLabel(m, `${named.park}/Field 1`)
+      await m.waitForAnimationToEnd()
+      await m.takeScreenshot(ctx.artifact('add-game-field-row-after.png'))
       await tapLabel(m, 'Size: Choose')
       await tapLabel(m, '50/70')
       const local = new Date(rejected.startAt).toLocaleString('sv-SE', {
@@ -886,12 +904,12 @@ export default defineHarness({
       const refused = await logged(
         'POST',
         `/schedule-previews/${first.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       const published = await logged(
         'POST',
         `/schedule-previews/${built.id}/publications`,
-        { option: 0 }
+        { option: 0, supportsScheduleSend: true }
       )
       writeFileSync(ctx.artifact('scheduler-api.log'), lines.join('\n'))
       await ctx.checkpoint(

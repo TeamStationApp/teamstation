@@ -10,6 +10,8 @@ import {
   element,
   FIELD_ONE_HOURS,
   fill,
+  gone,
+  leaveWeek,
   monthsToOctober2026,
   pageApiOk,
   PHOTO_INPUT,
@@ -21,15 +23,18 @@ import {
   STEP_MS,
   tapLabel,
   tapLast,
+  typeTime,
   until,
   visit,
-  WORLD
+  weekSaved,
+  WORLD,
+  worldNames
 } from '../../../rigs/schedule/schedulerSteps'
 
 /**
  * The owner of a claimed venue sets it up: two fields, each in its sizes, a
  * venue photo, Field 2 deleted only after confirming, and Field 1 with its
- * photo, its own hours (set through the pickers), its year's dates and a
+ * photo, its own hours (typed into its week), its year's dates and a
  * day's blackout, kept after a reload. Field 1's pin, which needs Google's
  * map, is `field-pin`.
  */
@@ -68,18 +73,26 @@ export default defineHarness({
     // Legacy E2, but for Field 1's pin (field-pin).
     'fields-hours-and-photos': async ctx => {
       const world = await ctx.fixture(WORLD)
+      const park = worldNames(world.nonce).park
       const venueId = world.ids.parkVenue
       const sql = sqlOf(ctx)
       // A 16:9 photo of a field's green, to upload.
       const photo = ctx.artifact('field-photo.png')
       writeFileSync(photo, solidPng(1280, 720, [0x3f, 0x7f, 0x2f]))
       const admin = await signedIn(ctx, 'parkAdmin')
-      const uploadPhoto = async (): Promise<void> => {
-        await admin.m.tapOn({
-          text: 'Add photo',
-          role: 'button',
-          timeout: STEP_MS
-        })
+      // The park is made with no date windows, which is open all day. Field 1
+      // takes its own hours from the venue's one undated window, so that
+      // window is given, every day off, as a venue saved with no hours held
+      // one.
+      await pageApiOk(admin.m, 'PUT', `/venues/${venueId}`, {
+        defaultWindows: [{ from: '0001-01-01', hours: [] }]
+      })
+      // The notice is the toast over the page, which fades: the venue's
+      // `Photo saved.` is waited out before the field's photo, so the one
+      // read is the field's own.
+      const uploadPhoto = async (place: string): Promise<void> => {
+        await gone(admin.page, 'Photo saved.')
+        await tapLabel(admin.m, `Add ${place} photo`)
         await admin.m.uploadFile({
           css: PHOTO_INPUT,
           path: photo,
@@ -88,7 +101,8 @@ export default defineHarness({
         await shown(admin.page, 'Photo saved.')
       }
       await visit(ctx, admin, `/venues/${venueId}`)
-      // An empty venue's Add field is a whole row, with no header Add.
+      // The venue's Add field is a whole row under its Main field, with no
+      // header Add.
       await until(
         admin.page,
         `[...document.querySelectorAll('[aria-label="Add field"]')].map(node => node.textContent).join('|') === 'addAdd fieldchevron_right'`
@@ -105,7 +119,7 @@ export default defineHarness({
         await tapLast(admin.m, 'Add field')
         await shown(admin.page, `${name} added.`)
       }
-      await uploadPhoto()
+      await uploadPhoto(park)
       await admin.m.takeScreenshot(ctx.artifact('venue-screen-owner.png'))
       await tapLabel(admin.m, 'Delete Field 2')
       await admin.m.tapOn({ text: 'Cancel', timeout: STEP_MS })
@@ -123,42 +137,47 @@ export default defineHarness({
       await element(admin.page, byLabel('Open Field 2'), true)
       await tapLabel(admin.m, 'Open Field 1')
       const fieldId = (await at(admin.page, /\/fields\/fld_/)).split('/')[4]
-      await uploadPhoto()
+      await uploadPhoto('Field 1')
       await admin.m.evalBrowserScript({
         script: 'window.scrollTo(0, 0); return true'
       })
       await admin.m.takeScreenshot(ctx.artifact('field-screen-photo.png'))
-      // Its own hours: Saturday 8:00 AM to 6:00 PM, through the pickers.
+      // Its own hours: Saturday turned on, then 8:00 AM to 6:00 PM typed.
       await admin.m.tapOn({ text: 'Its own hours', timeout: STEP_MS })
       await shown(admin.page, 'This field now keeps its own hours.')
-      await tapLabel(
+      const week = 'Field hours from Existing hours'
+      await tapLabel(admin.m, `${week}: Saturday`)
+      await typeTime(admin.m, admin.page, `${week}: Saturday starts`, '8am')
+      await typeTime(
         admin.m,
-        'Field hours from Existing hours: Saturday, Closed'
+        admin.page,
+        `${week}: Saturday ends`,
+        '6pm',
+        'tab'
       )
-      await admin.m.tapOn({ text: 'Open', timeout: STEP_MS })
-      await tapLabel(admin.m, 'Opens 9:00 AM')
-      await tapLabel(admin.m, 'Hour 08')
-      await tapLabel(admin.m, 'Period AM')
-      await admin.m.tapOn({ text: 'Use time', timeout: STEP_MS })
-      await tapLabel(admin.m, 'Closes 5:00 PM')
-      await tapLabel(admin.m, 'Hour 06')
-      await admin.m.tapOn({ text: 'Use time', timeout: STEP_MS })
-      await admin.m.tapOn({ text: 'Done', timeout: STEP_MS })
+      await leaveWeek(admin.m)
       await ctx.checkpoint(
         'saturday-hours',
         {
           readBack: async () => {
-            await shown(admin.page, '8:00 AM – 6:00 PM')
+            await element(
+              admin.page,
+              `[data-testid="week-block-sat"]${byLabel(`${week}: Saturday, 8:00 AM to 6:00 PM`)}`
+            )
           }
         },
         admin.m
       )
+      await weekSaved(admin.page)
       // The weekday evenings are set the same way; the API saves the time.
       await pageApiOk(admin.m, 'PUT', `/venues/${venueId}/fields/${fieldId}`, {
         hours: FIELD_ONE_HOURS
       })
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
-      await shown(admin.page, '5:00 PM – 9:00 PM')
+      await element(
+        admin.page,
+        `[data-testid="week-block-mon"]${byLabel(`${week}: Monday, 5:00 PM to 9:00 PM`)}`
+      )
       // The year's dates, October to September. The calendar opens on this
       // month, which can be after October 2026.
       await tapLabel(admin.m, 'Dates: Open all year')
@@ -181,11 +200,12 @@ export default defineHarness({
       await tapLabel(admin.m, '2027-04-17')
       await tapLabel(admin.m, '2027-04-17')
       await admin.m.tapOn({ text: 'Use this range', timeout: STEP_MS })
+      // Read as the toast shows it, not after the checkpoint's own reads.
+      await shown(admin.page, 'Blackout days saved.')
       await ctx.checkpoint(
         'availability-saved',
         {
           readBack: async () => {
-            await shown(admin.page, 'Blackout days saved.')
             await element(admin.page, byLabel(BLACKOUT))
             const { rows } = await sql(
               'select photo_path from venue_fields where id = $1',
@@ -202,7 +222,7 @@ export default defineHarness({
       // Kept after a reload.
       await visit(ctx, admin, `/venues/${venueId}/fields/${fieldId}`)
       await element(admin.page, byLabel(BLACKOUT))
-      await scrollTo(admin.m, { text: 'FIELD SIZES' })
+      await scrollTo(admin.m, { text: 'Step 2: Field sizes' })
       await admin.m.takeScreenshot(ctx.artifact('field-screen-sizes.png'))
       await ctx.checkpoint(
         'field-two-deleted',

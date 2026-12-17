@@ -72,22 +72,19 @@ describe('Tess sitemap', function () {
     )
   })
 
-  it('lists a season’s date-range screen as a settings page, with its seasons', function () {
-    const page = sitemap.routes.find(route => route.name === 'seasonTimeFrame')
-    expect(page?.path).equals('/groups/season/:id/settings/time-frame')
-    expect(page?.settings).to.include.members([
-      'Set date range',
+  it('lists a season’s time frame on season settings, with its seasons', function () {
+    const names: string[] = sitemap.routes.map(route => route.name)
+    expect(names).not.include('seasonTimeFrame')
+    expect(
+      sitemap.routes.find(route => route.name === 'groupSettings')?.settings
+    ).to.include.members([
+      'Time frame',
       'Winter',
       'Spring',
       'Summer',
       'Fall',
-      'Custom',
-      'Save'
+      'Use this range'
     ])
-    // Its picker left season settings with it.
-    expect(
-      sitemap.routes.find(route => route.name === 'groupSettings')?.settings
-    ).not.include('Use this range')
   })
 
   it('has one route for every member of Route', function () {
