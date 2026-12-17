@@ -138,6 +138,34 @@ export function removeOf(name: string): string {
 }
 
 /**
+ * Waits for the page's finite animations to end: a pool row fading or
+ * growing in, a dialog scaling in, and the copy Reanimated draws of a row
+ * that is leaving. That copy keeps the row's label, test id and
+ * `aria-selected` while it fades, so a query made before it has gone can
+ * find the row that left, and a row measured or tapped while it enters is
+ * not yet where it settles. Gives up after `ms`.
+ */
+export async function still(web: Web, ms = 5000): Promise<void> {
+  await web.page.evaluate(async (limit: number) => {
+    const deadline = Date.now() + limit
+    for (;;) {
+      const running = document.getAnimations().filter(animation => {
+        if (animation.playState !== 'running' || animation.effect === null)
+          return false
+        return Number.isFinite(
+          Number(animation.effect.getComputedTiming().endTime)
+        )
+      })
+      if (running.length === 0 || Date.now() > deadline) return
+      await Promise.race([
+        Promise.allSettled(running.map(async one => await one.finished)),
+        new Promise(resolve => setTimeout(resolve, 250))
+      ])
+    }
+  }, ms)
+}
+
+/**
  * Waits until `name`'s pool row is listed and added, its red X drawn, or
  * listed and not added, as `on` says.
  */
@@ -146,15 +174,23 @@ export async function addedIs(
   name: string,
   on: boolean
 ): Promise<void> {
-  await until(
-    web,
-    (target: string, remove: string, wanted: boolean) =>
-      document.querySelector(target) !== null &&
-      (document.querySelector(remove) !== null) === wanted,
-    rowTarget(name),
-    removeOf(name),
-    on
-  )
+  const listed = async (): Promise<void> => {
+    await until(
+      web,
+      (target: string, remove: string, wanted: boolean) =>
+        document.querySelector(target) !== null &&
+        (document.querySelector(remove) !== null) === wanted,
+      rowTarget(name),
+      removeOf(name),
+      on
+    )
+  }
+  // A leaving row's copy is not the row: wait it out, then for the row, and
+  // for the row to settle.
+  await still(web)
+  await listed()
+  await still(web)
+  await listed()
 }
 
 /** Waits until `name` has no pool row listed. */
@@ -181,7 +217,9 @@ export async function add(web: Web, name: string): Promise<void> {
  * with a search it stays, no longer added.
  */
 export async function remove(web: Web, name: string): Promise<void> {
+  await still(web)
   await web.m.tapOn({ css: removeOf(name), timeout: 15000 })
+  await still(web)
   await until(
     web,
     (selector: string) => document.querySelector(selector) === null,
@@ -223,6 +261,8 @@ export interface PoolRow {
 
 /** Every pool row in the scene on top, as `PoolRow`s. */
 export async function poolRows(web: Web): Promise<PoolRow[]> {
+  // Measured where they settle, and without a leaving row's copy.
+  await still(web)
   return await web.page.evaluate(() =>
     [
       ...document.querySelectorAll<HTMLElement>(
@@ -404,6 +444,8 @@ export async function search(
 
 /** Waits until the scene on top shows `text`. */
 export async function onTop(web: Web, text: string): Promise<void> {
+  // Not the copy of a row that is leaving: the scene's own rows, settled.
+  await still(web)
   await until(
     web,
     (wanted: string) => {
@@ -415,6 +457,7 @@ export async function onTop(web: Web, text: string): Promise<void> {
     },
     text
   )
+  await still(web)
 }
 
 /** Waits until the page's address ends with `path`. */

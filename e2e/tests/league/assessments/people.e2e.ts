@@ -25,6 +25,7 @@ import {
   saveIs,
   search,
   seedPeople,
+  still,
   textColour,
   unlisted
 } from '../../../rigs/league/assessmentPeople'
@@ -238,8 +239,9 @@ async function screensAndSearch(ctx: HarnessContext): Promise<void> {
   // The plus opens Create player; closing it changes nothing.
   await ada.m.tapOn({ css: CREATE, timeout: 15000 })
   await ada.m.assertVisible({ id: 'registration-birth-date', timeout: 15000 })
-  // The dialog's own Cancel, at its place: the header's, under the dialog,
-  // reads the same.
+  // The dialog's own Cancel, at its place once the dialog has scaled in: the
+  // header's, under the dialog, reads the same.
+  await still(ada)
   const dialogCancel = await ada.page.evaluate(() => {
     const leaves = [...document.querySelectorAll('div, span')].filter(
       node =>
@@ -669,6 +671,7 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
         '[data-scene-role="top"] [data-testid="search-result-row"] [role="button"][aria-selected="true"]'
       ) !== null
   )
+  await still(ada)
   const first = await pickedRow(ada)
   log.push(`picked: ${first}`)
   expect(first, 'Arrow Down picks a result').not.eq(null)
@@ -685,6 +688,7 @@ async function keyboardFastEntry(ctx: HarnessContext): Promise<void> {
   await onTop(ada, 'Willie McCovey')
   await press('ArrowDown')
   await press('ArrowDown')
+  await still(ada)
   const second = await pickedRow(ada)
   log.push(`picked: ${second}`)
   expect(second, 'Arrow Down twice picks the second result').not.eq(null)
