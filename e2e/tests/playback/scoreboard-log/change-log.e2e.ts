@@ -101,7 +101,7 @@ export default defineHarness({
   costUsd: 0,
   minutes: 2,
   guards: [],
-  faults: [],
+  faults: ['not-saved'],
   manual: false,
   sendsNoMail: true,
   scenarios: {
