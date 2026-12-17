@@ -1,12 +1,21 @@
-import React, { useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import React, {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState
+} from 'react'
 import {
   ActivityIndicator,
+  FlatList,
   InputAccessoryView,
   Keyboard,
+  type ListRenderItemInfo,
   type NativeSyntheticEvent,
   Platform,
   Pressable,
-  ScrollView,
   Text,
   TextInput,
   useWindowDimensions,
@@ -20,7 +29,10 @@ import Animated, {
 } from 'react-native-reanimated'
 import { scheduleOnRN } from 'react-native-worklets'
 
-import { numericRating } from '../../common/assessmentRubric'
+import {
+  numericRating,
+  type RatingDefinition
+} from '../../common/assessmentRubric'
 import type { AssessmentResults } from '../../common/leagueAssessments'
 import { Button } from '../components/Button'
 import { ButtonIcon } from '../components/ButtonIcon'
@@ -29,11 +41,20 @@ import { useHorizontalWheelWidth } from '../components/HorizontalWheel'
 import { PickerDialog } from '../components/PickerDialog'
 import { RadioMark } from '../components/RadioMark'
 import { SearchField } from '../components/SearchField'
+import { useHeld } from '../components/stateMotion'
 import { useTheme } from '../theme/ThemeContext'
 import { useUmpireStyles } from '../umpires/shared'
 import { AssessmentWheel } from './AssessmentWheel'
-import { type EntryCell, entryQueue } from './entryQueue'
+import {
+  type EntryCell,
+  type EntryQueue,
+  entryQueue,
+  type EntryValue
+} from './entryQueue'
 import { useLeagueSearchField } from './useLeagueSearchField'
+
+type Player = AssessmentResults['players'][number]
+const playerKey = (player: Player): string => player.userId
 
 export function AssessmentEntry({
   data,
@@ -81,7 +102,8 @@ export function AssessmentEntry({
     ratingId: string
     version: number
   } | null>(null)
-  const [, notify] = useReducer((i: number) => i + 1, 0)
+  /** Counts the queue's changes, so the list redraws its rows on each. */
+  const [changes, notify] = useReducer((i: number) => i + 1, 0)
   const queue = useMemo(
     () =>
       entryQueue(onWrite, {
@@ -98,8 +120,10 @@ export function AssessmentEntry({
       queue.flushAll().catch(() => undefined)
     }
   }, [queue])
-  const scroll = useRef<React.ComponentRef<typeof ScrollView>>(null)
+  const list = useRef<FlatList<Player>>(null)
+  /** The player last rated, scrolled to once the list can find their row. */
   const resume = useRef(assessment.lastPlayerId)
+  const missed = useRef(false)
   const shown = useMemo(() => {
     const lookup = query.toLowerCase().trim()
     const rows = players.filter(p =>
@@ -168,38 +192,50 @@ export function AssessmentEntry({
     Keyboard.dismiss()
     setNote(null)
   }
-  const activePlayer = players.find(p => p.userId === noteDraft?.playerId)
-  const failure = (cell: EntryCell | undefined): React.ReactNode =>
-    cell?.phase === 'error' && (
-      <View>
-        <Text style={s.error}>{cell.error}</Text>
-        {cell.serverValue !== undefined && (
-          <Text style={s.hint}>
-            Current saved value · {cell.serverValue ?? 'N/A'}
-          </Text>
-        )}
-        <Button
-          compact
-          kind="text"
-          label={
-            cell.serverValue === undefined ? 'Retry save' : 'Apply my edit'
-          }
-          onPress={() => {
-            queue.retry(cell.playerId, cell.ratingId)
-          }}
+  // Kept drawn while its dialog scales away after Done or a tap outside.
+  const shownNote = useHeld(noteDraft)
+  const activePlayer = players.find(p => p.userId === shownNote?.playerId)
+  // What a row does, kept between renders so a row redraws only when what
+  // it shows changes.
+  const actions = useMemo<EntryActions>(
+    () => ({
+      change: (playerId, ratingId, value, version) => {
+        queue.change(playerId, ratingId, value, version)
+      },
+      retry: (playerId, ratingId) => {
+        queue.retry(playerId, ratingId)
+      },
+      acceptSaved: (playerId, ratingId) => {
+        queue.acceptSaved(playerId, ratingId)
+      },
+      editNote: (playerId, ratingId, value, version) => {
+        setNote({ playerId, ratingId, initialValue: value, value, version })
+      }
+    }),
+    [queue]
+  )
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<Player>): React.ReactElement | null =>
+      station == null ? null : (
+        <EntryRow
+          {...entryRowProps(item, station, note, userId, queue)}
+          inline={inline}
+          actions={actions}
         />
-        {cell.serverValue !== undefined && (
-          <Button
-            compact
-            kind="text"
-            label="Use saved value"
-            onPress={() => {
-              queue.acceptSaved(cell.playerId, cell.ratingId)
-            }}
-          />
-        )}
-      </View>
-    )
+      ),
+    [station, note, userId, queue, inline, actions]
+  )
+  const resumeList = (): void => {
+    const id = resume.current
+    if (id == null) return
+    const index = shown.findIndex(p => p.userId === id)
+    if (index < 0) return
+    missed.current = false
+    list.current?.scrollToIndex({ index, animated: false })
+    // A row not yet measured: the list jumps near it, and tries again once
+    // the rows there have laid out.
+    if (!missed.current) resume.current = null
+  }
   return (
     <View style={{ flex: 1, gap: theme.rem(0.4) }}>
       <View style={s.row}>
@@ -313,130 +349,42 @@ export function AssessmentEntry({
               </Text>
             )}
           </View>
-          <ScrollView
-            ref={scroll}
+          <FlatList
+            ref={list}
+            data={shown}
+            keyExtractor={playerKey}
+            renderItem={renderItem}
+            extraData={changes}
+            // Each row holds a wheel: mount about a screen of them, and keep
+            // two screens either side, as the pool search list does. A resume
+            // to a row past them jumps by the rows' average height and tries
+            // again once the rows there have laid out (`resumeList`).
+            initialNumToRender={8}
+            maxToRenderPerBatch={5}
+            windowSize={5}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             onScrollBeginDrag={search.handleScrollBeginDrag}
-            style={{ flex: 1 }}
-          >
-            {shown.map(player => {
-              const mine = player.observations.find(
-                o => o.assessorId === userId
-              )
-              const cell = queue.get(player.userId, station.id)
-              const observed = mine?.scores[station.id]?.value ?? null
-              const value = cell != null ? cell.value : observed
-              const noteCell =
-                note == null ? undefined : queue.get(player.userId, note.id)
-              const phases = [cell?.phase, noteCell?.phase]
-              const saveState = phases.includes('saving')
-                ? 'saving'
-                : phases.includes('saved')
-                  ? 'saved'
-                  : undefined
-              return (
-                <View
-                  key={player.userId}
-                  onLayout={e => {
-                    if (resume.current === player.userId) {
-                      resume.current = null
-                      scroll.current?.scrollTo({
-                        y: e.nativeEvent.layout.y,
-                        animated: false
-                      })
-                    }
-                  }}
-                  style={{
-                    borderBottomWidth: 1,
-                    borderColor: theme.glassBorderColor
-                  }}
-                >
-                  <View
-                    style={[
-                      s.tableRow,
-                      {
-                        minHeight: 55,
-                        borderBottomWidth: 0,
-                        flexDirection: inline ? 'row' : 'column',
-                        alignItems: inline ? 'center' : 'stretch'
-                      }
-                    ]}
-                  >
-                    <View
-                      style={{
-                        flex: inline ? 1 : undefined,
-                        minHeight: 44,
-                        flexDirection: 'row',
-                        alignItems: 'center'
-                      }}
-                    >
-                      <Text style={[s.text, { width: theme.rem(3.5) }]}>
-                        {player.number ?? '—'}
-                      </Text>
-                      <Text style={[s.text, { flex: 1 }]}>{player.name}</Text>
-                      {note != null && (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={
-                            'Edit ' + note.name + ' for ' + player.name
-                          }
-                          style={{ padding: 9 }}
-                          onPress={() => {
-                            const value =
-                              noteCell == null
-                                ? (mine?.note ?? '')
-                                : String(noteCell.value ?? '')
-                            setNote({
-                              playerId: player.userId,
-                              ratingId: note.id,
-                              initialValue: value,
-                              value,
-                              version: mine?.versions[note.id] ?? 0
-                            })
-                          }}
-                        >
-                          <ButtonIcon
-                            name="edit"
-                            size={1}
-                            color={theme.primaryTextColor}
-                          />
-                        </Pressable>
-                      )}
-                      <SaveStatus key={saveState ?? 'idle'} phase={saveState} />
-                    </View>
-                    <View style={{ alignItems: 'center' }}>
-                      <AssessmentWheel
-                        key={station.id}
-                        rating={station}
-                        value={typeof value === 'number' ? value : null}
-                        label={station.name + ' for ' + player.name}
-                        onCommit={v => {
-                          queue.change(
-                            player.userId,
-                            station.id,
-                            v,
-                            mine?.versions[station.id] ?? 0
-                          )
-                        }}
-                      />
-                    </View>
-                  </View>
-                  {failure(cell)}
-                  {failure(noteCell)}
-                </View>
-              )
-            })}
-            {shown.length === 0 && (
+            onContentSizeChange={resumeList}
+            onScrollToIndexFailed={info => {
+              missed.current = true
+              list.current?.scrollToOffset({
+                offset: info.averageItemLength * info.index,
+                animated: false
+              })
+            }}
+            ListEmptyComponent={
               <Text style={s.hint}>No matching players.</Text>
-            )}
-            {search.clearance}
-          </ScrollView>
+            }
+            ListFooterComponent={search.clearance ?? undefined}
+            style={{ flex: 1 }}
+          />
           {search.dock}
         </>
       )}
-      {noteDraft != null && note != null && (
+      {shownNote != null && note != null && (
         <PickerDialog
+          visible={noteDraft != null}
           onClose={() => {
             setNote(null)
           }}
@@ -478,9 +426,9 @@ export function AssessmentEntry({
                 borderColor: theme.glassBorderColor
               }
             ]}
-            value={noteDraft.value}
+            value={shownNote.value}
             onChangeText={value => {
-              setNote({ ...noteDraft, value })
+              if (noteDraft != null) setNote({ ...noteDraft, value })
             }}
           />
           {Platform.OS === 'ios' && (
@@ -501,6 +449,230 @@ export function AssessmentEntry({
   )
 }
 
+/** What a row asks of the page; the same functions on every render. */
+interface EntryActions {
+  change: (
+    playerId: string,
+    ratingId: string,
+    value: number | null,
+    version: number
+  ) => void
+  retry: (playerId: string, ratingId: string) => void
+  acceptSaved: (playerId: string, ratingId: string) => void
+  editNote: (
+    playerId: string,
+    ratingId: string,
+    value: string,
+    version: number
+  ) => void
+}
+
+/** A failed save, as its row shows it; null while the cell is not failing. */
+interface Failure {
+  error: string | null
+  serverValue: EntryValue | undefined
+}
+const failureOf = (cell: EntryCell | undefined): Failure =>
+  cell?.phase === 'error'
+    ? { error: cell.error ?? '', serverValue: cell.serverValue }
+    : { error: null, serverValue: undefined }
+
+type EntryRowProps = ReturnType<typeof entryRowProps> & {
+  inline: boolean
+  actions: EntryActions
+}
+
+/**
+ * What a player's row shows, all of it plain values (the queue changes its
+ * cells in place), so the memoized row redraws only when one of them does.
+ */
+function entryRowProps(
+  player: Player,
+  rating: RatingDefinition,
+  note: RatingDefinition | undefined,
+  userId: string,
+  queue: EntryQueue
+): {
+  playerId: string
+  number: number | null
+  name: string
+  rating: RatingDefinition
+  value: number | null
+  version: number
+  noteId: string | null
+  noteName: string
+  noteValue: string
+  noteVersion: number
+  saveState: 'saving' | 'saved' | undefined
+  ratingError: string | null
+  ratingServerValue: EntryValue | undefined
+  noteError: string | null
+  noteServerValue: EntryValue | undefined
+} {
+  const mine = player.observations.find(o => o.assessorId === userId)
+  const cell = queue.get(player.userId, rating.id)
+  const observed = mine?.scores[rating.id]?.value ?? null
+  const value = cell != null ? cell.value : observed
+  const noteCell = note == null ? undefined : queue.get(player.userId, note.id)
+  const phases = [cell?.phase, noteCell?.phase]
+  const ratingFailure = failureOf(cell)
+  const noteFailure = failureOf(noteCell)
+  return {
+    playerId: player.userId,
+    number: player.number,
+    name: player.name,
+    rating,
+    value: typeof value === 'number' ? value : null,
+    version: mine?.versions[rating.id] ?? 0,
+    noteId: note?.id ?? null,
+    noteName: note?.name ?? '',
+    noteValue:
+      noteCell == null ? (mine?.note ?? '') : String(noteCell.value ?? ''),
+    noteVersion: note == null ? 0 : (mine?.versions[note.id] ?? 0),
+    saveState: phases.includes('saving')
+      ? 'saving'
+      : phases.includes('saved')
+        ? 'saved'
+        : undefined,
+    ratingError: ratingFailure.error,
+    ratingServerValue: ratingFailure.serverValue,
+    noteError: noteFailure.error,
+    noteServerValue: noteFailure.serverValue
+  }
+}
+
+/** One player: their number and name, note, save status and rating wheel. */
+const EntryRow = memo(function EntryRow(
+  props: EntryRowProps
+): React.ReactElement {
+  const { playerId, rating, noteId, inline, actions } = props
+  const s = useUmpireStyles()
+  const theme = useTheme()
+  return (
+    <View
+      style={{
+        borderBottomWidth: 1,
+        borderColor: theme.glassBorderColor
+      }}
+    >
+      <View
+        style={[
+          s.tableRow,
+          {
+            minHeight: 55,
+            borderBottomWidth: 0,
+            flexDirection: inline ? 'row' : 'column',
+            alignItems: inline ? 'center' : 'stretch'
+          }
+        ]}
+      >
+        <View
+          style={{
+            flex: inline ? 1 : undefined,
+            minHeight: 44,
+            flexDirection: 'row',
+            alignItems: 'center'
+          }}
+        >
+          <Text style={[s.text, { width: theme.rem(3.5) }]}>
+            {props.number ?? '—'}
+          </Text>
+          <Text style={[s.text, { flex: 1 }]}>{props.name}</Text>
+          {noteId != null && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                'Edit ' + props.noteName + ' for ' + props.name
+              }
+              style={{ padding: 9 }}
+              onPress={() => {
+                actions.editNote(
+                  playerId,
+                  noteId,
+                  props.noteValue,
+                  props.noteVersion
+                )
+              }}
+            >
+              <ButtonIcon name="edit" size={1} color={theme.primaryTextColor} />
+            </Pressable>
+          )}
+          <SaveStatus phase={props.saveState} />
+        </View>
+        <View style={{ alignItems: 'center' }}>
+          <AssessmentWheel
+            key={rating.id}
+            rating={rating}
+            value={props.value}
+            label={rating.name + ' for ' + props.name}
+            onCommit={v => {
+              actions.change(playerId, rating.id, v, props.version)
+            }}
+          />
+        </View>
+      </View>
+      <SaveFailure
+        playerId={playerId}
+        ratingId={rating.id}
+        error={props.ratingError}
+        serverValue={props.ratingServerValue}
+        actions={actions}
+      />
+      {noteId != null && (
+        <SaveFailure
+          playerId={playerId}
+          ratingId={noteId}
+          error={props.noteError}
+          serverValue={props.noteServerValue}
+          actions={actions}
+        />
+      )}
+    </View>
+  )
+})
+
+/** A failed save under its row, with a retry, or a choice on a conflict. */
+function SaveFailure({
+  playerId,
+  ratingId,
+  error,
+  serverValue,
+  actions
+}: Failure & {
+  playerId: string
+  ratingId: string
+  actions: EntryActions
+}): React.ReactElement | null {
+  const s = useUmpireStyles()
+  if (error == null) return null
+  return (
+    <View>
+      <Text style={s.error}>{error}</Text>
+      {serverValue !== undefined && (
+        <Text style={s.hint}>Current saved value · {serverValue ?? 'N/A'}</Text>
+      )}
+      <Button
+        compact
+        kind="text"
+        label={serverValue === undefined ? 'Retry save' : 'Apply my edit'}
+        onPress={() => {
+          actions.retry(playerId, ratingId)
+        }}
+      />
+      {serverValue !== undefined && (
+        <Button
+          compact
+          kind="text"
+          label="Use saved value"
+          onPress={() => {
+            actions.acceptSaved(playerId, ratingId)
+          }}
+        />
+      )}
+    </View>
+  )
+}
+
 /** How long "Saved" shows before it fades. */
 const SAVED_MS = 2000
 const FADE = { duration: 300, easing: Easing.out(Easing.cubic) }
@@ -508,7 +680,8 @@ const FADE = { duration: 300, easing: Easing.out(Easing.cubic) }
 /**
  * A row's save status in a slot of its own fixed size, so the row never
  * changes height: a spinner while saving, then a check and "Saved" that
- * fades after two seconds. Keyed by the phase, so each save starts afresh.
+ * fades after two seconds. The fading mark is drawn only while it shows,
+ * keyed by the phase, so each save starts afresh.
  */
 function SaveStatus({
   phase
@@ -516,30 +689,58 @@ function SaveStatus({
   phase: 'saving' | 'saved' | undefined
 }): React.ReactElement {
   const theme = useTheme()
-  const s = useUmpireStyles()
   const [faded, setFaded] = useState(false)
+  // Each change of phase shows its mark again.
+  const [shownPhase, setShownPhase] = useState(phase)
+  if (shownPhase !== phase) {
+    setShownPhase(phase)
+    setFaded(false)
+  }
+  return (
+    <View
+      accessibilityLiveRegion="polite"
+      testID="assessment-save-status"
+      style={{
+        width: theme.rem(3.75),
+        height: theme.rem(1.5)
+      }}
+    >
+      {phase != null && !faded && (
+        <SaveMark key={phase} phase={phase} onFaded={setFaded} />
+      )}
+    </View>
+  )
+}
+
+function SaveMark({
+  phase,
+  onFaded
+}: {
+  phase: 'saving' | 'saved'
+  /** Called with true once "Saved" has faded out. */
+  onFaded: (faded: boolean) => void
+}): React.ReactElement {
+  const theme = useTheme()
+  const s = useUmpireStyles()
   const opacity = useSharedValue(1)
   useEffect(() => {
     if (phase !== 'saved') return
     const timer = setTimeout(() => {
       opacity.value = withTiming(0, FADE, finished => {
         'worklet'
-        if (finished === true) scheduleOnRN(setFaded, true)
+        if (finished === true) scheduleOnRN(onFaded, true)
       })
     }, SAVED_MS)
     return () => {
       clearTimeout(timer)
     }
-  }, [phase, opacity])
+  }, [phase, opacity, onFaded])
   const fading = useAnimatedStyle(() => ({ opacity: opacity.value }))
   return (
     <Animated.View
-      accessibilityLiveRegion="polite"
-      testID="assessment-save-status"
       style={[
         {
-          width: theme.rem(3.75),
-          height: theme.rem(1.5),
+          flex: 1,
           flexDirection: 'row',
           alignItems: 'center',
           justifyContent: 'flex-end',
@@ -555,7 +756,7 @@ function SaveStatus({
           color={theme.secondaryTextColor}
         />
       )}
-      {phase === 'saved' && !faded && (
+      {phase === 'saved' && (
         <>
           <ButtonIcon name="check" size={0.8} color={theme.successColor} />
           <Text style={s.tableHint}>Saved</Text>

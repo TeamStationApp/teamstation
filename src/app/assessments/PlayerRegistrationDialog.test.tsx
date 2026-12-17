@@ -101,3 +101,47 @@ describe('a player registration over another administrator’s change', function
     expect(created).deep.equals([{ firstName: 'Sam', lastName: 'Rivera' }])
   })
 })
+
+describe('a birth date of today', function () {
+  const zone = process.env.TZ
+  afterEach(() => {
+    if (zone === undefined) delete process.env.TZ
+    else process.env.TZ = zone
+  })
+  // 23:30 UTC on 31 December, just before UTC midnight: already 1 January
+  // east of UTC, still 31 December to the west.
+  const late = (): Date => new Date(Date.UTC(2025, 11, 31, 23, 30))
+  const dialog = (savedDate: string): React.ReactElement => (
+    <PlayerRegistrationDialog
+      kind="edit"
+      playerName="Ted Williams"
+      number="9"
+      savedDate={savedDate}
+      busy={false}
+      error=""
+      now={late}
+      onSave={() => undefined}
+      onRemove={() => undefined}
+      onClose={() => undefined}
+    />
+  )
+  const refusal = 'Choose a birth date on or before today.'
+
+  it('is the device’s own date east of UTC, though UTC has not reached it', async function () {
+    process.env.TZ = 'Asia/Tokyo'
+    await mount(dialog('2026-01-01'))
+    await settle(0)
+    expect(text()).not.includes(refusal)
+  })
+
+  it('is still the day before west of UTC, though UTC has passed it', async function () {
+    process.env.TZ = 'America/Los_Angeles'
+    await mount(dialog('2026-01-01'))
+    await settle(0)
+    expect(text()).includes(refusal)
+    await unmount()
+    await mount(dialog('2025-12-31'))
+    await settle(0)
+    expect(text()).not.includes(refusal)
+  })
+})
