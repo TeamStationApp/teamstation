@@ -16,6 +16,7 @@ import {
   undoLabel,
   withGame
 } from '../../../rigs/scoring/port/corrections-and-more'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * A ground out, through its fielding decisions: the fielder, the
@@ -43,7 +44,7 @@ async function rejected(desk: Desk, step: string): Promise<void> {
       `(() => { const n = document.querySelector(${scriptLiteral(css)}); return n.getAttribute('aria-disabled') === 'true' || (n instanceof HTMLButtonElement && n.disabled) })()`
     )) as boolean
     const [x, y] = await centreOf(desk, css)
-    await desk.m.tapOnPoint({ x: Math.round(x), y: Math.round(y) })
+    await desk.m.tapOnPoint(tapPoint({ x, y }))
     await stroke(desk, [x, y], [x, y - 30], 1)
     // A click and an Enter as assistive technology and a keyboard send them.
     await onElement(desk, css, 'target.click()')

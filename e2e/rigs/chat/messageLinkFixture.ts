@@ -26,6 +26,7 @@ import { TeamStationClient } from '../../../src/common/api'
 import { asUserId } from '../../../src/common/userId'
 import type { SeedTablePerson } from '../../../src/test/chatSeedTable'
 import { testPasswordKdf } from '../../../src/test/passwordFixtures'
+import { masonGap } from '../../core/masonGap'
 import { BlockedError } from '../../core/result'
 import type { HarnessContext } from '../../core/spec'
 import { stackFetch } from './stackFetch'
@@ -334,7 +335,10 @@ export async function seedPickerMedia(
   await m.addMedia({ files: [document] }).catch((error: unknown) => {
     if (String(error).includes('unsupported media type'))
       throw new BlockedError(
-        'needs a document in the phone’s Files (Downloads): maestro-d addMedia puts only pictures and videos on a device'
+        masonGap(
+          'files-document',
+          'needs a document in the phone’s Files (Downloads): maestro-d addMedia puts only pictures and videos on a device'
+        )
       )
     throw error
   })

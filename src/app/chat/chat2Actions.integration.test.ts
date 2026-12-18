@@ -86,6 +86,14 @@ const fixtureAccess: ConversationAccess = {
   setting: name => process.env[name]
 }
 
+/** Where a fake device's `tapOnPoint({ point: 'x,y' })` lands. */
+function tappedAt(args: unknown): { x: number; y: number } {
+  const [x, y] = String((args as { point: unknown }).point)
+    .split(',')
+    .map(Number)
+  return { x, y }
+}
+
 /** Execute the native component at its native bridge boundary, with its own source map. */
 function nativeGlass(
   platform: 'ios' | 'android'
@@ -2717,7 +2725,7 @@ describe('chat native adapter compatibility', function () {
         const model = replyCancellation(mode)
         await model.scenario.cancelReply(1000)
         expect(model.calls).includes('image')
-        expect(model.calls).deep.includes({ x: 262, y: 422 })
+        expect(model.calls).deep.includes({ point: '262,422' })
         if (mode === 'capped')
           expect(model.calls).deep.includes({
             text: 'Cancel reply',
@@ -2770,7 +2778,7 @@ describe('chat native adapter compatibility', function () {
             'transport'
           ].includes(mode)
         )
-          expect(model.calls).not.deep.includes({ x: 262, y: 422 })
+          expect(model.calls).not.deep.includes({ point: '262,422' })
       }
     )
   it('requires positive cancellation and absence on web and Android without optional skips', async () => {
@@ -5645,26 +5653,30 @@ describe('chat native adapter compatibility', function () {
       name: 'QA app back in front after Settings'
     })
   })
-  it('waits out an Android system window that breaks the hierarchy read, and only that', async () => {
+  it('reads the hierarchy once after an Android system window, and passes a failure through', async () => {
     const actual = ui([], 'android')
     let reads = 0
     actual.device.hierarchy = async () => {
       reads += 1
-      if (reads === 1)
-        throw Error(
-          "unknown error: Cannot set AccessibilityNodeInfo's field 'mSealed' to 'true' (DEVICE_ERROR)"
-        )
       return { nodes: [] }
     }
     await actual.androidSystemWindowsSettled()
-    expect(reads).equals(2)
-    expect(actual.steps.at(-1)).deep.includes({ attempts: 2 })
+    expect(reads).equals(1)
+    expect(actual.steps.at(-1)).deep.includes({
+      name: 'Android system windows settled',
+      outcome: 'passed'
+    })
+    reads = 0
     actual.device.hierarchy = async () => {
-      throw Error('Public hierarchy disconnected')
+      reads += 1
+      throw Error(
+        "unknown error: Cannot set AccessibilityNodeInfo's field 'mSealed' to 'true' (DEVICE_ERROR)"
+      )
     }
     expect(
       String(await captureFailure(actual.androidSystemWindowsSettled()))
-    ).contains('Public hierarchy disconnected')
+    ).contains('mSealed')
+    expect(reads).equals(1)
   })
   it('pastes on Android with the system paste key, and keeps backspace and recording calls unchanged', async () => {
     const actual = ui([], 'android')
@@ -11095,10 +11107,11 @@ describe('native absent history paging', function () {
           if (pages === 2 && input.endY > input.startY) olderSwipes += 1
         },
         tapOnPoint: async (
-          point: { x: number; y: number },
+          args: { point: string },
           options?: { signal: AbortSignal }
         ) => {
           options?.signal.throwIfAborted()
+          const point = tappedAt(args)
           // A phone's status-bar scroll to top brings the earlier control in.
           if (point.y < 47) {
             statusBarTaps += 1
@@ -11106,7 +11119,7 @@ describe('native absent history paging', function () {
             return
           }
           expect(point.x).equals(201)
-          expect(point.y).equals(earlierY + 24)
+          expect(point.y).equals(Math.round(earlierY + 24))
           expect(point.y - 24).at.least(178.1666717529297)
           expect(point.y + 24).at.most(693.1666870117188)
           taps.push(point)
@@ -13961,7 +13974,7 @@ describe('iOS exact tap past the snapshot cap', function () {
     expect(calls).deep.equals([
       ['tap', { text: '^Attach$' }],
       ['visible', { text: 'Attach', timeout: 1 }],
-      ['point', { x: 39, y: 538 }]
+      ['point', { point: '39,538' }]
     ])
   })
   it('keeps a found tap and refuses other labels or boxes', async () => {
@@ -14069,7 +14082,7 @@ describe('iOS input into an exact field past the snapshot cap', function () {
     expect(m.calls).deep.equals([
       ['visible', { id: '^chat-composer$', timeout: 1 }],
       ['visible', { text: 'chat-composer', timeout: 3000 }],
-      ['point', { x: 225, y: 501 }],
+      ['point', { point: '225,501' }],
       ['input', { text: 'Hi' }]
     ])
     expect(m.steps).deep.equals([
@@ -15596,7 +15609,8 @@ describe('phone reach of a far native anchor', function () {
           }))
         }),
         platformInfo: async () => ({ screenWidth: 390, screenHeight: 844 }),
-        tapOnPoint: async (point: { x: number; y: number }) => {
+        tapOnPoint: async (args: { point: string }) => {
+          const point = tappedAt(args)
           taps.push(point)
           // The system scrolls the history's start to the reader.
           if (point.y < 47) rect = { ...rect, y: 300 }
@@ -15643,8 +15657,8 @@ describe('phone reach of a far native anchor', function () {
   it('touches the status bar again when the first scroll to top stops short', async function () {
     const m = reader(true)
     let touches = 0
-    m.scenario.ui.device.tapOnPoint = async point => {
-      m.taps.push({ x: Number(point.x), y: Number(point.y) })
+    m.scenario.ui.device.tapOnPoint = async args => {
+      m.taps.push(tappedAt(args))
       touches += 1
     }
     // The first touch stops 1500 pt nearer while a fresh page measures; the
@@ -15681,8 +15695,8 @@ describe('phone reach of a far native anchor', function () {
   it('finds the target again when the scroll to top carries a short history past it', async function () {
     const m = reader(true)
     let state: 'far' | 'passed' | 'found' = 'far'
-    m.scenario.ui.device.tapOnPoint = async point => {
-      m.taps.push({ x: Number(point.x), y: Number(point.y) })
+    m.scenario.ui.device.tapOnPoint = async args => {
+      m.taps.push(tappedAt(args))
       if (state === 'far') state = 'passed'
     }
     const nodes = m.scenario.ui.device.hierarchy.bind(m.scenario.ui.device)
@@ -15808,8 +15822,8 @@ describe('phone climb to an unmounted earlier control', function () {
           }))
         }),
         platformInfo: async () => ({ screenWidth: 390, screenHeight: 844 }),
-        tapOnPoint: async (point: { x: number; y: number }) => {
-          taps.push(point)
+        tapOnPoint: async (args: { point: string }) => {
+          taps.push(tappedAt(args))
         }
       }
     })
@@ -16036,8 +16050,8 @@ describe('phone search of a loaded newest-page post', function () {
         older = Math.max(-2, older + (input.endY > input.startY ? 1 : -1))
       },
       device: {
-        tapOnPoint: async (point: { x: number; y: number }) => {
-          expect(point).deep.equals({ x: 60, y: 20 })
+        tapOnPoint: async (point: { point: string }) => {
+          expect(point).deep.equals({ point: '60,20' })
           touches += 1
           older = postAt
         }

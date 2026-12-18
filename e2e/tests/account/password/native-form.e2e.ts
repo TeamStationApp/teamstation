@@ -3,6 +3,7 @@ import { expect } from 'chai'
 import { retryWhileBusy } from '../../../core/busyRetry'
 import { launchAppFresh, onCloudPhone } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
+import { masonCommand } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -113,33 +114,41 @@ async function signsInWith(
   expect(session.user.id).equals(player.userId)
 }
 
-/** Puts `value` in a field by pasting it, which needs the device's clipboard. */
+/**
+ * Puts `value` in a field by pasting it: Mason writes the device's clipboard
+ * with the value's exact bytes (on an iPhone since 2.2.0, through
+ * WebDriverAgent's pasteboard) and pastes it through the field's edit menu.
+ * A Mason that cannot write an iPhone's clipboard (one before 2.2.0 asked
+ * for a helper app, or WebDriverAgent refused) Blocks the row on
+ * `iphone-clipboard`.
+ */
 async function paste(m: any, label: string, value: string): Promise<void> {
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
-  try {
-    await m.setClipboard({ text: value })
-  } catch (error) {
-    // maestro-d sets a physical iPhone's clipboard only through a helper app (L27).
-    if (/helper app|not supported via WDA/.test(String(error)))
-      throw new BlockedError(
-        "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
-      )
-    throw error
-  }
+  await masonCommand(
+    'iphone-clipboard',
+    { commands: ['setClipboard'], also: [/helper app|not supported via WDA/] },
+    () => m.setClipboard({ text: value })
+  )
   await m.pasteText()
   await m.hideKeyboard()
 }
 
+/** What the form says of the uppercase, lowercase and number rows. */
+type Composition = 'Complete' | 'Not required with 17 or more characters'
+
 /**
  * Sets a non-ASCII `password` on the phone (its requirements checked in the
  * phone's own JavaScript runtime), then signs in with it from this process,
- * hashing as Node does: the phone's native hash and Node's agree.
+ * hashing as Node does: the phone's native hash and Node's agree. The
+ * uppercase, lowercase and number rows read `composition`: Complete below 17
+ * characters, waived from 17 on.
  */
 async function unicodeRow(
   ctx: HarnessContext,
   password: string,
-  how: 'typed' | 'pasted'
+  how: 'typed' | 'pasted',
+  composition: Composition = 'Complete'
 ): Promise<void> {
   const { m, player } = await openPasswordForm(ctx)
   const enter = how === 'typed' ? fill : paste
@@ -148,9 +157,9 @@ async function unicodeRow(
   await ctx.checkpoint('unicode-requirements', {
     expect: [
       { text: 'At least 8 characters: Complete' },
-      { text: 'An uppercase letter: Complete' },
-      { text: 'A lowercase letter: Complete' },
-      { text: 'A number: Complete' },
+      { text: `An uppercase letter: ${composition}` },
+      { text: `A lowercase letter: ${composition}` },
+      { text: `A number: ${composition}` },
       { text: '✓ Passwords match' },
       { text: 'Use at most 1024 UTF-8 bytes.', absent: true }
     ]
@@ -249,9 +258,15 @@ export default defineHarness({
       await unicodeRow(ctx, 'Argon2 parity: \u00e9', 'typed')
     },
     // The old benchmark's vector, emoji included, pasted: the only way an
-    // emoji reaches a secure field.
+    // emoji reaches a secure field. It is 17 characters, so the form waives
+    // the uppercase, lowercase and number rows.
     'unicode-password-pasted': async ctx => {
-      await unicodeRow(ctx, 'Argon2 parity: \u00e9\u{1F600}', 'pasted')
+      await unicodeRow(
+        ctx,
+        'Argon2 parity: \u00e9\u{1F600}',
+        'pasted',
+        'Not required with 17 or more characters'
+      )
     },
     // A decomposed password (é as e U+0301), pasted, as one copied from
     // somewhere that keeps the decomposed form: the phone saves its NFC form,

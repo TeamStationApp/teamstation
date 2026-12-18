@@ -28,6 +28,7 @@ import {
   untilBroadcast
 } from '../../../rigs/media/stackSpace'
 import { scriptLiteral } from '../../../rigs/pageScript'
+import { tapResized } from '../../../rigs/tapPoint'
 
 /**
  * What the player-layouts, playback-controls and live-angles scenarios
@@ -818,18 +819,28 @@ export interface Box {
   h: number
 }
 
-/** The middle of a box, or a point `x`, `y` of the way across it. */
+/**
+ * Taps the middle of a box, or a point `x`, `y` of the way across it. A page
+ * grown past the window its session opened at (a landscape pass) gets the
+ * tap through `tapResized`.
+ */
 export async function tapIn(
   web: EventWeb,
   box: Box,
   x = 0.5,
   y = 0.5
 ): Promise<void> {
-  await web.m.tapOnPoint({
-    x: Math.round(box.x + box.w * x),
-    y: Math.round(box.y + box.h * y),
-    waitToSettleTimeoutMs: 0
-  })
+  await tapResized(
+    { x: box.x + box.w * x, y: box.y + box.h * y },
+    {
+      page: async () =>
+        (await web.page.evaluate(
+          '({ width: innerWidth, height: innerHeight })'
+        )) as { width: number; height: number }
+    },
+    async target =>
+      await web.m.tapOnPoint({ ...target, waitToSettleTimeoutMs: 0 })
+  )
 }
 
 /** The box of the first element matching `selector`, inside the app's root or out of it. */

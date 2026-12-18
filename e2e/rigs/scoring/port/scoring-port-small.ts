@@ -15,6 +15,7 @@ import {
 } from '../../fieldPointer'
 import { THREE_STATE } from '../../fieldScene.cjs'
 import { scriptLiteral } from '../../pageScript'
+import { tapPoint } from '../../tapPoint'
 
 /**
  * The web scoring screen on the `scoring-field` world (Owls at Hawks, nine
@@ -29,7 +30,7 @@ import { scriptLiteral } from '../../pageScript'
 export interface WebDevice {
   openBrowser: (options: { url: string }) => Promise<unknown>
   setCookies: (options: { cookies: unknown[] }) => Promise<unknown>
-  tapOnPoint: (options: { x: number; y: number }) => Promise<unknown>
+  tapOnPoint: (options: { point: string }) => Promise<unknown>
   tapOn: (options: { text: string; timeout?: number }) => Promise<unknown>
   evalBrowserScript: (options: {
     script: string
@@ -245,10 +246,7 @@ export async function press(
     50
   )
   const [x, y, width, height] = box!
-  await f.m.tapOnPoint({
-    x: Math.round(x + width / 2),
-    y: Math.round(y + height / 2)
-  })
+  await f.m.tapOnPoint(tapPoint({ x: x + width / 2, y: y + height / 2 }))
 }
 
 /** Presses the enabled control labelled `label`. */

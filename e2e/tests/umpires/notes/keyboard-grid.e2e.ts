@@ -6,6 +6,7 @@ import {
   type HarnessContext,
   type WebSession
 } from '../../../core/spec'
+import { tapPoint } from '../../../rigs/tapPoint'
 import { saveNote, scheduledGame } from '../../../rigs/umpires/api'
 import {
   type Cell,
@@ -220,7 +221,7 @@ export default defineHarness({
       )
       await type(web, 'Revised entrance')
       // The heading's blank margin, not a navigation action.
-      await web.m.tapOnPoint({ x: 720, y: 80 })
+      await web.m.tapOnPoint(tapPoint({ x: 720, y: 80 }))
       expect(await noteText(web, g1(contact))).equals('Revised entrance')
       await ctx.checkpoint(
         'saved-on-tap-away',

@@ -228,7 +228,7 @@ describe('scoring-port-small', function () {
     const m = fakeDevice()
     await press({ m, page }, enabled('Ball'), 'Ball')
     expect(m.names()).deep.equals(['evalBrowserScript', 'tapOnPoint'])
-    expect(m.steps[1][1]).deep.equals({ x: 25, y: 40 })
+    expect(m.steps[1][1]).deep.equals({ point: '25,40' })
   })
 
   it('does not press a control that moves or is covered, until it times out', async function () {

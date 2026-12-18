@@ -13,9 +13,11 @@ import { readHandleFile } from './attach'
 import {
   applyEmulation,
   browserFor,
+  browserWindowSize,
   connectToMaestroChromium,
   deviceMetricsResizer,
-  type Emulation
+  type Emulation,
+  openAtRequestedSize
 } from './browserCdp'
 import { browserPermissions } from './browserPermission'
 import { placement, platformOf, REAL_ONLY } from './capabilities'
@@ -1321,7 +1323,7 @@ async function runScenarioInRun(
           appId: blank,
           extra: {
             browser: await browserFor(emulation),
-            windowSize: `${size.width}x${size.height}`,
+            windowSize: browserWindowSize(size, emulation),
             headed: false,
             userDataDir: profile
           }
@@ -1341,6 +1343,7 @@ async function runScenarioInRun(
           )
           const { browser, page } = connected
           await applyEmulation(page, emulation)
+          await openAtRequestedSize(page, size, emulation)
           retryNavigation(m)
           const session: WebSession = {
             m,

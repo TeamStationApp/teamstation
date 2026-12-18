@@ -6,6 +6,7 @@ import {
   maestroDriver
 } from '../fieldPointer'
 import { scriptLiteral } from '../pageScript'
+import { tapPoint } from '../tapPoint'
 
 /**
  * The web scoring screen in the runner's own browser, as a scorer works it:
@@ -97,10 +98,7 @@ export async function pressControl(
     await pause(100)
   }
   const [x, y, width, height] = box!
-  await m.tapOnPoint({
-    x: Math.round(x + width / 2),
-    y: Math.round(y + height / 2)
-  })
+  await m.tapOnPoint(tapPoint({ x: x + width / 2, y: y + height / 2 }))
   // Let a sheet's transition finish before its next control is pressed.
   await pause(350)
 }

@@ -1160,17 +1160,15 @@ export class Chat2UI {
       return
     }
     if (this.surface === 'android') {
-      // The driver cannot read Android's clipboard from the background, and
-      // on Android 16 its hierarchy read fails while the field's floating
-      // text menu is open (AccessibilityNodeInfo mSealed), so Paste in that
-      // menu cannot be found. The system paste key pastes the clipboard into
-      // the focused field, as a keyboard's paste does; the caller still
-      // proves the pasted text.
+      // The driver cannot read Android's clipboard from the background. The
+      // system paste key pastes the clipboard into the focused field, as a
+      // keyboard's paste does, without the field's floating text menu; the
+      // caller still proves the pasted text.
       await this.device.tapOn({ id: 'chat-composer' })
       await this.androidKey(ANDROID_KEYCODE_PASTE)
       // The paste answers with a system toast ("pasted from your clipboard")
-      // and the clipboard overlay, and the driver's hierarchy read fails
-      // while such a window is up: wait them out, then close the overlay.
+      // and the clipboard overlay: read the screen once past them, then
+      // close the overlay.
       await this.androidSystemWindowsSettled()
       await this.closeAndroidClipboardOverlay()
       // The pasted text reaches the field a moment after the key (the paste
@@ -1188,26 +1186,18 @@ export class Chat2UI {
   }
 
   /**
-   * On Android 16 the driver's hierarchy read fails (AccessibilityNodeInfo
-   * mSealed) while a transient system window such as a toast is up. Read
-   * until one succeeds, ten seconds at most; any other failure is real.
+   * One hierarchy read after a transient system window such as a toast.
+   * On Android 16 a read fails (AccessibilityNodeInfo mSealed) while such a
+   * window is up; Mason 2.1.0 retries that read itself and falls back to
+   * `uiautomator dump`, so a failure that reaches the test is real.
    */
   async androidSystemWindowsSettled(): Promise<void> {
     assert(this.surface === 'android', 'Android system windows require Android')
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await this.device.hierarchy({ signal: this.deadline })
-        this.steps.push({
-          name: 'Android system windows settled',
-          outcome: 'passed',
-          attempts: attempt
-        })
-        return
-      } catch (error) {
-        if (!String(error).includes('mSealed') || attempt >= 10) throw error
-        await new Promise(resolve => setTimeout(resolve, 1000))
-      }
-    }
+    await this.device.hierarchy({ signal: this.deadline })
+    this.steps.push({
+      name: 'Android system windows settled',
+      outcome: 'passed'
+    })
   }
 
   /**

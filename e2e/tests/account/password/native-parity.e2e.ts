@@ -5,6 +5,7 @@ import { expect } from 'chai'
 import { PASSWORD_VECTORS } from '../../../../src/common/passwordVectors'
 import { launchAppFresh } from '../../../core/cloudPhone'
 import type { FixtureAccount } from '../../../core/fixtures'
+import { masonCommand, masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import {
   defineHarness,
@@ -124,16 +125,18 @@ async function enter(
   await m.tapOn({ text: label })
   await m.eraseText({ characters: 100 })
   if (how === 'pasted') {
-    try {
-      await m.setClipboard({ text: value })
-    } catch (error) {
-      // maestro-d sets a device's clipboard only through a helper app (L27).
-      if (/helper app|not supported via WDA/.test(String(error)))
-        throw new BlockedError(
-          "lane 0: L27 (maestro-d can't set a physical iPhone's clipboard yet)"
-        )
-      throw error
-    }
+    // Mason writes the clipboard with the value's exact bytes (a decomposed
+    // accent stays two code points; on an iPhone since 2.2.0), then pastes
+    // it through the field's edit menu. One that cannot write an iPhone's
+    // clipboard Blocks the row on iphone-clipboard.
+    await masonCommand(
+      'iphone-clipboard',
+      {
+        commands: ['setClipboard'],
+        also: [/helper app|not supported via WDA/]
+      },
+      () => m.setClipboard({ text: value })
+    )
     await m.pasteText()
   } else {
     await m.inputText({ text: value })
@@ -290,7 +293,10 @@ export default defineHarness({
     // scenario covers.
     'typed-decomposed': async () => {
       throw new BlockedError(
-        'the driver cannot type a bare combining mark as a keyboard would (no keyboard sends U+0301 alone); decomposed passwords reach a phone by paste: see the pasted scenario'
+        masonGap(
+          'combining-mark-input',
+          'the driver cannot type a bare combining mark as a keyboard would (no keyboard sends U+0301 alone); decomposed passwords reach a phone by paste: see the pasted scenario'
+        )
       )
     }
   }

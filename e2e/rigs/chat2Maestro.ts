@@ -14,6 +14,7 @@ import {
 } from '../../src/test/rasterImage'
 import { keyboardOnScreen } from '../core/keyboard'
 import { Chat2Blocked, digest, need } from '../fixtures/chat2Fixture'
+import { tapPoint } from './tapPoint'
 
 export type Args = Record<string, unknown>
 export interface Chat2Device {
@@ -482,10 +483,7 @@ export async function queryExactTap(
     const box = bounds(object(object(found).element).bounds)
     if (box == null || box.width <= 0 || box.height <= 0) throw error
     return await tapOnPoint(
-      {
-        x: Math.round(box.x + box.width / 2),
-        y: Math.round(box.y + box.height / 2)
-      },
+      tapPoint({ x: box.x + box.width / 2, y: box.y + box.height / 2 }),
       options
     )
   }
@@ -551,7 +549,7 @@ export async function queryExactInput(
     x: Math.round(box.x + box.width / 2),
     y: Math.round(box.y + box.height / 2)
   }
-  await tapOnPoint(point, options)
+  await tapOnPoint(tapPoint(point), options)
   record({
     name: 'iOS input field found by its exact identifier query',
     id,
@@ -785,6 +783,7 @@ export async function readAndroidComposerKeyboard(
 ): Promise<{
   nodes: PublicNode[]
   geometry: Record<'composer' | 'band' | 'keyboard', Bounds>
+  viewport: { width: number; height: number }
 }> {
   const api = ui.device as unknown as {
     assertVisible: (
@@ -868,7 +867,11 @@ export async function readAndroidComposerKeyboard(
     'Android composer band must be above the observed IME'
   )
   remaining()
-  return { nodes, geometry: { composer, band, keyboard: ime.bounds } }
+  return {
+    nodes,
+    geometry: { composer, band, keyboard: ime.bounds },
+    viewport: ime.viewport
+  }
 }
 
 /** A history gutter stays outside measured chrome and composer controls. */
@@ -1937,6 +1940,17 @@ export function androidDismissReference(
   })
 }
 
+/**
+ * Whether an Android node's text is a tab's: its name, or its name with what
+ * the tab says after it (the app's Chat tab reads "Chat, Unread" while its
+ * unread dot shows), as a control is matched on the web.
+ */
+export function namesTab(text: unknown, tab: string): boolean {
+  return (
+    typeof text === 'string' && (text === tab || text.startsWith(tab + ', '))
+  )
+}
+
 export function androidClosedCaptureGeometry(
   raw: unknown,
   before: AndroidDismissReference
@@ -1956,7 +1970,7 @@ export function androidClosedCaptureGeometry(
   const navigation = ['Home', 'Videos', 'Schedule', 'Search', 'Chat'].map(
     text => {
       const found = entries.filter(
-        ({ node }) => node.type === 'View' && node.text === text
+        ({ node }) => node.type === 'View' && namesTab(node.text, text)
       )
       assert(
         found.length === 1 &&

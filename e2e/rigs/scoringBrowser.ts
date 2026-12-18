@@ -15,6 +15,7 @@ import { type GameState, setupOf } from '../../src/common/scoring/state'
 import type { FixtureManifest } from '../core/fixtures'
 import type { E2eContext, HarnessStackHandle, WebSession } from '../core/spec'
 import { scriptLiteral } from './pageScript'
+import { tapPoint } from './tapPoint'
 
 /**
  * What the scoring screen's browser scenarios share: the `lineup-game`
@@ -505,10 +506,7 @@ export class Browser {
       point = next
       if (still) break
     }
-    await this.m.tapOnPoint({
-      x: Math.round(point.x),
-      y: Math.round(point.y)
-    })
+    await this.m.tapOnPoint(tapPoint(point))
   }
 
   /** What the page says: its text, and its labels, the field's among them. */

@@ -17,6 +17,7 @@ import {
   sleep,
   until
 } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /** The tag editor's text field, by its label. */
 const NEW_TAG = { id: 'New tag', name: 'New tag' }
@@ -150,7 +151,7 @@ async function edges(ctx: HarnessContext): Promise<void> {
       return
     }
     const at = centre(found.bounds)
-    await m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+    await m.tapOnPoint(tapPoint(at))
   }
   const field = async (): Promise<void> => {
     await visible('Open scoring menu')
@@ -175,10 +176,12 @@ async function edges(ctx: HarnessContext): Promise<void> {
       node => node.text?.includes('Open debugger to view warnings.') === true
     )
     if (warning?.bounds != null)
-      await m.tapOnPoint({
-        x: Math.round(warning.bounds.x + warning.bounds.width - 24),
-        y: Math.round(warning.bounds.y + warning.bounds.height / 2)
-      })
+      await m.tapOnPoint(
+        tapPoint({
+          x: warning.bounds.x + warning.bounds.width - 24,
+          y: warning.bounds.y + warning.bounds.height / 2
+        })
+      )
   }
   const openScore = async (id = game): Promise<void> => {
     await app.open(scorePath(id) + (browser ? `?edge=${Date.now()}` : ''))
@@ -194,11 +197,7 @@ async function edges(ctx: HarnessContext): Promise<void> {
       undefined
     )
     const at = centre(found!.bounds!)
-    await m.tapOnPoint({
-      x: Math.round(at.x),
-      y: Math.round(at.y),
-      duration: 2200
-    })
+    await m.tapOnPoint({ ...tapPoint(at), duration: 2200 })
   }
   const editor = async (): Promise<void> => {
     await hold()

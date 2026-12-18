@@ -20,6 +20,7 @@ import {
 } from '../../../../src/common/api'
 import { chatRowText, nativeRowInList } from '../../../../src/test/chatRows'
 import { dismissNotificationAskOn } from '../../../../src/test/notificationAsk'
+import { masonGap } from '../../../core/masonGap'
 import { BlockedError } from '../../../core/result'
 import type { HarnessContext } from '../../../core/spec'
 import { PHONE_SCHEME } from '../../../rigs/app/pointAtStack'
@@ -222,8 +223,10 @@ interface IntactSnapshot {
   epochs: Awaited<ReturnType<TeamStationClient['chatEpochs']>>['epochs']
 }
 
-export const DOCUMENT_MISSING =
+export const DOCUMENT_MISSING = masonGap(
+  'files-document-large',
   'needs a document over the 100 MB attachment limit in the phone’s Files (Downloads), placed before the run: the harness cannot put a file on a hub device, and the legacy run used one staged by hand'
+)
 
 /** Modes whose document must already be on the phone (DOCUMENT_MISSING). */
 const DOCUMENT_MODES = new Set<NativeMode>(['picker-document-large'])

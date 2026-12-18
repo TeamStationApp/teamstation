@@ -75,7 +75,7 @@ describe('webScorer', function () {
     ])
     await pressControl(m, page, enabled('Ball'), 'Ball')
     expect(steps[0]).deep.include.members(['evalBrowserScript'])
-    expect(steps.at(-1)).deep.equals(['tapOnPoint', { x: 27, y: 40 }])
+    expect(steps.at(-1)).deep.equals(['tapOnPoint', { point: '27,40' }])
   })
 
   it('gives up on a control that never shows', async function () {

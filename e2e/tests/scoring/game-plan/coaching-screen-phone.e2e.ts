@@ -13,6 +13,7 @@ import {
   type Rect
 } from '../../../rigs/coach/coachApp'
 import { safeStroke } from '../../../rigs/scoring/phoneScorer'
+import { tapPoint } from '../../../rigs/tapPoint'
 
 /**
  * Coach Game in the phone app, on a physical iPhone (its Plan tab and
@@ -455,7 +456,7 @@ export default defineHarness({
         )
         expect(control, `S8: ${target} is on screen`).not.equals(undefined)
         const at = centre(control!.bounds!)
-        await phone.m.tapOnPoint({ x: Math.round(at.x), y: Math.round(at.y) })
+        await phone.m.tapOnPoint(tapPoint(at))
         await pause(1500)
         expect(
           await picking(),
