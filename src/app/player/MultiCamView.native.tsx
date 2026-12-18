@@ -11,11 +11,15 @@ import {
   useWindowDimensions,
   View
 } from 'react-native'
+// The sheet's `translateY` is React Native's `Animated`, above; the tile's
+// notice fades in and out through Reanimated's presence animations.
+import Reanimated from 'react-native-reanimated'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 
 import type { LogoPlacement } from '../../common/nodeSettings'
 import type { GameSponsorLogo } from '../../common/sponsors/types'
 import { Modal } from '../components/Modal'
+import { FADE_IN, FADE_OUT } from '../components/presenceMotion'
 import { lstrings, sprintf } from '../locales/strings'
 import { useVideoAnalytics } from '../observability/useVideoAnalytics'
 import { cacheStyles, type Theme, useTheme } from '../theme/ThemeContext'
@@ -333,6 +337,7 @@ function MultiCamGrid(
     attaching,
     attached,
     dropTile,
+    openingSec,
     moveTile,
     pressCancel,
     pressEnd,
@@ -455,6 +460,7 @@ function MultiCamGrid(
             key={video.id}
             videoId={video.id}
             url={mc.urls[video.id] ?? null}
+            openAtSec={openingSec(video.id)}
             unavailable={mc.urls[video.id] === null}
             onGiveUp={askAgain}
             // Silent throughout a crawl, whichever angle is heard.
@@ -605,6 +611,8 @@ function MultiCamGrid(
 function Tile(props: {
   videoId: string
   url: string | null
+  /** Where its phone player opens a new source (`VideoViewProps.openAtSec`). */
+  openAtSec: number | null
   unavailable: boolean
   onGiveUp: (videoId: string) => void
   muted: boolean
@@ -644,6 +652,7 @@ function Tile(props: {
   } = props
   const theme = useTheme()
   const styles = getStyles(theme)
+  const notice = tileNotice({ unavailable, unplaceable, parked, waiting })
   const [handle, setHandle] = useState<TileHandle | null>(null)
   useVideoAnalytics(handle, videoId, url, heard)
   const takeHandle = useCallback((next: VideoHandle | null): void => {
@@ -730,6 +739,7 @@ function Tile(props: {
     >
       <VideoView
         source={url}
+        openAtSec={props.openAtSec}
         onHandle={takeHandle}
         resizeMode="contain"
         buffer={TILE_BUFFER}
@@ -752,11 +762,17 @@ function Tile(props: {
       unplaceable ||
       waiting ||
       !hasPicture ? (
-        <View style={styles.tileParked}>
-          <Text style={styles.tileParkedText}>
-            {tileNotice({ unavailable, unplaceable, parked, waiting })}
-          </Text>
-        </View>
+        // Fades in over a tile with no picture and out over its first one;
+        // keyed by its words, so a change of them while it stays up
+        // cross-fades.
+        <Reanimated.View
+          key={notice}
+          entering={FADE_IN}
+          exiting={FADE_OUT}
+          style={styles.tileParked}
+        >
+          <Text style={styles.tileParkedText}>{notice}</Text>
+        </Reanimated.View>
       ) : null}
     </View>
   )

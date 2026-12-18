@@ -13,6 +13,7 @@ import { lstrings } from '../../locales/strings'
 import { CARD_HIDE_MS } from '../cardScrub'
 import { type SeekFlash, useFlash } from '../GestureFeedback'
 import { livePlaybackRetryDelay } from '../liveRejoin'
+import { openBeforeEnd } from '../openAt'
 import { markSeek } from '../playbackSession'
 import type { PlayIntent } from '../playIntent'
 import {
@@ -386,6 +387,13 @@ export interface MultiCam {
   /** Where a tile's player hands its own wall-clock mapping (`PlayIntent`). */
   takeMapping: (id: string) => (mapping: WallMapping | null) => void
   attaching: (id: string) => number | null
+  /**
+   * Where a tile's phone player should open its source (`openAtSec`): the
+   * second `attaching` would restore it to, for a recording; null for a live
+   * angle, which joins at its live point, or with nothing to restore to. It
+   * marks nothing as restoring.
+   */
+  openingSec: (id: string) => number | null
   attached: (id: string, element: TileHandle, toSec: number | null) => void
   askAgain: (videoId: string) => void
   toggle: () => void
@@ -931,20 +939,25 @@ export function useMultiCam(
    */
   const attaching = useCallback(
     (id: string): number | null => {
-      const video = chosen.find(one => one.id === id)
-      const restore = atWallRef.current
-      if (video == null || restore == null) return null
-      const toSec = secondsAt(video, restore)
-      const newest = newestSecOf(video)
-      const inRange =
-        toSec != null &&
-        toSec >= 0 &&
-        (video.durationSec == null || toSec <= video.durationSec) &&
-        // Not yet at a live camera: it is not sent past its newest footage.
-        (newest == null || toSec <= newest)
-      if (!inRange || toSec == null) return null
+      const toSec = restoreSecIn(
+        chosen.find(one => one.id === id),
+        atWallRef.current
+      )
+      if (toSec == null) return null
       restoring.current.add(id)
       return toSec
+    },
+    [chosen]
+  )
+
+  const openingSec = useCallback(
+    (id: string): number | null => {
+      const video = chosen.find(one => one.id === id)
+      // A live angle joins at its live point; `attached` takes it back.
+      if (video == null || video.status === 'live') return null
+      const toSec = restoreSecIn(video, atWallRef.current)
+      // Never on its last second, where Android's player can end unloaded.
+      return toSec == null ? null : openBeforeEnd(toSec, video.durationSec)
     },
     [chosen]
   )
@@ -2933,6 +2946,7 @@ export function useMultiCam(
     intents,
     takeElement,
     attaching,
+    openingSec,
     attached,
     askAgain,
     toggle,
@@ -3075,6 +3089,27 @@ function heldRanges(element: TileHandle): Array<[number, number]> {
 /** Seconds of stream ahead of where a tile is playing (`heldAhead`). */
 function bufferAhead(element: TileHandle, at = element.currentTime): number {
   return heldAhead(heldRanges(element), at)
+}
+
+/**
+ * Where in `video` the restore instant falls, when the tile is to be sent
+ * there: inside the recording, and not past a live camera's newest footage.
+ * Null otherwise, or with no video or no instant.
+ */
+function restoreSecIn(
+  video: (VideoSummary & AngleVideo) | undefined,
+  restore: number | null | undefined
+): number | null {
+  if (video == null || restore == null) return null
+  const toSec = secondsAt(video, restore)
+  const newest = newestSecOf(video)
+  const inRange =
+    toSec != null &&
+    toSec >= 0 &&
+    (video.durationSec == null || toSec <= video.durationSec) &&
+    // Not yet at a live camera: it is not sent past its newest footage.
+    (newest == null || toSec <= newest)
+  return inRange ? toSec : null
 }
 
 /**

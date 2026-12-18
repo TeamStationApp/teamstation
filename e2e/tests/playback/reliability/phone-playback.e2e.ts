@@ -6,7 +6,12 @@ import { expect } from 'chai'
 import type { FixtureManifest } from '../../../../src/server/dev/fixtures/accounts'
 import { BlockedError } from '../../../core/result'
 import { defineHarness, type HarnessContext } from '../../../core/spec'
-import { stillFrames, videoSeconds, videoSize } from '../../../core/video'
+import {
+  recordScreen,
+  stillFrames,
+  videoSeconds,
+  videoSize
+} from '../../../core/video'
 import { stackApi, stackControl } from '../../../rigs/media/stackSpace'
 import {
   ChromePage,
@@ -1410,29 +1415,38 @@ async function playbackReliability(
       }
       // The ✕ shows with the controls, which can hide again before the
       // tree is read: tapped for again, then the sheet pulled down.
-      const closing = Date.now()
-      let close: Found | undefined
-      for (let taps = 0; ; taps++) {
-        const next = closeAttempt(
-          close,
-          taps,
-          Date.now() - closing,
-          !browserSurface
-        )
-        if (next.action === 'fail') throw new Error(next.reason)
-        if (next.action === 'close') {
-          await tapNode(next.node)
-          break
+      const closeGrid = async (): Promise<void> => {
+        const closing = Date.now()
+        let close: Found | undefined
+        for (let taps = 0; ; taps++) {
+          const next = closeAttempt(
+            close,
+            taps,
+            Date.now() - closing,
+            !browserSurface
+          )
+          if (next.action === 'fail') throw new Error(next.reason)
+          if (next.action === 'close') {
+            await tapNode(next.node)
+            break
+          }
+          if (next.action === 'drag') {
+            await device.swipe(next.swipe)
+            break
+          }
+          await callControls()
+          close = findExact(await tree(), 'Close')[0]
         }
-        if (next.action === 'drag') {
-          await device.swipe(next.swipe)
-          break
-        }
-        await callControls()
-        close = findExact(await tree(), 'Close')[0]
+        // Closed: the game page is back.
+        if (!browserSurface) await waitFor('Watch full screen')
       }
-      // Closed: the game page is back.
-      if (!browserSurface) await waitFor('Watch full screen')
+      // A filmed app run keeps the close, unjudged, as `grid-close.mp4`:
+      // the card's landing cover fading off the restored picture.
+      if (sampling === 'recording' && !browserSurface) {
+        await recordScreen(device, artifacts, 'grid-close', closeGrid)
+      } else {
+        await closeGrid()
+      }
     }
     // Every step of this scenario passed, or it fails with their reasons;
     // with no failure, a step the pictures could not see blocks it.
