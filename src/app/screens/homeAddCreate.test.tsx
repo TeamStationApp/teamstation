@@ -10,7 +10,7 @@ import { asPublicGroup, type PublicGroup } from '../../common/publicGroups'
 import type { SearchGroupResult } from '../../common/search/types'
 import { FakeSearchServer } from '../../test/fakeSearchSocket'
 import { ThemeProvider } from '../theme/ThemeContext'
-import { CreateGroupScreen } from './CreateGroupScreen'
+import { type CreatedGroup, CreateGroupScreen } from './CreateGroupScreen'
 import { HomeScreen } from './HomeScreen'
 import { divisionAllowed } from './ParentChooser'
 import { SEARCH_PLACEHOLDER, SearchScreen } from './SearchScreen'
@@ -255,7 +255,7 @@ describe('Home Add and Create, following, and choosing a new team’s parents', 
     api.changeParents = async () => {
       applied++
     }
-    const done: GroupRef[] = []
+    const done: CreatedGroup[] = []
     await mount(
       <CreateGroupScreen
         client={api}

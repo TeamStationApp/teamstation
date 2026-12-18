@@ -424,6 +424,8 @@ export default offlineSpec({
           new RegExp(`^${NAMES.league}$`),
           `leagues/${world.league}`
         )
+        // A league opens on its first tab; its divisions are under Divisions.
+        await phone.tap(/^Divisions$/)
         await pauseMs(2000)
         await ctx.checkpoint(
           'league-offline',

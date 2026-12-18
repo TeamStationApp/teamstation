@@ -109,6 +109,8 @@ export default defineHarness({
   scenarios: {
     'date-range': async ctx => {
       const opened = await phone(ctx, 1200)
+      // A league's division takes its season's dates until its Time frame row
+      // sets its own.
       await go(
         opened,
         opened.web,

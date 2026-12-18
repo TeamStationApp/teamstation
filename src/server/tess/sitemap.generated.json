@@ -305,6 +305,13 @@
       "settings": []
     },
     {
+      "name": "createSeason",
+      "path": "/create/season?league=:leagueId",
+      "title": "Create season",
+      "tabs": [],
+      "settings": []
+    },
+    {
       "name": "discover",
       "path": "/discover",
       "title": "Discover",
@@ -600,6 +607,12 @@
         },
         {
           "param": "tab",
+          "id": "seasons",
+          "label": "Seasons",
+          "path": "/groups/league/:id?tab=seasons"
+        },
+        {
+          "param": "tab",
           "id": "divisions",
           "label": "Divisions",
           "path": "/groups/league/:id?tab=divisions"
@@ -718,6 +731,8 @@
         "Name",
         "Save name",
         "Time frame",
+        "Use the season’s dates",
+        "From the season. Dates chosen here are this division’s own.",
         "Editing this reference time frame does not move scheduled games.",
         "Playing Time Rules",
         "Retry settings",
@@ -1214,6 +1229,43 @@
       "title": "Override Scoreboard",
       "tabs": [],
       "settings": []
+    },
+    {
+      "name": "season",
+      "path": "/seasons/:seasonId",
+      "title": "Season",
+      "tabs": [],
+      "settings": []
+    },
+    {
+      "name": "seasonSettings",
+      "path": "/seasons/:seasonId/settings",
+      "title": "Season settings",
+      "tabs": [],
+      "settings": [
+        "Season Settings",
+        "Retry season",
+        "Loading…",
+        "Only a current administrator can change these settings.",
+        "Season Details",
+        "Season name",
+        "Save name",
+        "Time frame",
+        "Its divisions take these dates, unless one overrides them. Editing them does not move scheduled games.",
+        "Delete season",
+        "Move or remove its divisions first",
+        "Cancel",
+        "Year",
+        "Done",
+        "Winter",
+        "Spring",
+        "Summer",
+        "Fall",
+        "Previous",
+        "Next",
+        "Both the first and last day are included.",
+        "Use this range"
+      ]
     },
     {
       "name": "signIn",
