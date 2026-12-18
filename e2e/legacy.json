@@ -36,7 +36,6 @@
     "src/server/tess/tess.integration.ts"
   ],
   "pendingCategories": [
-    "account",
     "app-shell",
     "assistant",
     "messaging",

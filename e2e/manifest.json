@@ -3697,7 +3697,10 @@
       "costUsd": 0.05,
       "minutes": 6,
       "guards": [],
-      "faults": [],
+      "faults": [
+        "frozen-video",
+        "no-audio"
+      ],
       "manual": false,
       "spec": "account/settings/watch-playback",
       "file": "e2e/tests/account/settings/watch-playback.e2e.ts"
