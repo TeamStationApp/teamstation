@@ -128,7 +128,7 @@ export async function runJob(
           )
           results.push({ mode, label: step.label, report })
           log(
-            `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${mode.padEnd(7)} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}`
+            `${report.flags.length > 0 ? 'FLAG' : 'ok  '} ${mode.padEnd(7)} ${step.label}: ${report.flags.length > 0 ? report.flags.map(f => `${f.kind}: ${f.detail}`).join('; ') : `${report.frames} frames, clean`}${unsettled(report)}`
           )
         } catch (error) {
           failed(mode, step.label, error)
@@ -139,6 +139,32 @@ export async function runJob(
     }
   }
   return results
+}
+
+/** What a line adds when the page never went still around the action, or nothing. */
+export function unsettled(report: MotionReport): string {
+  const { before, after } = report.settled
+  if (before && after) return ''
+  const when =
+    !before && !after
+      ? 'before or after the action'
+      : before
+        ? 'after the action'
+        : 'before the action'
+  return ` (never settled ${when}: its first or last frame may be mid-motion)`
+}
+
+/** The `summary.json` entries: one per step and mode. */
+export function summaryOf(results: JobResult[]): object[] {
+  return results.map(r => ({
+    mode: r.mode,
+    label: r.label,
+    error: r.error,
+    flags: r.report?.flags.length ?? 0,
+    settled: r.report?.settled,
+    report: r.report?.report,
+    strip: r.report?.strip
+  }))
 }
 
 /** 0 when clean, 1 when anything is flagged, 2 when a step could not run. */
@@ -210,18 +236,7 @@ async function main(): Promise<void> {
     const flagged = results.filter(r => (r.report?.flags.length ?? 0) > 0)
     writeFileSync(
       join(args.out, 'summary.json'),
-      JSON.stringify(
-        results.map(r => ({
-          mode: r.mode,
-          label: r.label,
-          error: r.error,
-          flags: r.report?.flags.length ?? 0,
-          report: r.report?.report,
-          strip: r.report?.strip
-        })),
-        null,
-        1
-      ) + '\n'
+      JSON.stringify(summaryOf(results), null, 1) + '\n'
     )
     console.log(
       `motion check: ${results.length} checks, ${flagged.length} flagged, ${results.filter(r => r.error !== undefined).length} errors; reports in ${args.out}`
