@@ -1,0 +1,74 @@
+import { expect } from 'chai'
+import { describe, it } from 'mocha'
+
+import { orderDivisions, reorderSlots } from './order'
+
+describe('the league division order', function () {
+  it('keeps the slots a season’s divisions held and leaves the other positions', function () {
+    // The league: an ended season's two divisions at 1 and 4, this season's
+    // at 2 and 6, another at 3.
+    const held = new Map([
+      ['ended1', 1],
+      ['spring1', 2],
+      ['other', 3],
+      ['ended2', 4],
+      ['spring2', 6]
+    ])
+    expect(reorderSlots(held, ['spring2', 'spring1'], 6)).deep.equals([
+      { divisionId: 'spring2', position: 2 },
+      { divisionId: 'spring1', position: 6 }
+    ])
+    // Sent in the order they already hold, nothing moves.
+    expect(reorderSlots(held, ['spring1', 'spring2'], 6)).deep.equals([
+      { divisionId: 'spring1', position: 2 },
+      { divisionId: 'spring2', position: 6 }
+    ])
+  })
+
+  it('gives a positionless division sent first the first slot, and one sent last the appended slot', function () {
+    const held = new Map([
+      ['a', 2],
+      ['b', 5],
+      ['elsewhere', 7]
+    ])
+    expect(reorderSlots(held, ['new', 'a', 'b'], 7)).deep.equals([
+      { divisionId: 'new', position: 2 },
+      { divisionId: 'a', position: 5 },
+      { divisionId: 'b', position: 8 }
+    ])
+    expect(reorderSlots(held, ['a', 'b', 'new'], 7)).deep.equals([
+      { divisionId: 'a', position: 2 },
+      { divisionId: 'b', position: 5 },
+      { divisionId: 'new', position: 8 }
+    ])
+    // None held anywhere: 1…N after an empty league.
+    expect(reorderSlots(new Map(), ['x', 'y'], 0)).deep.equals([
+      { divisionId: 'x', position: 1 },
+      { divisionId: 'y', position: 2 }
+    ])
+    expect(reorderSlots(held, [], 7)).deep.equals([])
+  })
+
+  it('orders by position, then name, then id', function () {
+    const rows = [
+      { id: 'sea_c', name: 'Majors', position: null },
+      { id: 'sea_b', name: 'Minors', position: 2 },
+      { id: 'sea_a', name: 'Majors', position: null },
+      { id: 'sea_d', name: 'Coach Pitch', position: null },
+      { id: 'sea_e', name: 'T-Ball', position: 1 },
+      { id: 'sea_f', name: 'Juniors', position: 2 }
+    ]
+    expect(orderDivisions(rows).map(row => row.id)).deep.equals([
+      'sea_e',
+      // The same position: by name.
+      'sea_f',
+      'sea_b',
+      // Those with none after, by name, then id.
+      'sea_d',
+      'sea_a',
+      'sea_c'
+    ])
+    // The rows passed in are left in their order.
+    expect(rows[0].id).equals('sea_c')
+  })
+})

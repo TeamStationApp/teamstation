@@ -340,9 +340,10 @@ export function umpireRoutes(
       await admin.applyRequirements(trx, league, req.body, now())
     }
   )
-  // The league's division order, written whole: the requirements screen's
-  // divisions first to last. The league's other divisions lose their position,
-  // so a division of the list that ended since it was read is left out of it.
+  // The league's division order: the requirements screen's divisions first to
+  // last take the positions they already held, plus new ones after the
+  // league's last. Every other division keeps its position, so a division of
+  // the list that ended since it was read is left out, and keeps its own.
   manage(
     'put',
     '/leagues/:leagueId/umpire-division-priority',
