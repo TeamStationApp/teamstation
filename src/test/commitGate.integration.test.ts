@@ -257,7 +257,9 @@ process.exit(${kitExit})
 
   it("commits a message-only amend of a commit with no pass: HEAD's tree adds nothing", () => {
     const commit = commitThroughHook(
-      (root, _tree, env) => commitFirst(root, env, false),
+      (root, _tree, env) => {
+        commitFirst(root, env, false)
+      },
       ['--amend', '-m', 'Reworded']
     )
     try {
@@ -271,7 +273,9 @@ process.exit(${kitExit})
 
   it('refuses an amend that changes content without a pass', () => {
     const commit = commitThroughHook(
-      (root, _tree, env) => commitFirst(root, env, true),
+      (root, _tree, env) => {
+        commitFirst(root, env, true)
+      },
       ['--amend', '-m', 'Reworded']
     )
     try {
