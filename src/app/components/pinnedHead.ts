@@ -126,9 +126,12 @@ export function spacerFor(
  * page exactly, so a slow scroll is a slow grow and a held one holds it, as
  * the card's name does going into the header.
  *
- * Further out than `GLASS_HOLD` travels the pane is never shown
- * (`glassCarried`), so `reach` stops there: the pane holds still, and the
- * scroll down to it moves nothing that would be laid out again.
+ * Further out than three travels the pane is never shown (`glassCarried`
+ * takes the glass from two, and one more keeps a pane the JavaScript
+ * thread has not yet heard is let go of over the header), so `reach` stops
+ * there: the pane holds still, and the scroll down to it moves nothing that
+ * would be laid out again. The numbers are written in each worklet, which
+ * takes nothing from the module around it.
  */
 export function glassGrowth(
   state: HeadState,
@@ -141,12 +144,12 @@ export function glassGrowth(
   // travel it has, so the glass is the header's alone at rest.
   const travel = Math.min(bandHeight, pinAt)
   const progress = travel <= 0 ? 0 : Math.min(1, Math.max(0, 1 - far / travel))
-  return { reach: Math.min(far, GLASS_HOLD * Math.max(0, travel)), progress }
+  return { reach: Math.min(far, 3 * Math.max(0, travel)), progress }
 }
 
 /**
- * Whether the band carries the header's glass: from `GLASS_LEAD` travels
- * before its pane starts to grow, where the pane, the header's height, lies
+ * Whether the band carries the header's glass: from a travel (two from the
+ * pin) before its pane starts to grow, where the pane, the header's height, lies
  * exactly over the header and the two swap unseen. The phone hears it on the
  * JavaScript thread some frames after the scroll; starting this far out, the
  * swap has landed before the pane has grown at all, up to a band-height of
@@ -160,7 +163,7 @@ export function glassCarried(
   'worklet'
   const far = Math.max(0, pinAt - Math.min(state.y, state.collapse))
   const travel = Math.min(bandHeight, pinAt)
-  return travel > 0 && far < GLASS_LEAD * travel
+  return travel > 0 && far < 2 * travel
 }
 
 /**
@@ -179,15 +182,6 @@ export function glassFloor(
     Math.max(0, growth.progress * bandHeight - growth.reach)
   )
 }
-
-/**
- * How many travels out the band takes the glass (`glassCarried`), and how
- * many out its pane is still placed (`glassGrowth`): a travel more, so a
- * pane the JavaScript thread has not yet heard is no longer carried is still
- * over the header.
- */
-const GLASS_LEAD = 2
-const GLASS_HOLD = 3
 
 /** Whether the head is where a plain scroll from the top would put it. */
 export function inStep(state: HeadState): boolean {
